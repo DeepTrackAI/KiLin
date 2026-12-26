@@ -28,6 +28,7 @@ from kilin.llm import read_llm_overrides, write_llm_overrides
 
 from .experiment import Experiment
 from .reference import publish_receipt, receipt_path
+from .traces import safe_path
 
 __all__ = ["Recorder", "generate_reference", "check_output",
            "reference_overview"]
@@ -402,12 +403,14 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     # Run the complete script once. Preserve failed or unfinished attempts.
     protected = (original, replay, recording, relocated,
                  receipt_path(original))
-    if staging.is_symlink() or (staging.exists() and not staging.is_dir()):
+    if (staging.is_symlink() or staging.is_junction()
+            or (staging.exists() and not staging.is_dir())):
         raise ValueError(f"Expected a real staging directory: {staging}")
-    if workspaces.is_symlink() or not workspaces.is_dir():
+    if (workspaces.is_symlink() or workspaces.is_junction()
+            or not workspaces.is_dir()):
         raise ValueError(f"Expected a real workspace folder: {workspaces}")
     for path in protected:
-        if path.exists() or path.is_symlink():
+        if path.exists() or path.is_symlink() or path.is_junction():
             raise FileExistsError(f"Move the existing workspace first: {path}")
 
     staging.mkdir(exist_ok=True)
@@ -440,7 +443,7 @@ def generate_reference(root: Path, experiment: str, project_type: str,
 
     # Publication is an ordinary move of an already closed recording, not a
     # simulated GUI rename. Never move a live workspace or overwrite a target.
-    if original.exists() or original.is_symlink():
+    if original.exists() or original.is_symlink() or original.is_junction():
         raise FileExistsError(original)
     recorder.directory.rename(original)
     recorder.directory = original
@@ -516,19 +519,15 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
             Whether the reported output is a nonempty regular file.
 
         """
-        if not isinstance(relative, str):
+        if not isinstance(relative, str) or not relative.startswith(
+            "outputs/"
+        ):
             return False
-        path = Path(relative)
-        if (path.is_absolute() or len(path.parts) < 2 or
-                path.parts[0] != "outputs" or ".." in path.parts or
-                "\\" in relative):
+        try:
+            location = safe_path(directory, relative)
+            return location.is_file() and location.stat().st_size > 0
+        except (ValueError, OSError):
             return False
-        location = directory
-        for part in path.parts:
-            location = location / part
-            if location.is_symlink():
-                return False
-        return location.is_file() and location.stat().st_size > 0
 
     if not present(expected):
         return [f"REVIEW: {label}: missing or empty file {expected}."]

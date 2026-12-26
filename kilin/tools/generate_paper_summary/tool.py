@@ -175,11 +175,13 @@ from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
 )
+from kilin._document_resolution import resolve_documents
+from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.group_reading import (
     GroupReading, choose_group, reading_policy,
 )
 from kilin.tools import (
-    SourcePolicy, check_source_ids, require_source_services,
+    SourcePolicy, check_source_ids,
 )
 from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.tools._shared.citations import inspect_citations
@@ -653,22 +655,57 @@ def _choose_paper(
         path not in qualified for path in bare
     )):
         return "Name one saved file in outputs/, including its relative path."
-    if len(qualified) == 1:
-        return from_outputs(qualified[0], "named in the question")
-    if len(bare) > 1:
+    if not qualified and len(bare) > 1:
         return (
             "Several files in outputs/ have that name. Include the "
             "relative path to select one."
         )
-    if len(bare) == 1:
-        return from_outputs(bare[0], "named in the question")
+    if qualified or bare:
+        path = (qualified or bare)[0]
+        # Outputs and sources occupy different namespaces. A second
+        # documentary operand must not be discarded by the output shortcut.
+        if (getattr(context, "source_discovery", None) is not None
+                or getattr(context, "source_view", None) is not None):
+            view, known, cards = discover_documents(
+                context, SourcePolicy(purpose="lookup"),
+            )
+            selected = view.operation.inventory.selected
+        else:
+            # Output-only notebook hosts do not need source services.
+            known = selected = tuple(dict.fromkeys(
+                chunk.path for chunk in getattr(context, "chunks", ())
+            ))
+            cards = {}
+        if not qualified and any(
+            candidate.name.casefold() == path.name.casefold()
+            for candidate in known
+        ):
+            return "Name the source or its exact outputs/ path."
+        remainder = text
+        for name in (
+            f"{OUTPUTS_FOLDER}/{path.as_posix().casefold()}",
+            path.as_posix().casefold(), path.name.casefold(),
+        ):
+            remainder = re.sub(
+                rf"(?<![\w./-]){re.escape(name)}"
+                r"(?!(?:[\w/-]|\.[\w./-]))", " ", remainder,
+            )
+        other = resolve_documents(
+            ToolRequest(remainder, remainder),
+            getattr(context, "ask_router", lambda *args: "ALL"),
+            known, selected=selected,
+            cards=cards, route=False, allow_revision=False,
+        )
+        if other.status != "project":
+            return "Name one saved output or one source document to read."
+        return from_outputs(path, "named in the question")
 
     policy = source_policies(settings)[0]
-    targets = require_source_services(
+    view, _, _ = discover_documents(
         context, SourcePolicy(target_roles=policy.target_roles),
     )
     # Output shortcuts must not widen a role-restricted source request.
-    sources = list(targets.view.targets)
+    sources = list(view.targets)
     has_file_name = bool(_FILE_REFERENCE.search(text))
     if (
         policy.target_roles is None
@@ -688,7 +725,7 @@ def _choose_paper(
             return "Several PDFs are in outputs/. Name the one to use."
 
     return choose_group(
-        request, context, policy, targets=targets,
+        request, context, policy,
         question=f"Which paper should I turn into a {what}?",
         example=f"turn smith2020.pdf into a {what}",
         prefer=(".pdf",),
@@ -1549,7 +1586,9 @@ def run(
     context.progress("Choosing the paper to summarize")
     try:
         chosen = _choose_paper(
-            request, context, template.title.lower(), settings,
+            replace(request, question=without_report_references(
+                request.question, selected_name=template.name,
+            )), context, template.title.lower(), settings,
         )
     except (FileNotFoundError, ValueError) as error:
         context.done("Could not load the paper", evidence_count=0)

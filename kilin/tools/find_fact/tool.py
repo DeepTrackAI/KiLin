@@ -106,9 +106,9 @@ from kilin.tools._shared.document_notes import (
     quote_citations,
     take_notes,
 )
-from kilin.tools._shared.choose_document import document_scope
+from kilin._document_resolution import DocumentResolutionError
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    resolved_search_sources, unindexed_sources,
 )
 from . import _configuration as _config
 from kilin.tools import (
@@ -322,7 +322,16 @@ def run(
     started = perf_counter()
     summary: dict[str, object] = {"name": "find_fact"}
     context.progress("Finding the documents to read")
-    sources = search_sources(request, context)
+    try:
+        sources, resolution = resolved_search_sources(request, context)
+    except DocumentResolutionError as error:
+        context.done("Unresolved document", evidence_count=0)
+        return ToolResult(error.decision.message(), (), {
+            **summary, "source_resolution": error.decision.record(),
+        })
+    scope = (list(resolution.paths)
+             if resolution.status == "restricted" else [])
+    why = resolution.reason
     summary["unsearchable_files"] = [
         p.as_posix() for p in unindexed_sources(sources)
     ]
@@ -332,11 +341,6 @@ def run(
             "The requested scope has no eligible indexed documents.",
             (), summary,
         )
-    scope, why = document_scope(
-        request, context.ask_router, list(sources.view.targets)
-    )
-    if scope:
-        sources = restrict_sources(context, sources, scope)
     files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
     unavailable = unindexed_sources(sources)
     summary["unsearchable_files"] = [p.as_posix() for p in unavailable]

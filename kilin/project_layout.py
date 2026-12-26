@@ -71,7 +71,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 from typing import Final
 
-from kilin._paths import relative_posix_path
+from kilin._paths import relative_posix_path, workspace_child_path
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -176,7 +176,7 @@ def _validated_source(source: Path) -> Path:
     """
 
     path = Path(source)
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or path.is_junction() or not path.is_file():
         raise ValueError(f"Missing or invalid packaged resource: {path}")
     return path.resolve(strict=True)
 
@@ -280,7 +280,7 @@ def plan_project_layout(type_id: str) -> ProjectLayout:
 
 
 def _safe_directory(path: Path) -> None:
-    """Create an ordinary directory without following a final symlink.
+    """Create an ordinary directory without following a final link.
 
     Parameters
     ----------
@@ -294,7 +294,7 @@ def _safe_directory(path: Path) -> None:
 
     """
 
-    if path.is_symlink():
+    if path.is_symlink() or path.is_junction():
         raise ValueError(f"Workspace directory cannot be a link: {path}")
     if path.exists() and not path.is_dir():
         raise ValueError(f"Workspace directory is not a folder: {path}")
@@ -354,13 +354,12 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
     for resource in layout.resources:
         relative = _safe_destination(resource.destination)
         source = _validated_source(resource.source)
-        target = root.joinpath(*relative.parts)
+        target = workspace_child_path(root, relative.as_posix())
         parent = root
         for folder in relative.parts[:-1]:
             parent = parent / folder
             _safe_directory(parent)
-        if target.is_symlink():
-            raise ValueError(f"Project resource cannot be a link: {target}")
+        target = workspace_child_path(root, relative.as_posix())
         if target.exists():
             if not target.is_file():
                 raise ValueError(
@@ -374,7 +373,8 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
                 with target.open("xb") as installed:
                     shutil.copyfileobj(original, installed)
             except FileExistsError:
-                if target.is_symlink() or not target.is_file():
+                if (target.is_symlink() or target.is_junction()
+                        or not target.is_file()):
                     raise ValueError(
                         f"Project resource is not a file: {target}"
                     ) from None

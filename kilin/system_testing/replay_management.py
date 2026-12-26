@@ -152,9 +152,10 @@ def _archive(destination: Path, directory: Path) -> Path:
 
     """
     if (not destination.name.endswith("_replay") or
-            destination.is_symlink() or not destination.is_dir()):
+            destination.is_symlink() or destination.is_junction()
+            or not destination.is_dir()):
         raise ValueError(f"Expected a real replay directory: {destination}")
-    if (directory.is_symlink() or
+    if (directory.is_symlink() or directory.is_junction() or
             (directory.exists() and not directory.is_dir())):
         raise ValueError(f"Nonregular replay archive: {directory}")
     directory = directory.resolve()

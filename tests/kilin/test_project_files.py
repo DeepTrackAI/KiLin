@@ -255,6 +255,48 @@ class TestProjectFiles(unittest.TestCase):
             )
         self.assertEqual(outside.read_text(encoding="utf-8"), "safe\n")
 
+    def test_junction_parent_is_not_editable(self) -> None:
+        linked = self.project.root / "outputs" / "linked"
+        linked.mkdir()
+        protected = linked / "protected.md"
+        protected.write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                remove_project_files(
+                    self.project, ["outputs/linked/protected.md"]
+                )
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                add_project_files(
+                    self.project, "outputs/linked", [self.original]
+                )
+        self.assertEqual(protected.read_text(encoding="utf-8"), "protected")
+        self.assertFalse((linked / self.original.name).exists())
+
+    def test_copy_does_not_descend_into_junction(self) -> None:
+        source = self.root / "folder"
+        linked = source / "linked"
+        linked.mkdir(parents=True)
+        (linked / "protected.md").write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                add_project_files(self.project, "outputs", [source])
+        self.assertFalse((self.project.root / "outputs/folder").exists())
+
+    def test_case_aliases_cannot_partially_delete_a_batch(self) -> None:
+        path = self.project.root / "outputs/report.md"
+        path.write_text("first", encoding="utf-8")
+        alias = path.with_name("REPORT.md")
+        if not alias.exists():
+            alias.write_text("second", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            remove_project_files(
+                self.project, ["outputs/report.md", "outputs/REPORT.md"]
+            )
+        self.assertEqual(path.read_text(encoding="utf-8"), "first")
+        self.assertTrue(alias.is_file())
+
     def test_all_removal_paths_are_checked_before_deleting(self) -> None:
         """Invalid second paths do not delete a valid first file."""
 

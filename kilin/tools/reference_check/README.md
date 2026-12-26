@@ -24,7 +24,32 @@ For "check the references of the Smith paper", the tool:
    numbered from 1) has one list checked: the one the question names
    ("the supplementary references"), otherwise the user chooses; without
    anyone to ask, the first list is checked and the answer says so. The
-   in-text citations are looked for in the text that cites that list.
+   in-text citations are looked for in the text that cites that exact
+   selected list. The same bounded representation supplies the entries
+   and the indexed citing passages. Unheaded lists need at least five
+   ordered numbered entries (brackets, a full stop or a closing
+   parenthesis, including detached numbers), bibliographic author/date
+   or locator structure (or standalone strong publication identifiers),
+   and a recognizable end. Dated milestones and instructions that merely
+   mention identifiers do not establish bibliographic structure.
+   Compact interior notes and supplementary links can be retained
+   between printed numbers when the surrounding list is clear. Mixed headed
+   and unheaded lists can be selected independently. A completed entry
+   includes its DOI/PMID continuations but not following ordinary prose
+   or captions. If an earlier plausible bibliography cannot be
+   securely separated, citing passages are withheld and citation/claim
+   assessment is explicitly reported as unavailable. PDF column order
+   is used only when the alternate bibliography content corresponds
+   to the indexed lists in order; native page replacements must also
+   match the indexed physical page's content. OCR pages retain the
+   accepted indexed order, and unindexed pages do not supply lists.
+   Where correspondence cannot be established, the indexed text wins;
+   no missing list is guessed. Standalone article-number page footers
+   are blanked only when corroborated across indexed physical pages,
+   together with corresponding repeated article-number running heads.
+   Unconfirmed numeric locators and meaningful words are retained.
+   Failure to identify a list reliably does not establish that the paper
+   has no references. No additional model calls are needed.
 3. Matches each entry to a project file (`_matching.py`): by the file's
    DOI, by its PDF metadata title and the entry's first author, or by the
    file's first page. Each entry is **found**, **probable** (for example
@@ -204,7 +229,21 @@ verdict shows Python's quote check: quote found (`exact`), quote close
 (`approximate`), quote not found (`rejected`), quote too short (`short`, not
 looked for) or no quote (`missing`); traces keep these statuses and error
 states, so an unquoted model verdict is not presented as verified source
-evidence. Quote validation rejects altered numbers, negations and
+evidence. Structured tool summaries (including saved conversation and
+trace diagnostics) preserve `verdicts` as accepted, quote-checked model
+verdict counts before the display recategorization. Use
+`display_verdicts` for the same counts shown in chat and the saved report:
+unconfirmed positive or partial support is counted under `to check`,
+not under supported or partly supported. `evidence_status_counts` retains
+exact, approximate, missing and other quotation-check states separately.
+Each suitability row and claim trace also records `display_verdict`
+alongside `verdict` and `evidence_status`. Background without a found
+quotation remains background but unrated. A quote found or close match
+is a text-location check, not independent scientific verification.
+Older summaries lacking these fields retain their original semantics;
+do not infer confirmed support from the raw verdict counts.
+
+Quote validation rejects altered numbers, negations and
 common changes of direction, while accepting harmless PDF extraction
 artifacts. When the quote occurs verbatim, the reported source location is
 narrowed from the chunk to the matching line(s). Repeated claim queries use
@@ -299,11 +338,11 @@ reference-resolution pipeline, without changing its lookup precedence.
 Thresholds passed to the shared reference-list extractor as a
 `ReferenceLayout`.
 
-- `REFERENCE_CHARACTERS` (default `100000`): Most characters read after the
-  references heading; long reviews need more than a report does. Allowed
-  range: 1–1000000.
-- `NUMBERED_ENTRIES_MIN` (default `5`): Fewest numbered lines for entries
-  to be split at their numbers. Allowed range: 1–1000.
+- `REFERENCE_CHARACTERS` (default `100000`): Most characters read from the
+  beginning of the reference entries; long reviews need more than a
+  report does. Allowed range: 1–1000000.
+- `NUMBERED_ENTRIES_MIN` (default `5`): Fewest numbered lines in a headed
+  list for entries to be split at their numbers. Allowed range: 1–1000.
 - `RUNNING_LINE_REPEATS` (default `3`): Repetitions that make a short line
   a running head or footer. Allowed range: 1–1000.
 - `RUNNING_LINE_WORDS` (default `12`): Most words of a running head or

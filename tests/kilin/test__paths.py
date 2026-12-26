@@ -31,7 +31,12 @@ class TestRelativePosixPath(unittest.TestCase):
 
     def test_portable_paths_avoid_what_windows_cannot_create(self) -> None:
         self.assertTrue(relative_posix_path("src/code.py", portable=True))
-        for path in ("dir/a:b.py", "notes.", "dir. /x", "trailing /x"):
+        for path in (
+            "dir/a:b.py", "notes.", "dir. /x", "trailing /x",
+            "dir/CON.txt", "aux/data", "LPT9.txt", "COM¹.txt",
+            "dir/CONIN$", "dir/NUL .txt", 'dir/a"b', "dir/a?b",
+            "dir/a*b", "dir/a|b", "dir/a<b", "dir/a>b", "dir/a\x1fb",
+        ):
             with self.subTest(path=path):
                 self.assertTrue(relative_posix_path(path))
                 self.assertFalse(relative_posix_path(path, portable=True))

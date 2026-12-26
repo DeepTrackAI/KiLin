@@ -315,6 +315,14 @@ class TestExclusiveProjectCreation(unittest.TestCase):
                     kilin.prepare_sources_workspace([], "code", path)
         self.assertEqual(self.snapshot(project.root), before)
 
+    def test_junction_creation_destination_is_not_used(self):
+        self.destination.mkdir()
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == self.destination):
+            with self.assertRaises(kilin.WorkspaceOccupiedError):
+                self.create()
+        self.assertEqual(list(self.destination.iterdir()), [])
+
     def test_empty_project_import_is_explicit_and_preserves_settings(self):
         """Separate creation, read-only opening, and explicit importing."""
         project = kilin.prepare_sources_workspace(

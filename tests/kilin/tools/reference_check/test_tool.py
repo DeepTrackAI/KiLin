@@ -440,6 +440,77 @@ class TestReferenceCheckRun(unittest.TestCase):
             ["match_status"], "probable",
         )
 
+    def test_display_verdict_counts_match_reports_and_trace(self) -> None:
+        """Keep quote validation separate from the model's assessment."""
+
+        for verdict, quote, evidence_status, displayed, rated in (
+            ("supported", "Mite Mijalkov, Ehsan Kakaei, Joana B. Pereira",
+             "exact", "supported", True),
+            ("supported", "Mite Mijalkov Ehsan Kakaei Joana B Pereira",
+             "approximate", "supported", True),
+            ("partly supported", "Completely fabricated evidence text.",
+             "rejected", "to check", False),
+            ("supported", "NONE", "missing", "to check", False),
+            ("background", "NONE", "missing", "background", False),
+        ):
+            with self.subTest(verdict=verdict, status=evidence_status):
+                def ask_model(system, prompt, tokens):
+                    """Supply a checked reply for each cited claim."""
+                    return (f"VERDICT: {verdict}\nQUOTE: {quote}\n"
+                            "COMMENT: Assess only citation evidence.")
+
+                # All three claims are checked, including the probable
+                # reference. The latter has no matching author quote.
+                result, context = self._run_model(
+                    ask_model, max_listed=5, focus_claims=False,
+                    retry_passages=0,
+                )
+                summary = result.summary
+                rows = summary["suitability"]
+                records = [
+                    call.kwargs["data"]
+                    for call in context.trace.emit.call_args_list
+                    if call.args[0] == "tool.reference_check.claim"
+                ]
+                self.assertEqual(len(rows), 3)
+                self.assertEqual(summary["verdicts"], {verdict: 3})
+                self.assertEqual(sum(summary["display_verdicts"].values()), 3)
+                self.assertEqual(
+                    sum(summary["evidence_status_counts"].values()), 3
+                )
+                self.assertEqual(
+                    summary["unconfirmed"],
+                    summary["display_verdicts"].get("to check", 0),
+                )
+                for row, record in zip(rows, records):
+                    self.assertEqual(row["verdict"], record["verdict"])
+                    self.assertEqual(
+                        row["display_verdict"], record["display_verdict"]
+                    )
+                    self.assertEqual(
+                        row["evidence_status"], record["evidence_status"]
+                    )
+                    if row["reference"] == 2:
+                        self.assertEqual(
+                            row["evidence_status"], evidence_status
+                        )
+                        self.assertEqual(row["display_verdict"], displayed)
+                        self.assertEqual(row["stars"] is not None, rated)
+                    self.assertEqual(
+                        record["suitability"] is not None,
+                        row["stars"] is not None,
+                    )
+                report = (self.root / summary["report"]).read_text(
+                    encoding="utf-8"
+                )
+                for category, count in summary["display_verdicts"].items():
+                    self.assertIn(f"{count} {category}", result.answer)
+                    self.assertIn(f"{count} {category}", report)
+                if evidence_status == "approximate":
+                    self.assertIn("quote close", result.answer)
+                    self.assertIn("Quote close:", report)
+                self.assertEqual(context.ask_model.call_count, 3)
+
     def test_all_checked_stars_appear_when_chat_limit_allows(self) -> None:
         result, _ = self._run(
             (Path("paper.md"), "named", False), max_listed=5,
@@ -914,6 +985,60 @@ class TestReferenceCheckRun(unittest.TestCase):
         self.assertIn("No reference list was chosen", result.answer)
         self.assertNotIn("references", result.summary)
 
+    def test_untitled_supplement_verifies_its_citing_claim(self) -> None:
+        main_body, entries = PAPER.split("References\n")
+        first, rest = entries.split("2. Mijalkov", 1)
+        second, rest = ("2. Mijalkov" + rest).split("3. Chang", 1)
+        supplement = (
+            second.replace("2. Mijalkov", "1. Mijalkov", 1)
+            + first.replace("1. Sporns", "2. Sporns", 1)
+            + "3. Chang" + rest
+        )
+        self.chunks[0] = chunk(
+            "p1", main_body + entries
+            + "\nThe supplement uses the graph software [1].\n\n"
+            + supplement, path="paper.md",
+        )
+
+        def ask_model(system: str, prompt: str, tokens: int) -> str:
+            """Check the selected claim and return a supported quotation."""
+            self.assertIn("The supplement uses the graph software", prompt)
+            self.assertNotIn("We followed the protocol", prompt)
+            return (
+                "VERDICT: supported\n"
+                "QUOTE: BRAPH: A graph theory software for the analysis "
+                "of brain connectivity\nCOMMENT: Correct work."
+            )
+
+        result, context = self._run(
+            (Path("paper.md"), "named", False), choose=Mock(return_value=1),
+            ask=ask_model, verify=True, retry_passages=False,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["claims_checked"], 1)
+        self.assertEqual(result.summary["citations"], 1)
+        self.assertEqual(result.summary["uncited"], [2, 3, 4, 5])
+        context.ask_model.assert_called_once()
+        report = (self.root / result.summary["report"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("The supplement uses the graph software", report)
+        self.assertNotIn("We followed the protocol", report)
+
+    def test_adjacent_lists_without_body_are_not_assessed(self) -> None:
+        body, entries = PAPER.split("References\n")
+        self.chunks[0] = chunk(
+            "p1", body + entries + "\n" + entries, path="paper.md",
+        )
+        result, context = self._run_with_choice(
+            Mock(return_value=1), "check paper.md", verify=True,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["claims_checked"], 0)
+        self.assertEqual(result.summary["uncited"], [])
+        self.assertIn("citations and claims were not assessed", result.answer)
+        context.ask_model.assert_not_called()
+
     def _run_with_choice(
         self, choose: object, question: str, **settings: object
     ) -> tuple[object, SimpleNamespace]:
@@ -1179,6 +1304,42 @@ class TestReferenceCheckRun(unittest.TestCase):
         network.assert_not_called()
         self.assertEqual(context.confirm.call_count, 1)
         self.assertIn("declined", result.summary["lookup_note"])
+
+    def test_unheaded_parenthesis_list_keeps_matching_and_citations(self):
+        """Match references without counting the bibliography as citations."""
+
+        body, refs = PAPER.split("References\n")
+        for number in range(1, 6):
+            refs = refs.replace(f"{number}. ", f"{number}) ", 1)
+        self.chunks[0] = chunk("p1", body + refs, path="paper.md")
+        result, context = self._run(
+            (Path("paper.md"), "named", False), verify=False,
+        )
+        self.assertEqual(result.summary["references"], 5)
+        self.assertEqual(result.summary["numbers_printed"], 5)
+        self.assertEqual(result.summary["found"], 1)
+        self.assertEqual(result.summary["probable"], 1)
+        self.assertEqual(result.summary["citations"], 4)
+        self.assertEqual(result.summary["uncited"], [5])
+        context.ask_model.assert_not_called()
+
+    def test_protocol_with_identifiers_is_not_a_reference_list(self):
+        """Report uncertain detection without interpreting instructions."""
+
+        protocol = "".join(
+            f"{n}) Follow the measurement procedure described in "
+            f"https://doi.org/10.1000/example{n}.\n"
+            for n in range(1, 7)
+        )
+        self.chunks[0] = chunk("p1", protocol, path="paper.md")
+        result, context = self._run(
+            (Path("paper.md"), "named", False), verify=False,
+        )
+        self.assertIn("no reference list", result.answer)
+        self.assertIn("reliably", result.answer)
+        self.assertIsNone(result.summary["report"])
+        self.assertFalse((self.root / "outputs").exists())
+        context.ask_model.assert_not_called()
 
     def test_paper_without_reference_list(self) -> None:
         self.chunks[0] = chunk("p1", "Just text [1] here.\n", path="paper.md")

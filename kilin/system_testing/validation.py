@@ -501,7 +501,7 @@ class _SourceHistory:
                 for name in sorted(dirs + files):
                     path = Path(parent) / name
                     relative = path.relative_to(self.root).as_posix()
-                    if path.is_symlink():
+                    if path.is_symlink() or path.is_junction():
                         recording.issue("source.link", "Linked source path.",
                                         relative)
                         if name in dirs:

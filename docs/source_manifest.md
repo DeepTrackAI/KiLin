@@ -141,10 +141,11 @@ has origin `user` with `rule: null`, or `rule` with a syntactically valid rule
 identifier. A suppression records an exact edge independently of rule version.
 
 File identities are exact POSIX-style paths relative to the project's
-`sources/` directory. Reject absolute file paths, traversal, noncanonical separators,
-control characters, trailing dots/spaces and portable case/Unicode aliases,
-including aliased directory components. Live selection uses the same scanner
-and recorded explicit imports/versions as RAG. Linked or escaping descendants
+`sources/` directory. Reject absolute file paths, traversal, noncanonical
+separators, Windows device names (including with extensions), forbidden
+Windows characters, control characters, trailing dots/spaces and portable
+case/Unicode aliases, including aliased directory components. Live selection
+uses the same scanner and recorded explicit imports/versions as RAG. Linked or escaping descendants
 are not permitted. An incomplete scan cannot serve as a deletion list.
 
 The saved root binding must be exactly `{"base": "project", "path": "sources"}`.

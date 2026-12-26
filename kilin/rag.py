@@ -282,7 +282,7 @@ from kilin.repository import (
     compare_repository_manifests,
     scan_repository,
 )
-from kilin.retrievals.document_reading import estimate_tokens, named_paths
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.evidence_budget import (
     COVERAGE_EXHAUSTIVE,
     EvidenceLimits,
@@ -399,6 +399,10 @@ from kilin.sources._text_cache import (
     _cached_pdf_source, _read_text_cache, _source_extraction_report,
     _source_from_text_cache, _source_text_cache_entry, _write_text_cache,
 )
+from kilin._document_resolution import (
+    DocumentResolution, DocumentResolutionError, resolve_documents,
+    has_document_antecedent, is_output_revision,
+)
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
     EarlierTurn,
@@ -413,7 +417,7 @@ from kilin.tools._registry import _tool_identity, registered_tools
 from kilin.tools._shared.model_results import incomplete_notice
 from kilin.tools._shared.planning import _record_choice
 from kilin.tools._shared.choose_document import (
-    _COMPARISON, _MULTIPLE_TARGETS, document_scope,
+    _COMPARISON, _MULTIPLE_TARGETS,
 )
 from kilin.tools._shared.enough_evidence import passages_answer
 from kilin.tool_settings import with_project_settings
@@ -508,7 +512,7 @@ CODE_PATH_LANGUAGES: Final[str] = "python-matlab-js-r"
 # Code-graph semantics are independent of retrieval text and source-unit
 # formats. Invalidate graphs built before files sharing a module name, such
 # as pkg/utils.py and pkg/utils.js, got distinct names (issue 188).
-CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v3"
+CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v4"
 _GRAPH_SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".ipynb", ".m", ".js", ".r"}
 )
@@ -2386,6 +2390,23 @@ class RAGSession:
                 turn_id=turn_id,
             )
 
+            revision_only = (
+                intent.tool is None and historical_topic is None
+                and is_output_revision(question)
+            )
+            if revision_only:
+                previous = next((
+                    number for number in range(len(self.turns), 0, -1)
+                    if number not in excluded_turn_ids
+                ), None)
+                if previous is not None:
+                    history_ids = sorted(set((*history_ids, previous)))
+                mode = RETRIEVAL_MODE_NONE
+                effective["source_resolution"] = DocumentResolution(
+                    "output_only", reason="answer revision",
+                    antecedents=(previous,) if previous else (),
+                ).record()
+
             evidence: tuple[Evidence, ...] = ()
             source_turns: list[int] = []
             if mode == RETRIEVAL_MODE_REUSE:
@@ -2468,21 +2489,90 @@ class RAGSession:
             operation_view = None
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
             live_workspace = isinstance(self.project, QAProject)
+            stop_answer = (
+                "There is no earlier answer to revise."
+                if revision_only and not history_ids else None
+            )
+            resolution_scope = SourceScope()
+            if intent.tool is None and mode in (
+                RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
+                RETRIEVAL_MODE_REUSE,
+            ):
+                scope_request = ToolRequest(
+                    question, question,
+                    earlier=self._earlier_turns(
+                        replace(decision, refers_back=True),
+                        excluded_turn_ids=excluded_turn_ids,
+                    ) if has_document_antecedent(
+                        question,
+                    ) else self._earlier_turns(
+                        decision, excluded_turn_ids=excluded_turn_ids,
+                    ),
+                )
+                try:
+                    if live_workspace:
+                        operation_view = self._ordinary_source_view(
+                            scope_request, intent,
+                            route_scope=mode == RETRIEVAL_MODE_SEARCH,
+                            record=effective,
+                        )
+                        resolution_scope = operation_view.operation.scope
+                    else:
+                        resolution = resolve_documents(
+                            scope_request, self._ask_router,
+                            list(dict.fromkeys(
+                                chunk.path for chunk in self.chunks
+                            )),
+                            cards=self._card_metadata(),
+                            authors=not intent.prefer_source_code,
+                            route=mode == RETRIEVAL_MODE_SEARCH,
+                        )
+                        effective["source_resolution"] = resolution.record()
+                        resolution_scope = resolution.scope()
+                    if mode == RETRIEVAL_MODE_DOCUMENT and (
+                        len(resolution_scope.paths) > 1
+                        or resolution_scope.mode == "preferred"
+                    ):
+                        raise DocumentResolutionError(DocumentResolution(
+                            "ambiguous", resolution_scope.paths,
+                            "Complete-document reading needs one document.",
+                        ))
+                except DocumentResolutionError as error:
+                    resolution = error.decision
+                    if resolution.status != "output_only":
+                        stop_answer = resolution.message()
+                    mode = RETRIEVAL_MODE_NONE
+                    operation_view = None
+                    if (effective.get("source_resolution", {}).get("status")
+                            != resolution.status):
+                        previous_record = effective.get(
+                            "source_resolution", {}
+                        )
+                        effective["source_resolution"] = resolution.record(
+                            revision=previous_record.get("semantic_revision"),
+                            index_generation=previous_record.get(
+                                "index_generation"
+                            ),
+                        )
+                    effective["retrieval_mode"] = mode
+                trace.emit(
+                    "retrieval.document_resolution", component="retrieval",
+                    data=effective["source_resolution"], turn_id=turn_id,
+                )
             if mode == RETRIEVAL_MODE_REUSE:
                 previous_turns = [self.turns[number - 1]
                                   for number in source_turns]
-                if live_workspace and intent.tool is None:
-                    operation_view = self._ordinary_source_view(
-                        ToolRequest(
-                            question, question,
-                            earlier=self._earlier_turns(
-                                decision, excluded_turn_ids=excluded_turn_ids
-                            ),
-                        ), intent,
-                    )
+                if operation_view is not None:
                     previous_turns = self._current_evidence_turns(
                         previous_turns, operation_view,
                     )
+                elif resolution_scope.mode == "restricted":
+                    previous_turns = [
+                        replace(turn, evidence=tuple(
+                            item for item in turn.evidence
+                            if item.path in resolution_scope.paths
+                        )) for turn in previous_turns
+                    ]
                 evidence = _merge_evidence(
                     [turn.evidence for turn in previous_turns]
                 )
@@ -2509,12 +2599,6 @@ class RAGSession:
                 # A document the question names, or the one the earlier
                 # turns discussed, limits the search (see ``_retrieve``).
                 # The candidates are the indexed files in index order.
-                request = ToolRequest(
-                    question, search_text,
-                    earlier=self._earlier_turns(
-                        decision, excluded_turn_ids=excluded_turn_ids
-                    ),
-                )
                 source_limits = None
                 source_report: dict[str, object] = {}
                 if intent.grouped and not live_workspace:
@@ -2535,31 +2619,8 @@ class RAGSession:
                     or _COMPARISON.search(question)
                     or _MULTIPLE_TARGETS.search(question)
                 )
-                if live_workspace and intent.tool is None:
-                    operation_view = self._ordinary_source_view(
-                        request, intent, route_scope=True, compare=comparison,
-                    )
-                    scope = operation_view.operation.scope.paths
-                    scope_mode = operation_view.operation.scope.mode
-                else:
-                    scope, _ = document_scope(
-                        request, self._ask_router,
-                        list(dict.fromkeys(
-                            chunk.path for chunk in self.chunks
-                        )),
-                        self._card_metadata(),
-                        authors=not intent.prefer_source_code,
-                    )
-                    if (source_limits is not None
-                            and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            and all_sources
-                            and len(scope) == 1):
-                        scope = ()
-                    scope_mode = (
-                        "project" if not scope else
-                        "preferred" if comparison and len(scope) == 1 else
-                        "restricted"
-                    )
+                scope = resolution_scope.paths
+                scope_mode = resolution_scope.mode
                 # The query embedding is shared by initial and wider
                 # hybrid retrieval. Source-first already selects passages
                 # within its full hard budget, so it never widens here.
@@ -2856,6 +2917,28 @@ class RAGSession:
                             coverage_notice = "Coverage incomplete: " + (
                                 shortfall[0].lower() + shortfall[1:]
                             )
+                    # A file-level coverage count does not establish an
+                    # exhaustive inventory of the entities inside it.
+                    if (intent.intent_id == "report_generation"
+                            and {"passages", "tokens"}.intersection(
+                                coverage["limits_hit"]
+                            )):
+                        content_note = (
+                            "Content coverage limited: the evidence budget "
+                            "excluded passages. Represented sources do not "
+                            "establish a complete inventory of people or "
+                            "items within those files."
+                        )
+                        coverage_notice = " ".join(filter(None, (
+                            coverage_notice, content_note,
+                        )))
+                        resolved_guidance = " ".join(filter(None, (
+                            resolved_guidance,
+                            content_note,
+                            "Report only the represented items and do not "
+                            "claim complete coverage.",
+                        )))
+                        effective["answer_guidance"] = resolved_guidance
                 report_phase(
                     ANSWER_PHASE_EVIDENCE_READY,
                     message=f"{found} references found",
@@ -2869,27 +2952,31 @@ class RAGSession:
                     ANSWER_PHASE_RETRIEVING,
                     message="Finding the document to read",
                 )
-                if live_workspace and intent.tool is None:
-                    operation_view = self._ordinary_source_view(
-                        ToolRequest(
-                            question, search_text,
-                            earlier=self._earlier_turns(
-                                decision, excluded_turn_ids=excluded_turn_ids
-                            ),
-                        ), intent,
-                    )
                 selection = self._read_document(
                     search_text,
                     intent.max_tokens,
                     retrieval_count,
                     trace_turn_id=turn_id,
                     **({"view": operation_view} if operation_view is not None
-                       else {}),
+                       else {"operands": resolution_scope.paths}
+                       if resolution_scope.paths else {}),
                 )
                 if selection is None:
                     evidence = ()
                 else:
                     evidence = _document_evidence(selection)
+                    if resolution_scope.mode == "project":
+                        effective["source_resolution"] = DocumentResolution(
+                            "restricted", (selection.path,), selection.reason,
+                        ).record(
+                            revision=operation_view.operation.revision
+                            if operation_view is not None else None,
+                            index_generation=(
+                                operation_view.operation.inventory
+                                .index_generation
+                                if operation_view is not None else None
+                            ),
+                        )
                     effective["document"] = {
                         **_document_data(selection),
                         "max_tokens": intent.max_tokens,
@@ -2908,6 +2995,34 @@ class RAGSession:
                     skipped=True,
                 )
 
+            if (
+                intent.tool is None and not evidence
+                and stop_answer is None
+                and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
+                             RETRIEVAL_MODE_REUSE)
+                and (resolution_scope.mode != "project"
+                     or paper_request(question)
+                     or asks_for_all_sources(
+                         question,
+                         allow_implicit_documents=(
+                             not intent.prefer_source_code
+                         ),
+                     ))
+            ):
+                stop_answer = (
+                    "The requested documents have no current searchable "
+                    "evidence for this operation. Their contents cannot "
+                    "be assessed. Refresh or re-select the sources."
+                )
+                previous_record = effective.get("source_resolution", {})
+                effective["source_resolution"] = DocumentResolution(
+                    "unavailable", resolution_scope.paths,
+                    "No current searchable evidence.",
+                ).record(
+                    revision=previous_record.get("semantic_revision"),
+                    index_generation=previous_record.get("index_generation"),
+                )
+                coverage_notice = ""
             self._verify_source_paths(item.path for item in evidence)
             if operation_view is not None:
                 self._check_index_generation(operation_view)
@@ -2943,6 +3058,9 @@ class RAGSession:
             memory_recall_checked = False
             if (
                 intent.tool is None
+                and stop_answer is None
+                and effective.get("source_resolution", {}).get("status")
+                != "output_only"
                 and config.conversation_memory.enabled
                 and intent.memory_read
             ):
@@ -3062,7 +3180,11 @@ class RAGSession:
                 )
 
             self._validate_frozen_sources()
-            if intent.tool is not None:
+            if stop_answer is not None:
+                answer = stop_answer
+                if token_callback is not None:
+                    stream_token(answer)
+            elif intent.tool is not None:
                 # The tool, not the answering model, writes the answer.
                 incomplete_thoughts: list[str] = []
                 incomplete_answers: list[str] = []
@@ -3101,6 +3223,10 @@ class RAGSession:
                     for item in result.evidence
                 )
                 effective["tool"] = result.summary
+                if "source_resolution" in result.summary:
+                    effective["source_resolution"] = result.summary[
+                        "source_resolution"
+                    ]
                 if result.summary.get("status") in ("incomplete", "partial"):
                     effective["completion"] = {
                         key: result.summary[key]
@@ -3328,6 +3454,9 @@ class RAGSession:
             summary = None
             if (
                 use_router
+                and stop_answer is None
+                and effective.get("source_resolution", {}).get("status")
+                not in ("ambiguous", "unresolved", "unavailable")
                 and not (
                     intent.tool is None
                     and intent.history_policy == HISTORY_POLICY_NONE
@@ -5904,6 +6033,7 @@ class RAGSession:
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,
         *, compare: bool = False, route_scope: bool = False,
+        record: dict[str, object] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
 
@@ -5914,10 +6044,14 @@ class RAGSession:
         intent: Intent
             Effective ordinary-intent retrieval settings.
         compare: bool, optional
-            Existing source-first comparison preference. Defaults to False.
+            Existing caller hint for source-first coverage. Documentary
+            scope is determined by the request, not this hint.
         route_scope: bool, optional
             Use the existing document-scope router for search. Document
-            reading and reuse need no additional model call. Defaults to False.
+            reading and reuse need no additional model call. Defaults to
+            False.
+        record: dict, optional
+            Turn parameters to receive the resolution and generation.
 
         Returns
         -------
@@ -5936,57 +6070,27 @@ class RAGSession:
         known = tuple(dict.fromkeys((*selected, *(
             Path(item.path) for item in inspection.inactive_files
         ))))
-        # Include unavailable selected operands (and known removed paths)
-        # in naming, so an unavailable target does not become project-wide.
-        # Code is named after what it does, so code questions read no
-        # author names ("a tool's output" is not a paper by Tool, #222).
-        named = named_paths(
-            request.question, known, authors=not intent.prefer_source_code
+        resolution = resolve_documents(
+            request, self._ask_router, known, selected=selected,
+            cards=self._card_metadata(view=project_view),
+            authors=not intent.prefer_source_code, route=route_scope,
         )
-        if any(path not in selected for path in named):
-            raise SourceViewConflict("Named source is no longer selected.")
-        # An explicit physical operand may be a dependent file even in a
-        # paper-oriented question. Keep document discovery strict, but use
-        # physical lookup for the named operands of this ordinary answer.
-        if bibliography_lookup(request.question, named):
+        if record is not None:
+            record["source_resolution"] = resolution.record(
+                revision=project_view.operation.revision,
+                index_generation=inventory.index_generation,
+            )
+        scope = resolution.scope()
+        if bibliography_lookup(request.question, scope.paths):
             policy = replace(policy, purpose="lookup", grouped=False)
-            project_view = resolve_source_view(inspection, inventory, policy)
-        elif named and any(path not in project_view.targets for path in named):
+        elif scope.paths and any(
+            path not in project_view.targets for path in scope.paths
+        ):
+            # A named dependent file is an explicit physical operand,
+            # never another independent publication candidate.
             policy = replace(policy, purpose="lookup", grouped=False,
                              related_evidence=(), related_lookup=())
-            return resolve_source_view(
-                inspection, inventory, policy,
-                SourceScope("restricted", tuple(named)),
-            )
-        scope, _ = document_scope(
-            request, self._ask_router if route_scope else _all_documents,
-            list(known), self._card_metadata(view=project_view),
-            authors=not intent.prefer_source_code,
-        )
-        if named and not set(named) <= set(scope):
-            # An unresolved comparison target must not erase the known
-            # operand. Ineligible explicit documentary targets fail below.
-            scope = named
-        if not named and asks_for_all_sources(
-            request.question,
-            allow_implicit_documents=not intent.prefer_source_code,
-        ):
-            scope = ()
-        if not scope:
-            return project_view
-        if any(path not in selected for path in scope):
-            raise SourceViewConflict(
-                "Referenced source is no longer selected."
-            )
-        if (policy.purpose == "document"
-                and not paper_request(request.question)
-                and any(path not in project_view.targets for path in scope)):
-            policy = replace(policy, purpose="lookup", grouped=False)
-        mode = ("preferred" if compare and len(scope) == 1
-                and policy.purpose == "document" else "restricted")
-        return resolve_source_view(
-            inspection, inventory, policy, SourceScope(mode, tuple(scope)),
-        )
+        return resolve_source_view(inspection, inventory, policy, scope)
 
     def _current_evidence_turns(
         self: RAGSession, turns: Sequence[ConversationTurn], view: SourceView,
@@ -6711,10 +6815,15 @@ class RAGSession:
                 for index, item in enumerate(selected.items, start=1)
             )
             if source_report is not None:
+                # The initial source-first selection can discard passages
+                # before the final allocator ever sees them.
+                hits = set(selected.limits_hit)
+                if source_metadata.get("initial_passage_limit_hit"):
+                    hits.add("passages")
                 source_report.update(
                     {
                         "budget_omitted": selected.omitted,
-                        "budget_limits_hit": selected.limits_hit,
+                        "budget_limits_hit": tuple(sorted(hits)),
                         "budget_estimated_tokens": selected.estimated_tokens,
                     }
                 )
@@ -7278,6 +7387,8 @@ class RAGSession:
             ],
             fixed_suggestions=self._behavior_config().suggestions,
             source_view=source_host.bind,
+            source_discovery=source_host.discover,
+            record_source_resolution=source_host.record_resolution,
             validate_publication=lambda: self._validate_frozen_sources(
                 rehash=True
             ),
@@ -7316,6 +7427,11 @@ class RAGSession:
         ):
             try:
                 result = run_tool(use, request, context)
+                if source_host.resolution is not None:
+                    result = replace(result, summary={
+                        **result.summary,
+                        "source_resolution": source_host.resolution,
+                    })
                 source_host.validate()
                 if not source_host.bound:
                     self._verify_source_paths(
@@ -7458,6 +7574,7 @@ class RAGSession:
                     pdf_extractions=tuple(
                         item.pdf_extraction for item in turn.evidence
                     ),
+                    source_resolution=turn.parameters.get("source_resolution"),
                 )
             )
         return tuple(earlier)
@@ -7740,8 +7857,17 @@ class RAGSession:
                 full_passages, chosen, count=count, per_source=per_source,
             )
         if metadata is not None:
+            chosen_paths = set(chosen)
+            initial_passage_limit_hit = (
+                groups is None and len(passages) >= count
+                and len({
+                    item.chunk.identifier for item in full_passages
+                    if item.chunk.path in chosen_paths
+                }) > count
+            )
             metadata.update(
                 {
+                    "initial_passage_limit_hit": initial_passage_limit_hit,
                     "selected_sources": tuple(chosen),
                     "candidate_sources": tuple(
                         item.path for item in available
@@ -7871,6 +7997,7 @@ class RAGSession:
         *,
         trace_turn_id: str | None = None,
         view: SourceView | None = None,
+        operands: tuple[Path, ...] = (),
     ) -> DocumentSelection | None:
         """Choose one document for a question and select its chunks.
 
@@ -7891,6 +8018,8 @@ class RAGSession:
             Frozen source scope; only eligible target documents can be
             selected for complete-document reading. Grouped views require
             source-first retrieval, not complete-document reading.
+        operands: tuple[pathlib.Path, ...], optional
+            Exact operands for non-workspace callers without a source view.
 
         Returns
         -------
@@ -7915,7 +8044,7 @@ class RAGSession:
             )
         ):
             return None
-        allowed = None
+        allowed = frozenset(operands) if operands else None
         if view is not None:
             self._check_index_generation(view)
             members = set(rank_members(view))
@@ -7935,7 +8064,7 @@ class RAGSession:
         ):
             ranked = self._rank_everything(
                 question, trace_turn_id,
-                **({"allowed": allowed} if view is not None else {}),
+                **({"allowed": allowed} if allowed is not None else {}),
             )
             if view is not None and view.operation.scope.mode == "preferred":
                 ranked.sort(
@@ -7948,8 +8077,11 @@ class RAGSession:
                 ranked,
                 max_tokens=max_tokens,
                 top=retrieval_count or self.project.profile.retrieval_count,
-                **({"path": next(iter(allowed))} if allowed is not None
-                   and len(allowed) == 1 else {}),
+                **({"path": view.operation.scope.paths[0]}
+                   if view is not None
+                   and len(view.operation.scope.paths) == 1
+                   else {"path": next(iter(allowed))}
+                   if allowed is not None and len(allowed) == 1 else {}),
                 **({"include_bibliographies":
                     view.operation.policy.purpose == "lookup"}
                    if view is not None else {}),
@@ -9315,27 +9447,6 @@ def _document_message(selection: DocumentSelection | None) -> str:
         f"Reading the {len(selection.chunks)} most relevant of "
         f"{selection.total_chunks} parts of {name}"
     )
-
-
-def _all_documents(system: str, prompt: str, tokens: int) -> str:
-    """Use deterministic document scope without asking another model.
-
-    Parameters
-    ----------
-    system: str
-        Unused scope-router system instruction.
-    prompt: str
-        Unused ambiguous-scope question.
-    tokens: int
-        Unused response length limit.
-
-    Returns
-    -------
-    str
-        Project-wide scope for unresolved, non-explicit wording.
-
-    """
-    return "ALL"
 
 
 def _selected_groups(

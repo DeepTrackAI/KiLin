@@ -133,6 +133,7 @@ from kilin.source_views import (
 )
 
 if TYPE_CHECKING:
+    from kilin._document_resolution import DocumentResolution
     from kilin.chunking import Chunk
     from kilin.sources import SourceFile
     from kilin.sources._extraction import PdfPageExtraction
@@ -205,6 +206,9 @@ class EarlierTurn:
     pdf_extractions: tuple[PdfPageExtraction | None, ...], optional
         Original PDF page extraction metadata for the saved passages.
         Defaults to an empty tuple when not supplied.
+    source_resolution: mapping | None, optional
+        Saved documentary resolution, if present. No access authority;
+        the next operation validates any referenced operands anew.
 
     """
 
@@ -222,6 +226,7 @@ class EarlierTurn:
     sections: tuple[str | None, ...] = ()
     symbols: tuple[str | None, ...] = ()
     pdf_extractions: tuple[PdfPageExtraction | None, ...] = ()
+    source_resolution: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,6 +504,12 @@ class ToolContext:
         run. None when the host cannot provide these services. A tool
         requiring them must fail explicitly, not fall back to ``rank`` or
         ``chunks``.
+    source_discovery: Callable | None, optional
+        Discover accepted view identities and identifying card metadata
+        without binding passage services or ranking.
+    record_source_resolution: Callable | None, optional
+        Record a serializable documentary decision against the captured
+        source generation; never authorizes future evidence reuse.
 
     """
 
@@ -531,6 +542,13 @@ class ToolContext:
         Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
     ) = None
     validate_publication: Callable[[], None] | None = None
+    source_discovery: Callable[[
+        SourcePolicy,
+    ], tuple[SourceView, tuple[Path, ...],
+             Mapping[Path, Mapping[str, str]]]] | None = None
+    record_source_resolution: Callable[[DocumentResolution], None] | None = (
+        None
+    )
 
 
 def require_source_services(

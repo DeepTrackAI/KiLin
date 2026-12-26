@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 from typing import Protocol
@@ -38,13 +38,12 @@ from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    resolved_search_sources, unindexed_sources,
 )
-from kilin.retrievals.document_reading import dominant_path
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolResult, ToolSourceServices,
 )
-from kilin.tools._shared.choose_document import document_scope
+from kilin._document_resolution import DocumentResolutionError
 from kilin.tools._shared.terms import (
     CATEGORIES_REPLY_TOKENS,
     TERMS_REPLY_TOKENS,
@@ -320,7 +319,23 @@ def collect_mentions(
     """
 
     trace = context.trace
-    sources = search_sources(request, context)
+    # Resolve source operands before asking any model for search terms.
+    # A filename directly following "mentions of" is the literal target;
+    # a separately named file following "in" is still a source operand.
+    scope_question = re.sub(
+        r"(\b(?:mentions?|occurrences?|instances?)\s+of\s+)"
+        r'(?:"[^"]+"|“[^”]+”|`[^`]+`|[\w./-]+\.[\w.-]+)',
+        r"\1literal search term", request.question, flags=re.I,
+    )
+    try:
+        sources, resolution = resolved_search_sources(
+            replace(request, question=scope_question), context,
+        )
+    except DocumentResolutionError as error:
+        context.done("Unresolved document", evidence_count=0)
+        return ToolResult(error.decision.message(), (), {
+            "name": tool, "source_resolution": error.decision.record(),
+        })
     if not sources.view.targets:
         sources.validate()
         context.done("No eligible sources", evidence_count=0)
@@ -374,51 +389,20 @@ def collect_mentions(
         )
 
     indexed = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
-    eligible = set(indexed)
-    named, scoped_by = document_scope(
-        request, context.ask_router, list(sources.view.targets)
-    )
-    file_terms = [
-        term
-        for term in terms
-        if any(_names_file(term, path) for path in named)
-    ]
+    scope = (list(resolution.paths)
+             if resolution.status == "restricted" else [])
+    file_terms = [term for term in terms
+                  if any(_names_file(term, path) for path in scope)]
     if file_terms and len(file_terms) < len(terms):
-        # "MRI in smith2020": the file is the scope.
         terms = tuple(term for term in terms if term not in file_terms)
         summary["terms"] = list(terms)
         summary["terms_as_scope"] = file_terms
-
-    # A file named by the only terms is something to find instead.
-    scope = [
-        path
-        for path in named
-        if not any(_names_file(term, path) for term in terms)
-    ]
     scope_note = None
     if scope:
         scope_note = (
             f"Scanned only {', '.join(path.name for path in scope)}, "
-            f"{scoped_by}."
+            f"{resolution.reason}."
         )
-        if scoped_by != "named in the question":
-            scope_note += " Name the file to scan a different one."
-    elif document and eligible:
-        # A described document ("the Smith paper") is the file that
-        # dominates a search for the description.
-        path = dominant_path(
-            [result for result in sources.rank(document)
-             if result.chunk.path in eligible][: context.retrieval_count]
-        )
-        if path is not None:
-            scope = [path]
-            scope_note = (
-                f"Scanned only {path.name}, the best match for "
-                f"“{document}”. Name the file to scan a different one."
-            )
-
-    if scope:
-        sources = restrict_sources(context, sources, scope)
     if not sources.chunks:
         sources.validate()
         summary["unsearchable_files"] = [

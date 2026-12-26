@@ -112,12 +112,20 @@ qualifier after a colon: their file type when that tells them apart
 (`pkg/utils.py` and `pkg/utils.js` give `pkg.utils:py.helper` and
 `pkg.utils:js.helper`), otherwise their whole path (`a.b.py` and `a/b.py`
 give `a.b:a.b.py` and `a.b:a/b.py`). All other names are unchanged.
-Language extensions still read and resolve plain names, per language;
-`build_code_graph` qualifies afterwards the names a colliding file defines
-and the relation targets naming them, but only when exactly one colliding
-file, in a language the caller can reach, defines the target. A file's
-own module name as a target names the other file sharing it, as when
-`index.html` loads `index.js`. Ambiguous references stay as written.
+Language extensions match plain names within their declared reachability.
+Prefixed calls preserve the target language's qualified identity before
+the relation is emitted: even when MATLAB and Python define the same
+module and function, an explicit `py.` call can reach only Python.
+Multiple physical Python owners (including notebooks) remain ambiguous.
+An unresolved reference keeps its spelling unless that spelling is already
+a graph entity identity; then an explicit `unresolved:` label prevents a
+false graph hop to that entity.
+Literal HTML script and R source imports resolve the exact selected path,
+not another file with the same module spelling; missing paths remain
+unresolved. Remaining plain relation targets use only the caller's
+plain-call languages, not languages reachable exclusively by a prefix.
+The graph format advances to v4 so that previously stored v3 relations
+are rebuilt on the next graph-enabled index refresh.
 Matching names against question words uses the plain name (`plain_name`),
 so `pkg.utils:py` still matches "utils";
 `module_names(path)` lists the three forms a file's module can take.
@@ -177,8 +185,15 @@ because they use a question's words more often.
 Retrieval resolves an explicit source scope before ranking. A `project`
 scope considers eligible project-wide members; a `preferred` scope
 prioritizes explicit operands while permitting other eligible candidates;
-a `restricted` scope admits only the authorized members. Semantic, lexical,
-card and graph ranking and subsequent context expansion must stay within
+a `restricted` scope admits only the authorized members. The shared
+documentary resolver distinguishes these scopes from negative decisions
+(ambiguous, unresolved or unavailable documents) and output-only operations.
+Explicit operands restrict the scope unless the request explicitly invites
+other candidates. Missing operands never authorize a broader search.
+Resolution identifies paths using metadata before opening a bound view;
+current selection, policy and the operation snapshot still determine
+authorization. Semantic, lexical, card and graph ranking and subsequent
+context expansion must stay within
 that membership. Related helpers, tests, documentation and alternatives
 can contribute only when admitted by the resolved view. The complete
 eligible semantic ranking can be reused without another embedding call.
@@ -534,6 +549,19 @@ silently shortening evidence. Each token estimate includes the actual
 citation header, source-relative path and provenance label, and follows
 `document_reading.estimate_tokens` (one token per four characters, rounded
 up). This **is not** exact tokenizer or total conversation accounting.
+
+A source is represented if at least one original passage reaches the
+answer, not if its entire content was read. A compound PDF may contain
+many people, applications, or experiments. Even if every requested file
+is represented, not all of those records need be present. The coverage
+diagnostics include the initial passage-selection cap as well as final
+allocation limits; the former can exclude passages before final token
+budgeting. When `report_generation` hits a passage or token limit, the
+answering prompt and returned answer state that content coverage is
+limited and that the report is not an exhaustive inventory. This does
+not change retrieval quotas or supply missing content. For a complete
+inventory, a separately planned full-document reading workflow with
+explicit item-level coverage is needed.
 
 ### Per-intent source-first configuration
 

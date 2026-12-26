@@ -455,6 +455,31 @@ def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
 
     """
 
+    selected = {
+        path for _, _, candidates in _explicit_mentions(text, paths)
+        for path in candidates
+    }
+    return [path for path in paths if path in selected]
+
+
+def _explicit_mentions(
+    text: str, paths: Sequence[Path],
+) -> list[tuple[int, int, tuple[Path, ...]]]:
+    """Keep distinct filename spans and their equally specific candidates.
+
+    Parameters
+    ----------
+    text: str
+        Normalized case-folded question, with POSIX separators.
+    paths: Sequence[pathlib.Path]
+        Known paths, including unavailable names.
+
+    Returns
+    -------
+    list of tuple
+        Start, end and ordered candidates for each accepted mention.
+
+    """
     text = unicodedata.normalize("NFC", text)
     full_names: dict[str, set[Path]] = {}
     base_names: dict[str, set[Path]] = {}
@@ -480,15 +505,17 @@ def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
     # cannot distinguish "John Doe.pdf" from "Doe.pdf". Select the
     # longest overlapping span without discarding independent mentions.
     accepted: list[tuple[int, int]] = []
-    selected: set[Path] = set()
     for start, end in sorted(mentions, key=lambda span: (
         span[0] - span[1], span[0],
     )):
         if any(start < right and left < end for left, right in accepted):
             continue
         accepted.append((start, end))
-        selected.update(mentions[start, end])
-    return [path for path in paths if path in selected]
+    return [
+        (start, end, tuple(path for path in paths
+                           if path in mentions[start, end]))
+        for start, end in sorted(accepted)
+    ]
 
 
 def _names_stem(text: str, path: Path) -> bool:

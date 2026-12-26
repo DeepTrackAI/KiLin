@@ -1,0 +1,141 @@
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+Synthetic paper
+An experiment cites earlier work [1].
+120603-1
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+The analysis uses a book [12] and a dataset [26].
+120603-2
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+Additional calculations are discussed in [46] and [49].
+120603-3
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+Acknowledgments. We thank the synthetic laboratory.
+Note added.—Related work is described in [58,59].
+
+[1] A. Example1, Study of synthetic systems 1,
+Example Journal 1, 1001 (2020).
+[2] A. Example2, Study of synthetic systems 2,
+Example Journal 2, 1002 (2020).
+[3] A. Example3, Study of synthetic systems 3,
+Example Journal 3, 1003 (2020).
+[4] A. Example4, Study of synthetic systems 4,
+Example Journal 4, 1004 (2020).
+[5] A. Example5, Study of synthetic systems 5,
+Example Journal 5, 1005 (2020).
+[6] A. Example6, Study of synthetic systems 6,
+Example Journal 6, 1006 (2020).
+[7] A. Example7, Study of synthetic systems 7,
+Example Journal 7, 1007 (2020).
+[8] A. Example8, Study of synthetic systems 8,
+Example Journal 8, 1008 (2020).
+[9] A. Example9, Study of synthetic systems 9,
+Example Journal 9, 1009 (2020).
+[10] A. Example10, Study of synthetic systems 10,
+Example Journal 10, 1010 (2020).
+[11] A. Example11, Study of synthetic systems 11,
+Example Journal 11, 1011 (2020).
+[12] B. Example, A synthetic book on measurements
+(Example Press, 2018).
+[13] A. Example13, Study of synthetic systems 13,
+Example Journal 13, 1013 (2020).
+[14] A. Example14, Study of synthetic systems 14,
+Example Journal 14, 1014 (2020).
+[15] A. Example15, Study of synthetic systems 15,
+Example Journal 15, 1015 (2020).
+[16] A. Example16, Study of synthetic systems 16,
+Example Journal 16, 1016 (2020).
+[17] A. Example17, Study of synthetic systems 17,
+Example Journal 17, 1017 (2020).
+[18] C. Example, Measurements at equilibrium,
+Example Journal 18, 123–145 (2019).
+[19] A. Example19, Study of synthetic systems 19,
+120603-4
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+Example Journal 19, 1019 (2020).
+[20] A. Example20, Study of synthetic systems 20,
+Example Journal 20, 1020 (2020).
+[21] A. Example21, Study of synthetic systems 21,
+Example Journal 21, 1021 (2020).
+[22] A. Example22, Study of synthetic systems 22,
+Example Journal 22, 1022 (2020).
+[23] A. Example23, Study of synthetic systems 23,
+Example Journal 23, 1023 (2020).
+[24] A. Example24, Study of synthetic systems 24,
+Example Journal 24, 1024 (2020).
+[25] A. Example25, Study of synthetic systems 25,
+Example Journal 25, 1025 (2020).
+[26] D. Example, Data identifier for a synthetic study,
+123456-7
+Example Journal 26, 123456 (2020).
+[27] A. Example27, Study of synthetic systems 27,
+Example Journal 27, 1027 (2020).
+[28] A. Example28, Study of synthetic systems 28,
+Example Journal 28, 1028 (2020).
+[29] A. Example29, Study of synthetic systems 29,
+Example Journal 29, 1029 (2020).
+[30] A. Example30, Study of synthetic systems 30,
+Example Journal 30, 1030 (2020).
+[31] A. Example31, Study of synthetic systems 31,
+Example Journal 31, 1031 (2020).
+[32] A. Example32, Study of synthetic systems 32,
+Example Journal 32, 1032 (2020).
+[33] A. Example33, Study of synthetic systems 33,
+Example Journal 33, 1033 (2020).
+[34] A. Example34, Study of synthetic systems 34,
+Example Journal 34, 1034 (2020).
+[35] A. Example35, Study of synthetic systems 35,
+Example Journal 35, 1035 (2020).
+[36] A. Example36, Study of synthetic systems 36,
+Example Journal 36, 1036 (2020).
+[37] A. Example37, Study of synthetic systems 37,
+Example Journal 37, 1037 (2020).
+[38] A. Example38, Study of synthetic systems 38,
+Example Journal 38, 1038 (2020).
+[39] A. Example39, Study of synthetic systems 39,
+Example Journal 39, 1039 (2020).
+[40] A. Example40, Study of synthetic systems 40,
+Example Journal 40, 1040 (2020).
+120603-5
+EXAMPLE PHYSICS LETTERS 124, 120603 (2020)
+[41] A. Example41, Study of synthetic systems 41,
+Example Journal 41, 1041 (2020).
+[42] A. Example42, Study of synthetic systems 42,
+Example Journal 42, 1042 (2020).
+[43] A. Example43, Study of synthetic systems 43,
+Example Journal 43, 1043 (2020).
+[44] A. Example44, Study of synthetic systems 44,
+Example Journal 44, 1044 (2020).
+[45] A. Example45, Study of synthetic systems 45,
+Example Journal 45, 1045 (2020).
+[46] See Supplemental Material at
+https://example.org/supplement/10.1000/example
+for details of the measurements.
+[47] A. Example47, Study of synthetic systems 47,
+Example Journal 47, 1047 (2020).
+[48] A. Example48, Study of synthetic systems 48,
+Example Journal 48, 1048 (2020).
+[49] The normalization is arbitrary. We use this
+convention throughout the analysis.
+[50] A. Example50, Study of synthetic systems 50,
+Example Journal 50, 1050 (2020).
+[51] A. Example51, Study of synthetic systems 51,
+Example Journal 51, 1051 (2020).
+[52] A. Example52, Study of synthetic systems 52,
+Example Journal 52, 1052 (2020).
+[53] A. Example53, Study of synthetic systems 53,
+Example Journal 53, 1053 (2020).
+[54] A. Example54, Study of synthetic systems 54,
+Example Journal 54, 1054 (2020).
+[55] A. Example55, Study of synthetic systems 55,
+Example Journal 55, 1055 (2020).
+[56] A. Example56, Study of synthetic systems 56,
+Example Journal 56, 1056 (2020).
+[57] A. Example57, Study of synthetic systems 57,
+Example Journal 57, 1057 (2020).
+[58] E. Example, A study of hypothetical currents,
+arXiv:2001.12345.
+[59] F. Example, An estimation method for synthetic data,
+arXiv:2002.12345.
+
+Subsequent discussion is not a reference.
+120603-6

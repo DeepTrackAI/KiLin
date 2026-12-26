@@ -251,7 +251,7 @@ class SourceReplay:
         for parent, directories, files in os.walk(root, onerror=_scan_error):
             for name in directories + files:
                 path = Path(parent) / name
-                if path.is_symlink():
+                if path.is_symlink() or path.is_junction():
                     raise ValueError(f"Linked replay source: {path}")
                 if name in files:
                     if not path.is_file():

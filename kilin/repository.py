@@ -141,6 +141,7 @@ _MANIFEST_VERSION = 1
 # POSIX guarantees that (st_dev, st_ino) identifies a file. Windows does not
 # on every file system: some network drives give each opening a new file ID.
 _RELIABLE_FILE_IDS = os.name != "nt"
+_WINDOWS_PATHS = os.name == "nt"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Selection defaults are owned by this module; the JSON is loaded once.
@@ -321,12 +322,19 @@ def _skip_reason(
     if not in_scope and not leads_to_scope:
         return SELECTION_REASON_OUTSIDE_SCOPE, "outside your included paths"
 
-    # Linux and macOS allow names that a manifest cannot record, as it must
-    # read the same on every platform.
-    unsupported_name = None if relative_posix_path(relative) else (
-        SELECTION_REASON_UNSUPPORTED_ENTRY,
-        "name with a backslash or drive letter",
-    )
+    # Preserve legitimate external POSIX names in lexical manifests, but
+    # never interpret nonportable components as native Windows paths.
+    unsupported_name = None
+    if not relative_posix_path(relative):
+        unsupported_name = (
+            SELECTION_REASON_UNSUPPORTED_ENTRY,
+            "name with a backslash or drive letter",
+        )
+    elif _WINDOWS_PATHS and not relative_posix_path(relative, portable=True):
+        unsupported_name = (
+            SELECTION_REASON_UNSUPPORTED_ENTRY,
+            "name not valid on Windows",
+        )
     if kind == "folder":
         return unsupported_name
 
@@ -750,7 +758,9 @@ def build_repository_manifest(
     for relative in selected_value:
         # The report is not trusted (issue 42): check every path before
         # touching the file system, in both modes.
-        if not isinstance(relative, str) or not relative_posix_path(relative):
+        if not isinstance(relative, str) or not relative_posix_path(
+            relative, portable=_WINDOWS_PATHS
+        ):
             raise ValueError("Repository report contains an invalid path.")
         path = root / Path(relative)
         current = root

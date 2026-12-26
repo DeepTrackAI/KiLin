@@ -639,7 +639,8 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
 
     """
     directory = Path(directory)
-    if directory.is_symlink() or not directory.is_dir():
+    if (directory.is_symlink() or directory.is_junction()
+            or not directory.is_dir()):
         raise ValueError(f"Expected a real directory: {directory}")
     reports, errors = {}, {}
     for path in sorted(directory.glob(f"*{SUFFIX}")):
@@ -963,8 +964,11 @@ def _local_trace_data(root):
     try:
         root = Path(root)
         trace_dir = root / "logs" / "traces"
-        if (root.is_symlink() or (root / "logs").is_symlink()
-                or trace_dir.is_symlink() or not trace_dir.is_dir()):
+        if (root.is_symlink() or root.is_junction()
+                or (root / "logs").is_symlink()
+                or (root / "logs").is_junction()
+                or trace_dir.is_symlink() or trace_dir.is_junction()
+                or not trace_dir.is_dir()):
             raise ValueError("Local trace directory unavailable.")
         recording = read_recording(root)
     except (OSError, ValueError, TypeError, RecursionError) as error:
@@ -2494,7 +2498,7 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
     report_path = Path(report_path)
     if not report_path.name.endswith(SUFFIX):
         raise ValueError("Expected a *_comparison.json report.")
-    if report_path.parent.is_symlink():
+    if report_path.parent.is_symlink() or report_path.parent.is_junction():
         raise ValueError("Linked report directory rejected.")
     data = load_report(report_path)
     stem = report_path.name.removesuffix(SUFFIX)

@@ -96,7 +96,7 @@ class TestRAGSourceCoverage(unittest.TestCase):
                 )
                 # Simulate the resolver's inferred one-document scope.
                 # Numeric subsets get a project scope in this fixture.
-                inferred = () if count else (paths[0],)
+                inferred = scope
                 selected = (paths[:2] if not scope else scope)
                 with _answer_patches(session, intent) as mocks:
                     mocks.retrieve.return_value = tuple(
@@ -104,8 +104,10 @@ class TestRAGSourceCoverage(unittest.TestCase):
                         for i, path in enumerate(selected, start=1)
                     )
                     with patch.object(
-                        rag, "document_scope", return_value=(
-                            inferred, "inferred"
+                        rag, "resolve_documents",
+                        return_value=rag.DocumentResolution(
+                            "restricted" if inferred else "project",
+                            inferred, "inferred",
                         ),
                     ):
                         answer = session.ask(question, use_router=False)
@@ -173,8 +175,10 @@ class TestRAGSourceCoverage(unittest.TestCase):
             for question, resolved, mode in cases:
                 with self.subTest(question=question, mode=mode):
                     with patch.object(
-                        rag, "document_scope", return_value=(
-                            (paths[0],), "inferred"
+                        rag, "resolve_documents",
+                        return_value=rag.DocumentResolution(
+                            mode, paths[:1] if mode == "restricted" else (),
+                            "inferred",
                         ),
                     ):
                         view = session._ordinary_source_view(
