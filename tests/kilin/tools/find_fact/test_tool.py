@@ -11,6 +11,7 @@ and deterministic execution behavior.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -209,6 +210,41 @@ class TestFindFact(unittest.TestCase):
         plan = context.confirm.call_args.args[0]
         self.assertEqual(plan.quick_label, "Quick answer")
         self.assertIn("No passage mentions", plan.quick_note)
+
+    def test_quick_answer_from_a_note_that_cites_the_page(self) -> None:
+        """Answer 250 Q2, whose only note cites page 3 for passage 2."""
+
+        passages = [
+            replace(chunk(str(page), text, path="ocr_pages.pdf"),
+                    kind="pdf_page", section=f"Page {page}")
+            for page, text in (
+                (1, "NATIVE PANEL: LARK-01\n\n"
+                    "The calibration wavelength is 520 nm."),
+                (3, "SCAN PANEL: ORCHID-17\nExposure time: 37 milliseconds."
+                    "\nSynthetic test information."),
+                (4, "Mixed panel\nMIXED PANEL: IRIS-29\nFrame count: 240."),
+            )
+        ]
+        question = "What is ORCHID-17's exposure time?"
+        note = "- ORCHID-17's exposure time is 37 milliseconds"
+        context = _quick_context(passages, ["ORCHID-17"])
+        context.ask_model = Mock(return_value=f"{note} [3]")
+        context.write = Mock(return_value=f"{note[2:]} [2].")
+        result = tool.run(
+            tool.FactSettings(), ToolRequest(question, question), context
+        )
+        context.ask_model.assert_called_once()
+        self.assertIn("[2] Source: ocr_pages.pdf | Page 3 | Lines 1-3\n",
+                      context.ask_model.call_args.args[1])
+        self.assertIn(
+            f"{note} [2] (source coordinates: citation 2: ocr_pages.pdf | "
+            "Page 3 | Lines 1-3)\n", context.write.call_args.args[1],
+        )
+        self.assertTrue(result.answer.startswith(f"{note[2:]} [2]."))
+        self.assertEqual(
+            [(item["citation"], item["page"]) for item in result.evidence],
+            [(2, 3)],
+        )
 
     def test_notes_follow_selected_reading_plan(self) -> None:
         """Read exact-term passages or all passages through real notes."""

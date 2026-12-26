@@ -672,6 +672,29 @@ reading parts and time estimate, and outside `max_model_calls`, which limits
 the planned parts. `tool.part.halved` records each halving, and the
 `tool.part.notes` event of such a part gives its number of `pieces`.
 
+### PDF pages cited in reading notes
+
+The shared reading notes show a PDF passage with its number and its page, for
+example `[2] Source: scan.pdf | Page 3 | Lines 1-3`. A model can cite the page,
+`[3]`, instead of the passage, `[2]`. Such a note would be rejected, or credited
+to whatever passage has the number 3. Cited pages are therefore replaced by the
+passages on them before the notes are checked:
+
+- `[Page 3]` always means the page.
+- A plain number can be a passage of the part, one of its pages, or both. The
+  whole reply decides: its numbers are pages if at least one can only be a page,
+  and at most as many can only be passages. A stray number in a reply that cites
+  passages, such as a reference of the document, is not taken for a page.
+- A page stands for all passages of the part that are on it. Passages overlap, so
+  a term often selects two of the same page, with the same sentence in both.
+
+Other numbers stay as they are, and a note whose number is no passage of the part
+is still rejected. `tool.part.notes` gives the number of changed citations as
+`page_citations`; its `raw` reply stays as the model wrote it.
+
+If all numbers of a reply can be both, they count as passages. In a part with
+passages 2 and 3 on pages 3 and 4, `[3]` alone is passage 3.
+
 ### Independent work and partial results
 
 Tool loops catch typed incomplete-result failures at independent item

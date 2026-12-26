@@ -22,6 +22,7 @@ from kilin.tools._shared.document_notes import (
     NOTHING,
     clean_notes,
     notes_prompt,
+    page_citations,
     plan_parts,
     quote_citations,
     take_notes,
@@ -247,6 +248,228 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual(notes, [(1, []), (2, [])])
         self.assertEqual([f["part"] for f in failures], [3])
         self.assertEqual(failures[0]["reason"], "invalid_output")
+
+
+class TestPagesCitedAsPassages(unittest.TestCase):
+    """Follow 250: ocr_pages.pdf has text on pages 1, 3 and 4.
+
+    These are its passages 1, 2 and 3. The model cites the page of a passage
+    that it reads alone, so the only notes on Q2, Q3 and Q5 were rejected and
+    the questions had no answer.
+
+    """
+
+    PAGES = {
+        1: "NATIVE PANEL: LARK-01\n\nThe calibration wavelength is 520 nm.\n\n"
+           "This is synthetic test information.",
+        3: "SCAN PANEL: ORCHID-17\nExposure time: 37 milliseconds.\n"
+           "Synthetic test information.",
+        4: "Mixed panel\nMIXED PANEL: IRIS-29\nFrame count: 240.\n"
+           "Synthetic test information.",
+    }
+    EXPOSURE = "- ORCHID-17's exposure time is 37 milliseconds"
+    FRAMES = "- Frame count: 240"
+
+    def _take(self, question, part, *replies, pages=None, failures=None):
+        """Read passages of the PDF; return their notes and trace data.
+
+        Parameters
+        ----------
+        question: str
+            Question the notes are for.
+        part: list[int]
+            Indices of the passages, which are read in one part.
+        *replies: str | Exception
+            What the model answers to each request.
+        pages: Sequence[tuple[int, str]] | None, optional
+            Page and text of every passage; by default those of the PDF.
+        failures: list[dict[str, object]] | None, optional
+            Collects the part if it fails.
+
+        Returns
+        -------
+        tuple[list[str], dict[str, object], str]
+            Notes without their source coordinates, the data of the last
+            traced event, and the last prompt.
+
+        """
+
+        passages = [
+            Chunk(
+                identifier=str(page), path=Path("ocr_pages.pdf"), text=text,
+                start_line=1, end_line=1 + text.count("\n"), kind="pdf_page",
+                symbol=None, section=f"Page {page}",
+            )
+            for page, text in pages or self.PAGES.items()
+        ]
+        context = SimpleNamespace(
+            ask_model=Mock(side_effect=replies), progress=Mock(),
+            trace=SimpleNamespace(include_content=True, emit=Mock()),
+            trace_turn_id="turn-2",
+        )
+        notes = take_notes(
+            question, "ocr_pages.pdf", [chunk.text for chunk in passages],
+            [part], context, what="paper", whole=False, failures=failures,
+            passages=passages,
+        )
+        return (
+            [line.split(" (source")[0] for _, lines in notes
+             for line in lines],
+            context.trace.emit.call_args.kwargs["data"],
+            context.ask_model.call_args.args[1],
+        )
+
+    def test_recorded_notes_cite_the_passage_of_their_page(self) -> None:
+        """Keep the notes that the model gave on Q1, Q2, Q3 and Q5."""
+
+        cases = (
+            ("What calibration wavelength does LARK-01 have?", 0,
+             "- The calibration wavelength is 520 nm [1]",
+             ["- The calibration wavelength is 520 nm [1]"]),
+            ("What is ORCHID-17's exposure time?", 1,
+             f"{self.EXPOSURE} [3]", [f"{self.EXPOSURE} [2]"]),
+            ("How many frames does IRIS-29 have?", 2,
+             f"{self.FRAMES} [4]", [f"{self.FRAMES} [3]"]),
+            ("From the scanned page, give the ORCHID-17 exposure.", 1,
+             "- SCAN PANEL: ORCHID-17 [3]  \n"
+             "- Exposure time: 37 milliseconds [3]  \n"
+             "- Synthetic test information [3]",
+             ["- SCAN PANEL: ORCHID-17 [2]",
+              "- Exposure time: 37 milliseconds [2]",
+              "- Synthetic test information [2]"]),
+        )
+        for question, index, reply, expected in cases:
+            with self.subTest(question=question):
+                notes, data, prompt = self._take(question, [index], reply)
+                page = list(self.PAGES)[index]
+                self.assertIn(
+                    f"[{index + 1}] Source: ocr_pages.pdf | Page {page} |",
+                    prompt,
+                )
+                self.assertEqual(notes, expected)
+                self.assertEqual(data["raw"], reply)
+                self.assertEqual(
+                    data.get("page_citations"),
+                    len(expected) if page != index + 1 else None,
+                )
+
+    def test_whole_reply_decides_about_numbers_that_can_be_both(self) -> None:
+        """Read 3 as page 3, not as passage 3, next to a cited page 4."""
+
+        question = (
+            "Give the wavelength, exposure and frame count of the three "
+            "instruments, citing each physical page."
+        )
+        facts = (
+            "- The calibration wavelength is 520 nm", self.EXPOSURE,
+            self.FRAMES,
+        )
+        expected = [f"{fact} [{n}]" for n, fact in enumerate(facts, start=1)]
+        for numbers, changed in (((1, 3, 4), 2), ((1, 2, 3), None)):
+            with self.subTest(cited=numbers):
+                notes, data, _ = self._take(
+                    question, [0, 1, 2], "\n".join(
+                        f"{fact} [{n}]" for fact, n in zip(facts, numbers)
+                    ),
+                )
+                self.assertEqual(notes, expected)
+                self.assertEqual(data.get("page_citations"), changed)
+
+    def test_halves_look_up_only_the_pages_they_show(self) -> None:
+        """Cite the passage that was read if a page is split by halving."""
+
+        limit = IncompleteModelResponse(
+            "The model reached its output-token limit before finishing.",
+            reason="token_limit", finish_reason="length", raw_text="- Cut",
+        )
+        # Passages 1 to 4: page 7 begins in one half and ends in the other.
+        notes, data, _ = self._take(
+            "Describe the method.", [0, 1, 2, 3], limit,
+            "- Start [6]\n- First [7]", "- Second [7]\n- End [8]",
+            pages=[(6, "Start"), (7, "First"), (7, "Second"), (8, "End")],
+        )
+        self.assertEqual(notes, [
+            "- Start [1]", "- First [2]", "- Second [3]", "- End [4]",
+        ])
+        self.assertEqual((data["pieces"], data["page_citations"]), (2, 4))
+
+    def test_notes_without_page_or_passage_still_fail(self) -> None:
+        """Reject no citation, another number, and the prompt's example."""
+
+        for reply in (
+            self.EXPOSURE, f"{self.EXPOSURE} (3)", f"{self.EXPOSURE} [4]",
+            f"{self.EXPOSURE} [Page 4]",
+            "- The software was written in Python 3.11 [12]",
+        ):
+            with self.subTest(reply=reply):
+                failures: list[dict[str, object]] = []
+                notes, _, _ = self._take(
+                    "What is ORCHID-17's exposure time?", [1], reply,
+                    failures=failures,
+                )
+                self.assertEqual(notes, [])
+                self.assertEqual(failures[0]["reason"], "invalid_output")
+
+    def test_page_stands_for_all_its_passages(self) -> None:
+        """Cite both passages if they overlap on one page of a paper."""
+
+        pages = {11: 7, 12: 7, 13: 8}
+        for reply, expected in (
+            ("- A [7]\n- B [8]", "- A [11, 12]\n- B [13]"),
+            ("- A [7, 8]", "- A [11, 12, 13]"),
+            ("- A [7-8]", "- A [11, 12, 13]"),
+            # A passage is cited together with its page.
+            ("- A [12, Page 7]", "- A [12]"), ("- A [12, 7]", "- A [12]"),
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(page_citations(reply, pages)[0], expected)
+
+    def test_replies_that_cite_passages_stay_as_they_are(self) -> None:
+        """Take no stray number for a page, as in 120 Q8's second part."""
+
+        # Passages 20-24 of patil25deep.pdf are on pages 11-13.
+        pages = {20: 11, 21: 12, 22: 12, 23: 13, 24: 13}
+        example = "- The software was written in Python 3.11 [12]"
+        for reply in (
+            "- A [20]\n- B [23]\n- C [24]",
+            f"- A [20]\n- B [23]\n{example}",
+            "- A [20]\n- As others found [13]\n- C [24]",
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(page_citations(reply, pages), (reply, 0))
+        # Every number can be both: they count as passages.
+        self.assertEqual(
+            page_citations("- A [3]\n- B [1]", {1: 1, 2: 3, 3: 4}),
+            ("- A [3]\n- B [1]", 0),
+        )
+
+    def test_forms_of_citations(self) -> None:
+        """Read numbers and named pages; leave any other bracket alone."""
+
+        pages = {1: 1, 2: 3, 3: 4}
+        for group, expected in (
+            ("[Page 3]", "[2]"), ("[page 3]", "[2]"), ("[p. 3]", "[2]"),
+            ("[Pages 1, 3]", "[1, 2]"), ("[Pages 3-4]", "[2, 3]"),
+            ("[2, Page 3]", "[2]"), ("[ 4 ]", "[3]"), ("[3, 4]", "[2, 3]"),
+            ("[4] [3]", "[3] [2]"), ("[Page 1]", "[1]"),
+        ):
+            with self.subTest(group=group):
+                text, changed = page_citations(f"- A {group}.\r\n", pages)
+                self.assertEqual(text, f"- A {expected}.\r\n")
+                self.assertEqual(changed, group.count("["))
+        for group in (
+            "[Page 9]", "[3, Page 9]", "[Page 3, Lines 1-3]", "[4-]", "[4,,3]",
+            "[Page 3,,4]", "[0, 4]", "[ref 4]", "[4a]", "[]",
+            "[" + "4" * 5000 + "]",
+        ):
+            with self.subTest(group=group[:20]):
+                self.assertEqual(
+                    page_citations(f"- A {group}", pages), (f"- A {group}", 0)
+                )
+        # Files without pages.
+        self.assertEqual(
+            page_citations("- A [3]", {2: None}), ("- A [3]", 0)
+        )
 
 
 class TestPartsAtTheOutputLimit(unittest.TestCase):
