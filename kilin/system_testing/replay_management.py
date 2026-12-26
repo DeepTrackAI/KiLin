@@ -37,6 +37,7 @@ import kilin
 from kilin._paths import is_linked, workspace_child_path
 from kilin.atomic_writes import atomic_create_text
 
+from ._experiment_files import REPLAY, REPLAY_ARCHIVE
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
 from .reference import _ends_closed, _prefix_counts, _prefix_digest
@@ -184,7 +185,7 @@ def _archive(destination: Path, directory: Path) -> Path:
         If the replay cannot be moved. It stays where it is.
 
     """
-    if (not destination.name.endswith("_replay") or is_linked(destination)
+    if (not destination.name.endswith(REPLAY) or is_linked(destination)
             or not destination.is_dir()):
         raise ValueError(f"Expected a real replay directory: {destination}")
     if is_linked(directory) or (directory.exists() and not directory.is_dir()):
@@ -388,7 +389,7 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
         if target.exists():
             directory = (Path(archive_directory).expanduser() if
                          archive_directory is not None else
-                         target.parent.parent / "_replay_archive")
+                         target.parent.parent / REPLAY_ARCHIVE)
             archived = _archive(target, directory)
         result = experiment.replay(target, progress=progress,
                                    interaction_policy=interaction_policy)

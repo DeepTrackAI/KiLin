@@ -48,6 +48,9 @@ from pathlib import Path
 
 from . import batch, recipes
 from ._comparison_report import write_artifacts
+from ._experiment_files import (
+    SUITE_SUMMARY, ExperimentFiles, experiment_name, references,
+)
 from .analysis import batch_overview
 from .baseline import (
     certified_sources, identify_runtime, verify_replay_rows,
@@ -317,9 +320,8 @@ class SuiteRun:
 
         """
 
-        available = set(self.suite.recipes()) | {
-            path.name.removesuffix("_original")
-            for path in self.suite.workspaces.glob("*_original")}
+        available = {*self.suite.recipes(),
+                     *references(self.suite.workspaces)}
         if self.runtime is not None:
             available = set(self.suite.baseline.experiments)
         names = self.settings.experiments
@@ -670,12 +672,12 @@ class SuiteRun:
                 print(f"CRITICAL: Batch summary not saved: {error}")
         try:
             summary = self._summary()
+            data, text = (folder / name for name in SUITE_SUMMARY)
             contents = {
-                folder / "_suite_summary.json": json.dumps(
-                    summary, ensure_ascii=False, indent=2, allow_nan=False,
-                ) + "\n",
-                folder / "_suite_summary.md": "\n".join(
-                    self._summary_lines(summary["accounting"])) + "\n",
+                data: json.dumps(summary, ensure_ascii=False, indent=2,
+                                 allow_nan=False) + "\n",
+                text: "\n".join(self._summary_lines(
+                    summary["accounting"])) + "\n",
             }
             write_artifacts(contents, overwrite=settings.overwrite_reports)
             saved += list(contents)
@@ -705,7 +707,7 @@ class SuiteRun:
                 "fresh_replays": len(self._with(
                     "replay_status", "completed")),
                 "not_processed": sorted(set(self.selected) - {
-                    row["experiment"].removesuffix("_original")
+                    experiment_name(row["experiment"])
                     for row in self.results}),
             },
             "transcripts": self.transcripts,
@@ -843,11 +845,10 @@ class SuiteRun:
         """
 
         root, workspaces = self.suite.root, self.suite.workspaces
-        extra = [workspaces / f"_suite_summary.{suffix}"
-                 for suffix in ("json", "md")]
+        extra = [workspaces / name for name in SUITE_SUMMARY]
         for stem in self.selected:
-            extra += [workspaces / f"{stem}_baseline.json",
-                      workspaces / f"{stem}_generator.ipynb",
+            files = ExperimentFiles(workspaces, stem)
+            extra += [files.certificate, files.recipe,
                       *sorted((root / "comments").glob(f"{stem}_*.json"))]
         try:
             path = save_run_bundle(

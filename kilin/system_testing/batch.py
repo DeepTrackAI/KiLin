@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 from kilin._paths import is_linked
 
 from ._comparison_report import write_artifacts
+from ._experiment_files import (
+    BATCH_SUMMARY, ORIGINAL, REPLAY_ARCHIVE, ExperimentFiles, references,
+)
 from ._replay_interactions import validate_interaction_policy
 from .analysis import (
     load_report, save_analysis, event_inventory, _release_measurements,
@@ -56,10 +59,8 @@ __all__ = [
     "save_batch_summary", "group_issues",
 ]
 
-NOTEBOOKS = (
-    ("comparison", "experiment_template.ipynb", ".ipynb"),
-    ("answers", "explore_answers.ipynb", "_answers.ipynb"),
-)
+NOTEBOOKS = {"comparison": "experiment_template.ipynb",
+             "answers": "explore_answers.ipynb"}
 MARKER = 'REFERENCE = Path("__ORIGINAL_WORKSPACE__")'
 SNAPSHOT_ENV = "KILIN_SYSTEM_TESTS_BATCH_REPORT"
 SOURCE_ENV = "KILIN_SYSTEM_TESTS_BATCH_SOURCE"
@@ -87,8 +88,8 @@ def discover_originals(directory: Path) -> list[Path]:
     directory = Path(directory)
     if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a real workspace directory: {directory}")
-    return sorted(p for p in directory.glob("*_original")
-                  if p.is_dir() and not is_linked(p))
+    return [path for path in references(directory).values()
+            if path.is_dir() and not is_linked(path)]
 
 
 def _notebook(template: str, original: Path) -> "NotebookNode":
@@ -189,16 +190,14 @@ def load_snapshot(reference: Path) -> tuple[dict, str, str]:
 
     """
     reference = Path(reference)
-    if (reference.name == "__ORIGINAL_WORKSPACE__" or
-            not reference.name.endswith("_original")):
+    if not reference.name.endswith(ORIGINAL):
         raise ValueError("Open a generated workspace notebook instead.")
     override = os.environ.get(SNAPSHOT_ENV)
     if override:
         path = Path(override)
         source = os.environ.get(SOURCE_ENV, "Current batch snapshot")
     else:
-        stem = reference.name.removesuffix("_original")
-        path = reference.with_name(stem + "_comparison.json")
+        path = ExperimentFiles.beside(reference).comparison
         source = "Saved report snapshot (not independently revalidated)"
     data = load_report(path)
     digest = sha256(_canonical_json(data).encode("utf-8")).hexdigest()
@@ -278,12 +277,11 @@ def _prepare_notebooks(original, row, overwrite):
         If the reference has no name before ``_original``.
 
     """
-    stem = original.name.removesuffix("_original")
-    if not stem:
+    files = ExperimentFiles.beside(original)
+    if not files.name:
         raise ValueError("Original workspace requires a nonempty stem.")
     prepared = {}
-    for kind, template, suffix in NOTEBOOKS:
-        destination = original.with_name(stem + suffix)
+    for kind, destination in files.notebooks.items():
         entry = {"path": str(destination), "status": "pending",
                  "error": None}
         row["notebooks"][kind] = entry
@@ -294,7 +292,7 @@ def _prepare_notebooks(original, row, overwrite):
             if existed and not overwrite:
                 entry["status"] = "retained"
                 continue
-            nb = _notebook(template, original)
+            nb = _notebook(NOTEBOOKS[kind], original)
             write_artifacts({destination: nbformat.writes(nb) + "\n"},
                             overwrite=overwrite)
             entry["status"] = "refreshed" if existed else "created"
@@ -850,8 +848,7 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
 
     """
     data = None
-    destination = original.with_name(
-        original.name.removesuffix("_original") + "_replay")
+    destination = ExperimentFiles.beside(original).replay
     if replay or compare:
         try:
             from kilin.system_testing import Experiment
@@ -865,7 +862,7 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
                     destination=destination,
                     existing_replay=existing_replay,
                     interaction_policy=interaction_policy,
-                    archive_directory=root / "_replay_archive",
+                    archive_directory=root / REPLAY_ARCHIVE,
                     progress=lambda i, n, op: print(i, n, op.kind),
                 )
                 row.update(replay_status=action.status,
@@ -986,13 +983,13 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
     for parent in {Path(p).parent for p in originals}:
         all_originals.update(discover_originals(parent))
     for candidate in all_originals:
-        stem = candidate.name.removesuffix("_original")
-        for _, _, suffix in NOTEBOOKS:
-            path = candidate.parent.resolve() / (stem + suffix)
-            claimed.setdefault(path, set()).add(candidate.name)
+        for path in ExperimentFiles.beside(candidate).notebooks.values():
+            claimed.setdefault((path.parent.resolve(), path.name),
+                               set()).add(candidate.name)
     for original in originals:
         original = Path(original)
-        stem = original.name.removesuffix("_original")
+        files = ExperimentFiles.beside(original)
+        stem = files.name
         print(f"\n=== {stem} ===", flush=True)
         row = {"experiment": original.name, "snapshot": None,
                "replay_status": "not requested", "notebooks": {},
@@ -1003,10 +1000,9 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
                "comparison_error": None, "save_error": None,
                "analysis_error": None, "snapshot_error": None}
         try:
-            conflicts = [original.with_name(stem + suffix) for _, _, suffix
-                         in NOTEBOOKS if len(claimed.get(
-                             original.parent.resolve() / (stem + suffix),
-                             set())) > 1]
+            conflicts = [path for path in files.notebooks.values()
+                         if len(claimed[path.parent.resolve(),
+                                        path.name]) > 1]
             if conflicts:
                 raise ValueError(f"Notebook name collision: {conflicts}")
             prepared = _prepare_notebooks(original, row, refresh_notebooks)
@@ -1023,8 +1019,7 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
             row["comparison_error"] = str(error)
         if not run_comparison and run_notebooks:
             try:
-                path = original.with_name(stem + "_comparison.json")
-                data = load_report(path)
+                data = load_report(files.comparison)
                 row["snapshot"] = "saved"
                 row["alignment"] = data["alignment"]["status"]
             except Exception as error:
@@ -1062,7 +1057,7 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
         if run_notebooks and prepared and data is not None:
             try:
                 with TemporaryDirectory(prefix="kilin-report-") as temp:
-                    snapshot = Path(temp) / (stem + "_comparison.json")
+                    snapshot = Path(temp) / files.comparison.name
                     # All views are compiled from exactly the same data.
                     snapshot.write_text(_canonical_json(data),
                                         encoding="utf-8")
@@ -1149,8 +1144,7 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
     directory = Path(directory)
     if is_linked(directory) or not directory.is_dir():
         raise ValueError("Expected a real summary directory.")
-    path = directory / "_batch_summary.json"
-    markdown = directory / "_batch_summary.md"
+    path, markdown = (directory / name for name in BATCH_SUMMARY)
     ordered = sorted(rows, key=lambda row: row["experiment"])
     totals = _release_totals(rows)
     lines = ["# KíLín · Release verification", "",

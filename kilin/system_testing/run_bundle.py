@@ -51,15 +51,12 @@ from pathlib import Path
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from ._experiment_files import BATCH_SUMMARY, ExperimentFiles
 from .source_identity import _git
 
 __all__ = ["reference_source", "run_name", "save_run_bundle"]
 
 _DIRECTORY = "_run_bundles"
-_SUMMARIES = ("_batch_summary.json", "_batch_summary.md")
-# Per experiment, beside its original workspace.
-_REPORTS = ("_comparison.json", "_comparison.md", "_analysis.md",
-            "_reference.json")
 # Inside the original and replay workspaces, when traces are included.
 _WORKSPACE_PARTS = ("logs", "outputs", "llm_settings.json",
                     "source_manifest.json", "sources.json")
@@ -85,8 +82,8 @@ def _recorded_version(workspaces: Path, stem: str) -> str | None:
     """
 
     try:
-        data = json.loads((workspaces / f"{stem}_comparison.json").read_text(
-            encoding="utf-8"))
+        path = ExperimentFiles(workspaces, stem).comparison
+        data = json.loads(path.read_text(encoding="utf-8"))
         versions = {
             (environment.get("packages") or {}).get("kilin")
             for environment in data["original"].get("environments") or ()
@@ -230,13 +227,14 @@ def _files(root: Path, stems: Iterable[str], traces: bool,
     """
 
     workspaces = root / "workspaces"
-    candidates = [workspaces / name for name in _SUMMARIES]
+    candidates = [workspaces / name for name in BATCH_SUMMARY]
     for stem in stems:
-        candidates += [workspaces / f"{stem}{suffix}" for suffix in _REPORTS]
-        candidates.append(root / "transcripts" / f"{stem}.md")
+        paths = ExperimentFiles(workspaces, stem)
+        candidates += [paths.comparison, paths.report, paths.analysis,
+                       paths.receipt, root / "transcripts" / f"{stem}.md"]
         if traces:
-            candidates += [workspaces / f"{stem}_{side}" / part
-                           for side in ("original", "replay")
+            candidates += [workspace / part
+                           for workspace in (paths.original, paths.replay)
                            for part in _WORKSPACE_PARTS]
     for path in extra:
         path = root / path

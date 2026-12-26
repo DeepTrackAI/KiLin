@@ -47,6 +47,7 @@ from ._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics, usage,
 )
 from ._comparison_report import markdown_report, save_reports
+from ._experiment_files import ExperimentFiles
 from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
 from ._plugin_provenance import compare_plugins, plugin_observations
@@ -160,7 +161,7 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
 
     """
     if destination is None:
-        path = root.with_name(root.name.removesuffix("_original") + "_replay")
+        path = ExperimentFiles.beside(root).replay
     else:
         if not str(destination).strip():
             raise ValueError("Choose a replay workspace.")

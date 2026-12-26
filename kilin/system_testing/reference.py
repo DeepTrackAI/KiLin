@@ -29,6 +29,7 @@ from typing import Final
 from kilin._paths import is_linked, workspace_child_path
 from kilin.atomic_writes import atomic_create_text
 
+from ._experiment_files import ORIGINAL, ExperimentFiles
 from ._filesystem import (
     file_identity, is_incidental_metadata, raise_error,
 )
@@ -64,10 +65,9 @@ def receipt_path(original: Path) -> Path:
 
     """
     original = Path(original)
-    if not original.name.endswith("_original"):
+    if not original.name.endswith(ORIGINAL):
         raise ValueError("Expected a reference workspace name.")
-    return original.with_name(
-        original.name.removesuffix("_original") + "_reference.json")
+    return ExperimentFiles.beside(original).receipt
 
 
 def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
@@ -291,7 +291,7 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
 
     """
     original = Path(original)
-    if not original.name.endswith("_original"):
+    if not original.name.endswith(ORIGINAL):
         return {"status": "unavailable"}
     path = receipt_path(original)
     if not (path.exists() or is_linked(path)):

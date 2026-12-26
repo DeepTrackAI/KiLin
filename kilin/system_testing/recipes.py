@@ -45,6 +45,7 @@ from typing import Final, TYPE_CHECKING
 
 from kilin._paths import is_linked
 
+from ._experiment_files import RECIPE, ExperimentFiles, references
 from .baseline import recipe_identity, verify_reference, verify_runtime
 from .experiment import Experiment
 from .reference import inspect_receipt
@@ -108,7 +109,7 @@ def execute_recipe(
 
     notebook = nbformat.read(path, as_version=4)
     if runtime is not None:
-        stem = path.name.removesuffix("_generator.ipynb")
+        stem = path.name.removesuffix(RECIPE)
         notebook.cells.insert(0, nbformat.v4.new_code_cell(
             _BEFORE.format(runtime=dict(runtime)).strip()))
         notebook.cells.append(nbformat.v4.new_code_cell(_AFTER.format(
@@ -155,15 +156,14 @@ def reference_coverage(
 
     """
 
-    original = workspaces / f"{stem}_original"
-    path = workspaces / f"{stem}_reference.json"
-    if is_linked(path):
+    files = ExperimentFiles(workspaces, stem)
+    if is_linked(files.receipt):
         return "invalid", []
-    if not path.exists():
+    if not files.receipt.exists():
         return "missing", []
     if report is None:
-        report = Experiment(original).validate()
-    receipt = inspect_receipt(original, report)
+        report = Experiment(files.original).validate()
+    receipt = inspect_receipt(files.original, report)
     status = receipt["status"]
     status = {
         "unchanged": "available", "inspection_only": "available",
@@ -233,8 +233,8 @@ def _record(
 
     """
 
-    workspaces = suite.workspaces
-    original = workspaces / f"{stem}_original"
+    files = ExperimentFiles(suite.workspaces, stem)
+    original = files.original
     if is_linked(original):
         raise ValueError(f"Linked original: {original}")
     if original.exists():
@@ -247,20 +247,18 @@ def _record(
     if not enabled:
         row["reason"] = "RUN_GENERATORS is False; no original"
         return
-    recipe = workspaces / f"{stem}_generator.ipynb"
-    if not recipe.is_file():
+    if not files.recipe.is_file():
         raise RuntimeError("Required generator notebook missing.")
     if runtime is None:
-        execute_recipe(recipe, timeout, backend=backend)
+        execute_recipe(files.recipe, timeout, backend=backend)
     else:
-        certificate = workspaces / f"{stem}_baseline.json"
-        if certificate.exists() or is_linked(certificate):
-            raise FileExistsError(certificate)
-        execute_recipe(recipe, timeout, backend=backend, runtime=runtime,
-                       inputs=recipe_identity(workspaces, stem))
-    receipt = workspaces / f"{stem}_reference.json"
+        if files.certificate.exists() or is_linked(files.certificate):
+            raise FileExistsError(files.certificate)
+        execute_recipe(files.recipe, timeout, backend=backend,
+                       runtime=runtime,
+                       inputs=recipe_identity(suite.workspaces, stem))
     if (not original.is_dir() or is_linked(original)
-            or not receipt.is_file() or is_linked(receipt)):
+            or not files.receipt.is_file() or is_linked(files.receipt)):
         raise RuntimeError("Generator did not publish a reference.")
     row["status"] = "completed"
 
@@ -297,7 +295,7 @@ def _check(
     """
 
     workspaces = suite.workspaces
-    original = workspaces / f"{stem}_original"
+    original = ExperimentFiles(workspaces, stem).original
     row["reference_validation"] = "invalid"
     report = Experiment(original).validate()
     status, findings = reference_coverage(workspaces, stem, report=report)
@@ -384,9 +382,7 @@ def run_recipes(
         raise ValueError("Expected mlx or torch backend.")
     if existing not in ("skip", "error"):
         raise ValueError("EXISTING_ORIGINAL must be skip or error.")
-    available = set(suite.recipes()) | {
-        path.name.removesuffix("_original")
-        for path in suite.workspaces.glob("*_original")}
+    available = {*suite.recipes(), *references(suite.workspaces)}
     if runtime is not None:
         verify_runtime(suite.baseline, runtime)
         available = set(suite.baseline.experiments)
@@ -396,7 +392,7 @@ def run_recipes(
         raise ValueError(f"Unknown experiments: {sorted(unknown)}")
     results, eligible = [], []
     for stem in selected:
-        original = suite.workspaces / f"{stem}_original"
+        original = ExperimentFiles(suite.workspaces, stem).original
         row = {"experiment": stem, "status": "skipped", "error": None,
                "reason": None, "coverage_status": "not_run",
                "coverage_review": [], "reference_validation": "not_run",

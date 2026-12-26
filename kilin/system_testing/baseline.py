@@ -60,6 +60,8 @@ from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text
 from kilin.tools import PLUGIN_API_VERSION
 
+from ._experiment_files import ExperimentFiles
+
 from .replay_management import _environment
 
 __all__ = [
@@ -245,11 +247,11 @@ def recipe_identity(workspaces: Path, stem: str) -> dict[str, str]:
     """
 
     root = workspaces.parent
-    inputs = [workspaces / f"{stem}_generator.ipynb"]
-    fixtures = workspaces / f"{stem}_fixtures"
-    if is_linked(fixtures):
-        raise ValueError(f"Linked fixtures: {fixtures}")
-    for path in fixtures.rglob("*"):
+    files = ExperimentFiles(workspaces, stem)
+    inputs = [files.recipe]
+    if is_linked(files.fixtures):
+        raise ValueError(f"Linked fixtures: {files.fixtures}")
+    for path in files.fixtures.rglob("*"):
         if is_linked(path):
             raise ValueError(f"Linked fixture: {path}")
         if (path.is_file() and "__pycache__" not in path.parts
@@ -294,7 +296,7 @@ def reference_models(
 
     from .experiment import Experiment
 
-    report = Experiment(workspaces / f"{stem}_original").validate()
+    report = Experiment(ExperimentFiles(workspaces, stem).original).validate()
     report.raise_for_errors()
     versions = {
         event.details.get("environment", {}).get("packages", {}).get("kilin")
@@ -346,7 +348,7 @@ def _certificate(
             "models": reference_models(workspaces, stem, runtime, backend),
             "inputs": inputs,
             "reference_sha256": _digest(
-                workspaces / f"{stem}_reference.json")}
+                ExperimentFiles(workspaces, stem).receipt)}
 
 
 def publish_baseline(
@@ -383,8 +385,9 @@ def publish_baseline(
     if recipe_identity(workspaces, stem) != inputs:
         raise RuntimeError("Recipe or fixture changed during generation.")
     data = _certificate(workspaces, stem, runtime, backend, inputs)
-    atomic_create_text(workspaces / f"{stem}_baseline.json", json.dumps(
-        data, ensure_ascii=False, indent=2) + "\n")
+    atomic_create_text(
+        ExperimentFiles(workspaces, stem).certificate,
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def verify_reference(
@@ -411,7 +414,7 @@ def verify_reference(
 
     """
 
-    path = workspaces / f"{stem}_baseline.json"
+    path = ExperimentFiles(workspaces, stem).certificate
     if is_linked(path) or not path.is_file():
         raise RuntimeError("Historical/unproven reference; preserve it "
                            "separately before generating a new baseline.")
@@ -478,8 +481,8 @@ def certified_sources(
     sources = {}
     for stem in stems:
         try:
-            runtime = json.loads((workspaces / f"{stem}_baseline.json")
-                                 .read_text(encoding="utf-8"))["runtime"]
+            path = ExperimentFiles(workspaces, stem).certificate
+            runtime = json.loads(path.read_text(encoding="utf-8"))["runtime"]
             sources[stem] = {"version": runtime["kilin_version"],
                              "git_revision": runtime.get("git_revision"),
                              "git_dirty": runtime.get("git_dirty")}

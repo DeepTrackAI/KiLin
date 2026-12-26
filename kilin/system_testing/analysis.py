@@ -46,6 +46,7 @@ from pathlib import Path
 from kilin._paths import is_linked
 
 from ._comparison_report import write_artifacts
+from ._experiment_files import COMPARISON, ExperimentFiles, experiment_name
 from .comparison import COMPARISON_FORMAT_VERSION
 from .traces import PROJECT_TRACE, TRACES, read_recording
 
@@ -69,7 +70,6 @@ PROVENANCE_METRICS = (
     ("citation_content_jaccard", "Citation content Jaccard"),
     ("citation_source_jaccard", "Citation source Jaccard"),
 )
-SUFFIX = "_comparison.json"
 
 # Scope every selector to the report. Jupyter's theme variables allow the
 # same HTML output to be legible in light and dark themes.
@@ -642,8 +642,8 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
     if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a real directory: {directory}")
     reports, errors = {}, {}
-    for path in sorted(directory.glob(f"*{SUFFIX}")):
-        stem = path.name.removesuffix(SUFFIX)
+    for path in sorted(directory.glob(f"*{COMPARISON}")):
+        stem = path.name.removesuffix(COMPARISON)
         try:
             reports[stem] = load_report(path)
         except (OSError, ValueError, TypeError) as error:
@@ -1429,7 +1429,7 @@ def batch_overview(reports: dict, errors: dict | None = None,
     else:
         rows = [dict(row) for row in runs]
         for row in rows:
-            name = str(row.get("experiment", "")).removesuffix("_original")
+            name = experiment_name(row.get("experiment", ""))
             if "release_measurements" not in row and name in reports:
                 row["release_measurements"] = _release_measurements(
                     reports[name])
@@ -2465,13 +2465,13 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
 
     """
     report_path = Path(report_path)
-    if not report_path.name.endswith(SUFFIX):
+    if not report_path.name.endswith(COMPARISON):
         raise ValueError("Expected a *_comparison.json report.")
     if is_linked(report_path.parent):
         raise ValueError("Linked report directory rejected.")
     data = load_report(report_path)
-    stem = report_path.name.removesuffix(SUFFIX)
-    path = report_path.with_name(stem + "_analysis.md")
+    stem = report_path.name.removesuffix(COMPARISON)
+    path = ExperimentFiles(report_path.parent, stem).analysis
     write_artifacts({path: analysis_markdown(data, stem)},
                     overwrite=overwrite)
     return path

@@ -92,6 +92,9 @@ from kilin.conversation_format import (
 )
 from kilin.regeneration import REPLACES_FIELD
 
+from ._experiment_files import (
+    BATCH_SUMMARY, ORIGINAL, ExperimentFiles, experiment_name, references,
+)
 from .timeline import QUESTION_KINDS
 from .traces import TRACES
 from .transcript_comments import Target, load_reviews, review_targets
@@ -101,9 +104,6 @@ __all__ = [
     "ordered_turns", "generated_marker", "main",
 ]
 
-_ORIGINAL_SUFFIX = "_original"
-_REPLAY_SUFFIX = "_replay"
-_RECIPE_SUFFIX = "_generator.ipynb"
 _INDEX = "README.md"
 _COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
 # recipe_support.ask_report(recorder, label, question, ...)
@@ -1443,9 +1443,9 @@ def _saved_row(workspaces: Path, stem: str) -> dict:
 
     """
 
-    for row in _read_json(workspaces / "_batch_summary.json", list):
+    for row in _read_json(workspaces / BATCH_SUMMARY[0], list):
         if (isinstance(row, dict)
-                and row.get("experiment") == f"{stem}{_ORIGINAL_SUFFIX}"):
+                and row.get("experiment") == f"{stem}{ORIGINAL}"):
             return row
     return {}
 
@@ -1485,9 +1485,10 @@ def _run_info(workspaces: Path, stem: str, reference: _TurnIndex,
 
     """
 
+    files = ExperimentFiles(workspaces, stem)
     comparison = (
         (comparison_data or {}) if current is not None else
-        _read_json(workspaces / f"{stem}_comparison.json")
+        _read_json(files.comparison)
         if replay is not None else {}
     )
     stale = False
@@ -1573,7 +1574,6 @@ def _run_info(workspaces: Path, stem: str, reference: _TurnIndex,
         outcome += " (historical report)"
     findings: dict[int, list[str]] = {}
     general = []
-    analysis = workspaces / f"{stem}_analysis.md"
     if current is not None or (
             not stale and replay is not None
             and ("issue_groups" in result or "issues" in result)):
@@ -1590,8 +1590,8 @@ def _run_info(workspaces: Path, stem: str, reference: _TurnIndex,
                 if issue.get("severity") in ("review", "critical"):
                     target.append(_compact_review(
                         str(issue.get("message", ""))))
-    elif not stale and replay is not None and analysis.is_file():
-        for line in analysis.read_text(encoding="utf-8").splitlines():
+    elif not stale and replay is not None and files.analysis.is_file():
+        for line in files.analysis.read_text(encoding="utf-8").splitlines():
             match = re.match(r"- REVIEW: (?:Q(\d+)\b[: ]*)?(.*)", line)
             if match and match[1]:
                 findings.setdefault(int(match[1]), []).append(
@@ -1780,18 +1780,17 @@ def _workspace_links(original: Path, replay: Path | None, output: Path, *,
 
     """
 
-    stem = original.name.removesuffix(_ORIGINAL_SUFFIX)
-    workspaces = original.parent
-    folder = Path(os.path.relpath(workspaces, output)).as_posix()
+    files = ExperimentFiles.beside(original)
+    folder = Path(os.path.relpath(original.parent, output)).as_posix()
     links = [f"[reference]({folder}/{original.name}/)"]
     if replay is not None:
         links.append(f"[replay]({folder}/{replay.name}/)")
-    for suffix, label in (("_comparison.md", "comparison report"),
-                          ("_analysis.md", "analysis")):
-        if (workspaces / f"{stem}{suffix}").is_file():
+    for path, label in ((files.report, "comparison report"),
+                        (files.analysis, "analysis")):
+        if path.is_file():
             if historical_reports:
                 label += " (saved)"
-            links.append(f"[{label}]({folder}/{stem}{suffix})")
+            links.append(f"[{label}]({folder}/{path.name})")
     return "Workspaces: " + " · ".join(links)
 
 
@@ -1822,7 +1821,7 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
 
     """
 
-    stem = original.name.removesuffix(_ORIGINAL_SUFFIX)
+    stem = experiment_name(original.name)
     chats = load_chats(original)
     reference = _index_turns(chats)
     ordered = list(reference.ordered)
@@ -2215,30 +2214,29 @@ def export_transcripts(
     workspaces = Path(workspaces)
     suite = _suite(workspaces, output=output, comments=comments,
                    question_helpers=question_helpers, script=script)
-    originals = sorted(p for p in workspaces.glob(f"*{_ORIGINAL_SUFFIX}")
-                       if p.is_dir())
     selected = None if stems is None else set(stems)
     current_rows = None if results is None else {
-        row["experiment"].removesuffix(_ORIGINAL_SUFFIX): row
+        experiment_name(row["experiment"]): row
         for row in results
     }
     expected: dict[Path, str] = {}
     rows, failed = [], set()
-    for original in originals:
-        stem = original.name.removesuffix(_ORIGINAL_SUFFIX)
-        if selected is not None and stem not in selected:
+    for stem, original in references(workspaces).items():
+        if not original.is_dir() or (
+                selected is not None and stem not in selected):
             continue
         current = (None if current_rows is None else
                    current_rows.get(stem, {"replay_status": "not requested"}))
-        replay = workspaces / f"{stem}{_REPLAY_SUFFIX}"
+        files = ExperimentFiles(workspaces, stem)
         data = (comparisons or {}).get(stem)
         if current is not None and current.get("snapshot") == "saved":
             data = None
         try:
             text, counts = _transcript(
-                original, workspaces / f"{stem}{_RECIPE_SUFFIX}",
-                replay if _shows_replay(current) and replay.is_dir()
-                else None, suite, current=current, comparison_data=data,
+                original, files.recipe,
+                files.replay if _shows_replay(current)
+                and files.replay.is_dir() else None,
+                suite, current=current, comparison_data=data,
             )
         except Exception as error:
             if errors is None:
@@ -2299,8 +2297,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     if not options.workspaces.is_dir():
         parser.error(f"no such folder: {options.workspaces}")
-    unknown = [stem for stem in options.experiments if not (
-        options.workspaces / f"{stem}{_ORIGINAL_SUFFIX}").is_dir()]
+    unknown = [stem for stem in options.experiments if not
+               ExperimentFiles(options.workspaces, stem).original.is_dir()]
     if unknown:
         parser.error(f"nothing recorded for: {', '.join(unknown)}")
     paths = export_transcripts(options.workspaces, check=options.check,

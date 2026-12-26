@@ -49,6 +49,7 @@ from typing import Final, TYPE_CHECKING
 
 from kilin._paths import is_linked
 
+from ._experiment_files import ExperimentFiles, experiment_name
 from .traces import read_recording
 
 if TYPE_CHECKING:
@@ -805,7 +806,7 @@ def check_replay_sources(
 
     checks = []
     for result in results:
-        stem = result["experiment"].removesuffix("_original")
+        stem = experiment_name(result["experiment"])
         if stem not in rules:
             continue
         row = {"experiment": stem, "status": "not_run", "notes": [],
@@ -816,7 +817,7 @@ def check_replay_sources(
                  result.get("snapshot") == "current")):
             continue
         try:
-            path = workspaces / f"{stem}_replay"
+            path = ExperimentFiles(workspaces, stem).replay
             if is_linked(path) or not path.is_dir():
                 raise RuntimeError(f"Invalid replay directory: {path}")
             notes = check_source_recording(rules[stem],

@@ -330,7 +330,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/_remembered.py`](../kilin/system_testing/_remembered.py) | Follow through a recording what KíLín remembers. | [System testing](system_testing.md) | [Remembered entries tests](../tests/kilin/system_testing/test_replay__remembered.py) |
 | [`kilin/system_testing/_semantic_replay.py`](../kilin/system_testing/_semantic_replay.py) | Validate and compare chronological semantic source organization and bound views. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_sources.py`](../kilin/system_testing/_replay_sources.py) | Plan historical source selections and verify reproduced inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
-| [`kilin/system_testing/_filesystem.py`](../kilin/system_testing/_filesystem.py) | Recognize incidental regular filesystem metadata in test inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_experiment_files.py`](../kilin/system_testing/_experiment_files.py) | Name the files of an experiment. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test__experiment_files.py) |
+| [`kilin/system_testing/_filesystem.py`](../kilin/system_testing/_filesystem.py) | List and identify the files of a workspace that does not change. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test__filesystem.py) |
 | [`kilin/system_testing/_replay_interactions.py`](../kilin/system_testing/_replay_interactions.py) | Match recorded responses against live prompts without guessing. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test__replay_interactions.py) |
 | [`kilin/system_testing/traces.py`](../kilin/system_testing/traces.py) | Decode original diagnostic events and compact span terminals. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/timeline.py`](../kilin/system_testing/timeline.py) | Reconstruct chronological recorded user commands. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -343,7 +344,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/reference.py`](../kilin/system_testing/reference.py) | Publish and inspect optional reference integrity receipts. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_reference.py) |
 | [`kilin/system_testing/replay_management.py`](../kilin/system_testing/replay_management.py) | Manage retained and fresh replays and record execution provenance. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_replay_management.py) |
 | [`kilin/system_testing/_first_divergence.py`](../kilin/system_testing/_first_divergence.py) | Locate the first observed difference in an aligned system-test replay. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test__first_divergence.py) |
-| [`kilin/system_testing/_comparison_report.py`](../kilin/system_testing/_comparison_report.py) | Render and publish sibling JSON and Markdown comparison reports. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_comparison_report.py`](../kilin/system_testing/_comparison_report.py) | Render comparison reports, and write the files of all reports. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test__comparison_report.py) |
 | [`kilin/system_testing/recipe_support.py`](../kilin/system_testing/recipe_support.py) | Steps and checks that the recipes of a suite have in common. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recipe_support.py) |
 | [`kilin/system_testing/source_contracts.py`](../kilin/system_testing/source_contracts.py) | Check in a recording which source files its answers were allowed to use. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_source_contracts.py) |
 | [`kilin/system_testing/recorded_contracts.py`](../kilin/system_testing/recorded_contracts.py) | Check in a recording what holds for its answers whatever a model writes. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recorded_contracts.py) |
@@ -392,14 +393,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 40 |
+| System testing | 41 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 353.**
+**Total production Python modules: 354.**
 
 ## Non-Python resources and UI assets
 

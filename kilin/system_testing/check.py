@@ -55,6 +55,7 @@ import re
 import sys
 from typing import Final
 
+from ._experiment_files import FIXTURES, references
 from .suite import Suite, load_suite
 
 __all__ = ["SuiteCheck", "check_suite", "main"]
@@ -63,7 +64,7 @@ _LIST: Final[str] = "GENERATOR_FIXTURES.md"
 _ROW: Final[re.Pattern[str]] = re.compile(
     r"\| `([^`]+)` \| (.*) \| `([0-9a-f]{64})` \|")
 _COPY: Final[re.Pattern[str]] = re.compile(r"Copy of `([^`]+)`")
-_FIXTURES: Final[re.Pattern[str]] = re.compile(r"\w+_fixtures\b")
+_FIXTURES: Final[re.Pattern[str]] = re.compile(rf"\w+{FIXTURES}\b")
 _SKIPPED: Final[frozenset[str]] = frozenset((
     "__pycache__", "__MACOSX", ".DS_Store"))
 
@@ -128,7 +129,7 @@ def _check_recipe(path: Path, stem: str) -> tuple[list[str], list[str]]:
             errors.append(f"{error.filename}, line {error.lineno}: "
                           f"{error.msg}")
     others = {folder for _, source, _ in cells
-              for folder in _FIXTURES.findall(source)} - {f"{stem}_fixtures"}
+              for folder in _FIXTURES.findall(source)} - {f"{stem}{FIXTURES}"}
     if others:
         errors.append(f"{path.name} names the input files of another "
                       f"experiment: {', '.join(sorted(others))}")
@@ -153,7 +154,7 @@ def _input_files(workspaces: Path) -> dict[str, str]:
     """
 
     files = {}
-    for folder in sorted(workspaces.glob("*_fixtures")):
+    for folder in sorted(workspaces.glob(f"*{FIXTURES}")):
         for path in sorted(folder.rglob("*")):
             parts = path.relative_to(workspaces).parts
             if (path.is_file() and path.suffix not in (".pyc", ".pyo")
@@ -211,7 +212,7 @@ def _check_input_files(
 
         """
 
-        return name.split("/")[0].removesuffix("_fixtures") in stems
+        return name.split("/")[0].removesuffix(FIXTURES) in stems
 
     for name in sorted(filter(belongs, listed.keys() | files.keys())):
         if name not in files:
@@ -247,9 +248,7 @@ def check_suite(
     """
 
     recipes = suite.recipes()
-    known = set(recipes) | {
-        path.name.removesuffix("_original")
-        for path in suite.workspaces.glob("*_original")}
+    known = {*recipes, *references(suite.workspaces)}
     stems = sorted(known if experiments is None else set(experiments))
     errors, notes = [], []
     if experiments is None:

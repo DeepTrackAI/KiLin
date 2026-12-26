@@ -36,6 +36,7 @@ from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 
+from ._experiment_files import ExperimentFiles
 from ._plugin_provenance import compare_plugins, preflight_plugins
 from ._remembered import entry_marks
 from ._replay_interactions import (
@@ -186,8 +187,7 @@ def _destination(reference: Path, destination: str | Path | None) -> Path:
 
     """
     if destination is None:
-        name = reference.name.removesuffix("_original") + "_replay"
-        path = reference.with_name(name)
+        path = ExperimentFiles.beside(reference).replay
     else:
         if not str(destination).strip():
             raise ValueError("Choose a replay destination.")

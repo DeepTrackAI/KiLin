@@ -28,6 +28,8 @@ from pathlib import Path
 from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 
+from ._experiment_files import ExperimentFiles
+
 __all__ = []
 
 
@@ -556,12 +558,10 @@ def save_reports(reference: Path, data: dict, markdown: str, *,
     """
     if type(overwrite) is not bool:
         raise ValueError("overwrite must be a Boolean.")
-    base = reference.name.removesuffix("_original") + "_comparison"
-    paths = (reference.with_name(base + ".json"),
-             reference.with_name(base + ".md"))
+    files = ExperimentFiles.beside(reference)
     write_artifacts({
-        paths[0]: json.dumps(data, indent=2, ensure_ascii=False,
-                             sort_keys=True, allow_nan=False) + "\n",
-        paths[1]: markdown,
+        files.comparison: json.dumps(data, indent=2, ensure_ascii=False,
+                                     sort_keys=True, allow_nan=False) + "\n",
+        files.report: markdown,
     }, overwrite=overwrite)
-    return paths
+    return files.comparison, files.report

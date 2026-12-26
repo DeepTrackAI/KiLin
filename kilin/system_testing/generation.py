@@ -27,8 +27,9 @@ from pathlib import Path
 from kilin._paths import is_linked, workspace_child_path
 from kilin.llm import read_llm_overrides, write_llm_overrides
 
+from ._experiment_files import ORIGINAL, REPLAY, ExperimentFiles
 from .experiment import Experiment
-from .reference import publish_receipt, receipt_path
+from .reference import publish_receipt
 from .timeline import QUESTION_KINDS
 
 __all__ = ["Recorder", "generate_reference", "check_output",
@@ -487,17 +488,16 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     if (not isinstance(experiment, str) or not experiment or
             experiment in (".", "..") or any(c in experiment for c in
                 ("/", "\\", ":", "\x00")) or
-            experiment.endswith(("_original", "_replay"))):
+            experiment.endswith((ORIGINAL, REPLAY))):
         raise ValueError("Expected a single experiment stem.")
     workspaces = root / "workspaces"
-    original = workspaces / f"{experiment}_original"
-    replay = workspaces / f"{experiment}_replay"
+    files = ExperimentFiles(workspaces, experiment)
+    original = files.original
     staging = root / "_recordings"
     recording = staging / f"{experiment}_recording"
     relocated = staging / f"{experiment}_relocated_recording"
     # Run the complete script once. Preserve failed or unfinished attempts.
-    protected = (original, replay, recording, relocated,
-                 receipt_path(original))
+    protected = (original, files.replay, recording, relocated, files.receipt)
     if is_linked(staging) or (staging.exists() and not staging.is_dir()):
         raise ValueError(f"Expected a real staging directory: {staging}")
     if is_linked(workspaces) or not workspaces.is_dir():
