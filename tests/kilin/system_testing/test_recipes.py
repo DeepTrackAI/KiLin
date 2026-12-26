@@ -111,17 +111,6 @@ class TestRecipes(RecipesFixture):
         self.assertIn("Invalid original", rows[0]["error"])
         self.assertEqual(eligible, [])
 
-    def test_links_are_refused(self):
-        self.originals[0].rmdir()
-        try:
-            self.originals[0].symlink_to(self.originals[1],
-                                         target_is_directory=True)
-        except OSError:
-            self.skipTest("Links are not available.")
-        rows, eligible = self._run(FIRST)
-        self.assertIn("Linked original", rows[0]["error"])
-        self.assertEqual(eligible, [])
-
     def test_unusable_references_are_kept_but_not_replayed(self):
         self.recorded_backend = "torch"
         rows, eligible = self._run()

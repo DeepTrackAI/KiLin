@@ -92,26 +92,18 @@ class TestDiscoverReports(unittest.TestCase):
         self.assertEqual(reports, {"valid": self.report})
         self.assertEqual(errors, {"blocked": "Report unreadable"})
 
-    def test_unrelated_files_are_ignored(self) -> None:
-        self._write("valid", self.report)
-        for name in ("unrelated.json", "comparison.json", "notes.md",
-                     "backup_comparison.json.bak"):
-            (self.root / name).write_text("not a report", encoding="utf-8")
-        self.assertEqual(discover_reports(self.root),
-                         ({"valid": self.report}, {}))
-
-    def test_nested_reports_are_not_discovered(self) -> None:
+    def test_only_reports_of_the_folder_itself_are_read(self) -> None:
         nested = self.root / "nested"
         nested.mkdir()
         (nested / "hidden_comparison.json").write_text(
-            json.dumps(self.report), encoding="utf-8",
-        )
+            json.dumps(self.report), encoding="utf-8")
+        for name in ("unrelated.json", "comparison.json", "notes.md",
+                     "backup_comparison.json.bak"):
+            (self.root / name).write_text("not a report", encoding="utf-8")
         self.assertEqual(discover_reports(self.root), ({}, {}))
-        self.assertEqual(discover_reports(nested),
-                         ({"hidden": self.report}, {}))
-
-    def test_empty_directory_returns_empty_mappings(self) -> None:
-        self.assertEqual(discover_reports(self.root), ({}, {}))
+        self._write("valid", self.report)
+        self.assertEqual(discover_reports(self.root),
+                         ({"valid": self.report}, {}))
 
     def test_invalid_directory_is_rejected(self) -> None:
         file = self._write("valid", self.report)

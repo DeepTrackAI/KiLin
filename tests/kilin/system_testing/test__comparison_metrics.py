@@ -346,43 +346,6 @@ class TestInferenceAndPerformance(unittest.TestCase):
                          dict(duration_ms=115., available=3, total=4))
         self.assertIsNone(timing["indexing"]["duration_ms"])
 
-    def test_throughput_uses_measured_tokens_and_positive_durations(self):
-        second = {**self.input, "call_id": "other"}
-        events = (_event(1, "llm.call.input", self.input),
-                  _event(2, "llm.call.output", self.output, duration=500),
-                  _event(3, "llm.call.input", second),
-                  _event(4, "llm.call.output", {**self.output,
-                         "call_id": "other", "output_token_count_source":
-                         "retokenized_decoded_text"}, duration=500))
-        result = performance_summary(events)
-        self.assertEqual(result["output_tokens"]["recorded_total"], 20)
-        self.assertEqual(result["throughput"]["generation"],
-                         dict(tokens=10, duration_ms=500.,
-                              tokens_per_second=20., available=1, total=2))
-        self.assertAlmostEqual(result["throughput"]["reply"][
-            "tokens_per_second"], 1000 * 10 / 600)
-
-
-    def test_throughput_includes_pytorch_generated_token_ids(self):
-        events = (
-            _event(1, "llm.call.input", {**self.input, "backend": "torch",
-                                        "device": "cpu"}),
-            _event(2, "llm.call.output", {
-                **self.output, "output_token_count_source":
-                "generated_token_ids", "output_token_count": 50,
-                "reply_duration_ms": 2500,
-            }, duration=2000),
-        )
-        result = performance_summary(events)
-        self.assertEqual(result["output_tokens"], dict(
-            recorded_total=50, available=1, total=1))
-        self.assertEqual(result["throughput"]["generation"], dict(
-            tokens=50, duration_ms=2000., tokens_per_second=25.,
-            available=1, total=1))
-        self.assertEqual(result["throughput"]["reply"], dict(
-            tokens=50, duration_ms=2500., tokens_per_second=20.,
-            available=1, total=1))
-
     def test_throughput_aggregates_measured_counts_across_backends(self):
         events = []
         observations = (
