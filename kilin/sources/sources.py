@@ -326,9 +326,60 @@ def read_repository_files(
         raise ValueError(f"Invalid PDF OCR mode: {pdf_ocr_mode!r}")
 
     root = Path(repository_value).resolve(strict=True)
+    ocr_runtime = None
+    ocr_callback_failed = False
+
+    def read_pdf(target: Path, relative_path: Path) -> SourceFile:
+        """Read a PDF and recognize the pages that need it.
+
+        Parameters
+        ----------
+        target: pathlib.Path
+            Resolved path of the PDF.
+        relative_path: pathlib.Path
+            Its path in the repository.
+
+        Returns
+        -------
+        SourceFile
+            Text with the records of the pages.
+
+        """
+
+        nonlocal ocr_runtime
+        from kilin.sources.extensions import _pdf_ocr, sources_pdf
+
+        def report_page(page: int, pages: int) -> None:
+            """Remember a failure of the callback, which is not the file's.
+
+            Parameters
+            ----------
+            page: int
+                One-based page that is recognized next.
+            pages: int
+                Number of pages of the PDF.
+
+            """
+
+            nonlocal ocr_callback_failed
+            try:
+                ocr_progress_callback(relative_path, page, pages)
+            except BaseException:
+                ocr_callback_failed = True
+                raise
+
+        # All PDFs of one call share the packages and models.
+        ocr_runtime = ocr_runtime or _pdf_ocr._OcrRuntime()
+        return sources_pdf.read_pdf_with_ocr(
+            target, relative_path, mode=pdf_ocr_mode,
+            allow_empty=allow_empty_pdfs, _runtime=ocr_runtime,
+            progress_callback=(
+                None if ocr_progress_callback is None else report_page
+            ),
+        )
+
     files: list[SourceFile] = []
     total = len(selected_value)
-    pdf_runtime = None
     for current, relative_value in enumerate(selected_value, start=1):
         if not isinstance(relative_value, str):
             raise ValueError("The scan report contains an invalid file path.")
@@ -337,97 +388,86 @@ def read_repository_files(
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Selected files must stay inside the repository.")
 
-        candidate = root.joinpath(*relative.parts)
         relative_path = Path(relative.as_posix())
-        if candidate.is_symlink():
-            raise ValueError(
-                "Selected files must be regular repository files."
-            )
         try:
-            target = candidate.resolve(strict=True)
-            if not target.is_relative_to(root) or not target.is_file():
-                raise ValueError(
-                    "Selected files must be regular repository files."
-                )
-        except OSError as error:
-            if _on_unreadable is None or not _source_access_error(error):
-                raise
-            _on_unreadable(relative_path, error)
-            if progress_callback is not None:
-                progress_callback(current, total)
-            continue
-
-        extension = _extension_module(relative_path)
-        reader = getattr(extension, "read_source_file", None)
-        # A format read as code keeps its text as written.
-        if as_code and hasattr(extension, "extract_code_units"):
-            reader = None
-        callback_failed = False
-
-        def report_ocr(page: int, total_pages: int) -> None:
-            """Forward OCR progress without interpreting callback failures.
-
-            Parameters
-            ----------
-            page: int
-                One-based physical page being recognized.
-            total_pages: int
-                Number of physical pages in this source.
-
-            """
-
-            nonlocal callback_failed
-            try:
-                ocr_progress_callback(relative_path, page, total_pages)
-            except BaseException:
-                callback_failed = True
-                raise
-
-        try:
-            if (relative_path.suffix.lower() == ".pdf"
-                    and pdf_ocr_mode != "off"):
-                if pdf_runtime is None:
-                    # Scope lazy OCR resources to this source-reading batch.
-                    from kilin.sources.extensions._pdf_ocr import _OcrRuntime
-
-                    pdf_runtime = _OcrRuntime()
-                source_file = extension.read_pdf_with_ocr(
-                    target, relative_path, mode=pdf_ocr_mode,
-                    allow_empty=allow_empty_pdfs,
-                    _runtime=pdf_runtime,
-                    progress_callback=(
-                        report_ocr
-                        if ocr_progress_callback is not None else None
-                    ),
-                )
-            elif reader is not None:
-                source_file = reader(target, relative_path)
-            else:
-                source_file = _read_text_file(target, relative_path)
+            files.append(_read_selected_file(
+                root, relative_path, as_code=as_code,
+                read_pdf=None if pdf_ocr_mode == "off" else read_pdf,
+            ))
         except (_SourceContentError, OSError) as error:
-            if (callback_failed or _on_unreadable is None or (
+            if ocr_callback_failed or _on_unreadable is None or (
                 isinstance(error, OSError) and not _source_access_error(error)
-            )):
+            ):
                 raise
             _on_unreadable(relative_path, error)
-            if progress_callback is not None:
-                progress_callback(current, total)
-            continue
-
-        if (
-            not isinstance(source_file, SourceFile)
-            or not isinstance(source_file.path, Path)
-            or source_file.path != relative_path
-            or not isinstance(source_file.text, str)
-        ):
-            raise RuntimeError(
-                f"Invalid source reader for {relative_path.suffix or 'file'}."
-            )
-        files.append(source_file)
         if progress_callback is not None:
             progress_callback(current, total)
 
     return files
+
+
+def _read_selected_file(
+    root: Path,
+    relative_path: Path,
+    *,
+    as_code: bool,
+    read_pdf: Callable[[Path, Path], SourceFile] | None,
+) -> SourceFile:
+    """Read one selected file with the reader for its format.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Resolved folder of the repository.
+    relative_path: pathlib.Path
+        Path of the file in the repository.
+    as_code: bool
+        Keep the text as written if the format can be read as code.
+    read_pdf: Callable[[Path, Path], SourceFile] | None
+        Reader for PDFs that recognizes pages, or None for the plain one.
+
+    Returns
+    -------
+    SourceFile
+        The file as text.
+
+    Raises
+    ------
+    ValueError
+        If this is no regular file of the repository, or its content is
+        invalid.
+    RuntimeError
+        If the reader returns an invalid record.
+    OSError
+        If the file cannot be resolved or read.
+
+    """
+
+    candidate = root / relative_path
+    if candidate.is_symlink():
+        raise ValueError("Selected files must be regular repository files.")
+    target = candidate.resolve(strict=True)
+    if not target.is_relative_to(root) or not target.is_file():
+        raise ValueError("Selected files must be regular repository files.")
+
+    extension = _extension_module(relative_path)
+    if read_pdf is not None and relative_path.suffix.lower() == ".pdf":
+        reader = read_pdf
+    elif as_code and hasattr(extension, "extract_code_units"):
+        reader = _read_text_file
+    else:
+        reader = getattr(extension, "read_source_file", _read_text_file)
+    source_file = reader(target, relative_path)
+    if (
+        not isinstance(source_file, SourceFile)
+        or not isinstance(source_file.path, Path)
+        or source_file.path != relative_path
+        or not isinstance(source_file.text, str)
+    ):
+        raise RuntimeError(
+            f"Invalid source reader for {relative_path.suffix or 'file'}."
+        )
+    return source_file
 
 
 def extract_source_units(
@@ -487,19 +527,16 @@ def extract_source_units(
     total = len(files)
     for current, source_file in enumerate(files, start=1):
         extension = _extension_module(source_file.path)
-        extractor = getattr(extension, "extract_source_units", None)
+        extractor = getattr(extension, "extract_source_units", _file_units)
         if as_code:
             extractor = getattr(extension, "extract_code_units", extractor)
-        if extractor is not None:
-            try:
-                extracted = extractor(source_file)
-            except _SourceContentError as error:
-                if _on_unreadable is None:
-                    raise
-                _on_unreadable(source_file.path, error)
-                if progress_callback is not None:
-                    progress_callback(current, total)
-                continue
+        try:
+            extracted = extractor(source_file)
+        except _SourceContentError as error:
+            if _on_unreadable is None:
+                raise
+            _on_unreadable(source_file.path, error)
+        else:
             if (
                 not isinstance(extracted, list)
                 or not _units_match_source(extracted, source_file.path)
@@ -509,24 +546,30 @@ def extract_source_units(
                     f"{source_file.path.suffix}."
                 )
             units.extend(extracted)
-            if progress_callback is not None:
-                progress_callback(current, total)
-            continue
-
-        lines = source_file.text.splitlines(keepends=True)
-        unit = _source_unit(
-            source_file.path,
-            lines,
-            1,
-            len(lines),
-            kind="file",
-        )
-        if unit is not None:
-            units.append(unit)
         if progress_callback is not None:
             progress_callback(current, total)
 
     return units
+
+
+def _file_units(source_file: SourceFile) -> list[SourceUnit]:
+    """Return a file whose format has no extension as one unit.
+
+    Parameters
+    ----------
+    source_file: SourceFile
+        Repository file converted to text.
+
+    Returns
+    -------
+    list[SourceUnit]
+        The whole file, or nothing if it is blank.
+
+    """
+
+    lines = source_file.text.splitlines(keepends=True)
+    unit = _source_unit(source_file.path, lines, 1, len(lines), kind="file")
+    return [] if unit is None else [unit]
 
 
 def _units_match_source(units: list[SourceUnit], path: Path) -> bool:
