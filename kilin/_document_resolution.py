@@ -8,6 +8,8 @@ Key Features
 ------------
 - Independent filename mentions and description alternatives.
 - Explicit comparison operands and linked conversational antecedents.
+- Explicit whole-project wording and a router fallback for unanchored
+  follow-ups.
 - JSON-safe diagnostic and successful operand records.
 
 Module Structure
@@ -71,6 +73,19 @@ _PLURAL = re.compile(
     r"|pdfs?|candidates?|files?)\b|\ball of them\b|\bwhole project\b",
     re.I,
 )
+# Explicit whole-project wording: "the project evidence", "summarize this
+# collection". After a preposition ("one paper in this collection") it only
+# locates something else and is not a request for the whole project.
+_PROJECT = re.compile(
+    r"\b(?:the|this|whole|entire)\s+(?:project|collection)\b"
+    r"|\bproject(?:'s)?\s+(?:evidence|sources|documents|files)\b",
+    re.I,
+)
+_LOCATIVE = re.compile(
+    r"\b(?:in|within|inside|from|of|across|throughout|among|for|about|on"
+    r"|to|into|at|by|with|than)\s+(?:the\s+)?$",
+    re.I,
+)
 _REFERENT = (
     r"(?:it|(?:this|that|the (?:same|previous))\s+"
     r"(?:paper|article|study|document|work|pdf|manuscript|publication|one))"
@@ -93,6 +108,15 @@ _ORPHAN_BACK = re.compile(
     r"(?:\w+\s+){0,3}(?:it|its))\b",
     re.I,
 )
+# Documentary referents ("that paper", "the study") need an earlier
+# document. A bare pronoun can instead refer to something named in the
+# question itself ("the calibration procedure and its limits").
+_DOCUMENT_REFERENT = re.compile(
+    r"\b(?:(?:this|that|the (?:same|previous))\s+(?:paper|article|study"
+    r"|document|work|pdf|manuscript|publication|one)"
+    r"|the\s+(?:paper|study|article))\b",
+    re.I,
+)
 _COMPARE_BACK = re.compile(
     rf"\b(?:with|against|to|versus|vs\.?|from|and)\s+{_REFERENT}\b"
     rf"|\b{_REFERENT}\s+(?:compare\w*|differ\w*)\b"
@@ -103,12 +127,29 @@ _COMPARE_BACK = re.compile(
 # unlike a reference to "that paper". Demonstrative plurals only inherit
 # a set when the caller supplied conversational antecedents.
 _RESULT_BACK = re.compile(
-    r"\b(?:this|that|the (?:same|previous|earlier|above|last))\s+"
+    r"\b(?:this|that|the (?:same|previous|earlier|above|last|first)"
+    r"|our (?:first|earlier|previous|last))\s+"
     r"(?:comparison|contrast)\b", re.I,
+)
+# "Our first comparison" is the earliest earlier comparison, not the
+# nearest one.
+_FIRST_RESULT = re.compile(
+    r"\b(?:the|our) first\s+(?:comparison|contrast)\b", re.I,
+)
+# Wording that adds named operands to an earlier set ("... too").
+_ADDITION = re.compile(
+    r"\b(?:too|also|as well|in addition|additionally|add(?:ed|ing)?|plus)\b",
+    re.I,
 )
 _SET_BACK = re.compile(
     r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
     r"|pdfs|files|candidates)\b", re.I,
+)
+# Universal plurals name the whole remaining set ("all three studies"),
+# unlike demonstratives ("these articles"), which need an established set.
+_UNIVERSAL = re.compile(
+    r"\b(?:all|every|each|other|remaining)(?:\s+\w+){0,2}\s+(?:papers?"
+    r"|articles?|studies|documents?|sources?|pdfs?|files?)\b", re.I,
 )
 _REVISION = re.compile(
     r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
@@ -124,6 +165,14 @@ _REVISION = re.compile(
 _FILE = re.compile(
     r"(?<![\w./-])[\w./-]+\.(?:pdf|docx?|odt|rtf|tex|md|txt|bib|ipynb)"
     r"(?:[\w/-]+|\.+[\w/-]+)*(?![\w/-])", re.I,
+)
+# Unless the question itself presents the file as absent or hypothetical
+# ("a missing BibTeX file (si_additions.bib)"): then it is a topic, not a
+# document to read. "Read the missing file notes.pdf" still names one.
+_ABSENT = re.compile(
+    r"\b(?:an?\s+(?:missing|absent|non-?existent)|hypothetical)\s+"
+    r"(?:[\w-]+\s+){0,3}\(?\s*$",
+    re.I,
 )
 _OUTPUT_CLAUSE = re.compile(
     r"\b(?:save|export|write)\s+(?:it|the (?:answer|report|result))"
@@ -169,6 +218,25 @@ def is_output_revision(question: str) -> bool:
     match = _REVISION.search(question)
     return bool(match and not _FILE.search(question)
                 and not question[match.end():].strip(" .!?"))
+
+
+def _asks_for_project(text: str) -> bool:
+    """Identify explicit whole-project wording that the request concerns.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request wording.
+
+    Returns
+    -------
+    bool
+        True for "the project evidence" or "summarize this collection",
+        not for a locative "one paper in this collection".
+
+    """
+    return any(not _LOCATIVE.search(text[:match.start()])
+               for match in _PROJECT.finditer(text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,15 +497,17 @@ def _mentions(
             if paths:
                 mentions.append((*match.span(), paths, "named"))
     for match in _FILE.finditer(text):
-        if not overlaps(*match.span()):
-            mentions.append((*match.span(), (), "named"))
+        if overlaps(*match.span()) or _ABSENT.search(text[:match.start()]):
+            continue
+        mentions.append((*match.span(), (), "named"))
     return text, sorted(mentions, key=lambda item: item[:2])
 
 
 def _antecedent(
     request: ToolRequest, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
-    *, allow_set: bool = False,
+    *, allow_set: bool = False, comparison: bool = False,
+    first: bool = False,
 ) -> DocumentResolution:
     """Resolve the nearest linked documentary antecedent before fallback.
 
@@ -455,6 +525,12 @@ def _antecedent(
         Accept a previously resolved set of exact operands. Without a
         successful saved resolution, multiple paths might be alternatives
         or incidental evidence, not an established set.
+    comparison: bool, optional
+        The request refers to an earlier comparison. Turns that asked for
+        a comparison precede nearer turns about one of its documents.
+    first: bool, optional
+        With ``comparison``, take the earliest such turn ("our first
+        comparison") instead of the nearest.
 
     Returns
     -------
@@ -465,6 +541,11 @@ def _antecedent(
     """
     linked = [turn for turn in request.earlier if turn.linked]
     turns = linked or list(request.earlier[:1])
+    if comparison:
+        compared = [turn for turn in turns
+                    if _COMPARISON.search(_normalize(turn.question))]
+        if compared:
+            turns = compared[::-1] if first else compared
     for turn in turns:
         recorded = getattr(turn, "source_resolution", None)
         if recorded is not None:
@@ -524,7 +605,9 @@ def resolve_documents(
     request: ToolRequest
         Original wording and eligible earlier turns.
     ask_router: callable
-        Existing router fallback for unanchored topical follow-ups.
+        Existing router fallback for unanchored topical follow-ups. SAME
+        keeps the earlier document; ALL, or DIFFERENT (another, unnamed
+        document), searches the project; any other reply asks.
     known: sequence of pathlib.Path
         All known spellings, including inactive sources.
     selected: sequence of pathlib.Path, optional
@@ -554,6 +637,14 @@ def resolve_documents(
     ))
     reason = ("named in the question" if any(m[3] == "named" for m in matches)
               else "described in the question")
+    if (matches and _asks_for_project(text) and not _COMPARISON.search(text)
+            and all(kind == "described" for _, _, _, kind in matches)):
+        # "Summarize this collection. Distinguish ... the KíLín article":
+        # descriptions name parts of the requested whole, matched or not,
+        # and neither narrow nor block it. A named file still does.
+        return DocumentResolution(
+            "project", reason="project-wide request", mentions=spellings,
+        )
     missing_mentions = [text[a:b] for a, b, opts, _ in matches if not opts]
     if missing_mentions:
         names = ", ".join(missing_mentions)
@@ -599,8 +690,11 @@ def resolve_documents(
         return decision
 
     comparison = bool(_COMPARISON.search(text))
-    project_wide = bool(_PLURAL.search(text)) or asks_for_all_sources(
-        request.question, allow_implicit_documents=authors,
+    project_wide = (
+        _asks_for_project(text) or bool(_PLURAL.search(text))
+        or asks_for_all_sources(
+            request.question, allow_implicit_documents=authors,
+        )
     )
     remainder = comparison and bool(_REMAINDER.search(text))
     back = bool(_COMPARE_BACK.search(text)) if comparison else False
@@ -621,14 +715,39 @@ def resolve_documents(
         )
     )
     antecedents = ()
-    if set_back or back or (not paths and _BACK.search(text)
-                and not project_wide
-                and (request.earlier or
-                     authors and has_document_antecedent(text))):
+    first = bool(_FIRST_RESULT.search(text))
+    # "Revisit our first comparison using study_c.txt too": that
+    # comparison's operands plus the named addition. A single earlier
+    # document is not taken for the comparison's set; then the comparison
+    # rules below ask instead.
+    if (result_back and paths and request.earlier and not back
+            and _ADDITION.search(_RESULT_BACK.sub(" ", text))):
+        earlier = _antecedent(request, known, cards, authors, allow_set=True,
+                              comparison=True, first=first)
+        if earlier.resolved and len(earlier.paths) > 1:
+            return available(DocumentResolution(
+                "restricted", _unique((*earlier.paths, *paths)),
+                f"{earlier.reason} and named in the question",
+                earlier.antecedents, spellings,
+            ))
+    pronoun = bool(
+        not paths and _BACK.search(text) and not project_wide
+        and (request.earlier or authors and has_document_antecedent(text))
+    )
+    if (pronoun and not set_back and not back
+            and not _DOCUMENT_REFERENT.search(text)
+            and not has_document_antecedent(text)
+            and not _antecedent(request, known, cards, authors).resolved):
+        # "Explain the calibration procedure and its limits" after turns
+        # about the whole project: the pronoun refers to something in the
+        # question, and there is no earlier document to keep.
+        pronoun = False
+    if set_back or back or pronoun:
         if not paths and allow_revision and _REVISION.search(text):
             return DocumentResolution("output_only", reason="answer revision")
         earlier = _antecedent(
             request, known, cards, authors, allow_set=set_back,
+            comparison=result_back, first=first,
         )
         # A generic plural can still mean the project. Without an
         # established set, preserve that existing interpretation, but
@@ -681,12 +800,16 @@ def resolve_documents(
             r"|respect to\b|details\b|grade\b|rank\b)",
             tail,
         ))
-        if not remainder and (
-            external or (
-                len(paths) == 1 and comparison and project_wide
-                and not re.search(r"\b(?:in|within|of)\s+", text)
-            )
-        ):
+        single_vs_set = (len(paths) == 1 and comparison and project_wide
+                         and not re.search(r"\b(?:in|within|of)\s+", text))
+        if (not remainder and not external and single_vs_set
+                and _UNIVERSAL.search(text) and not _SET_BACK.search(text)):
+            # "How does study_c.txt change the comparison? ... across all
+            # three fictional studies": the named file against the rest.
+            return available(DocumentResolution(
+                "preferred", paths, reason, antecedents, spellings,
+            ))
+        if not remainder and (external or single_vs_set):
             return DocumentResolution(
                 "unresolved", paths, "The comparison has an unresolved "
                 "second operand.", antecedents, spellings,
@@ -721,6 +844,12 @@ def resolve_documents(
                 reply = ""
             if reply == "SAME":
                 return available(earlier)
+            if reply == "DIFFERENT":
+                # Another document than the earlier one, but unnamed: a
+                # project search finds it. An unclear reply still asks.
+                return DocumentResolution(
+                    "project", reason="another document, found by search",
+                )
             if reply != "ALL":
                 return DocumentResolution(
                     "unresolved", reason="The document is unspecified."

@@ -471,10 +471,20 @@ prioritize the search.
 
 Which document a follow-up means (`document_scope` in
 `tools/_shared/choose_document.py`) is decided by its wording when that is
-clear: words for one document ("its limitations", "that study") keep the
-document the earlier turns were about, and words for several ("these
-articles", "the other papers", "all") search the whole project. The router
-model judges only the remaining requests.
+clear: words for one document ("What are its limitations?", "that study")
+keep the document the earlier turns were about, and ask when there is
+none. A pronoun that can refer to something in the question itself ("the
+calibration procedure and its limits") also keeps that document, but when
+the earlier turns were not about one document it is no reason to ask.
+Words for several ("these articles", "the other papers", "all") or for
+the project itself ("the project evidence", "summarize this collection")
+search the whole project.
+After a preposition ("one paper in this collection"), project wording only
+locates something else and does not widen the request. The router model
+judges only the remaining requests: SAME keeps the earlier document, ALL
+or DIFFERENT (another document that the question does not name) searches
+the whole project, and an unclear or failed reply asks the user to name
+the document.
 
 A document can also be described instead of named ("the 2017 paper", "the
 BRAPH 2 paper", "the earlier BRAPH framework").
@@ -486,7 +496,19 @@ the oldest (or newest) of the papers that fit. Numbered title names such
 as "BRAPH 2" and "BRAPH2" are treated as exact version aliases, not as
 general fuzzy matches. A description resolves only when exactly one paper
 fits; a paper with no known year fits any year, so it keeps a year
-description ambiguous.
+description ambiguous. "This" or "that" before an article, preposition or
+verb ("identify this as a synthetic study") is a pronoun, not the start of
+a description.
+
+A description that fits no paper, like an unknown file name, stops the
+request and asks the user to name the document. Two exceptions apply. In a
+request for the whole project that is not a comparison ("summarize this
+collection; distinguish the three studies, the KíLín article and its
+supplement"), descriptions name parts of that whole: matched or not, they
+neither narrow nor stop it. A file the question itself presents as absent
+or hypothetical ("a missing BibTeX file (si_additions.bib)", "a
+hypothetical extra.bib") is a topic, not a document to read; "Read the
+missing file notes.pdf" still names one.
 
 Named and described targets are combined. For comparisons, all reliably
 identified sources are retained, including the earlier turn's document
@@ -496,6 +518,10 @@ narrow scope when only one comparison target is recognized. The final
 operands rather than losing them in that intermediate result. When a
 comparison search resolves to one eligible documentary operand,
 it uses a preferred scope so other eligible targets can still be discovered.
+This includes one named file compared across all, every, each, other or
+remaining papers or studies ("How does study_c.txt change the comparison
+... across all three fictional studies?"); a demonstrative group ("these
+studies") must be established by earlier turns instead.
 Otherwise, a nonempty resolved scope is restricted to its authorized
 membership. No scope resolution guarantees that every requested source fits
 the evidence budget.
@@ -621,12 +647,17 @@ A restriction to several resolved documentary operands admits only their
 authorized members.
 
 An explicit follow-up to a previous comparison or contrast (for example,
-"summarize that comparison") can inherit its exact saved operands as a
-set. A demonstrative plural ("both papers", "those documents") can also
-refer to an established set when conversational antecedents are supplied.
-Without an established set, generic plurals retain project-wide behavior.
-This uses the nearest linked successful restricted resolution, not the
-files that happened to supply passages. Every member must still be
+"summarize that comparison" or "our first comparison") can inherit its
+exact saved operands as a set. A demonstrative plural ("both papers",
+"those documents") can also refer to an established set when
+conversational antecedents are supplied. Without an established set,
+generic plurals retain project-wide behavior. This uses the nearest linked
+successful restricted resolution, not the files that happened to supply
+passages; for a comparison, linked turns that asked for one come first,
+and "first" takes the earliest of them. Explicitly added files ("revisit
+our first comparison using study_c.txt too") join an inherited set of
+several documents; a single earlier document is not taken for a
+comparison's set, and the request asks instead. Every member must still be
 selected and eligible under the current source policy. An unresolved
 historical comparison, including multiple evidence paths with no successful
 resolution record, is not permission to search the whole project.

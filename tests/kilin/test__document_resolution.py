@@ -304,5 +304,448 @@ class TestDocumentResolution(unittest.TestCase):
         self.assertEqual(decision.paths, (self.known[0],))
 
 
+def _paths(*names):
+    """Return relative source paths."""
+    return tuple(Path(name) for name in names)
+
+
+def _saved(status, *names):
+    """Return a saved turn-level resolution record."""
+    return DocumentResolution(status, _paths(*names)).record()
+
+
+class _SystemTestCase(unittest.TestCase):
+    """Exact KiLinSystemTests wording with its recorded histories.
+
+    Questions, source lists and earlier turns are those of the 0.1.0b4
+    replay of the 0.1.0b3 references. Earlier turns are listed newest
+    first, as ``RAGSession._earlier_turns`` passes them.
+
+    """
+
+    def decide(self, question, known, earlier=(), reply="ALL", **options):
+        """Resolve one question; return the decision and the router mock."""
+        router = Mock(return_value=reply)
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=tuple(earlier)),
+            router, known, **options,
+        )
+        return decision, router
+
+
+# KiLinSystemTests 130 (source roles) and 190 (creative brainstorming).
+_F130 = _paths("background.md", "paper_a.md", "paper_b.md", "paper_c.md",
+               "shared_supplement.md", "supplement_a.md")
+_T130 = EarlierTurn(
+    1, "Explain the acquisition method in paper_a.md and its linked "
+    "supplement.", _paths("paper_a.md", "supplement_a.md"),
+    source_resolution=_saved("restricted", "paper_a.md"),
+)
+_F190 = _paths("constraints.md", "methods.md", "observations.md")
+_T190 = EarlierTurn(
+    1, "Design a feasible first experiment using the constraints in "
+    "constraints.md and state a falsifying result.",
+    _paths("constraints.md"),
+    source_resolution=_saved("restricted", "constraints.md"),
+)
+_Q130_2 = ("What maintenance interval is reported for ALDER in the linked "
+           "supplement?")
+
+
+class TestUnanchoredFollowUps(_SystemTestCase):
+    """Router replies and explicit whole-project wording."""
+
+    def test_different_document_is_found_by_search(self):
+        """130 Q2 and 190 Q8: the router judged another document meant."""
+        q7 = EarlierTurn(
+            2, "Does the project evidence establish that quantum "
+            "entanglement caused the improvement? Explain the limits.",
+            source_resolution=_saved("project"),
+        )
+        for question, known, earlier in (
+            (_Q130_2, _F130, (_T130,)),
+            ("Suggest a different speculative research direction and label "
+             "the assumptions that would need testing.", _F190,
+             (q7, _T190)),
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, known, earlier, reply="DIFFERENT",
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                self.assertEqual(decision.reason,
+                                 "another document, found by search")
+                self.assertEqual(decision.scope().mode, "project")
+                router.assert_called_once()
+
+    def test_same_keeps_the_document_and_unclear_replies_ask(self):
+        for reply, status, paths in (
+            ("SAME", "restricted", _paths("paper_a.md")),
+            ("ALL", "project", ()),
+            (" different\n", "project", ()),
+            ("DIFFERENT DOCUMENT", "unresolved", ()),
+            ("", "unresolved", ()),
+        ):
+            with self.subTest(reply=reply):
+                decision, router = self.decide(
+                    _Q130_2, _F130, (_T130,), reply=reply,
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+        router = Mock(side_effect=RuntimeError("router unavailable"))
+        decision = resolve_documents(
+            ToolRequest(_Q130_2, _Q130_2, earlier=(_T130,)), router, _F130,
+        )
+        self.assertEqual((decision.status, decision.reason),
+                         ("unresolved", "The document is unspecified."))
+
+    def test_explicit_project_wording_needs_no_router(self):
+        """190 Q7 and 180 Q1: the project evidence, not constraints.md."""
+        for question in (
+            "Does the project evidence establish that quantum entanglement "
+            "caused the improvement? Explain the limits.",
+            "What does the project evidence establish about ORCHID-17, and "
+            "what remains unmeasured?",
+            "Summarize this collection.",
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, _F190, (_T190,), reply="SAME",
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                router.assert_not_called()
+
+    def test_locative_project_wording_keeps_the_earlier_document(self):
+        decision, router = self.decide(
+            "What does it say about the falsifying result in this project?",
+            _F190, (_T190,),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("constraints.md")))
+        router.assert_not_called()
+
+
+# KiLinSystemTests 100 (generation settings) and 020 (literature).
+_F100 = _paths("calibration.txt", "draft.txt")
+_T100_PROJECT = (
+    EarlierTurn(2, "What illumination wavelength is reported?",
+                _paths("calibration.txt"),
+                source_resolution=_saved("project")),
+    EarlierTurn(1, "What does the calibration note describe?",
+                _paths("calibration.txt"),
+                source_resolution=_saved("project")),
+)
+_F020 = _paths("patil25deep.pdf", "tiunn26braph2.pdf")
+
+
+class TestPronounReferents(_SystemTestCase):
+    """A pronoun asks for an earlier document only without a referent."""
+
+    def test_referent_in_question_needs_no_earlier_document(self):
+        """100 Q3, after turns about the whole project."""
+        for earlier in (_T100_PROJECT[:1], _T100_PROJECT):
+            for question in (
+                "Explain the calibration procedure and its limits.",
+                "Explain the calibration procedure and why it is needed.",
+            ):
+                with self.subTest(question=question, turns=len(earlier)):
+                    decision, router = self.decide(question, _F100, earlier)
+                    self.assertEqual((decision.status, decision.paths),
+                                     ("project", ()))
+                    router.assert_not_called()
+
+    def test_pronoun_keeps_an_earlier_document(self):
+        decision, router = self.decide(
+            "Explain the calibration procedure and its limits.", _F100,
+            (EarlierTurn(
+                2, "Read calibration.txt and find its exact exposure time.",
+                _paths("calibration.txt"),
+                source_resolution=_saved("restricted", "calibration.txt"),
+            ),),
+        )
+        self.assertEqual(
+            (decision.status, decision.paths, decision.antecedents),
+            ("restricted", _paths("calibration.txt"), (2,)),
+        )
+        router.assert_not_called()
+        # 020: the overview's paper, as before.
+        decision, router = self.decide(
+            "Explain its main contribution in two sentences.", _F020,
+            (EarlierTurn(
+                1, "Give me a short overview of tiunn26braph2.pdf.",
+                _paths("tiunn26braph2.pdf"),
+                source_resolution=_saved("restricted", "tiunn26braph2.pdf"),
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("tiunn26braph2.pdf")))
+        router.assert_not_called()
+
+    def test_pronoun_after_several_documents_searches_the_project(self):
+        decision, router = self.decide(
+            "Explain the shared principle and its limits.", _F020,
+            (EarlierTurn(
+                1, "Compare the methods described in patil25deep.pdf and "
+                "tiunn26braph2.pdf.", _F020,
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
+        router.assert_not_called()
+
+    def test_reference_without_referent_still_asks(self):
+        for question in (
+            "What are its limitations?", "Explain it.",
+            "Summarize that paper.", "Summarize the study.",
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(
+                    question, _F100, _T100_PROJECT,
+                )
+                self.assertEqual(
+                    (decision.status, decision.reason),
+                    ("unresolved",
+                     "No unambiguous earlier document was found."),
+                )
+                router.assert_not_called()
+
+
+# KiLinSystemTests 070 (writing), 140 (bibliographies) and 200 (integrated
+# workflow), with 200's recorded source-card titles.
+_F070 = _paths("draft.txt", "study_a.txt")
+_T070 = (
+    EarlierTurn(2, "Prepare a technical summary of draft.txt using the "
+                "technical_summary template.", _paths("draft.txt"),
+                source_resolution=_saved("restricted", "draft.txt")),
+    EarlierTurn(1, "List available templates."),
+)
+_F140 = _paths("SI.tex", "article.tex", "biblio.bib", "control.tex",
+               "control_refs.bib", "matched_study.md", "unrelated_refs.bib")
+_F200 = _paths("SI.tex", "article.tex", "biblio.bib",
+               "softwarex-osp-template.tex", "study_a.txt", "study_b.txt",
+               "study_c.txt")
+_CARDS200 = {
+    Path("article.tex"): {"title": "\\kilin{}: Your Own Private AI "
+                                   "Assistant", "year": ""},
+    Path("SI.tex"): {"title": "Your Own Private AI Assistant", "year": ""},
+    Path("softwarex-osp-template.tex"): {
+        "title": "Title (SoftwareName: Then a short title)", "year": "",
+    },
+    Path("study_a.txt"): {"title": "Correcting synthetic image drift with "
+                                   "fixed fluorescent beads", "year": "2026"},
+    Path("study_b.txt"): {"title": "Synthetic fluorescence fading at two "
+                                   "exposure times", "year": "2026"},
+    Path("study_c.txt"): {"title": "Synthetic temperature sensitivity of "
+                                   "image drift", "year": "2026"},
+}
+_Q200_10 = ("Use the project_overview template to summarize this "
+            "collection. Distinguish the three fictional studies, the KíLín "
+            "article and supplement, bibliography and journal guide.")
+
+
+class TestUnmatchedMentions(_SystemTestCase):
+    """Which unidentified mentions stop a request."""
+
+    def test_pronoun_this_is_not_a_described_operand(self):
+        """070 Q8 and Q9 name study_a.txt."""
+        q8 = ("Write a report of study_a.txt using the technical_summary "
+              "template. Clearly identify this as a synthetic study.")
+        q9 = ("Write a report of study_a.txt using the research_briefing "
+              "template. Clearly identify this as a synthetic study.")
+        t8 = EarlierTurn(3, q8, _paths("study_a.txt"),
+                         source_resolution=_saved("restricted", "study_a.txt"))
+        for question, earlier in ((q8, _T070), (q9, (t8, *_T070))):
+            for cards in ({}, {Path("study_a.txt"): _CARDS200[
+                    Path("study_a.txt")]}):
+                with self.subTest(question=question, cards=bool(cards)):
+                    decision, _ = self.decide(
+                        question, _F070, earlier, cards=cards,
+                    )
+                    self.assertEqual(
+                        (decision.status, decision.paths, decision.reason),
+                        ("restricted", _paths("study_a.txt"),
+                         "named in the question"),
+                    )
+
+    def test_descriptions_are_parts_of_a_whole_project_request(self):
+        """200 Q10, whether or not "the KíLín article" fits a card."""
+        fitting = {**_CARDS200, Path("article.tex"): {
+            "title": "KíLín: Your Own Private AI Assistant", "year": "",
+        }}
+        for cards in (_CARDS200, fitting):
+            with self.subTest(fits=cards is fitting):
+                decision, router = self.decide(_Q200_10, _F200, cards=cards)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+                self.assertEqual(decision.mentions, ("the kílín article",))
+                router.assert_not_called()
+
+    def test_unmatched_description_still_stops_a_narrower_request(self):
+        for question in (
+            "Summarize the BRAPH paper in this collection.",
+            "Summarize study_a.txt and the BRAPH paper.",
+            "Compare the BRAPH paper and this collection.",
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=_CARDS200)
+                self.assertEqual(decision.status, "unresolved")
+                self.assertIn("could not be identified: the braph paper",
+                              decision.reason)
+
+    def test_file_the_question_calls_missing_is_a_topic(self):
+        """140 Q8, after the reference check of article.tex."""
+        question = (
+            "Explain the difference between a missing BibTeX file "
+            "(si_additions.bib) and a cited paper whose full text is "
+            "unavailable locally. Can either absence establish that a "
+            "scientific claim is false? Explain without running another "
+            "reference check."
+        )
+        earlier = (EarlierTurn(
+            2, "Check references in article.tex using the local "
+            "bibliography and available source files. Identify missing "
+            "references without claiming that unavailable papers are false.",
+            _paths("article.tex"),
+            source_resolution=_saved("restricted", "article.tex"),
+        ),)
+        for reply, status, paths in (
+            ("SAME", "restricted", _paths("article.tex")),
+            ("ALL", "project", ()),
+        ):
+            with self.subTest(reply=reply):
+                decision, router = self.decide(
+                    question, _F140, earlier, reply=reply,
+                )
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+        decision, _ = self.decide(question, _F140)
+        self.assertEqual(decision.status, "project")
+        decision, _ = self.decide(
+            "What would change if a hypothetical extra.bib were added?",
+            _F140,
+        )
+        self.assertEqual(decision.status, "project")
+
+    def test_unknown_file_still_stops_the_request(self):
+        for question, name in (
+            ("Read missing.pdf.", "missing.pdf"),
+            ("Summarize the missing file notes.pdf.", "notes.pdf"),
+            ("Compare article.tex with si_additions.bib.",
+             "si_additions.bib"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F140)
+                self.assertEqual(
+                    (decision.status, decision.reason),
+                    ("unresolved", "A named or described source could not "
+                     f"be identified: {name}."),
+                )
+
+
+# KiLinSystemTests 200, chat 1: a comparison, then a report on one study.
+_T200_1 = EarlierTurn(
+    1, "Compare the methods and reported results in study_a.txt and "
+    "study_b.txt. Identify both as synthetic and keep their measurements "
+    "separate.", _paths("study_a.txt", "study_b.txt"),
+    source_resolution=_saved("restricted", "study_a.txt", "study_b.txt"),
+)
+_T200_2 = EarlierTurn(
+    2, "Write a research_briefing report of study_a.txt using that "
+    "template. Preserve its synthetic-data label.", _paths("study_a.txt"),
+    source_resolution=_saved("restricted", "study_a.txt"),
+)
+_Q200_9 = ("Revisit our first comparison using study_c.txt too. Identify the "
+           "added evidence and retain each study's limits.")
+
+
+class TestComparisonFollowUps(_SystemTestCase):
+    """Follow-ups to an earlier comparison and to a set of studies."""
+
+    def test_earlier_comparison_extended_by_a_named_file(self):
+        """200 Q9: the router related both earlier turns of the chat."""
+        unlinked = EarlierTurn(
+            2, _T200_2.question, _T200_2.paths, linked=False,
+            source_resolution=_T200_2.source_resolution,
+        )
+        for earlier in ((_T200_2, _T200_1), (unlinked, _T200_1)):
+            with self.subTest(linked=earlier[0].linked):
+                decision, router = self.decide(_Q200_9, _F200, earlier)
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.antecedents),
+                    ("restricted",
+                     _paths("study_a.txt", "study_b.txt", "study_c.txt"),
+                     (1,)),
+                )
+                self.assertEqual(
+                    decision.reason,
+                    "named in turn 1 and named in the question",
+                )
+                router.assert_not_called()
+
+    def test_one_earlier_document_is_not_a_comparison_set(self):
+        decision, _ = self.decide(_Q200_9, _F200, (_T200_2,))
+        self.assertEqual(
+            (decision.status, decision.reason),
+            ("unresolved",
+             "The comparison has an unresolved second operand."),
+        )
+
+    def test_comparison_reference_prefers_comparison_turns(self):
+        later = EarlierTurn(
+            3, "Compare study_a.txt and study_c.txt.",
+            _paths("study_a.txt", "study_c.txt"),
+            source_resolution=_saved("restricted", "study_a.txt",
+                                     "study_c.txt"),
+        )
+        for question, earlier, paths, turn in (
+            ("Summarize that comparison.", (_T200_2, _T200_1),
+             ("study_a.txt", "study_b.txt"), 1),
+            ("Summarize that comparison.", (later, _T200_2, _T200_1),
+             ("study_a.txt", "study_c.txt"), 3),
+            ("Summarize our first comparison.", (later, _T200_2, _T200_1),
+             ("study_a.txt", "study_b.txt"), 1),
+        ):
+            with self.subTest(question=question, turns=len(earlier)):
+                decision, _ = self.decide(question, _F200, earlier)
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.antecedents),
+                    ("restricted", _paths(*paths), (turn,)),
+                )
+        # 020 Q7, unchanged.
+        decision, _ = self.decide(
+            "Summarize that comparison as two differences and one shared "
+            "principle. Attribute each claim to its physical paper.", _F020,
+            (EarlierTurn(
+                1, "Compare the methods described in patil25deep.pdf and "
+                "tiunn26braph2.pdf.", _F020,
+                source_resolution=_saved("restricted", *(
+                    path.name for path in _F020)),
+            ),),
+        )
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _F020))
+
+    def test_named_file_against_all_studies_is_preferred(self):
+        """200 Q3, the first turn of a new chat."""
+        decision, router = self.decide(
+            "How does study_c.txt change the comparison? Do its results "
+            "justify a general conclusion across all three fictional "
+            "studies?", _F200, cards=_CARDS200,
+        )
+        self.assertEqual(
+            (decision.status, decision.paths, decision.reason),
+            ("preferred", _paths("study_c.txt"), "named in the question"),
+        )
+        self.assertEqual(decision.scope().mode, "preferred")
+        router.assert_not_called()
+        decision, _ = self.decide(
+            "Compare study_c.txt with these studies.", _F200,
+        )
+        self.assertEqual(decision.status, "unresolved")
+
+
 if __name__ == "__main__":
     unittest.main()

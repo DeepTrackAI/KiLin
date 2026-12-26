@@ -23,6 +23,11 @@ Key Features
 
     Ambiguous or unmatched descriptions resolve to nothing.
 
+- **Determiners, not pronouns**
+
+    "This" or "that" before an article, preposition or verb ("identify
+    this as a synthetic study") is a pronoun and starts no description.
+
 Module Structure
 ----------------
 
@@ -58,10 +63,18 @@ _NOUN: Final[str] = (
     r"(?:paper|article|study|work|publication|preprint|manuscript|version"
     r"|framework|software|toolbox|toolkit)"
 )
+# An article, preposition or verb after "this" or "that" makes it a
+# pronoun ("identify this as a synthetic study", "is that a study?"),
+# not a determiner.
+_NOT_NOMINAL: Final[str] = (
+    r"(?:a|an|the|as|is|was|are|were|be|to|for|with|from|by|into|than"
+    r"|like)"
+)
 # "the 2017 paper", "the earlier BRAPH framework", "this deep learning
 # article": a determiner, up to four words, and a document noun.
 _DESCRIPTION: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:the|that|this)\s+(?P<words>(?:[\w-]+\s+){{1,4}}?){_NOUN}\b",
+    rf"\b(?:the|that|this)\s+(?!{_NOT_NOMINAL}(?![\w-]))"
+    rf"(?P<words>(?:[\w-]+\s+){{1,4}}?){_NOUN}\b",
     re.IGNORECASE,
 )
 # "the paper from 2017", "that study published in 2019"; not "which

@@ -414,6 +414,9 @@ question explicitly requests additional eligible sources. Ambiguous,
 unresolved or unavailable operands require clarification before ranking,
 evidence reuse or answer generation; an empty restriction does not become
 project-wide. Clear documentary requests need no additional router call.
+For a follow-up that names no document, the router's SAME keeps the
+earlier document, ALL or DIFFERENT searches the project, and an unclear
+reply asks for clarification.
 The optional turn-level `source_resolution` record identifies requested
 operands independently of retrieved passages. Follow-ups resolve against
 linked earlier turns where available, and revalidate the resulting paths
