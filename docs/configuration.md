@@ -368,6 +368,10 @@ Core-created projects do not need GUI-specific settings sections. Existing
 optional GUI settings and router initialization retain their own current
 contracts.
 
+`[generation] seed` is optional: new projects always have
+[a seed](project_workspaces.md#the-projects-seed), and projects from earlier
+versions open without one.
+
 ### PDF extraction policy
 
 New profiles record `[pdf] ocr_mode = auto`. Existing profiles without this
@@ -504,8 +508,9 @@ template.
 
 1. **Obtain a word pool on demand.** When generation is permitted and no
    valid pool exists, the router reads short descriptions of up to twelve
-   eligible files (the first two ranked files and a random sample of the
-   rest). It proposes up to three themes (one subject of up to four words
+   eligible files (the first two ranked files and a mix of the rest, chosen
+   by a hash of their paths, so that the same files give the same pool). It
+   proposes up to three themes (one subject of up to four words
    each, such as "Alzheimer's disease"), ten topics and ten exact terms.
    Only words and phrases verified in eligible indexed passages are kept.
    A successful result is saved in `indexes/suggestion_words.json`.
@@ -515,8 +520,10 @@ template.
    invalidates the pool but does not itself trigger generation.
 2. **Fill templates whenever examples are requested.** Each template is
    filled up to three times with files, themes, topics and terms chosen at
-   random from the available values. Filling itself uses no model. A
-   question with an unfilled placeholder is left out; code projects
+   random from the available values. In an answer, the
+   [seed of the turn](model_management.md#seeds-of-projects-and-turns)
+   decides; an empty chat shows others each time. Filling itself uses no
+   model. A question with an unfilled placeholder is left out; code projects
    prefer code files when present.
 
 `RAGSession.question_suggestions()` and `RAGSession.welcome_prompts()`
@@ -600,6 +607,9 @@ Lower temperatures favor controlled code, factual, and review support;
 higher temperatures allow more variety in writing and ideation. The global
 `PROJECT_PROFILE` settings remain fallbacks for custom types that omit
 these fields. They do not override the explicit bundled type settings.
+
+A project type cannot set a [seed](project_workspaces.md#the-projects-seed):
+each new project draws its own.
 
 These settings initialize `profile.ini` only when creating a project.
 Explicit creation settings override them. Once saved, a project's own
@@ -833,7 +843,8 @@ duplicate or unexpected entries fail validation. See
 ## Configuration changes and reproducibility
 
 A reproducible session report needs at least project type, saved profile
-(including backend/model IDs, chunk/search values and allow-download flag),
+(including backend/model IDs, chunk/search values, seed and allow-download
+flag), the seeds that were set for single questions,
 selected source snapshot, loaded model revision/identity, query format,
 actual retrieval query and optional trace configuration. An ID in a default
 JSON is not proof that a particular model revision ran.

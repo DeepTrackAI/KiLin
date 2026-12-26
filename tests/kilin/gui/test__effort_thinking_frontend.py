@@ -111,7 +111,7 @@ const byId = (id) => (fields[id] ||= {
 });
 let busy = false, ready = true, openProjectPath = "/project";
 let savedAnswerNumbers = {temperature: 0.2, max_new_tokens: 1024,
-  nonthinking_temperature: 0.2, thinking_temperature: 1.0};
+  nonthinking_temperature: 0.2, thinking_temperature: 1.0, seed: "11"};
 let savedAnswerThinking = false;
 let answerSettingsSave = {nextId: 0, pending: null,
   queued: null, uncertain: false};
@@ -122,6 +122,7 @@ const keepNewProjectValue = () => {};
 const renderEffortPicker = () => {};
 byId("temperature").value = "0.2";
 byId("max-new-tokens").value = "1024";
+byId("project-seed").value = "11";
 byId("thinking").checked = false;
 byId("temperature").dispatchEvent = () => saveAnswerNumbers();
 let changeHandler = null;
@@ -131,7 +132,7 @@ byId("effort-temperature").addEventListener = (event, cb) => {
 };
 """
         for name in (
-            "confirmedAnswerSettings", "sameAnswerSettings",
+            "confirmedAnswerSettings", "sameAnswerSettings", "seedProblem",
             "queueAnswerSettings", "saveAnswerNumbers",
         ):
             script += _function(source, name)
@@ -142,7 +143,7 @@ assert.equal(byId("temperature").value, "0.7");
 assert.equal(calls.length, 1);
 assert.deepEqual(calls[0].settings, {
   temperature: 0.7, thinking: false, max_new_tokens: 1024,
-  nonthinking_temperature: 0.7, thinking_temperature: 1.0,
+  nonthinking_temperature: 0.7, thinking_temperature: 1.0, seed: "11",
 });
 // Invalid edits revert both controls to the latest pending value.
 byId("effort-temperature").value = "-1";

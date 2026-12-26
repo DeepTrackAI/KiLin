@@ -118,6 +118,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
+from random import Random
 from typing import TYPE_CHECKING, Final, Protocol, TypeAlias
 
 from kilin._instructions import InstructionContext
@@ -516,6 +517,12 @@ class ToolContext:
     record_source_resolution: Callable | None, optional
         Record a serializable documentary decision against the captured
         source generation; never authorizes future evidence reuse.
+    rng: random.Random, optional
+        The only source of a tool's random choices. KíLín starts it from the
+        seed of the turn, so the same question with the same seed repeats
+        them. For a library that takes a seed of its own, draw one:
+        ``rng.getrandbits(32)``. Defaults to an unseeded generator, for a
+        context made without a turn.
 
     """
 
@@ -556,6 +563,7 @@ class ToolContext:
         None
     )
     instructions: InstructionContext = InstructionContext()
+    rng: Random = field(default_factory=Random)
 
     def instruct(
         self, system: str, *, source_count: int | None = None,

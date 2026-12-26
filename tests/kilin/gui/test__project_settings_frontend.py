@@ -289,7 +289,9 @@ console.log("indexing edits passed");
         script = r"""
 const assert = require("node:assert/strict");
 const fields = {};
-const byId = (id) => (fields[id] = fields[id] || { value: "" });
+const byId = (id) => (fields[id] = fields[id] || {
+  value: "", classList: { toggle: () => {} },
+});
 const calls = [];
 const bridge = {
   saveAnswerSettings: (json) => calls.push(JSON.parse(json)),
@@ -298,7 +300,7 @@ let ready = true;
 let busy = false;
 let openProjectPath = "/saved/project";
 let savedAnswerNumbers = { temperature: 0, max_new_tokens: null,
-  nonthinking_temperature: 0.2, thinking_temperature: 0 };
+  nonthinking_temperature: 0.2, thinking_temperature: 0, seed: "11" };
 let savedAnswerThinking = true;
 const answerSettingsSave = {
   nextId: 0, pending: null, queued: null, uncertain: false,
@@ -309,7 +311,7 @@ const error = { textContent: "", classList: { remove: () => {} } };
 """
         for name in (
             "keepNewProjectValue", "confirmedAnswerSettings",
-            "sameAnswerSettings", "displayAnswerSettings",
+            "sameAnswerSettings", "seedProblem", "displayAnswerSettings",
             "queueAnswerSettings", "matchesAnswerSettingsSave",
             "answerSettingsSaved", "saveAnswerNumbers",
         ):
@@ -317,18 +319,19 @@ const error = { textContent: "", classList: { remove: () => {} } };
         script += r"""
 byId("temperature").value = "0.7";
 byId("max-new-tokens").value = "";
+byId("project-seed").value = "11";
 byId("thinking").checked = true;
 saveAnswerNumbers();
 assert.deepEqual(calls, [{
   request_id: 1, project: "/saved/project",
   settings: { temperature: 0.7, thinking: true, max_new_tokens: null,
-    nonthinking_temperature: 0.2, thinking_temperature: 0.7 },
+    nonthinking_temperature: 0.2, thinking_temperature: 0.7, seed: "11" },
 }]);
 assert.equal(savedAnswerNumbers.temperature, 0);
 answerSettingsSaved({
   request_id: 1, project: "/saved/project", temperature: 0.7,
   nonthinking_temperature: 0.2, thinking_temperature: 0.7,
-  max_new_tokens: null, thinking: true,
+  max_new_tokens: null, thinking: true, seed: "11",
 });
 assert.equal(savedAnswerNumbers.temperature, 0.7);
 // A refused value is put back to the saved one.

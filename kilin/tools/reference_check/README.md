@@ -217,6 +217,9 @@ For "check the references of the Smith paper", the tool:
    eligible for optional lookup even if local file matching is uncertain.
    Ambiguous coordinate-only matches are
    not verified. Failed or uncertain lookups retain offline links.
+   What these services answer can change, so an answer with an online
+   lookup cannot be repeated exactly, not even with the same
+   [seed](../../../docs/model_management.md#seeds-of-projects-and-turns).
 
 Links are rendered as clickable HTTPS links in the KíLín chat GUI. The
 system browser opens only when the user clicks one; generating a link

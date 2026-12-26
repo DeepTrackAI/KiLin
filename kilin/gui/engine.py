@@ -198,6 +198,7 @@ from kilin.conversation_memory.persistence import (
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.conversations import ConversationInfo, ConversationStore
 from kilin.huggingface import download_model
+from kilin._seeds import new_seed, parse_seed
 from kilin.project_type import (
     _ID_PATTERN, load_project_types, project_type, project_type_catalog,
 )
@@ -330,7 +331,8 @@ def _answer_settings_payload(profile: ProjectProfile) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        GUI snapshot, including the inactive mode for correlated saves.
+        GUI snapshot, including the inactive mode for correlated saves. The
+        seed is text, because JavaScript rounds large numbers.
 
     """
 
@@ -340,7 +342,26 @@ def _answer_settings_payload(profile: ProjectProfile) -> dict[str, object]:
         "thinking_temperature": profile.thinking_temperature,
         "thinking": profile.thinking,
         "max_new_tokens": profile.max_new_tokens,
+        "seed": _seed_text(profile.seed),
     }
+
+
+def _seed_text(seed: int | None) -> str | None:
+    """Write a seed for the page, which would round a large number.
+
+    Parameters
+    ----------
+    seed: int | None
+        Seed of a project or a turn.
+
+    Returns
+    -------
+    str | None
+        Its decimal digits, or None without a seed.
+
+    """
+
+    return None if seed is None else str(seed)
 
 
 class ChatEngine:
@@ -1611,7 +1632,7 @@ class ChatEngine:
             session = getattr(self, "session", None)
             self._send(
                 "settings",
-                profile=asdict(profile),
+                profile={**asdict(profile), "seed": _seed_text(profile.seed)},
                 pdf_ocr=self._pdf_ocr_status(
                     session if session is not None and
                     root == session.project.root else None
@@ -2125,6 +2146,10 @@ class ChatEngine:
             if type_id not in project_type_ids():
                 project_type(type_id)
             settings = dict(settings or {})
+            # A replay hands over the seed that the recorded project had.
+            # That is not a setting somebody chose, so it is not recorded as
+            # one: the comparison would then see another request.
+            recorded_seed = settings.pop("_recorded_seed", None)
             # GUI drafts travel as JSON text so integer seeds survive JS.
             if isinstance(settings.get("_gui_llm_settings"), str):
                 settings["_gui_llm_settings"] = validate_initial_overrides(
@@ -2148,6 +2173,11 @@ class ChatEngine:
                 else:
                     explicit = None
                     provenance = "unavailable"
+            if parse_seed(settings.get("seed")) is None:
+                # Creation draws one, unless the seed is recorded.
+                settings.pop("seed", None)
+                if recorded_seed is not None:
+                    settings["seed"] = recorded_seed
             created_levels = settings.pop("_gui_effort_levels", None)
             created_depth = settings.pop("_gui_search_depth", None)
             created_routers = settings.pop("_gui_router_models", None)
@@ -2243,6 +2273,7 @@ class ChatEngine:
                     "explicit_settings": explicit,
                     "provenance": provenance,
                     "displayed_defaults": displayed_defaults,
+                    "project_seed": project.profile.seed,
                 },
             )
             for outcome in organization_outcomes:
@@ -2586,6 +2617,10 @@ class ChatEngine:
         limit = values.get("max_new_tokens")
         if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError("Output limit must be positive or Auto.")
+        if "seed" in settings:
+            # An empty field asks for a new random seed.
+            seed = parse_seed(settings["seed"])
+            values["seed"] = new_seed() if seed is None else seed
         changes = {
             key: value for key, value in values.items()
             if value != getattr(profile, key)
@@ -2617,8 +2652,9 @@ class ChatEngine:
         Parameters
         ----------
         settings: object
-            Mapping with temperature, thinking, or max_new_tokens. Other
-            keys are ignored, as in the existing command contract.
+            Mapping with temperature, thinking, max_new_tokens, or seed. An
+            empty seed draws a new one. Other keys are ignored, as in the
+            existing command contract.
         request_id: int | None, optional
             Positive identifier used to match the GUI acknowledgement.
             None retains the uncorrelated caller's event contract.
@@ -4205,6 +4241,7 @@ class ChatEngine:
         retrieval_count: int | None = None,
         generation_settings: dict[str, object] | None = None,
         effort: dict[str, int] | str | None = None,
+        seed: int | str | None = None,
     ) -> None:
         """Ask the loaded project and emit its saved answer and evidence.
 
@@ -4227,6 +4264,11 @@ class ChatEngine:
             (zero-based; the step is the number of passages retrieved). A
             level name such as ``"lagom"`` uses the same index for both.
             Defaults to ``None``.
+        seed: int | str | None, optional
+            Seed of this turn, or its decimal digits. It wins over a seed
+            that is set for the model. None or blank text leaves the choice
+            to the core. The page sends a typed seed as ``_seed`` among the
+            generation settings. Defaults to ``None``.
 
         Notes
         -----
@@ -4245,6 +4287,7 @@ class ChatEngine:
             title_question = str(
                 generation_settings.pop("_title_question", question)
             )
+            seed = parse_seed(generation_settings.pop("_seed", seed))
             profile = self.session.project.profile
             requested = {
                 "question": question,
@@ -4265,6 +4308,7 @@ class ChatEngine:
                     ).get(key)
                 },
                 "effort": effort,
+                "seed": seed,
                 "conversation_id": (
                     self.active_conversation.conversation_id
                     if self.active_conversation is not None else None
@@ -4332,6 +4376,10 @@ class ChatEngine:
                     )
                 if self._answer_stop.is_set():
                     raise GenerationCancelled("Stopped by the user.")
+                if profile.seed is None:
+                    # A project from before seeds gets one with its first
+                    # question. Only opening it leaves it as it was.
+                    self._save_answer_settings({"seed": None})
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
                 self._use_project_answer_settings()
@@ -4412,6 +4460,8 @@ class ChatEngine:
                 options["on_organization"] = observer
                 options["on_sources_synchronized"] = synchronized
                 options["stop_requested"] = self._answer_stop.is_set
+                if seed is not None:
+                    options["seed"] = seed
                 try:
                     with self._live_usage():
                         self.session.ask(question, **options)
@@ -4442,6 +4492,10 @@ class ChatEngine:
                             "turn_count": len(self.session.turns),
                             "checkpoint_id": getattr(
                                 self.session, "_checkpoint_id", None
+                            ),
+                            # Whatever chose it, this seed repeats the turn.
+                            "seed": self.session.turns[-1].parameters.get(
+                                "seed"
                             ),
                         },
                     )
@@ -5692,14 +5746,26 @@ def _turn_payloads(turns: list) -> list[dict]:
     list[dict]
         Conversation turns for the page. Each includes ``timeline``
         from its authoritative conversation record, or None when absent.
-        Each evidence record also has a derived display location. This
-        label is a GUI payload field, not part of saved checkpoints.
+        Each evidence record also has a derived display location, and the
+        turn the ``seed`` to show. Both are GUI payload fields, not part of
+        saved checkpoints.
+
+    Notes
+    -----
+    ``seed`` is text, or None if it had no effect: no call was sampled, and
+    no tool chose something at random. Another seed would then give the same
+    answer.
 
     """
 
     payloads = []
     for turn in turns:
         payload = asdict(turn)
+        payload["seed"] = (
+            _seed_text(turn.parameters.get("seed"))
+            if turn.parameters.get("sampled_calls")
+            or turn.parameters.get("random_choices") else None
+        )
         for item, record in zip(turn.evidence, payload["evidence"]):
             record["location"] = _source_location(item)
         payloads.append(payload)

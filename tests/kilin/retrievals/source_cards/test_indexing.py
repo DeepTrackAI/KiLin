@@ -103,7 +103,7 @@ class TestCardIndexing(unittest.TestCase):
         self.project = SimpleNamespace(
             root=self.root, indexes=indexes,
             profile=SimpleNamespace(type_id="literature",
-                                    allow_download=False),
+                                    allow_download=False, seed=42),
         )
         self.chunks = [_passage("a.pdf"), _passage("b.pdf")]
         self.hashes = {name: sha256(name.encode()).hexdigest()
@@ -125,6 +125,7 @@ class TestCardIndexing(unittest.TestCase):
     def _run(self, *, expected_dimension=2, progress=None):
         def factory(settings, **kwargs):
             self.assertFalse(kwargs["allow_download"])
+            self.assertEqual(kwargs["seed"], 42)
             return _Generator(
                 settings, calls=self.calls, events=self.events,
                 response=self.response,

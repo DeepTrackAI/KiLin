@@ -186,6 +186,9 @@ settings are distinct from per-intent thinking overrides and the
 independent `SOURCE_CARD_GENERATION` settings. All six bundled project
 types explicitly set positive temperatures and disable thinking; see
 [New-project generation defaults](configuration.md#new-project-generation-defaults).
+There is no default for the project's
+[seed](project_workspaces.md#the-projects-seed): each new project draws its
+own.
 
 The token targets, maximum and retrieval count are positive exact integers.
 The new-token limit is either null (Auto) or a positive exact integer. Overlap is a nonnegative exact integer and must be

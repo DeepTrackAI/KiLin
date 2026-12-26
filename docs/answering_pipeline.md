@@ -46,6 +46,7 @@ ask(question, options)
    +-- validate request, mark usage, start trace
    +-- resolve effective settings and eligible history
    +-- resolve intent: shortcut, router model or configured default
+   +-- settle the turn's seed; every sampled call of the turn uses it
    +-- select related turns, retrieval mode and search query
    +-- acquire ordinary evidence when required
    |     +-- search -> ranked chunks within the resolved source view
@@ -464,7 +465,9 @@ history and tool notes have different limits. See
 For a normal answer, KíLín rebuilds `ChatSession` history from the selected
 turns and project/intent system prompts, constructs an evidence prompt and
 calls `ChatSession.reply()`. Generation settings permit validated
-`thinking`, `temperature` and `max_new_tokens`. The implementation restores
+`thinking`, `temperature` and `max_new_tokens`; `ask(..., seed=...)` sets the
+[seed of the turn](model_management.md#seeds-of-projects-and-turns). The
+implementation restores
 chat history if a pre-commit failure would otherwise leave uncommitted
 messages in memory. A model's `finish_reason = length` is checked by the completion contract
 below; truncated text is not accepted as a successful final answer.

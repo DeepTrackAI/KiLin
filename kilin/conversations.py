@@ -76,6 +76,7 @@ from kilin.conversation_ownership import (
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     _parse_utc_timestamp,
+    conversation_state,
     decode_conversation_json,
     new_conversation_session,
     validate_conversation_metadata,
@@ -96,9 +97,9 @@ class ConversationInfo:
     """Immutable metadata identifying one named conversation.
 
     The store serializes these fields alongside resumable state. Dataclass
-    construction requires every field, including nullable branch metadata,
-    but does not independently validate timestamp syntax or identifier
-    uniqueness.
+    construction requires every field but ``number``, including nullable
+    branch metadata, but does not independently validate timestamp syntax or
+    identifier uniqueness.
 
     Parameters
     ----------
@@ -121,6 +122,10 @@ class ConversationInfo:
     origin_turn_count: int | None
         Number of the parent's turns a branch kept, or None for a new
         independent conversation. The field is always persisted explicitly.
+    number: int | None, optional
+        Number of the conversation in its project, from 1 in the order of
+        creation. It is given once and never changes, whatever happens to
+        the file. None for a conversation from before they were numbered.
 
     Attributes
     ----------
@@ -143,6 +148,10 @@ class ConversationInfo:
     origin_turn_count: int | None
         Number of the parent's turns a branch kept, or None for a new
         independent conversation. The field is always persisted explicitly.
+    number: int | None
+        Number of the conversation in its project, from 1 in the order of
+        creation. It is given once and never changes, whatever happens to
+        the file. None for a conversation from before they were numbered.
 
     """
 
@@ -153,6 +162,7 @@ class ConversationInfo:
     created_at_utc: str
     updated_at_utc: str
     origin_turn_count: int | None
+    number: int | None = None
 
 
 class ConversationStore:
@@ -228,6 +238,8 @@ class ConversationStore:
         self._paths: dict[str, Path] = {}
         self._active_id: str | None = None
         self._discovery_errors: dict[Path, str] = {}
+        # Highest number of a deleted conversation; None until it is needed.
+        self._highest_deleted: int | None = None
 
     def ensure(self) -> ConversationInfo:
         """Scan conversation files and select the most recently updated one.
@@ -388,10 +400,11 @@ class ConversationStore:
         records parent/checkpoint identity and the number of turns kept. A
         branch that keeps fewer turns omits the parent's checkpoint fields,
         which describe all of its turns. Old trace operations are not
-        copied. The new filename avoids existing paths and retained lock
-        companions at the moment it is chosen; each candidate is locked and
-        checked before creation. A collision detected after selection raises
-        rather than overwriting.
+        copied. Every new conversation, a branch included, gets the next
+        free number of the project. The new filename avoids existing paths
+        and retained lock companions at the moment it is chosen; each
+        candidate is locked and checked before creation. A collision detected
+        after selection raises rather than overwriting.
 
         """
 
@@ -417,6 +430,7 @@ class ConversationStore:
             created_at_utc=now,
             updated_at_utc=now,
             origin_turn_count=None,
+            number=self._next_number(),
         )
         path = self._new_path()
         copied_state: dict[str, object] = {}
@@ -669,6 +683,10 @@ class ConversationStore:
             source.rename(destination)
         self._items.pop(conversation_id)
         self._paths.pop(conversation_id)
+        if self._highest_deleted is not None:
+            self._highest_deleted = max(
+                self._highest_deleted, item.number or 0
+            )
 
         if not self._items:
             return self.create(), destination
@@ -895,6 +913,28 @@ class ConversationStore:
                 state_writer(changes)
             self._items[item.conversation_id] = item
 
+    def _next_number(self) -> int:
+        """Return the number for a new conversation.
+
+        Returns
+        -------
+        int
+            One more than the highest number given in this project so far.
+            Deleted conversations count too, so a new one never repeats the
+            number of one that the user has just deleted.
+
+        """
+
+        if self._highest_deleted is None:
+            self._highest_deleted = max((
+                _saved_number(path) for path in
+                (self.root / ".deleted").glob("conversation_*.json")
+            ), default=0)
+        return 1 + max((
+            self._highest_deleted,
+            *(item.number or 0 for item in self._items.values()),
+        ))
+
     def _new_path(self) -> Path:
         """Choose a filename not present or reserved by a lock companion.
 
@@ -1007,6 +1047,30 @@ def _validated_metadata(record: dict[str, object]) -> ConversationInfo:
     """
 
     return ConversationInfo(**validate_conversation_metadata(record))
+
+
+def _saved_number(path: Path) -> int:
+    """Return the number of a deleted conversation.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File in the folder of deleted conversations.
+
+    Returns
+    -------
+    int
+        Its number, or 0 for a file without one or that cannot be read. A
+        deleted file must not prevent a new conversation.
+
+    """
+
+    try:
+        state = conversation_state(json.loads(path.read_text("utf-8")))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return 0
+    number = state.get("number")
+    return number if type(number) is int else 0
 
 
 def _read_json(path: Path) -> dict[str, object]:

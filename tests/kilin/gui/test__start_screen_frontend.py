@@ -65,11 +65,13 @@ const fields = {
   thinking: { checked: false },
   temperature: { value: "0.3" },
   "max-new-tokens": { value: "" },
+  "project-seed": { value: "" },
 };
 const byId = (id) => fields[id];
 const savedAnswerNumbers = {nonthinking_temperature: 0.2,
   thinking_temperature: 1.0};
 """
+        script += _function(source, "seedProblem")
         script += _function(source, "newProjectAnswerSettings")
         script += r"""
 assert.deepEqual(newProjectAnswerSettings(),
@@ -77,12 +79,15 @@ assert.deepEqual(newProjectAnswerSettings(),
     max_new_tokens: "none" });
 fields.thinking.checked = true;
 fields["max-new-tokens"].value = "512";
+// A seed stays text: this one has more digits than a number can hold.
+fields["project-seed"].value = "9223372036854775807";
 assert.deepEqual(newProjectAnswerSettings(),
   { thinking: true, temperature: 0.2, thinking_temperature: 0.3,
-    max_new_tokens: 512 });
+    max_new_tokens: 512, seed: "9223372036854775807" });
 // Invalid values are left out, so the project keeps its defaults.
 fields.temperature.value = "warm";
 fields["max-new-tokens"].value = "-3";
+fields["project-seed"].value = "12.5";
 assert.deepEqual(newProjectAnswerSettings(), { thinking: true,
   temperature: 0.2, thinking_temperature: 1.0 });
 console.log("answer settings passed");

@@ -104,13 +104,16 @@ _METADATA_FIELDS: Final[frozenset[str]] = frozenset((
     "origin_checkpoint_id", "origin_turn_count", "created_at_utc",
     "updated_at_utc",
 ))
+# A chat that was saved before chats were numbered has no number.
+_NUMBER_FIELD: Final[str] = "number"
 _RESUME_FIELDS: Final[frozenset[str]] = frozenset(("system_prompt", "turns"))
 _CHECKPOINT_FIELDS: Final[frozenset[str]] = frozenset((
     "checkpoint_id", "parent_checkpoint_id", "conversation_sha256",
     "index_fingerprint", "turn_count",
 ))
 _STATE_FIELDS: Final[frozenset[str]] = (
-    _METADATA_FIELDS | _RESUME_FIELDS | {"checkpoint_id", "checkpoint"}
+    _METADATA_FIELDS | _RESUME_FIELDS
+    | {_NUMBER_FIELD, "checkpoint_id", "checkpoint"}
 )
 _TURN_FIELDS: Final[frozenset[str]] = frozenset((
     "conversation_turn_uuid", "timestamp", "question", "answer", "evidence",
@@ -339,8 +342,9 @@ def validate_conversation_metadata(
     Parameters
     ----------
     state: dict[str, object]
-        Resumable state containing all seven registration fields. Additional
-        resumable fields are validated by ``validate_conversation_state``.
+        Resumable state containing the registration fields. All but
+        ``number`` are required. Additional resumable fields are validated by
+        ``validate_conversation_state``.
 
     Returns
     -------
@@ -357,6 +361,8 @@ def validate_conversation_metadata(
     The whole registration group may be absent from a core-only record.
     Calling this helper explicitly requires it, as the named store does.
     Opaque safe identifiers and both UTC timestamp spellings remain valid.
+    ``number`` is absent or null in a conversation from before conversations
+    were numbered.
 
     """
 
@@ -380,6 +386,10 @@ def validate_conversation_metadata(
     count = metadata["origin_turn_count"]
     if count is not None and (type(count) is not int or count < 0):
         raise ValueError("The saved conversation branch point is invalid.")
+    if _NUMBER_FIELD in state:
+        number = metadata[_NUMBER_FIELD] = state[_NUMBER_FIELD]
+        if number is not None and (type(number) is not int or number < 1):
+            raise ValueError("The saved conversation number is invalid.")
     for field in ("created_at_utc", "updated_at_utc"):
         _parse_utc_timestamp(metadata[field])
     return metadata
@@ -628,7 +638,7 @@ def validate_conversation_state(value: object) -> dict[str, object]:
 
     if not isinstance(value, dict) or not value.keys() <= _STATE_FIELDS:
         raise ValueError("The saved conversation state fields are invalid.")
-    if value.keys() & _METADATA_FIELDS:
+    if value.keys() & (_METADATA_FIELDS | {_NUMBER_FIELD}):
         validate_conversation_metadata(value)
     has_resume = bool(value.keys() & _RESUME_FIELDS)
     if has_resume:

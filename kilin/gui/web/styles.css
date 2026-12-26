@@ -433,6 +433,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .source-line-text { padding-right: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-panel .hint { overflow-wrap: anywhere; }
 .chat-setting { display: grid; gap: 7px; }
+/* Like the number fields above it, which are inside their labels. */
+.chat-setting .folder-row input { font-weight: 650; }
 .conversation-fields { display: grid; gap: 16px; }
 button { min-height: 43px; padding: 0 16px; border-radius: 9px; font-weight: 650; cursor: pointer; }
 button:disabled { opacity: .62; cursor: default; }
@@ -808,6 +810,8 @@ button.effort-title { display: flex; align-items: center; justify-content: cente
 #effort-thinking-status { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .effort-thinking-note { color: var(--muted); font-size: 11px; line-height: 1.4; margin-top: 6px; }
 .effort-temperature-row { gap: 12px; margin-top: 12px; }
+/* Wide enough for the 19 digits of the largest seed. */
+.effort-temperature-row #effort-seed { flex: none; width: 158px; }
 .effort-temperature-row input { box-sizing: border-box; width: 78px; min-height: 30px; padding: 3px 7px; border: 1px solid var(--field-border); border-radius: 6px; color: var(--text); background: var(--surface); font: inherit; font-size: 12px; text-align: right; }
 .effort-heading .segmented span { color: var(--control); font-size: 12px; letter-spacing: 0; text-transform: none; }
 .effort-thinking .segmented:has(input:disabled) { opacity: .5; }

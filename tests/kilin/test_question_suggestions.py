@@ -17,6 +17,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import random
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -382,21 +383,41 @@ class TestWordPool(unittest.TestCase):
         )
         ask.assert_not_called()
 
-    def test_model_reads_the_first_files_and_a_random_mix(self) -> None:
-        """Show the first files and another random mix on each pick."""
+    def test_model_reads_the_first_files_and_a_fixed_mix(self) -> None:
+        """Show the first files and a mix that depends on the files alone."""
+
+        def read(chunks):
+            ask = Mock(return_value="{}")
+            ask_for_words(chunks, (), ask)
+            return re.findall(r"(?m)^- ([^:]+): ", ask.call_args.args[1])
 
         chunks = [chunk("own", "My draft.", path="draft.pdf")] + [
             chunk(f"r{n}", f"Paper {n}.", path=f"refs/r{n:02d}.pdf")
             for n in range(40)
         ]
-        prompts = []
-        for seed in (1, 2):
-            ask = Mock(return_value="{}")
-            ask_for_words(chunks, (), ask, random.Random(seed))
-            prompts.append(ask.call_args.args[1])
-        self.assertTrue(all("- draft.pdf: My draft." in p for p in prompts))
-        self.assertEqual(prompts[0].count("\n- "), prompts[1].count("\n- "))
-        self.assertNotEqual(prompts[0], prompts[1])
+        names = read(chunks)
+        self.assertEqual(len(names), 12)
+        self.assertEqual(names[0], "draft.pdf")
+        # The same files again, in whatever order they were indexed.
+        self.assertEqual(read(chunks), names)
+        self.assertEqual(read(chunks[::-1]), names)
+        # A mix from the whole list rather than its beginning, and one file
+        # more changes at most one of them.
+        self.assertGreater(max(int(name[1:3]) for name in names[1:]), 20)
+        more = read(chunks + [chunk("n", "New.", path="refs/r99.pdf")])
+        self.assertGreaterEqual(len(set(more) & set(names)), 11)
+
+    def test_model_reads_every_file_of_a_small_project(self) -> None:
+        """Keep the ranked order when no file has to be left out."""
+
+        chunks = [chunk(f"c{n}", f"Paper {n}.", path=f"p{n}.pdf")
+                  for n in range(12)]
+        ask = Mock(return_value="{}")
+        ask_for_words(chunks, (), ask, prefer_code=False)
+        self.assertEqual(
+            re.findall(r"(?m)^- (p\d+)\.pdf: ", ask.call_args.args[1]),
+            sorted(f"p{n}" for n in range(12)),
+        )
 
 
 class TestFreshQuestions(unittest.TestCase):

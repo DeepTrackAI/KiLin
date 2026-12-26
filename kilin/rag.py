@@ -161,6 +161,7 @@ import json
 from math import isfinite
 from pathlib import Path
 import platform
+from random import Random
 import re
 import sys
 from threading import RLock
@@ -242,6 +243,7 @@ from kilin.conversation_ownership import (
     ConversationFileLock,
     conversation_write_ownership,
 )
+from kilin._seeds import MAX_SEED, new_seed, turn_seed
 from kilin.project import QAProject, open_project
 from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,
@@ -1894,6 +1896,7 @@ class RAGSession:
         on_sources_synchronized: (
             Callable[[SourceLifecycleResult], None] | None
         ) = None,
+        seed: int | None = None,
     ) -> str:
         """Retrieve evidence, generate an answer, and save the turn.
 
@@ -1983,6 +1986,13 @@ class RAGSession:
             Notified after an automatic source refresh succeeds, including
             completed indexing. Not called for unchanged sources. Defaults
             to None.
+        seed: int | None, optional
+            Seed of this turn, from 0 to 2**63 - 1. It determines every
+            random choice of the turn: the seed saved with an answer repeats
+            the answer, if everything else is the same. ``None`` starts from
+            the seed that is set for the model, or else calculates one from
+            the project's seed and the numbers of the chat and the turn.
+            Defaults to ``None``.
 
         Returns
         -------
@@ -2051,6 +2061,12 @@ class RAGSession:
         if (on_sources_synchronized is not None
                 and not callable(on_sources_synchronized)):
             raise TypeError("on_sources_synchronized must be callable.")
+        if seed is not None and (
+            type(seed) is not int or not 0 <= seed <= MAX_SEED
+        ):
+            raise ValueError(
+                f"seed must be a whole number from 0 to {MAX_SEED}, or None."
+            )
 
         checking_sources = getattr(self, "_source_snapshot", None) is not None
         if checking_sources and stop_requested is not None:
@@ -2187,6 +2203,7 @@ class RAGSession:
                 data=question_data,
                 turn_id=turn_id,
             ),
+            self._seeded_calls(),
         ):
             if generation_settings is not None:
                 before = {
@@ -2364,6 +2381,12 @@ class RAGSession:
             effective["intent_history_policy"] = intent.history_policy
             effective["intent_retrieval_mode"] = intent.retrieval_mode
             effective["intent_tool_used"] = intent.tool is not None
+            # Everything random comes later; routing is deterministic.
+            effective["seed"] = self._start_seed(
+                seed,
+                thinking=intent.thinking if intent.tool is None else None,
+                turn_id=turn_id,
+            )
             if intent.tool is not None:
                 identity = _tool_identity(intent.tool.name)
                 if identity is not None:
@@ -3243,6 +3266,8 @@ class RAGSession:
                 # The tool, not the answering model, writes the answer.
                 incomplete_thoughts: list[str] = []
                 incomplete_answers: list[str] = []
+                rng = Random(effective["seed"])
+                unused = rng.getstate()
                 result = self._run_tool(
                     intent.tool,
                     question,
@@ -3264,7 +3289,9 @@ class RAGSession:
                     instructions=instructions,
                     incomplete_thoughts=incomplete_thoughts,
                     incomplete_answers=incomplete_answers,
+                    rng=rng,
                 )
+                effective["random_choices"] = rng.getstate() != unused
                 if incomplete_thoughts:
                     effective["incomplete_thinking"] = "\n\n".join(
                         incomplete_thoughts
@@ -3738,6 +3765,7 @@ class RAGSession:
                 )
             # Tokens the models read and generated for this answer.
             effective["usage"] = self.usage_since(usage)
+            effective["sampled_calls"] = self.chat_session.sampled_calls
             # The last recorded activity is the checkpoint boundary. Its
             # measured duration is zero because the write is excluded.
             report_phase(
@@ -3811,6 +3839,81 @@ class RAGSession:
         # A strict project trace failure must not roll back saved history.
         self._flush_project_diagnostics()
         return answer
+
+    @contextmanager
+    def _seeded_calls(self) -> Iterator[None]:
+        """Keep a turn's seed from the calls that follow the turn.
+
+        Yields
+        ------
+        None
+            Control while the turn executes. The turn sets its seed itself,
+            once its intent is known.
+
+        """
+
+        try:
+            yield
+        finally:
+            self.chat_session.start_turn(None)
+
+    def _start_seed(
+        self, seed: int | None, *, thinking: bool | None,
+        turn_id: str | None,
+    ) -> int:
+        """Settle the seed of a turn and start its calls from it.
+
+        Parameters
+        ----------
+        seed: int | None
+            Seed that was set for this turn. It wins over every other one;
+            otherwise it would not determine the turn completely.
+        thinking: bool | None
+            Thinking request of a direct answer, which selects the settings
+            of the model. None uses the project's.
+        turn_id: str | None
+            Turn for the trace.
+
+        Returns
+        -------
+        int
+            The set seed, else the one that the project sets for the model,
+            else one calculated from the project's seed, the number of the
+            chat and the number of the turn. A project without a seed gets a
+            random one for the turn.
+
+        Notes
+        -----
+        A stopped or failed question saves no turn, so the next one has the
+        same number and gets the same seed.
+
+        """
+
+        chat = self._chat_number or 0
+        turn = len(self.turns) + 1
+        source = "set"
+        if seed is None:
+            seed, source = self.chat_session.saved_seed(thinking), "model"
+        if seed is None:
+            project = self.project.profile.seed
+            if project is None:
+                seed, source = new_seed(), "random"
+            else:
+                seed = turn_seed(project, chat=chat, turn=turn)
+                source = "calculated"
+        self.chat_session.start_turn(
+            seed, source="project_override" if source == "model" else "turn",
+        )
+        getattr(self, "trace", NullTraceLogger()).emit(
+            "turn.seed.resolved",
+            component="rag",
+            data={
+                "seed": seed, "source": source,
+                "chat_number": chat, "turn_number": turn,
+            },
+            turn_id=turn_id,
+        )
+        return seed
 
     def switch_conversation(
         self,
@@ -3977,6 +4080,8 @@ class RAGSession:
         self.chat_session.reset()
         self.turns = []
         self._checkpoint_id = None
+        # The number stays with the archived file.
+        self._chat_number = None
         if isinstance(trace, TraceLogger):
             trace.reset_conversation_state(
                 archived=archived_path is not None
@@ -4543,7 +4648,7 @@ class RAGSession:
         )
 
     def question_suggestions(
-        self: RAGSession, *, generate: bool = True
+        self: RAGSession, *, generate: bool = True, rng: Random | None = None
     ) -> list[Suggestion]:
         """Return example questions about the project's own sources.
 
@@ -4553,6 +4658,10 @@ class RAGSession:
             When False, read only a saved pool and never call the router.
             GUI project opening uses this non-generating form. Defaults
             to True for explicitly requested examples.
+        rng: random.Random | None, optional
+            Picks the files, topics, and terms. An answer passes the turn's
+            generator, which repeats them with the same seed. Defaults to
+            ``None``, a shared generator.
 
         Returns
         -------
@@ -4583,6 +4692,7 @@ class RAGSession:
             config.suggestion_templates,
             self.chunks,
             self._suggestion_words(generate=generate),
+            rng,
             prefer_code=self.project.profile.type_id == "code",
         )
 
@@ -7360,6 +7470,7 @@ class RAGSession:
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
         incomplete_answers: list[str] | None = None,
+        rng: Random | None = None,
     ) -> ToolResult:
         """Run an intent's tool with this session's services.
 
@@ -7404,6 +7515,10 @@ class RAGSession:
             Turn-owned diagnostic collector for rejected final tool replies.
             Internal parser output is not a user-facing answer and is not
             collected here. Defaults to ``None``.
+        rng: random.Random | None, optional
+            Generator of the turn for the tool's random choices, including
+            the example questions it asks for. Defaults to ``None``, an
+            unseeded one.
 
         Returns
         -------
@@ -7413,6 +7528,7 @@ class RAGSession:
         """
 
         trace = getattr(self, "trace", NullTraceLogger())
+        rng = Random() if rng is None else rng
         source_host = ToolSourceHost(self, trace_turn_id)
         self._validate_frozen_sources()
         # The project may have changed the tool's settings in profile.ini.
@@ -7655,7 +7771,7 @@ class RAGSession:
             # not list itself as an example.
             suggestions=lambda: [
                 item
-                for item in self.question_suggestions()
+                for item in self.question_suggestions(rng=rng)
                 if item.intent != decision.intent
             ],
             fixed_suggestions=self._behavior_config().suggestions,
@@ -7665,6 +7781,7 @@ class RAGSession:
             validate_publication=lambda: self._validate_frozen_sources(
                 rehash=True
             ),
+            rng=rng,
         )
 
         request = ToolRequest(
@@ -9303,11 +9420,14 @@ class RAGSession:
         holds file ownership while restoring or staging a switch. Validation
         checks the saved structure and checkpoint content digest, without
         resolving historical evidence against current sources or indexes.
+        A successful read also keeps the number of the conversation, for the
+        seeds of its turns; a failed one leaves everything as it was.
 
         """
 
         path = self.conversation_path if path is None else path
         if not path.exists():
+            self._chat_number = None
             return [], [], None
         if not path.is_file():
             raise ValueError("The saved conversation must be a regular file.")
@@ -9317,6 +9437,7 @@ class RAGSession:
             )
             conversation = conversation_state(payload)
             if "turns" not in conversation:
+                self._chat_number = conversation.get("number")
                 return [], [], None
             turns = [_turn_from_data(item)
                      for item in conversation["turns"]]
@@ -9332,6 +9453,7 @@ class RAGSession:
             )
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("The saved conversation is invalid.") from error
+        self._chat_number = conversation.get("number")
         return messages, turns, conversation.get("checkpoint_id")
 
     def _save_conversation(

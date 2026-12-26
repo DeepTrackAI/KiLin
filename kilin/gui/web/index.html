@@ -107,6 +107,7 @@
                     <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" max="2" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
                     <small id="effort-native-temperature-note"></small>
                     <div class="effort-heading effort-temperature-row"><label for="effort-max-new-tokens">Max answer tokens</label><input id="effort-max-new-tokens" type="number" min="1" step="1" placeholder="Auto" form="effort-settings" aria-label="Maximum answer tokens"></div>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-seed" title="Used for the next question only. The details of an answer show the seed it was made with.">Seed, next question</label><input id="effort-seed" type="text" inputmode="numeric" autocomplete="off" placeholder="Auto" form="effort-settings" aria-label="Seed for the next question"></div>
                     <button id="effort-model-settings" type="button" class="secondary effort-model-settings">Model settings…</button>
                   </div>
                   <div class="effort-section">
@@ -329,6 +330,10 @@
               <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" max="2" step="0.1"></label>
               <small id="native-temperature-note"></small>
               <label class="chat-setting" for="max-new-tokens" data-settings-key="project.profile.max_new_tokens">Maximum answer tokens <input id="max-new-tokens" type="number" min="1" placeholder="Automatic (remaining context)"></label>
+              <div class="chat-setting">
+                <label for="project-seed" data-settings-key="project.profile.seed">Random seed</label>
+                <div class="folder-row"><input id="project-seed" type="text" inputmode="numeric" autocomplete="off" placeholder="Drawn at random"><button id="new-project-seed" type="button" class="secondary hidden">New random seed</button></div>
+              </div>
             </div>
             <!-- Filled with the Models tab's drafts, so it applies with them. -->
             <div id="search-depth"></div>

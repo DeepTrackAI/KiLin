@@ -348,12 +348,37 @@ indexing settings invalidate the affected derived indexes.
 | `[effort.mlx]`, `[effort.torch]` | Project → Models (effort levels) | When changed |
 | `[router]` | Project → Models (intent model) | When changed |
 | `[generation] temperature`, `max_new_tokens`, `thinking` | Project → Answers | When entered |
+| `[generation] seed` | Project → Answers (random seed) | When entered; an empty field or **New random seed** draws a new one |
 | `[search] depth` | Project → Answers (search depth) | When entered |
 | `[tool.<name>]` | Project → Tools | When changed; only values that differ from the project type |
 | `[models] allow_download` | None | Never; the GUI writes `False` so models are downloaded only from Settings |
 | `[generation] block_unrequested_cjk` | None | Never; edit by hand to change |
 | `[models] chat_mlx`, `chat_torch` | None | Kept equal to the Lagom (level 3) model; GUI answers use the chosen level's model on MLX |
 | `[retrieval] count` | None | Never; GUI answers use the search depth step instead, so only the command line uses it |
+
+### The project's seed
+
+`[generation] seed` is a whole number from 0 to 2^63 - 1. KíLín calculates the
+[seed of every turn](model_management.md#seeds-of-projects-and-turns) from it.
+Two projects with the same seed, sources and settings give the same answers to
+the same questions in the same order, even above temperature zero.
+
+Every new project gets a random seed of at most ten digits, unless one is given
+in Settings or in the creation settings:
+
+```python
+project = kilin.prepare_sources_workspace(
+    sources, "literature", "/path/to/new_workspace", settings={"seed": 42},
+)
+kilin.configure_project(project.root, {"seed": None})  # Draws a new one.
+```
+
+A new seed changes only the questions that follow. Saved answers keep the seed
+they were made with. A project from an earlier version has no seed; opening it
+does not change that. The app gives it one with its next question. In Python,
+its turns draw a random seed until `configure_project` sets one.
+
+### Changes to the indexing settings
 
 Indexing edits made in the GUI are acknowledged only after the updated
 project has reopened. The engine retains a complete snapshot of the

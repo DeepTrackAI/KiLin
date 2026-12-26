@@ -280,7 +280,7 @@ the existing call and prompt are retained:
 | `batch_classify`, `filter_results`, `find_passages`, `scan_and_list` | Classification, ordered filtering, topic/passage extraction and optional router term selection | Preserve structured/operational contracts. |
 | `reference_check`, `suggest_reference`; shared `claims` | Claim focus, literal extraction, matching and evidence verification | Excerpts are not documentary evidence. |
 | Shared `choose_document`, `group_reading`, `search_sources`, `mentions`, `term_filter`, `enough_evidence` | Source selection/reformulation, term selection and evidence sufficiency | Preserve source authorization and isolated router/check calls. |
-| `assistant_guide`, `project_inventory` | Existing deterministic operations | No new model work is introduced. |
+| `assistant_guide`, `project_inventory` | Operations without the answering model | No new model work is introduced. |
 
 The coordinator's `ask_model`, `write`, `ask_router` and `ask_check`
 adapters retain their existing settings, language inputs, cancellation and
@@ -308,6 +308,18 @@ do not mutate conversation history or configured thinking preferences, and
 their replies are not inserted as extra persistent conversation turns. Models
 still need to support the existing template control; a policy request does not guarantee
 that an unsupported model obeys it.
+
+Every sampled call of a turn gets its [seed](model_management.md#seeds-of-projects-and-turns)
+from the chat session, whichever adapter makes it. `ToolContext.rng` starts from
+the same turn's seed and serves everything else that a tool chooses at random;
+of the shipped tools only `assistant_guide` uses it. If a tool drew from it,
+the answer's `parameters.random_choices` is true, and the app shows the seed.
+The rules for tools are in
+[Plugin authoring](PLUGIN_AUTHORING.md#give-the-same-answer-again). Two tests
+apply them to all shipped tools: one reads
+[their code](../tests/kilin/tools/test__architecture.py) for random numbers,
+clocks, models and network access, the other
+[runs each tool twice](../tests/kilin/tools/test__repeatability.py).
 
 ### Internal thinking policy
 
@@ -436,7 +448,8 @@ Run [model-call policy tests](../tests/kilin/tools/test__model_calls.py),
 [budget inheritance](../tests/kilin/test_rag__tool_budgets.py),
 [thinking capture](../tests/kilin/test_rag__tool_thinking.py),
 [bounded recovery](../tests/kilin/test_rag__tool_recovery.py),
-[partial results](../tests/kilin/tools/test__partial_recovery.py) and
+[partial results](../tests/kilin/tools/test__partial_recovery.py),
+[repeated runs](../tests/kilin/tools/test__repeatability.py) and
 [output publication](../tests/kilin/tools/_shared/test_outputs.py), plus the
 affected tool's tests. Shared-service tests live under
 `tests/kilin/tools/_shared/`; native PDF acceptance remains a separate GUI

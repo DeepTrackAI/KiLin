@@ -13,6 +13,7 @@ suggestions.
 
 from __future__ import annotations
 
+from random import Random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -34,7 +35,7 @@ SUGGESTIONS = (
 
 
 def _context(
-    suggestions=None, fixed=(), *, chunks=(), files=()
+    suggestions=None, fixed=(), *, chunks=(), files=(), seed=None
 ) -> SimpleNamespace:
     """Return the tool context with explicit source inventory services."""
 
@@ -47,6 +48,7 @@ def _context(
         done=Mock(),
         trace=Mock(),
         trace_turn_id=None,
+        rng=Random(seed),
     )
 
 
@@ -123,12 +125,19 @@ class TestAssistantGuide(unittest.TestCase):
         answer = _answer(_context(lambda: []), "how to drag files")
         self.assertIn("This project has no sources yet.", answer)
 
-    def test_examples_change_between_answers(self) -> None:
-        """Pick another file's example from one answer to the next."""
+    def test_seed_of_the_turn_picks_the_examples(self) -> None:
+        """Pick another file's example with another seed only."""
 
-        answers = {_answer(_context(lambda: SUGGESTIONS)) for _ in range(40)}
+        answers = [
+            _answer(_context(lambda: SUGGESTIONS, seed=seed))
+            for seed in range(20)
+        ]
         self.assertTrue(any("a.pdf" in text for text in answers))
         self.assertTrue(any("b.pdf" in text for text in answers))
+        self.assertEqual(answers, [
+            _answer(_context(lambda: SUGGESTIONS, seed=seed))
+            for seed in range(20)
+        ])
 
     def test_listed_examples_are_capped(self) -> None:
         """List at most ``max_listed`` examples."""

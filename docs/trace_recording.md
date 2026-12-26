@@ -221,6 +221,17 @@ values or conversation origins even when the effective value has not changed.
 These observations describe KíLín's managed native controls, not every internal
 backend option or numerical operation.
 
+`turn.seed.resolved` records the
+[seed of the turn](model_management.md#seeds-of-projects-and-turns) once, after
+routing: `seed`, `source` (`set`, `model`, `calculated` or `random`),
+`chat_number` (0 for a chat without one) and `turn_number`. The saved turn
+repeats it in its parameters as `seed`, together with `sampled_calls` and, for
+an answer written by a tool, `random_choices`. In a
+sampled call, `generation.seed` is the seed of that call and the source of
+`seed` in `generation_provenance.sources` is `turn`, or `project_override` if
+the turn started from the seed that is set for the model. `gui.question.saved`
+contains the seed as well, so that a replay can hand it over.
+
 Completed-turn parameters also include a core-formatted `model_summary`
 with the active chat model ID, recorded temperature, thinking request
 (resolved per-intent value for direct answers), observed thinking-text

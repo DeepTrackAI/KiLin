@@ -106,6 +106,11 @@
       "summary": "Controls filtering of unsolicited Chinese, Japanese, or Korean text.",
       "description": "Affects post-generation language filtering rather than retrieval or model selection."
     },
+    "project.profile.seed": {
+      "title": "Random seed",
+      "summary": "Lets the same questions give the same answers again.",
+      "description": "Above temperature zero, an answer depends on chance. KíLín calculates the seed of every question from this number, the number of the chat and the number of the question, and saves it with the answer. A new project draws one at random; an empty field draws a new one. Changing it affects later questions only. The same seed gives the same answer only on the same computer, with the same models, files and versions. A seed that is set for a model takes its place."
+    },
     "project_behavior.global.description": {
       "title": "Project description (for routing)",
       "summary": "Helps the router interpret questions in the context of this project.",

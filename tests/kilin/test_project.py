@@ -32,6 +32,7 @@ from kilin.model_defaults import (
     DEFAULT_EMBEDDING_MODEL_TORCH,
 )
 from kilin.project_type import load_project_types, project_type
+from kilin.workspace import prepare_sources_workspace
 
 
 class ProjectFixture(unittest.TestCase):
@@ -450,8 +451,11 @@ class TestProjectProfileValidation(ProjectFixture):
                 root = self._profile(f"roundtrip-{type_id}", type_id=type_id)
                 parsed = project.open_project(root)
                 default = project.default_project_profile(type_id)
+                # Only the seed is the project's own.
+                self.assertIsNone(default.seed)
+                self.assertIsInstance(parsed.profile.seed, int)
                 self.assertEqual(
-                    asdict(parsed.profile),
+                    asdict(replace(parsed.profile, seed=None)),
                     asdict(default),
                 )
 
@@ -881,6 +885,72 @@ class TestConfigureProject(ProjectFixture):
         )
         logger.settings_changed.assert_not_called()
         self.assertEqual(logger.emit.call_count, 1)
+
+
+class TestProjectSeed(ProjectFixture):
+    """Give every project a seed, and keep it until somebody changes it."""
+
+    def test_every_way_of_creating_a_project_draws_a_seed(self) -> None:
+        source = self._folder("original")
+        (source / "a.py").write_text("A = 1\n", encoding="utf-8")
+        with patch.object(project, "new_seed", side_effect=[11, 12, 13]):
+            created = project.initialize_project(self.root / "new", "code")
+            mirrored = project.prepare_project_workspace(
+                source, "code", self._folder("mirrors"),
+            )
+            imported = prepare_sources_workspace(
+                [str(source)], "code", self.root / "imported",
+            )
+        self.assertEqual([item.profile.seed for item in (
+            created, mirrored, imported,
+        )], [11, 12, 13])
+        self.assertIn("seed = 11", (
+            created.root / "profile.ini"
+        ).read_text(encoding="utf-8"))
+        self.assertEqual(project.open_project(created.root).profile.seed, 11)
+
+    def test_given_seed_is_kept(self) -> None:
+        for number, value in enumerate((0, "42", 2**63 - 1)):
+            with self.subTest(value=value):
+                created = prepare_sources_workspace(
+                    [], "writing", self.root / f"given-{number}",
+                    settings={"seed": value},
+                )
+                self.assertEqual(created.profile.seed, int(value))
+
+    def test_empty_setting_draws_a_new_seed(self) -> None:
+        root = self._profile()
+        self.assertEqual(
+            project.configure_project(root, {"seed": 5}).profile.seed, 5,
+        )
+        for value in ("", "none", None):
+            with self.subTest(value=value), patch.object(
+                project, "new_seed", return_value=77,
+            ):
+                changed = project.configure_project(root, {"seed": value})
+                self.assertEqual(changed.profile.seed, 77)
+            project.configure_project(root, {"seed": 5})
+
+    def test_older_project_opens_without_a_seed_and_unchanged(self) -> None:
+        root = self._profile()
+        self._edit(root, "generation", "seed", None)
+        before = (root / "profile.ini").read_bytes()
+        self.assertIsNone(project.open_project(root).profile.seed)
+        self.assertEqual((root / "profile.ini").read_bytes(), before)
+        # Another setting does not draw one either.
+        changed = project.configure_project(root, {"temperature": 0.5})
+        self.assertIsNone(changed.profile.seed)
+
+    def test_invalid_seeds_name_the_setting_and_the_range(self) -> None:
+        root = self._profile()
+        before = (root / "profile.ini").read_bytes()
+        for value in (-1, 1.5, "abc", 2**63):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    ValueError, "generation.seed is invalid.*from 0 to",
+                ):
+                    project.configure_project(root, {"seed": value})
+        self.assertEqual((root / "profile.ini").read_bytes(), before)
 
 
 class TestProjectWorkspace(ProjectFixture):

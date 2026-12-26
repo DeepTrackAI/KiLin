@@ -338,7 +338,10 @@ provisional. Request identity and record revision protect against stale
 responses and conflicting saves. Creation drafts use JSON text so integer
 seeds survive the web bridge unchanged. The main effort popup shares the
 existing project answer-settings save queue for thinking, temperature and
-output tokens, and links to this editor. Saved answer timelines show the
+output tokens, and links to this editor. Its **Seed, next question** is not a
+project setting: the page sends it with the question and empties the field, and
+puts it back together with a question that was stopped or could not be sent.
+Saved answer timelines show the
 recorded native settings and provenance without recomputing defaults.
 
 ## Source-card project controls
