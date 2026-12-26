@@ -520,8 +520,6 @@ class ChatEngine:
         Rename one conversation without changing its saved state.
     delete_conversation(conversation_id)
         Archive one conversation and select a remaining conversation.
-    reset()
-        Always create a new conversation for recorded-experiment replay.
 
     **Lifecycle.**
 
@@ -5837,44 +5835,6 @@ class ChatEngine:
             conversations=self._conversation_list(),
             **data,
         )
-
-    def reset(self) -> None:
-        """Create and activate a new empty conversation for the open project.
-
-        Notes
-        -----
-        Recorded-experiment replay calls this operation directly; the
-        desktop command loop uses create_conversation instead. Unlike
-        create_conversation, this operation always creates a registered
-        record and emits reset with archived=None. It does not call
-        RAGSession.reset or archive/delete the previous conversation,
-        which remains selectable.
-
-        """
-
-        try:
-            if self.session is None or self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
-            with self.project_trace.span(
-                "gui.conversation.reset", component="gui_engine",
-                data={"previous_conversation_id": (
-                    self.active_conversation.conversation_id
-                    if self.active_conversation is not None else None
-                )},
-            ):
-                conversation = self.conversation_store.create()
-                self.project_trace.emit(
-                    "gui.conversation.reset.result", component="gui_engine",
-                    data=self._conversation_trace_record(conversation),
-                )
-                self._switch_with_store_rollback(conversation)
-                self._send("reset", archived=None)
-        except Exception as error:
-            self._report_error(
-                "gui.conversation_reset.failed",
-                error,
-                str(error),
-            )
 
     def close(self) -> None:
         """Release the loaded backend session.

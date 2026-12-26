@@ -812,7 +812,6 @@ _OPERATIONS = {
     "remembered:for_project": "let something remembered hold in the whole "
                               "project",
     "rename_conversation": "renamed the chat",
-    "reset_conversation": "reset the chat",
     "save_llm_settings": "saved model settings",
     "select_conversation": "switched chat",
     "source_organization": "edited source organization",

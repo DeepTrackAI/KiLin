@@ -119,8 +119,8 @@ class TestEngineWorkflow(unittest.TestCase):
 
     @patch("kilin.gui.engine.RAGSession")
     @patch("kilin.gui.engine.prepare_sources_workspace")
-    def test_open_ask_and_reset(self, prepare, rag_session) -> None:
-        """Delegate project creation, answering, and reset to the core."""
+    def test_open_ask_and_new_chat(self, prepare, rag_session) -> None:
+        """Delegate project creation, answering and the switch to the core."""
         session = self.model_session()
         prepare.return_value = session.project
         session.turns = [_SavedTurn("Old question", "Old answer")]
@@ -132,7 +132,7 @@ class TestEngineWorkflow(unittest.TestCase):
         old_conversation = engine.active_conversation
         session.turns.append(_SavedTurn("New question", "New answer"))
         engine.ask("New question")
-        engine.reset()
+        engine.create_conversation()
         engine.close()
 
         prepare.assert_called_once_with(
@@ -152,7 +152,7 @@ class TestEngineWorkflow(unittest.TestCase):
             event for event in events if event["event"] == "answered"
         )
         self.assertEqual(answered["turn"]["answer"], "New answer")
-        self.assertEqual(events[-1]["event"], "reset")
+        self.assertEqual(events[-1]["event"], "conversation_opened")
         activity = {
             "index": 0, "phase": "routing",
             "label": "Identifying intent", "started_ms": 0,

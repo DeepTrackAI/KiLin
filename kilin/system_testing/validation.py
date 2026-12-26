@@ -779,16 +779,14 @@ class _ConversationHistory:
                 self.active = None
             elif kind in QUESTION_KINDS:
                 self._question(op)
-            elif kind in ("create_conversation", "reset_conversation"):
+            elif kind == "create_conversation":
                 _require(request.get("previous_conversation_id") == previous,
                          "Creation refers to the wrong active conversation.")
-                result = one(op.events, "gui.conversation.create.result" if
-                             kind == "create_conversation" else
-                             "gui.conversation.reset.result").details
-                if kind == "create_conversation":
-                    _require(type(request.get("branch")) is bool and
-                             type(result.get("reused")) is bool,
-                             "Missing creation or reuse policy.")
+                result = one(op.events,
+                             "gui.conversation.create.result").details
+                _require(type(request.get("branch")) is bool and
+                         type(result.get("reused")) is bool,
+                         "Missing creation or reuse policy.")
                 if result.get("reused") is True:
                     _require(request.get("branch") is False and
                              not self._known(result.get("conversation_id")

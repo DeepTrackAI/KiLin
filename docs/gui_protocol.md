@@ -430,11 +430,7 @@ model is activated. Omitting the field selects the most recently updated
 conversation. An `opened` event reports the actual selected ID when
 activation succeeds. This restores the active chat after Stop or engine
 restart; it does not recover unsaved partial model output. `new_conversation`
-may reuse an unused empty chat. The direct engine `reset()` operation
-remains available to recorded-experiment replay, where it always creates
-a new registered empty chat and emits `reset` with `archived: null`. It
-is not a desktop command and does not call the core `RAGSession.reset()`
-or archive the previous conversation.
+may reuse an unused empty chat.
 
 `readiness` applies to **new-project creation**, not `resume`. The page can
 close Settings and issue `resume` from either saved-project list when the

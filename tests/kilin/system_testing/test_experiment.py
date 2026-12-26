@@ -46,8 +46,8 @@ class TestExperiment(ExperimentFixture):
             "remembered", "sync_memory", "select_conversation",
             "select_conversation",
             "create_conversation", "select_conversation",
-            "create_conversation", "reset_conversation",
-            "delete_conversation", "select_conversation", "close_project",
+            "create_conversation", "delete_conversation",
+            "select_conversation", "close_project",
             "open_project", "close_project",
         ])
         ask = operations[1]

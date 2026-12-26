@@ -781,41 +781,35 @@ class _Runner:
         )) == after, "Saved replay LLM settings differ from recording.")
 
     def _create_conversation(self, op: TimelineOperation) -> None:
-        """Reproduce a new chat, empty-chat reuse, branch or reset.
+        """Reproduce a new chat, empty-chat reuse or branch.
 
         Parameters
         ----------
         op: TimelineOperation
-            Recorded conversation creation or reset operation.
+            Recorded creation of a conversation.
 
         """
         request = op.request
         self._check_active(request["previous_conversation_id"])
         previous = self._active()
         before = set(self._catalog())
-        inherited = []
-        if op.kind == "reset_conversation":
-            result = one(op.events, "gui.conversation.reset.result").details
-            self._call(self.engine.reset, expected="reset")
-        else:
-            result = one(op.events, "gui.conversation.create.result").details
-            if request["branch"]:
-                inherited = self._ids()[:request["turn_count"]]
-            self._call(self.engine.create_conversation,
-                       branch=request["branch"],
-                       turn_count=request["turn_count"],
-                       expected="conversation_opened")
+        result = one(op.events, "gui.conversation.create.result").details
+        inherited = (self._ids()[:request["turn_count"]]
+                     if request["branch"] else [])
+        self._call(self.engine.create_conversation,
+                   branch=request["branch"], turn_count=request["turn_count"],
+                   expected="conversation_opened")
         active = self._active()
         after = self._catalog()
         original = result["conversation_id"]
-        if result.get("reused"):
+        if result["reused"]:
             self._check_active(original)
             _require(set(after) == before, "Empty-chat reuse created a chat.")
         else:
             _require(set(after) == before | {active} and active not in before,
                      "Conversation creation did not allocate one new chat.")
             self._register(original, active)
-        parent = previous if request.get("branch") else None
+        parent = previous if request["branch"] else None
         _require(after[active].parent_conversation_id == parent and
                  self._ids() == inherited,
                  "Conversation did not inherit the recorded turn prefix.")
@@ -1003,7 +997,7 @@ class _Runner:
             else:
                 self._call(self.engine.sync_sources, command.decisions,
                            expected="opened")
-        elif kind in ("create_conversation", "reset_conversation"):
+        elif kind == "create_conversation":
             self._create_conversation(op)
         elif kind == "select_conversation":
             self._call(self.engine.select_conversation,

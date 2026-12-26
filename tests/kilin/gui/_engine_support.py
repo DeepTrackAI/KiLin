@@ -318,8 +318,6 @@ class EngineRecordingFixture(unittest.TestCase):
         engine.select_conversation(parent.conversation_id)
         engine.create_conversation()
         self.assertEqual(engine.active_conversation, empty)
-        engine.reset()
-        self.assertNotEqual(engine.active_conversation, empty)
         engine.delete_conversation(branch.conversation_id)
         engine.select_conversation(parent.conversation_id)
         self.assertEqual(engine.session.turns[0].conversation_turn_uuid, uuid)
@@ -349,9 +347,6 @@ class EngineRecordingFixture(unittest.TestCase):
         )[0]["name"], "My branch")
         self.assertEqual(len(self.project_details(
             "gui.conversation.select.unchanged"
-        )), 1)
-        self.assertEqual(len(self.project_details(
-            "gui.conversation.reset.result"
         )), 1)
         deleted = self.project_details("gui.conversation.deleted")[0]
         self.assertEqual(deleted["conversation_id"], branch.conversation_id)

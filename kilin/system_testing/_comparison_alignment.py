@@ -392,19 +392,16 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
     if kind == "create_project":
         _register(conversations, before.request["open"]["conversation_id"],
                   after.request["open"]["conversation_id"])
-    elif kind in ("create_conversation", "reset_conversation"):
-        event_type = ("gui.conversation.create.result" if kind ==
-                      "create_conversation" else
-                      "gui.conversation.reset.result")
-        first = one(before.events, event_type).details
-        second = one(after.events, event_type).details
-        _require(first.get("reused") == second.get("reused") and
+    elif kind == "create_conversation":
+        first = one(before.events, "gui.conversation.create.result").details
+        second = one(after.events, "gui.conversation.create.result").details
+        _require(first["reused"] == second["reused"] and
                  first.get("origin_turn_count") ==
                  second.get("origin_turn_count") and
                  _mapped(conversations, first.get("parent_conversation_id")) ==
                  second.get("parent_conversation_id"),
                  "Conversation creation or branch lineage differs.")
-        if first.get("reused"):
+        if first["reused"]:
             _require(conversations[first["conversation_id"]] ==
                      second["conversation_id"], "A different chat was reused.")
         else:

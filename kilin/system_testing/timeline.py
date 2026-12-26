@@ -41,7 +41,6 @@ _SPANS = {
     "gui.conversation.select": "select_conversation",
     "gui.conversation.rename": "rename_conversation",
     "gui.conversation.delete": "delete_conversation",
-    "gui.conversation.reset": "reset_conversation",
     "gui.conversation.feedback": "feedback",
     "gui.conversation.memory_exclusion": "memory_exclusion",
     "gui.conversation.remembered": "remembered",
@@ -572,7 +571,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         "gui.sources.sync.failed", "gui.source_cards.regenerate.failed",
         "gui.conversation_create.failed", "gui.conversation_select.failed",
         "gui.conversation_rename.failed", "gui.conversation_delete.failed",
-        "gui.conversation_reset.failed", "gui.command.failed",
+        "gui.command.failed",
     }
     cursor = 0
     for event in events:
