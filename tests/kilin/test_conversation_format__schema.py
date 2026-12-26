@@ -359,6 +359,21 @@ class TestConversationStateSchema(unittest.TestCase):
         reordered = dict(reversed(list(state.items())))
         self.assertIs(fmt.validate_conversation_state(reordered), reordered)
 
+    def test_records_inside_a_turn_have_to_be_objects(self):
+        """Refuse other values in place of a turn, a passage or a step."""
+
+        turn = saved_turn()
+        for turns in (
+            [None], ["turn"], [[]],
+            [{**turn, "evidence": [None]}], [{**turn, "evidence": ["text"]}],
+            [{**turn, "timeline": {"elapsed_ms": 1, "steps": None}}],
+            [{**turn, "timeline": {"elapsed_ms": 1, "steps": [None]}}],
+        ):
+            with self.subTest(turns=turns):
+                self._reject_unchanged(resumable_state(turns))
+                with self.assertRaises(ValueError):
+                    fmt.validate_conversation_turn(turns[0])
+
 
 class TestStrictConversationJson(unittest.TestCase):
     """Reject parser ambiguity before any reader chooses one interpretation."""

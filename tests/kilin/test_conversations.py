@@ -191,6 +191,19 @@ class TestStoreSelectionAndCreation(ConversationStoreFixture):
         self.assertEqual(again.name, newest.name)
         self.assertEqual(again.number, newest.number + 1)
 
+    def test_a_name_that_is_taken_in_between_is_not_overwritten(self):
+        """Look again after the file is locked, and register nothing."""
+
+        first = self.store.ensure()
+        path = self.store.root / "conversation_taken.json"
+        path.write_text("mine", encoding="utf-8")
+        with patch.object(self.store, "_new_path", return_value=path):
+            with self.assertRaisesRegex(FileExistsError, "already exists"):
+                self.store.create()
+        self.assertEqual(path.read_text(encoding="utf-8"), "mine")
+        self.assertEqual(self.store.active(), first)
+        self.assertEqual(self.store.conversations(), [first])
+
 
 class TestStoreEmptyState(ConversationStoreFixture):
     """Classify missing, populated, and corrupt turn state."""

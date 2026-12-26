@@ -356,7 +356,10 @@ class TestStoreNumbers(ConversationStoreFixture):
         (deleted / "conversation_list.json").write_text(
             "[]", encoding="utf-8"
         )
-        self.assertEqual(self.store.create().number, 2)
+        # The store above has looked into the empty folder already.
+        store = module.ConversationStore(self.project)
+        store.ensure()
+        self.assertEqual(store.create().number, 2)
 
     def test_chats_from_before_numbers_stay_without_one(self) -> None:
         self._candidate("conversation_old.json")

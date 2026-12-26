@@ -16,6 +16,7 @@ from dataclasses import fields
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -241,6 +242,80 @@ class TestSettingsInfo(unittest.TestCase):
                 r"unexpected \['colour'\]",
             ):
                 _read_tool_info("example", root)
+
+    def test_damaged_documents_are_explained(self):
+        """Say which rule a file breaks: its size, its form or a name."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "settings_info.json"
+            document = {"format": "settings-info-v1", "settings": {"x": entry}}
+            path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(_load_resource(root, path.name), {"x": entry})
+            size = path.stat().st_size
+            with patch("kilin.settings_info._MAX_BYTES", size - 1):
+                with self.assertRaisesRegex(ValueError, "too large"):
+                    _load_resource(root, path.name)
+            for value, message in (
+                ([document], "metadata document"),
+                ({**document, "more": 1}, "metadata document"),
+                ({"settings": {}}, "metadata document"),
+                ({**document, "settings": {" ": entry}},
+                 "setting identifier"),
+            ):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, message):
+                        _load_resource(root, path.name)
+
+    def test_help_of_a_tool_is_compared_with_its_settings(self):
+        """Without defaults there is nothing to compare; damaged ones fail."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        read = _read_tool_info.__wrapped__  # Every call reads the files.
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(read("example", root), {})
+            (root / "settings_info.json").write_text(json.dumps({
+                "format": "settings-info-v1", "settings": {"limit": entry},
+            }), encoding="utf-8")
+            self.assertEqual(read("example", root),
+                             {"limit": entry})
+            defaults = root / "defaults.json"
+            for value, valid in (
+                ({"SETTINGS": {"LIMIT": 5}}, True),
+                ({"PROMPT": "text"}, True),
+                ([], False), ({"SETTINGS": ["LIMIT"]}, False),
+            ):
+                with self.subTest(defaults=value):
+                    defaults.write_text(json.dumps(value), encoding="utf-8")
+                    if valid:
+                        self.assertEqual(read("example", root),
+                                         {"limit": entry})
+                        continue
+                    with self.assertRaisesRegex(ValueError,
+                                                "defaults for tool example"):
+                        read("example", root)
+
+    def test_unknown_names_have_no_help(self):
+        """Only a tool and one of its settings make a name."""
+
+        for key in ("tools.reference_check", "tools.not_installed.limit",
+                    "tools.reference_check.not_a_setting",
+                    "tools.reference_check.max_online.more"):
+            with self.subTest(key=key):
+                self.assertIsNone(get_setting_info(key))
+
+    def test_refused_help_of_a_user_tool_is_left_out(self):
+        """Such a tool works; only its descriptions are missing."""
+
+        tool = SimpleNamespace(_info=SimpleNamespace(
+            origin="user", warnings=("settings help is invalid",),
+        ))
+        with patch("kilin.tools._registry.registered_tools",
+                   return_value={"own_tool": tool}):
+            self.assertEqual(get_tool_settings_info("own_tool"), {})
 
 
 if __name__ == "__main__":

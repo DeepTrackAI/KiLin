@@ -11,11 +11,14 @@ They verify cached reads, defensive section copies, and strict type checks.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
+import importlib.util
 import inspect
 import json
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -421,6 +424,52 @@ class TestCoreDefaultIntegration(unittest.TestCase):
             context_expansion.SOURCE_SEARCH_RESULTS,
             settings["SOURCE_SEARCH_RESULTS"],
         )
+
+    def test_defaults_that_contradict_each_other_are_refused(self) -> None:
+        """Say so when KíLín starts, not when a project is created."""
+
+        project = importlib.import_module("kilin.project")
+        types = importlib.import_module("kilin.project_type")
+        packaged = defaults._packaged_defaults()
+        for module, section, changes, message in (
+            (project, "PROJECT_PROFILE", {}, None),
+            (project, "PROJECT_PROFILE", {"OCR_MODE": "always"},
+             "OCR_MODE must be off, auto, or force"),
+            (project, "PROJECT_PROFILE",
+             {"TARGET_TOKENS": 500, "MAX_TOKENS": 499},
+             "MAX_TOKENS must reach TARGET_TOKENS"),
+            (project, "PROJECT_PROFILE",
+             {"TARGET_TOKENS": 500, "MAX_TOKENS": 500,
+              "OVERLAP_TOKENS": 500},
+             "OVERLAP_TOKENS must be below TARGET_TOKENS"),
+            (types, "PROJECT_TYPES", {}, None),
+            (types, "PROJECT_TYPES",
+             {"DEFAULT_RECENT_TURNS": 101}, "cannot exceed 100"),
+            (types, "PROJECT_TYPES",
+             {"DEFAULT_COMPACT_CONTEXT_MAX_TOKENS": 4097}, "exceeds 4096"),
+            (types, "PROJECT_TYPES",
+             {"DOCUMENT_MAX_TOKENS": 999}, "between 1000 and 200000"),
+            (types, "PROJECT_TYPES",
+             {"DOCUMENT_MAX_TOKENS": 200_001}, "between 1000 and 200000"),
+        ):
+            with self.subTest(section=section, changes=changes):
+                values = deepcopy(packaged)
+                values[section].update(changes)
+                # Run a second copy, so that the loaded module stays as it is.
+                spec = importlib.util.spec_from_file_location(
+                    "kilin._second_copy", module.__file__,
+                )
+                copy = importlib.util.module_from_spec(spec)
+                with (
+                    patch.dict(sys.modules, {spec.name: copy}),
+                    patch.object(defaults, "_packaged_defaults",
+                                 return_value=values),
+                ):
+                    if message is None:
+                        spec.loader.exec_module(copy)
+                        continue
+                    with self.assertRaisesRegex(ValueError, message):
+                        spec.loader.exec_module(copy)
 
 
 class TestDefaultDocumentation(unittest.TestCase):

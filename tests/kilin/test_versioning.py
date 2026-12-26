@@ -267,3 +267,20 @@ class TestVersionCommands(unittest.TestCase):
                     self.assertTrue(plugin["available"], plugin)
                     self.assertEqual(plugin["version"], "0.3.0")
                     self.assertEqual(plugin["origin"], "user")
+
+    def test_a_report_ends_with_what_could_not_be_read(self):
+        """Name each part of the inventory that is missing, and why."""
+
+        with patch("kilin.plugins.plugin_directory",
+                   side_effect=OSError("no home folder")):
+            info = kilin.version_info()
+        self.assertEqual(info["directory"], "")
+        self.assertEqual(info["errors"]["directory"], "no home folder")
+        output = StringIO()
+        with (
+            patch.object(kilin, "version_info", return_value=info),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(main(["--versions"]), 0)
+        self.assertIn("Inventory diagnostics\n  directory: no home folder",
+                      output.getvalue())

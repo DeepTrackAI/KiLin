@@ -266,6 +266,19 @@ with ConversationFileLock(sys.argv[1]) as owner:
             process.stdout.close()
             process.stderr.close()
 
+    def test_interrupted_acquisition_leaves_nothing_behind(self) -> None:
+        """Ctrl+C while a file is locked must not block the conversation."""
+
+        system = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        lock = ConversationFileLock(self.path)
+        with patch(f"kilin.conversation_ownership.{system}",
+                   side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                lock.acquire()
+        self.assertFalse(lock.holds(self.path))
+        with ConversationFileLock(self.path) as other:
+            self.assertTrue(other.holds(self.path))
+
 
 if __name__ == "__main__":
     unittest.main()
