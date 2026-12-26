@@ -36,6 +36,7 @@ it does not revalidate the workspaces.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from difflib import unified_diff
 from hashlib import sha256
 from html import escape
@@ -122,7 +123,7 @@ STYLE = """<style>
 </style>"""
 
 
-def _dict(value):
+def _dict(value: object) -> dict:
     """Return a mapping or an empty mapping for unavailable sections.
 
     Parameters
@@ -139,7 +140,7 @@ def _dict(value):
     return value if isinstance(value, dict) else {}
 
 
-def _list(value):
+def _list(value: object) -> list:
     """Return a list or an empty list for unavailable inventories.
 
     Parameters
@@ -156,7 +157,7 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
-def _at(value, *keys):
+def _at(value: object, *keys: str) -> object:
     """Retrieve nested report fields without substituting missing values.
 
     Parameters
@@ -177,7 +178,7 @@ def _at(value, *keys):
     return value
 
 
-def _number(value):
+def _number(value: object) -> int | float | None:
     """Retain finite numeric measurements, excluding Boolean flags.
 
     Parameters
@@ -195,7 +196,7 @@ def _number(value):
             else None)
 
 
-def _format(value):
+def _format(value: object) -> str:
     """Format measurements while distinguishing null, zero and false.
 
     Parameters
@@ -221,7 +222,7 @@ def _format(value):
     return str(value)
 
 
-def _seconds(value):
+def _seconds(value: object) -> str:
     """Convert a recorded millisecond value to a labeled duration.
 
     Parameters
@@ -239,7 +240,7 @@ def _seconds(value):
     return "n/a" if value is None else f"{value / 1000:.3f} s"
 
 
-def _e(value):
+def _e(value: object) -> str:
     """Escape every data-derived value before insertion into HTML.
 
     Parameters
@@ -256,14 +257,14 @@ def _e(value):
     return escape(_format(value), quote=True)
 
 
-def _table(headers, rows):
+def _table(headers: Sequence[str], rows: Iterable[Iterable]) -> str:
     """Create a scrollable HTML table with escaped cells.
 
     Parameters
     ----------
-    headers: sequence[str]
+    headers: Sequence[str]
         Column headings in display order.
-    rows: iterable
+    rows: Iterable[Iterable]
         Rows of values, one sequence per table row.
 
     Returns
@@ -279,7 +280,7 @@ def _table(headers, rows):
             f"<tbody>{body}</tbody></table></div>")
 
 
-def _section(title, body, *, expanded=False):
+def _section(title: str, body: str, *, expanded: bool = False) -> str:
     """Create a native collapsible panel, without JavaScript.
 
     Parameters
@@ -288,8 +289,8 @@ def _section(title, body, *, expanded=False):
         Panel heading, escaped before insertion.
     body: str
         Trusted, already rendered HTML fragment.
-    expanded: bool
-        Whether the collapsible panel starts open.
+    expanded: bool, optional
+        Whether the collapsible panel starts open. Defaults to False.
 
     Returns
     -------
@@ -302,7 +303,7 @@ def _section(title, body, *, expanded=False):
             f"<div>{body}</div></details>")
 
 
-def _wrap(body):
+def _wrap(body: str) -> str:
     """Wrap an HTML fragment in scoped Jupyter-compatible styling.
 
     Parameters
@@ -319,7 +320,7 @@ def _wrap(body):
     return STYLE + f'<div class="ks-review">{body}</div>'
 
 
-def _raw(value):
+def _raw(value: object) -> str:
     """Present complete escaped JSON for detailed diagnostic inspection.
 
     Parameters
@@ -338,7 +339,7 @@ def _raw(value):
     )
 
 
-def _pair(left, right):
+def _pair(left: str, right: str) -> str:
     """Place trusted rendered fragments in labeled side-by-side panes.
 
     Parameters
@@ -360,7 +361,8 @@ def _pair(left, right):
             f'<h4>Replay</h4>{right}</div></div>')
 
 
-def _card(label, value, detail="", tone="muted"):
+def _card(label: str, value: object, detail: str = "",
+          tone: str = "muted") -> str:
     """Create a compact metric tile with an optional status tone.
 
     Parameters
@@ -369,10 +371,10 @@ def _card(label, value, detail="", tone="muted"):
         Human-readable label.
     value: object
         Recorded value to inspect or format.
-    detail: str
-        Optional supplementary text.
-    tone: str
-        Trusted CSS status class suffix.
+    detail: str, optional
+        Optional supplementary text. Defaults to an empty text.
+    tone: str, optional
+        Trusted CSS status class suffix. Defaults to ``"muted"``.
 
     Returns
     -------
@@ -385,17 +387,17 @@ def _card(label, value, detail="", tone="muted"):
             f'<div class="ks-caption">{_e(detail)}</div></div>')
 
 
-def _bar(value, maximum=1, *, original=False):
+def _bar(value: object, maximum: float = 1, *, original: bool = False) -> str:
     """Scale a nonnegative finite number; missing has no bar.
 
     Parameters
     ----------
     value: object
         Recorded value to inspect or format.
-    maximum: float
-        Positive reference scale for the bar.
-    original: bool
-        Use the original-side bar style.
+    maximum: float, optional
+        Positive reference scale for the bar. Defaults to 1.
+    original: bool, optional
+        Use the original-side bar style. Defaults to False.
 
     Returns
     -------
@@ -412,7 +414,7 @@ def _bar(value, maximum=1, *, original=False):
             f'style="width:{width:.4f}%"></div></div>')
 
 
-def _metric_value(value):
+def _metric_value(value: object) -> str:
     """Format a similarity on its native scale, including negatives.
 
     Parameters
@@ -430,7 +432,7 @@ def _metric_value(value):
     return "n/a" if value is None else f"{value:.4f}"
 
 
-def _questions(data):
+def _questions(data: dict) -> list[dict]:
     """Return aligned committed questions in report order.
 
     Parameters
@@ -447,7 +449,7 @@ def _questions(data):
     return [op for op in data["operations"] if "question" in op]
 
 
-def _question_metrics(op):
+def _question_metrics(op: dict) -> tuple:
     """Extract the four similarity measurements from one question pair.
 
     Parameters
@@ -470,7 +472,7 @@ def _question_metrics(op):
     )
 
 
-def _agreement(data):
+def _agreement(data: dict) -> list[tuple]:
     """Count observed equality separately from measurement coverage.
 
     Parameters
@@ -500,7 +502,7 @@ def _agreement(data):
     return rows
 
 
-def _mapped_state(data):
+def _mapped_state(data: dict) -> list[tuple]:
     """Count recorded final-state equality only for available flags.
 
     Parameters
@@ -532,7 +534,7 @@ def _mapped_state(data):
     return rows
 
 
-def _alignment_label(data):
+def _alignment_label(data: dict) -> str:
     """Describe strict alignment with an optional inspection note.
 
     Parameters
@@ -551,7 +553,7 @@ def _alignment_label(data):
     return data["alignment"]["status"]
 
 
-def _status(data):
+def _status(data: dict) -> str:
     """Translate only structural alignment status into a display tone.
 
     Parameters
@@ -651,7 +653,7 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
     return reports, errors
 
 
-def _diagnostics(data):
+def _diagnostics(data: dict) -> str:
     """Show validation, unmatched operations, and report-level issues.
 
     Parameters
@@ -696,7 +698,7 @@ def _diagnostics(data):
     return body
 
 
-def _timings(data):
+def _timings(data: dict) -> str:
     """Plot paired outer command durations on one shared scale.
 
     Parameters
@@ -731,7 +733,7 @@ def _timings(data):
     return body if ops else "<p>No paired operations.</p>"
 
 
-def _state(data):
+def _state(data: dict) -> str:
     """Summarize workspace-level settings, tokens and final inventories.
 
     Parameters
@@ -931,12 +933,12 @@ def event_inventory(data: dict) -> dict:
             "differences": differences}
 
 
-def _local_trace_data(root):
+def _local_trace_data(root: str | Path | None) -> dict:
     """Decode local diagnostics through the authoritative recording reader.
 
     Parameters
     ----------
-    root: pathlib.Path | None
+    root: str | pathlib.Path | None
         Explicit local workspace directory.
 
     Returns
@@ -972,12 +974,12 @@ def _local_trace_data(root):
             "invalid": invalid}
 
 
-def _local_events(root, kinds):
+def _local_events(root: str | Path | None, kinds: set[str]) -> dict | None:
     """Read resolved local events of selected types, including merged ends.
 
     Parameters
     ----------
-    root: pathlib.Path
+    root: str | pathlib.Path | None
         Explicit local repository or workspace directory.
     kinds: set[str]
         Recorded event types to include.
@@ -1009,7 +1011,8 @@ def _local_events(root, kinds):
     return {"events": records, "errors": local["errors"]}
 
 
-def event_inventory_html(data: dict, *, original=None, replayed=None,
+def event_inventory_html(data: dict, *, original: str | Path | None = None,
+                         replayed: str | Path | None = None,
                          include_details: bool = False) -> str:
     """Render reconciled event counts and optional local trace details.
 
@@ -1022,10 +1025,10 @@ def event_inventory_html(data: dict, *, original=None, replayed=None,
     ----------
     data: dict
         Saved comparison snapshot; never modified.
-    original: str | pathlib.Path | None
-        Explicit local reference directory, if available.
-    replayed: str | pathlib.Path | None
-        Explicit local replay directory, if available.
+    original: str | pathlib.Path | None, optional
+        Explicit local reference directory, if available. Defaults to None.
+    replayed: str | pathlib.Path | None, optional
+        Explicit local replay directory, if available. Defaults to None.
     include_details: bool, optional
         Include locally read event details, not verified against the report.
         Defaults to False.
@@ -1070,12 +1073,12 @@ def event_inventory_html(data: dict, *, original=None, replayed=None,
     return _wrap(body)
 
 
-def _flag_counts(values):
+def _flag_counts(values: Iterable[bool | None]) -> dict:
     """Count measured Boolean observations without imputing missing values.
 
     Parameters
     ----------
-    values: iterable
+    values: Iterable[bool | None]
         Boolean flags or unavailable observations.
 
     Returns
@@ -1159,7 +1162,7 @@ def _release_measurements(data: dict) -> dict:
             "model_reproducibility": model}
 
 
-def _coverage_text(numerator, denominator):
+def _coverage_text(numerator: int | None, denominator: int | None) -> str:
     """Format explicit counts; missing coverage is not a successful zero.
 
     Parameters
@@ -1180,7 +1183,7 @@ def _coverage_text(numerator, denominator):
     return f"{numerator}/{denominator}"
 
 
-def _release_rows(rows):
+def _release_rows(rows: list[dict]) -> list[tuple]:
     """Build the compact experiment table shared by HTML and Markdown.
 
     Parameters
@@ -1213,7 +1216,7 @@ def _release_rows(rows):
     return result
 
 
-def _release_totals(rows, *, include_saved=False):
+def _release_totals(rows: list[dict], *, include_saved: bool = False) -> dict:
     """Summarize one invocation, keeping saved snapshots separate.
 
     Parameters
@@ -1255,7 +1258,8 @@ def _release_totals(rows, *, include_saved=False):
             "tool_transitions": dict(transitions)}
 
 
-def _release_agreement_rows(rows, *, include_saved=False):
+def _release_agreement_rows(rows: list[dict], *,
+                            include_saved: bool = False) -> list[tuple]:
     """Aggregate counts, not averages of per-experiment percentages.
 
     Parameters
@@ -1291,7 +1295,7 @@ def _release_agreement_rows(rows, *, include_saved=False):
             for label, value in sums.items()]
 
 
-def _model_reproducibility_html(data):
+def _model_reproducibility_html(data: dict) -> str:
     """Show actual-input comparisons and conditional output coverage.
 
     Parameters
@@ -1323,7 +1327,7 @@ def _model_reproducibility_html(data):
     return body
 
 
-def _performance_html(data):
+def _performance_html(data: dict) -> str:
     """Show category timing and throughput without summing nested spans.
 
     Parameters
@@ -1368,7 +1372,7 @@ def _performance_html(data):
     return body
 
 
-def _tool_outcomes_html(data):
+def _tool_outcomes_html(data: dict) -> str:
     """Display paired tool transitions and their saved reasons and outputs.
 
     Parameters
@@ -1549,7 +1553,7 @@ def batch_overview(reports: dict, errors: dict | None = None,
     return _wrap(body)
 
 
-def _answer_html(value):
+def _answer_html(value: object) -> str:
     """Render saved Markdown as inert text and formatting, not active HTML.
 
     Parameters
@@ -1574,7 +1578,7 @@ def _answer_html(value):
     class SafeRenderer(mistune.HTMLRenderer):
         """Suppress navigable links and externally loaded images."""
 
-        def link(self, text, url, title=None):
+        def link(self, text: str, url: str, title: str | None = None) -> str:
             """Keep the formatted label and display the escaped URL.
 
             Parameters
@@ -1583,8 +1587,8 @@ def _answer_html(value):
                 Already rendered link label.
             url: str
                 Recorded URL; displayed as text, never fetched.
-            title: str | None
-                Optional link title.
+            title: str | None, optional
+                Optional link title. Defaults to None.
 
             Returns
             -------
@@ -1594,7 +1598,7 @@ def _answer_html(value):
             """
             return f"{text} <code>{escape(url)}</code>"
 
-        def image(self, text, url, title=None):
+        def image(self, text: str, url: str, title: str | None = None) -> str:
             """Represent images as inert descriptions without loading.
 
             Parameters
@@ -1603,8 +1607,8 @@ def _answer_html(value):
                 Image description to display as text.
             url: str
                 Recorded URL; displayed as text, never fetched.
-            title: str | None
-                Optional image title.
+            title: str | None, optional
+                Optional image title. Defaults to None.
 
             Returns
             -------
@@ -1619,14 +1623,14 @@ def _answer_html(value):
     return markdown(value)
 
 
-def _diff(left, right):
+def _diff(left: str | None, right: str | None) -> str:
     """Render a literal line diff of saved answers, not a semantic verdict.
 
     Parameters
     ----------
-    left: str
+    left: str | None
         Original-side text or rendered content.
-    right: str
+    right: str | None
         Replay-side text or rendered content.
 
     Returns
@@ -1653,7 +1657,7 @@ def _diff(left, right):
     return "<pre>" + "".join(lines) + "</pre>"
 
 
-def _paired_fields(q):
+def _paired_fields(q: dict) -> str:
     """Show user-facing routing, completion, and saved-turn token fields.
 
     Parameters
@@ -1682,12 +1686,12 @@ def _paired_fields(q):
     return _table(("Observation", "Original", "Replay"), rows)
 
 
-def _passages(items):
+def _passages(items: list[dict] | None) -> str:
     """Render ranked passage identities without pretending hashes are text.
 
     Parameters
     ----------
-    items: list
+    items: list[dict] | None
         Recorded items in display order.
 
     Returns
@@ -1709,7 +1713,7 @@ def _passages(items):
         for i, x in enumerate(items, 1)])
 
 
-def _evidence(q):
+def _evidence(q: dict) -> str:
     """Display evidence, citation overlap, and unresolved citation numbers.
 
     Parameters
@@ -1748,7 +1752,7 @@ def _evidence(q):
     return body
 
 
-def _rankings(op):
+def _rankings(op: dict) -> str:
     """Display ranked identities, overlap and per-channel coverage.
 
     Parameters
@@ -1782,7 +1786,7 @@ def _rankings(op):
     return body or "<p>No aligned ranking records.</p>"
 
 
-def _stages(op):
+def _stages(op: dict) -> str:
     """Show all stage counts, statuses and recorded durations.
 
     Parameters
@@ -1808,14 +1812,15 @@ def _stages(op):
         for x in _list(op.get("stages"))])
 
 
-def _trace_index(root, relative, cache):
+def _trace_index(root: str | Path | None, relative: str | None,
+                 cache: dict) -> dict:
     """Index verified events from the requested and shared project traces.
 
     Parameters
     ----------
-    root: pathlib.Path
+    root: str | pathlib.Path | None
         Explicit local repository or workspace directory.
-    relative: str
+    relative: str | None
         Workspace-relative recorded trace or artifact path.
     cache: dict
         Per-render local recording and trace index cache.
@@ -1854,12 +1859,13 @@ def _trace_index(root, relative, cache):
     return result
 
 
-def _exact_model_text(row, field, index):
+def _exact_model_text(row: dict | None, field: str,
+                      index: dict) -> tuple[str | None, str]:
     """Recover only a unique model artifact matching the report digest.
 
     Parameters
     ----------
-    row: dict
+    row: dict | None
         Current record or batch action row.
     field: str
         Recorded field to inspect.
@@ -1868,7 +1874,7 @@ def _exact_model_text(row, field, index):
 
     Returns
     -------
-    tuple
+    tuple[str | None, str]
         Verified text or None, and an explanatory observation.
 
     """
@@ -1895,7 +1901,8 @@ def _exact_model_text(row, field, index):
     return value, "Verified against report SHA-256."
 
 
-def _model_calls(op, roots, cache, include_text):
+def _model_calls(op: dict, roots: dict, cache: dict,
+                 include_text: bool) -> str:
     """Display aligned call metadata and optional verified local texts.
 
     Parameters
@@ -1955,7 +1962,8 @@ def _model_calls(op, roots, cache, include_text):
     return body or "<p>No aligned model-call records.</p>"
 
 
-def _question_panel(op, ordinal, roots, cache, include_text, expanded):
+def _question_panel(op: dict, ordinal: int, roots: dict, cache: dict,
+                    include_text: bool, expanded: bool) -> str:
     """Build one expandable case with answers and diagnostic layers.
 
     Parameters
@@ -2181,7 +2189,7 @@ def operation_explorer(data: dict) -> str:
     return _wrap(body)
 
 
-def _md(value):
+def _md(value: object) -> str:
     """Escape data used in Markdown cells, including raw HTML and pipes.
 
     Parameters
@@ -2202,14 +2210,14 @@ def _md(value):
     return value
 
 
-def _md_table(headers, rows):
+def _md_table(headers: Sequence[str], rows: Iterable[Iterable]) -> list[str]:
     """Build a Markdown table with escaped report values.
 
     Parameters
     ----------
-    headers: sequence[str]
+    headers: Sequence[str]
         Column headings in display order.
-    rows: iterable
+    rows: Iterable[Iterable]
         Rows of values, one sequence per table row.
 
     Returns
@@ -2222,17 +2230,17 @@ def _md_table(headers, rows):
     return [*("| " + " | ".join(map(_md, line)) + " |" for line in lines), ""]
 
 
-def _md_bar(value, maximum=1, width=12):
+def _md_bar(value: object, maximum: float = 1, width: int = 12) -> str:
     """Produce a portable text bar with a labeled scale or missing value.
 
     Parameters
     ----------
     value: object
         Recorded value to inspect or format.
-    maximum: float
-        Positive reference scale for the bar.
-    width: int
-        Number of characters in the portable bar.
+    maximum: float, optional
+        Positive reference scale for the bar. Defaults to 1.
+    width: int, optional
+        Number of characters in the portable bar. Defaults to 12.
 
     Returns
     -------

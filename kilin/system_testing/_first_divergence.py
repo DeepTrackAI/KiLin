@@ -28,10 +28,18 @@ True
 
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .timeline import TimelineOperation
+
 __all__ = []
 
 
-def _sequence(operation, event_type, occurrence=1):
+def _sequence(operation: TimelineOperation, event_type: str,
+              occurrence: int = 1) -> int | None:
     """Return the sequence of a recorded event occurrence, if available.
 
     Parameters
@@ -55,7 +63,8 @@ def _sequence(operation, event_type, occurrence=1):
     return None
 
 
-def operation_divergence(row, original, replayed):
+def operation_divergence(row: dict, original: TimelineOperation,
+                         replayed: TimelineOperation) -> dict:
     """Locate comparable differences within one aligned operation.
 
     Parameters
@@ -79,7 +88,8 @@ def operation_divergence(row, original, replayed):
     differences = []
     unavailable = 0
 
-    def observe(equal, category, stage, a, b, detail=None):
+    def observe(equal: bool | None, category: str, stage: str, a: int | None,
+                b: int | None, detail: str | int | None = None) -> None:
         """Retain differences and count unavailable observations.
 
         Parameters
@@ -108,7 +118,8 @@ def operation_divergence(row, original, replayed):
                 "detail": detail,
             })
 
-    def event(equal, category, stage, occurrence=1, detail=None):
+    def event(equal: bool | None, category: str, stage: str,
+              occurrence: int = 1, detail: str | int | None = None) -> None:
         """Locate a difference at its recorded event occurrence.
 
         Parameters
@@ -238,12 +249,12 @@ def operation_divergence(row, original, replayed):
             "unavailable_observations": unavailable}
 
 
-def first_divergence(operations, alignment):
+def first_divergence(operations: list[dict], alignment: str) -> dict:
     """Summarize the earliest observed difference across aligned operations.
 
     Parameters
     ----------
-    operations : list of dict
+    operations: list[dict]
         Aligned operation comparisons in original command order.
     alignment: str
         Workspace alignment status.

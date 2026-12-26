@@ -324,7 +324,7 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
            for item in (*original, *replayed)):
         return None
 
-    def identity(item):
+    def identity(item: dict) -> tuple:
         """Return the identity at the requested comparison level.
 
         Parameters

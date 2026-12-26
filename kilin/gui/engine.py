@@ -184,7 +184,9 @@ from kilin.conversation_format import (
     conversation_state,
     read_conversation_json,
 )
-from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.feedback import (
+    FeedbackSnapshot, FeedbackStore,
+)
 from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_memory.inspection import (
     inspect_memory_messages,
@@ -3003,7 +3005,9 @@ class ChatEngine:
             raise ValueError("Feedback revision must be a SHA-256 value.")
 
     @staticmethod
-    def _feedback_entries(snapshot: object) -> dict[str, dict[str, dict]]:
+    def _feedback_entries(
+        snapshot: FeedbackSnapshot,
+    ) -> dict[str, dict[str, dict]]:
         """Convert a validated feedback snapshot to a JSON object.
 
         Parameters
@@ -6074,7 +6078,7 @@ def _preference_payload() -> dict[str, object]:
     }
 
 
-def _turn_payloads(turns: list) -> list[dict]:
+def _turn_payloads(turns: list[ConversationTurn]) -> list[dict]:
     """Serialize each turn, including its core-owned answer timeline.
 
     Parameters

@@ -204,7 +204,7 @@ def load_snapshot(reference: Path) -> tuple[dict, str, str]:
     return data, source, digest
 
 
-def _execute(nb, directory: Path, snapshot: Path, source: str,
+def _execute(nb: NotebookNode, directory: Path, snapshot: Path, source: str,
              timeout: int) -> None:
     """Execute a fresh template in the batch interpreter's local kernel.
 
@@ -254,7 +254,7 @@ def _execute(nb, directory: Path, snapshot: Path, source: str,
                        cleanup_kc=True)
 
 
-def _prepare_notebooks(original, row, overwrite):
+def _prepare_notebooks(original: Path, row: dict, overwrite: bool) -> dict:
     """Create fresh templates or explicitly retain existing artifacts.
 
     Parameters
@@ -302,7 +302,8 @@ def _prepare_notebooks(original, row, overwrite):
     return prepared
 
 
-def _render_notebooks(prepared, row, snapshot, source, timeout):
+def _render_notebooks(prepared: dict, row: dict, snapshot: Path, source: str,
+                      timeout: int) -> None:
     """Persist executed notebooks, retaining diagnostic outputs on failure.
 
     Parameters
@@ -482,7 +483,8 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
     """
     issues = []
 
-    def add(level, code, message, sequence=None, *, side=None):
+    def add(level: str, code: str, message: object,
+            sequence: int | None = None, *, side: str | None = None) -> None:
         """Append an individual diagnostic finding.
 
         Parameters
@@ -493,8 +495,8 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
             Diagnostic category identifier.
         message: object
             Finding detail, converted to text.
-        sequence: int | None
-            Recorded sequence associated with the finding.
+        sequence: int | None, optional
+            Recorded sequence associated with the finding. Defaults to None.
         side: str | None, optional
             Recording side for an independently observed sequence.
 
@@ -750,7 +752,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
     return issues
 
 
-def group_issues(issues, data):
+def group_issues(issues: list[dict], data: dict | None) -> list[dict]:
     """Group related observations without discarding individual findings.
 
     Groups are diagnostic categories, not proof of a causal relationship.
@@ -812,8 +814,10 @@ def group_issues(issues, data):
     return list(groups.values())
 
 
-def _compare(original, row, replay, compare, save, overwrite, analysis,
-             evaluation, existing_replay, root, interaction_policy):
+def _compare(original: Path, row: dict, replay: bool, compare: bool,
+             save: bool, overwrite: bool, analysis: bool,
+             evaluation: dict | None, existing_replay: str, root: Path,
+             interaction_policy: str) -> dict | None:
     """Run the KíLín API once per requested stage; isolate failures.
 
     Parameters

@@ -21,8 +21,10 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from html import escape
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kilin._paths import is_linked, workspace_child_path
 from kilin.llm import read_llm_overrides, write_llm_overrides
@@ -32,6 +34,9 @@ from .experiment import Experiment
 from .reference import publish_receipt
 from .timeline import QUESTION_KINDS
 
+if TYPE_CHECKING:
+    from .validation import ValidationReport
+
 __all__ = ["Recorder", "generate_reference", "check_output",
            "reference_overview"]
 
@@ -39,7 +44,8 @@ __all__ = ["Recorder", "generate_reference", "check_output",
 class Recorder:
     """Drive the real synchronous engine and verify command outcomes."""
 
-    def __init__(self, recording, relocated, project_type, settings):
+    def __init__(self, recording: Path, relocated: Path, project_type: str,
+                 settings: dict) -> None:
         """Configure a traced engine without loading a model.
 
         Parameters
@@ -74,7 +80,7 @@ class Recorder:
             read_command=self.read_command,
         )
 
-    def observe(self, event):
+    def observe(self, event: dict) -> None:
         """Collect acknowledgements and live interaction payloads.
 
         Parameters
@@ -102,7 +108,7 @@ class Recorder:
                         raise RuntimeError(self.failure)
                     self.prompt = (name, event[name])
 
-    def read_command(self):
+    def read_command(self) -> dict:
         """Answer only a predeclared local plan or unique option label.
 
         Returns
@@ -149,17 +155,18 @@ class Recorder:
             self.failure = str(error)
             raise
 
-    def call(self, method, *args, expected=None, **kwargs):
+    def call(self, method: Callable, *args: object,
+             expected: str | None = None, **kwargs: object) -> None:
         """Reject failures emitted by engine methods, not just exceptions.
 
         Parameters
         ----------
-        method: callable
+        method: Callable
             Ordinary synchronous engine command.
         *args: object
             Positional arguments forwarded to the command.
-        expected: str | None
-            Required acknowledgement event type, if any.
+        expected: str | None, optional
+            Required acknowledgement event type, if any. Defaults to None.
         **kwargs: object
             Keyword arguments forwarded to the command.
 
@@ -185,7 +192,7 @@ class Recorder:
         if expected and not any(e["event"] == expected for e in self.events):
             raise RuntimeError(f"Missing acknowledgement: {expected}")
 
-    def active_id(self):
+    def active_id(self) -> str:
         """Return the current live conversation identity.
 
         Returns
@@ -196,15 +203,17 @@ class Recorder:
         """
         return self.engine.active_conversation.conversation_id
 
-    def open(self, sources=(), *, selected_files=None):
+    def open(self, sources: Sequence[Path] = (), *,
+             selected_files: list[str] | None = None) -> None:
         """Create a traced project, without GUI widgets.
 
         Parameters
         ----------
-        sources: sequence[pathlib.Path]
-            Local sources to copy into the new workspace.
-        selected_files: list[str] | None
-            Explicit file selection within imported source paths.
+        sources: Sequence[pathlib.Path], optional
+            Local sources to copy into the new workspace. Defaults to nothing.
+        selected_files: list[str] | None, optional
+            Explicit file selection within imported source paths. Defaults to
+            None.
 
         Raises
         ------
@@ -228,7 +237,8 @@ class Recorder:
                 self.settings["max_new_tokens"]):
             raise RuntimeError("Creation generation settings differ.")
 
-    def save_llm_settings(self, model_id, backend, thinking, values):
+    def save_llm_settings(self, model_id: str, backend: str, thinking: bool,
+                          values: dict) -> dict:
         """Record one explicit model-mode override replacement or reset.
 
         Parameters
@@ -267,9 +277,12 @@ class Recorder:
             self.directory, model_id, backend, thinking,
         )
 
-    def ask(self, label, question, *, terms=(), source_names=(),
-            intent=None, plans=None, options=None, require=(),
-            expected_completion=None, replaces=None, **kwargs):
+    def ask(self, label: str, question: str, *, terms: Sequence[str] = (),
+            source_names: Sequence[str] = (), intent: str | None = None,
+            plans: dict | None = None, options: dict | None = None,
+            require: Sequence[str] = (),
+            expected_completion: str | None = None,
+            replaces: str | None = None, **kwargs: object) -> object:
         """Save a question and collect nonjudgmental review hints.
 
         Parameters
@@ -278,18 +291,23 @@ class Recorder:
             Human-readable label.
         question: str
             Exact user question to record.
-        terms: sequence[str]
-            Case-insensitive answer-content hints.
-        source_names: sequence[str]
-            Expected evidence basenames, used only as review hints.
-        intent: str | None
-            Optional expected intent, recorded as a review hint.
-        plans: dict | None
-            Approved local tool-plan choices keyed by tool name.
-        options: dict | None
-            Approved option-label prefixes keyed by prompt question.
-        require: sequence[str]
-            Interaction kinds expected as coverage observations.
+        terms: Sequence[str], optional
+            Case-insensitive answer-content hints. Defaults to nothing.
+        source_names: Sequence[str], optional
+            Expected evidence basenames, used only as review hints. Defaults to
+            nothing.
+        intent: str | None, optional
+            Optional expected intent, recorded as a review hint. Defaults to
+            None.
+        plans: dict | None, optional
+            Approved local tool-plan choices keyed by tool name. Defaults to
+            None.
+        options: dict | None, optional
+            Approved option-label prefixes keyed by prompt question. Defaults
+            to None.
+        require: Sequence[str], optional
+            Interaction kinds expected as coverage observations. Defaults to
+            nothing.
         expected_completion: str | None, optional
             Require a committed incomplete or partial outcome, or
             ``"complete"`` (no reported incompletion). Defaults to None,
@@ -373,7 +391,7 @@ class Recorder:
         })
         return turn
 
-    def regenerate(self, label, **options):
+    def regenerate(self, label: str, **options: object) -> object:
         """Regenerate the last answer of the active chat.
 
         Parameters
@@ -398,7 +416,7 @@ class Recorder:
         return self.ask(label, last.question,
                         replaces=last.conversation_turn_uuid, **options)
 
-    def rename(self):
+    def rename(self) -> None:
         """Exercise the recorded project-folder relocation command.
 
         Raises
@@ -419,7 +437,7 @@ class Recorder:
                     for turn in self.engine.session.turns] != before):
             raise RuntimeError("Project relocation did not restore the chat.")
 
-    def resume(self, conversation_id):
+    def resume(self, conversation_id: str) -> None:
         """Reopen a closed workspace at an explicitly selected chat.
 
         Parameters
@@ -439,9 +457,11 @@ class Recorder:
             raise RuntimeError("Incorrect conversation restored.")
 
 
-def generate_reference(root: Path, experiment: str, project_type: str,
-                       settings: dict, expected_operations, record,
-                       check_coverage):
+def generate_reference(
+    root: Path, experiment: str, project_type: str, settings: dict,
+    expected_operations: Sequence[str], record: Callable,
+    check_coverage: Callable,
+) -> tuple[Recorder, ValidationReport]:
     """Record and publish one closed reference using a trusted recipe.
 
     Preserve incomplete staging directories and refuse existing references,
@@ -459,11 +479,11 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     settings: dict
         Explicit creation settings, including temperature, thinking and
         maximum new tokens.
-    expected_operations: sequence[str]
+    expected_operations: Sequence[str]
         Complete chronological command kinds expected from the recipe.
-    record: callable
+    record: Callable
         Trusted function accepting a Recorder and issuing engine commands.
-    check_coverage: callable
+    check_coverage: Callable
         Trusted function accepting the recorder and validated report,
         appending descriptive coverage observations before publication.
 
@@ -552,8 +572,9 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     return recorder, report
 
 
-def check_output(directory: Path, summary, *, label: str, tool: str,
-                 field: str, expected: str, template: str | None = None,
+def check_output(directory: Path, summary: dict | None, *, label: str,
+                 tool: str, field: str, expected: str,
+                 template: str | None = None,
                  require_valid: bool = False) -> list[str]:
     """Check the output attributed to one particular recorded question.
 
@@ -636,7 +657,7 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
     return messages
 
 
-def reference_overview(recorder: Recorder, report) -> str:
+def reference_overview(recorder: Recorder, report: ValidationReport) -> str:
     """Render saved reference answers and coverage without calling a model.
 
     Parameters

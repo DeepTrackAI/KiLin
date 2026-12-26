@@ -26,10 +26,10 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
+from kilin._paths import workspace_child_path
 from kilin._source_manifest import (
     SourceManifest, canonical_path, parse_manifest,
 )
-from kilin._paths import workspace_child_path
 from kilin.repository import _manifest_files
 from kilin.source_manifest import (
     SOURCE_MANIFEST_FILE, SourceManifestSnapshot, _read_manifest_file,
@@ -42,6 +42,8 @@ from .timeline import (
 from .traces import PROJECT_TRACE, Recording, _require
 
 if TYPE_CHECKING:
+    from pathlib import PurePath
+
     from .timeline import TimelineOperation
 
 __all__ = []
@@ -133,7 +135,7 @@ def _inspection(data: dict, state: SourceManifestSnapshot,
     return selected
 
 
-def _command(op: TimelineOperation, project: object) -> tuple[dict, dict]:
+def _command(op: TimelineOperation, project: PurePath) -> tuple[dict, dict]:
     """Validate the recorded command envelope and terminal correlation.
 
     Parameters
@@ -653,7 +655,7 @@ def compare_semantics(original: TimelineOperation,
         Paired observations, explicitly unknown if one is unavailable.
 
     """
-    def group(op):
+    def group(op: TimelineOperation) -> dict:
         """Assign occurrence numbers within each semantic event type.
 
         Parameters

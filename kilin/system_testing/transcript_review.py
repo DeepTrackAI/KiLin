@@ -48,6 +48,8 @@ from .transcripts import (
 )
 
 if TYPE_CHECKING:
+    import ipywidgets as widgets
+
     from .suite import Suite
 
 __all__ = ["TranscriptReview"]
@@ -263,14 +265,14 @@ class TranscriptReview:
         return (text + " — STALE" * stale
                 + " (question no longer present)" * (target is None))
 
-    def _save(self, user: str, feedback) -> None:
+    def _save(self, user: str, feedback: widgets.HTML) -> None:
         """Save the comments of this review, and write the transcript.
 
         Parameters
         ----------
         user: str
             Name of the reviewer.
-        feedback: ipywidgets.HTML
+        feedback: widgets.HTML
             Place for an error, beside the button.
 
         """

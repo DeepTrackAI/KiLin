@@ -2165,7 +2165,7 @@ class SourceDropView(QWebEngineView):
             if isinstance(item, dict)
         ]
 
-    def _target(self, event) -> str | None:
+    def _target(self, event: object) -> str | None:
         """Return the deepest editable drop target at the event position.
 
         Parameters
@@ -2189,7 +2189,7 @@ class SourceDropView(QWebEngineView):
                    if rect.contains(position)]
         return max(matches, key=lambda name: name.count("/"), default=None)
 
-    def _local_drag(self, event) -> bool:
+    def _local_drag(self, event: object) -> bool:
         """Check whether the drag contains only local file URLs.
 
         Parameters
@@ -2606,7 +2606,7 @@ class ChatWindow(QMainWindow):
         else:
             self.process.kill()
 
-    def _process_finished(self, *_args) -> None:
+    def _process_finished(self, *_args: object) -> None:
         """Restart after Stop, or report an unexpected backend exit.
 
         Parameters
@@ -2668,7 +2668,7 @@ class ChatWindow(QMainWindow):
             }
             self._start_engine()
 
-    def _process_error(self, _error) -> None:
+    def _process_error(self, _error: object) -> None:
         """Forward a child-process failure to the visible interface.
 
         Parameters

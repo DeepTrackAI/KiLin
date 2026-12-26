@@ -46,7 +46,7 @@ from kilin._model_completion import (
     require_complete_reply, strip_thinking,
 )
 from kilin.atomic_writes import atomic_create_text
-from kilin.llm import GenerationResult, GenerationSettings, create_llm
+from kilin.llm import LLM, GenerationResult, GenerationSettings, create_llm
 from kilin.llm._sampling import normalize
 from kilin.trace_logging import TraceConfig, TraceLogger
 
@@ -83,19 +83,20 @@ def _named(values: Mapping, name: str) -> dict:
     return dict(values)
 
 
-def _plan(models, questions, configurations, seeds, system_prompt,
-          allow_download):
+def _plan(models: Mapping, questions: Mapping, configurations: Mapping,
+          seeds: Sequence, system_prompt: str | None,
+          allow_download: bool) -> dict:
     """Validate the entire cross product before any model or file operation.
 
     Parameters
     ----------
-    models: mapping
+    models: Mapping
         Named model specifications with explicit backend and optional revision.
-    questions: mapping
+    questions: Mapping
         Named nonempty user questions.
-    configurations: mapping
+    configurations: Mapping
         Named settings with explicit native temperature, thinking and limit.
-    seeds: sequence
+    seeds: Sequence
         Unique optional seeds, supplied independently of the configurations.
     system_prompt: str | None
         Optional constant system instruction.
@@ -243,7 +244,7 @@ def _trace(directory: Path, name: str) -> TraceLogger:
     )
 
 
-def _result_record(llm, result: GenerationResult) -> dict:
+def _result_record(llm: LLM, result: GenerationResult) -> dict:
     """Separate completion from correctness and retain the original output.
 
     Parameters
@@ -296,8 +297,9 @@ def _result_record(llm, result: GenerationResult) -> dict:
     return record
 
 
-def _attempt(llm, directory, row, messages, settings, evaluator,
-             stop_requested):
+def _attempt(llm: LLM, directory: Path, row: dict, messages: list[dict],
+             settings: dict, evaluator: Callable | None,
+             stop_requested: Callable | None) -> dict:
     """Record one generation with no retry and a closed diagnostic trace.
 
     Parameters
@@ -326,7 +328,7 @@ def _attempt(llm, directory, row, messages, settings, evaluator,
     trace = _trace(directory, row["trace_name"])
     usage = [0, 0]
 
-    def count(input_tokens, output_tokens):
+    def count(input_tokens: int, output_tokens: int) -> None:
         """Accumulate available deltas, including partial streaming usage.
 
         Parameters
