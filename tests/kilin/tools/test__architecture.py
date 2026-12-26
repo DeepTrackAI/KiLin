@@ -25,7 +25,7 @@ _REGISTERED = frozenset(registered_tools())
 # "Behavioral instructions for tools" in docs/tool_packages.md.
 _COMPOSED = {
     ("batch_review", "run"),
-    ("find_fact", "run"),
+    ("find_fact", "_write"),
     ("generate_paper_summary", "_write_headline"),
     ("generate_paper_summary", "_write_section"),
     ("paper_overview", "run"),
