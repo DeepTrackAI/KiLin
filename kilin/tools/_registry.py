@@ -5,19 +5,14 @@ project type names a tool (``"tool": {"name": "scan_and_list", ...}``); the
 name must be in ``registered_tools()``, and the tool's own
 ``parse_settings`` checks the rest. Configuration never imports arbitrary
 Python paths, so a project type file can choose among these tools but
-cannot add code.
-The registry is constructed on first access, not during module import.
-A tool may also declare resources to install in newly created projects;
-the core resolves and copies them, not the GUI.
+cannot add code. The registry is constructed on first access, not during
+module import.
 
 Each distributed or user tool exposes a ``PLUGIN`` descriptor with
 its own settings parser and runner (see ``kilin.tools._contract``).
-Discovery binds the descriptor to the package actually loaded. A tool
-marked ``follows_up`` works on an earlier answer, so routing excludes its
-intents when no eligible turn exists, and otherwise relates the question
-to an earlier turn even when the router named none. A tool with only
-``follows_up_when`` remains available for first questions and relates to
-an earlier turn, if available, for the questions its predicate accepts.
+Discovery binds the descriptor to the package actually loaded. What a
+descriptor can declare besides, such as ``follows_up`` or
+``workspace_resources``, is described with ``Tool``; the core acts on it.
 
 Key Features
 ------------
@@ -280,6 +275,12 @@ def _parse_settings(tool: Tool, data: dict, where: str) -> object:
     object
         Settings dataclass with JSON-compatible fields.
 
+    Raises
+    ------
+    ValueError
+        If the parser refuses the settings, attempts to exit, or returns
+        anything else than a dataclass of JSON values.
+
     """
 
     try:
@@ -306,6 +307,13 @@ def _check_json(value: object) -> None:
     ----------
     value: object
         Settings or result payload to validate.
+
+    Raises
+    ------
+    TypeError
+        If a value has no JSON form.
+    ValueError
+        If the key of an object is not a string, or a number is not finite.
 
     """
 
@@ -477,7 +485,15 @@ def _discover_user_tools(
 
 
 def _tool_plugin_infos() -> tuple[ToolPluginInfo, ...]:
-    """Inspect registered and rejected tool candidates without reimporting."""
+    """Return what is known of every tool package, without importing again.
+
+    Returns
+    -------
+    tuple[ToolPluginInfo, ...]
+        The registered packages in the order of the registry, then the
+        user's packages that could not be registered, with the reason.
+
+    """
 
     entries = _tool_registry()
     return tuple(
@@ -658,6 +674,18 @@ def run_tool(
         The tool's answer, evidence, and summary. Extraction metadata in
         evidence is encoded by the source layer for JSON transport.
 
+    Raises
+    ------
+    RuntimeError
+        If the tool attempts to exit.
+    ValueError
+        If the tool does not return a ``ToolResult``, or one of its fields
+        has a wrong type or no JSON form.
+
+    Notes
+    -----
+    Errors of the tool itself reach the caller unchanged.
+
     """
 
     tool = _tool_registry()[use.name]
@@ -679,7 +707,7 @@ def run_tool(
         raise ValueError(f"Tool {use.name!r} returned an invalid ToolResult.")
     try:
         # Only the source layer knows how to encode extraction metadata.
-        # Validate its projection, retaining the existing Path contract.
+        # The encoded item is checked; its path stays a pathlib path.
         evidence = []
         for item in result.evidence:
             if not isinstance(item.get("path"), Path):
