@@ -8,8 +8,10 @@ is Markdown-style, extraction reuses the Markdown heading sections, so a
 Word passage is cited by its line range and its heading like a Markdown
 passage. Line numbers refer to the extracted text, not to Word pages.
 
-Headers, footers, footnotes, comments, text boxes, images, and equations
-are not read. Macros and embedded objects are never executed.
+Tracked changes count as accepted: inserted text is read, deleted text is
+not. Headers, footers, footnotes, comments, text boxes, images, equations,
+and the table of contents that Word inserts are not read. Macros and embedded
+objects are never executed.
 
 A file is recognized by its first bytes, not by its name: a ``.docx`` file
 that is really an old ``.doc`` file is read by the ``.doc`` reader.
@@ -66,9 +68,10 @@ from zipfile import BadZipFile
 try:
     from docx import Document as _open_document
     from docx.opc.exceptions import PackageNotFoundError
+    from docx.oxml.ns import nsmap, qn
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
-    from lxml.etree import XMLSyntaxError
+    from lxml.etree import XMLSyntaxError, XPath, _Element
 except ModuleNotFoundError as error:
     raise ModuleNotFoundError(
         "Reading Word (.docx) files needs the python-docx package. "
@@ -101,6 +104,22 @@ _BUILTIN_LIST_STYLE: Final[re.Pattern[str]] = re.compile(
     r"^List (?:Bullet|Number)(?: ([2-9]))?$"
 )
 _BLOCK_SEPARATOR: Final[str] = "\n\n"
+# Elements that only stand around text, rows or cells: content controls (such
+# as the citations of Word and Mendeley), tracked insertions, simple fields,
+# tags, and marks of the writing direction.
+_CONTENT_CONTROL: Final[str] = qn("w:sdt")
+_WRAPPERS: Final[tuple[str, ...]] = (_CONTENT_CONTROL, *map(qn, (
+    "w:ins", "w:moveTo", "w:fldSimple", "w:smartTag", "w:customXml",
+    "w:dir", "w:bdo",
+)))
+# Text that was deleted, or moved to another place where it stands again.
+_REMOVED: Final[tuple[str, ...]] = (qn("w:del"), qn("w:moveFrom"))
+# Content controls without text of the author: a prompt such as "Click here to
+# enter text", and the table of contents, which repeats the headings.
+_NO_CONTENT: Final[XPath] = XPath(
+    "w:sdtPr/w:showingPlcHdr | w:sdtPr/w:docPartObj/w:docPartGallery"
+    "[@w:val = 'Table of Contents']", namespaces=nsmap,
+)
 # Errors raised by python-docx and its zip and XML layers for bad files.
 _READ_ERRORS: Final[tuple[type[Exception], ...]] = (
     BadZipFile,
@@ -146,6 +165,7 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
 
     try:
         document = _open_document(str(target))
+        _unwrap_content(document.element.body)
         blocks = _block_texts(document.iter_inner_content())
     except _READ_ERRORS as error:
         failure = (
@@ -160,6 +180,34 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
 
     text = _BLOCK_SEPARATOR.join(blocks)
     return SourceFile(relative_path, f"{text}\n" if text else "")
+
+
+def _unwrap_content(body: _Element) -> None:
+    """Leave only what the document shows, without elements around it.
+
+    Parameters
+    ----------
+    body: lxml.etree._Element
+        Body of the opened document, changed in memory only.
+
+    Notes
+    -----
+    ``python-docx`` reads paragraphs, tables, rows, cells and runs only where
+    nothing stands around them; it leaves out other text without a message.
+
+    """
+
+    for element in list(body.iter(*_REMOVED)):
+        element.getparent().remove(element)
+    for element in list(body.iter(*_WRAPPERS)):
+        content = list(element)
+        if element.tag == _CONTENT_CONTROL:
+            content = [] if _NO_CONTENT(element) else element.findall(
+                f"{qn('w:sdtContent')}/*"
+            )
+        parent = element.getparent()
+        position = parent.index(element)
+        parent[position:position + 1] = content
 
 
 def _block_texts(blocks: Iterable[Paragraph | Table]) -> list[str]:

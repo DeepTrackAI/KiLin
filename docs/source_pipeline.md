@@ -176,10 +176,14 @@ It does **not execute source files or notebook cells**.
 | `sources_bbl.py` | Compiled LaTeX `\bibitem` references with original line and key provenance |
 | `sources_txt.py` | Nonblank paragraph text units |
 
+A `.docx` file is read as if all tracked changes were accepted: inserted text
+is there, deleted text is not. In an old `.doc` file, deleted text is read
+too.
+
 Some content is never read: the outputs and raw cells of notebooks;
-headers, footers, comments, text boxes, pictures and equations of Word
-files; comments and other annotations of PDFs. A question about such content
-finds nothing, although the file is indexed.
+headers, footers, comments, text boxes, pictures, equations and the automatic
+table of contents of Word files; comments and other annotations of PDFs. A
+question about such content finds nothing, although the file is indexed.
 
 JavaScript extraction uses lexical masking within `sources_js.py` to keep
 comments, strings, template literals, and likely regex literals out of
