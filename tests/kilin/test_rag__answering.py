@@ -1438,8 +1438,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                         _answer_patches(session, small_talk) as mocks,
                         patch.object(rag, "project_type", return_value=config),
                     ):
-                        mocks.route.side_effect = lambda *args: (
-                            rag.RAGSession._route(session, *args)
+                        mocks.route.side_effect = lambda *args, **options: (
+                            rag.RAGSession._route(session, *args, **options)
                         )
                         session.ask("Hello")
                     with _answer_patches(session, normal):

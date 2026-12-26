@@ -187,8 +187,8 @@ class TestRemembering(RememberingFixture):
         after = RouteDecision(self.intent.intent_id, False, (1,),
                               refers_back=True)
         self._ask("Where is it?", decision=after)
-        self.assertNotIn(
-            "excluded_turn_ids", self.mocks.route.call_args.kwargs)
+        self.assertFalse(
+            self.mocks.route.call_args.kwargs["excluded_turn_ids"])
         history = self.session.chat_session.restore_history.call_args.args[0]
         self.assertEqual([item["content"] for item in history[-2:]],
                          [_BOAT, first.answer])

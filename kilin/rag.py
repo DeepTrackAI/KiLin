@@ -844,6 +844,27 @@ def _numbered_citations(answer: str) -> str:
     return normalizer.feed(answer) + normalizer.finish()
 
 
+def _record_resolution(
+    parameters: dict[str, object], decision: DocumentResolution,
+) -> None:
+    """Replace the decision about documents that is saved with an answer.
+
+    Parameters
+    ----------
+    parameters: dict[str, object]
+        Settings and details of the answer, changed in place.
+    decision: DocumentResolution
+        New decision, made for the same state of the sources.
+
+    """
+
+    previous = parameters.get("source_resolution", {})
+    parameters["source_resolution"] = decision.record(
+        revision=previous.get("semantic_revision"),
+        index_generation=previous.get("index_generation"),
+    )
+
+
 def _invalid_citations(
     answer: str, evidence: Sequence[Evidence]
 ) -> tuple[int | str, ...]:
@@ -2268,11 +2289,13 @@ class RAGSession:
                 replaced | told_before
                 | self._excluded_history_turns(self.turns, config=config)
             )
-            route_options: dict[str, object] = (
-                {"excluded_turn_ids": excluded_turn_ids}
-                if excluded_turn_ids
-                else {}
+            last_eligible = next(
+                (number for number in range(len(self.turns), 0, -1)
+                 if number not in excluded_turn_ids), None,
             )
+            route_options: dict[str, object] = {
+                "excluded_turn_ids": excluded_turn_ids,
+            }
             if replaces is not None or told_before:
                 # What the router reads ends where it ended before, or a
                 # question asked twice in a row is not recognized as such.
@@ -2498,16 +2521,12 @@ class RAGSession:
                 and is_output_revision(question)
             )
             if revision_only:
-                previous = next((
-                    number for number in range(len(self.turns), 0, -1)
-                    if number not in excluded_turn_ids
-                ), None)
-                if previous is not None:
-                    history_ids = sorted(set((*history_ids, previous)))
+                previous = () if last_eligible is None else (last_eligible,)
+                history_ids = sorted({*history_ids, *previous})
                 mode = RETRIEVAL_MODE_NONE
                 effective["source_resolution"] = DocumentResolution(
                     "output_only", reason="answer revision",
-                    antecedents=(previous,) if previous else (),
+                    antecedents=previous,
                 ).record()
 
             evidence: tuple[Evidence, ...] = ()
@@ -2515,19 +2534,10 @@ class RAGSession:
             if mode == RETRIEVAL_MODE_REUSE:
                 # Reuse the related turns' evidence, or the last turn's
                 # when the router related none.
-                candidates = list(decision.related_turn_ids) or [
-                    next(
-                        (
-                            number
-                            for number in range(len(self.turns), 0, -1)
-                            if number not in excluded_turn_ids
-                        ),
-                        0,
-                    )
-                ]
                 source_turns = [
                     number
-                    for number in candidates
+                    for number in decision.related_turn_ids or (
+                        last_eligible or 0,)
                     if 0 < number <= len(self.turns)
                     and number not in excluded_turn_ids
                     and self.turns[number - 1].evidence
@@ -2610,12 +2620,10 @@ class RAGSession:
                 scope_request = ToolRequest(
                     question, question,
                     earlier=self._earlier_turns(
-                        replace(decision, refers_back=True),
+                        replace(decision, refers_back=(
+                            decision.refers_back
+                            or has_document_antecedent(question))),
                         excluded_turn_ids=excluded_turn_ids,
-                    ) if has_document_antecedent(
-                        question,
-                    ) else self._earlier_turns(
-                        decision, excluded_turn_ids=excluded_turn_ids,
                     ),
                 )
                 try:
@@ -2641,15 +2649,7 @@ class RAGSession:
                     operation_view = None
                     if (effective.get("source_resolution", {}).get("status")
                             != resolution.status):
-                        previous_record = effective.get(
-                            "source_resolution", {}
-                        )
-                        effective["source_resolution"] = resolution.record(
-                            revision=previous_record.get("semantic_revision"),
-                            index_generation=previous_record.get(
-                                "index_generation"
-                            ),
-                        )
+                        _record_resolution(effective, resolution)
                     effective["retrieval_mode"] = mode
                 trace.emit(
                     "retrieval.document_resolution", component="retrieval",
@@ -2955,15 +2955,9 @@ class RAGSession:
                 else:
                     evidence = _document_evidence(selection)
                     if resolution_scope.mode == "project":
-                        effective["source_resolution"] = DocumentResolution(
+                        _record_resolution(effective, DocumentResolution(
                             "restricted", (selection.path,), selection.reason,
-                        ).record(
-                            revision=operation_view.operation.revision,
-                            index_generation=(
-                                operation_view.operation.inventory
-                                .index_generation
-                            ),
-                        )
+                        ))
                     effective["document"] = {
                         **_document_data(selection),
                         "max_tokens": intent.max_tokens,
@@ -2991,14 +2985,10 @@ class RAGSession:
                      or paper_request(question) or all_sources)
             ):
                 stop_answer = _TEXTS.NO_EVIDENCE
-                previous_record = effective.get("source_resolution", {})
-                effective["source_resolution"] = DocumentResolution(
+                _record_resolution(effective, DocumentResolution(
                     "unavailable", resolution_scope.paths,
                     "No current searchable evidence.",
-                ).record(
-                    revision=previous_record.get("semantic_revision"),
-                    index_generation=previous_record.get("index_generation"),
-                )
+                ))
                 coverage_notice = ""
             self._verify_source_paths(item.path for item in evidence)
             if operation_view is not None:
@@ -7103,7 +7093,7 @@ class RAGSession:
         # A paper named in the question is searched (above), not added in
         # full: a whole paper is tens of thousands of tokens of evidence.
         expansion_plan = plan
-        if self._uses_document_headers() and plan.paths:
+        if self._behavior_config().document_headers and plan.paths:
             documents = {
                 chunk.path
                 for chunk in chunks
@@ -9319,7 +9309,7 @@ class RAGSession:
             profile.extensions, profile.ocr_mode,
         ))
         # Recorded only for projects that index papers.
-        if self._uses_document_headers():
+        if self._behavior_config().document_headers:
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
         return metadata
 
@@ -9336,18 +9326,6 @@ class RAGSession:
         """
 
         return self._behavior_config().code_graph is True
-
-    def _uses_document_headers(self: RAGSession) -> bool:
-        """Return whether the project type indexes documents as papers.
-
-        Returns
-        -------
-        bool
-            The project type's ``document_headers`` capability.
-
-        """
-
-        return self._behavior_config().document_headers
 
     def _document_infos(
         self: RAGSession, chunks: Sequence[Chunk]
@@ -9367,7 +9345,7 @@ class RAGSession:
 
         """
 
-        if not self._uses_document_headers():
+        if not self._behavior_config().document_headers:
             return {}
         by_path: dict[Path, list[Chunk]] = {}
         for chunk in chunks:
