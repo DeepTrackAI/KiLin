@@ -18,8 +18,6 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from kilin.retrievals.code_graph import code_graph as cg
-from kilin.retrievals.code_graph.extensions import code_graph_m as matlab
-from kilin.retrievals.code_graph.extensions import code_graph_py as py
 from kilin.sources import extract_source_units
 from tests.kilin.retrievals._support import source_file, source_unit
 
@@ -116,6 +114,16 @@ class TestCodeGraphNames(unittest.TestCase):
             "_candidate",
         )
 
+    def test_class_equal_to_parent_uses_named_fallback(self) -> None:
+        """A special class-name collision receives a qualified suffix.
+
+        """
+        cls = source_unit("pkg.py", "x", symbol="pkg",
+                          kind="python_class")
+        same = source_unit("pkg.py", "x", symbol="pkg",
+                           kind="python_function")
+        self.assertEqual(cg._unit_name(cls, "pkg"), "pkg.pkg")
+        self.assertEqual(cg._unit_name(same, "pkg"), "pkg")
 
 
 class TestBuildCodeGraph(unittest.TestCase):
@@ -244,11 +252,6 @@ class TestBuildCodeGraph(unittest.TestCase):
         self.assertIn(("pkg.number.run", "calls", "pkg.number.helper"),
                       relations)
 
-
-
-class TestRemainingGraphBranches(unittest.TestCase):
-    """Cover specialized naming and optional extension paths."""
-
     def test_suffixless_file_keeps_only_structural_entities(self) -> None:
         """A source without an extension is indexed without a language hook.
 
@@ -273,56 +276,6 @@ class TestRemainingGraphBranches(unittest.TestCase):
             cg.CodeRelation("client.run", "references", "settings"),
             result.relations,
         )
-
-    def test_class_equal_to_parent_uses_named_fallback(self) -> None:
-        """A special class-name collision receives a qualified suffix.
-
-        """
-        cls = source_unit("pkg.py", "x", symbol="pkg",
-                          kind="python_class")
-        same = source_unit("pkg.py", "x", symbol="pkg",
-                           kind="python_function")
-        self.assertEqual(cg._unit_name(cls, "pkg"), "pkg.pkg")
-        self.assertEqual(cg._unit_name(same, "pkg"), "pkg")
-
-    def test_unqualified_class_without_base_and_dynamic_calls(self) -> None:
-        """Skip unsupported static targets in class and function calls.
-
-        """
-        f = source_file(
-            "example.py",
-            "class Example(factory()):\n    pass\n"
-            "def run():\n    callback()()\n"
-            "class Plain:\n    pass\n",
-        )
-        relations = py.extract_code_relations(f, {})
-        self.assertFalse(any(r.relation == "inherits" for r in relations))
-        self.assertIn(cg.CodeRelation("example.run", "calls", "callback"),
-                      relations)
-
-    def test_constant_reference_within_same_module_not_redundant(self) -> None:
-        """A module constant referenced at its defining module is not an edge.
-
-        """
-        f = source_file("config.py", "VALUE = 1\nprint(VALUE)\n")
-        relations = py.extract_code_relations(f, {"VALUE": {"config"}})
-        self.assertFalse(any(r.relation == "references" for r in relations))
-
-    def test_matlab_class_without_inheritance(self) -> None:
-        """A MATLAB class without a superclass yields no inherits edge.
-
-        """
-        f = source_file(
-            "Sample.m", "classdef Sample\nfunction x = run(obj)\n"
-            "helper(obj);\n",
-        )
-        relations = matlab.extract_code_relations(f, {})
-        self.assertIn(
-            cg.CodeRelation("Sample.Sample.run", "calls", "helper"),
-            relations,
-        )
-        self.assertFalse(any(r.relation == "inherits" for r in relations))
-
 
 
 class TestCodeGraphLanguages(unittest.TestCase):
@@ -460,31 +413,8 @@ class TestCodeGraphLanguages(unittest.TestCase):
         self.assertEqual(cg._resolve_name("f", names), "f")
 
 
-class TestMatlabCommentsAndStrings(unittest.TestCase):
-    """Comments and strings never look like calls."""
-
-    def test_comments_and_strings_are_skipped(self) -> None:
-        text = (
-            "function out = run(x)\n"
-            "% RUN(X) calls helper(x) in this comment\n"
-            "%{\nblock(1)\n%}\n"
-            "msg = 'quoted(1)';\n"
-            'other = "double(2)";\n'
-            "y = x';\n"
-            "out = helper(y); % trailing(3)\n"
-            "end\n"
-        )
-        relations = matlab.extract_code_relations(
-            source_file("run.m", text), {}
-        )
-        self.assertEqual(
-            {relation.target for relation in relations},
-            {"helper"},
-        )
-
-
-class TestGraphDeterminismRegression(unittest.TestCase):
-    """Track cross-process ordering when graph entities share a name."""
+class TestGraphOrder(unittest.TestCase):
+    """Check the order of entities that share a name."""
 
     def test_equal_name_order_independent_of_hash_seed(self) -> None:
         """Equal-name entities are reproducibly ordered across processes.
@@ -566,7 +496,6 @@ class TestGraphDeterminismRegression(unittest.TestCase):
             graph,
             cg.build_code_graph(files[::-1], units[::-1]),
         )
-
 
 
 class TestDistinctModuleNames(unittest.TestCase):

@@ -97,3 +97,26 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
             with self.subTest(expression=expression):
                 node = ast.parse(expression, mode="eval").body
                 self.assertEqual(py._reference(node), expected)
+
+    def test_unqualified_class_without_base_and_dynamic_calls(self) -> None:
+        """Skip unsupported static targets in class and function calls.
+
+        """
+        f = source_file(
+            "example.py",
+            "class Example(factory()):\n    pass\n"
+            "def run():\n    callback()()\n"
+            "class Plain:\n    pass\n",
+        )
+        relations = py.extract_code_relations(f, {})
+        self.assertFalse(any(r.relation == "inherits" for r in relations))
+        self.assertIn(cg.CodeRelation("example.run", "calls", "callback"),
+                      relations)
+
+    def test_constant_reference_within_same_module_not_redundant(self) -> None:
+        """A module constant referenced at its defining module is not an edge.
+
+        """
+        f = source_file("config.py", "VALUE = 1\nprint(VALUE)\n")
+        relations = py.extract_code_relations(f, {"VALUE": {"config"}})
+        self.assertFalse(any(r.relation == "references" for r in relations))

@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import unittest
 
+from kilin.chunking import Chunk
 from kilin.model_settings import default_source_card_generation_settings
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.source_cards import (
@@ -25,6 +26,7 @@ from kilin.retrievals.source_cards import (
     CARD_STATUS_VALID,
     IndexedSourceCard,
     SOURCE_CARD_KINDS,
+    SourceDescriptor,
     plan_source_card_updates,
     prepare_source_card_index,
 )
@@ -33,6 +35,7 @@ from kilin.retrievals.source_cards.kinds.scientific_paper import (
     ScientificPaperKind,
     card_passages,
     card_prompt,
+    card_texts,
     generate_card,
     parse_card,
 )
@@ -344,6 +347,161 @@ class TestScientificPaperKind(unittest.TestCase):
             reply, _chunks(), source=_source(), source_sha256=DIGEST,
             model_id="model", generation_settings="fingerprint",
         )
+
+
+def _parse(reply, passages=None, *, source=None):
+    """Parse an example response using real chunk-level provenance.
+
+    Parameters
+    ----------
+    reply: str
+        Simulated generation output.
+    passages: Sequence[Chunk] | None, optional
+        Excerpts the model received.
+    source: SourceDescriptor | None, optional
+        Source identity corresponding to the excerpts.
+
+    Returns
+    -------
+    SourceCardResult
+        Deterministically validated scientific-paper outcome.
+
+    """
+
+    selected = _chunks() if passages is None else passages
+    descriptor = _source(selected) if source is None else source
+    return parse_card(
+        reply, selected, source=descriptor, source_sha256=DIGEST,
+        model_id="test-model", generation_settings="test-settings",
+    )
+
+
+class TestCardPassages(unittest.TestCase):
+
+    def test_reading_order_and_opening_passages(self):
+        pieces = _chunks()
+        selected = card_passages(
+            pieces[::-1], PATH.name, max_input_tokens=9000,
+        )
+        self.assertEqual(
+            [item.identifier for item in selected[:3]],
+            ["first", "second", "third"],
+        )
+
+    def test_budget_keeps_the_first_passage(self):
+        pieces = (
+            Chunk("first", PATH, "word " * 600, 1, 5,
+                  "pdf_page", None, "Page 1"),
+            Chunk("second", PATH, "word " * 600, 1, 5,
+                  "pdf_page", None, "Page 2"),
+        )
+        selected = card_passages(
+            pieces, PATH.name, max_input_tokens=650,
+        )
+        self.assertEqual(selected[0].identifier, "first")
+        self.assertLess(len(selected[0].text), len(pieces[0].text))
+        self.assertEqual(card_passages(
+            [], PATH.name, max_input_tokens=650,
+        ), [])
+
+    def test_field_passages_are_found_beyond_the_opening(self):
+        pieces = tuple(
+            Chunk(f"p{n}", PATH, f"Introduction {n}", 1, 2,
+                  "pdf_page", None, f"Page {n}")
+            for n in range(1, 8)
+        ) + (Chunk(
+            "lim", PATH, "Limitations and future work remain.",
+            1, 2, "pdf_page", None, "Page 9",
+        ),)
+        selected = card_passages(
+            pieces, PATH.name, max_input_tokens=9000,
+        )
+        self.assertEqual(
+            [item.identifier for item in selected[:3]],
+            ["p1", "p2", "p3"],
+        )
+        self.assertIn("lim", [item.identifier for item in selected])
+
+    def test_prompt_numbers_passages_with_pages(self):
+        system, prompt = card_prompt(PATH.name, _chunks())
+        self.assertIn("scientific paper", system)
+        self.assertIn("[2]", prompt)
+        self.assertIn("page 2", prompt)
+        for name in CARD_FIELDS:
+            self.assertIn(f'"{name}"', prompt)
+
+
+class TestParseCard(unittest.TestCase):
+
+    def test_fields_pages_and_citation_checks(self):
+        result = _parse("```json\n" + _reply() + "\n```")
+        self.assertEqual(result.status, CARD_STATUS_VALID)
+        card = result.card
+        values = {item.field: item for item in card.statements}
+        self.assertEqual(values["methods"].chunk_ids, ("second",))
+        self.assertEqual(
+            values["abstract"].chunk_ids, ("first", "third"),
+        )
+        self.assertEqual(dict(card.metadata)["year"], "2026")
+
+    def test_known_title_takes_precedence(self):
+        result = _parse(_reply(title=""))
+        self.assertEqual(
+            dict(result.card.metadata)["title"], _source().title,
+        )
+
+    def test_unusable_replies_fail_validation(self):
+        for response in (
+            "", "no json", "[1, 2]", "{broken", "{}",
+            '{"title": "Only metadata"}',
+            _reply(abstract="", aim="", methods="", findings="",
+                   limitations="", data=""),
+        ):
+            with self.subTest(response=response[:50]):
+                self.assertEqual(_parse(response).status,
+                                 CARD_STATUS_FAILED)
+
+    def test_uncited_fields_are_not_used_for_card_search(self):
+        result = _parse(_reply(
+            methods="Unsupported method", findings="Bad [90]",
+        ))
+        self.assertEqual(result.status, CARD_STATUS_VALID)
+        fields = {item.field for item in result.card.statements}
+        self.assertNotIn("methods", fields)
+        self.assertNotIn("findings", fields)
+        self.assertIn("abstract", fields)
+
+    def test_enormous_card_citations_are_ignored_safely(self):
+        citation = "9" * 12000
+        result = _parse(_reply(
+            abstract="", aim="", methods=f"Unsupported [{citation}]",
+            findings="", data="", limitations="",
+        ))
+        self.assertEqual(result.status, CARD_STATUS_FAILED)
+
+    def test_non_pdf_sources_can_have_cited_content(self):
+        path = Path("notes.md")
+        passage = Chunk(
+            "md", path, "Evidence for the authors' stated aim.",
+            1, 2, "markdown_section", None, "Introduction",
+        )
+        descriptor = SourceDescriptor(path, "Notes", ".md", ("md",))
+        result = _parse(
+            _reply(abstract="", aim="The authors explained their aim [1].",
+                   methods="", findings="", limitations="", data=""),
+            [passage], source=descriptor,
+        )
+        self.assertEqual(result.status, CARD_STATUS_VALID)
+        self.assertEqual(result.card.statements[0].chunk_ids, ("md",))
+
+    def test_card_texts_group_fields(self):
+        card = _parse(_reply()).card
+        groups = card_texts(card)
+        self.assertEqual(len(groups), 3)
+        self.assertTrue(all(item.startswith("Optical trapping study")
+                            for item in groups))
+        self.assertIn("fluorescence", groups[1])
+        self.assertIn("quality", groups[2])
 
 
 if __name__ == "__main__":

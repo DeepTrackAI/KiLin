@@ -247,5 +247,73 @@ class TestSourceCardPersistence(unittest.TestCase):
         self.assertEqual(self.card_file.read_bytes(), before)
 
 
+class TestSavedCards(unittest.TestCase):
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.directory = Path(folder.name)
+        record, _, _ = _fixture()
+        self.cards = SourceCardIndex((record,))
+        self.vectors = SourceCardVectorIndex(
+            "embedding:test", (_vector(record),),
+        )
+        self.card_file = self.directory / "source_cards.json"
+        self.vector_file = self.directory / "source_card_vectors.json"
+
+    def _save(self):
+        save_source_cards(self.cards, self.card_file)
+        save_source_card_vectors(
+            self.vectors, self.cards, self.vector_file,
+        )
+
+    def test_round_trip_and_format_check(self):
+        self._save()
+        self.assertEqual(load_source_cards(self.card_file), self.cards)
+        self.assertEqual(
+            load_source_card_vectors(self.vector_file, self.cards),
+            self.vectors,
+        )
+        payload = json.loads(self.card_file.read_text())
+        payload["format"] = "obsolete"
+        self.card_file.write_text(json.dumps(payload))
+        with self.assertRaises(ValueError):
+            load_source_cards(self.card_file)
+
+    def test_reject_corrupt_vectors_on_write(self):
+        from dataclasses import replace
+        record = self.vectors.records[0]
+        for values in (
+            ((float("nan"), 0.0),),
+            ((0.0, 0.0),),
+            ((1.0, 0.0), (1.0,)),
+        ):
+            with self.subTest(values=values):
+                invalid = replace(record, embeddings=values)
+                with self.assertRaises(ValueError):
+                    save_source_card_vectors(
+                        SourceCardVectorIndex(
+                            "embedding:test", (invalid,)
+                        ), self.cards, self.vector_file,
+                    )
+
+    def test_corrupt_complete_cards_are_regenerated(self):
+        self._save()
+        data = json.loads(self.card_file.read_text())
+        data["records"][0]["card"]["statements"] = []
+        self.card_file.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            load_source_cards(self.card_file)
+
+    def test_invalid_loaded_vectors_keep_valid_card_text(self):
+        self._save()
+        data = json.loads(self.vector_file.read_text())
+        data["records"][0]["embeddings"][0][0] = "NaN"
+        self.vector_file.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            load_source_card_vectors(self.vector_file, self.cards)
+        self.assertEqual(load_source_cards(self.card_file), self.cards)
+
+
 if __name__ == "__main__":
     unittest.main()

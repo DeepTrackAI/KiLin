@@ -56,3 +56,41 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
         """
         f = source_file("notes.m", "x = 1;\n")
         self.assertEqual(matlab.extract_code_relations(f, {}), set())
+
+    def test_matlab_class_without_inheritance(self) -> None:
+        """A MATLAB class without a superclass yields no inherits edge.
+
+        """
+        f = source_file(
+            "Sample.m", "classdef Sample\nfunction x = run(obj)\n"
+            "helper(obj);\n",
+        )
+        relations = matlab.extract_code_relations(f, {})
+        self.assertIn(
+            cg.CodeRelation("Sample.Sample.run", "calls", "helper"),
+            relations,
+        )
+        self.assertFalse(any(r.relation == "inherits" for r in relations))
+
+
+class TestMatlabCommentsAndStrings(unittest.TestCase):
+    """Comments and strings never look like calls."""
+
+    def test_comments_and_strings_are_skipped(self) -> None:
+        text = (
+            "function out = run(x)\n"
+            "% RUN(X) calls helper(x) in this comment\n"
+            "%{\nblock(1)\n%}\n"
+            "msg = 'quoted(1)';\n"
+            'other = "double(2)";\n'
+            "y = x';\n"
+            "out = helper(y); % trailing(3)\n"
+            "end\n"
+        )
+        relations = matlab.extract_code_relations(
+            source_file("run.m", text), {}
+        )
+        self.assertEqual(
+            {relation.target for relation in relations},
+            {"helper"},
+        )
