@@ -17,9 +17,19 @@ Key Features
 
 Module Structure
 ----------------
-``_core`` owns LLM orchestration and ``_backends`` owns optional resources.
-``_registry`` selects behavior from metadata. ``_types`` supplies public value
-records; ``_helpers`` contains shared validation and language safeguards.
+- ``_core``: ``LLM`` and ``GenericLLM``, which run a generation.
+- ``_profiles``: the classes for model families that KíLín knows.
+- ``_registry``: load a model or describe a cached one, and choose its class.
+- ``_types``: records of settings, models and results.
+- ``_sampling``: defaults and validation of the native sampling parameters.
+- ``_preferences``: the model settings that a project saves.
+- ``_inspection``: values and their sources, for a settings editor.
+- ``_backends``: load a model and generate with MLX or Torch.
+- ``_rng``: random numbers from a seed, on both backends.
+- ``_repetition``: detect that a model repeats itself.
+- ``_helpers``: shared validation, and the check for unrequested Chinese,
+  Japanese and Korean script.
+
 This initializer re-exports the supported public API through ``__all__``.
 
 Examples

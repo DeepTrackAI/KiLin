@@ -13,6 +13,7 @@ Key Features
 Module Structure
 ----------------
 ``inspect_llm_settings`` assembles a mode-specific configuration preview.
+``apply_editor_edits`` merges the changes of an editor into a saved record.
 The record revision identifies the exact sparse record, including presence.
 
 Examples
@@ -57,7 +58,7 @@ def inspect_llm_settings(
         Record to inspect, independently of the project's current mode.
     standard_temperature: float
         Project-standard temperature for the inspected mode.
-    overrides: mapping of str to object
+    overrides: Mapping[str, object]
         Sparse saved values, including any invalid or unsupported entries.
     llm: LLM | None, optional
         Matching already-loaded instance. None inspects cached files only.
@@ -70,6 +71,12 @@ def inspect_llm_settings(
         Model metadata, schema-driven rows, diagnostics and record revision.
         Activity is conditional on the selected mode and native temperature;
         actual applied settings require a generation observation.
+
+    Raises
+    ------
+    ValueError
+        If the identity, the mode or the temperature is invalid, or the
+        loaded instance is another model.
 
     """
 
@@ -227,9 +234,9 @@ def apply_editor_edits(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Exact sparse record read by the core.
-    parameters: list of dict
+    parameters: list[dict]
         Current schema rows, including unsupported saved entries.
     changes: object
         Explicit replacements. Integer inputs are decimal strings, so even
@@ -241,6 +248,12 @@ def apply_editor_edits(
     -------
     dict
         Prospective sparse record for ordinary core validation and saving.
+
+    Raises
+    ------
+    ValueError
+        If the edits are malformed, name an unsupported setting, or reset
+        one that is not saved.
 
     """
 

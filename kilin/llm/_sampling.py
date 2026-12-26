@@ -6,15 +6,16 @@ backend, GUI, model weights, or network access is needed here.
 
 Key Features
 ------------
+- Keep the defaults of each backend as the backend itself has them.
 - Validate sparse overrides, including inactive values.
-- Resolve backend, model, instance, and call provenance without mutation.
 - Identify the parameters actually active for token selection.
 
 Module Structure
 ----------------
-``definitions`` describes native capabilities. ``normalize`` validates one
-sparse mapping. ``model_defaults`` accepts native recommendations with
-explicit diagnostics. ``active_sampling`` identifies nonneutral controls.
+``definitions`` describes native capabilities, and ``defaults`` gives their
+values. ``normalize`` validates one sparse mapping. ``model_defaults`` accepts
+native recommendations with explicit diagnostics. ``active_sampling``
+identifies nonneutral controls.
 
 Examples
 --------
@@ -146,7 +147,7 @@ def defaults(backend: str) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        Neutral/default native values, including an unset seed.
+        Native values, including an unset seed.
 
     """
 

@@ -48,14 +48,25 @@ LLM_SETTINGS_FILE = "llm_settings.json"
 
 
 def _path(root: str | Path, *, writing: bool = False) -> Path:
-    """Locate the settings file in an existing canonical project directory.
+    """Locate the settings file of a project.
 
     Parameters
     ----------
     root: str | pathlib.Path
         Project directory.
     writing: bool, optional
-        Require a committed project profile before writing.
+        Also require a committed project profile, and a lock that is not a
+        link. Defaults to False.
+
+    Returns
+    -------
+    pathlib.Path
+        Path of the file, which need not exist.
+
+    Raises
+    ------
+    ValueError
+        If the file or its lock is a link, or there is no project to write.
 
     """
 
@@ -78,6 +89,11 @@ def _mode(thinking: bool) -> str:
     thinking: bool
         Requested thinking mode.
 
+    Returns
+    -------
+    str
+        ``thinking`` or ``nonthinking``.
+
     """
 
     _check_bool(thinking, "thinking")
@@ -93,6 +109,12 @@ def _check_identity(model_id: str, backend: str) -> None:
         Stable model identifier.
     backend: str
         Selected native execution backend.
+
+    Raises
+    ------
+    ValueError
+        If the identifier is empty, or the backend is not ``mlx`` or
+        ``torch``.
 
     """
 
@@ -147,6 +169,11 @@ def _validate_document(data: object) -> dict:
     dict
         Structurally validated document.
 
+    Raises
+    ------
+    ValueError
+        If its structure or one of its keys is invalid.
+
     """
 
     if not isinstance(data, dict):
@@ -189,6 +216,11 @@ def read_llm_overrides(
     dict
         Independent copy of the explicitly configured values.
 
+    Raises
+    ------
+    ValueError
+        If the identity or the saved document is invalid.
+
     """
 
     _check_identity(model_id, backend)
@@ -205,7 +237,7 @@ def resolve_overrides(
 
     Parameters
     ----------
-    values: mapping of str to object
+    values: Mapping[str, object]
         Explicit sparse settings from one saved record.
     backend: str
         Selected native backend.
@@ -246,7 +278,7 @@ def override_revision(values: Mapping[str, object]) -> str:
 
     Parameters
     ----------
-    values: mapping of str to object
+    values: Mapping[str, object]
         JSON-compatible saved override record.
 
     Returns
@@ -278,7 +310,7 @@ def write_llm_overrides(
         Selected backend, mlx or torch.
     thinking: bool
         Mode to edit independently of the current answer preference.
-    values: mapping of str to object
+    values: Mapping[str, object]
         Complete sparse record to save; omitted keys inherit defaults.
     trace: TraceSink | None, optional
         Project configuration event sink.
@@ -286,6 +318,16 @@ def write_llm_overrides(
         Digest of the previous sparse record required by an editor save.
     vocabulary_size: int | None, optional
         Known vocabulary bound, if available during inspection.
+
+    Raises
+    ------
+    ValueError
+        If the project, the identity or a value is invalid, or the record is
+        not the one that the editor read.
+    ConversationLockedError
+        If another process is writing the file.
+    OSError
+        If the file cannot be read or written.
 
     Notes
     -----
@@ -352,6 +394,11 @@ def validate_initial_overrides(data: object) -> dict:
     dict
         Validated sparse records, excluding empty records.
 
+    Raises
+    ------
+    ValueError
+        If the document or a value is invalid, or a setting is not supported.
+
     """
 
     result = {}
@@ -377,6 +424,14 @@ def initialize_llm_settings(root: str | Path, data: object) -> None:
         Newly created project, before any model is loaded.
     data: object
         Sparse initial overrides; all records are validated before writing.
+        Nothing is written if there are none.
+
+    Raises
+    ------
+    ValueError
+        If the project or a record is invalid.
+    FileExistsError
+        If the project already has model settings.
 
     """
 

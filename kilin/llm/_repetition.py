@@ -98,7 +98,7 @@ class RepetitionPolicy:
 
 
 def thinking_markers(tokenizer: object) -> tuple[int, int] | None:
-    """Identify dedicated added tokens for the existing thinking protocol.
+    """Find the tokens that open and close thinking.
 
     Parameters
     ----------
@@ -107,10 +107,10 @@ def thinking_markers(tokenizer: object) -> tuple[int, int] | None:
 
     Returns
     -------
-    tuple[int, int] or None
-        Reliable opening and closing token IDs, or unknown. Ordinary text
-        tokenizations can merge with neighbors, so they are not sufficient
-        evidence for default thinking-only termination.
+    tuple[int, int] | None
+        Opening and closing token IDs, or None if the tokenizer has no
+        tokens of their own for them. Ordinary text tokenizations can merge
+        with neighbors, so they would not be reliable.
 
     """
 
@@ -133,14 +133,21 @@ class RepetitionMonitor:
     ----------
     policy: RepetitionPolicy
         Internal thresholds from the selected LLM class.
-    markers: tuple[int, int] or None
+    markers: tuple[int, int] | None
         Reliable thinking opener/closer IDs.
-    prompt_opens: bool or None
+    prompt_opens: bool | None
         Whether the rendered prompt opens thinking; None means unknown.
     detect_thinking: bool
         Monitor identifiable thinking phases.
     detect_answer: bool
         Explicitly monitor other output, including unclassified output.
+
+    Attributes
+    ----------
+    detected: bool
+        Whether the repetition was sustained enough to stop the generation.
+    unavailable: str | None
+        Why nothing is monitored, or None.
 
     """
 
@@ -152,9 +159,9 @@ class RepetitionMonitor:
         ----------
         policy: RepetitionPolicy
             Internal detector policy.
-        markers: tuple or None
+        markers: tuple[int, int] | None
             Reliable delimiter IDs.
-        prompt_opens: bool or None
+        prompt_opens: bool | None
             Observed initial thinking state.
         detect_thinking: bool
             Enable thinking detection.

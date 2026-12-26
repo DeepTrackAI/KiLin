@@ -43,9 +43,9 @@ def mlx_sampler(mx, sampling, temperature: float, active: dict):
 
     Parameters
     ----------
-    mx: module
+    mx: types.ModuleType
         Loaded MLX core module.
-    sampling: module
+    sampling: types.ModuleType
         Loaded MLX-LM sample_utils module.
     temperature: float
         Positive native temperature.
@@ -54,7 +54,7 @@ def mlx_sampler(mx, sampling, temperature: float, active: dict):
 
     Returns
     -------
-    Callable
+    collections.abc.Callable
         Per-token sampler following MLX-LM's native filter order. No global
         RNG state is seeded or replaced.
 
@@ -102,7 +102,7 @@ def torch_rng(torch, device: str, seed: int | None):
 
     Parameters
     ----------
-    torch: module
+    torch: types.ModuleType
         Loaded Torch module.
     device: str
         Selected CPU, CUDA, or MPS device.
@@ -113,6 +113,11 @@ def torch_rng(torch, device: str, seed: int | None):
     ------
     None
         While native generation owns the relevant RNG state.
+
+    Raises
+    ------
+    RuntimeError
+        If this thread is already generating with Torch.
 
     Notes
     -----

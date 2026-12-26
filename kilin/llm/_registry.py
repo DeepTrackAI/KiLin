@@ -185,6 +185,14 @@ def create_llm(
     LLM
         Selected implementation owning one loaded backend runtime.
 
+    Raises
+    ------
+    ValueError
+        If the model identifier, a setting or the registry is invalid, or
+        this computer cannot run the backend.
+    RuntimeError
+        If MLX finds no Metal device.
+
     Notes
     -----
     Defaults are validated before model loading. Selection reuses metadata and
@@ -258,6 +266,11 @@ def describe_llm(
         Metadata-only selection and semantic schema. Unknown metadata stays
         unknown; runtime loading revalidates using actual loaded metadata.
 
+    Raises
+    ------
+    ValueError
+        If the model identifier or the registry is invalid.
+
     Notes
     -----
     This operation never downloads model files or imports MLX/Torch. Missing or
@@ -314,6 +327,11 @@ def _registry_or_default(registry: LLMRegistry | None) -> LLMRegistry:
     -------
     LLMRegistry
         Validated registry, without global registration state.
+
+    Raises
+    ------
+    ValueError
+        If the value is something else.
 
     """
 
