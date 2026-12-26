@@ -2,7 +2,7 @@
 
 Lexical retrieval uses TF-IDF weights, semantic retrieval uses embedding
 cosine similarity, code retrieval follows recognized entity relationships,
-and hybrid retrieval combines existing rankings through reciprocal ranks.
+and hybrid retrieval combines these rankings through reciprocal ranks.
 Source-first retrieval fuses source positions before selecting evidence.
 Each strategy has its own score semantics. This initializer only re-exports
 the listed implementations; it does not build indexes or perform searches.

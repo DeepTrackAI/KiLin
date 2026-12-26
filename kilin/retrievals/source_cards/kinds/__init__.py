@@ -1,8 +1,7 @@
 """Expose trusted, opt-in kinds of provenance-linked source cards.
 
-The initial built-in kind summarizes scientific papers. Future kinds may
-represent patents, proposals, manuals, policy documents or other sources,
-with different generation instructions and schemas but the same core index.
+KíLín has one kind, for scientific papers. A kind owns its instructions and
+its schema; the index is the same for every kind.
 
 Key Features
 ------------
@@ -20,7 +19,7 @@ Module Structure
 
 - ``ScientificPaperKind``
 
-    First registered source-card kind, with paper-specific validation.
+    Source-card kind for papers, with its validation.
 
 - ``generate_card``
 

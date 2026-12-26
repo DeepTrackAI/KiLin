@@ -4,10 +4,10 @@ In a project that reads HTML as code, a page's ``<script src="...">``
 tags become ``imports`` of those script files, and leading direct calls
 in inline event handlers, such as ``onclick="save()"``, become ``calls``, so a
 question about a JavaScript function also finds the page that uses it.
-Handlers attached from JavaScript (``addEventListener``) are found by the
-JavaScript extension instead. Actual HTML tags are distinguished from
-comments, script contents and inert templates. The page is never rendered
-or run. This hook does not analyze arbitrary JavaScript handler expressions.
+Handlers that a script attaches (``addEventListener``) belong to the
+JavaScript file. Actual HTML tags are distinguished from comments, script
+contents and inert templates. The page is never rendered or run. This hook
+does not analyze arbitrary JavaScript handler expressions.
 
 Key Features
 ------------

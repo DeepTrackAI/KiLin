@@ -1,9 +1,9 @@
 """Expose generic source-card contracts and the trusted kind registry.
 
 Source cards are optional whole-source retrieval descriptions whose
-substantive statements refer to original chunks. This package introduces
-generic contracts and independently persisted card/vector indexes. The
-scientific-paper kind can generate cards independently of active indexing.
+substantive statements refer to original chunks. This package holds the
+records, the registry of kinds, the index of cards and their vectors with its
+files, the model that writes cards, and the kind for scientific papers.
 
 Key Features
 ------------

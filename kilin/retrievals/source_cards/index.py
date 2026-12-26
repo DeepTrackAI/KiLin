@@ -36,17 +36,22 @@ Module Structure
 
     Embeddings bound to one card and one search-text projection.
 
-- ``prepare_source_card_index`` and ``plan_source_card_updates``
+- ``prepare_source_card_index`` and ``prepare_source_card_vectors``
 
-    Admit validated results and plan incremental content updates.
+    Admit validated results and vectors.
 
-- ``prepare_source_card_vectors`` and ``plan_source_card_vectors``
+- ``plan_source_card_updates`` with ``SourceCardUpdatePlan``, and
+  ``plan_source_card_vectors`` with ``SourceCardVectorPlan``
 
-    Validate vectors and plan independent embedding reuse.
+    Say which cards and vectors stay and which are made again.
 
-- ``search_source_cards``
+- ``card_digest`` and ``search_text_digest``
 
-    Rank source/card-kind pairs using existing query embeddings.
+    Identify the card and the texts that a vector belongs to.
+
+- ``search_source_cards`` with ``SourceCardMatch``
+
+    Rank source/card-kind pairs with the vector of a question.
 
 Examples
 --------
@@ -460,6 +465,12 @@ def plan_source_card_updates(
     SourceCardUpdatePlan
         Reusable attempts and pending source/card-kind keys.
 
+    Raises
+    ------
+    ValueError
+        If a selected path has no description or no hash of its file, the kind
+        is not registered, or a setting is malformed.
+
     Notes
     -----
     Changes to generation models do not invalidate valid cards. Failed
@@ -529,6 +540,11 @@ def card_digest(card: SourceCard) -> str:
     -------
     str
         Hex SHA-256 digest of the canonical card record.
+
+    Raises
+    ------
+    ValueError
+        If the argument is not a ``SourceCard``.
 
     """
 
@@ -652,6 +668,12 @@ def plan_source_card_vectors(
     -------
     SourceCardVectorPlan
         Reusable vectors and valid cards needing new embeddings.
+
+    Raises
+    ------
+    ValueError
+        If the identity of the embedding model is empty, or the texts do not
+        belong to exactly the valid cards.
 
     Notes
     -----

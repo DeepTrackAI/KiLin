@@ -50,6 +50,10 @@ Module Structure
 
     Estimate all displayed evidence text and headers.
 
+- ``coverage_report``
+
+    Say which requested sources the evidence represents.
+
 Examples
 --------
 >>> from kilin.retrievals.evidence_budget import EvidenceLimits
@@ -157,7 +161,7 @@ class EvidenceLimits:
     Raises
     ------
     ValueError
-        If limits are invalid or mutually inconsistent.
+        If a limit is not a positive integer, or the coverage is unknown.
 
     """
 
@@ -396,6 +400,12 @@ def allocate_group_evidence(
     -------
     EvidenceSelection[_EvidenceT]
         Deduplicated original passages and applicable budget diagnostics.
+
+    Raises
+    ------
+    ValueError
+        If two groups have the same anchor, or there are more groups than
+        ``max_sources``.
 
     Notes
     -----

@@ -525,7 +525,8 @@ def _chunk_to_data(chunk: Chunk) -> dict[str, object]:
 
     data = asdict(chunk)
     data["path"] = chunk.path.as_posix()
-    # Preserve the canonical payload and fingerprint of older native chunks.
+    # A chunk without a page record is saved without the field, so its
+    # fingerprint does not depend on the recognition of text.
     if chunk.pdf_extraction is None:
         data.pop("pdf_extraction")
     return data

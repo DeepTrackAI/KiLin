@@ -2,7 +2,7 @@
 
 The coordinator selects one registered card kind per source, validates saved
 outcomes and reuse plans, generates only missing cards with an isolated model,
-and embeds only missing vector groups with the existing embedding session.
+and embeds only missing vector groups with the loaded embedding session.
 Source-card failures do not affect ordinary passage retrieval. Invalid saved
 card content cannot establish reusable card state.
 
@@ -127,7 +127,7 @@ def reconcile_source_cards(
     backend: str
         Selected model backend.
     titles: Mapping[pathlib.Path, str] | None, optional
-        Titles inferred by existing document-header extraction.
+        Titles that the document headers use.
     expected_dimension: int | None, optional
         Dimension of the ordinary semantic vectors. Defaults to ``None``.
     trace: object | None, optional
@@ -148,6 +148,12 @@ def reconcile_source_cards(
     tuple[SourceCardIndex, SourceCardVectorIndex | None]
         Current card outcomes and searchable vectors, or empty/None when
         the project has disabled the source-card channel.
+
+    Raises
+    ------
+    ValueError
+        If the manifest has no valid file records, or the identity of the
+        embedding model is unknown.
 
     Notes
     -----

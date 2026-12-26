@@ -7,9 +7,9 @@ A generator loads its model only for the first requested card, reuses the
 LLM for subsequent cards, and releases it at the end of the batch.
 
 This module does not choose source kinds, compose scientific-paper prompts,
-or determine which cards need rebuilding. The registered scientific-paper
-registered card kind supplies its prompts. The indexing coordinator calls
-this adapter only for pending sources; index search loads no model.
+or determine which cards need rebuilding. The registered card kind supplies
+the prompts. The indexing coordinator calls this adapter only for pending
+sources; index search loads no model.
 
 Key Features
 ------------
@@ -68,8 +68,8 @@ class SourceCardGenerator:
     backend: str
         Selected backend, ``mlx`` or ``torch``; ``auto`` is not accepted.
     allow_download: bool
-        Project's existing model-download policy. No separate setting may
-        override a project-wide restriction on downloading models.
+        Whether the project may download models. There is no separate
+        setting for source cards.
     trace: TraceSink | None, optional
         Optional caller-owned trace sink. Defaults to ``None``.
     llm_factory: Callable[..., LLM] | None, optional

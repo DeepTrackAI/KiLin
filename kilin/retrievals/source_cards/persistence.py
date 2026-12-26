@@ -6,11 +6,11 @@ payload checksum; each vector group also records the digest of its own card
 and the exact search texts embedded. This permits incremental reuse after
 partial updates without trusting stale vectors from a previous card version.
 
-Files are atomically replaced one at a time using the existing core writer.
-There is no cross-file transaction or inter-process writer coordination.
-If indexing stops between writes, card content remains readable and vector
-groups inconsistent with that content are discarded on load. A missing card
-file represents an empty content index; a missing vector file provides no
+Files are replaced one at a time with ``atomic_write_text``. There is no
+cross-file transaction or inter-process writer coordination. If indexing
+stops between writes, card content remains readable and vector groups
+inconsistent with that content are discarded on load. A missing card file
+represents an empty content index; a missing vector file provides no
 reusable vectors.
 
 Key Features
@@ -411,6 +411,11 @@ def _card_from_data(value: object) -> SourceCard:
     SourceCard
         Card content, including original chunk citations.
 
+    Raises
+    ------
+    ValueError
+        If a field is missing, unknown or not of the saved form.
+
     """
 
     _fields(value, {
@@ -460,6 +465,11 @@ def _vector_from_data(value: object) -> SourceCardVector:
     -------
     SourceCardVector
         Immutable vector group for structural and numerical validation.
+
+    Raises
+    ------
+    ValueError
+        If a field is missing or unknown, or the vectors are no arrays.
 
     """
 

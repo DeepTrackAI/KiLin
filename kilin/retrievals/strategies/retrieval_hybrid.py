@@ -24,6 +24,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``RankedResult``
+
+    What a result of any channel must have: its chunk.
+
 - ``HybridResult``
 
     One chunk ranked across retrieval channels.
@@ -125,7 +129,7 @@ def hybrid_search(
         Maximum number of combined results. Defaults to ``5``.
     rank_constant: int, optional
         Reciprocal Rank Fusion smoothing constant, from
-        ``RETRIEVAL.RRF_RANK_CONSTANT`` (currently 60).
+        ``RETRIEVAL.RRF_RANK_CONSTANT`` (60).
 
     Returns
     -------

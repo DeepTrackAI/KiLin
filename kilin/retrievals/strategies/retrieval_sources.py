@@ -410,6 +410,11 @@ def _group_memberships(
     dict[pathlib.Path, tuple[pathlib.Path, ...]]
         Original physical paths mapped to all eligible parent anchors.
 
+    Raises
+    ------
+    ValueError
+        If two groups have the same anchor.
+
     """
     by_path: dict[Path, list[Path]] = {}
     anchors: set[Path] = set()

@@ -41,6 +41,10 @@ Module Structure
 
     Validate the response and return a generic source-card outcome.
 
+- ``card_texts``
+
+    The three texts of a card that are embedded for the search.
+
 Examples
 --------
 >>> from pathlib import Path
@@ -259,7 +263,7 @@ def card_passages(
     Parameters
     ----------
     chunks: Sequence[Chunk]
-        Existing fragments of exactly one source.
+        Chunks of exactly one source.
     name: str
         Display name of the source, used in the final prompt.
     max_input_tokens: int
@@ -427,7 +431,7 @@ def parse_card(
     passages: Sequence[Chunk]
         Excerpts numbered in the generation prompt.
     source: SourceDescriptor
-        Existing source identity, title and available chunk IDs.
+        Source identity, title and available chunk IDs.
     source_sha256: str
         Source-file digest for the resulting cache entry.
     model_id: str
@@ -440,6 +444,12 @@ def parse_card(
     SourceCardResult
         A validated card, explicit exclusion, or generation failure.
         Malformed/ambiguous output is never classified as ineligible.
+
+    Raises
+    ------
+    ValueError
+        If the source or its digest is invalid. A wrong reply is no error but a
+        failed outcome.
 
     Notes
     -----
@@ -511,7 +521,7 @@ def generate_card(
     Parameters
     ----------
     source: SourceDescriptor
-        Existing descriptor; source kind is not inferred from its suffix.
+        Source to describe; its kind is not inferred from its suffix.
     chunks: Sequence[Chunk]
         Original chunks extracted from exactly this source.
     source_sha256: str
@@ -695,7 +705,7 @@ def _check_source(source: SourceDescriptor, digest: str) -> None:
     Parameters
     ----------
     source: SourceDescriptor
-        Existing source description.
+        Source description.
     digest: str
         SHA-256 of the original file bytes.
 
@@ -715,7 +725,7 @@ def _check_source(source: SourceDescriptor, digest: str) -> None:
 
 
 def _json_object(reply: str) -> dict | None:
-    """Extract one JSON object, tolerating the original patch's code fences.
+    """Extract one JSON object, also from a reply with text around it.
 
     Parameters
     ----------

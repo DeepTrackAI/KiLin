@@ -1,4 +1,4 @@
-"""Build source descriptions from the existing selected files and chunks.
+"""Build source descriptions from the selected files and their chunks.
 
 Source descriptors identify files and the chunks already extracted from them.
 They do not read documents, generate summaries, infer scientific-paper kinds,
@@ -12,7 +12,7 @@ Key Features
 
     Preserve source paths independently of their card eligibility.
 
-- **Existing provenance**
+- **Provenance**
 
     Collect the stable identifiers of chunks that already belong to a file.
 
@@ -58,7 +58,7 @@ def describe_sources(
     *,
     titles: Mapping[Path, str] | None = None,
 ) -> dict[Path, SourceDescriptor]:
-    """Describe selected sources using existing chunk identities.
+    """Describe selected sources with the identifiers of their chunks.
 
     Parameters
     ----------

@@ -27,9 +27,9 @@ Key Features
 
 - **Token budget**
 
-    Token counts are estimated using the configured characters-per-token
-    heuristic (initially four for English text with Qwen3 tokenizers), so
-    no tokenizer is loaded.
+    Token counts are estimated with the configured number of characters per
+    token (four, for English text with Qwen3 tokenizers), so no tokenizer
+    is loaded.
 
 - **Source order**
 

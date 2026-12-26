@@ -111,13 +111,9 @@ def extract_module_constants(source_file: SourceFile) -> dict[str, str]:
     """Return top-level SCREAMING_SNAKE_CASE constant names for one file.
 
     A plain reference to a module-level constant (for example using
-    ``MODEL_CHOICES`` without calling it) is otherwise invisible to
-    ``extract_code_relations``: only calls, imports, and inheritance are
-    tracked there. These constants deliberately are NOT registered as their own
-    graph entities -- they stay merged into the whole-module chunk chunking
-    already produces for them, so this only adds an extra name the shared
-    resolver can look up, pointing at the defining module itself rather than a
-    new entity.
+    ``MODEL_CHOICES`` without calling it) can only be linked if its name is
+    known. The constants are no entities of their own: they stay in the chunk
+    of the module, and their name points to the module that defines them.
 
     Parameters
     ----------

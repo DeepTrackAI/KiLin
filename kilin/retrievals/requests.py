@@ -27,6 +27,10 @@ Module Structure
 
     Selected original chunks and source-representation report.
 
+- ``SourceGroupCoverage`` and ``group_coverage``
+
+    Which members of a logical group the returned passages represent.
+
 Examples
 --------
 >>> from kilin.retrievals.requests import RetrievalRequest

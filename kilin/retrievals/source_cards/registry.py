@@ -3,7 +3,7 @@
 A card kind owns deterministic preliminary eligibility and content validation.
 The registry validates the common card structure and its exact chunk-level
 provenance before delegating to the kind. It does not generate cards or
-construct retrieval indexes. The initial built-in kind is scientific_paper.
+construct retrieval indexes. KíLín registers one kind, scientific_paper.
 
 Project types select registered identifiers rather than arbitrary Python
 import paths. The scientific-paper kind is registered explicitly and used by
@@ -103,7 +103,7 @@ class SourceCardKind(Protocol):
         Parameters
         ----------
         source: SourceDescriptor
-            Existing source identity and extraction information.
+            Source identity and extraction information.
 
         Returns
         -------
@@ -274,7 +274,7 @@ class SourceCardRegistry:
         source: SourceDescriptor
             Source to which this card must belong.
         chunks: Sequence[Chunk]
-            Existing source chunks permitted as provenance.
+            Source chunks permitted as provenance.
 
         Raises
         ------

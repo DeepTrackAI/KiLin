@@ -111,11 +111,11 @@ def embedding_model_identity(
 
     Notes
     -----
-    Local fingerprints remain unchanged from the uncached implementation:
-    the manifest only reduces repeated file reads. File size, modification
-    time, change time, device, and inode act as the cache key. Metadata can
-    be spoofed; use ``force_verify=True`` to detect such changes. A standard
-    Hugging Face snapshot is assumed immutable by convention.
+    The manifest only saves reading files again; the identity is the same
+    with and without it. File size, modification time, change time, device,
+    and inode act as the cache key. Metadata can be spoofed; use
+    ``force_verify=True`` to detect such changes. A standard Hugging Face
+    snapshot is assumed immutable by convention.
 
     Cache read/write failures are nonfatal: KíLín rehashes the model files
     and still returns their identity. No cache files are stored in the model.
@@ -403,7 +403,7 @@ def _directory_digest(
     Returns
     -------
     str
-        Original location-independent SHA-256 directory digest.
+        SHA-256 of the names and contents, independent of the location.
 
     Raises
     ------
@@ -415,8 +415,8 @@ def _directory_digest(
     Notes
     -----
     Files are read in bounded blocks. The tree digest combines JSON-encoded
-    relative names and individual content hashes, preserving the earlier
-    model identity regardless of cache hits, misses, or cache location.
+    relative names and individual content hashes, so it does not depend on
+    cache hits, misses, or the place of the cache.
 
     """
 

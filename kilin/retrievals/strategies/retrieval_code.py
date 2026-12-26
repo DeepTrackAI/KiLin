@@ -341,7 +341,7 @@ def code_search(
         ``5``.
     max_distance: int, optional
         Nonnegative exact integer bounding undirected graph hops from matched
-        seeds. Defaults to ``RETRIEVAL.CODE_MAX_DISTANCE`` (currently 1).
+        seeds. Defaults to ``RETRIEVAL.CODE_MAX_DISTANCE`` (1).
 
     Returns
     -------
