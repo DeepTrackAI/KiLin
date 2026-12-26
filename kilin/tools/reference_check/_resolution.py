@@ -55,8 +55,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import json
 import re
-import unicodedata
 from typing import Final
+import unicodedata
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener

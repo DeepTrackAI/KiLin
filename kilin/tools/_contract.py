@@ -122,17 +122,17 @@ from random import Random
 from typing import TYPE_CHECKING, Final, Protocol, TypeAlias
 
 from kilin._instructions import InstructionContext
+from kilin.source_organization import SourceOrganization, _identifier
+from kilin.source_views import (
+    SourceFileState, SourcePolicy, SourceScope, SourceView,
+    validate_source_policy,
+)
 from kilin.tools._defaults import load_tool_defaults
 from kilin.tools._model_calls import (
     ModelCallSettings,
     load_model_call_settings,
 )
 from kilin.workspace_resources import WorkspaceResource
-from kilin.source_organization import SourceOrganization, _identifier
-from kilin.source_views import (
-    SourceFileState, SourcePolicy, SourceScope, SourceView,
-    validate_source_policy,
-)
 
 if TYPE_CHECKING:
     from kilin._document_resolution import DocumentResolution

@@ -41,17 +41,17 @@ from typing import TYPE_CHECKING, Final
 from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import dominant_path
-from kilin.source_views import SourcePolicy
-from kilin.tools._shared.search_sources import (
-    discover_documents, record_resolution,
-)
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate,
 )
+from kilin.source_views import SourcePolicy
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
 from kilin.tools._shared.planning import ask_choice
+from kilin.tools._shared.search_sources import (
+    discover_documents, record_resolution,
+)
 
 _TEXTS: Final = MESSAGES.incomplete_answers
 

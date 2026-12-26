@@ -64,27 +64,23 @@ import re
 from time import perf_counter
 from typing import Final
 
-from kilin.languages import MESSAGES
-from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
+    ToolContext,
     ToolPlan,
+    ToolRequest,
+    ToolResult,
+    check_choice,
+    check_int,
     confirm_plan,
+    partial_result,
+    reject_unknown,
 )
 from kilin.tools._shared.mentions import (
     Mention,
@@ -99,6 +95,8 @@ from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields,
 )
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "UNCLEAR",

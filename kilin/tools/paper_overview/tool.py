@@ -75,21 +75,19 @@ from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.group_reading import (
-    choose_group, reading_policy,
-)
 from kilin.tools import (
-    SourcePolicy, check_source_ids,
-)
-from . import _configuration as _config
-from kilin.tools import (
+    SourcePolicy,
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
     reject_unknown,
 )
+from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.group_reading import (
+    choose_group, reading_policy, role_fields,
+)
+from . import _configuration as _config
 
 __all__ = [
     "source_policies",
@@ -157,14 +155,9 @@ def parse_settings(data: dict, where: str) -> OverviewSettings:
         max_tokens=check_int(
             where, data, "max_tokens", defaults.max_tokens, 1000, 20000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 

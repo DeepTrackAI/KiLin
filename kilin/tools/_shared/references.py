@@ -102,8 +102,8 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 import re
 from typing import Final
 import unicodedata

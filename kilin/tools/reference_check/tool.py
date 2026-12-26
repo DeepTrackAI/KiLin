@@ -118,61 +118,70 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import counted
-from kilin.tools._shared.model_results import (
-    incomplete_notice,
-    partial_result,
-)
-from kilin.source_eligibility import is_bibliography
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.languages import counted
+from kilin.source_eligibility import is_bibliography
 from kilin.sources.sources import SourceFile
 from kilin.tools import (
+    CONFIRMATION_ALWAYS,
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
     SourcePolicy,
     SourceScope,
-    check_source_ids,
-    require_source_services,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
+    ask_choice,
     check_bool,
     check_choice,
     check_int,
+    confirm_plan,
     reject_unknown,
+    require_source_services,
+    save_output_file,
 )
-from kilin.tools._shared.choose_document import choose_document
-from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared._rating import (
     citation_suitability,
     quote_check,
     suitability_stars,
     unconfirmed,
 )
-from kilin.tools import save_output_file
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    CONFIRMATION_ALWAYS,
-    ConfirmationPolicy,
-    ToolPlan,
-    ask_choice,
-    confirm_plan,
+from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.claims import (
+    VERDICT_BACKGROUND,
+    VERDICT_CONTRADICTED,
+    VERDICT_FAILED,
+    VERDICT_NOT_FOUND,
+    VERDICT_NOT_SUPPORTED,
+    VERDICT_PARTLY,
+    VERDICT_SUPPORTED,
+    VERDICTS,
+    Claim,
+    Verdict,
+    claim_passages,
+    focus_claims,
+    verdict_label,
+    verify_claim,
+    quote_line_range,
+)
+from kilin.tools._shared.group_reading import reading_policy, role_fields
+from kilin.tools._shared.model_results import (
+    incomplete_notice,
+    partial_result,
 )
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
     reference_lists,
 )
+from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin.tools._shared.source_access import optional_source_bytes
 from . import _configuration as _config
-from ._resolution import (
-    LookupPermission,
-    ReferenceLink,
-    offline_link,
-    linkable_entry,
-    resolve_links,
-)
 from ._citations import (
     STYLE_NONE,
     Citation,
@@ -192,25 +201,14 @@ from ._matching import (
     paper_identity,
     settle_duplicates,
 )
-from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
-from kilin.tools._shared.claims import (
-    VERDICT_BACKGROUND,
-    VERDICT_CONTRADICTED,
-    VERDICT_FAILED,
-    VERDICT_NOT_FOUND,
-    VERDICT_NOT_SUPPORTED,
-    VERDICT_PARTLY,
-    VERDICT_SUPPORTED,
-    VERDICTS,
-    Claim,
-    Verdict,
-    claim_passages,
-    focus_claims,
-    verdict_label,
-    verify_claim,
-    quote_line_range,
+from ._resolution import (
+    LookupPermission,
+    ReferenceLink,
+    offline_link,
+    linkable_entry,
+    resolve_links,
 )
-from kilin.tools._shared.source_access import optional_source_bytes
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "ReferenceCheckSettings",
@@ -547,23 +545,10 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
         max_online=check_int(
             where, data, "max_online", defaults.max_online, 1, 1000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        candidate_roles=check_source_ids(
-            where, data, "candidate_roles", defaults.candidate_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        lookup_roles=check_source_ids(
-            where, data, "lookup_roles", defaults.lookup_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
-        ),
-        related_lookup=check_source_ids(
-            where, data, "related_lookup", defaults.related_lookup
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "candidate_roles", "evidence_roles",
+            "lookup_roles", "related_evidence", "related_lookup",
         ),
     )
 
@@ -590,11 +575,8 @@ def source_policies(
             lookup_roles=settings.lookup_roles or None,
             related_lookup=settings.related_lookup,
         ),
-        SourcePolicy(
-            target_roles=settings.candidate_roles or None,
-            evidence_roles=settings.evidence_roles or None,
-            related_evidence=settings.related_evidence,
-        ),
+        reading_policy(settings.candidate_roles, settings.evidence_roles,
+                       settings.related_evidence),
     )
 
 

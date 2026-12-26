@@ -43,8 +43,8 @@ from dataclasses import replace
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import MESSAGES
 from kilin.tools._contract import ToolResult
 
 __all__ = ["incomplete_notice", "partial_result", "selected_numbers"]

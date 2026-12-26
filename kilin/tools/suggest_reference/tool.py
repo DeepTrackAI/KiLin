@@ -107,24 +107,36 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import counted
-from kilin.tools import partial_result
-from kilin.source_eligibility import document_candidate
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.languages import counted
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
+from kilin.source_eligibility import document_candidate
 from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
     SourcePolicy,
     SourceScope,
-    check_source_ids,
-    require_source_services,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
     check_choice,
     check_int,
+    confirm_plan,
+    partial_result,
     reject_unknown,
+    require_source_services,
+)
+from kilin.tools._shared._rating import (
+    SuitabilityRating,
+    citation_suitability,
+    quote_check,
+    suitability_stars,
+    unconfirmed,
 )
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
@@ -143,23 +155,9 @@ from kilin.tools._shared.claims import (
     quote_line_range,
     verdict_label,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
-)
+from kilin.tools._shared.group_reading import reading_policy, role_fields
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
-from kilin.tools._shared._rating import (
-    SuitabilityRating,
-    citation_suitability,
-    quote_check,
-    suitability_stars,
-    unconfirmed,
-)
 
 __all__ = [
     "SuggestReferenceSettings",
@@ -317,14 +315,9 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
             where, data, "discovery_tokens",
             defaults.discovery_tokens, 300, 16000,
         ),
-        candidate_roles=check_source_ids(
-            where, data, "candidate_roles", defaults.candidate_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "candidate_roles", "evidence_roles", "related_evidence",
         ),
     )
 
@@ -345,11 +338,8 @@ def source_policies(
         Policies requiring validation against the accepted vocabulary.
 
     """
-    return (SourcePolicy(
-        target_roles=settings.candidate_roles or None,
-        evidence_roles=settings.evidence_roles or None,
-        related_evidence=settings.related_evidence,
-    ),)
+    return (reading_policy(settings.candidate_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def request_of(

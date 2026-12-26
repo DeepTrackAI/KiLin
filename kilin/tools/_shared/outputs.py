@@ -90,8 +90,6 @@ The path is illustrative; saving creates ``outputs/`` in that project.
 
 from __future__ import annotations
 
-from kilin.workspace_resources import OUTPUTS_FOLDER
-
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -106,6 +104,7 @@ from typing import Final, Iterator
 from kilin.chunking import Chunk, chunk_source_units
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources import extract_source_units, read_repository_files
+from kilin.workspace_resources import OUTPUTS_FOLDER
 
 __all__ = [
     "OUTPUTS_FOLDER",

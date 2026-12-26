@@ -91,8 +91,8 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 import re
 import statistics
 from typing import Final
@@ -100,7 +100,6 @@ from typing import Final
 from kilin.chunking import Chunk
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [

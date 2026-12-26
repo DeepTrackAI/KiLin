@@ -85,8 +85,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from dataclasses import replace
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from importlib import import_module
 import json
 from pathlib import Path
@@ -100,10 +99,9 @@ from kilin.plugins._discovery import (
     ToolPluginInfo, _check_defaults, _check_package, _discard_user_package,
     _load_user_package, _package_digest,
 )
-from kilin.plugins._versioning import _require_semver
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.plugins._versioning import _require_semver
 from kilin.sources._extraction import _encode_passage_metadata
-from kilin.tools._defaults import load_tool_defaults, require_section
 from kilin.tools._contract import (
     PLUGIN_API_VERSION,
     Tool,
@@ -113,6 +111,7 @@ from kilin.tools._contract import (
     ToolResult,
     ToolUse,
 )
+from kilin.tools._defaults import load_tool_defaults, require_section
 
 __all__ = [
     "registered_tools",

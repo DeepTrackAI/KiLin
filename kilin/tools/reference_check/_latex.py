@@ -63,9 +63,9 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES
 from kilin._latex_sources import bibliography_names, resolve_companion
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
     LATEX_COMMENT,
@@ -74,7 +74,6 @@ from kilin.tools._shared.latex_text import (
     readable_latex,
 )
 from kilin.tools._shared.references import ReferenceEntry
-
 from .languages import MESSAGES as _WORDS
 
 __all__ = [

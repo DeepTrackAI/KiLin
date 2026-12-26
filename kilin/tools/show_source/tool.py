@@ -79,28 +79,28 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.tools import partial_result
-from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
     _chunk_evidence, _format_location, _has_structural_location,
     _html_as_code, _page_number, _source_location,
 )
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
-from kilin.sources._extraction import PdfPageExtraction
 from kilin.source_views import SourcePolicy, SourceScope
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
-from kilin.tools._shared.earlier_turns import newest_listed
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
+    partial_result,
     reject_unknown,
     require_source_services,
 )
+from kilin.tools._shared.earlier_turns import newest_listed
 from kilin.tools._shared.sentences import Sentence, split_sentences
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "SourceSettings",

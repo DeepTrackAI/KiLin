@@ -31,8 +31,8 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
 from collections.abc import Mapping
+from pathlib import Path
 
 from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.source_eligibility import paper_request

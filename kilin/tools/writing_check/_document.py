@@ -77,7 +77,6 @@ from kilin.tools._shared.latex_text import (
     own_commands,
     readable_latex,
 )
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [

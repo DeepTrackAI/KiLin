@@ -56,10 +56,9 @@ from typing import Final
 
 from kilin._evidence_provenance import _located_text, _source_location
 from kilin.chunking import Chunk
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.source_views import UnavailableMember
 from kilin.tools import ToolSourceServices
-from kilin.retrievals.document_reading import estimate_tokens
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [

@@ -44,8 +44,8 @@ from collections.abc import Callable
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
+from kilin.languages import MESSAGES
 
 __all__ = ["generate_headline"]
 

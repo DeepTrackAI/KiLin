@@ -71,34 +71,30 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin._model_completion import strip_thinking
 from kilin._document_resolution import DocumentResolutionError
-from kilin.tools._shared.search_sources import resolved_search_sources
 from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    ToolRouting,
-    SourcePolicy,
-    check_source_ids,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
-from kilin.tools import save_output_file
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
+    SourcePolicy,
+    ToolContext,
     ToolPlan,
+    ToolRequest,
+    ToolResult,
+    ToolRouting,
     ask_choice,
+    check_choice,
+    check_int,
     confirm_plan,
+    reject_unknown,
+    save_output_file,
 )
 from kilin.tools._registry import TOOL_PROJECT_SUMMARY
-from kilin.tools._shared.group_reading import reading_policy
+from kilin.tools._shared.group_reading import reading_policy, role_fields
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
     without_report_references,
@@ -123,6 +119,12 @@ from kilin.tools._shared.report_templates import (
     load_template,
     section_problem,
     without_request,
+)
+from kilin.tools._shared.search_sources import resolved_search_sources
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    template_resource,
+    templates_folder,
 )
 from . import _configuration as _config
 from ._documents import (
@@ -168,11 +170,6 @@ from ._reduce import (
     section_prompt,
 )
 from .languages import MESSAGES as _WORDS
-from kilin.workspace_resources import (
-    WorkspaceResource,
-    template_resource,
-    templates_folder,
-)
 
 __all__ = [
     "SHIPPED_TEMPLATES_DIR",
@@ -290,14 +287,9 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 1000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles,
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles,
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence,
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 

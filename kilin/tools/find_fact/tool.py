@@ -110,48 +110,46 @@ from pathlib import Path
 from time import perf_counter
 from typing import Final
 
-from kilin.languages import MESSAGES
-from kilin.tools import partial_result
+from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools._shared.citations import (
-    inspect_citations, link_worded_citations,
-)
-from kilin.tools._shared.enough_evidence import rank_until_answered
-from kilin.tools._shared.document_notes import (
-    plan_parts,
-    quote_citations,
-    take_notes,
-)
-from kilin._document_resolution import DocumentResolutionError
-from kilin.tools._shared.search_sources import (
-    linked_parents, resolved_search_sources, search_policies,
-    unindexed_sources,
-)
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
-from kilin.tools import (
-    SourcePolicy,
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    check_source_ids,
-    reject_unknown,
-)
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
+    SourcePolicy,
+    ToolContext,
     ToolPlan,
+    ToolRequest,
+    ToolResult,
+    check_choice,
+    check_int,
+    check_source_ids,
     confirm_plan,
+    partial_result,
+    reject_unknown,
+)
+from kilin.tools._shared.citations import (
+    inspect_citations, link_worded_citations,
+)
+from kilin.tools._shared.document_notes import (
+    plan_parts,
+    quote_citations,
+    take_notes,
+)
+from kilin.tools._shared.enough_evidence import rank_until_answered
+from kilin.tools._shared.search_sources import (
+    linked_parents, resolved_search_sources, search_policies,
+    unindexed_sources,
 )
 from kilin.tools._shared.term_filter import (
     content_terms, matched_terms, term_hits, term_label,
 )
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "FactSettings",

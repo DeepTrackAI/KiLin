@@ -66,7 +66,6 @@ from typing import Final
 import unicodedata
 
 from kilin._citation_matching import _DIVIDED, _sentences
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [

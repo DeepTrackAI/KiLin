@@ -102,25 +102,25 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin._evidence_provenance import _chunk_evidence
-from kilin.languages import MESSAGES, counted
-from kilin.tools import partial_result
-from kilin._model_completion import IncompleteModelResponse
-from kilin.retrievals.document_reading import estimate_tokens
 from kilin._document_resolution import DocumentResolutionError
-from kilin.tools._shared.search_sources import (
-    resolved_search_sources, unindexed_sources,
-)
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
-from kilin.tools._shared.model_results import selected_numbers
-from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import MESSAGES, counted
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    PlanChoice,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
     check_choice,
     check_int,
+    confirm_plan,
+    partial_result,
     reject_unknown,
 )
 from kilin.tools._shared.long_lists import (
@@ -128,19 +128,17 @@ from kilin.tools._shared.long_lists import (
     file_name,
     offer_export,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    PlanChoice,
-    ToolPlan,
-    confirm_plan,
-)
+from kilin.tools._shared.model_results import selected_numbers
 from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.planning import pack
-from kilin.tools._shared.terms import term_pattern
+from kilin.tools._shared.search_sources import (
+    resolved_search_sources, unindexed_sources,
+)
+from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools._shared.term_filter import term_hits, term_label
+from kilin.tools._shared.terms import term_pattern
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "PassageSettings",

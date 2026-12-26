@@ -69,8 +69,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
 from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
@@ -80,6 +78,8 @@ from kilin.tools import (
     reject_unknown,
 )
 from kilin.tools._shared.paths import short_names
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "InventorySettings",

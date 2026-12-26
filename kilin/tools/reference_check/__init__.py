@@ -40,7 +40,6 @@ True
 """
 
 from kilin.tools import Tool
-
 from .tool import (
     ReferenceCheckSettings,
     ReferenceReport,

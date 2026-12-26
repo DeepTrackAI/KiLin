@@ -28,6 +28,7 @@ True
 from __future__ import annotations
 
 from collections.abc import Sequence
+
 from kilin.tools._contract import EarlierTurn
 
 __all__ = [

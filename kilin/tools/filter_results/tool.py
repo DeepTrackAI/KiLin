@@ -69,21 +69,21 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from kilin._evidence_provenance import _format_location
-from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
+    partial_result,
     reject_unknown,
 )
 from kilin.tools._shared.earlier_turns import newest_listed
 from kilin.tools._shared.model_results import selected_numbers
 from kilin.tools._shared.planning import pack
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "FilterSettings",

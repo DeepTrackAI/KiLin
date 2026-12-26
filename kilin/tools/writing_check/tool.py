@@ -70,42 +70,38 @@ import re
 from tempfile import TemporaryDirectory
 from typing import Final
 
-from kilin.languages import MESSAGES, counted
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
 from kilin._document_resolution import DocumentResolution
-from kilin.tools._shared.search_sources import (
-    resolve_tool_documents, record_resolution, discover_documents,
-)
+from kilin._evidence_provenance import _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND
+from kilin.languages import MESSAGES, counted
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources import SourceFile
-from kilin.tools._shared.choose_document import choose_document
-from kilin.tools._shared.source_access import optional_source_bytes
-from kilin.tools._shared.model_results import (
-    incomplete_notice,
-    partial_result,
-)
-from kilin.tools import save_output_file
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
+    ToolContext,
     ToolPlan,
-    ask_choice,
-    confirm_plan,
-)
-from kilin.tools import (
+    ToolRequest,
+    ToolResult,
     ToolSourceServices,
+    ask_choice,
+    check_choice,
+    check_int,
+    confirm_plan,
+    reject_unknown,
     require_source_services,
+    save_output_file,
 )
-from kilin._evidence_provenance import _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND
+from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.model_results import (
+    incomplete_notice,
+    partial_result,
+)
+from kilin.tools._shared.search_sources import (
+    resolve_tool_documents, record_resolution, discover_documents,
+)
+from kilin.tools._shared.source_access import optional_source_bytes
 from . import _configuration as _config
 from ._checks import (
     LEVEL_CONSISTENCY,

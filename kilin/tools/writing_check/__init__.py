@@ -50,7 +50,6 @@ True
 """
 
 from kilin.tools import Tool
-
 from ._followup import asks_rewrite
 from .tool import (
     WritingCheckSettings,

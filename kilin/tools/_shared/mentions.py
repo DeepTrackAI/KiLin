@@ -34,17 +34,17 @@ from pathlib import Path
 import re
 from typing import Final, Protocol
 
+from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.sources._extraction import PdfPageExtraction
-from kilin.tools._shared.search_sources import (
-    resolved_search_sources, unindexed_sources,
-)
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolResult, ToolSourceServices,
 )
-from kilin._document_resolution import DocumentResolutionError
+from kilin.tools._shared.search_sources import (
+    resolved_search_sources, unindexed_sources,
+)
 from kilin.tools._shared.terms import (
     CATEGORIES_REPLY_TOKENS,
     TERMS_REPLY_TOKENS,

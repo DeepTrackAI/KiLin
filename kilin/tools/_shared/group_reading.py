@@ -14,8 +14,10 @@ Module Structure
 ----------------
 
 - ``GroupReading``: chosen anchor, physical passages and member coverage.
-- ``choose_group``: choose and bind one target through the tool host.
-- ``reading_policy``: construct the effective document policy.
+- ``choose_group`` and ``bind_group``: choose a document with the linked
+  files that belong to it, or read them for a document already chosen.
+- ``role_fields`` and ``reading_policy``: check the settings that name roles
+  and relations of files, and build the policy for reading from them.
 
 Examples
 --------
@@ -32,21 +34,59 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
 from kilin.tools import (
-    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+    ToolContext, ToolRequest, ToolSourceServices, check_source_ids,
+    require_source_services,
 )
-from kilin._document_resolution import DocumentResolution, resolve_documents
-from .search_sources import discover_documents, record_resolution
 from .choose_document import choose_document
 from .document_notes import plan_parts
+from .search_sources import discover_documents, record_resolution
 
-__all__ = ["GroupReading", "choose_group", "reading_policy", "bind_group"]
+__all__ = [
+    "GroupReading", "bind_group", "choose_group", "reading_policy",
+    "role_fields",
+]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
+
+
+def role_fields(
+    data: dict, where: str, defaults: object, *names: str,
+) -> dict[str, tuple[str, ...]]:
+    """Check the settings of a tool that name roles and relations of files.
+
+    Parameters
+    ----------
+    data: dict
+        Tool settings.
+    where: str
+        Location for errors.
+    defaults: object
+        The settings of the tool with their defaults.
+    *names: str
+        The settings to check, such as ``"target_roles"``.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The value of each setting by its name.
+
+    Raises
+    ------
+    ValueError
+        If a setting is not a list of different identifiers.
+
+    """
+
+    return {
+        name: check_source_ids(where, data, name, getattr(defaults, name))
+        for name in names
+    }
 
 
 def reading_policy(

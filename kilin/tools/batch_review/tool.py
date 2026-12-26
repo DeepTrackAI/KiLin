@@ -56,9 +56,37 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from time import perf_counter
+from typing import Final
+
+from kilin._document_resolution import DocumentResolution
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.languages import MESSAGES
-from kilin.tools import partial_result
+from kilin.retrievals._scope import scoped_graph
+from kilin.retrievals.document_reading import (
+    DOCUMENT_REASON_NAMED_FUNCTION,
+    estimate_tokens,
+    read_document,
+)
+from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    SourcePolicy,
+    ToolContext,
+    ToolPlan,
+    ToolRequest,
+    ToolResult,
+    check_choice,
+    check_int,
+    confirm_plan,
+    partial_result,
+    reject_unknown,
+    require_source_services,
+)
 from kilin.tools._shared.citations import (
     inspect_citations, link_worded_citations,
 )
@@ -66,47 +94,15 @@ from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
 )
-
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from time import perf_counter
-from typing import Final
-
-from kilin.retrievals.document_reading import (
-    DOCUMENT_REASON_NAMED_FUNCTION,
-    estimate_tokens,
-    read_document,
+from kilin.tools._shared.group_reading import (
+    bind_group, choose_group, reading_policy, role_fields,
 )
-from kilin.retrievals._scope import scoped_graph
-from kilin._document_resolution import DocumentResolution
 from kilin.tools._shared.search_sources import (
     resolve_tool_documents, record_resolution,
-)
-from kilin.tools._shared.group_reading import (
-    choose_group, reading_policy, bind_group,
-)
-from kilin.tools import (
-    SourcePolicy, check_source_ids, require_source_services,
 )
 from kilin.tools._shared.term_filter import term_hits, term_label
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
-)
 
 __all__ = [
     "source_policies",
@@ -206,14 +202,9 @@ def parse_settings(data: dict, where: str) -> ReviewSettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 

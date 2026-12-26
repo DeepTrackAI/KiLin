@@ -95,10 +95,10 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import DOCUMENTS, MESSAGES
-from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin._evidence_provenance import _located_text
+from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._shared.sentences import Sentence
 

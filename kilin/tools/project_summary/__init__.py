@@ -46,7 +46,6 @@ True
 """
 
 from kilin.tools import Tool
-
 from .tool import (
     SHIPPED_TEMPLATES_DIR,
     TEMPLATE_CHOOSE,

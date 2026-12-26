@@ -69,22 +69,21 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 import re
 import sys
 from time import perf_counter
 from typing import Final
 
 from kilin._citation_matching import matching_passages
-from kilin.languages import MESSAGES
-from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
     _has_structural_location, _located_text, _page_number,
     _source_location,
 )
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.citations import inspect_citations

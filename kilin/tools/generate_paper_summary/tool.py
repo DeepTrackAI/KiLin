@@ -171,44 +171,48 @@ import re
 from time import perf_counter
 from typing import Final
 
-from kilin.languages import DOCUMENTS, MESSAGES
-from kilin.tools._shared.model_results import (
-    incomplete_notice,
-    partial_result,
-)
-from kilin._model_completion import IncompleteModelResponse
+from kilin._document_resolution import resolve_documents
 from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
-from kilin.source_views import SourceViewConflict
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import (
     estimate_tokens,
     named_paths,
 )
+from kilin.source_views import SourceViewConflict
+from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    SourcePolicy,
+    ToolContext,
+    ToolPlan,
+    ToolRequest,
+    ToolResult,
+    ToolRouting,
+    ask_choice,
+    check_choice,
+    check_int,
+    confirm_plan,
+    reject_unknown,
+)
+from kilin.tools._registry import (
+    TOOL_GENERATE_PAPER_SUMMARY,
+    TOOL_PROJECT_SUMMARY,
+)
+from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
 )
-from kilin._document_resolution import resolve_documents
-from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.group_reading import (
-    GroupReading, choose_group, reading_policy,
+    GroupReading, choose_group, reading_policy, role_fields,
 )
-from kilin.tools import (
-    SourcePolicy, check_source_ids,
-)
-from kilin.tools._shared.source_access import optional_source_bytes
-from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.references import (
-    reference_entries,
-)
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    ToolRouting,
-    check_choice,
-    check_int,
-    reject_unknown,
+from kilin.tools._shared.model_results import (
+    incomplete_notice,
+    partial_result,
 )
 from kilin.tools._shared.outputs import (
     OUTPUTS_FOLDER,
@@ -218,36 +222,8 @@ from kilin.tools._shared.outputs import (
     save_output_file,
     staged_output_file,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    ask_choice,
-    confirm_plan,
-)
-from kilin.workspace_resources import (
-    WorkspaceResource,
-    template_resource,
-    templates_folder,
-)
-from . import _configuration as _config
-from ._configuration import REFERENCE_LAYOUT, TEMPLATE_RULES
-from kilin.tools._registry import (
-    TOOL_GENERATE_PAPER_SUMMARY,
-    TOOL_PROJECT_SUMMARY,
-)
-from kilin.tools._shared.report_templates import (
-    SCOPE_DOCUMENT,
-    SECTION_SOURCE_CITATION,
-    SECTION_SOURCE_NOTES,
-    SECTION_SOURCE_REFERENCES,
-    ReportTemplate,
-    TemplateSection,
-    check_template_name,
-    count_words,
-    without_request,
+from kilin.tools._shared.references import (
+    reference_entries,
 )
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
@@ -262,6 +238,26 @@ from kilin.tools._shared.report_selection import (
     sibling_report_entries,
     without_report_references,
 )
+from kilin.tools._shared.report_templates import (
+    SCOPE_DOCUMENT,
+    SECTION_SOURCE_CITATION,
+    SECTION_SOURCE_NOTES,
+    SECTION_SOURCE_REFERENCES,
+    ReportTemplate,
+    TemplateSection,
+    check_template_name,
+    count_words,
+    without_request,
+)
+from kilin.tools._shared.search_sources import discover_documents
+from kilin.tools._shared.source_access import optional_source_bytes
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    template_resource,
+    templates_folder,
+)
+from . import _configuration as _config
+from ._configuration import REFERENCE_LAYOUT, TEMPLATE_RULES
 from ._report_template import (
     SHIPPED_TEMPLATES_DIR,
     check_report,
@@ -421,14 +417,9 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 

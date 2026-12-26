@@ -98,15 +98,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 import re
 from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
-
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _TEXTS
 
 __all__ = [
