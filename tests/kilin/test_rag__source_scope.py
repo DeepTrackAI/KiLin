@@ -931,6 +931,22 @@ class TestLiveSourceScope(unittest.TestCase):
         result, = self.session._current_evidence_turns((bad,), view)
         self.assertEqual(result.evidence, ())
 
+    def test_current_reuse_rejects_a_source_turned_link(self):
+        # Same bytes, so the same digest, but read through a link outside.
+        prior = self.earlier_turn()
+        view = self.view(self.a)
+        source = self.project.source / self.si
+        outside = self.project.root.parent / "supplement copy.md"
+        outside.write_bytes(source.read_bytes())
+        source.unlink()
+        try:
+            source.symlink_to(outside)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"cannot create links: {error}")
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual(tuple(item.path for item in result.evidence),
+                         (self.a,))
+
     def test_current_reuse_requires_complete_recorded_identity(self):
         # A heading is part of the original evidence identity; absence is
         # valid only if the corresponding indexed field is also absent.

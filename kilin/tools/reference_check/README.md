@@ -145,7 +145,10 @@ For "check the references of the Smith paper", the tool:
    value already stored in structured results and traces, not a new
    calculation. Unsupported, contradicted, unclear,
    failed, no-text and no-matching-passage results show unfilled stars
-   marked **unrated**, not a fabricated zero-confidence score. Ratings
+   marked **unrated**, not a fabricated zero-confidence score. So do
+   supported or partly supported verdicts without a found quote, which
+   are counted and marked **to check**, and background verdicts without
+   one. Ratings
    reflect verified quotations and textual overlap within verdict bands,
    never scientific quality or a calibrated probability. The detailed
    report shows the preceding and following context and exact retrieval
@@ -196,10 +199,12 @@ never opens a website. No PDFs are downloaded or added to sources.
 
 
 For **probable** bibliography matches, verification results are explicitly
-provisional until the identity of the cited file has been checked. Quotations
-are labeled `exact`, `approximate`, `missing`, or `rejected` (and error states
-are retained), so an unquoted model verdict is not presented as verified
-source evidence. Quote validation rejects altered numbers, negations and
+provisional until the identity of the cited file has been checked. Each
+verdict shows Python's quote check: quote found (`exact`), quote close
+(`approximate`), quote not found (`rejected`), quote too short (`short`, not
+looked for) or no quote (`missing`); traces keep these statuses and error
+states, so an unquoted model verdict is not presented as verified source
+evidence. Quote validation rejects altered numbers, negations and
 common changes of direction, while accepting harmless PDF extraction
 artifacts. When the quote occurs verbatim, the reported source location is
 narrowed from the chunk to the matching line(s). Repeated claim queries use

@@ -152,8 +152,11 @@ from kilin.tools import (
 )
 from . import _configuration as _config
 from kilin.tools._shared._rating import (
+    SuitabilityRating,
     citation_suitability,
+    quote_check,
     suitability_stars,
+    unconfirmed,
 )
 
 __all__ = [
@@ -168,10 +171,13 @@ __all__ = [
     "run",
 ]
 
-# The verdicts that make a paper a suggestion, best first.
+# The verdicts that make a paper a suggestion, best first. Background
+# papers are suggested as context, apart from the papers to cite.
 _SUGGESTED: Final[tuple[str, ...]] = (
     VERDICT_SUPPORTED, VERDICT_PARTLY, VERDICT_BACKGROUND,
 )
+# The verdicts that make a paper one to cite for the statement.
+_CITABLE: Final[tuple[str, ...]] = (VERDICT_SUPPORTED, VERDICT_PARTLY)
 # Order of the papers in the answer.
 _ORDER: Final[dict[str, int]] = {
     verdict: index
@@ -662,7 +668,14 @@ def chat_answer(
             -(ratings[s.cited].score if ratings[s.cited] else 0),
         ),
     )
-    suggested = [s for s in ordered if s.verdict in _SUGGESTED]
+    # Support without a found quotation rests on the model alone: it is
+    # listed after the confirmed papers, as to check, and not counted.
+    # Background papers are listed once, as context, not as papers to cite.
+    confirmed = [
+        s for s in ordered if s.verdict in _CITABLE and not unconfirmed(s)
+    ]
+    to_check = [s for s in ordered if unconfirmed(s)]
+    suggested = confirmed + to_check
     background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
     others = [
         s for s in ordered
@@ -676,45 +689,25 @@ def chat_answer(
     evidence: list[Chunk] = []
 
     if suggested:
-        lines.append(
-            f"**{len(suggested)} of the {len(ordered)} papers checked could "
-            "be cited for it:**"
-        )
+        lines.append(_suggestion_heading(
+            len(confirmed), len(to_check), len(ordered)
+        ))
         for index, support in enumerate(suggested, start=1):
+            if to_check and support is to_check[0]:
+                why = (
+                    "judged to support it, but no quote from the paper's "
+                    "passages confirms it, so the verdict rests on the "
+                    "model alone and is not rated."
+                )
+                lines += [
+                    "", f"**To check:** {why}" if confirmed
+                    else f"*{why.capitalize()}*",
+                ]
             label = verdict_label(support.verdict).capitalize()
-            rating = ratings[support.cited]
-            assert rating is not None  # Each suggested verdict is rated.
-            stars = suitability_stars(rating)
-            lines += [
-                "", f"{index}. **{label}** · "
-                f"`{support.cited.as_posix()}` · {stars}"
-            ]
-            if support.quote and support.quote_chunk is not None:
-                evidence.append(support.quote_chunk)
-                label = "It says"
-                if support.quote_chunk.path != support.cited:
-                    label = ("Related source `"
-                             f"{support.quote_chunk.path.as_posix()}`")
-                lines.append(
-                    f"   *{label}:* “{_escape(support.quote)}” "
-                    f"[{len(evidence)}]"
-                )
-            if support.evidence_status in ("missing", "rejected"):
-                lines.append(
-                    "   *Provisional: no independently verified quotation "
-                    f"(evidence {support.evidence_status}).*"
-                )
-            elif support.evidence_status == "approximate":
-                lines.append("   *Evidence: approximate quotation match.*")
-            if support.comment:
-                lines.append(f"   {_escape(support.comment)}")
-        lines += [
-            "",
-            "*Stars and scores in parentheses (out of 100) indicate "
-            "heuristic citation suitability, based on the support "
-            "verdict, confirmed evidence, and textual overlap; "
-            "they are not probabilities or paper-quality ratings.*",
-        ]
+            lines += ["", *_paper_lines(
+                f"{index}. **{label}** · ", support, ratings[support.cited],
+                evidence, "   ",
+            )]
     else:
         lines.append(
             "No direct or partial support was established among the "
@@ -725,13 +718,21 @@ def chat_answer(
         )
 
     if background:
-        listed = ", ".join(
-            f"`{s.cited.as_posix()}` ({suitability_stars(ratings[s.cited])})"
-            for s in background
-        )
         lines += [
             "", "**Contextual or methodological references, not direct "
-            f"claim support:** {listed}.",
+            "claim support:**",
+        ]
+        for support in background:
+            lines += ["", *_paper_lines(
+                "- ", support, ratings[support.cited], evidence, "  ",
+            )]
+    if suggested or background:
+        lines += [
+            "",
+            "*Stars and scores in parentheses (out of 100) indicate "
+            "heuristic citation suitability, based on the support "
+            "verdict, confirmed evidence, and textual overlap; "
+            "they are not probabilities or paper-quality ratings.*",
         ]
     inconclusive = sum(
         s.verdict in (VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
@@ -753,6 +754,92 @@ def chat_answer(
     if note:
         lines += ["", f"*{note}*"]
     return "\n".join(lines), tuple(evidence)
+
+
+def _paper_lines(
+    head: str,
+    support: Support,
+    rating: SuitabilityRating | None,
+    evidence: list[Chunk],
+    indent: str,
+) -> list[str]:
+    """Return one paper of the answer: its line, quote and comment.
+
+    Parameters
+    ----------
+    head: str
+        Start of the first line: the list marker, and the verdict.
+    support: Support
+        The paper's judgement.
+    rating: SuitabilityRating | None
+        Its suitability rating; None when unrated.
+    evidence: list[Chunk]
+        Passages cited so far; a confirmed quote's passage is appended.
+    indent: str
+        Indentation of the lines under the first, inside the list item.
+
+    Returns
+    -------
+    list[str]
+        The file, quote check and stars, then the quote with its
+        evidence number, then the comment.
+
+    """
+
+    check = quote_check(support)
+    lines = [
+        f"{head}`{support.cited.as_posix()}` · "
+        + (f"{check} · " if check else "") + suitability_stars(rating)
+    ]
+    if support.quote and support.quote_chunk is not None:
+        evidence.append(support.quote_chunk)
+        label = "It says"
+        if support.quote_chunk.path != support.cited:
+            label = f"Related source `{support.quote_chunk.path.as_posix()}`"
+        lines.append(
+            f"{indent}*{label}:* “{_escape(support.quote)}” "
+            f"[{len(evidence)}]"
+        )
+    if support.comment:
+        lines.append(f"{indent}{_escape(support.comment)}")
+    return lines
+
+
+def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
+    """Return the heading of the papers that could be cited.
+
+    Parameters
+    ----------
+    confirmed: int
+        Papers whose support a found quotation confirms.
+    to_check: int
+        Papers judged to support the statement without a found quotation.
+    checked: int
+        All papers checked.
+
+    Returns
+    -------
+    str
+        Bold Markdown counting the two groups separately.
+
+    """
+
+    pronoun = "it" if to_check == 1 else "them"
+    if not to_check:
+        return (
+            f"**{confirmed} of the {checked} papers checked could be cited "
+            "for it:**"
+        )
+    if not confirmed:
+        return (
+            "**No paper checked is confirmed by a quotation, but "
+            f"{to_check} of the {checked} may support it, if you check "
+            f"{pronoun}:**"
+        )
+    return (
+        f"**{confirmed} of the {checked} papers checked could be cited "
+        f"for it, and {to_check} more may be, if you check {pronoun}:**"
+    )
 
 
 def run(
@@ -908,6 +995,7 @@ def run(
                 "verdict": support.verdict,
                 "quote_found": support.quote_chunk is not None,
                 "evidence_status": support.evidence_status,
+                "unconfirmed": unconfirmed(support),
                 "quote_passage_id": (
                     support.quote_chunk.identifier
                     if support.quote_chunk is not None else None
@@ -951,7 +1039,13 @@ def run(
             "evidence_statuses": dict(Counter(
                 support.evidence_status for support in supports
             )),
-            "suggested": sum(verdicts[v] for v in _SUGGESTED),
+            # Support without a found quotation is counted apart.
+            # Papers to cite: background ones are counted apart.
+            "suggested": sum(
+                support.verdict in _CITABLE and not unconfirmed(support)
+                for support in supports
+            ),
+            "unconfirmed": sum(map(unconfirmed, supports)),
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
             "suitability": {
                 support.cited.as_posix(): {

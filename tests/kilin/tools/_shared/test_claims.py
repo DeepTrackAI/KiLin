@@ -302,6 +302,26 @@ class TestParseVerdict(unittest.TestCase):
             comment,
         )
 
+    def test_short_quote_is_not_called_missing(self) -> None:
+        """A quote too short to check is labeled so, not as not found."""
+
+        passage = chunk(
+            "p", "We present BRAPH 2. It analyzes brain graphs.\n",
+            path="braph.md",
+        )
+        reply = (
+            "VERDICT: supported\nQUOTE: We present BRAPH 2.\n"
+            "COMMENT: It introduces the software."
+        )
+        support = judge_support(
+            "BRAPH 2 is a toolbox.", Path("braph.md"), (passage,),
+            lambda *_: reply,
+        )
+        self.assertEqual(support.evidence_status, "short")
+        self.assertIsNone(support.quote_chunk)
+        self.assertIn("is too short to check", support.comment)
+        self.assertNotIn("is not in the passages", support.comment)
+
     def test_contradiction_needs_a_confirmed_quote(self) -> None:
         confirmed = (
             "VERDICT: contradicted\nQUOTE: The effect was absent in rats.\n"

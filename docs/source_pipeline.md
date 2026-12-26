@@ -142,9 +142,9 @@ files are recognized by their first bytes, so a `.doc` renamed to `.docx`
 
 The reader can consume selected files from an incomplete scan report, subject
 to the same path and content checks. `build_repository_manifest()` instead
-requires a complete, trusted scan report. A partial selection can yield
-readable files but cannot establish authoritative repository state for source
-removal or index validation.
+requires a complete scan report, and checks each selected path again before
+reading it. A partial selection can yield readable files but cannot establish
+authoritative repository state for source removal or index validation.
 
 `SourceFile` contains a relative path and extracted text; `SourceUnit`
 contains a path, text, inclusive line range, kind, optional symbol/section,

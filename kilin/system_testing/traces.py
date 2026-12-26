@@ -28,8 +28,9 @@ from datetime import datetime, timedelta
 import json
 import math
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
+from kilin._paths import relative_posix_path
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
@@ -176,10 +177,7 @@ def safe_path(root: Path, relative: str) -> Path:
         Safe child path, which need not exist.
 
     """
-    if (not isinstance(relative, str) or not relative
-            or "\\" in relative or "\x00" in relative
-            or PureWindowsPath(relative).drive
-            or any(p in ("", ".", "..") for p in relative.split("/"))):
+    if not isinstance(relative, str) or not relative_posix_path(relative):
         raise ValueError("Expected a normalized workspace-relative path.")
     path = root
     for part in relative.split("/"):

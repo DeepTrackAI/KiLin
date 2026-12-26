@@ -26,11 +26,11 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass
-from pathlib import PureWindowsPath
 import re
 from typing import Final
 import unicodedata
 
+from kilin._paths import relative_posix_path
 from kilin.plugins._versioning import _require_semver
 from kilin.source_organization import (
     SourceOrganization, _identifier, parse_source_organization,
@@ -306,10 +306,7 @@ def canonical_path(value: object) -> str:
 
     """
     name = _text(value, "source path")
-    parts = name.split("/")
-    if ("\\" in name or ":" in name or PureWindowsPath(name).drive
-            or any(p in ("", ".", "..") or p.endswith((" ", "."))
-                   for p in parts)):
+    if not relative_posix_path(name, portable=True):
         raise ValueError(f"Noncanonical source path: {name!r}.")
     return name
 
