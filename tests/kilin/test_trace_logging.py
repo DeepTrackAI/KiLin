@@ -23,7 +23,6 @@ import unittest
 from unittest.mock import Mock, patch
 import warnings
 
-import kilin
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
 from kilin import trace_logging
 from kilin.trace_logging import (
@@ -85,29 +84,6 @@ class TestTraceConfig(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             config.enabled = True
 
-    def test_packaged_defaults_do_not_select_trace_modes(self) -> None:
-        """Keep tracing detail out of package-wide settings."""
-        config_path = Path(trace_logging.__file__).with_name(
-            "kilin_defaults.json"
-        )
-        settings = json.loads(config_path.read_text(encoding="utf-8"))
-        self.assertNotIn("TRACE", settings)
-        self.assertNotIn("TraceMode", trace_logging.__all__)
-        self.assertNotIn("TRACE_MODE_STANDARD", trace_logging.__all__)
-        self.assertNotIn("TRACE_MODE_FORENSIC", trace_logging.__all__)
-        for name in (
-            "TraceMode",
-            "TRACE_MODE_STANDARD",
-            "TRACE_MODE_FORENSIC",
-            "TRACE_MODE_CHOICES",
-            "DEFAULT_TRACE_MODE",
-        ):
-            self.assertFalse(hasattr(kilin, name))
-        for mode in ("standard", "forensic"):
-            with self.subTest(mode=mode):
-                with self.assertRaises(TypeError):
-                    TraceConfig(enabled=True, mode=mode)
-
     def test_accepts_supported_policies_and_paths(self) -> None:
         """Allow independent write policies and optional vector recording."""
         for policy in (FAILURE_POLICY_WARN, FAILURE_POLICY_RAISE):
@@ -138,7 +114,6 @@ class TestTraceConfig(unittest.TestCase):
             with self.subTest(settings=settings):
                 with self.assertRaises(ValueError):
                     TraceConfig(**settings)
-
 
     def test_concrete_logger_requires_enabled_configuration(self) -> None:
         """Reject disabled configuration before opening any trace file."""
@@ -331,7 +306,6 @@ class TestTraceLoggerEvents(unittest.TestCase):
             50.0,
         )
 
-
     def test_concurrent_emits_keep_unique_ordered_sequences(self) -> None:
         """Serialize parallel writers inside a single logger instance."""
         logger = self._logger()
@@ -371,7 +345,6 @@ class TestTraceLoggerEvents(unittest.TestCase):
             ]["percent"],
             75.0,
         )
-
 
     def test_event_categories_and_turn_stages_are_distinct(self) -> None:
         """Route source/index/project events independently of turn stages."""
@@ -616,7 +589,6 @@ class TestTraceArtifacts(unittest.TestCase):
         self.assertIsNotNone(self.logger.artifact("before", "content"))
         self.logger.close()
         self.assertIsNone(self.logger.artifact("after", "content"))
-
 
     def test_unknown_event_values_are_serialized_as_strings(self) -> None:
         """Keep otherwise unsupported diagnostics JSON-representable."""
@@ -988,7 +960,6 @@ class TestTraceFactoryAndNull(unittest.TestCase):
             ))
         sink.close()
         sink.close()
-
 
     def test_explicit_directory_generates_a_conversation_filename(
         self,

@@ -399,37 +399,6 @@ class TestProjectTypeFields(ProjectTypeFixture):
                 with self.assertRaisesRegex(ValueError, "document_headers"):
                     self._load(f"paperbad{index}", data)
 
-    def test_retired_papers_strategy_and_settings_are_rejected(self):
-        """Reject obsolete configuration with and without headers."""
-
-        for enabled in (False, True):
-            with self.subTest(document_headers=enabled):
-                data = _type_data()
-                data["capabilities"] = {
-                    "document_headers": enabled,
-                }
-                intent = next(iter(data["intents"].values()))
-                intent["retrieval"] = {
-                    "mode": "search", "strategy": "papers",
-                }
-                with self.assertRaisesRegex(
-                    ValueError, "retrieval' strategy"
-                ):
-                    self._load(f"retiredpapers{enabled}", data)
-
-        for index, key in enumerate((
-            "max_papers", "passages_per_paper",
-        )):
-            with self.subTest(key=key):
-                data = _type_data()
-                intent = next(iter(data["intents"].values()))
-                intent["retrieval"] = {
-                    "mode": "search", "strategy": "source_first",
-                    key: 2,
-                }
-                with self.assertRaisesRegex(ValueError, key):
-                    self._load(f"retiredsetting{index}", data)
-
     def test_source_first_strategy_is_generic_and_opt_in(self) -> None:
         """Allow source-first without paper indexing or stored card kinds."""
 

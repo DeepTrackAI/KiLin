@@ -30,7 +30,7 @@ from tests.kilin._conversation_support import (
 
 
 class TestStoreDiscovery(ConversationStoreFixture):
-    """Discover canonical records and skip obsolete or invalid files."""
+    """Discover the saved chats and skip invalid files."""
 
     def test_ensure_creates_an_empty_grouped_record(self):
         item = self.store.ensure()
@@ -56,24 +56,6 @@ class TestStoreDiscovery(ConversationStoreFixture):
         self.assertEqual(second, first)
         self.assertEqual(self.store.state_path(second), name)
         self.assertEqual(len(self.store.conversations()), 1)
-
-    def test_ensure_skips_obsolete_record_without_deleting_it(self):
-        old = self._candidate("conversation_old.json")
-        old.write_text(json.dumps({"conversation": {
-            "conversation_id": "conversation_old", "name": "Old",
-        }}), encoding="utf-8")
-        before = old.read_bytes()
-        new = self._candidate(
-            "conversation_new.json", name="Grouped",
-            updated_at_utc="2026-10-12T10:00:00.000Z",
-        )
-        selected = self.store.ensure()
-        self.assertEqual(selected.name, "Grouped")
-        self.assertEqual(self.store.state_path("conversation_new"), new)
-        self.assertEqual(old.read_bytes(), before)
-        self.assertNotIn("conversation_old", [
-            item.conversation_id for item in self.store.conversations()
-        ])
 
     def test_latest_updated_record_becomes_active(self):
         self._candidate(

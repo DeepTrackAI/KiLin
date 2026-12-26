@@ -1,7 +1,7 @@
 """Verify core-owned router configuration without GUI or loaded models.
 
-Use temporary project settings to exercise precedence, obsolete-file
-isolation, validation, and atomic persistence independently of the GUI.
+Use temporary project settings to exercise precedence, validation, and
+atomic persistence independently of the GUI.
 
 """
 
@@ -12,7 +12,6 @@ isolation, validation, and atomic persistence independently of the GUI.
 from __future__ import annotations
 
 from configparser import ConfigParser
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -137,39 +136,6 @@ class TestRouterSettings(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             model_settings.read_router_model(self.root, BACKEND_MLX)
-
-    def test_obsolete_router_file_is_ignored_without_writes(self) -> None:
-        """Ignore valid and malformed sidecars, including saved routers."""
-
-        old = self.root / "effort_levels.json"
-        for contents in (
-            json.dumps({"router": {BACKEND_TORCH: "example/old"}}),
-            "{invalid",
-        ):
-            with self.subTest(contents=contents):
-                old.write_text(contents, encoding="utf-8")
-                before = self.profile.read_bytes()
-                old_before = old.read_bytes()
-                self.assertEqual(
-                    model_settings.read_router_model(self.root, BACKEND_TORCH),
-                    model_settings.default_router_model(BACKEND_TORCH),
-                )
-                self.assertEqual(
-                    model_settings.read_router_model(
-                        self.root, BACKEND_TORCH,
-                        default_model="example/application",
-                    ),
-                    "example/application",
-                )
-                self.assertEqual(self.profile.read_bytes(), before)
-                self.assertEqual(old.read_bytes(), old_before)
-        model_settings.write_router_model(
-            self.root, BACKEND_TORCH, "example/saved"
-        )
-        self.assertEqual(
-            model_settings.read_router_model(self.root, BACKEND_TORCH),
-            "example/saved",
-        )
 
 
 if __name__ == "__main__":

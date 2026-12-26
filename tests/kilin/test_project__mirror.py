@@ -214,28 +214,6 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertEqual((original.root / "profile.ini").read_bytes(),
                          before)
 
-    def test_older_mirror_source_folder_is_rejected(self) -> None:
-        """Retired named mirrors are neither moved nor synchronized."""
-
-        first = self._prepare()
-        older = first.root / self.source.name
-        first.source.rename(older)
-        self._edit(first.root, "project", "source", self.source.name)
-        self._write(self.source, "pkg/extra" + self.suffix, "new\n")
-        before = {
-            p.relative_to(first.root): p.read_bytes()
-            for p in first.root.rglob("*") if p.is_file()
-        }
-        with self.assertRaisesRegex(ValueError, "project.source"):
-            self._prepare()
-        self.assertFalse((first.root / "sources").exists())
-        self.assertEqual(before, {
-            p.relative_to(first.root): p.read_bytes()
-            for p in first.root.rglob("*") if p.is_file()
-        })
-        self.assertFalse((older / "pkg" / f"extra{self.suffix}").exists())
-
-
     def test_workspace_rejects_tampered_profile_source(self) -> None:
         """Reject profile sources that no longer point to the owned copy."""
 

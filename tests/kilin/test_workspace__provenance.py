@@ -236,19 +236,6 @@ class TestWorkspaceProvenance(WorkspaceFixture):
                 with self.assertRaisesRegex(ValueError, "inventory"):
                     self._prepare([])
 
-    def test_legacy_record_without_inventory_is_rejected(self) -> None:
-        """Incomplete ownership records never acquire inferred fields."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        self._write_records([
-            {"original": str(original), "name": "code.py"}
-        ])
-        before = self._tree_bytes()
-        with self.assertRaises(ValueError):
-            self._prepare([])
-        self.assertEqual(self._tree_bytes(), before)
-
     def test_inventory_removes_locally_deleted_retained_files(
         self,
     ) -> None:

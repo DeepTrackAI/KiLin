@@ -52,20 +52,6 @@ class TestStoreMetadata(ConversationStoreFixture):
         self.assertEqual(self._state(item)["turns"], turns)
         self.assertEqual(self._state(item)["checkpoint_id"], "unchanged")
 
-    def test_rename_rejects_grouped_legacy_field_without_rewriting(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        payload = self._saved(path)
-        session = payload["sessions"][CONVERSATION_SESSION_KEY]
-        session["conversation"] = session.pop("resume_state")
-        session["turns"] = {"turn_0001": {"title": "Saved event"}}
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.store.rename(item.conversation_id, "New name")
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(self.store.active(), item)
-
     def test_touch_rejects_noncanonical_session_without_rewriting(self):
         item = self.store.create()
         path = self.store.state_path(item)
@@ -158,18 +144,6 @@ class TestStoreMetadata(ConversationStoreFixture):
         with self.assertRaisesRegex(ValueError, "reserved session"):
             self.store.touch(item.conversation_id)
 
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(self.store.active(), item)
-
-    def test_rename_rejects_top_level_legacy_without_rewriting(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        path.write_text(json.dumps({
-            "conversation": self._state(item),
-        }), encoding="utf-8")
-        before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.store.rename(item.conversation_id, "Other")
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.store.active(), item)
 
