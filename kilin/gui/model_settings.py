@@ -7,7 +7,7 @@ picks an effort level and a search-depth step independently. The router
 model is selected by the core ``kilin.model_settings`` module; this module
 re-exports its project-level read/write functions.
 
-Every project keeps all its settings, changed or not, in its own
+Every project keeps these settings, changed or not, in its own
 ``profile.ini``, next to the core settings, so it resumes exactly as it was
 set up even when ``kilin/gui/defaults.json`` changes later:
 
@@ -25,9 +25,9 @@ set up even when ``kilin/gui/defaults.json`` changes later:
     mlx = Qwen/Qwen3-4B-MLX-4bit
     torch = Qwen/Qwen3-4B
 
-``save_project_settings`` initializes genuinely missing settings when a
-project is created or first activated in the GUI, from the effective
-application preferences. Historical sidecars are ignored and retained.
+``save_project_settings`` initializes missing settings when a project is
+created or first activated in the GUI, from the effective application
+preferences.
 
 GUI effort and search defaults live in ``kilin.gui.preferences``. Router
 model validation, persistence, and packaged defaults live in KíLín core.
@@ -42,10 +42,10 @@ Key Features
     Read and update effort levels and search-depth steps in the project's
     ``profile.ini``. Router read/write functions are imported from core.
 
-- **Current initialization**
+- **Initialization**
 
-    Fill absent settings from current defaults without replacing saved
-    values or reading historical sidecars.
+    Fill absent settings from the present defaults without replacing saved
+    values.
 
 Module Structure
 ----------------
@@ -270,8 +270,8 @@ def save_project_settings(root: Path) -> bool:
     Notes
     -----
     Validate current values and the defaults needed for initialization
-    before writing any missing settings. Historical sidecars are neither
-    read nor removed. A fully initialized profile is not rewritten.
+    before writing any missing settings. A fully initialized profile is not
+    rewritten.
 
     """
 

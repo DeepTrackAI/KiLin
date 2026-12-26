@@ -32,11 +32,27 @@ Module Structure
 
     Validate and atomically save application-wide changes to user storage.
 
-- ``default_effort_levels``, ``default_search_depth``, and related helpers
+- ``default_effort_levels``, ``default_search_depth``,
+  ``default_router_model``, ``default_embedding_model``,
+  ``default_query_format``, ``default_backend``, ``default_appearance``
 
-    Supply the effective settings used to create a new project.
+    Supply the effective settings used to create a new project, and the
+    appearance of the page.
 
-- ``terms_text`` and ``terms_accepted``
+- ``required_models``
+
+    List the models that these settings need.
+
+- ``validate_effort_levels``, ``validate_search_depth``,
+  ``validate_workspace_folder``, ``validate_terms_accepted``
+
+    Check one setting. ``validate_model_id`` comes from the core.
+
+- ``defaults_file``, ``preferences_file``
+
+    Name the files of the packaged defaults and of the user's changes.
+
+- ``terms_text``, ``terms_accepted``
 
     Read the terms of use shown in KíLín setup and whether the user has
     agreed to the current version.
@@ -705,7 +721,7 @@ def default_search_depth() -> list[int]:
     Returns
     -------
     list[int]
-        the default search-depth steps (a fresh copy).
+        Five numbers of passages.
 
     """
 
@@ -723,7 +739,7 @@ def default_router_model(backend: str) -> str:
     Returns
     -------
     str
-        the default intent router model for a backend.
+        Model ID.
 
     """
 
@@ -741,7 +757,7 @@ def default_embedding_model(backend: str) -> str:
     Returns
     -------
     str
-        the default embedding model for a backend.
+        Model ID.
 
     """
 
@@ -754,7 +770,8 @@ def default_query_format() -> str:
     Returns
     -------
     str
-        the default embedding query format.
+        Name of the format that puts a question into words for the embedding
+        model.
 
     """
 
@@ -767,7 +784,7 @@ def default_appearance() -> str:
     Returns
     -------
     str
-        the appearance: system, light, or dark.
+        One of ``APPEARANCE_CHOICES``.
 
     """
 

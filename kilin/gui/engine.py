@@ -46,9 +46,6 @@ Module Structure
 
     Read one JSON command per line and emit one JSON event per line.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.gui.engine
@@ -381,9 +378,9 @@ class ChatEngine:
     trace_enabled: bool, optional
         Whether activated conversations use detailed tracing. The process entry
         point passes True even though the constructor default is False.
-    read_command: Callable[[], dict | None] | None, optional
-        Reads the next frontend command while an answer waits for the user
-        to confirm a tool plan; None runs plans without asking.
+    read_command: Callable[[], dict[str, object] | None] | None, optional
+        Reads the next frontend command while an answer waits for the user to
+        confirm a tool plan; None runs plans without asking. Defaults to None.
 
     Attributes
     ----------
@@ -555,7 +552,7 @@ class ChatEngine:
         trace_enabled: bool, optional
             Whether each opened project receives its own detailed trace.
             Defaults to ``False``.
-        read_command: Callable[[], dict | None] | None, optional
+        read_command: Callable[[], dict[str, object] | None] | None, optional
             Returns the next frontend command, or None when input ended.
             Used only while a tool plan waits for the user's choice.
             Defaults to ``None`` (plans run without asking).
@@ -611,6 +608,12 @@ class ChatEngine:
         conversation: ConversationInfo | None, optional
             Registered conversation metadata for the state to activate.
             Defaults to None.
+
+        Raises
+        ------
+        RuntimeError
+            If no conversation store is open, or if the project trace belongs
+            to another project. The previous traces stay in use.
 
         Notes
         -----
@@ -1268,8 +1271,8 @@ class ChatEngine:
         message: str
             Context for a frontend-only error response.
         allow_mirror: bool, optional
-            Permit mirrors for activation, inspection and local removal.
-            False requires cumulative-import or manual ownership.
+            Permit mirrors for activation, inspection and local removal. False
+            requires cumulative-import or manual ownership. Defaults to True.
         **event_fields: object
             Additional response fields, such as resume recovery state.
 
@@ -2601,7 +2604,15 @@ class ChatEngine:
         Parameters
         ----------
         settings: dict[str, object]
-            Settings used to configure the operation.
+            Any of ``thinking``, ``temperature``, ``nonthinking_temperature``,
+            ``thinking_temperature``, ``max_new_tokens`` and ``seed``.
+            ``temperature`` means that of the chosen thinking mode.
+
+        Raises
+        ------
+        ValueError
+            If a value is invalid, or if two temperatures contradict each
+            other. Nothing is saved then.
 
         """
 
@@ -2666,14 +2677,14 @@ class ChatEngine:
         ----------
         settings: object
             Mapping with temperature, thinking, max_new_tokens, or seed. An
-            empty seed draws a new one. Other keys are ignored, as in the
-            existing command contract.
+            empty seed draws a new one. Other keys are ignored.
         request_id: int | None, optional
-            Positive identifier used to match the GUI acknowledgement.
-            None retains the uncorrelated caller's event contract.
+            Positive number that the acknowledgement repeats, so that the page
+            can match it. Without it, a failure is an ordinary ``error`` event.
+            Defaults to None.
         project: str | None, optional
-            Canonical project path attached to a correlated GUI request.
-            None retains the existing caller's project selection.
+            Path of the project that the page shows. Another open project
+            rejects the request. Defaults to None, for the open project.
 
         """
 
@@ -3212,7 +3223,8 @@ class ChatEngine:
         project: str
             Active workspace identity supplied by the frontend.
         offset: int, optional
-            Starting offset in the bounded, newest-first inventory.
+            Starting offset in the bounded, newest-first inventory. Defaults to
+            0.
 
         """
 
@@ -3445,7 +3457,8 @@ class ChatEngine:
         project: str
             Project identity captured when editing began.
         scope: str
-            ``global``, ``intent`` or ``capabilities`` editor.
+            ``global``, ``intent``, ``capabilities``, ``memory`` or
+            ``intent_memory`` editor.
         intent_id: str | None
             Target intent ID, if applicable.
         values: object
@@ -3859,7 +3872,7 @@ class ChatEngine:
             For sources already in the project, sync actions keyed by the
             ``sources/`` paths reported by ``check_sources``. Defaults to
             ``None``: copies already in the project stay as they are.
-        selected_files: dict of str to list of str | None, optional
+        selected_files: dict[str, list[str]] | None, optional
             Exact file selections for new sources, as accepted by the core.
             Defaults to None, using the ordinary scan selection.
 
@@ -4272,9 +4285,9 @@ class ChatEngine:
         Parameters
         ----------
         question: str
-            Question or request to analyze.
+            Question that the chat gets its name from.
         answer: str, optional
-            Answer text to inspect. Defaults to ``''``.
+            Its answer. Defaults to ``''``.
 
         """
 
@@ -4369,7 +4382,7 @@ class ChatEngine:
         generation_settings: dict[str, object] | None, optional
             Temperature, thinking, and answer length for this answer. Defaults
             to ``None``.
-        effort: dict | str | None, optional
+        effort: dict[str, int] | str | None, optional
             Effort for this answer: ``{"model": i, "search_depth": j}``
             picks the model of effort level i and search-depth step j
             (zero-based; the step is the number of passages retrieved). A
@@ -4423,7 +4436,7 @@ class ChatEngine:
             See ``ask``. Defaults to ``None``.
         generation_settings: dict[str, object] | None, optional
             See ``ask``. Defaults to ``None``.
-        effort: dict | str | None, optional
+        effort: dict[str, int] | str | None, optional
             See ``ask``. Defaults to ``None``.
         seed: int | str | None, optional
             See ``ask``. Defaults to ``None``.
@@ -4579,7 +4592,7 @@ class ChatEngine:
             See ``ask``.
         generation_settings: dict[str, object] | None
             See ``ask``.
-        effort: dict | str | None
+        effort: dict[str, int] | str | None
             See ``ask``.
         seed: int | str | None
             See ``ask``.
@@ -5029,6 +5042,11 @@ class ChatEngine:
         PlanChoice
             ``continue``, ``quick``, or ``cancel``. Ended input cancels.
 
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
+
         Notes
         -----
         Commands are sequential, so other commands cannot run meanwhile;
@@ -5086,6 +5104,11 @@ class ChatEngine:
         int | None
             The chosen index; None for cancel, an invalid answer, or ended
             input.
+
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
 
         """
 
@@ -5427,7 +5450,7 @@ class ChatEngine:
         Parameters
         ----------
         name: str
-            Filename or project name to use.
+            New name of the project and its folder.
 
         Notes
         -----
@@ -6009,7 +6032,7 @@ def _installed_replacements(
     roles: dict[str, str]
         Model purposes associated with the missing identifiers.
     backend: str
-        Model backend for which settings are requested.
+        Backend that a replacement has to suit.
 
     Returns
     -------
@@ -6160,12 +6183,12 @@ def _answer_excerpt(answer: str, limit: int) -> str:
     answer: str
         Answer text to inspect.
     limit: int
-        Maximum number of items or characters to include.
+        Maximum number of characters.
 
     Returns
     -------
     str
-        answer text without thinking or citation markers.
+        The first characters of what the user reads.
 
     """
 
@@ -6180,12 +6203,12 @@ def _router_models_by_backend(root: Path | None) -> dict[str, str]:
     Parameters
     ----------
     root: Path | None
-        Project or workspace root directory.
+        Project folder. None for the preferences.
 
     Returns
     -------
     dict[str, str]
-        a project's router model (or the preferences) by backend.
+        Model ID for each backend.
 
     """
 
@@ -6205,14 +6228,14 @@ def _effort_levels_by_backend(
     Parameters
     ----------
     root: Path | None
-        Project or workspace root directory.
+        Project folder. None for the preferences.
     profile: object
         Current project profile, when available.
 
     Returns
     -------
     dict[str, list[dict[str, object]]]
-        a project's effort levels (or the preferences) by backend.
+        Five levels, each with ``name`` and ``model``, for each backend.
 
     """
 
@@ -6267,7 +6290,8 @@ def _effort_indexes(effort: object) -> tuple[int, int] | None:
     Parameters
     ----------
     effort: object
-        Requested answer effort selection.
+        None, the name of a level, or a mapping with ``model`` and
+        ``search_depth``, also as JSON text.
 
     Returns
     -------
@@ -6411,7 +6435,7 @@ def main() -> None:
         Returns
         -------
         dict[str, object] | None
-            the next JSON command, or None when input ended.
+            The decoded command. None if there is no further one.
 
         """
 

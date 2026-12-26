@@ -46,6 +46,15 @@ Module Structure
 
     Read one authorized citation away from the Qt event thread.
 
+- ``_OverviewJob``
+
+    Read the chats of a project for the overview, away from the Qt event
+    thread.
+
+- ``saved_conversation_turns``
+
+    Read the turns of a saved chat without the engine.
+
 - ``SourceDropView``
 
     Accept only local files and folders dropped onto the window.
@@ -154,7 +163,7 @@ class _ReferencePreviewJob(QRunnable):
         Project-local cache used only by the sequential worker.
     identity: dict[str, object]
         Project, conversation, turn, citation and request identity.
-    complete: callable
+    complete: Callable[[dict], None]
         Qt signal emitter; delivery to the bridge is queued.
 
     """
@@ -176,7 +185,7 @@ class _ReferencePreviewJob(QRunnable):
             Sequential worker's project-local source cache.
         identity: dict[str, object]
             Correlation fields echoed on success and failure.
-        complete: callable
+        complete: Callable[[dict], None]
             Queued completion signal emitter.
 
         """
@@ -214,7 +223,7 @@ class _OverviewJob(QRunnable):
         Identifiers of the chats, as the page lists them.
     identity: dict[str, object]
         Project and request number, returned with the result.
-    complete: callable
+    complete: Callable[[dict], None]
         Qt signal emitter; delivery to the bridge is queued.
 
     """
@@ -233,7 +242,7 @@ class _OverviewJob(QRunnable):
             Identifiers of the chats, as the page lists them.
         identity: dict[str, object]
             Project and request number, returned with the result.
-        complete: callable
+        complete: Callable[[dict], None]
             Qt signal emitter; delivery to the bridge is queued.
 
         """
@@ -916,9 +925,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine scans the sources later.
 
         """
 
@@ -969,9 +976,8 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        Sources that are no list of strings give an ``error`` event. The
+        engine creates the project later.
 
         """
 
@@ -1000,18 +1006,19 @@ class ChatBridge(QObject):
     ) -> None:
         """Request one answer with the current conversation settings.
 
-        These settings affect generation but do not change profile.ini or the
-        saved retrieval indexes.
+        The engine also saves the answer settings in ``profile.ini``. The
+        retrieval indexes do not change.
 
         Parameters
         ----------
         question: str
             User question forwarded to the loaded RAG session.
         effort: str
-            Light, instant, lagom, thorough, or deep GUI effort preset.
+            JSON text with the zero-based effort level (``model``) and
+            search-depth step (``search_depth``), as for ``ChatEngine.ask``.
         settings_json: str
-            JSON-encoded profile or generation-settings dictionary for the
-            requested operation.
+            JSON-encoded answer settings: temperatures, thinking, answer length
+            and seed.
 
         Raises
         ------
@@ -1020,9 +1027,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine answers later.
 
         """
 
@@ -1366,7 +1371,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 
@@ -1642,7 +1647,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         kind: str
-            Tool package folder or project_type JSON file.
+            ``tool`` for a package folder, ``project_type`` for a JSON file.
 
         Returns
         -------
@@ -1822,7 +1827,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         name: str
-            Filename or project name to use.
+            New name of the project and its folder.
 
         """
 
@@ -1912,7 +1917,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         directory: str
-            Directory in which to find or create the file.
+            Folder containing the project's profile.ini.
         conversation_id: str
             Identifier of the saved conversation.
 
@@ -2386,7 +2391,7 @@ class ChatWindow(QMainWindow):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 

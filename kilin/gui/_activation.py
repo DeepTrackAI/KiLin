@@ -235,10 +235,6 @@ def ask_passkey() -> bool:
     def check() -> None:
         """Accept the right passkey, or say that it is wrong.
 
-        Returns
-        -------
-        None
-
         """
 
         if passkey_digest(field.text()) == PASSKEY_DIGEST:

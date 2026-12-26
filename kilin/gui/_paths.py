@@ -30,6 +30,10 @@ Module Structure
     Resolve the parent for workspaces created without an explicit path:
     the folder chosen in Settings when it exists, else the standard one.
 
+- ``saved_workspace_folder``
+
+    Read the folder chosen in Settings.
+
 - ``standard_workspace_directory``
 
     Resolve the standard parent, ignoring the folder chosen in Settings.

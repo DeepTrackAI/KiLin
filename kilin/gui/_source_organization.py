@@ -207,6 +207,11 @@ def _edits(data: object) -> tuple:
     tuple
         Core role, relation and resolution edit records.
 
+    Raises
+    ------
+    ValueError
+        If an edit is unknown, lacks a field, or has another one.
+
     """
     if not isinstance(data, list):
         raise ValueError("Source edits must be a list.")
@@ -254,6 +259,13 @@ def _preview(project: QAProject, request: dict) -> SourceManifestPreview:
     -------
     SourceManifestPreview
         Core proposal bound to the inspected state.
+
+    Raises
+    ------
+    ValueError
+        If revision, digest or an edit is invalid.
+    SourceManifestConflict
+        If the organization was changed since the page read it.
 
     """
     revision, digest = request.get("revision"), request.get("sha256")
@@ -414,6 +426,11 @@ class SourceOrganizationCommands:
         -------
         dict
             Durable outcome and independent refresh diagnostics.
+
+        Raises
+        ------
+        SourceManifestConflict
+            If there is no preview, or another one than the page names.
 
         """
         pending = self.pending

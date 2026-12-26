@@ -47,6 +47,10 @@ Module Structure
 
     Mark the suggested models that are present in the local cache.
 
+- ``cached_model_roles``
+
+    Tell chat models, embedding models and others apart.
+
 - ``downloaded_models``
 
     List cached models with a plausible complete local snapshot.
