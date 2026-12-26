@@ -824,7 +824,20 @@ class TestUseOfDocuments(_SystemTestCase):
             "main.py crashes if input.txt has no header. Why?",
         ), "restricted", "main.py")
 
-
+    def test_documents_that_are_left_out(self):
+        self.check((
+            "Summarize all papers except lee21.pdf.",
+            "Summarize all papers except the Lee paper.",
+            "Summarize all papers except the Miller paper.",
+            "Compare all papers, but not lee21.pdf and draft.docx.",
+            "What do the papers other than lee21.pdf say about noise?",
+            "Ignore draft.docx. What do the papers say about noise?",
+            "Write an abstract. Do not cite lee21.pdf.",
+        ), "project")
+        self.check((
+            "Use smith2020.pdf instead of lee21.pdf.",
+            "Summarize smith2020.pdf, not lee21.pdf.",
+        ), "restricted", "smith2020.pdf")
 
 # KiLinSystemTests 200, chat 1: a comparison, then a report on one study.
 _T200_1 = EarlierTurn(

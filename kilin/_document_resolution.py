@@ -472,7 +472,8 @@ def _mentions(
     # function writes report.pdf?" does not.
     return text, [
         item for item, use in zip(mentions, _uses(text, mentions), strict=True)
-        if item.paths or item.described or use == "read"
+        if use != "left out" and (
+            item.paths or use == "read" or item.described)
     ]
 
 
@@ -512,8 +513,9 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
     Returns
     -------
     list[str]
-        For each document, ``read`` if the request asks for what is in it, or
-        empty if its words do not tell.
+        For each document, ``read`` if the request asks for what is in it,
+        ``left out`` as in "all papers except A", or empty if its words do not
+        tell.
 
     """
     sign = _USE.THE_DOCUMENT
@@ -536,6 +538,7 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
         for use, pattern, applies in (
             ("read", _USE.READS,
              not tells and not only_named and len(uses) < asked),
+            ("left out", _USE.LEFT_OUT, True),
         ):
             for match in pattern.finditer(sentence) if applies else ():
                 for number in range(sentence.count(sign, 0, match.start()),

@@ -1,10 +1,12 @@
 """Recognize in English what a request does with the documents it names.
 
-A request can name a file without asking for what is in it: "Which function
-writes report.pdf?" is about a file that need not be there.
+A request can name a document without asking for what is in it: "all papers
+except A" leaves it out, and "Which function writes report.pdf?" is about a
+file that need not be there.
 
 Key Features
 ------------
+- Documents that a request leaves out.
 - Files that a request asks to read, and files that it only talks about.
 
 Module Structure
@@ -16,8 +18,8 @@ They are tried on one sentence at a time.
 
 Examples
 --------
->>> from kilin.languages.en.document_use import READS, THE_DOCUMENT
->>> READS.search(f"What does {THE_DOCUMENT} say?") is not None
+>>> from kilin.languages.en.document_use import LEFT_OUT, THE_DOCUMENT
+>>> LEFT_OUT.search(f"Summarize all papers except {THE_DOCUMENT}") is not None
 True
 
 """
@@ -28,7 +30,7 @@ import re
 from typing import Final
 
 __all__ = [
-    "HANDLES_FILES", "QUOTED", "READS", "SENTENCE", "TEXT_FOLLOWS",
+    "HANDLES_FILES", "LEFT_OUT", "QUOTED", "READS", "SENTENCE", "TEXT_FOLLOWS",
     "THE_DOCUMENT",
 ]
 
@@ -51,6 +53,15 @@ _THE: Final[str] = (
 )
 # One or more documents: "A, B and C".
 _THESE: Final[str] = rf"{_THE}\0(?:(?:,\s+|,?\s+(?:and|or)\s+){_THE}\0)*"
+
+# "All papers except A and B", "Do not cite A".
+LEFT_OUT: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b(?:except(?:ing|\s+for)?|excluding|besides|(?:other|rather)\s+than"
+    r"|(?:apart|aside)\s+from|instead\s+of|ignor(?:e|ing)|leav(?:e|ing)\s+out"
+    r"|omit(?:ting)?|skip(?:ping)?|without(?:\s+(?:citing|discussing"
+    r"|mentioning|reading|using))?)|(?:\b(?:never|not)|n't)(?:\s+(?:cite"
+    rf"|consider|discuss|include|mention|quote|read|refer\s+to|use))?)"
+    rf"\s+{_THESE}", _I)
 
 # A request to read a file: "Summarize A", "What does A say?", "the abstract
 # of A".

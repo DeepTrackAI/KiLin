@@ -551,9 +551,11 @@ hypothetical extra.bib") is a topic, not a document to read; "Read the
 missing file notes.pdf" still names one.
 
 Named and described targets are combined, and a resolved scope is restricted
-to them. A comparison retains all reliably identified sources, including the
-earlier turn's document when the question says "it", or its documents when it
-says "both papers". What else they are compared with can be anywhere in the
+to them. A document that the request leaves out is none of them: "Summarize all
+papers except A" searches the project, and the question tells the model to
+leave A out. A comparison retains all reliably identified sources, including
+the earlier turn's document when the question says "it", or its documents when
+it says "both papers". What else they are compared with can be anywhere in the
 project. The scope is then *preferred*: these documents come first, and the
 others are searched too.
 
