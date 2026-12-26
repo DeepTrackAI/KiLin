@@ -180,6 +180,7 @@ from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
 )
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
@@ -1287,7 +1288,8 @@ def run(
 
     answer, quoted = chat_answer(report, settings.max_listed, saved)
     context.done(
-        f"Checked {len(report.entries)} references of {path.name}",
+        f"Checked {number_of(len(report.entries), 'reference')} of "
+        f"{path.name}",
         evidence_count=len(quoted),
     )
     evidence = tuple(
@@ -1437,7 +1439,9 @@ def _lookup(
     chosen = missing[:quick] if choice == PLAN_CHOICE_QUICK else missing
     records = {entry.number: entry.text for entry in chosen}
     permission = LookupPermission(tuple(records))
-    context.progress(f"Resolving {len(records)} references online")
+    context.progress(
+        f"Resolving {number_of(len(records), 'reference')} online"
+    )
     resolved = resolve_links(records, permission)
     context.trace.emit(
         "tool.reference_check.lookup",
@@ -1584,16 +1588,18 @@ def _verify(
     possible = planned_calls(limit)
     normal = limit + focus
     summary = (
-        f"Check {limit} of {len(claims)} claims of {report.paper.name} "
-        f"against {files} cited papers; up to {normal} model requests "
-        f"before second looks, or {possible} with all second looks."
+        f"Check {limit} of {number_of(len(claims), 'claim')} of "
+        f"{report.paper.name} against {number_of(files, 'cited paper')}; "
+        f"up to {number_of(normal, 'model request')} before second looks, "
+        f"or {possible} with all second looks."
     )
     plan = ToolPlan(
         tool="reference_check",
         summary=summary,
         scope=(
             f"Sentences citing a reference whose file is in the project; "
-            f"{settings.passages} passages of the cited paper per claim."
+            f"{number_of(settings.passages, 'passage')} of the cited paper "
+            "per claim."
         ),
         items=len(claims),
         batches=planned_calls(len(claims)),
@@ -1601,7 +1607,7 @@ def _verify(
         estimated_seconds=possible * _claim_seconds(settings),
         quick_items=quick,
         quick_seconds=planned_calls(quick) * _claim_seconds(settings),
-        quick_label=f"The first {quick} claims",
+        quick_label=f"The first {number_of(quick, 'claim')}",
         details=(
             "Estimated model time without second looks: "
             f"{normal * _claim_seconds(settings):.1f} seconds; "
@@ -1876,7 +1882,7 @@ def _second_look(
         return first, False
 
     context.progress(
-        f"Reading {len(more)} more passages for reference "
+        f"Reading {number_of(len(more), 'more passage')} for reference "
         f"[{first.claim.number}]"
     )
     second = verify_claim(first.claim, more, ask_model)

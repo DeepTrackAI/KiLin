@@ -126,7 +126,7 @@ from kilin.tools._shared.long_lists import (
 )
 from kilin.tools._shared.model_results import reply_object, selected_numbers
 from kilin.tools._shared.paths import short_names
-from kilin.tools._shared.planning import pack
+from kilin.tools._shared.planning import all_of, number_of, pack
 from kilin.tools._shared.search_sources import (
     resolved_search_sources, unindexed_sources,
 )
@@ -415,13 +415,13 @@ def run(
     plan = ToolPlan(
         tool="find_passages",
         summary=(
-            f"Read all {len(sentences)} sentences in {files} files and list "
-            f"the ones about “{topic}”."
+            f"Read {all_of(len(sentences), 'sentence')} in "
+            f"{number_of(files, 'file')} and list the ones about “{topic}”."
         ),
         scope=(
             ", ".join(path.name for path in scope)
             if scope
-            else f"All {files} indexed files"
+            else all_of(files, "indexed file").capitalize()
         ),
         items=len(sentences),
         batches=len(batches),
@@ -467,7 +467,8 @@ def run(
         summary["exact_terms"] = list(terms)
     sources.validate()
     context.done(
-        f"Found {len(found)} sentences", evidence_count=len(found)
+        f"Found {number_of(len(found), 'sentence')}",
+        evidence_count=len(found),
     )
 
     # Files are listed when the user asked for files and more than one

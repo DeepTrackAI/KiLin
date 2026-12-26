@@ -96,6 +96,7 @@ from kilin.tools import (
     require_source_services,
 )
 from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
@@ -252,8 +253,7 @@ def run(
     clue = _words(f"{request.question} {turn.answer}")
     items = _pick(turn, clue, settings.max_passages)
     context.progress(
-        f"Showing {len(items)} cited "
-        f"{'passage' if len(items) == 1 else 'passages'} from turn "
+        f"Showing {number_of(len(items), 'cited passage')} from turn "
         f"{turn.number}"
     )
     physical = require_source_services(
@@ -338,8 +338,7 @@ def run(
 
     services.validate()
     context.done(
-        f"Read {len(items)} cited "
-        f"{'passage' if len(items) == 1 else 'passages'}",
+        f"Read {number_of(len(items), 'cited passage')}",
         evidence_count=len(evidence),
     )
     system, prompt = explain_prompt(

@@ -128,6 +128,7 @@ from kilin.tools._shared.document_notes import (
     take_notes,
 )
 from kilin.tools._shared.enough_evidence import rank_until_answered
+from kilin.tools._shared.planning import all_of, number_of
 from kilin.tools._shared.search_sources import (
     linked_parents, resolved_search_sources, search_policies,
     unindexed_sources,
@@ -391,7 +392,7 @@ def run(
     plan = ToolPlan(
         tool="find_fact",
         summary=(
-            f"Read all {len(passages.chunks)} passages of "
+            f"Read {all_of(len(passages.chunks), 'passage')} of "
             + (passages.files[0].name if len(passages.files) == 1
                else f"{len(passages.files)} files")
             + " to find the answer."
@@ -457,10 +458,10 @@ def run(
     )
     sources.validate()
     answer, worded = link_worded_citations(answer, citable)
-    number_of = {index: number for number, index in reading.numbering.items()}
+    numbers = {index: number for number, index in reading.numbering.items()}
     answer, quotes = quote_citations(
         answer,
-        {number_of[index]: passages.texts[index] for index in reading.given},
+        {numbers[index]: passages.texts[index] for index in reading.given},
     )
     citations = inspect_citations(answer, len(reading.numbering))
     note = ""
@@ -770,8 +771,7 @@ def _quick_ranked(
 
     ranked = min(len(ranking), context.retrieval_count)
     note = (
-        f"From the {ranked} best-ranked "
-        f"{'passage' if ranked == 1 else 'passages'}; may miss a "
+        f"From the {number_of(ranked, 'best-ranked passage')}; may miss a "
         "fact stated elsewhere"
     )
     if missing:
@@ -786,7 +786,7 @@ def _quick_ranked(
         calls=0,
     )
     if settings.extra_searches and len(ranking) > ranked:
-        note += f"; may inspect up to {len(potential)} passages"
+        note += f"; may inspect up to {number_of(len(potential), 'passage')}"
         seconds += _config.SPEED.seconds(settings.max_check_characters / 4)
     return _Quick(ranking, (), (), missing, [], [], len(potential), seconds,
                   "Quick answer", note)
@@ -1136,7 +1136,7 @@ def _plan_scope(
         )
     if scope and len(files) == 1:
         return f"{files[0].name} ({why})"
-    return f"All {len(files)} indexed files"
+    return all_of(len(files), "indexed file").capitalize()
 
 
 def _estimate(

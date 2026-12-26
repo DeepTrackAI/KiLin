@@ -104,6 +104,7 @@ from kilin.tools._shared.document_notes import (
 from kilin.tools._shared.group_reading import (
     bind_group, choose_group, reading_policy, role_fields,
 )
+from kilin.tools._shared.planning import all_of, number_of
 from kilin.tools._shared.search_sources import (
     resolve_tool_documents, record_resolution,
 )
@@ -391,8 +392,8 @@ def run(
     plan = ToolPlan(
         tool="batch_review",
         summary=(
-            f"Read all {len(passages)} passages for {name} in "
-            f"{len(parts)} parts, then answer from the notes."
+            f"Read {all_of(len(passages), 'passage')} for {name} in "
+            f"{number_of(len(parts), 'part')}, then answer from the notes."
         ),
         scope=f"{reading.anchor.as_posix()} ({reading.reason})",
         items=len(passages),

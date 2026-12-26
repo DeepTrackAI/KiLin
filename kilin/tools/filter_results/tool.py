@@ -82,7 +82,7 @@ from kilin.tools import (
 )
 from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
 from kilin.tools._shared.model_results import selected_numbers
-from kilin.tools._shared.planning import pack
+from kilin.tools._shared.planning import number_of, pack
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -231,7 +231,8 @@ def run(
     failures: list[dict[str, object]] = []
     for index, batch in enumerate(batches, start=1):
         context.progress(
-            f"Judging the {len(items)} items of turn {turn.number} "
+            f"Judging the {number_of(len(items), 'item')} of turn "
+            f"{turn.number} "
             f"(batch {index} of {len(batches)})"
         )
         system, prompt = filter_prompt(request.question, batch)

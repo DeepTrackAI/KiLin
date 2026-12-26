@@ -62,6 +62,7 @@ from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolResult, ToolSourceServices,
 )
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.search_sources import (
     resolved_search_sources, unindexed_sources,
 )
@@ -443,7 +444,8 @@ def collect_mentions(
     context.progress(
         f"Scanning {scope[0].name} for {listed}"
         if len(scope) == 1
-        else f"Scanning {len(scope) or len(indexed)} files for {listed}"
+        else f"Scanning {number_of(len(scope) or len(indexed), 'file')} "
+        f"for {listed}"
     )
     with trace.span(
         "tool.scan",

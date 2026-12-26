@@ -84,6 +84,7 @@ from kilin.tools._shared.mentions import (
     mention_snippet,
 )
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES, scan_fields,
 )
@@ -224,9 +225,9 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    noun = "mention" if len(scan.mentions) == 1 else "mentions"
     context.done(
-        f"Found {len(scan.mentions)} {noun} in {len(scan.counts())} files",
+        f"Found {number_of(len(scan.mentions), 'mention')} in "
+        f"{number_of(len(scan.counts()), 'file')}",
         evidence_count=len(evidence),
     )
     return ToolResult(answer, evidence, summary)

@@ -20,8 +20,10 @@ from kilin.tools._shared.planning import (
     CONFIRMATION_NEVER,
     ModelSpeed,
     ToolPlan,
+    all_of,
     ask_choice,
     confirm_plan,
+    number_of,
     pack,
     read_speed,
 )
@@ -140,6 +142,14 @@ class TestInteractionRecording(unittest.TestCase):
 
 
 class TestPartsAndTime(unittest.TestCase):
+
+    def test_one_and_several(self):
+        self.assertEqual(
+            [number_of(number, "cited file") for number in (0, 1, 2)],
+            ["0 cited files", "1 cited file", "2 cited files"],
+        )
+        self.assertEqual([all_of(number, "file") for number in (1, 2)],
+                         ["the only file", "all 2 files"])
 
     def test_items_fill_parts_in_their_order(self):
         """A part takes items up to its limit, and at least one."""

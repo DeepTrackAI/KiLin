@@ -88,6 +88,7 @@ from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.group_reading import (
     choose_group, reading_policy, role_fields,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
 
 __all__ = [
@@ -306,7 +307,7 @@ def run(
                           (), summary)
     chosen.validate()
     context.done(
-        f"Read {len(chunks)} passages for {path.name}",
+        f"Read {number_of(len(chunks), 'passage')} for {path.name}",
         evidence_count=len(chunks),
     )
 

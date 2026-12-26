@@ -70,6 +70,7 @@ from kilin.tools import (
     check_int,
     reject_unknown,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -189,7 +190,9 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    context.done(f"Listed {len(examples)} examples", evidence_count=0)
+    context.done(
+        f"Listed {number_of(len(examples), 'example')}", evidence_count=0
+    )
     return ToolResult("\n".join(lines), (), summary)
 
 

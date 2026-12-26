@@ -98,6 +98,7 @@ from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
 )
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.search_sources import (
     resolve_tool_documents, record_resolution, discover_documents,
 )
@@ -439,9 +440,7 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         completion = "Completed deterministic checks; model work cancelled"
     elif review.checked == review.requested:
-        amount = len(paragraphs)
-        unit = "paragraph" if amount == 1 else "paragraphs"
-        completion = f"Checked {amount} {unit}"
+        completion = f"Checked {number_of(len(paragraphs), 'paragraph')}"
     else:
         completion = (
             f"Completed {review.checked} of {review.requested} model checks"
@@ -555,11 +554,11 @@ def _plan(
     return ToolPlan(
         tool="writing_check",
         summary=(
-            f"Check {paragraphs} paragraphs of {scope.label} of "
+            f"Check {number_of(paragraphs, 'paragraph')} of {scope.label} of "
             f"{path.name} for {' and '.join(levels)}, one model call per "
             "paragraph and check"
             + (", plus one to describe the document" if use_brief else "")
-            + f"; at most {settings.max_model_calls} model calls"
+            + f"; at most {number_of(settings.max_model_calls, 'model call')}"
             + "."
         ),
         scope=f"{scope.label}; acronyms, terms and spelling checked "
@@ -572,7 +571,8 @@ def _plan(
         quick_seconds=min(
             quick + int(use_brief), settings.max_model_calls
         ) * _call_seconds(),
-        quick_label=f"Grammar of the first {quick} paragraphs",
+        quick_label="Grammar of the first "
+        + number_of(quick, "paragraph"),
     )
 
 
@@ -973,8 +973,9 @@ def _rewrite(
     if summary.get("failure"):
         completion = f"Rewrite failed at line {line}"
     elif kept:
-        noun = "rewrite" if len(kept) == 1 else "rewrites"
-        completion = f"Proposed {len(kept)} {noun} for line {line}"
+        completion = (
+            f"Proposed {number_of(len(kept), 'rewrite')} for line {line}"
+        )
     else:
         completion = f"No acceptable rewrite for line {line}"
     source.raw.validate()

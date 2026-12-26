@@ -153,7 +153,8 @@ class TestClassification(unittest.TestCase):
                           result.summary["not_sent"]), (3, 1))
         self.assertIn("1 mention was not sent", result.answer)
         plan = self.context.confirm.call_args.args[0]
-        self.assertIn("leaves 1 mentions", " ".join(plan.details))
+        self.assertIn("leaves 1 mention unclassified",
+                      " ".join(plan.details))
         result = self._run(max_listed=1)
         self.assertEqual(len(result.evidence), 1)
         self.assertIn("Listed 1 of 4", result.answer)

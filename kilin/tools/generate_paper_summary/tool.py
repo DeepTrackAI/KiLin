@@ -215,6 +215,7 @@ from kilin.tools._shared.outputs import (
     save_output_file,
     staged_output_file,
 )
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.references import (
     reference_entries,
 )
@@ -1724,8 +1725,9 @@ def _plan(
         tool="generate_paper_summary",
         summary=(
             f"Summarize {path.name} as a {template.title}: read "
-            f"{len(texts)} passages in {len(parts)} parts, then write "
-            f"{len(template.sections)} sections."
+            f"{number_of(len(texts), 'passage')} in "
+            f"{number_of(len(parts), 'part')}, then write "
+            f"{number_of(len(template.sections), 'section')}."
         ),
         scope=f"{path.as_posix()} ({chosen.reason})",
         items=len(texts),

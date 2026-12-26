@@ -107,7 +107,7 @@ from kilin.tools._shared.mentions import (
 )
 from kilin.tools._shared.model_results import reply_object
 from kilin.tools._shared.paths import short_names
-from kilin.tools._shared.planning import pack
+from kilin.tools._shared.planning import all_of, number_of, pack
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields,
@@ -315,16 +315,17 @@ def run(
         left = len(scan.mentions) - sum(len(batch) for batch in to_run)
         details.append(
             f"The model-call limit ({settings.max_model_calls}) leaves "
-            f"{left} mentions unclassified."
+            f"{number_of(left, 'mention')} unclassified."
         )
     plan = ToolPlan(
         tool="batch_classify",
         summary=(
-            f"Classify {len(scan.mentions)} mentions of {listed} into "
+            f"Classify {number_of(len(scan.mentions), 'mention')} of "
+            f"{listed} into "
             f"{len(categories)} categories with the answering model."
         ),
         scope=found.scope_note
-        or f"All {len(scan.files_scanned)} indexed files.",
+        or all_of(len(scan.files_scanned), "indexed file").capitalize() + ".",
         items=len(scan.mentions),
         batches=len(batches),
         batches_to_run=len(to_run),

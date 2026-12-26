@@ -77,6 +77,7 @@ from kilin.tools import (
     reject_unknown,
 )
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -283,7 +284,9 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    context.done(f"Counted {len(files)} files", evidence_count=0)
+    context.done(
+        f"Counted {number_of(len(files), 'file')}", evidence_count=0
+    )
     answer = "\n".join(lines) if files else _WORDS.NO_FILES
     return ToolResult(answer, (), summary)
 

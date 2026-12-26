@@ -93,6 +93,10 @@ Module Structure
 
     The expected time of model calls, from the estimates of a tool.
 
+- ``number_of`` and ``all_of``
+
+    Words for one and for several in a plan or a progress message.
+
 Examples
 --------
 >>> from kilin.tools._shared.planning import (
@@ -139,9 +143,11 @@ __all__ = [
     "ModelSpeed",
     "PlanChoice",
     "ToolPlan",
+    "all_of",
     "ask_choice",
     "confirm_plan",
     "needs_confirmation",
+    "number_of",
     "pack",
     "read_speed",
 ]
@@ -246,6 +252,47 @@ class ToolPlan:
         if self.operation == "model":
             data.pop("operation")
         return data
+
+
+def number_of(number: int, noun: str) -> str:
+    """Write a number with its noun in a plan or a progress message.
+
+    Parameters
+    ----------
+    number: int
+        The number.
+    noun: str
+        The noun for one, whose plural ends in "s".
+
+    Returns
+    -------
+    str
+        "1 indexed file" or "3 indexed files".
+
+    """
+
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def all_of(number: int, noun: str) -> str:
+    """Name everything of a kind in a plan.
+
+    Parameters
+    ----------
+    number: int
+        How many there are.
+    noun: str
+        The noun for one, whose plural ends in "s".
+
+    Returns
+    -------
+    str
+        "the only indexed file" or "all 3 indexed files".
+
+    """
+
+    return (f"the only {noun}" if number == 1
+            else f"all {number_of(number, noun)}")
 
 
 def needs_confirmation(

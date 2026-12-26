@@ -158,6 +158,7 @@ from kilin.tools._shared.claims import (
 from kilin.tools._shared.group_reading import (
     group_passages, reading_policy, role_fields,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -873,17 +874,17 @@ def run(
     plan = ToolPlan(
         tool="suggest_reference",
         summary=(
-            f"Check whether the {len(files)} papers most related to the "
-            "statement support it, one model call each."
+            f"Check {number_of(len(files), 'paper')} for support of the "
+            "statement, the most related first, one model call each."
         ),
-        scope=f"{settings.passages} passages of each paper.",
+        scope=f"{number_of(settings.passages, 'passage')} of each paper.",
         items=len(files),
         batches=len(files),
         batches_to_run=len(files),
         estimated_seconds=len(files) * _paper_seconds(settings),
         quick_items=quick,
         quick_seconds=quick * _paper_seconds(settings),
-        quick_label=f"The {quick} most related papers",
+        quick_label=f"The {number_of(quick, 'most related paper')}",
     )
     choice, _asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
@@ -979,7 +980,8 @@ def run(
         }
     )
     context.done(
-        f"Checked {len(supports)} papers", evidence_count=len(quoted)
+        f"Checked {number_of(len(supports), 'paper')}",
+        evidence_count=len(quoted),
     )
     evidence = tuple(
         _chunk_evidence(chunk, number)
