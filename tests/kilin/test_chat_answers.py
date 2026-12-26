@@ -342,7 +342,6 @@ class TestLists(ChatAnswerFixture):
         self._save("Laser", self.laser)
         for message in ("What have we decided so far?",
                         "What have we decided in this project?",
-                        "What did I ask you to remember?",
                         "Summarize this chat in two sentences."):
             with self.subTest(message=message):
                 self.assertIsNone(self._answer(message, "Laser"))
@@ -407,6 +406,25 @@ class TestAlwaysRemembered(ChatAnswerFixture):
         self._remember("Bats", 5, self.PROJECT)
         self.assertIn(self.SHORT, self._answer(
             "What have we decided?", "Bats").text)
+
+    def test_nothing_is_remembered_yet(self) -> None:
+        for number in (2, 5):
+            self.store.forget(_uuid(number), "user")
+        for question, place in (
+            ("What did I ask you to remember?", "this chat"),
+            ("What did I ask you to remember in this project?",
+             "this project"),
+        ):
+            answer = self._answer(question, "Laser")
+            self.assertTrue(answer.text.startswith(
+                "You have not asked me to remember anything in "
+                f"{place} yet."), answer.text)
+            self.assertEqual((answer.references, answer.numbers), ((), ()))
+        # These can be about something else.
+        for question in ("What should you avoid?",
+                         "Which rules do you follow?"):
+            with self.subTest(question=question):
+                self.assertIsNone(self._answer(question, "Laser"))
 
     def test_decisions_of_the_project(self) -> None:
         question = "Which decisions have we made in this project?"

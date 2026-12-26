@@ -5,8 +5,8 @@ answers it with a fixed text that repeats the user's words. No model is called
 and nothing is searched. A message that also asks for something is answered as
 usual, and its sentence is remembered next to that.
 
-Every later answer that a model writes gets the entries as a list, once, in
-the user's words. What the user settled is no document's statement, and a
+Every later answer that a model writes gets the entries as a list, in the
+user's words. What the user settled is no document's statement, and a
 model does not always keep the two apart. So the entries that a question is
 about are also shown below the answer, without a model.
 
@@ -63,7 +63,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 import re
 from typing import Final
@@ -102,6 +102,13 @@ REMEMBERING: Final[Intent] = Intent(
     memory_indexing="never", memory_read=False,
 )
 
+# The answer to "Remember that."
+_WHAT: Final[str] = (
+    "Nothing is remembered yet, because I can't tell which words you mean. "
+    "Click **Remember this** below your message or below an answer, or write "
+    "the sentence itself, for example \u201cRemember that the samples are "
+    "kept at 4 \u00b0C.\u201d"
+)
 # The list in a prompt. Its words are those of the tests with five models
 # (docs/answering_pipeline.md); a change needs new ones.
 _HEAD: Final[str] = "The user asked you to remember this, in these words:"
@@ -138,6 +145,14 @@ _WISHES_IN_INSTRUCTIONS: Final[frozenset[str]] = frozenset((
 # entry's words. A question is about an entry that has this share of its own.
 _REPEATED: Final[float] = 0.7
 _ASKED: Final[float] = 0.6
+# An answer overlooks an entry if one of its sentences has this share of the
+# words, but another number or date.
+_OVERLOOKED: Final[float] = 0.5
+_DATES: Final[frozenset[str]] = statement_terms(
+    "january february march april may june july august september october "
+    "november december monday tuesday wednesday thursday friday saturday "
+    "sunday"
+)
 _SENTENCES: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])[\"'\u201d\u2019)\]*_]*\s+|\n+")
 # Words that tell how something is remembered or asked, not what.
@@ -175,13 +190,14 @@ class Confirmation:
     Attributes
     ----------
     entries: tuple[Entry, ...]
-        At least one sentence, in the order of the message.
+        The sentences, in the order of the message. None for "Remember
+        that.", which does not say what is meant.
     asks: bool
         Whether the message also asks for something. It is then answered as
         usual, and this is not its answer.
     refused: bool
-        Whether they are not remembered, because the chat has too many
-        entries.
+        Whether nothing is remembered, because the chat has too many entries
+        or because there are none.
 
     """
 
@@ -335,12 +351,13 @@ class ListedEntry:
 
 
 def not_remembered(entries: Sequence[Entry]) -> str:
-    """Tell that a chat has too many entries.
+    """Tell that something is not remembered.
 
     Parameters
     ----------
     entries: Sequence[Entry]
-        Sentences that are not remembered.
+        Sentences that are not remembered, because the chat has too many
+        entries. Empty if the message does not say what is meant.
 
     Returns
     -------
@@ -349,6 +366,8 @@ def not_remembered(entries: Sequence[Entry]) -> str:
 
     """
 
+    if not entries:
+        return _WHAT
     words = ", ".join(_quoted(entry) for entry in entries)
     return f"This is not remembered: {words}\n\n{RememberedLimitError()}"
 
@@ -474,9 +493,10 @@ class PromptList:
         Returns
         -------
         PromptList
-            All entries, next to the question, for direct answers and for
-            tools that answer a question. Only the wishes for tools whose
-            text says or rewrites what a document says, and for small talk.
+            All entries, next to the question, for tools that answer a
+            question, and for direct answers in the instructions as well.
+            Only the wishes for tools whose text says or rewrites what a
+            document says, and for small talk.
             Nothing for tools that write no text of their own.
 
         """
@@ -494,7 +514,10 @@ class PromptList:
             return cls(entries, wishes, _written(wishes, wishes=True))
         if tool in _BUILTIN_TOOL_ORDER and tool not in _ANSWERING_TOOLS:
             return cls(entries)
-        return cls(entries, entries, _written(entries, wishes=False))
+        text = _written(entries, wishes=False)
+        # A direct answer follows it much better with the list in both places
+        # (docs/answering_pipeline.md).
+        return cls(entries, entries, text, text if tool is None else "")
 
     @property
     def wishes(self) -> str:
@@ -541,9 +564,10 @@ def concerning(
     Returns
     -------
     tuple[str, ...]
-        What the user settled and the question asks about, or a sentence of
-        the answer repeats. Wishes about the answers are left out: they are
-        about every question.
+        What the user settled and the question asks about, or the answer
+        repeats or overlooks: "from April to October" for "in March, not in
+        April". Wishes about the answers are left out: they are about every
+        question.
 
     Notes
     -----
@@ -562,9 +586,41 @@ def concerning(
             continue
         if (len(terms & asked) >= _ASKED * max(len(asked), 1)
                 or any(_weight(terms & sentence) >= _REPEATED * _weight(terms)
-                       for sentence in said)):
+                       for sentence in said)
+                or terms & asked and any(
+                    _overlooks(sentence, terms, asked) for sentence in said)):
             found.append(entry)
     return tuple(found)
+
+
+def _overlooks(
+    sentence: Set[str], entry: Set[str], asked: Set[str],
+) -> bool:
+    """Tell whether a sentence says something else than an entry.
+
+    Parameters
+    ----------
+    sentence: Set[str]
+        Words and numbers of a sentence of an answer.
+    entry: Set[str]
+        Those of the entry.
+    asked: Set[str]
+        Those of the question.
+
+    Returns
+    -------
+    bool
+        True if the sentence has much of the entry, not only what was asked,
+        and each of them has a number or a date that the other one lacks.
+
+    """
+
+    here, there = ({term for term in terms
+                    if term[0].isdigit() or term in _DATES}
+                   for terms in (sentence, entry))
+    return (len(entry & sentence) >= max(2, _OVERLOOKED * len(entry))
+            and bool((entry & sentence) - asked)
+            and bool(here - there) and bool(there - here))
 
 
 def _weight(terms: Iterable[str]) -> int:

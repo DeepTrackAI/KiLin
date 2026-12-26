@@ -92,6 +92,13 @@ _CLOSING: Final[str] = (
     "You can also ask your own question in your own words; I pick the "
     "right kind of request for it."
 )
+# What else is worth to know, whatever the project type.
+_REMEMBERS: Final[str] = (
+    "I also remember what you tell me: write \u201cFrom now on, answer in "
+    "short sentences.\u201d or \u201cWe decided to use the 532 nm "
+    "laser.\u201d, or click **Remember this** below a message or an answer. "
+    "It then holds in this chat, or in the whole project if you choose so."
+)
 _MORE_SOURCES: Final[str] = "To add more files:"
 # How to add and remove files; ends every answer.
 _FILE_STEPS: Final[tuple[str, ...]] = (
@@ -222,7 +229,8 @@ def run(
             f"- **{_label(intent)}**: {question}"
             for intent, question in examples
         ]
-        lines += ["", _CLOSING, "", _MORE_SOURCES, "", *_FILE_STEPS]
+        lines += ["", _CLOSING, "", _REMEMBERS, "", _MORE_SOURCES, "",
+                  *_FILE_STEPS]
     else:
         lines = [
             _NO_EXAMPLES if has_sources else _NO_SOURCES,

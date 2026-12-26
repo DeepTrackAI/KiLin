@@ -535,7 +535,7 @@ The dedicated **Memory** tab contains the project-wide conversation
 memory policy and index status. Controls select automatic user-question
 and assistant-answer inclusion, bound retrieved memory hits and token budget,
 and configure exclusion of disliked answers from ordinary chat context.
-**Manage remembered messages** lists active saved messages, including
+**Manage saved messages** lists active saved messages, including
 currently excluded entries, with eligibility status and a short preview.
 Exclude/Restore updates one message without changing its saved reaction or
 removing it from the underlying conversation; restoring respects all other
@@ -544,7 +544,7 @@ does not load embeddings or rebuild source indexes. Index changes take
 effect on the next memory synchronization.
 Memory is enabled by default for new Writing, both Brainstorming types,
 and Reviewing projects, and disabled by default for Code and Literature.
-The memory icon beneath an answer opens remembered messages, with
+The memory icon beneath an answer opens the earlier messages it was given, with
 questions on the right and answers on the left. On expansion, the GUI reads
 question text from the saved conversation (displaying at most 160
 characters, including an ellipsis if shortened) and complete available
@@ -818,10 +818,12 @@ If your message also asks something, it is answered, and your words count alread
 answer. **Always remembered**, at the top of the outline and of the overview, lists
 everything with the same buttons. The icon **Remember this** below a message does the
 same as writing it; below an answer it keeps the sentence that KíLín saved with it, which
-you then see. If two entries contradict each other, the later one counts, and what you ask
-for in a message always wins. Below an answer that uses something you decided, KíLín shows
-your own words, so that you can tell them from what the documents say. Up to 40 entries
-hold in a chat. The sentences are recognized in English; for other languages use the icon.
+you then see. If two entries contradict each other, the later one counts. What you ask for
+in a message should come first, but a model does not always do that: with "Never use
+lists", a request for a list can be answered without one. Then remove the entry. Below an
+answer that uses something you decided, KíLín shows your own words, so that you can tell
+them from what the documents say. Up to 40 entries hold in a chat. The sentences are
+recognized in English; for other languages use the icon.
 The [core](../../docs/answering_pipeline.md#what-is-remembered) tells more.
 
 Questions about the chat, such as *"Which laser did we choose?"*, *"What is still

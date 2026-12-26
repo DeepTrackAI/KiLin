@@ -24,7 +24,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | --- | --- | --- | --- |
 | [`kilin/__init__.py`](../kilin/__init__.py) | Expose the package-level KíLín API. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/_chat_context.py`](../kilin/_chat_context.py) | Select and render deterministic bounded same-chat excerpts without inference or persistence. | [Answering pipeline](answering_pipeline.md) | [Compact context tests](../tests/kilin/test__chat_context.py), [Direct answering tests](../tests/kilin/test_rag__compact_context.py) |
-| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Match the words of a finished answer with its evidence: add missing citations, and remove those behind what the user has settled. Correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
+| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Match the words of a finished answer with its evidence: add missing citations, and correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
@@ -34,6 +34,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_seeds.py`](../kilin/_seeds.py) | Draw, read and calculate the seeds of projects and turns. | [Model management](model_management.md#seeds-of-projects-and-turns) | [Seed tests](../tests/kilin/test__seeds.py) |
+| [`kilin/_settled_citations.py`](../kilin/_settled_citations.py) | Remove source numbers behind what the user has settled. | [Answering pipeline](answering_pipeline.md#in-later-answers) | [Settled citation tests](../tests/kilin/test__settled_citations.py) |
 | [`kilin/_source_access.py`](../kilin/_source_access.py) | Resolve authorized source files within a project workspace. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_tool_sources.py`](../kilin/_tool_sources.py) | Bind tool source services to a captured generation. | [Plugin API](PLUGIN_API.md) | [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_source_discovery.py`](../kilin/_source_discovery.py) | Reconcile deterministic relationships under accepted project settings. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
@@ -296,6 +297,17 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/replay_management.py`](../kilin/system_testing/replay_management.py) | Manage retained and fresh replays and record execution provenance. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_first_divergence.py`](../kilin/system_testing/_first_divergence.py) | Locate the first observed difference in an aligned system-test replay. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_comparison_report.py`](../kilin/system_testing/_comparison_report.py) | Render and publish sibling JSON and Markdown comparison reports. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/recipe_support.py`](../kilin/system_testing/recipe_support.py) | Steps and checks that the recipes of a suite have in common. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recipe_support.py) |
+| [`kilin/system_testing/source_contracts.py`](../kilin/system_testing/source_contracts.py) | Check in a recording which source files its answers were allowed to use. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_source_contracts.py) |
+| [`kilin/system_testing/recorded_contracts.py`](../kilin/system_testing/recorded_contracts.py) | Check in a recording what holds for its answers whatever a model writes. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recorded_contracts.py) |
+| [`kilin/system_testing/baseline.py`](../kilin/system_testing/baseline.py) | Certify that references were recorded by one particular KíLín. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_baseline.py) |
+| [`kilin/system_testing/isolation.py`](../kilin/system_testing/isolation.py) | Keep system tests apart from the user's own settings and plugins. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_isolation.py) |
+| [`kilin/system_testing/suite.py`](../kilin/system_testing/suite.py) | Describe what is special to one test suite. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_suite.py) |
+| [`kilin/system_testing/recipes.py`](../kilin/system_testing/recipes.py) | Record the references of a suite with its recipes, and check them. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_recipes.py) |
+| [`kilin/system_testing/check.py`](../kilin/system_testing/check.py) | Check the recipes and input files of a suite before a run. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_check.py) |
+| [`kilin/system_testing/clearing.py`](../kilin/system_testing/clearing.py) | Remove what a suite has recorded, replayed or written. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_clearing.py) |
+| [`kilin/system_testing/transcript_review.py`](../kilin/system_testing/transcript_review.py) | Show a form in a notebook to comment on recorded answers. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_transcript_review.py) |
+| [`kilin/system_testing/suite_run.py`](../kilin/system_testing/suite_run.py) | Run the experiments of a suite, and summarize the run. | [System testing](system_testing.md) | [Unit tests](../tests/kilin/system_testing/test_suite_run.py) |
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/analysis.py`](../kilin/system_testing/analysis.py) | Render saved comparison snapshots and diagnostics with verified local trace references. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -318,7 +330,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 18 |
+| Answering pipeline | 19 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
@@ -332,14 +344,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 29 |
+| System testing | 40 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 291.**
+**Total production Python modules: 303.**
 
 ## Non-Python resources and UI assets
 

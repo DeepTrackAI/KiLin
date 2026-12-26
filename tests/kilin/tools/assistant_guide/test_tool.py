@@ -104,6 +104,10 @@ class TestAssistantGuide(unittest.TestCase):
         self.assertIn("**sources** in the Workspace panel", answer)
         self.assertIn("**Delete**", answer)
 
+    def test_examples_are_followed_by_what_can_be_remembered(self) -> None:
+        self.assertIn("\n\nI also remember what you tell me: ",
+                      _answer(_context(lambda: SUGGESTIONS)))
+
     def test_file_questions_get_only_the_steps(self) -> None:
         """Answer a question about files without the list of examples."""
 

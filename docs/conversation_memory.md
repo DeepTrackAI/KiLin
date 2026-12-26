@@ -320,7 +320,7 @@ The answering prompt keeps **four distinct context channels**:
   citations are removed without inserting replacement placeholders.
 - **Compact chat context:** Bounded saved question/answer excerpts from the
   current branch, including eligible older turns under the relevant
-  policy. Exact restored turns and exact remembered UUIDs are excluded.
+  policy. Exact restored turns and exact retrieved UUIDs are excluded.
   This optional direct-answer section uses the existing history policy,
   not the separate long-term memory-index eligibility policy. It is not
   a cross-chat search or a newly generated semantic summary.
@@ -380,7 +380,7 @@ that a claim was validated or a conclusion accepted. No match means that the
 available eligible project memory cannot verify a discussion, **not** that
 no discussion ever occurred. Messages hidden by policies, exclusions, or
 incomplete/archived records cannot establish a match. History lookup uses
-no source-document search and cannot turn remembered material into source
+no source-document search and cannot turn retrieved messages into source
 evidence. It retains the existing memory budget and provenance navigation.
 
 Both retrieval paths select **eligible question–answer pairs** by shared
@@ -438,7 +438,7 @@ unselected controls remain outlined. This reflects confirmed feedback
 without changing the independent saved and reaction values.
 
 The dedicated **Memory** tab edits global memory policy and displays
-counts from the last saved derived index. Its **Manage remembered messages**
+counts from the last saved derived index. Its **Manage saved messages**
 section lists active saved questions and answers in pages, including those
 not currently indexed, with short text previews and a state (Eligible,
 Excluded, Disliked, or Not indexed by policy). A per-message Exclude/Restore

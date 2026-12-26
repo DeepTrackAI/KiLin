@@ -984,23 +984,185 @@ experiments still requires the configured KíLín backend and models.
 
 ## A test suite of your own
 
-A suite is a repository with experiments that matter to its authors: their
-documents, their project types and tools, their own idea of what a baseline is.
-KíLín provides what every suite needs and knows nothing about a particular one.
+A suite is a folder with experiments that matter to you: your documents, your
+questions, and your project types and tools if you have some. After a change of
+KíLín, of a model or of a setting it shows you what has changed in the answers.
+KíLín has all the code that a suite needs. [`examples/system_tests/`](../examples/system_tests/)
+is a small complete suite that you can copy.
 
-| KíLín | The suite |
+| Path | What it is | Who writes it |
+| --- | --- | --- |
+| `workspaces/<name>_generator.ipynb` | The recipe: what the experiment does | You |
+| `workspaces/<name>_fixtures/` | Its documents and other input files | You |
+| `workspaces/GENERATOR_FIXTURES.md` | Fingerprints of the input files (optional) | You |
+| `suite.py` | What must hold, whatever a model writes (optional) | You |
+| `run_all.ipynb` | Your settings, and a few calls | You |
+| `workspaces/<name>_original/`, `<name>_reference.json` | The reference and its receipt | The first run |
+| `workspaces/<name>_replay/`, `_comparison.*`, `_analysis.md` | The last replay, and what is different | Every run |
+| `transcripts/` | Both, side by side, for people to read | Every run |
+| `comments/` | What reviewers think of the answers | [The form](#reviewers-comments) |
+| `_run_bundles/` | One zip for each run | Every run |
+
+### Make a suite, step by step
+
+1. **Copy the example** to a folder beside the checkout of KíLín. The checkout has to be
+   [set up](../README.md#getting-started) with `setup/setup.sh` or, on Windows,
+   `setup/setup.ps1`, which also installs Jupyter. With a link, your suite uses the same
+   environment:
+
+   ```bash
+   ln -s ../KiLin/.venv .venv
+   uv run jupyter lab
+   ```
+
+   On Windows, `mklink /J .venv ..\KiLin\.venv` in the command prompt makes the link.
+2. **Write a recipe**, `workspaces/<name>_generator.ipynb`. Names usually begin with
+   a number (`030_two_papers`), because experiments run in alphabetical order. The
+   important part is a function that does what a user would do in the app:
+
+   ```python
+   def record(recorder):
+       """Ask about two papers, and go on in a second chat."""
+       recorder.open([FILES / "first.pdf", FILES / "second.pdf"])
+       recorder.ask("Q01", "Which method does first.pdf use?",
+                    source_names=("first.pdf",), terms=("interferometry",))
+       recorder.call(recorder.engine.create_conversation,
+                     expected="conversation_opened")
+       recorder.ask("Q02", "Compare the methods of both papers.")
+   ```
+
+   `source_names` and `terms` say what a good answer has. A missing one is noted, but
+   it is no error, because a model may word its answer differently. What must never
+   happen, you check yourself, and raise an error. Steps that many recipes share, such as
+   reports, settings, reopening a project or regenerated answers, are in
+   `kilin.system_testing.recipe_support` and in
+   [`Recorder`](#scripted-references-and-notebook-batch-workflows).
+3. **List the input files** in `GENERATOR_FIXTURES.md`, so that a file that was changed
+   by accident stops the run. `uv run python -m kilin.system_testing.check` prints the
+   line for a new file.
+4. **Say what must hold** in [`suite.py`](#what-must-hold).
+5. **Run it** with [`run_all.ipynb`](#run-a-suite). The first run records the references,
+   and each later one replays them.
+6. **Keep it in Git**: recipes, input files, references, receipts, transcripts and
+   comments. The `.gitignore` of the example leaves out what a run makes again.
+   Its `.gitattributes` is necessary: references have fingerprints, and Git must not
+   change their line ends. References contain the full documents and answers, so think
+   of who can read the repository.
+
+If you change a recipe, its reference has to be recorded again. Remove the old one and its
+replay with [`clear_originals` and `clear_replays`](#clear-the-results), and set
+`run_generators=True` for the next run.
+
+### What must hold
+
+A model can word an answer in many ways. Some things have to hold anyway, and KíLín can
+check them in the recordings, in references and in replays:
+
+```python
+from pathlib import Path
+
+from kilin.system_testing.recorded_contracts import AnswerRules
+from kilin.system_testing.source_contracts import SourceRules
+from kilin.system_testing.suite import Suite
+
+SUITE = Suite(
+    Path(__file__).parent,
+    sources={"030_two_papers": SourceRules(
+        questions=2, scopes={1: ("first.pdf",)})},
+    answers={"010_first_chat": AnswerRules(evidence=False)},
+)
+```
+
+- `SourceRules`: how many questions there are, which files the answer to a question may
+  use, which bibliography belongs to a text, and which files are only a part of another
+  document. An answer from a file that was not permitted is an error. If the routing
+  model has not restricted the search as you intended, this is a note.
+- `AnswerRules`: whether there may be evidence, whether the messages from the
+  conversation memory are checked, which questions ask for a report, and a check of
+  your own for each answer.
+- `plugins`: tools and project types that KíLín does not have itself. They are installed
+  for the tests only, in a plugin store of their own.
+- `baseline`: one version of KíLín that records all references. Each of them then gets
+  a certificate, `<name>_baseline.json`, and a run with `baseline_version` set accepts
+  no other. Without it, you compare any two versions.
+
+All of this is optional, and a suite without `suite.py` works too.
+
+### Run a suite
+
+`run_all.ipynb` begins with two calls. The first one gives the tests empty settings and a
+plugin store of their own, so that nothing depends on what you have set in the app:
+
+```python
+from kilin.system_testing.isolation import configure_environment
+from kilin.system_testing.suite import load_suite
+
+SUITE = load_suite()
+configure_environment(SUITE.workspaces, plugins=SUITE.plugins)
+```
+
+Then `SuiteRun` does the rest:
+
+```python
+from kilin.system_testing.suite_run import RunSettings, SuiteRun
+
+run = SuiteRun(SUITE, RunSettings(backend="mlx", run_generators=True))
+run.run()  # Record, replay, compare and check, one after the other.
+run.review()  # Prints what to look at, and returns the overview as HTML.
+run.save_summary()  # workspaces/_suite_summary.md and .json
+run.save_bundle()  # One zip in _run_bundles/
+```
+
+| What do you want? | `run_generators` | `run_replay` |
+| --- | --- | --- |
+| Compare this KíLín with the references | `False` | `True` |
+| Record the missing references, and replay them | `True` | `True` |
+| Analyze the last replays again, without a model | `False` | `False` |
+
+Creating `SuiteRun` checks the settings, the recipes and the input files. This takes
+a moment and needs no model. An error of one experiment does not stop the others, and
+if the code of KíLín changes on disk, no further experiment starts. `RunSettings` has
+all settings with their defaults.
+
+Commands for the folder of a suite, for all experiments or for the named ones:
+
+```bash
+uv run python -m kilin.system_testing.check
+uv run python -m kilin.system_testing.transcripts
+```
+
+### Read the results
+
+Begin with `workspaces/_suite_summary.md`. A complete run only says that all questions
+could be asked again. Whether the answers are as good as before is for you to decide.
+Read the transcripts, first those of the experiments that need a review.
+
+| What you see | What it means |
 | --- | --- |
-| Recording, validation, replay, comparison and analysis | Recipes and their input files |
-| Transcripts, and the format of reviewers' comments | The workspaces, the pages and the comments themselves |
-| Which source code a run executed | What makes a reference a certified baseline |
-| The bundle with the files of a run | Further files that belong in it, and further checks |
+| An experiment is blocked | The replay stopped, or a rule is broken. Look at it before anything else. |
+| An answer used a file that it was not allowed to use | An error of KíLín, not of the model. |
+| The search was not restricted as intended | The routing model understood the question differently. This does not prove an error. |
+| Another answer at temperature 0 | Compare first what the model got: settings, prompt, evidence, history. If all are the same, the model or its library has changed. |
+| Another answer at a higher temperature | Expected, unless the seed is fixed. Judge whether it is supported by the evidence. |
+| An answer is incomplete, or no longer is | Look at the reason and at the token limits. |
+| The result of a tool is unknown | There is no information. The same answer does not prove that the tool succeeded. |
+| A measurement is not available | It is not zero. Without documents there are no citations to compare. |
+| Another duration | Only compare it on the same computer and with the same settings. |
 
-KíLín assumes one layout: `workspaces/` with `<stem>_original`,
-`<stem>_replay`, their reports and `<stem>_generator.ipynb`, and
-`transcripts/`, `comments/` and `_run_bundles/` beside it. The last three are
-optional. Whatever a suite adds is passed as an argument. The modules below do
-not import a model backend, Qt or the desktop app, and they never change a
-workspace.
+### Clear the results
+
+`clear_originals`, `clear_replays` and `clear_transcripts` in `kilin.system_testing.clearing`
+remove what a run has made, for all experiments or for the named ones. They never touch
+recipes, input files or comments, and `delete=False` only lists the files:
+
+```python
+from kilin.system_testing.clearing import clear_replays
+
+clear_replays(SUITE, ["010_first_chat"], delete=False)
+```
+
+The rest of this section describes the parts that can also be used on their own. They
+need no model, and they never change a workspace.
 
 ### Transcripts
 
@@ -1011,6 +1173,15 @@ on the left and the replay on the right:
 from kilin.system_testing.transcripts import export_transcripts
 
 export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
+```
+
+The same from the folder of the suite, for example after new comments, for all
+experiments or for the named ones:
+
+```bash
+uv run python -m kilin.system_testing.transcripts
+uv run python -m kilin.system_testing.transcripts 020_literature
+uv run python -m kilin.system_testing.transcripts --check
 ```
 
 - Each turn says whether the answer is the same, different or was not reached.
@@ -1030,15 +1201,26 @@ export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
 - Without `stems`, pages are removed whose reference no longer exists. Only files
   whose first line is KíLín's marker (`generated_marker`) are ever removed.
 
-What a suite can add: `question_helpers` for functions of its recipes that ask a
-question, so that their labels are found, and `script`, its own script that writes
-the pages, named in them.
+The labels `Q01`, `Q02` … come from the recipe: from literal calls of `Recorder.ask`
+and `recipe_support.ask_report`. What a suite can add: `question_helpers` for its own
+functions that ask a question, and `script`, its own script that writes the pages,
+named in them.
 
 ### Reviewers' comments
 
 Whether an answer is good is decided by people. Their comments are stored apart
 from the recordings, in one file for each experiment and reviewer
-(`comments/<stem>_<username>.json`), and are shown in the transcript:
+(`comments/<stem>_<username>.json`), and are shown in the transcript. In a notebook, there
+is a form to write them, which needs `ipywidgets`:
+
+```python
+from kilin.system_testing.suite import load_suite
+from kilin.system_testing.transcript_review import TranscriptReview
+
+TranscriptReview(load_suite()).form
+```
+
+The same without the form:
 
 ```python
 from pathlib import Path
@@ -1074,11 +1256,11 @@ from kilin.system_testing.source_identity import (
 print(source_label(kilin_source()))  # gv/topic @ ffdc289, clean
 ```
 
-The first call of `kilin_source` remembers the source; make it right after
-importing KíLín. A later call raises `RuntimeError` if the files on disk have
-changed. A runner calls it before each experiment and stops when it fails: the
-finished experiments remain valid, the next ones would not be. `git_source`
-describes the suite's own checkout in the same form.
+The first call of `kilin_source` remembers the source; `configure_environment`
+makes it. A later call raises `RuntimeError` if the files on disk have changed.
+`SuiteRun` calls it before each experiment and stops when it fails: the finished
+experiments remain valid, the next ones would not be. `git_source` describes the
+suite's own checkout in the same form.
 
 ### Run bundles
 
@@ -1096,11 +1278,13 @@ save_run_bundle(".", ["010_hello_world"], kilin_source(),
 It contains the batch summary and, for each experiment, the comparison, analysis,
 publication receipt and transcript. With `traces=True` (the default), the traces,
 outputs and settings of both workspaces are added, but not the source files.
-`extra` names the suite's own files and folders. A recording tells only the
-version of the KíLín that made it; a suite that knows the commit, for example from
-its certificates, passes it as `recorded`. `MANIFEST.json` lists both sources and
-all files. An existing bundle is never replaced. Bundles contain the full
-questions and answers: review them before sharing.
+`extra` names the suite's own files and folders. `SuiteRun.save_bundle` adds its
+summary, and the recipe, the certificate and the comments of each experiment. A
+recording tells only the version of the KíLín that made it; a suite that knows the
+commit, for example from its certificates, passes it as `recorded`.
+`MANIFEST.json` lists both sources and all files. An existing bundle is never
+replaced. Bundles contain the full questions and answers: review them before
+sharing.
 
 ## Plugin provenance and availability
 

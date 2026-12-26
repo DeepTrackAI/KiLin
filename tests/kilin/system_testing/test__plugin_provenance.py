@@ -171,19 +171,21 @@ def _record(root):
 
     events = []
     with _models():
+        (root / "workspaces").mkdir()
+        original = root / "workspaces" / "original"
         engine = ChatEngine(root, events.append, trace_enabled=True)
         try:
-            engine.open_project([], _TYPE, str(root / "original"))
+            engine.open_project([], _TYPE, str(original))
             assert events[-1]["event"] == "opened", events[-3:]
             engine.ask("Use example")
             assert len(engine.session.turns) == 1, events[-5:]
             assert engine.session.turns[0].answer == "Answer A"
         finally:
             engine.close()
-        engine.resume_project(str(root / "original"))
+        engine.resume_project(str(original))
         assert events[-1]["event"] == "opened", events[-3:]
         engine.close()
-    report = Experiment(root / "original").validate()
+    report = Experiment(original).validate()
     assert report.valid, report.issues
     observations = plugin_observations(report.events)
     assert len(observations) == 6, observations
@@ -191,7 +193,7 @@ def _record(root):
     assert all(item["identity"]["origin"] == "user" for item in observations)
     from kilin.system_testing.traces import read_recording
 
-    recording = read_recording(root / "original")
+    recording = read_recording(original)
     turns = [t for state in recording.states.values() for t in state["turns"]]
     assert turns[0]["parameters"]["tool_plugin"] == observations[3]["identity"]
     assert turns[0]["parameters"]["project_type_plugin"] == (
@@ -201,7 +203,7 @@ def _record(root):
 def _replay_changed(root):
     from kilin.system_testing import Experiment
 
-    experiment = Experiment(root / "original")
+    experiment = Experiment(root / "workspaces" / "original")
     before = _snapshot(experiment.workspace)
     with _models():
         action = experiment.run_replay()
@@ -242,8 +244,8 @@ def _offline(root):
     import importlib
 
     types = importlib.import_module("kilin.project_type")
-    experiment = Experiment(root / "original")
-    target = root / "original_replay"
+    experiment = Experiment(root / "workspaces" / "original")
+    target = root / "workspaces" / "original_replay"
     before, after = _snapshot(experiment.workspace), _snapshot(target)
     with patch.object(_registry, "_build_tool_registry",
                       side_effect=AssertionError("Offline import")):
@@ -255,7 +257,7 @@ def _offline(root):
         assert comparison.data["replay_execution"]["status"] == "recorded"
         assert _registry._registry is None and types._catalog is None
     # An execution request is different: unavailable types are rejected.
-    absent = root / "never-created"
+    absent = target.with_name("never-created")
     try:
         experiment.replay(absent)
     except ReplayError as error:
@@ -267,10 +269,115 @@ def _offline(root):
     action = experiment.run_replay(existing_replay="archive",
                                    archive_directory=root / "archive")
     assert action.status == "error" and action.archived_workspace is None
+    assert "Required project type" in str(action.error), action.error
     assert action.completed_operations == 0
     assert not (root / "archive").exists()
     assert before == _snapshot(experiment.workspace)
     assert after == _snapshot(target)
+
+
+def _inventory():
+    """Read which plugins are active, and which wait for the next start."""
+    from kilin import version_info
+
+    found = version_info()
+    assert found["errors"] == {}, found["errors"]
+    active = {row[name]: [row["version"], row["sha256"]]
+              for field, name in (("tools", "name"),
+                                  ("project_types", "type_id"))
+              for row in found[field] if row["origin"] == "user"}
+    waiting = {row["name"]: [row["action"], row["version"], row["sha256"]]
+               for row in found["pending"]}
+    return active, waiting
+
+
+def _stage(root):
+    """Install both plugins from their drafts, and return what waits."""
+    from kilin import plugins
+
+    plugins.install_tool(root / "drafts" / _TOOL, trusted=True)
+    plugins.install_project_type(root / "drafts" / f"{_TYPE}.json")
+    active, waiting = _inventory()
+    # This process goes on with what it has loaded.
+    assert active == {}, active
+    assert {name: row[:2] for name, row in waiting.items()} == {
+        _TOOL: ["install", "1.0.0"], _TYPE: ["install", "0.1.0"]}, waiting
+    return {name: row[1:] for name, row in waiting.items()}
+
+
+def _replay_with(root, statuses, answer):
+    """Replay the reference, and check what the comparison finds."""
+    from kilin.system_testing import Experiment
+
+    experiment = Experiment(root / "workspaces" / "original")
+    before = _snapshot(experiment.workspace)
+    with _models():
+        action = experiment.run_replay(existing_replay="archive",
+                                       archive_directory=root / "earlier")
+    assert action.status == "completed", action.error
+    comparison = experiment.compare()
+    assert comparison.complete, comparison.data["alignment"]
+    found = {(pair["name"], pair["status"])
+             for operation in comparison.data["operations"]
+             for pair in operation["plugin_provenance"]}
+    assert found == statuses, found
+    question = comparison.data["operations"][1]["question"]
+    assert question["answer"]["replayed"] == answer, question
+    assert before == _snapshot(experiment.workspace)
+
+
+def _life_install(root):
+    assert _inventory() == ({}, {})
+    (root / "first.json").write_text(json.dumps(_stage(root)),
+                                     encoding="utf-8")
+
+
+def _life_record_and_update(root):
+    from kilin import plugins
+
+    first = json.loads((root / "first.json").read_text(encoding="utf-8"))
+    assert _inventory() == (first, {}), _inventory()
+    _record(root)
+    _replay_with(root, {(_TOOL, "equal"), (_TYPE, "equal")}, "Answer A")
+    draft = root / "drafts" / _TOOL / "__init__.py"
+    draft.write_text(_SOURCE.replace("Answer A", "Answer B").replace(
+        'version="1.0.0"', 'version="1.1.0"'), encoding="utf-8")
+    plugins.update_tool(draft.parent, trusted=True)
+    active, waiting = _inventory()
+    assert active == first, active
+    assert set(waiting) == {_TOOL}, waiting
+    assert waiting[_TOOL][:2] == ["update", "1.1.0"], waiting
+    assert waiting[_TOOL][2] != first[_TOOL][1], waiting
+    (root / "second.json").write_text(json.dumps(
+        {**first, _TOOL: waiting[_TOOL][1:]}), encoding="utf-8")
+
+
+def _life_changed_and_removed(root):
+    from kilin import plugins
+
+    second = json.loads((root / "second.json").read_text(encoding="utf-8"))
+    assert _inventory() == (second, {}), _inventory()
+    _replay_with(root, {(_TOOL, "changed"), (_TYPE, "equal")}, "Answer B")
+    plugins.uninstall_project_type(_TYPE)
+    plugins.uninstall_tool(_TOOL)
+    assert _inventory() == (second, {
+        name: ["remove", None, None] for name in second}), _inventory()
+
+
+def _life_gone_and_installed_again(root):
+    # First, because an inspection must not even look for the plugins.
+    _offline(root)
+    assert _inventory() == ({}, {}), _inventory()
+    (root / "drafts" / _TOOL / "__init__.py").write_text(
+        _SOURCE, encoding="utf-8")
+    first = json.loads((root / "first.json").read_text(encoding="utf-8"))
+    assert _stage(root) == first
+
+
+def _life_restored(root):
+    first = json.loads((root / "first.json").read_text(encoding="utf-8"))
+    assert _inventory() == (first, {}), _inventory()
+    _replay_with(root, {(_TOOL, "equal"), (_TYPE, "equal")}, "Answer A")
 
 
 class TestPluginProvenance(unittest.TestCase):
@@ -301,6 +408,29 @@ class TestPluginProvenance(unittest.TestCase):
             self._child(root, env, "_replay_changed")
             rmtree(plugins)
             self._child(root, env, "_offline")
+
+    def test_life_of_installed_plugins(self):
+        """Install, record, update, remove and restore, each time restarting.
+
+        A change waits until KíLín starts again, so each step is a process.
+        """
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            draft = root / "drafts" / _TOOL
+            draft.mkdir(parents=True)
+            (draft / "__init__.py").write_text(_SOURCE, encoding="utf-8")
+            (root / "drafts" / f"{_TYPE}.json").write_text(
+                json.dumps(_type_data()), encoding="utf-8")
+            env = dict(os.environ, KILIN_PLUGINS_DIR=str(root / "plugins"),
+                       KILIN_PREFERENCES_FILE=str(root / "preferences.json"))
+            env["PYTHONPATH"] = str(_ROOT)
+            for step in ("_life_install", "_life_record_and_update",
+                         "_life_changed_and_removed",
+                         "_life_gone_and_installed_again", "_life_restored"):
+                self._child(root, env, step)
+            # Every replay but the last one was moved away.
+            self.assertEqual(len(list((root / "earlier").iterdir())), 2)
 
     def _child(self, root, env, name):
         script = ("import sys; from tests.kilin.system_testing import "

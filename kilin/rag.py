@@ -236,7 +236,6 @@ from kilin.chat_answers import ChatAnswer, answer_from_chats
 from kilin.chunking import Chunk, chunk_source_units
 from kilin._citation_matching import (
     add_missing_citations, citation_start, remove_passage_list,
-    remove_settled_citations,
 )
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
@@ -259,6 +258,7 @@ from kilin.conversation_ownership import (
     conversation_write_ownership,
 )
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
+from kilin._settled_citations import remove_settled_citations
 from kilin.project import QAProject, open_project
 from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,
@@ -454,7 +454,7 @@ from kilin.tools._shared.choose_document import (
     _COMPARISON, _MULTIPLE_TARGETS,
 )
 from kilin.tools._shared.enough_evidence import passages_answer
-from kilin.to_remember import to_remember
+from kilin.to_remember import ToRemember, only_points, to_remember
 from kilin.tool_settings import with_project_settings
 from kilin.trace_logging import (
     TRACE_EVENT_PROGRESS_UPDATED,
@@ -3829,8 +3829,12 @@ class RAGSession:
                 answer = self._without_settled_citations(
                     answer, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
-                if "evidence_available" in conditions or (
-                    "evidence_available" not in dict(instructions.conditional)
+                # A model that has cited gets no citations from KíLín, also
+                # if all of its own were wrong.
+                if "uncited" not in uses and (
+                    "evidence_available" in conditions
+                    or "evidence_available"
+                    not in dict(instructions.conditional)
                 ):
                     answer, added = self._add_missing_citations(
                         answer, evidence,
@@ -9236,10 +9240,13 @@ class RAGSession:
         """
 
         found = to_remember(question)
+        if found is None and only_points(question):
+            found = ToRemember(())
         if found is None or _recognized_by_intent(config, question):
             return None
         confirmation = Confirmation(
-            found.entries, asks=found.asks, refused=not again
+            found.entries, asks=found.asks,
+            refused=not found.entries or not again
             and there + len(found.entries) > MOST_ENTRIES)
         getattr(self, "trace", NullTraceLogger()).emit(
             "turn.to_remember.recognized",

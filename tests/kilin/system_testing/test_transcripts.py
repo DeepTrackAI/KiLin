@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 import unittest
@@ -20,7 +22,7 @@ from kilin.system_testing.transcript_comments import (
     review_targets, save_review, update_comments,
 )
 from kilin.system_testing.transcripts import (
-    export_transcripts, generated_marker, load_chats, ordered_turns,
+    export_transcripts, generated_marker, load_chats, main, ordered_turns,
     render_transcript,
 )
 from tests.kilin.system_testing._transcript_support import (
@@ -89,13 +91,15 @@ class TestReferenceOnly(TranscriptRepository):
             'r.ask("Label", "Discarded?")\n',
             'build()("Q04", "Discarded?")\n',
         )
-        helpers = {"ask_report": 1}
-        text = render_transcript(self.original, self.recipe,
-                                 question_helpers=helpers)
+        # KíLín's own helper is known. A suite can name others.
+        text = render_transcript(self.original, self.recipe)
         self.assertIn("### Turn 1 · Q01\n", text)
         self.assertNotIn("Q02", text)
         self.assertNotIn("Q04", text)
-        self.assertNotIn("Q01", render_transcript(self.original, self.recipe))
+        text = render_transcript(self.original, self.recipe,
+                                 question_helpers={"other": 1})
+        self.assertIn("### Turn 1 · Q01\n", text)
+        self.assertIn(" · Q02\n", text)
 
     def test_repeated_questions_and_unreadable_cells(self):
         self.recipe.write_text(json.dumps({"cells": [
@@ -455,7 +459,38 @@ class TestExport(TranscriptRepository):
         self.assertIn("Regenerate with `python show.py`; review changes "
                       "with `git diff pages/`.", index)
         self.names()
-        self.assertNotIn("Regenerate", self.index.read_text(encoding="utf-8"))
+        self.assertIn("Regenerate with `python -m "
+                      "kilin.system_testing.transcripts`; review changes "
+                      "with `git diff transcripts/`.",
+                      self.index.read_text(encoding="utf-8"))
+        # The command would not find the pages in this folder.
+        export_transcripts(self.workspaces, output=output)
+        self.assertNotIn("Regenerate", (output / "README.md").read_text(
+            encoding="utf-8"))
+
+    def test_command(self):
+        def command(*arguments):
+            with redirect_stdout(StringIO()) as text:
+                status = main(["--workspaces", str(self.workspaces),
+                               *arguments])
+            return status, text.getvalue()
+
+        status, text = command("--check")
+        self.assertEqual(status, 1)
+        self.assertIn(f"Out of date: {self.page}\n", text)
+        self.assertFalse(self.page.exists())
+        status, text = command(STEM)
+        self.assertEqual(status, 0)
+        self.assertIn(f"Updated: {self.page}\n", text)
+        self.assertEqual(command("--check"),
+                         (0, "Transcripts are up to date.\n"))
+        for arguments, message in (
+                (["910_none"], "nothing recorded for: 910_none"),
+                (["--workspaces", str(self.root / "no")], "no such folder")):
+            with redirect_stderr(StringIO()) as text:
+                with self.assertRaises(SystemExit):
+                    command(*arguments)
+            self.assertIn(message, text.getvalue())
 
     def test_index_keeps_experiments_that_were_not_selected(self):
         other = self.workspaces / "910_empty_original"

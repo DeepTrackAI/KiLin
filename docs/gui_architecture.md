@@ -259,7 +259,7 @@ turns; `gui/web/outline_panel.js` only draws it:
   answer marks its line and scrolls the section to it; scrolling the chat does not.
   The heading of the section stays in view.
 - A click on a line goes to its question and selects the answer, as the page already
-  does for a remembered message.
+  does for a message of the memory.
 - The number of a line is that of its question in the chat. A line is cut after three
   rows; the page draws the whole text in a narrow box of its own (`OutlineHover`) next to
   the line under the pointer, because the width of a system tooltip cannot be limited.

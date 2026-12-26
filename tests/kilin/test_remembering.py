@@ -141,9 +141,9 @@ class TestPromptList(unittest.TestCase):
     def test_what_each_kind_of_answer_gets(self) -> None:
         both, wish = self.ENTRIES, self.ENTRIES[1:]
         for intent, given, place in (
-            ("question_answering", both, "question"),
-            ("report_generation", both, "question"),
-            ("rephrase_previous", both, "question"),
+            ("question_answering", both, "both"),
+            ("report_generation", both, "both"),
+            ("rephrase_previous", both, "both"),
             ("fact_finding", both, "question"),
             ("document_reading", both, "question"),
             ("paper_overview", both, "question"),
@@ -158,9 +158,12 @@ class TestPromptList(unittest.TestCase):
             with self.subTest(intent=intent):
                 chosen = self._list(intent)
                 self.assertEqual(chosen.given, given)
+                places = ("question", "instructions")
                 self.assertEqual(
-                    [name for name in ("question", "instructions")
-                     if getattr(chosen, name)], [place] if place else [])
+                    [name for name in places if getattr(chosen, name)],
+                    [name for name in places if place in (name, "both")])
+                if place == "both":
+                    self.assertEqual(chosen.question, chosen.instructions)
                 self.assertEqual(chosen.settled, both[:1]
                                  if given == both else ())
                 self.assertEqual(chosen.wishes,
@@ -197,6 +200,18 @@ class TestConcerning(unittest.TestCase):
         self.assertEqual(self._shown(
             "Where are the poles?", "In the storage room [2]."),
             (self.POLES,))
+
+    def test_entry_that_the_answer_overlooks(self) -> None:
+        march = "The survey begins in March, not in April."
+        question = "From when to when does the survey run?"
+        answer = "The survey runs from April to October [1]."
+        self.assertEqual(
+            concerning((march, self.POLES), question, answer), (march,))
+        # It has to say something else, and one common word is not enough.
+        for other in ("The survey runs until April [1].",
+                      "The survey runs from May to October [1]."):
+            with self.subTest(other=other):
+                self.assertEqual(concerning((march,), question, other), ())
 
     def test_other_entries(self) -> None:
         self.assertEqual(self._shown(

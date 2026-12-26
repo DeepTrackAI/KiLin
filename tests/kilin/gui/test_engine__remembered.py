@@ -53,6 +53,18 @@ class TestEngineRemembered(EngineRecordingFixture):
         return [(entry.text, entry.role, entry.project)
                 for entry in self.store.load().entries]
 
+    def test_chat_is_named_after_its_first_question(self) -> None:
+        settings = {"effort": {"model": 1, "search_depth": 0}}
+        self.engine.create_conversation()
+        name = self.engine.active_conversation.name
+        self.assertTrue(name.startswith("Conversation "))
+        for message in ("From now on, use metres.", "Remember that."):
+            self._ask(message, **settings)
+            self.assertEqual(self.engine.active_conversation.name, name)
+        self._ask("What is measured?", **settings)
+        self.assertEqual(
+            self.engine.active_conversation.name, "Generated title")
+
     def test_message_is_remembered_extended_and_forgotten(self) -> None:
         turn = self._ask("Use metres from now on. We agreed on two lasers.")
         self.assertEqual([entry[0] for entry in self._entries()], [

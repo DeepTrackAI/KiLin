@@ -5452,7 +5452,7 @@ function openMemoryOrigin(origin, select = false) {
   } else if (busy && answeringConversationId) {
     readConversation(candidate);
   } else if (!busy) {
-    setBusy(true, select ? "Opening conversation…" : "Opening remembered conversation…");
+    setBusy(true, "Opening conversation…");
     bridge.selectConversation(origin.conversation_id);
   } else {
     memoryNavigation = null;

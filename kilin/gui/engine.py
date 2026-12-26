@@ -217,6 +217,7 @@ from kilin.project import (
 )
 from kilin.project_layout import validate_project_sources
 from kilin.remember_message import remember_message
+from kilin.remembering import REMEMBERING
 from kilin.repository import (
     DEFAULT_EXTENSIONS, _source_access_error, scan_repository,
 )
@@ -4709,10 +4710,11 @@ class ChatEngine:
                 self._use_project_answer_settings()
                 indexes = _effort_indexes(effort)
                 is_mlx = self.session.chat_session.backend == BACKEND_MLX
-                # Name a new chat from its first question and answer.
+                # Name a new chat from its first question and answer. What
+                # only asks to remember something says little about the chat.
                 name_after_answer = (
                     indexes is not None
-                    and not self.session.turns
+                    and all(map(_only_remembers, self.session.turns))
                     and self.conversation_store is not None
                     and self.active_conversation is not None
                     and self.active_conversation.name.startswith(
@@ -4878,7 +4880,7 @@ class ChatEngine:
                 str(error),
             )
             return
-        if name_after_answer:
+        if name_after_answer and not _only_remembers(self.session.turns[-1]):
             try:
                 self._name_active_conversation(
                     title_question, self.session.turns[-1].answer
@@ -6130,6 +6132,24 @@ def _path_list(value: object) -> list[str]:
 
 
 _LEVEL_KEYS = ("light", "instant", "lagom", "thorough", "deep")
+
+
+def _only_remembers(turn: ConversationTurn) -> bool:
+    """Tell whether a turn only asks to remember something.
+
+    Parameters
+    ----------
+    turn: ConversationTurn
+        Turn of the open conversation.
+
+    Returns
+    -------
+    bool
+        True if KíLín has confirmed it instead of answering a question.
+
+    """
+
+    return turn.parameters.get("intent") == REMEMBERING.intent_id
 
 
 def _answer_excerpt(answer: str, limit: int) -> str:

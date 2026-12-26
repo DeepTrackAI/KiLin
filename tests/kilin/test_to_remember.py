@@ -16,7 +16,7 @@ from pathlib import Path
 import unittest
 
 from kilin.conversation_memory.remembered import LONGEST_ENTRY
-from kilin.to_remember import Entry, is_wish, to_remember
+from kilin.to_remember import Entry, is_wish, only_points, to_remember
 
 _MESSAGES = Path(__file__).parents[1] / "fixtures" / "messages"
 _MISSED = (
@@ -54,6 +54,21 @@ class TestToRemember(unittest.TestCase):
             [text for text in messages if to_remember(text) is None], [])
         for message in _MISSED:
             self.assertIsNone(to_remember(message), message)
+
+    def test_message_that_does_not_say_what(self) -> None:
+        for message in (
+            "Remember that.", "Please remember this!", "Don't forget that.",
+            "Great, thanks! Keep this in mind, please.", "Remember it",
+        ):
+            self.assertTrue(only_points(message), message)
+            self.assertIsNone(to_remember(message), message)
+        for message in (
+            "Always do it.", "The boat is in Motala. Remember that.",
+            "Do you remember that?", "Remember that the boat is in Motala.",
+            "Remember that. Which laser is it?", "Thanks!", "",
+            "Remember that. " * 60,
+        ):
+            self.assertFalse(only_points(message), message)
 
     def test_other_messages(self) -> None:
         messages = _messages("not_to_remember.txt")

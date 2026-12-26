@@ -120,6 +120,19 @@ class TestRemembering(RememberingFixture):
             "Remembering identified (remembering)",
             "Saving what to remember"])
 
+    def test_message_that_does_not_say_what_is_not_confirmed(self):
+        calls = self.model.call_count
+        turn = self._ask("Remember that, please.")
+        self.assertEqual(self.model.call_count, calls)
+        self.assertIn("**Remember this**", turn.answer)
+        self.assertEqual(turn.parameters["intent"], "remembering")
+        self.assertNotIn("remembered", turn.parameters)
+        self.assertEqual(self._entries(), [])
+        # It names something together with the sentence before it.
+        self._ask("The boat is in Motala. Remember that.")
+        self.assertEqual(self._entries(), [
+            ("The boat is in Motala. Remember that.", False)])
+
     def test_trace_tells_what_was_done(self):
         self._ask(_BOAT)
         events = self.session.trace.events
@@ -356,6 +369,19 @@ class TestRemembering(RememberingFixture):
                 uses = turn.parameters["remembered"]
                 self.assertEqual(uses.get("uncited"), uncited)
                 self.assertEqual(uses["shown"], [_BOAT])
+
+    def test_removed_citation_is_not_replaced(self):
+        self.evidence = (
+            _evidence(1, path="plan.md", text=(
+                "A program sorts the calls, and a person listens to every "
+                "tenth file.")),
+            _evidence(2, path="notes.md", text="It rained in the night."))
+        self._ask("We decided that Omar listens to every fifth file.")
+        self.model.return_value = "A person listens to every fifth file [2]."
+        turn = self._ask("Which files does a person listen to?")
+        self.assertEqual(turn.answer, "A person listens to every fifth file.")
+        self.assertNotIn("added_citations", turn.parameters)
+        self.assertEqual(turn.parameters["remembered"]["uncited"], 1)
 
     def test_saved_chat_and_branch(self):
         """The turns are read back as another session does."""

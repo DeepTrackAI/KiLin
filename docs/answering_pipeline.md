@@ -1127,7 +1127,8 @@ documents say. `ask()` answers them with the saved turns, before the routing:
 - **"What have we decided?"** and **"What did I ask you to remember?"** list
   [what KíLín always remembers](#what-is-remembered) there, in the user's words.
   **"What do you remember about the laser?"** gives the entries about the laser, then the
-  quotes. A summary begins with the entries.
+  quotes. A summary begins with the entries. If nothing is remembered yet, the answer to
+  "What did I ask you to remember?" says so and how to do it.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
@@ -1169,6 +1170,8 @@ KíLín keeps such sentences, word for word, for the chat or the project.
 - **The message asks for nothing else:** `ask()` answers with a fixed text, such as "I'll
   remember this for this chat: “…”". No model is called and nothing is searched. The turn
   has the intent `remembering`, which no project type has.
+- **"Remember that."** alone does not say what is meant. The answer explains how to do it
+  (`only_points()`), and nothing is remembered.
 - **It also asks for something:** it is answered as before, and its sentence is
   remembered next to that.
 - **Where an entry holds:** in the chat, or in the whole project if its words name the
@@ -1194,8 +1197,8 @@ decide about the laser?" quotes it as long as the entry exists.
 
 #### In later answers
 
-An answer that a model writes gets the entries that hold in its chat as a list: once, in
-the user's words, and with a short text on how to use them (`PromptList` in
+An answer that a model writes gets the entries that hold in its chat as a list, in the
+user's words, and with a short text on how to use them (`PromptList` in
 `kilin/remembering.py`). It says that wishes about the answers apply unless the question
 asks for something else, that what the user settled counts more than the documents and is
 no statement of theirs, and that the later of two contradicting entries is valid. An
@@ -1203,7 +1206,8 @@ entry applies at once, also to the message that contains it.
 
 | Answer | What it gets | Where |
 | --- | --- | --- |
-| Direct answers and texts; `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
+| Direct answers and texts | All entries | In the instructions and next to the question |
+| `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
 | `show_source` | Only wishes about the answers | Next to the question |
 | `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; small talk | Only wishes about the answers | In the instructions |
 | Other tools, and answers without a model | Nothing | |
@@ -1214,15 +1218,30 @@ German.") from the rest by their wording, in English. The list is never in calls
 find something: routing, reading notes, checks, saved sentences and titles. **Without
 entries every prompt is exactly the one from before.**
 
+A direct answer has the list in both places because it follows it much better then. In a
+test with invented projects, 102 direct questions at Lagom, Thorough and Deep followed the
+user in 96 answers, and in 74 with the list next to the question only. The price: of 27
+questions that no entry is needed for, or that ask for something else, 20 instead of 27
+were answered as they should be, for example a bulleted list was refused because of
+"Never use lists". With only the wishes in the instructions it was 92 and 23.
+
 A model does not always keep apart what the user settled and what a document says. Two
 rules in code help, without a model:
 
 - **Citations:** a citation behind a statement that comes from an entry is removed if the
   cited passage does not say it (`remove_settled_citations()` in
-  `kilin/_citation_matching.py`). Numbers and what they count decide, otherwise the words
-  that only the entry has. None is [added](#missing-citations) to such a statement either.
+  `kilin/_settled_citations.py`). What decides is a number that only the entry has, or that
+  has this meaning only in the entry ("the mix with 10 % of ash is the reference"); without
+  one, the words that only the entry has. A number that means something else ("wind above
+  6 m/s", "six sites") is no match, and what any other passage says is not the user's.
+  Words that lead to the citation go along ("as noted in"). A citation that its sentence
+  needs ("[7] states that …") stays, right or wrong. None is [added](#missing-citations) to
+  such a statement either, nor to any other one of an answer from which a citation was
+  removed.
 - **Below the answer,** the app shows the entries that the question is about or that the
-  answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
+  answer repeats, word for word (`concerning()`). Also those that the answer overlooks: a
+  sentence has half of an entry, but another number or date ("from April to October" for
+  "in March, not in April"). Also below a report, but not in its file.
 
 `parameters["remembered"]` of a turn has, as far as there is something to tell: `made`,
 the entries of its own message; `given`, the words in its prompt; `shown`, those below the
