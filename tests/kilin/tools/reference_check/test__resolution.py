@@ -85,6 +85,36 @@ class TestOfflineReferenceLinks(TestCase):
                     [expected],
                 )
 
+    def test_kind_and_address_of_a_source_are_no_title(self) -> None:
+        for entry, expected in (
+            ("Zylon. PrivateGPT. GitHub repository. "
+             "https://github.com/zylon-ai/private-gpt (2023).",
+             "Zylon. PrivateGPT"),
+            ("Mintplex Labs. AnythingLLM. GitHub repository, "
+             "https://github.com/Mintplex-Labs/anything-llm (2024).",
+             "Mintplex Labs. AnythingLLM"),
+            ("Mintplex Labs. AnythingLLM, "
+             "https://github.com/Mintplex-Labs/anything-llm",
+             "Mintplex Labs. AnythingLLM"),
+            ("Zylon AI (2023). PrivateGPT [Computer software]. GitHub.",
+             "Zylon AI (2023). PrivateGPT"),
+            ("OpenAI. ChatGPT. Web page, accessed 3 May 2024.",
+             "OpenAI. ChatGPT"),
+            # A longer title is enough, and may contain these words.
+            ("Chroma. The open-source embedding database. GitHub "
+             "repository (2023).", "The open-source embedding database"),
+            ("Smith, J. Software repositories: a survey. Softw. Eng. 1, 2.",
+             "Software repositories: a survey"),
+            # Nothing stands before it.
+            ("https://github.com/zylon-ai/private-gpt",
+             "https://github.com/zylon-ai/private-gpt"),
+        ):
+            with self.subTest(entry=entry):
+                link = resolution.offline_link(3, entry)
+                self.assertEqual(
+                    parse_qs(urlsplit(link.url).query)["q"], [expected],
+                )
+
     def test_titleless_citations_use_bibliographic_coordinates(self) -> None:
         cases = (
             (

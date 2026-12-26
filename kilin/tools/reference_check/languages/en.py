@@ -47,7 +47,8 @@ __all__ = [
     "PROVISIONAL_MATCH", "PUBLICATION_ATTRIBUTION", "QUERIES", "QUICK",
     "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT", "REFERENCE_NUMBER",
     "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE", "REPORT_LISTS",
-    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "STATUSES", "STYLES",
+    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "SOURCE_KIND", "STATUSES",
+    "STYLES",
     "TITLE", "TOO_MANY", "TOO_SHORT", "VERDICT", "WHY", "WITHOUT_AUTHOR",
     "WITH_AUTHOR",
 ]
@@ -142,6 +143,20 @@ IGNORED_IN_ENTRIES: Final[frozenset[str]] = frozenset(
     {"journal", "volume", "press", "article", "research", "issue",
      "pages", "et al", "https", "doi", "the", "with", "from"}
 )
+
+# The kind of a source that stands in a reference where a title could stand:
+# "GitHub repository", "[Computer software]", "Web page, accessed 2024".
+SOURCE_KIND: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|(?<=\. )|(?<=\[))(?:"
+    r"(?:github|gitlab|bitbucket|zenodo)(?:\s+(?:repository|release))?|"
+    r"(?:(?:computer|open-source)\s+)?(?:software|program|source code)"
+    r"(?:\s+(?:package|library|repository))?|"
+    r"(?:python|r|matlab|julia)\s+package|"
+    r"web\s?(?:page|site)|(?:online\s+)?documentation"
+    r")(?=\s*(?:[],(\[]|\. |\.?$))",
+    flags=re.I,
+)
+
 
 # What the tool answers.
 

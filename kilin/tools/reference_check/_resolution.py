@@ -81,6 +81,10 @@ _DOI: Final[re.Pattern[str]] = re.compile(
 )
 _YEAR: Final[re.Pattern[str]] = re.compile(r"\b(?:19|20)\d{2}\b")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
+# A web address and what follows it.
+_ADDRESS: Final[re.Pattern[str]] = re.compile(
+    r"\s*[\[(<]?(?:https?://|www\.)\S.*$", re.I
+)
 _RESPONSE_LIMIT: Final[int] = 512 * 1024
 _TIMEOUT: Final[float] = 5.0
 _MAX_QUERY_LENGTH: Final[int] = 350
@@ -335,7 +339,12 @@ def _article_title(entry: str) -> str:
     coordinates = _coordinates(text)
     segments = re.split(r"\.\s+", text)
     for segment in segments[1:]:
-        candidate = segment.strip(" .")
+        # Neither an address nor "GitHub repository" is a title.
+        candidate = _ADDRESS.sub("", segment)
+        kind = _PAPER.SOURCE_KIND.search(candidate)
+        if kind is not None:
+            candidate = candidate[:kind.start()]
+        candidate = candidate.strip(" .,[")
         if re.fullmatch(r"et\s+al|\(?\d{4}[a-z]?\)?", candidate, re.I):
             continue
         # Initials and surnames can form separate segments in APA style.
@@ -373,7 +382,9 @@ def _search_query(entry: str) -> str:
     Returns
     -------
     str
-        Bounded query with the most distinctive available fields.
+        Bounded query with the most distinctive available fields: the
+        title, else the bibliographic coordinates, else the text before
+        the kind of source or its address.
 
     """
 
@@ -393,7 +404,14 @@ def _search_query(entry: str) -> str:
         return " ".join(part for part in terms if part)[
             :_MAX_QUERY_LENGTH
         ].rstrip()
-    return " ".join(entry.split())[:_MAX_QUERY_LENGTH].rstrip()
+    # A title of one word finds the work only together with its author:
+    # "Zylon. PrivateGPT. GitHub repository. https://..." by its beginning.
+    text = " ".join(entry.split())
+    beginning = _ADDRESS.sub("", text)
+    kind = _PAPER.SOURCE_KIND.search(beginning)
+    if kind is not None:
+        beginning = beginning[:kind.start()]
+    return (beginning.strip(" .,;[(") or text)[:_MAX_QUERY_LENGTH].rstrip()
 
 
 def linkable_entry(entry: str) -> bool:

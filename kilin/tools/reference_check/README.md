@@ -195,7 +195,9 @@ For "check the references of the Smith paper", the tool:
    numbers are never written "[12]", which the chat would read as a link
    to evidence. Missing references have offline Google Scholar searches:
    by article title when recognizable, or by author, journal, year,
-   volume, and first page/article number for title-less references.
+   volume, and first page/article number for title-less references. A
+   title of one word is searched together with its author, without
+   "GitHub repository" and the address behind it.
    References with a printed DOI link directly to that identifier,
    labeled as unverified. An explicitly numbered, very short reference
    with a DOI or journal coordinates is retained by the extractor,
