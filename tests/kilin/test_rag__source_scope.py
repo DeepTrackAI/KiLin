@@ -437,15 +437,17 @@ class TestLiveSourceScope(unittest.TestCase):
                 chat.generate.side_effect = [
                     SimpleNamespace(
                         text="- Experiment description [1]",
-                        finish_reason=None, prompt_opens_thinking=False,
-                    ),
-                    SimpleNamespace(
-                        text="- Robust response [2]", finish_reason=None,
+                        finish_reason=None, repetition=(),
                         prompt_opens_thinking=False,
                     ),
                     SimpleNamespace(
+                        text="- Robust response [2]", finish_reason=None,
+                        repetition=(), prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
                         text="The documents describe measurements [1, 2].",
-                        finish_reason=None, prompt_opens_thinking=False,
+                        finish_reason=None, repetition=(),
+                        prompt_opens_thinking=False,
                     ),
                 ]
                 with (

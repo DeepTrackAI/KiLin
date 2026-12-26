@@ -1095,7 +1095,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             if callback is not None:
                 callback(raw)
             return SimpleNamespace(
-                text=raw, finish_reason=None, prompt_opens_thinking=False,
+                text=raw, finish_reason=None, repetition=(),
+                prompt_opens_thinking=False,
             )
 
         def tool(_use: object, request: object, context: object) -> ToolResult:
@@ -1139,7 +1140,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         )
         session.chat_session.generate.side_effect = [
             SimpleNamespace(
-                text=text, finish_reason=None, prompt_opens_thinking=False,
+                text=text, finish_reason=None, repetition=(),
+                prompt_opens_thinking=False,
             )
             for text in (
                 "<think>Check [99]</think>1, 2",
@@ -1214,7 +1216,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 callback(response)
             return SimpleNamespace(
                 text=response, finish_reason=None,
-                prompt_opens_thinking=False,
+                repetition=(), prompt_opens_thinking=False,
             )
 
         session.chat_session.generate.side_effect = generate
@@ -1664,7 +1666,8 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                 "Question", config, True, "turn", report
             ), decision)
         rt.assert_called_once_with(
-            sentinel.router, config, session.turns, "Question"
+            sentinel.router, config, session.turns, "Question",
+            excluded_turn_ids=frozenset(), choose=None,
         )
         report.assert_called_once_with(
             rag.ANSWER_PHASE_ROUTING, message="Identifying intent"

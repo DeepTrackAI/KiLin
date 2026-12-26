@@ -179,7 +179,7 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
             rag._answer_prompt("how are you?", (), "  Be brief.  "),
             "how are you?\n\nBe brief.",
         )
-        for guidance in (None, "  ", 10):
+        for guidance in (None, "  "):
             self.assertEqual(
                 rag._answer_prompt("question", (), guidance), "question"
             )
@@ -208,7 +208,6 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
         self.assertTrue(prompt.endswith("requests:\nExplain this"))
         self.assertNotIn("(None)", prompt)
         self.assertNotIn("cell=3", prompt)
-        self.assertNotIn("Short.", rag._answer_prompt("Q", evidence, 3))
 
     def test_answer_prompt_covers_each_document_asked_about(self) -> None:
         """Ask for each source in turn for questions about several."""

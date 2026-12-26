@@ -282,10 +282,8 @@ def _session(root: Path | None = None) -> rag.RAGSession:
         if callback is not None:
             callback(text)
         return SimpleNamespace(
-            text=text, finish_reason=chat.last_finish_reason,
-            prompt_opens_thinking=(
-                getattr(chat, "_last_prompt_opens_thinking", False) is True
-            ),
+            text=text, finish_reason=chat.last_finish_reason, repetition=(),
+            prompt_opens_thinking=chat._last_prompt_opens_thinking,
         )
 
     session.chat_session.generate.side_effect = generate

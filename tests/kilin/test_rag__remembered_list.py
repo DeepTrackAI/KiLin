@@ -98,7 +98,7 @@ class TestRememberedList(unittest.TestCase):
         if options.get("token_callback") is not None:
             options["token_callback"](text)
         return SimpleNamespace(text=text, finish_reason=None,
-                               prompt_opens_thinking=False)
+                               repetition=(), prompt_opens_thinking=False)
 
     def _reply(self, prompt, **_):
         """Answer a direct question, and keep its prompts."""

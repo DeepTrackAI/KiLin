@@ -653,8 +653,7 @@ def side_reply(
         require_complete_reply(
             reply, result.finish_reason,
             prompt_opens_thinking=prompt_opens_thinking,
-            **({"repetition_phase": dict(result.repetition).get("phase")}
-               if result.finish_reason == "repetition" else {}),
+            repetition_phase=dict(result.repetition).get("phase"),
         )
 
     if preserve_thinking:

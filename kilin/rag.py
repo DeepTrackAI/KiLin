@@ -2675,6 +2675,10 @@ class RAGSession:
                     "retrieval.document_resolution", component="retrieval",
                     data=effective["source_resolution"], turn_id=turn_id,
                 )
+            all_sources = asks_for_all_sources(
+                question,
+                allow_implicit_documents=not intent.prefer_source_code,
+            )
             if mode == RETRIEVAL_MODE_REUSE:
                 previous_turns = self._current_evidence_turns(
                     [self.turns[number - 1] for number in source_turns],
@@ -2704,10 +2708,6 @@ class RAGSession:
                 # turns discussed, limits the search (see ``_retrieve``).
                 source_limits = None
                 source_report: dict[str, object] = {}
-                all_sources = asks_for_all_sources(
-                    question,
-                    allow_implicit_documents=not intent.prefer_source_code,
-                )
                 if (intent.retrieval_strategy
                         == RETRIEVAL_STRATEGY_SOURCE_FIRST):
                     source_limits = intent.source_limits()
@@ -3008,13 +3008,7 @@ class RAGSession:
                 and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
                              RETRIEVAL_MODE_REUSE)
                 and (resolution_scope.mode != "project"
-                     or paper_request(question)
-                     or asks_for_all_sources(
-                         question,
-                         allow_implicit_documents=(
-                             not intent.prefer_source_code
-                         ),
-                     ))
+                     or paper_request(question) or all_sources)
             ):
                 stop_answer = _TEXTS.NO_EVIDENCE
                 previous_record = effective.get("source_resolution", {})
@@ -3124,25 +3118,26 @@ class RAGSession:
                     historical_lookup=memory_recall_checked,
                     duration_ms=memory_duration_ms,
                 )
-                if memory_hits:
-                    # Navigational provenance is not documentary Evidence.
-                    # Store only navigational identities with the answer.
-                    # The GUI reads current summaries from origin traces.
-                    effective["memory_references"] = [
-                        {
-                            "label": f"M{number}",
-                            "turn_uuid": hit.record.turn_uuid,
-                            "role": hit.record.role,
-                            "origins": [
-                                {
-                                    "conversation_id": origin.conversation_id,
-                                    "turn_number": origin.turn_number,
-                                }
-                                for origin in hit.record.origins
-                            ],
-                        }
-                        for number, hit in enumerate(memory_hits, start=1)
-                    ]
+                # Navigational provenance is not documentary Evidence.
+                # Store only navigational identities with the answer.
+                # The GUI reads current summaries from origin traces.
+                references = [
+                    {
+                        "label": f"M{number}",
+                        "turn_uuid": hit.record.turn_uuid,
+                        "role": hit.record.role,
+                        "origins": [
+                            {
+                                "conversation_id": origin.conversation_id,
+                                "turn_number": origin.turn_number,
+                            }
+                            for origin in hit.record.origins
+                        ],
+                    }
+                    for number, hit in enumerate(memory_hits, start=1)
+                ]
+                if references:
+                    effective["memory_references"] = references
                 trace.emit(
                     "conversation_memory.retrieved",
                     component="rag",
@@ -3153,24 +3148,13 @@ class RAGSession:
                         "duration_ms": memory_duration_ms,
                         "selected_memories": [
                             {
-                                "label": f"M{number}",
-                                "turn_uuid": hit.record.turn_uuid,
-                                "role": hit.record.role,
-                                "origins": [
-                                    {
-                                        "conversation_id": (
-                                            origin.conversation_id
-                                        ),
-                                        "turn_number": (origin.turn_number),
-                                    }
-                                    for origin in hit.record.origins
-                                ],
+                                **reference,
                                 "relevance": hit.relevance,
                                 "score": hit.score,
                                 "matched": hit.matched,
                                 "turn_score": hit.turn_score,
                             }
-                            for number, hit in enumerate(memory_hits, start=1)
+                            for reference, hit in zip(references, memory_hits)
                         ],
                         "memory_token_estimate": estimate_tokens(
                             render_memory_hits(memory_hits)
@@ -3197,11 +3181,7 @@ class RAGSession:
                     intent.tool,
                     question,
                     decision,
-                    **(
-                        {"excluded_turn_ids": excluded_turn_ids}
-                        if excluded_turn_ids
-                        else {}
-                    ),
+                    excluded_turn_ids=excluded_turn_ids,
                     trace_turn_id=turn_id,
                     report_phase=report_phase,
                     confirm_callback=confirm_callback,
@@ -3318,7 +3298,7 @@ class RAGSession:
                         *(text for _, text in active_guidance),
                         *filter(None, (remembered.question,)),
                     ),
-                    **({"groups": answer_groups} if answer_groups else {}),
+                    groups=answer_groups,
                 )
                 prompt = prepare_prompt()
                 compact = CompactChatContext()
@@ -5277,10 +5257,9 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
-                    **({"pdf_ocr_mode": pdf_ocr_mode,
-                        "allow_empty_pdfs": True,
-                        "ocr_progress_callback": ocr_progress}
-                       if pdf_ocr_mode != "off" else {}),
+                    pdf_ocr_mode=pdf_ocr_mode,
+                    allow_empty_pdfs=pdf_ocr_mode != "off",
+                    ocr_progress_callback=ocr_progress,
                     progress_callback=read_progress,
                     **reader_options,
                 )
@@ -7563,26 +7542,35 @@ class RAGSession:
         self._validate_frozen_sources()
         # The project may have changed the tool's settings in profile.ini.
         use = with_project_settings(Path(self.project.root), use)
-        language_context = (
-            *(
-                turn.question
-                for turn in reversed(
-                    self._earlier_turns(
-                        decision, excluded_turn_ids=excluded_turn_ids
-                    )
-                )
+        earlier = self._earlier_turns(
+            decision, excluded_turn_ids=excluded_turn_ids
+        )
+        # Every model call of a tool uses the settings of the answer.
+        model_reply = partial(
+            side_reply,
+            self.chat_session,
+            language_context=(
+                *(turn.question for turn in reversed(earlier)), question,
             ),
-            question,
+            inherit_settings=True,
+            preserve_thinking=True,
+            require_complete=True,
         )
 
         tool_thoughts: list[str] = []
         model_policy = registered_tools()[use.name].model_calls
         model_calls: list[dict[str, object]] = []
 
-        def retain_incomplete_thinking(
-            error: IncompleteModelResponse, label: str
+        def check_sources() -> None:
+            """Check that the sources which the tool reads are the same."""
+            source_host.validate()
+            if not source_host.bound:
+                self._verify_source_paths(chunk.path for chunk in self.chunks)
+
+        def retain_incomplete(
+            error: IncompleteModelResponse, label: str, *, answer: bool
         ) -> None:
-            """Retain rejected reasoning separately from the tool answer.
+            """Retain a rejected reply separately from the tool answer.
 
             Parameters
             ----------
@@ -7590,15 +7578,19 @@ class RAGSession:
                 Rejected reply and completion reason.
             label: str
                 Model call identity for the diagnostic display.
+            answer: bool
+                Whether to retain also the text after the reasoning.
 
             """
 
-            if incomplete_thoughts is not None:
-                thinking = extract_thinking(error.raw_text)
-                if thinking:
-                    incomplete_thoughts.append(
-                        f"{label} ({error.reason}):\n{thinking}"
-                    )
+            thinking = extract_thinking(error.raw_text)
+            if thinking and incomplete_thoughts is not None:
+                incomplete_thoughts.append(
+                    f"{label} ({error.reason}):\n{thinking}"
+                )
+            draft = strip_thinking(error.raw_text)
+            if draft and answer and incomplete_answers is not None:
+                incomplete_answers.append(draft)
 
         def ask_model(system: str, prompt: str, tokens: int | None) -> str:
             """Capture thinking without exposing it to tool parsers.
@@ -7632,9 +7624,7 @@ class RAGSession:
 
             """
 
-            source_host.validate()
-            if not source_host.bound:
-                self._verify_source_paths(chunk.path for chunk in self.chunks)
+            check_sources()
             override = model_policy.thinking_override()
             for attempt in (1, 2):
                 call: dict[str, object] = {
@@ -7648,27 +7638,16 @@ class RAGSession:
                 }
                 model_calls.append(call)
                 try:
-                    raw = side_reply(
-                        self.chat_session,
-                        system,
-                        prompt,
-                        max_new_tokens=tokens,
-                        language_context=language_context,
-                        inherit_settings=True,
-                        preserve_thinking=True,
-                        require_complete=True,
+                    raw = model_reply(
+                        system, prompt, max_new_tokens=tokens,
                         thinking=override,
                     )
                 except IncompleteModelResponse as error:
                     call.update(error.to_dict())
-                    retain_incomplete_thinking(
-                        error, f"Internal model call {len(model_calls)}"
+                    retain_incomplete(
+                        error, f"Internal model call {len(model_calls)}",
+                        answer=error.reason == "repetition",
                     )
-                    if (error.reason == "repetition"
-                            and incomplete_answers is not None):
-                        draft = strip_thinking(error.raw_text)
-                        if draft:
-                            incomplete_answers.append(draft)
                     if not (
                         attempt == 1
                         and call["thinking"]
@@ -7694,10 +7673,7 @@ class RAGSession:
                     )
                     continue
                 call["status"] = "complete"
-                finish = self.chat_session.last_finish_reason
-                call["finish_reason"] = (
-                    finish if isinstance(finish, str) else None
-                )
+                call["finish_reason"] = self.chat_session.last_finish_reason
                 break
             self._validate_frozen_sources()
             thinking = extract_thinking(raw)
@@ -7732,29 +7708,14 @@ class RAGSession:
 
             """
 
+            check_sources()
             try:
-                source_host.validate()
-                if not source_host.bound:
-                    self._verify_source_paths(
-                        chunk.path for chunk in self.chunks
-                    )
-                return side_reply(
-                    self.chat_session,
-                    system,
-                    prompt,
-                    max_new_tokens=tokens,
+                return model_reply(
+                    system, prompt, max_new_tokens=tokens,
                     token_callback=token_callback,
-                    language_context=language_context,
-                    inherit_settings=True,
-                    preserve_thinking=True,
-                    require_complete=True,
                 )
             except IncompleteModelResponse as error:
-                retain_incomplete_thinking(error, "Final model reply")
-                if incomplete_answers is not None:
-                    draft = strip_thinking(error.raw_text)
-                    if draft:
-                        incomplete_answers.append(draft)
+                retain_incomplete(error, "Final model reply", answer=True)
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
                 ):
@@ -7825,9 +7786,7 @@ class RAGSession:
             guidance="\n\n".join(filter(None, (
                 answer_guidance, remembered.question,
             ))) if remembered.question else answer_guidance,
-            earlier=self._earlier_turns(
-                decision, excluded_turn_ids=excluded_turn_ids
-            ),
+            earlier=earlier,
             wishes=remembered.wishes,
         )
         # Every tool run is recorded: the tool, the settings it ran with,
@@ -7855,11 +7814,7 @@ class RAGSession:
                         **result.summary,
                         "source_resolution": source_host.resolution,
                     })
-                source_host.validate()
-                if not source_host.bound:
-                    self._verify_source_paths(
-                        chunk.path for chunk in self.chunks
-                    )
+                check_sources()
                 self._verify_tool_result_sources(use, request, result)
             except IncompleteModelResponse as error:
                 trace.emit(
@@ -9030,12 +8985,8 @@ class RAGSession:
                     with_project_routing(config, Path(self.project.root)),
                     turns,
                     question,
-                    **(
-                        {"excluded_turn_ids": excluded_turn_ids}
-                        if excluded_turn_ids
-                        else {}
-                    ),
-                    **({"choose": choose} if choose is not None else {}),
+                    excluded_turn_ids=excluded_turn_ids,
+                    choose=choose,
                 )
         self._trace_route(
             decision, config.intents[decision.intent],
@@ -10291,10 +10242,16 @@ _MEMORY_ANSWER_RULES: Final[str] = (
 )
 
 
+_NOTHING_REMEMBERED: Final[str] = (
+    "HISTORICAL LOOKUP: No matching eligible saved messages were found in "
+    "this project."
+)
+
+
 def _answer_prompt(
     question: str,
     evidence: tuple[Evidence, ...],
-    guidance: object = None,
+    guidance: str | None = None,
     *,
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
@@ -10312,9 +10269,8 @@ def _answer_prompt(
         Question to answer.
     evidence: tuple[Evidence, ...]
         Ordered retrieved chunks with citation numbers and source provenance.
-    guidance: object, optional
-        Extra answer instruction; only a nonempty string is appended.
-        Defaults to ``None``.
+    guidance: str | None, optional
+        Extra answer instruction. Defaults to ``None``.
     memory_hits: tuple[MemoryHit, ...], optional
         Independently retrieved previous messages with non-evidentiary
         provenance. Defaults to ``()``.
@@ -10361,21 +10317,19 @@ def _answer_prompt(
 
     """
 
+    guidance = (guidance or "").strip()
     if groups:
-        instructions = _group_answer_instruction(groups, evidence)
         guidance = "\n\n".join(filter(None, (
-            guidance.strip() if isinstance(guidance, str) else "",
-            instructions,
+            guidance, _group_answer_instruction(groups, evidence),
         )))
     if memory_recall_checked and not memory_hits and not evidence:
         sections = [
             f"CURRENT REQUEST:\n{question}",
-            "HISTORICAL LOOKUP: No matching eligible saved messages "
-            "were found in this project.",
+            _NOTHING_REMEMBERED,
             _MEMORY_RECALL_RULES,
         ]
-        if isinstance(guidance, str) and guidance.strip():
-            sections.append(guidance.strip())
+        if guidance:
+            sections.append(guidance)
         sections.extend(final_guidance)
         return "\n\n".join(sections)
 
@@ -10389,8 +10343,8 @@ def _answer_prompt(
         ]
         if memory_recall_checked:
             sections.append(_MEMORY_RECALL_RULES)
-        if isinstance(guidance, str) and guidance.strip():
-            sections.append(guidance.strip())
+        if guidance:
+            sections.append(guidance)
         if compact_context:
             sections.append(compact_context)
         sections.extend(final_guidance)
@@ -10405,7 +10359,7 @@ def _answer_prompt(
                 None,
                 (
                     question,
-                    guidance.strip() if isinstance(guidance, str) else "",
+                    guidance,
                     compact_context,
                     *final_guidance,
                     f"CURRENT REQUEST:\n{question}" if compact_context else "",
@@ -10453,8 +10407,8 @@ def _answer_prompt(
         "extracted-text line numbers from original source lines. "
         "Do not repeat the source text or write a bibliography."
     )
-    if isinstance(guidance, str) and guidance.strip():
-        sections[-1] += " " + guidance.strip()
+    if guidance:
+        sections[-1] += " " + guidance
     per_source = "" if groups else _per_source_instruction(
         question, evidence, allow_implicit_documents=allow_implicit_documents,
     )
@@ -10471,10 +10425,7 @@ def _answer_prompt(
         )
     if memory_recall_checked:
         if not memory_hits:
-            sections.append(
-                "HISTORICAL LOOKUP: No matching eligible saved messages "
-                "were found in this project."
-            )
+            sections.append(_NOTHING_REMEMBERED)
         sections.append(_MEMORY_RECALL_RULES)
     if compact_context:
         sections.append(compact_context)
