@@ -864,7 +864,7 @@ which lifetime it affects, whether a restart is needed, and whether index
 identity changes. New defaults do not implicitly update saved settings.
 
 Inspect the owning validator and every profile/GUI consumer together. Test
-[project defaults and profiles](../tests/kilin/test_project.py),
+[project defaults and profiles](../tests/kilin/test_project__profile.py),
 [project-type contracts](../tests/kilin/test__project_type_contract.py),
 [tool overrides](../tests/kilin/test_tool_settings.py) and
 [GUI generation settings](../tests/kilin/gui/test__generation_settings.py).
