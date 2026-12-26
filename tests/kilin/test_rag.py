@@ -639,9 +639,11 @@ class TestRAGAnswerValidation(unittest.TestCase):
         for name, *arguments in (
             ("ask", "Question"), ("ensure_sources_current",),
             ("question_suggestions",), ("refresh_source_cards",),
-            ("refresh_source_metadata",), ("regenerate", "turn"),
+            ("refresh_source_metadata",), ("refresh_sources", None),
+            ("regenerate", "turn"),
             ("regenerate_source_cards",), ("reset",),
-            ("use_chat_model", "model"), ("welcome_prompts",),
+            ("sync_conversation_memory",), ("use_chat_model", "model"),
+            ("welcome_prompts",),
         ):
             with self.subTest(name=name):
                 with self.assertRaisesRegex(

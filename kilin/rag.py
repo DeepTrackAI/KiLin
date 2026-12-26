@@ -3961,6 +3961,8 @@ class RAGSession:
 
         Raises
         ------
+        RuntimeError
+            If the session is closed.
         SourceViewConflict
             If an answer is being written, the roles and links cannot be
             reconciled, or the sources change meanwhile.
@@ -3977,6 +3979,8 @@ class RAGSession:
 
         """
 
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
         if self._frozen_source_state is not None:
@@ -8303,6 +8307,11 @@ class RAGSession:
         MemoryIndex
             Reconciled eligible questions and answers with their vectors.
 
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+
         Notes
         -----
         The headless API is independent of Qt and source reindexing. When
@@ -8315,6 +8324,8 @@ class RAGSession:
 
         """
 
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
         manual = trace_turn_id is None
         trace = self._project_diagnostics() if manual else self.trace
         prefix = "project.memory.sync" if manual else "memory.sync"
