@@ -55,7 +55,7 @@ responsibility, not authority over the source implementation.
 | [Conversation memory](conversation_memory.md) | Turn UUIDs, authoritative feedback, active branch origins, independent indexing and separate prompt provenance. |
 | [Trace recording](trace_recording.md) | Diagnostic activation/content, trace metadata, event versus checkpoint failure policy. |
 | [Trace architecture](trace_architecture.md) | Shared project numbering, trace ownership and chronological event identity. |
-| [System testing](system_testing.md) | Reference preparation, recording validation, chronological reconstruction, independent replay, and quantitative comparison. |
+| [System testing](system_testing.md) | Reference preparation, recording validation, chronological reconstruction, independent replay, quantitative comparison, and transcripts and bundles for test suites. |
 | [Security](security.md) | Trust boundaries, sensitive data, deployment responsibilities and explicit non-guarantees. |
 | [Performance](performance.md) | Trace-derived measurements, reproducible workloads and limits of timing evidence. |
 | [Versioning](versioning.md) | Authoritative versioning policy, compatibility, changelogs and release obligations for humans and AI. |

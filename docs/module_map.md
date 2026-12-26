@@ -286,6 +286,10 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/generation.py`](../kilin/system_testing/generation.py) | Record, validate and publish scripted reference experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/batch.py`](../kilin/system_testing/batch.py) | Run managed experiments and execute independent report notebooks. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/analysis.py`](../kilin/system_testing/analysis.py) | Render saved comparison snapshots and diagnostics with verified local trace references. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/source_identity.py`](../kilin/system_testing/source_identity.py) | Identify the source code that a system-test run executes. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/transcripts.py`](../kilin/system_testing/transcripts.py) | Write each experiment's chats as a side-by-side Markdown transcript. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/transcript_comments.py`](../kilin/system_testing/transcript_comments.py) | Store the comments of reviewers on the answers of recorded experiments. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/run_bundle.py`](../kilin/system_testing/run_bundle.py) | Collect the files needed to assess a system-test run in one zip. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/sweep.py`](../kilin/system_testing/sweep.py) | Run explicit independent generation experiments and summarize recorded outcomes offline. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/_trace_configuration.py`](../kilin/_trace_configuration.py) | Encode complete effective configurations and verify exact or path-preserving content references. | [Trace architecture](trace_architecture.md) | [Configuration trace tests](../tests/kilin/test_trace_logging__configuration.py) |
 | [`kilin/_trace_snapshots.py`](../kilin/_trace_snapshots.py) | Encode canonical snapshots and verify direct source-group and shared semantic-manifest references. | [Trace architecture](trace_architecture.md) | [Source trace tests](../tests/kilin/test_trace_logging__sources.py), [semantic trace tests](../tests/kilin/test_trace_logging__semantics.py) |
@@ -314,14 +318,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 23 |
+| System testing | 27 |
 | Tool extension contracts | 30 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 273.**
+**Total production Python modules: 277.**
 
 ## Non-Python resources and UI assets
 
