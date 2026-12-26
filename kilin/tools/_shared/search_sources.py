@@ -54,32 +54,28 @@ __all__ = [
 
 def discover_documents(
     context: ToolContext, policy: SourcePolicy,
-    services: ToolSourceServices | None = None,
 ) -> tuple[SourceView, tuple[Path, ...], Mapping[Path, Mapping[str, str]]]:
     """Discover identities before opening any data-bearing source service.
-
-    Compatibility hosts may expose only the existing bound-service API.
-    They still apply the same resolution before ranking or model use.
 
     Parameters
     ----------
     context: ToolContext
-        Host supporting accepted source-discovery or binding services.
+        KíLín's services. A host without ``source_discovery`` gives the
+        view and the cards of its bound sources instead.
     policy: SourcePolicy
         Purpose and role restrictions of the requested operation.
-    services: ToolSourceServices | None, optional
-        Previously bound compatibility-host view, if supplied.
 
     Returns
     -------
-    tuple
-        Policy view, known physical identities and identifying metadata.
+    tuple[SourceView, tuple[Path, ...], Mapping[Path, Mapping[str, str]]]
+        The view under the policy, all selected files, and per file the
+        card fields that identify it.
 
     """
+
     if context.source_discovery is not None:
         return context.source_discovery(policy)
-    services = services or require_source_services(context, policy)
-    view = services.view
+    view = require_source_services(context, policy).view
     cards = {}
     if context.card is not None:
         for path in view.candidates:
@@ -108,8 +104,7 @@ def record_resolution(
 
 def resolve_tool_documents(
     request: ToolRequest, context: ToolContext, policy: SourcePolicy,
-    *, services: ToolSourceServices | None = None,
-    allow_revision: bool = False, route: bool = True,
+    *, route: bool = True,
 ) -> DocumentResolution:
     """Apply the shared documentary resolver under the tool's policy.
 
@@ -121,12 +116,9 @@ def resolve_tool_documents(
         Host owning the accepted workspace and index generation.
     policy: SourcePolicy
         Restrictions on the documentary operands to resolve.
-    services: ToolSourceServices | None, optional
-        Previously bound compatibility-host view.
-    allow_revision: bool, optional
-        Recognize output-only revisions; defaults to False for tools.
     route: bool, optional
-        Enable the existing topical follow-up router fallback.
+        Whether the router model may decide if a follow-up is about the
+        documents of an earlier turn. Defaults to ``True``.
 
     Returns
     -------
@@ -134,11 +126,12 @@ def resolve_tool_documents(
         Positive scope or a reason to stop before ranking.
 
     """
-    view, known, cards = discover_documents(context, policy, services)
+
+    view, known, cards = discover_documents(context, policy)
     return resolve_documents(
         request, context.ask_router, known,
         selected=view.operation.inventory.selected, eligible=view.targets,
-        cards=cards, allow_revision=allow_revision, route=route,
+        cards=cards, allow_revision=False, route=route,
     )
 
 

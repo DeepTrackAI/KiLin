@@ -279,7 +279,6 @@ def choose_group(
     request: ToolRequest, context: ToolContext, policy: SourcePolicy,
     *, question: str, example: str, prefer: tuple[str, ...] = (),
     paper_only: bool = False,
-    targets: ToolSourceServices | None = None,
 ) -> GroupReading | str:
     """Choose an eligible anchor or an explicitly named physical file.
 
@@ -304,13 +303,11 @@ def choose_group(
         Preferred filename suffixes for selection.
     paper_only: bool
         Whether bibliography containers must be excluded.
-    targets: ToolSourceServices | None
-        Optional prebound anchor-only selection services.
 
     """
     discovery = SourcePolicy(target_roles=policy.target_roles)
     # Discover names and roles without opening all candidate passages.
-    view, known, cards = discover_documents(context, discovery, targets)
+    view, known, cards = discover_documents(context, discovery)
     selected = view.operation.inventory.selected
     decision = resolve_documents(
         request, context.ask_router, known, selected=selected,
@@ -339,8 +336,8 @@ def choose_group(
         return bind_group(context, policy, path, decision.reason)
     chosen = choose_document(
         request, context, question=question, example=example,
-        prefer=prefer, paper_only=paper_only, services=targets,
-        policy=discovery, allow_unindexed=True, decision=decision,
+        prefer=prefer, paper_only=paper_only, policy=discovery,
+        allow_unindexed=True, decision=decision,
     )
     if isinstance(chosen, str):
         return chosen

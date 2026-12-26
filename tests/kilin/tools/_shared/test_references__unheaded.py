@@ -162,9 +162,9 @@ class TestUntitledReferenceList(unittest.TestCase):
         ] + ["4) arXiv:2001.12345.", "5) PMID: 12345678.",
              "6) https://doi.org/10.1000/example6"]
         passages = [chunk("a", "\n".join(entries))]
-        found = numbered_reference_entries(
+        found = reference_lists(
             passages, LAYOUT, accept_short=lambda text: True,
-        )
+        )[0].entries
         self.assertEqual([e.number for e in found], list(range(1, 7)))
         self.assertTrue(all(e.printed for e in found))
 
@@ -529,11 +529,6 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("Evans", found[0].entries[0].text)
         self.assertEqual(found[0].body, ())
-
-    def test_out_of_range_does_not_silently_select_another_list(self) -> None:
-        passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
-        self.assertEqual(numbered_reference_entries(
-            passages, LAYOUT, which=7), [])
 
     def test_same_count_different_extraction_keeps_indexed(self) -> None:
         indexed = UNTITLED_BODY + UNTITLED_ENTRIES

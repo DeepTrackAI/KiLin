@@ -365,9 +365,9 @@ class TestReferenceEntries(unittest.TestCase):
             seen.append(entry)
             return entry.startswith("Nature 2020;")
 
-        extended = numbered_reference_entries(
+        extended = reference_lists(
             passages, LAYOUT, accept_short=accept_short
-        )
+        )[0].entries
         self.assertEqual(
             [entry.number for entry in extended], [1, 2]
         )
@@ -469,8 +469,7 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual(
             lists[1].label, "Supplementary References (5 entries, 1–5)"
         )
-        first = numbered_reference_entries(passages, LAYOUT, which=0)
-        self.assertTrue(first[0].text.startswith("Main1"))
+        self.assertTrue(lists[0].entries[0].text.startswith("Main1"))
         self.assertTrue(
             numbered_reference_entries(passages, LAYOUT)[0]
             .text.startswith("Extra1")
@@ -504,9 +503,7 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual([len(ref.entries) for ref in lists], [6, 1])
         self.assertTrue(all(
             "Supplementary" not in entry.text
-            for entry in numbered_reference_entries(
-                passages, LAYOUT, which=0
-            )
+            for entry in lists[0].entries
         ))
         supplement = " ".join(part.text for part in lists[1].body)
         self.assertIn("Additional experiments cite [1].", supplement)

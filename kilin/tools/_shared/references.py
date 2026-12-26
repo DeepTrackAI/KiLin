@@ -895,8 +895,9 @@ def reference_lists(
     file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order. Defaults to ``None``.
     accept_short: Callable[[str], bool] | None, optional
-        As for ``numbered_reference_entries``.
-
+        Says whether an entry with a printed number, but fewer than
+        ``layout.entry_min_words`` words, has enough about the work to
+        keep it ("Nature 2020;12:22."). Defaults to ``None``: none has.
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF representation, when available. Defaults to
         None; OCR pages are then reconstructed from indexed passages.
@@ -906,8 +907,7 @@ def reference_lists(
     list[ReferenceList]
         In the paper's order, with the corresponding citing passages;
         lists without entries (a heading in a table of contents, for
-        example) are left out, but ``index`` still counts
-        them, so it can be passed as ``which``.
+        example) are left out, but ``index`` still counts them.
 
     """
 
@@ -962,12 +962,8 @@ def numbered_reference_entries(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
     file: Path | bytes | None = None,
-    *,
-    accept_short: Callable[[str], bool] | None = None,
-    which: int = -1,
-    cached_pdf: SourceFile | None = None,
 ) -> list[ReferenceEntry]:
-    """Split one of the paper's reference lists into numbered entries.
+    """Split the paper's last reference list into numbered entries.
 
     Parameters
     ----------
@@ -978,17 +974,6 @@ def numbered_reference_entries(
     file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order (``pdf_text``).
         Defaults to ``None``.
-    accept_short: Callable[[str], bool] | None, optional
-        Optional rule retaining an explicitly numbered short citation
-        that carries enough bibliographic information for the caller.
-        The default preserves the original minimum-word filtering.
-    which: int, optional
-        The list, as an index into the paper's lists (``-1``, the
-        default, is the last).
-
-    cached_pdf: SourceFile | None, optional
-        Accepted indexed PDF representation, when available. Defaults to
-        None; OCR pages are then reconstructed from indexed passages.
 
     Returns
     -------
@@ -1017,9 +1002,8 @@ def numbered_reference_entries(
         given, in order, to the entries that start without one. Page
         numbers, running heads and footers (short lines repeated
         ``layout.running_line_repeats`` or more times in the paper), and
-        entries of fewer than ``layout.entry_min_words`` words are dropped
-        unless an explicitly numbered short entry passes
-        ``accept_short``. The list stops at a following heading such as
+        entries of fewer than ``layout.entry_min_words`` words are
+        dropped. The list stops at a following heading such as
         "Acknowledgements", a table or figure caption, or another list's
         heading. An entry without a printed number takes the number after
         the previous entry's (``printed`` is then False); when fewer than
@@ -1029,13 +1013,11 @@ def numbered_reference_entries(
 
     """
 
-    text = _source_text(passages, file, cached_pdf=cached_pdf)
+    text = _source_text(passages, file)
     spans = _list_spans(text, titled_only=not passages)
-    try:
-        span = spans[which]
-    except IndexError:
+    if not spans:
         return []
-    return _parse_entries(text, span, layout, accept_short)
+    return _parse_entries(text, spans[-1], layout, None)
 
 
 def _inferred_lines(

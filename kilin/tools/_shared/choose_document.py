@@ -46,7 +46,7 @@ from kilin.source_eligibility import (
 )
 from kilin.source_views import SourcePolicy
 from kilin.tools._contract import (
-    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+    ToolContext, ToolRequest, require_source_services,
 )
 from kilin.tools._shared.planning import ask_choice
 from kilin.tools._shared.search_sources import (
@@ -72,9 +72,7 @@ def choose_document(
     question: str,
     example: str,
     prefer: tuple[str, ...] = (),
-    avoid: frozenset[Path] = frozenset(),
     paper_only: bool = False,
-    services: ToolSourceServices | None = None,
     allow_unindexed: bool = False,
     policy: SourcePolicy | None = None,
     decision: DocumentResolution | None = None,
@@ -96,16 +94,9 @@ def choose_document(
     prefer: tuple[str, ...], optional
         File suffixes preferred as the best match and offered first among
         the other files, such as ``(".pdf",)``. Defaults to ``()``.
-    avoid: frozenset[pathlib.Path], optional
-        Files not to choose or offer unless the question names them, such
-        as the papers already discussed when the user asks for "another
-        paper". Defaults to an empty set.
     paper_only: bool, optional
         Require independent documents even for an explicit bibliography
         operand. Defaults to False (explicit file lookup is permitted).
-    services: ToolSourceServices | None, optional
-        Services bound to the files that may be chosen. Defaults to None:
-        they are bound when the files have to be ranked.
     allow_unindexed: bool, optional
         Include eligible anchors without indexed passages for group reading.
     policy: SourcePolicy | None, optional
@@ -125,7 +116,7 @@ def choose_document(
         purpose="lookup" if bibliography_lookup(request.question)
         and not paper_only else "document",
     )
-    view, known, cards = discover_documents(context, policy, services)
+    view, known, cards = discover_documents(context, policy)
     selected = view.operation.inventory.selected
     sources = list(view.targets)
     if not allow_unindexed:
@@ -148,8 +139,7 @@ def choose_document(
         return resolution.paths[0], resolution.reason
     ranked = resolution.status == "project"
     if ranked:
-        eligible = [path for path in sources if path not in avoid]
-        eligible.sort(key=lambda path: (
+        eligible = sorted(sources, key=lambda path: (
             path.suffix.lower() not in prefer, path.as_posix().casefold(),
         ))
         options = [(path, "in this project") for path in eligible]
@@ -174,9 +164,9 @@ def choose_document(
         ))
         return path, "only eligible document"
     if ranked:
-        services = services or require_source_services(context, policy)
         options = _ranked_options(
-            request, context, eligible, prefer, services.rank,
+            request, context, eligible, prefer,
+            require_source_services(context, policy).rank,
         )
 
     # Ask rather than choosing an arbitrary document by passage dominance:
