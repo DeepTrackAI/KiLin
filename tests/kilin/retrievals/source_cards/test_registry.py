@@ -81,8 +81,12 @@ class TestRegistry(unittest.TestCase):
             identifier = "illegal-name"
             schema_version = 1
             validation_version = 1
-            precheck = lambda self, source: True
-            validate = lambda self, card: None
+
+            def precheck(self, source):
+                return True
+
+            def validate(self, card):
+                return None
 
         class InvalidVersion(DummyKind):
             schema_version = True

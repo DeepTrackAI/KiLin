@@ -54,6 +54,9 @@ from collections.abc import Iterable, Sequence
 from typing import Final, Protocol
 
 from kilin.chunking import Chunk
+from kilin.retrievals.source_cards.kinds.scientific_paper import (
+    ScientificPaperKind,
+)
 from kilin.retrievals.source_cards.models import (
     SourceCard,
     SourceDescriptor,
@@ -289,10 +292,6 @@ class SourceCardRegistry:
             raise ValueError("Card kind schema or validation version changed.")
         kind.validate(card)
 
-
-from kilin.retrievals.source_cards.kinds.scientific_paper import (
-    ScientificPaperKind,
-)
 
 SOURCE_CARD_KINDS: Final[SourceCardRegistry] = SourceCardRegistry(
     (ScientificPaperKind(),)

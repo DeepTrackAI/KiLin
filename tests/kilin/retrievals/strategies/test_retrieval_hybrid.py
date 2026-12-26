@@ -69,10 +69,9 @@ class TestHybridSearch(unittest.TestCase):
         """Repeated results do not inflate one channel's contribution.
 
         """
-        rank = lambda c: SimpleNamespace(chunk=c)
-        results = rh.hybrid_search(
-            semantic=[rank(self.a), rank(self.a), rank(self.b)]
-        )
+        results = rh.hybrid_search(semantic=[
+            SimpleNamespace(chunk=item) for item in (self.a, self.a, self.b)
+        ])
         self.assertAlmostEqual(results[0].score, 1 / (self.rank_constant + 1))
         self.assertAlmostEqual(results[1].score, 1 / (self.rank_constant + 3))
 

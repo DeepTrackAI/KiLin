@@ -2246,9 +2246,8 @@ def _md_table(headers, rows):
         Markdown table lines.
 
     """
-    line = lambda row: "| " + " | ".join(_md(x) for x in row) + " |"
-    return [line(headers), line(["---"] * len(headers)),
-            *(line(row) for row in rows), ""]
+    lines = (headers, ["---"] * len(headers), *rows)
+    return [*("| " + " | ".join(map(_md, line)) + " |" for line in lines), ""]
 
 
 def _md_bar(value, maximum=1, width=12):

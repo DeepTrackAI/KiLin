@@ -6096,8 +6096,8 @@ def _turn_payloads(turns: list) -> list[dict]:
             if turn.parameters.get("sampled_calls")
             or turn.parameters.get("random_choices") else None
         )
-        for item, record in zip(turn.evidence, payload["evidence"]):
-            record["location"] = _source_location(item)
+        for evidence, data in zip(turn.evidence, payload["evidence"]):
+            data["location"] = _source_location(evidence)
         payloads.append(payload)
     return payloads
 
