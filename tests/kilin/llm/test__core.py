@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from kilin._model_completion import (
     GenerationCancelled, IncompleteModelResponse,
 )
-from kilin.llm import GenerationSettings, GenericLLM, ModelSignature
+from kilin.llm import GenerationSettings, GenericLLM, ModelSignature, _core
 from kilin.llm._backends import BackendResult
 from kilin.llm._core import _CompactContextPreflight
 from kilin.trace_logging import (
@@ -390,6 +390,49 @@ class TestConstruction(unittest.TestCase):
             GenericLLM.map_temperature(2.1, False)
         with self.assertRaisesRegex(ValueError, "mlx or torch"):
             GenericLLM.parameter_schema("auto")
+
+    def test_rejects_invalid_model_ids_before_loading(self) -> None:
+        """Reject empty and non-string identifiers without model I/O."""
+
+        with patch.object(_core, "load_backend") as load:
+            for model_id in ("", "  ", None, 17):
+                with self.subTest(model_id=model_id):
+                    with self.assertRaises(ValueError):
+                        GenericLLM(model_id, backend="torch")
+        load.assert_not_called()
+
+    def test_invalid_backend_prevents_loading(self) -> None:
+        """Delegate invalid backend selection to the runtime policy."""
+
+        with patch.object(_core, "load_backend") as load:
+            with self.assertRaises(ValueError):
+                GenericLLM("group/model", backend="invalid")
+        load.assert_not_called()
+
+    def test_rejects_invalid_constructor_settings(self) -> None:
+        """Refuse every invalid setting before the model is loaded."""
+
+        invalid = (
+            {"thinking": "yes"},
+            {"thinking": 1},
+            {"temperature": -1},
+            {"temperature": True},
+            {"temperature": "0.5"},
+            {"temperature": float("nan")},
+            {"temperature": float("inf")},
+            {"temperature": float("-inf")},
+            {"temperature": 10**400},
+            {"max_new_tokens": 0},
+            {"max_new_tokens": True},
+            {"max_new_tokens": 1.5},
+            {"allow_download": "no"},
+        )
+        with patch.object(_core, "load_backend") as load:
+            for settings in invalid:
+                with self.subTest(settings=settings):
+                    with self.assertRaises(ValueError):
+                        GenericLLM("group/model", backend="torch", **settings)
+        load.assert_not_called()
 
 
 if __name__ == "__main__":

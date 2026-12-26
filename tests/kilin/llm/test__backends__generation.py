@@ -15,10 +15,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin._model_completion import GenerationCancelled
-from kilin.llm import GenericLLM, _backends, _core, _helpers
+from kilin.llm import _backends, _helpers
 from tests.kilin._llm_fakes import (
-    fake_chat as _session, mock_generation, run_backend as _run_backend,
-    torch_inputs as _torch_inputs,
+    fake_chat as _session, mixed_tokenizer as _tokenizer,
+    run_backend as _run_backend, torch_inputs as _torch_inputs,
 )
 
 
@@ -202,94 +202,15 @@ class TestMlxGeneration(unittest.TestCase):
         self.assertEqual(session.output_token_total, 1)
 
 
-class TestUnpromptedScriptBlocking(unittest.TestCase):
-    """Block Chinese, Japanese, and Korean tokens unless the input has them."""
-
-    @staticmethod
-    def _tokenizer() -> Mock:
-        """Create a tokenizer whose vocabulary mixes scripts."""
-
-        pieces = {
-            0: "The",
-            1: " first",
-            2: "优先",
-            3: "、",
-            4: "é",
-            5: "の",
-        }
-        tokenizer = Mock()
-        tokenizer.get_vocab.return_value = {
-            text: token for token, text in pieces.items()
-        }
-        tokenizer.decode.side_effect = lambda ids, **_: pieces.get(ids[0], "x")
-        tokenizer.apply_chat_template.return_value = [4, 5, 6]
-        return tokenizer
-
-    def test_finds_tokens_with_cjk_characters(self) -> None:
-        """Only tokens containing CJK script characters are found."""
-
-        self.assertEqual(_helpers._cjk_token_ids(self._tokenizer()), (2, 5))
-        self.assertEqual(_helpers._cjk_token_ids(Mock()), ())
-
-    def test_reply_blocks_only_without_cjk_input(self) -> None:
-        """English input blocks the tokens; CJK input allows them."""
-
-        session = _session()
-        session.llm._runtime.tokenizer = self._tokenizer()
-        with mock_generation(session, return_value="Answer") as generate:
-            session.reply("Which device is used?")
-            self.assertEqual(
-                generate.call_args.args[2].blocked_token_ids, (2, 5)
-            )
-            session.reply("使用哪个设备?")
-            self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
-            session.reply("And now in English?")
-            self.assertEqual(
-                generate.call_args.args[2].blocked_token_ids, (2, 5)
-            )
-
-    def test_request_words_allow_cjk_without_characters(self) -> None:
-        """Explicit language or script requests allow the tokens."""
-
-        session = _session()
-        session.llm._runtime.tokenizer = self._tokenizer()
-        with mock_generation(session, return_value="Answer") as generate:
-            for message in (
-                "What is the kanji for river?",
-                "Translate the abstract into Chinese.",
-                "Write it in KOREAN hangul.",
-            ):
-                session.reset()
-                session.reply(message)
-                self.assertEqual(
-                    generate.call_args.args[2].blocked_token_ids, ()
-                )
-            session.reset()
-            session.reply("Which chinesewall function is used?")
-            self.assertEqual(
-                generate.call_args.args[2].blocked_token_ids, (2, 5)
-            )
-
-    def test_blocking_can_be_turned_off(self) -> None:
-        """A session created without blocking never blocks tokens."""
-
-        session = _session(block_unrequested_cjk=False)
-        session.llm._runtime.tokenizer = self._tokenizer()
-        with mock_generation(session, return_value="Answer") as generate:
-            session.reply("Which device is used?")
-        self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
-        with patch.object(_core, "load_backend"):
-            with self.assertRaisesRegex(ValueError, "block_unrequested_cjk"):
-                GenericLLM(
-                    "group/model", backend="torch", block_unrequested_cjk=1
-                )
+class TestBlockedTokens(unittest.TestCase):
+    """Never generate the tokens that a call blocks."""
 
     def test_torch_generation_suppresses_blocked_tokens(self) -> None:
         """PyTorch generation receives the blocked IDs."""
         session = _session()
         torch, model, _ = _torch_inputs([7, 99])
         session.llm._runtime.model = model
-        session.llm._runtime.tokenizer = self._tokenizer()
+        session.llm._runtime.tokenizer = _tokenizer()
         session.llm._runtime.tokenizer.eos_token_id = 99
         with patch.object(_backends, "import_module", return_value=torch):
             _run_backend(
@@ -306,7 +227,7 @@ class TestUnpromptedScriptBlocking(unittest.TestCase):
         """MLX generation masks the blocked IDs with minus infinity."""
         numpy = __import__("numpy")
         session = _session(backend="mlx")
-        session.llm._runtime.tokenizer = self._tokenizer()
+        session.llm._runtime.tokenizer = _tokenizer()
         mlx_lm = Mock()
         mlx_lm.stream_generate.return_value = iter(
             [SimpleNamespace(text="A", finish_reason="stop")]

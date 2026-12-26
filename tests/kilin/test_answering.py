@@ -29,6 +29,9 @@ from kilin.project_type import (
 )
 from kilin.rag import Evidence
 from tests.kilin._answering_support import _turn, _FakeChat
+from tests.kilin._llm_fakes import (
+    blocked_tokens as _blocked, fake_cjk_chat as _session, mock_generation,
+)
 
 
 class TestPackagedAnsweringDefaults(unittest.TestCase):
@@ -442,6 +445,22 @@ class TestSideReply(unittest.TestCase):
         self.assertTrue(chat.thinking)
         self.assertEqual(chat.temperature, 0.6)
         generate.assert_called_once()
+
+    def test_side_requests_default_to_no_user_authorization(self):
+        session = _session(max_new_tokens=32)
+        before = list(session.messages)
+        with mock_generation(session) as generate:
+            answering.side_reply(
+                session, "Use Japanese.", "Source: \u4f60\u597d",
+                max_new_tokens=8,
+            )
+            self.assertEqual(_blocked(generate), (0,))
+            answering.side_reply(
+                session, "Generated", "Source: \u4f60\u597d",
+                max_new_tokens=8, language_context=("Use Chinese.",),
+            )
+            self.assertEqual(_blocked(generate), ())
+        self.assertEqual(session.messages, before)
 
 
 class TestRouting(unittest.TestCase):

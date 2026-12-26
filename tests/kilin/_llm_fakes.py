@@ -24,7 +24,8 @@ from kilin.llm._backends import (
 
 __all__ = [
     "assert_generation_call", "blocked_tokens", "fake_chat", "fake_cjk_chat",
-    "fake_llm", "fake_torch", "mock_generation", "run_backend", "set_backend",
+    "fake_llm", "fake_torch", "mixed_tokenizer", "mock_generation",
+    "run_backend", "set_backend",
     "torch_inputs",
 ]
 
@@ -190,6 +191,33 @@ def fake_cjk_chat(**settings: object) -> ChatSession:
         lambda ids: "\u4f60" if ids == [0] else "English"
     )
     return session
+
+
+def mixed_tokenizer() -> Mock:
+    """Create a tokenizer whose vocabulary mixes scripts.
+
+    Returns
+    -------
+    unittest.mock.Mock
+        Tokenizer in which only tokens 2 and 5 are Chinese or Japanese.
+
+    """
+
+    pieces = {
+        0: "The",
+        1: " first",
+        2: "优先",
+        3: "、",
+        4: "é",
+        5: "の",
+    }
+    tokenizer = Mock()
+    tokenizer.get_vocab.return_value = {
+        text: token for token, text in pieces.items()
+    }
+    tokenizer.decode.side_effect = lambda ids, **_: pieces.get(ids[0], "x")
+    tokenizer.apply_chat_template.return_value = [4, 5, 6]
+    return tokenizer
 
 
 def blocked_tokens(generate: Mock) -> tuple[int, ...]:

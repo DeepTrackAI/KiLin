@@ -16,10 +16,12 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from kilin import chat
-from kilin.llm import _helpers
+from kilin.llm import GenericLLM, _core, _helpers
+from kilin.llm._helpers import _cjk_token_ids
 from kilin.trace_logging import TRACE_EVENT_LLM_CALL_INPUT
 from tests.kilin._llm_fakes import (
-    blocked_tokens as _blocked, fake_cjk_chat as _session, mock_generation,
+    blocked_tokens as _blocked, fake_cjk_chat as _session,
+    mixed_tokenizer as _tokenizer, mock_generation,
 )
 
 
@@ -224,6 +226,81 @@ class TestScriptVocabulary(unittest.TestCase):
                     np.testing.assert_array_equal(result[:, [0, 2, 3]], 1)
                     np.testing.assert_array_equal(scores, 1)
                     np.testing.assert_array_equal(block(None, scores), result)
+
+
+class TestCjkTokens(unittest.TestCase):
+    def test_vocabulary_that_cannot_be_read_blocks_nothing(self):
+        for tokenizer in (
+            SimpleNamespace(), SimpleNamespace(get_vocab=lambda: ["a"]),
+            SimpleNamespace(get_vocab=lambda: {"\u4e2d": 1}),
+            SimpleNamespace(get_vocab=lambda: {"\u4e2d": 1},
+                            decode=lambda ids: None),
+        ):
+            with self.subTest(tokenizer=tokenizer):
+                self.assertEqual(_cjk_token_ids(tokenizer), ())
+
+
+class TestBlockedScripts(unittest.TestCase):
+    """Block Chinese, Japanese, and Korean tokens unless the user has them."""
+
+    def test_finds_tokens_with_cjk_characters(self) -> None:
+        """Only tokens containing CJK script characters are found."""
+
+        self.assertEqual(_helpers._cjk_token_ids(_tokenizer()), (2, 5))
+        self.assertEqual(_helpers._cjk_token_ids(Mock()), ())
+
+    def test_reply_blocks_only_without_cjk_input(self) -> None:
+        """English input blocks the tokens; CJK input allows them."""
+
+        session = _session()
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            session.reply("Which device is used?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+            session.reply("使用哪个设备?")
+            self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
+            session.reply("And now in English?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+
+    def test_request_words_allow_cjk_without_characters(self) -> None:
+        """Explicit language or script requests allow the tokens."""
+
+        session = _session()
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            for message in (
+                "What is the kanji for river?",
+                "Translate the abstract into Chinese.",
+                "Write it in KOREAN hangul.",
+            ):
+                session.reset()
+                session.reply(message)
+                self.assertEqual(
+                    generate.call_args.args[2].blocked_token_ids, ()
+                )
+            session.reset()
+            session.reply("Which chinesewall function is used?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+
+    def test_blocking_can_be_turned_off(self) -> None:
+        """A session created without blocking never blocks tokens."""
+
+        session = _session(block_unrequested_cjk=False)
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            session.reply("Which device is used?")
+        self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
+        with patch.object(_core, "load_backend"):
+            with self.assertRaisesRegex(ValueError, "block_unrequested_cjk"):
+                GenericLLM(
+                    "group/model", backend="torch", block_unrequested_cjk=1
+                )
 
 
 if __name__ == "__main__":

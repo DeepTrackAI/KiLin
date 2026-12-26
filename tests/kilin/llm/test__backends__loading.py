@@ -139,7 +139,7 @@ class TestLoadingFailureCleanup(unittest.TestCase):
         snapshot.assert_called_once_with("group/model", revision="main")
 
 
-class TestChatModelLoading(unittest.TestCase):
+class TestModelLoading(unittest.TestCase):
     """Test source resolution and lazy backend loading using fake modules."""
 
     @staticmethod

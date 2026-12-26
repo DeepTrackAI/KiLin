@@ -11,17 +11,16 @@ different ways. The tests need no model.
 
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from kilin.llm import _helpers
 from tests.kilin._llm_fakes import (
     assert_generation_call as _assert_generation_call, fake_chat as _session,
     mock_generation, set_backend as _set_backend,
 )
 
 
-class TestChatContext(unittest.TestCase):
-    """Test context-window calculations and token counting."""
+class TestRemainingContext(unittest.TestCase):
+    """Use the size of the model's context, and refuse to guess it."""
 
     def test_remaining_context_for_both_backends(self) -> None:
         """Read the selected backend's context-size configuration."""
@@ -154,52 +153,6 @@ class TestChatContext(unittest.TestCase):
                     )
                 self.assertEqual(session.llm._runtime.remaining_context(3), 29)
 
-    def test_context_field_aliases_and_precedence(self) -> None:
-        """Recognize explicit architecture-specific context field names."""
-
-        fields = (
-            "max_position_embeddings",
-            "n_positions",
-            "max_seq_len",
-            "max_sequence_length",
-            "seq_length",
-        )
-        for index, field in enumerate(fields):
-            with self.subTest(field=field):
-                config = {
-                    name: 100 + offset
-                    for offset, name in enumerate(fields)
-                    if offset >= index
-                }
-                self.assertEqual(
-                    _helpers._configured_context_size(config), 100 + index
-                )
-                self.assertEqual(
-                    _helpers._configured_context_size(
-                        SimpleNamespace(**config)
-                    ),
-                    100 + index,
-                )
-        self.assertEqual(
-            _helpers._configured_context_size(
-                {
-                    "max_position_embeddings": "64",
-                    "text_config": {"n_positions": 32},
-                    "n_positions": 128,
-                }
-            ),
-            32,
-        )
-        self.assertEqual(
-            _helpers._configured_context_size(
-                {
-                    "max_position_embeddings": 64,
-                    "text_config": {"max_position_embeddings": -1},
-                }
-            ),
-            64,
-        )
-
     def test_context_does_not_use_tokenizer_or_attention_limits(self) -> None:
         """Do not invent a context size from other length metadata."""
 
@@ -266,31 +219,6 @@ class TestChatContext(unittest.TestCase):
                         self.assertEqual(session.output_token_total, 0)
                         session.reply("Question", max_new_tokens=4)
                         _assert_generation_call(self, generate, [4, 5, 6], 4)
-
-    def test_retokenizes_text_with_supported_encoders(self) -> None:
-        """Count decoded tokens with both encoder call signatures."""
-
-        tokenizer = Mock()
-        tokenizer.encode.return_value = [1, 2]
-        self.assertEqual(_helpers._text_token_count(tokenizer, "answer"), 2)
-        tokenizer.encode.assert_called_once_with(
-            "answer", add_special_tokens=False
-        )
-        tokenizer.encode.reset_mock()
-        tokenizer.encode.side_effect = [TypeError("keyword"), [1, 2, 3]]
-        self.assertEqual(_helpers._text_token_count(tokenizer, "answer"), 3)
-        self.assertEqual(tokenizer.encode.call_count, 2)
-        tokenizer.encode.assert_any_call("answer")
-
-    def test_token_count_returns_none_when_unavailable(self) -> None:
-        """Treat supported tokenizer failures as unknown counts."""
-
-        self.assertIsNone(_helpers._text_token_count(object(), "answer"))
-        tokenizer = Mock()
-        tokenizer.encode.side_effect = ValueError("encode")
-        self.assertIsNone(_helpers._text_token_count(tokenizer, "answer"))
-        tokenizer.encode.side_effect = TypeError("bad")
-        self.assertIsNone(_helpers._text_token_count(tokenizer, "answer"))
 
 
 if __name__ == "__main__":

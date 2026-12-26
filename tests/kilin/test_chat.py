@@ -1,7 +1,7 @@
-"""Unit tests for local chat sessions and generation helpers.
+"""Test conversations over a model that is not loaded.
 
-Tests isolate model loading and backend inference to verify conversation
-state, validation, token accounting, tracing, and resource cleanup.
+The backend is replaced, so the tests check what a conversation does itself:
+its history and settings, the counting of tokens, traces and closing.
 
 """
 
@@ -105,53 +105,24 @@ class TestChatSessionInitialization(unittest.TestCase):
             [{"role": chat.SYSTEM_ROLE, "content": "Answer briefly."}],
         )
 
-    def test_rejects_invalid_model_ids_before_loading(self) -> None:
-        """Reject empty and non-string identifiers without model I/O."""
+    def test_rejects_invalid_system_prompts(self) -> None:
+        """Refuse an instruction that is empty or no text."""
 
-        with patch.object(_core, "load_backend") as load:
-            for model_id in ("", "  ", None, 17):
-                with self.subTest(model_id=model_id):
-                    with self.assertRaises(ValueError):
-                        GenericLLM(model_id, backend="torch")
-        load.assert_not_called()
+        llm = fake_llm()
+        for prompt in ("  ", 5):
+            with self.subTest(system_prompt=prompt):
+                with self.assertRaises(ValueError):
+                    chat.ChatSession(llm, system_prompt=prompt)
 
-    def test_rejects_invalid_constructor_settings(self) -> None:
-        """Validate every old constructor field at its new owning layer."""
+    def test_system_prompt_validation(self) -> None:
+        """Strip valid prompts and reject empty or non-text values."""
 
-        invalid = (
-            {"thinking": "yes"},
-            {"thinking": 1},
-            {"temperature": -1},
-            {"temperature": True},
-            {"temperature": "0.5"},
-            {"temperature": float("nan")},
-            {"temperature": float("inf")},
-            {"temperature": float("-inf")},
-            {"temperature": 10**400},
-            {"max_new_tokens": 0},
-            {"max_new_tokens": True},
-            {"max_new_tokens": 1.5},
-            {"allow_download": "no"},
-        )
-        with patch.object(_core, "load_backend") as load:
-            for settings in invalid:
-                with self.subTest(settings=settings):
-                    with self.assertRaises(ValueError):
-                        GenericLLM("group/model", backend="torch", **settings)
-            llm = fake_llm()
-            for prompt in ("  ", 5):
-                with self.subTest(system_prompt=prompt):
-                    with self.assertRaises(ValueError):
-                        chat.ChatSession(llm, system_prompt=prompt)
-        load.assert_not_called()
-
-    def test_invalid_backend_prevents_loading(self) -> None:
-        """Delegate invalid backend selection to the runtime policy."""
-
-        with patch.object(_core, "load_backend") as load:
-            with self.assertRaises(ValueError):
-                GenericLLM("group/model", backend="invalid")
-        load.assert_not_called()
+        self.assertIsNone(chat._check_system_prompt(None))
+        self.assertEqual(chat._check_system_prompt("  Hi  "), "Hi")
+        for value in ("", "  ", False, 2):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    chat._check_system_prompt(value)
 
 
 class TestGenerationSettings(unittest.TestCase):
@@ -1061,7 +1032,7 @@ class TestChatTracing(unittest.TestCase):
 
 
 class TestChatSessionClose(unittest.TestCase):
-    """Test session shutdown and device-specific resource cleanup."""
+    """Close a conversation, and its model only separately."""
 
     def test_close_clears_references_and_resets_history(self) -> None:
         """Clear model references while preserving initial instructions."""
@@ -1092,38 +1063,6 @@ class TestChatSessionClose(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "closed"):
             session.reply("Hello")
-
-    def test_device_specific_cleanup(self) -> None:
-        """Clear caches only for supported accelerator devices."""
-
-        for backend, device, method in (
-            ("torch", "cpu", None),
-            ("torch", "cuda", "cuda.empty_cache"),
-            ("torch", "mps", "mps.empty_cache"),
-            ("mlx", "metal", "clear_cache"),
-        ):
-            with self.subTest(backend=backend, device=device):
-                session = _session(backend=backend, native_cleanup=True)
-                session.llm._runtime.device = device
-                backend_module = Mock()
-                with (
-                    patch.object(
-                        _backends, "import_module", return_value=backend_module
-                    ) as imported,
-                    patch.object(_backends.gc, "collect"),
-                ):
-                    session.close()
-                    session.llm.close()
-                if method is None:
-                    imported.assert_not_called()
-                else:
-                    imported.assert_called_once_with(
-                        "mlx.core" if backend == "mlx" else "torch"
-                    )
-                    target = backend_module
-                    for part in method.split("."):
-                        target = getattr(target, part)
-                    target.assert_called_once_with()
 
 
 if __name__ == "__main__":
