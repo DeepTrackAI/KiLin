@@ -257,9 +257,24 @@ turns; `gui/web/outline_panel.js` only draws it:
 - The first question of a topic is its title. Only the topic of the selected answer
   shows its other questions, unless the user opened or closed a topic. Selecting an
   answer marks its line and scrolls the section to it; scrolling the chat does not.
+  The heading of the section stays in view.
 - A click on a line goes to its question and selects the answer, as the page already
   does for a remembered message.
 - The section is hidden for fewer than three questions.
+
+The **overview of the project** is a page of its own in place of the chat. The icon
+next to "Conversations" opens it, and showing any chat closes it. The
+[core](answering_pipeline.md#overview-of-a-project) makes it;
+`gui/web/overview_page.js` draws it with the same lines as the outline:
+
+- `ChatBridge.requestOverview()` reads the saved chats on a worker of the window, not in
+  the engine. The overview therefore also opens while an answer is written. The page
+  sends the order of its chat list, and asks again when the list changes or an answer is
+  finished.
+- The chat that was on screen is open, the others are closed. A click on a question opens
+  its chat there, for reading only while an answer is written.
+- The switch "In the overview" sends `change_remembered` to the engine, which records it
+  as an operation of the user. It is locked during an answer, like the other marks.
 
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends

@@ -69,6 +69,7 @@ from kilin.conversation_format import (
     validate_conversation_state,
 )
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 from kilin.project import configure_project, open_project
@@ -440,11 +441,14 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
             owners[turn["conversation_turn_uuid"]] = state["conversation_id"]
     (copy / "memory").mkdir()
     ratings = {}
+    kept_out = ()
     for event in reference.recording.events:
         details = event.details
         if event.sequence > op.start_sequence:
             continue
-        if event.event_type in _RATINGS:
+        if event.event_type == "gui.conversation.remembered.saved":
+            kept_out = details["kept_out"]
+        elif event.event_type in _RATINGS:
             ratings[details["turn_uuid"], details["role"]] = details["rating"]
         elif event.event_type == "turn.regeneration.completed":
             # The new turn took over the marks of its question.
@@ -455,6 +459,11 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
         # Ratings in a deleted chat have no effect.
         if uuid in owners:
             store.update(owners[uuid], uuid, role, **rating)
+    for identity in kept_out:
+        # Decisions about a deleted chat have no effect either.
+        if any(state["conversation_id"] == identity
+               for state in chats.values()):
+            RememberedStore(copy).keep_out(identity)
     _restore_settings(reference, op, copy)
     _restore_outputs(reference, op, copy)
 

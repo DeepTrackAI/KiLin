@@ -195,7 +195,8 @@ const assert = require("node:assert/strict");
             )
             + 1
         ]
-        for name in ("messageTime", "splitThinking", "answerCopyText"):
+        for name in ("messageTime", "messageDay", "splitThinking",
+                     "answerCopyText"):
             script += _function(source, name)
         script += r"""
 const now = new Date("2026-10-28T16:00:00Z");

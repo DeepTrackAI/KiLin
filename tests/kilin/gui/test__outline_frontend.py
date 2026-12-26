@@ -229,6 +229,12 @@ assert.equal(panelElement.scrollTop, 28);
 place(two, 60); panel.list.select(1); panel.reveal();
 assert.equal(panelElement.scrollTop, -20);
 place(two, 200); panel.reveal(); assert.equal(panelElement.scrollTop, -20);
+// The heading stays at the top of the section and covers a line below it.
+byId("outline-title").box = { top: 100, bottom: 138 };
+place(two, 120); panel.reveal(); assert.equal(panelElement.scrollTop, -46);
+place(two, 140); panel.reveal(); assert.equal(panelElement.scrollTop, -46);
+byId("outline-title").box = undefined; panelElement.scrollTop = -20;
+place(two, 200);
 // A topic that closes above the next one does not move that one.
 topics()[1].getBoundingClientRect = () => ({
   top: topics()[0].classList.contains("open") ? 200 : 120 });
@@ -274,6 +280,14 @@ class TestOutlineInThePage(unittest.TestCase):
             self.assertLess(page.index(earlier), section)
         for later in ('id="outline-divider"', 'class="references-panel"'):
             self.assertLess(section, page.index(later))
+
+    def test_heading_stays_while_the_section_scrolls(self) -> None:
+        page = (_WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<summary id="outline-title">Outline</summary>', page)
+        styles = (_WEB / "styles.css").read_text(encoding="utf-8")
+        self.assertRegex(
+            styles, r"\.outline-panel summary \{ position: sticky;[^}]*"
+            r"background: var\(--surface-soft\); \}")
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_line_selects_its_answer_and_shows_its_question(self) -> None:

@@ -29,8 +29,9 @@ project/
 ```
 
 The `templates/` and `memory/` directories **always exist**. The latter
-owns user feedback about completed questions and answers; its files are not
-ordinary project sources. Feedback JSON is created only on a user update.
+owns user feedback about completed questions and answers, and which chats the
+user keeps out of the project overview; its files are not ordinary project
+sources. They are created only on a user update.
 See [Conversation memory](conversation_memory.md) for the ownership contract.
 The templates folder also exists in projects that do
 not currently use a templated tool. Users can add Markdown templates or

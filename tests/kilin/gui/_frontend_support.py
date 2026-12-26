@@ -39,7 +39,9 @@ class Node {
   addEventListener(name, handler) { this.handlers[name] = handler; }
   click() { this.handlers.click({ stopPropagation() {} }); }
   append(...items) {
-    for (const item of items) {
+    for (const added of items) {
+      const item = typeof added === "string" ? new Node("#text") : added;
+      if (item !== added) item.textContent = added;
       item.remove(); item.parent = this; this.children.push(item);
     }
   }

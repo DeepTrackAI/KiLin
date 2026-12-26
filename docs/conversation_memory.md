@@ -38,6 +38,8 @@ project/
     memory/
         feedback.json
         .feedback.json.lock
+        remembered.json
+        .remembered.json.lock
     logs/traces/
         conversation_*.json
     indexes/
@@ -123,6 +125,26 @@ stage must re-check active origins before including content.
 The on-disk schema is strict and has no automatic migration path. Invalid,
 oversized, or symlinked feedback files cause a clear error and are not
 silently reset. Feedback is retained across rebuilds of disposable indexes.
+
+## Chats kept out of the overview
+
+The user can keep a chat out of the
+[overview of the project](answering_pipeline.md#overview-of-a-project).
+`memory/remembered.json` holds the identities of these chats and nothing else:
+
+```json
+{"format": "conversation-memory-remembered", "kept_out": ["conversation_35c764d28777"]}
+```
+
+`RememberedStore` in `kilin/conversation_memory/remembered.py` reads and changes it with
+the same rules as the feedback: created on the first change only, validated completely,
+one lock of its own, atomic replacement, and a revision for `keep_out(...,
+expected_revision=...)`. It only accepts chats that are not deleted. A decision stays when
+its chat is deleted, because the file of the chat can be moved back.
+
+Keeping a chat out changes only the overview and the answers to questions about the whole
+project. The conversation memory still finds its messages. Exclude them there, or delete
+the chat, if later answers must not use them.
 
 ## Excluding disliked answers from conversational context
 

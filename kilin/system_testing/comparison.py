@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Final, TYPE_CHECKING
 
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 
 from ._comparison_alignment import align, interaction_records
 from ._comparison_diagnostics import (
@@ -282,8 +283,10 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
                     names[uid] = ("explicit" if event.event_type ==
                                   "gui.conversation.renamed" else "generated")
         catalog = _catalog(recording)
+        kept_out = RememberedStore(recording.root).load().kept_out
         for item in catalog:
             item["name_origin"] = names.get(item["id"], "unclassified")
+            item["kept_out"] = item["id"] in kept_out
         feedback = FeedbackStore(recording.root).load()
         counts = [usage(turn) for turn in turns.values()]
         result.update(conversations=catalog, turn_count=len(turns),
@@ -721,6 +724,7 @@ def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
                               conversations.get(first["parent_id"]) ==
                               second["parent_id"]),
             "turn_prefix_equal": mapped == second["turn_uuids"],
+            "kept_out_equal": first["kept_out"] == second["kept_out"],
         })
     for old, new in turns.items():
         first = left["feedback"].get(old, {})

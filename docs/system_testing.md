@@ -32,7 +32,8 @@ semantics.
 - Ask questions, regenerate the last answer, respond to choices and plans, and
   use normal conversation creation, selection, branching, renaming, deletion,
   reset, feedback, exclusion, memory synchronization and source-card
-  regeneration commands.
+  regeneration commands. Chats can be kept out of the project overview and
+  taken back in.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
   concurrent writers. A committed incomplete model result is a valid recorded
@@ -363,7 +364,8 @@ differ. What the check of this version finds is recorded and compared.
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
-feedback, exclusions, memory synchronization, archive operations, selection,
+feedback, exclusions, chats that are kept out of the project overview, memory
+synchronization, archive operations, selection,
 reset, project reopenings and card regeneration are replayed through the
 same engine. Replay calls the engine reset operation directly rather than
 through the desktop command loop. It creates and selects a new registered
@@ -450,6 +452,7 @@ the copy is put back to the moment before the question:
 - the chats that existed then, with their names and their turns up to that
   moment. Conversation memory therefore finds the same earlier turns;
 - the ratings of messages and the messages left out of the memory;
+- the chats that are kept out of the project overview;
 - the settings of the project and of the models, and the chat model that was
   loaded;
 - the generated files. A report of the same question gets the same name again.

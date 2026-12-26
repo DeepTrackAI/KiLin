@@ -1,8 +1,8 @@
-"""Give the page the outline of a conversation.
+"""Give the page the outline of a conversation and the overview of a project.
 
-The core makes the outline from the saved turns
-(``kilin.conversation_outline``). This module writes it as the data of an
-event. It decides nothing about its content.
+The core makes them from the saved turns (``kilin.conversation_outline``,
+``kilin.project_overview``). This module writes them as the data of events. It
+decides nothing about their content.
 
 Key Features
 ------------
@@ -19,6 +19,10 @@ Module Structure
 
     The outline of saved turns that the engine has not loaded.
 
+- ``overview_data``
+
+    An overview as JSON-compatible data.
+
 Examples
 --------
 >>> from kilin.conversation_outline import ConversationOutline
@@ -31,6 +35,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -41,8 +46,9 @@ from kilin.conversation_outline import (
     outline_conversation,
 )
 from kilin.project_behavior import effective_project_type
+from kilin.project_overview import ProjectOverview
 
-__all__ = ["outline_data", "saved_outline"]
+__all__ = ["outline_data", "overview_data", "saved_outline"]
 
 
 def _entry(entry: OutlineEntry) -> dict[str, object]:
@@ -126,3 +132,49 @@ def saved_outline(
         ))
     except (KeyError, OSError, TypeError, ValueError):
         return None
+
+
+def overview_data(overview: ProjectOverview) -> dict[str, object]:
+    """Write the overview of a project as the data of an event.
+
+    Parameters
+    ----------
+    overview: ProjectOverview
+        Overview made by the core.
+
+    Returns
+    -------
+    dict[str, object]
+        ``name`` of the project; ``chats``, each with ``conversation_id``,
+        ``name``, ``last_question`` (its time), ``continues`` (chat, name and
+        ``number`` of the last question shared with another chat, or None),
+        ``topics`` as in ``outline_data`` and the number of ``questions``;
+        ``not_found``, the questions that the documents do not answer, with
+        their chats; ``kept_out``, the chats that the user keeps out; the
+        number of all ``questions``; the ``revision`` that a change of
+        ``kept_out`` has to name; and the text to copy in ``markdown``.
+
+    """
+
+    return {
+        "name": overview.name,
+        "chats": [{
+            "conversation_id": chat.conversation_id, "name": chat.name,
+            "last_question": chat.last_question,
+            "continues": (
+                None if chat.continues is None else asdict(chat.continues)),
+            "topics": [[_entry(entry) for entry in topic.entries]
+                       for topic in chat.outline.topics],
+            "questions": chat.outline.questions,
+        } for chat in overview.chats],
+        "not_found": [{
+            **_entry(entry), "conversation_id": chat.conversation_id,
+            "name": chat.name,
+        } for chat, entry in overview.not_found()],
+        "kept_out": [{
+            "conversation_id": chat.conversation_id, "name": chat.name,
+        } for chat in overview.kept_out],
+        "questions": overview.questions,
+        "revision": overview.revision,
+        "markdown": overview.markdown(),
+    }

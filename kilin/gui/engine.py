@@ -188,6 +188,7 @@ from kilin.conversation_format import (
     read_conversation_json,
 )
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_memory.inspection import (
     inspect_memory_messages,
     read_memory_summaries,
@@ -490,6 +491,8 @@ class ChatEngine:
         Return a revisioned snapshot of user feedback for a project.
     save_message_feedback(request)
         Update one saved question or answer with revision checking.
+    change_remembered(request)
+        Keep a chat out of the project overview, or take it back in.
     memory_messages(project, offset=0)
         Inspect saved messages and their current memory eligibility.
     memory_summaries(project, request)
@@ -3098,6 +3101,65 @@ class ChatEngine:
             self.memory_status(project)
         except Exception as error:
             self._send("message_feedback", **response, error=str(error))
+
+    def change_remembered(self, request: object) -> None:
+        """Change what is saved about one chat for the project overview.
+
+        Parameters
+        ----------
+        request: object
+            ``project``, ``conversation_id``, the ``operation`` (``keep_out``
+            or ``include``), the ``revision`` that the page shows, and a
+            ``request_id``.
+
+        Notes
+        -----
+        The core's RememberedStore owns validation, locking and persistence.
+        An invalid or late request changes nothing.
+
+        """
+
+        identity = request if isinstance(request, dict) else {}
+        reply = {key: identity.get(key) for key in (
+            "project", "conversation_id", "request_id",
+        )}
+        try:
+            if set(identity) != {
+                "project", "conversation_id", "operation", "revision",
+                "request_id",
+            } or identity["operation"] not in ("keep_out", "include"):
+                raise ValueError("Invalid request about a chat.")
+            self._require_feedback_revision(identity["revision"])
+            if self._answering:
+                raise RuntimeError("Finish the current answer first.")
+            root = self._memory_project(identity["project"])
+            with self.project_trace.span(
+                "gui.conversation.remembered", component="gui_engine",
+                data={
+                    "operation": identity["operation"],
+                    "conversation_id": identity["conversation_id"],
+                    "expected_revision": identity["revision"],
+                },
+            ):
+                saved = RememberedStore(root).keep_out(
+                    identity["conversation_id"],
+                    identity["operation"] == "keep_out",
+                    expected_revision=identity["revision"],
+                )
+                kept_out = sorted(saved.kept_out)
+                self.project_trace.emit(
+                    "gui.conversation.remembered.saved",
+                    component="gui_engine",
+                    data={
+                        "operation": identity["operation"],
+                        "conversation_id": identity["conversation_id"],
+                        "revision": saved.revision, "kept_out": kept_out,
+                    },
+                )
+            self._send("remembered", **reply, revision=saved.revision,
+                       kept_out=kept_out)
+        except Exception as error:
+            self._send("remembered", **reply, error=str(error))
 
     def memory_messages(
         self, project: str, offset: int = 0
@@ -6467,6 +6529,8 @@ def main() -> None:
                         engine.conversation_feedback(command.get("project"))
                     elif action == "save_message_feedback":
                         engine.save_message_feedback(command.get("request"))
+                    elif action == "change_remembered":
+                        engine.change_remembered(command.get("request"))
                     elif action == "memory_messages":
                         engine.memory_messages(
                             command.get("project"), command.get("offset", 0)

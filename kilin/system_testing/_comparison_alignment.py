@@ -333,6 +333,9 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
                "Feedback or exclusion request differs.")
         _check(_mapped(turns, first["turn_uuid"]) == second["turn_uuid"],
                "Feedback refers to another turn.")
+    elif kind == "remembered":
+        _check(first["operation"] == second["operation"],
+               "Another decision about the chat.")
     elif kind == "sync_memory":
         _check(first["trigger"] == second["trigger"],
                "Memory synchronization trigger differs.")

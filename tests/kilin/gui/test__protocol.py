@@ -804,6 +804,7 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "models_applied", "opened", "preview",
             "memory_status", "memory_sync_started", "memory_synced",
             "memory_sync_failed", "memory_messages", "memory_exclusion",
+            "project_overview", "remembered",
             "memory_summaries",
             "message_feedback", "plugins",
             "progress", "projects", "projects_folder", "readiness",

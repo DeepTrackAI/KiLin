@@ -41,6 +41,9 @@ from kilin.conversation_memory.models import (
     MessageFeedback,
     require_turn_uuid,
 )
+from kilin.conversation_memory.remembered import (
+    RememberedSnapshot, RememberedStore,
+)
 from kilin.project import _read_project
 from kilin.regeneration import REPLACES_FIELD
 from kilin.llm import read_llm_settings
@@ -588,6 +591,7 @@ class _ConversationHistory:
     feedback_revision: str = field(
         default_factory=lambda: sha256(b"").hexdigest()
     )
+    remembered: RememberedSnapshot = RememberedSnapshot()
     active: str | None = None
     created: bool = False
 
@@ -757,6 +761,8 @@ class _ConversationHistory:
                 self._delete(op)
             elif kind in ("feedback", "memory_exclusion"):
                 self._feedback(op)
+            elif kind == "remembered":
+                self._remembered(op)
             elif kind == "sync_memory":
                 _require(request.get("trigger") == "manual",
                          "Expected manual memory synchronization.")
@@ -1043,6 +1049,34 @@ class _ConversationHistory:
         self.ratings[key] = rating
         self.feedback_revision = _text(result.get("revision"))
 
+    def _remembered(self, op: TimelineOperation) -> None:
+        """Check a decision about a chat of the project overview.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Command that keeps a chat out or takes it back in.
+
+        """
+        request = op.request
+        chat = request.get("conversation_id")
+        self._known(chat)
+        operation = request.get("operation")
+        _require(operation in ("keep_out", "include"),
+                 "Unknown decision about a chat.")
+        _require(request.get("expected_revision") == self.remembered.revision,
+                 "The decision does not follow the previous one.")
+        result = one(op.events, "gui.conversation.remembered.saved").details
+        kept_out = self.remembered.kept_out - {chat}
+        if operation == "keep_out":
+            kept_out |= {chat}
+        _require(result.get("operation") == operation and
+                 result.get("conversation_id") == chat and
+                 result.get("kept_out") == sorted(kept_out),
+                 "The saved decision differs from the requested one.")
+        self.remembered = RememberedSnapshot(
+            _text(result.get("revision")), kept_out)
+
     def generated_title(self, event: TraceEvent) -> None:
         """Apply a generated name as observed state, never as a command.
 
@@ -1059,7 +1093,7 @@ class _ConversationHistory:
         item.name = _text(event.details.get("name"))
 
     def finish(self) -> None:
-        """Compare archived and active states and final feedback to history."""
+        """Compare the final states, marks and decisions to the history."""
         recording = self.recording
         if self.active is not None:
             recording.issue("project.unclosed", "Close the reference project.")
@@ -1127,6 +1161,13 @@ class _ConversationHistory:
         except (ValueError, OSError, TypeError) as error:
             recording.issue("feedback.state", str(error),
                             "memory/feedback.json")
+        try:
+            _require(RememberedStore(recording.root).load() ==
+                     self.remembered, "Final decisions about the chats "
+                     "differ from the recorded ones.")
+        except (ValueError, OSError) as error:
+            recording.issue("remembered.state", str(error),
+                            "memory/remembered.json")
 
 
 def _question_completion(op: TimelineOperation, core: TraceEvent,

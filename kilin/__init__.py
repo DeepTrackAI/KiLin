@@ -146,6 +146,12 @@ from .project_behavior import (
     project_behavior_settings,
     save_project_behavior,
 )
+from .project_overview import (
+    Continuation,
+    OverviewChat,
+    ProjectOverview,
+    outline_project,
+)
 from .answering import (
     MACHINE_STATE_ANSWERING,
     MachineState,
@@ -409,6 +415,7 @@ __all__ = [
     "CodeGraph",
     "CodeRelation",
     "CodeResult",
+    "Continuation",
     "ConversationOutline",
     "ConversationTurn",
     "DEFAULT_CHAT_MODEL_MLX",
@@ -452,6 +459,7 @@ __all__ = [
     "QUERY_FORMAT_PLAIN",
     "QUERY_FORMAT_QWEN3",
     "QueryFormat",
+    "ProjectOverview",
     "ProjectProfile",
     "ProjectCreationProvenance",
     "ProgressCallback",
@@ -515,6 +523,7 @@ __all__ = [
     "model_is_available",
     "open_project",
     "outline_conversation",
+    "outline_project",
     "plan_context_expansion",
     "read_document",
     "SourceCardGenerationSettings",
@@ -605,6 +614,7 @@ __all__ = [
     "OrganizationIdentity",
     "OutlineEntry",
     "OutlineTopic",
+    "OverviewChat",
     "AcceptedOrganization",
     "SourceRole",
     "RelationKey",
