@@ -10,6 +10,7 @@ backend, or Qt application are necessary.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+from configparser import ConfigParser
 import json
 from shutil import copytree
 import unittest
@@ -634,10 +635,23 @@ class TestExperiment(ExperimentFixture):
         self.engine.close()
         path = self.root / "profile.ini"
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("depth = 5, 8, 10, 15, 20",
-                                     "depth = 1, 2, 3, 4, 5"),
-                        encoding="utf-8")
-        self.assertInvalid("configuration.state")
+        parser = ConfigParser(interpolation=None)
+        parser.read_string(text)
+        seed = f"seed = {parser.get('generation', 'seed')}"
+        for old, new, message in (
+            ("depth = 5, 8, 10, 15, 20", "depth = 1, 2, 3, 4, 5",
+             "Saved search depth differs"),
+            ("ocr_mode = auto", "ocr_mode = off", "Saved profile differs"),
+            (seed, "seed = 5", "Saved profile differs"),
+            (seed, "", "Saved profile differs"),
+        ):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(text.count(old), 1)
+                path.write_text(text.replace(old, new), encoding="utf-8")
+                report = self.assertInvalid("configuration.state")
+                self.assertTrue(any(message in issue.message
+                                    for issue in report.issues),
+                                report.issues)
 
     def test_external_source_profile_is_rejected_without_opening_it(self):
         self.engine.close()

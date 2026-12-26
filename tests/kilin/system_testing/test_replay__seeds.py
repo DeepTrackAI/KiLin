@@ -1,9 +1,8 @@
-"""Verify that replays repeat recorded seeds and accept older references.
+"""Verify that replays repeat recorded seeds.
 
 Real recorded engine histories are replayed with model-free fixtures. Every
 question has to get the seed that was saved with the original answer, whatever
-chose it then. A reference from before seeds stays valid, and the seeds that
-its replay gets now are not reported as changed settings.
+chose it then.
 
 """
 
@@ -11,20 +10,13 @@ its replay gets now are not reported as changed settings.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from configparser import ConfigParser
-from hashlib import sha256
 import json
+import unittest
 
 from kilin._seeds import MAX_SEED, turn_seed
-from kilin._trace_configuration import CONFIGURATION_EVENT
 from kilin.conversation_format import conversation_state
 from kilin.project import open_project
-from kilin.system_testing._comparison_metrics import inference_comparison
-from tests.kilin.system_testing._replay_support import (
-    ReplayFixture, _snapshot,
-)
-
-_SEED_FIELDS = ("seed", "sampled_calls", "project_seed", "number")
+from tests.kilin.system_testing._replay_support import ReplayFixture
 
 
 def _turns(root):
@@ -100,104 +92,6 @@ class TestSeedReplay(ReplayFixture):
                 for stage in turn["stages"].values():
                     yield from stage["operations"].values()
 
-    def _make_historical(self):
-        """Take every trace of seeds and chat numbers out of a recording."""
 
-        def clean(value):
-            if isinstance(value, dict):
-                return {key: clean(item) for key, item in value.items()
-                        if key not in _SEED_FIELDS}
-            return [clean(item) for item in value] if isinstance(
-                value, list) else value
-
-        root = self.experiment.workspace
-        for path in (root / "logs/traces").glob("*.json"):
-            payload = clean(json.loads(path.read_text(encoding="utf-8")))
-            if path.name.startswith("conversation_"):
-                # The saved hash covers the turns.
-                state = conversation_state(payload)
-                digest = sha256(json.dumps(
-                    {key: state[key] for key in ("system_prompt", "turns")},
-                    sort_keys=True, ensure_ascii=False,
-                ).encode("utf-8")).hexdigest()
-                state["checkpoint"]["conversation_sha256"] = digest
-            path.write_text(json.dumps(payload), encoding="utf-8")
-        parser = ConfigParser(interpolation=None)
-        parser.read(root / "profile.ini", encoding="utf-8")
-        self.assertTrue(parser.remove_option("generation", "seed"))
-        with (root / "profile.ini").open("w", encoding="utf-8") as stream:
-            parser.write(stream)
-
-    def test_reference_from_before_seeds_stays_a_safety_net(self):
-        self._record()
-        self._make_historical()
-        before = _snapshot(self.experiment.workspace)
-        report = self.experiment.validate()
-        self.assertTrue(report.valid, report.issues)
-        self.assertNotIn("seed", next(
-            event.details["profile"] for event in report.events
-            if event.event_type == CONFIGURATION_EVENT
-        ))
-        with self._model():
-            result = self.experiment.replay(self.target)
-            compared = self.experiment.compare(self.target)
-        self.assertEqual(len(result.turn_uuids), 3)
-        # The replay is an ordinary new project with seeds.
-        self.assertTrue(all(type(turn["parameters"]["seed"]) is int
-                            for turn in _turns(self.target)))
-        fields = [d.field for d in result.differences] + [
-            d["field"] for op in compared.data["operations"]
-            for d in op["settings_differences"]
-        ]
-        self.assertEqual([field for field in fields if "seed" in field], [])
-        self.assertEqual(compared.data["alignment"]["status"], "complete")
-        self.assertEqual(before, _snapshot(self.experiment.workspace))
-
-    def test_unrecorded_seed_in_an_older_reference_is_rejected(self):
-        self._record()
-        self._make_historical()
-        parser = ConfigParser(interpolation=None)
-        path = self.experiment.workspace / "profile.ini"
-        parser.read(path, encoding="utf-8")
-        parser.set("generation", "seed", "5")
-        with path.open("w", encoding="utf-8") as stream:
-            parser.write(stream)
-        self.assertIn(
-            "Saved profile differs from the last recorded profile.",
-            [issue.message for issue in self.experiment.validate().issues],
-        )
-
-
-class TestSeedOfComparedCalls(ReplayFixture):
-
-    def _compare(self, original, replayed):
-        def row(seed):
-            generation = {
-                "temperature": 0.7, "max_new_tokens": 10, "sampling": True,
-                "cjk_blocking_requested": False, "cjk_tokens_blocked": False,
-                "cjk_suppressed_token_count": 0,
-                **({} if seed is None else {"seed": seed}),
-            }
-            return {
-                "model_id": "m", "resolved_revision": "r", "backend": "mlx",
-                "device": "metal", "thinking": False,
-                "generation": generation, "resolved_generation": {},
-                "chat_template": {"add_generation_prompt": True,
-                                  "enable_thinking": False},
-                "input_tokens": 3, "finish_reason": "stop",
-            }
-        equal = {"exact_equal": True}
-        return inference_comparison(row(original), row(replayed), {
-            "prompt": equal, "answer": equal,
-        })
-
-    def test_new_seed_of_an_older_call_is_no_changed_setting(self):
-        result = self._compare(None, 5)
-        self.assertTrue(result["settings_equal"])
-        self.assertEqual(result["conditional_category"],
-                         "nonzero_temperature")
-
-    def test_other_or_missing_seed_is_a_changed_setting(self):
-        self.assertTrue(self._compare(5, 5)["settings_equal"])
-        self.assertFalse(self._compare(5, 6)["settings_equal"])
-        self.assertFalse(self._compare(5, None)["settings_equal"])
+if __name__ == "__main__":
+    unittest.main()

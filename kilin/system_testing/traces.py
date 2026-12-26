@@ -564,8 +564,8 @@ def _resolve_configurations(recording: Recording) -> None:
                     if (not duplicate
                             and event.metadata.get("status") == "completed"
                             and "turn_id" not in event.metadata):
-                        # An invalid full observation (including obsolete
-                        # compact payloads) cannot supply historical state.
+                        # An invalid full observation cannot supply
+                        # historical state.
                         latest = None
                         configuration_content_bytes(event.details)
                         latest = (event.sequence, event.details)

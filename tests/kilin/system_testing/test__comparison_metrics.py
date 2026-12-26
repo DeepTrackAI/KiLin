@@ -264,12 +264,20 @@ class TestInferenceAndPerformance(unittest.TestCase):
         self.assertFalse(inference_comparison(a, b, self.text)[
             "settings_equal"])
 
-    def test_legacy_trace_does_not_establish_native_sampling_equality(self):
-        a = self._row()
-        b = self._row({**self.input, "resolved_generation": {"top_p": 0.9}})
-        result = inference_comparison(a, b, self.text)
-        self.assertIsNone(result["settings_equal"])
-        self.assertIsNone(result["conditional_category"])
+    def test_other_or_missing_seed_is_a_changed_setting(self):
+        def row(**seed):
+            generation = {**self.input["generation"], "temperature": .7,
+                          "sampling": True, **seed}
+            return self._row({**self.input, "generation": generation})
+
+        result = inference_comparison(row(seed=5), row(seed=5), self.text)
+        self.assertTrue(result["settings_equal"])
+        self.assertEqual(result["conditional_category"],
+                         "nonzero_temperature")
+        for other in (row(seed=6), row()):
+            result = inference_comparison(row(seed=5), other, self.text)
+            self.assertFalse(result["settings_equal"])
+            self.assertIsNone(result["conditional_category"])
 
     def test_missing_revision_settings_and_prompt_never_qualify(self):
         a = self._row()

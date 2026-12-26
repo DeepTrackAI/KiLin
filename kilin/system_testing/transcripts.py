@@ -805,8 +805,6 @@ _OPERATIONS = {
     "memory_exclusion": "excluded a message from memory",
     "open_project": "reopened the project",
     "regenerate_source_cards": "regenerated source cards",
-    # Recordings from before the entries have no closer description.
-    "remembered": "kept a chat out of the overview, or took it back in",
     "remembered:keep_out": "kept a chat out of the overview",
     "remembered:include": "took a chat back into the overview",
     "remembered:remember": "made KíLín remember a message",

@@ -132,6 +132,16 @@ class TestDamagedTraces(ExperimentFixture):
              "source.history.external", "external source changes"),
         ])
 
+    def test_number_of_a_chat(self):
+        self.engine.resume_project(str(self.root))
+        self.engine.create_conversation()
+        self.engine.close()
+        text = "Conversation number is missing or not a new one."
+        self._check(self.project_trace, [
+            ("gui.conversation.create.result", lambda node, value=value:
+             node["details"].update(number=value),
+             "conversation.history", text) for value in (None, 1, True, "2")])
+
     def test_title_of_a_chat(self):
         self._check(self.chat_trace, [
             ("conversation.title.generated",

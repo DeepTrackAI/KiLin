@@ -159,19 +159,12 @@ The saved file must be the result, word for word.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. For recordings predating PDF OCR, the additional effective
-`ocr_mode` field is excluded from the final profile comparison only when
-it was absent from both the historical profile and the saved INI and the
-reader supplies the fixed `auto` fallback. An explicitly saved OCR policy
-must agree with the recorded profile. No historical configuration is
-rewritten; new replays use the current creation defaults and report
-configuration differences normally.
+records. No historical configuration is rewritten; new replays use the current
+creation defaults and report configuration differences normally.
 
 The [seed](model_management.md#seeds-of-projects-and-turns) recorded with every
 question must be the one that was saved with its answer, and every conversation
-must have the number that it was created with. Recordings from before projects
-had a seed and conversations a number contain neither; they stay valid, and
-nothing is added to them.
+must have the number that it was created with.
 
 A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
 command of its own, `regenerate`, with everything that a question has. Its
@@ -359,9 +352,8 @@ policy, group membership and coverage observations, including at questions.
 Changed inherited policies, discovery results and physical index generation
 are reported as differences rather than silently normalized. Preview tokens,
 command IDs and relocated project paths are not semantic inputs. Unavailable
-observations from older recordings are not treated as equal. The first
-observed divergence may be a semantic observation; this is not a causal
-claim.
+observations are not treated as equal. The first observed divergence may be a
+semantic observation; this is not a causal claim.
 
 ### Execution and settings
 
@@ -405,9 +397,7 @@ sources in reference commands.
 Every question gets the seed that was saved with the original answer, whatever
 chose it then, and the replayed project gets the seed of the original one. A
 replay in the same environment therefore repeats sampled answers too, as long
-as the program sends the same prompts. A reference from before seeds has
-nothing to hand over: its questions get calculated seeds, and its sampled
-answers cannot be repeated.
+as the program sends the same prompts.
 
 A regenerated answer replaces the corresponding answer of the replay, with the
 recorded settings and seed. The replay does not ask again whether the answer can
@@ -598,14 +588,11 @@ remembered from an answer may have other words.
   Source agreement compares only managed relative paths. Empty unions
   are unavailable; one empty side and one nonempty side give zero.
   Matching content does not establish matching physical locations.
-  The historical `jaccard`, rank-prefix and mean absolute rank displacement
-  metrics retain their original identity (without page and kind) for
-  compatibility. Scores and generated chunk identifiers are excluded.
-  Source-only rankings have unavailable structural and content metrics.
-  Ranking occurrences are paired by channel and ordinal, not assumed
-  to describe identical searches. Older reports remain readable without
-  inventing new aggregate metrics; recompute from retained recordings
-  to obtain all three levels.
+  `jaccard`, rank-prefix overlap and mean absolute rank displacement use
+  the identity without page and kind. Scores and generated chunk identifiers
+  are excluded. Source-only rankings have unavailable structural and content
+  metrics. Ranking occurrences are paired by channel and ordinal, not assumed
+  to describe identical searches.
 - Citations: numbered bracket citations are resolved against each saved
   evidence list, so renumbering alone does not imply changed evidence. The
   parser reports unresolved references and is syntactic; it does not check
@@ -787,20 +774,16 @@ per experiment so a divergent run does not suppress unrelated comparisons.
 Model-call comparisons retain requested, resolved, and provenance records
 separately from the active `generation` dictionary. Differences in inactive
 filters or seeds at temperature zero do not establish a difference in active
-sampling settings; nonneutral penalties remain part of that comparison. A
-comparison between traces with and without the resolved native sampling record
-leaves settings equivalence unknown. The active dictionary describes managed
-controls, not all native model configuration, accelerator state, or effective
-kernel behavior. Application replay still reexecutes the recorded operation;
-it does not reconstruct arbitrary Python-only sampling overrides or historical
-native RNG states. Recorded project-local advanced override changes can be
-replayed through the supported project settings commands described above.
-A matching seed is not a guarantee of identical generated output.
+sampling settings; nonneutral penalties remain part of that comparison. The
+active dictionary describes managed controls, not all native model
+configuration, accelerator state, or effective kernel behavior. Application
+replay still reexecutes the recorded operation; it does not reconstruct
+arbitrary Python-only sampling overrides or historical native RNG states.
+Recorded project-local advanced override changes can be replayed through the
+supported project settings commands described above.
 
-Each question lists the seed of both answers. A seed that only the replayed
-call has is not reported as a changed setting: the reference is from before
-turns had one. Its conditional category remains `nonzero_temperature`, and its
-output is no evidence of a changed program.
+Each question lists the seed of both answers. A matching seed is not a
+guarantee of identical generated output.
 
 ## Limits and ownership
 
@@ -859,7 +842,7 @@ results independently. Only a successful fresh execution writes an exclusive
 and output trace fingerprints, package content digest, available Git revision
 and dirty status, Python/platform information, and UTC execution bounds.
 Model identities and resolved revisions remain in the recorded trace model
-observations. A missing historical receipt is reported as unavailable; the
+observations. A missing receipt is reported as unavailable; the
 inspection machine's environment is never attributed to a retained replay.
 Failure to publish provenance is reported separately from replay completion.
 Receipts are local integrity observations, not cryptographic attestations of

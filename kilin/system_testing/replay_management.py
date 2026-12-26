@@ -234,13 +234,11 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
                 data["format_version"] != REPLAY_RECEIPT_FORMAT_VERSION or
                 data["status"] != "completed"):
             raise ValueError("Invalid execution receipt format.")
-        policy = data.get("interaction_policy", "strict")
+        policy = data["interaction_policy"]
         validate_interaction_policy(policy)
-        interventions = data.get("diagnostic_interventions", [])
+        interventions = data["diagnostic_interventions"]
         if (not isinstance(interventions, list) or
                 (policy == "strict" and interventions) or
-                (policy == "diagnostic" and
-                 "diagnostic_interventions" not in data) or
                 any(not isinstance(item, dict) or
                     item.get("field") != "interaction.diagnostic" or
                     type(item.get("sequence")) is not int or

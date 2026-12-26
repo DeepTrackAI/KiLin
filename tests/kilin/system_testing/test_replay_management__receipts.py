@@ -46,7 +46,8 @@ class TestReplayReceipts(unittest.TestCase):
 
     def _data(self, **changes):
         return {"format_version": REPLAY_RECEIPT_FORMAT_VERSION,
-                "status": "completed", "reference": self._part(),
+                "status": "completed", "interaction_policy": "strict",
+                "diagnostic_interventions": [], "reference": self._part(),
                 "replayed": self._part(), **changes}
 
     def _provenance(self, report=None, **changes):
@@ -117,7 +118,8 @@ class TestReplayReceipts(unittest.TestCase):
             ({"format_version": True}, "Invalid execution receipt format."),
             ({"status": "started"}, "Invalid execution receipt format."),
             ({"interaction_policy": "loose"}, "interaction policy"),
-            (diagnostic, "Invalid diagnostic intervention record."),
+            ({"diagnostic_interventions": None},
+             "Invalid diagnostic intervention record."),
             ({"diagnostic_interventions": [intervention]},
              "Invalid diagnostic intervention record."),
             ({**diagnostic, "diagnostic_interventions": [

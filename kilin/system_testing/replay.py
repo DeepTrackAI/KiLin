@@ -322,9 +322,6 @@ def _configuration_differences(
                 values.pop("plugins", None)
                 if isinstance(values.get("behavior"), dict):
                     values["behavior"].pop("project", None)
-            # The project of a reference from before seeds had none.
-            if "seed" not in (first.get("profile") or {}):
-                (second.get("profile") or {}).pop("seed", None)
         elif event_type == "turn.settings.snapshot":
             for values in (first, second):
                 values.pop("source", None)
@@ -643,8 +640,7 @@ class _Runner:
             settings["_gui_full_snapshot"] = True
         else:
             settings = deepcopy(explicit)
-        if provenance.get("project_seed") is not None:
-            settings["_recorded_seed"] = provenance["project_seed"]
+        settings["_recorded_seed"] = provenance["project_seed"]
         source = self.sources.commands[op.start_sequence]
         self._call(self.engine.open_project, source.sources, type_id,
                    str(self.workspace), selected_files=source.selections,
@@ -688,7 +684,7 @@ class _Runner:
         failures. Their outcomes may differ between runs; comparison reports
         those changes without requiring the same stochastic termination.
         The question gets the seed that was saved with the original answer,
-        whatever chose it then. A reference from before seeds has none.
+        whatever chose it then.
         A regenerated answer replaces the mapped one, also if a changed KíLín
         finds that it could not differ: the replay repeats what was done.
         "Answer from the documents instead" is an option of the question.
@@ -703,7 +699,7 @@ class _Runner:
         self._check_active(request["conversation_id"])
         before = self._ids()
         expected = one(op.events, "gui.question.saved").details
-        seed = expected.get("seed")
+        seed = expected["seed"]
         explicit = request["explicit_generation_settings"]
         if request["generation_provenance"] == "profile_difference":
             from kilin.gui.engine import _answer_settings_payload
@@ -747,8 +743,8 @@ class _Runner:
         after = self._ids()
         _require(len(after) == len(before) + 1 and after[:-1] == before,
                  "Question did not commit exactly one new turn.")
-        _require(seed is None or self.engine.session.turns[-1].parameters.get(
-            "seed") == seed, "Question did not use the recorded seed.")
+        _require(self.engine.session.turns[-1].parameters["seed"] == seed,
+                 "Question did not use the recorded seed.")
         original = expected["conversation_turn_uuid"]
         _require(len(after) == expected["turn_count"] and
                  original not in self.turns and

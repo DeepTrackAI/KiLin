@@ -749,20 +749,7 @@ def inference_comparison(original: dict | None, replayed: dict | None,
                and left[k] != right[k] for k in fields):
             model = False
     a, b = _inference_settings(left), _inference_settings(right)
-    if (a is not None and b is not None and "seed" in b["generation"]
-            and "seed" not in a["generation"]):
-        # A reference from before turns had a seed. That its calls get one
-        # now is not a changed setting; their texts were never repeatable.
-        b = {**b, "generation": {k: v for k, v in b["generation"].items()
-                                 if k != "seed"}}
     settings = a == b if a is not None and b is not None else None
-    # Without ``resolved_generation``, a trace does not tell which filters and
-    # penalties came from the model. Its absence is no sign of equality.
-    if settings is not None and (
-        isinstance(left.get("resolved_generation"), dict)
-        != isinstance(right.get("resolved_generation"), dict)
-    ):
-        settings = None
     prompt = (text.get("prompt") or {}).get("exact_equal")
     answer = (text.get("answer") or {}).get("exact_equal")
     finish = None
