@@ -12,35 +12,43 @@ Key Features
 
 Module Structure
 ----------------
-- ``search_sources``: choose a project-wide or named source view.
+- ``discover_documents``: the files that a policy permits, with what is
+  known about them, before any passage is read.
+- ``resolve_tool_documents`` and ``record_resolution``: which documents a
+  request means, and the record of this decision.
+- ``resolved_search_sources``: resolve a request, then bind its scope.
 - ``search_policies``: policies that read permitted linked files too.
 - ``linked_parents``: name the files that linked members belong to.
-- ``restrict_sources``: bind a narrower view without changing its policy.
 - ``unindexed_sources``: list selected members lacking original passages.
 
 Examples
 --------
->>> from kilin.tools._shared.search_sources import restrict_sources
->>> callable(restrict_sources)
-True
+>>> from kilin.tools._shared.search_sources import search_policies
+>>> [policy.purpose for policy in search_policies()]
+['document', 'lookup']
 
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.source_eligibility import paper_request
-from kilin.source_views import SourcePolicy, SourceScope, SourceView
+from kilin.source_views import SourcePolicy, SourceView
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
 
 __all__ = [
-    "linked_parents", "restrict_sources", "search_policies",
-    "search_sources", "unindexed_sources",
+    "discover_documents",
+    "linked_parents",
+    "record_resolution",
+    "resolve_tool_documents",
+    "resolved_search_sources",
+    "search_policies",
+    "unindexed_sources",
 ]
 
 
@@ -233,57 +241,6 @@ def resolved_search_sources(
             else SourcePolicy(purpose="lookup")
         )
     return require_source_services(context, policy, scope), decision
-
-
-def search_sources(
-    request: ToolRequest, context: ToolContext,
-) -> ToolSourceServices:
-    """Bind the resolved scope or raise a typed resolution conflict.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        Original documentary or physical-search request.
-    context: ToolContext
-        Host owning accepted source metadata and binding services.
-
-    Returns
-    -------
-    ToolSourceServices
-        Services constrained to the positive resolution.
-
-    """
-    return resolved_search_sources(request, context)[0]
-
-
-def restrict_sources(
-    context: ToolContext, services: ToolSourceServices,
-    paths: Sequence[Path],
-) -> ToolSourceServices:
-    """Bind exact physical operands under the already accepted policy.
-
-    Parameters
-    ----------
-    context: ToolContext
-        Host for the same operation.
-    services: ToolSourceServices
-        Existing project or restricted selection.
-    paths: Sequence[pathlib.Path]
-        Selected operands, including an intentional empty restriction.
-
-    Returns
-    -------
-    ToolSourceServices
-        A restricted view, without ranking excluded members.
-
-    """
-    allowed = {path.as_posix() for path in services.view.targets}
-    if any(path.as_posix() not in allowed for path in paths):
-        raise ValueError("Source scope contains an ineligible operand.")
-    return require_source_services(
-        context, services.view.operation.policy,
-        SourceScope("restricted", tuple(paths)),
-    )
 
 
 def unindexed_sources(services: ToolSourceServices) -> tuple[Path, ...]:

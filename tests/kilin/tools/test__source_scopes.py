@@ -20,7 +20,8 @@ from kilin.source_views import SourceViewConflict
 from kilin.tools import EarlierTurn, ToolRequest
 from kilin.tools._shared.long_lists import offer_export
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    resolved_search_sources,
+    unindexed_sources,
 )
 from kilin.tools.scan_and_list import tool as scan_tool
 from kilin.tools.show_source import tool as show_tool
@@ -64,20 +65,16 @@ class TestSourceScopes(unittest.TestCase):
         return ToolRequest(question, question)
 
     def test_document_and_physical_scopes_are_distinct(self) -> None:
-        documents = search_sources(
+        documents, _ = resolved_search_sources(
             self._request('List papers mentioning "marker"'), self.context,
         )
         self.assertEqual({c.path for c in documents.chunks}, {self.parent})
         self.assertEqual(unindexed_sources(documents), (self.missing,))
-        physical = search_sources(
+        physical, _ = resolved_search_sources(
             self._request('List files mentioning "marker"'), self.context,
         )
         self.assertEqual({c.path for c in physical.chunks},
                          {self.parent, self.child, self.bib})
-        narrow = restrict_sources(self.context, physical, (self.child,))
-        self.assertEqual([c.path for c in narrow.chunks], [self.child])
-        with self.assertRaises(ValueError):
-            restrict_sources(self.context, documents, (self.child,))
 
     def test_paper_scan_counts_only_independent_targets(self) -> None:
         result = scan_tool.run(

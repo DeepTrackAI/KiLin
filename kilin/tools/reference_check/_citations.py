@@ -495,7 +495,8 @@ def find_citations(
     Parameters
     ----------
     passages: Sequence[Chunk]
-        The paper's body, in order (``reference_body``).
+        The paper's body, in order: the passages without the reference
+        list, whose own numbers are no citations.
     entry_count: int
         Number of entries in the paper's reference list.
     superscripts: Superscripts | None

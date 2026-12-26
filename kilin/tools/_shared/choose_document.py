@@ -22,13 +22,11 @@ Key Features
 Module Structure
 ----------------
 - ``choose_document``: select one source or return a clarification.
-- ``earlier_file``: resolve the linked documentary antecedent.
-- ``document_scope``: return a typed documentary resolution.
 
 Examples
 --------
->>> from kilin.tools._shared.choose_document import document_scope
->>> callable(document_scope)
+>>> from kilin.tools._shared.choose_document import choose_document
+>>> callable(choose_document)
 True
 
 """
@@ -36,13 +34,11 @@ True
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from kilin._document_resolution import (
-    DocumentResolution, _antecedent, resolve_documents,
-)
+from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import dominant_path
 from kilin.source_views import SourcePolicy
@@ -62,11 +58,7 @@ _TEXTS: Final = MESSAGES.incomplete_answers
 if TYPE_CHECKING:
     from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 
-__all__ = [
-    "choose_document",
-    "document_scope",
-    "earlier_file",
-]
+__all__ = ["choose_document"]
 
 # Most files offered in a choice list. The list is ranked, so the likeliest
 # files are shown; any other file can still be named in the question.
@@ -304,70 +296,3 @@ def _ranked_options(
     for path, why in candidates:
         options.setdefault(path, why)
     return list(options.items())[:_MAX_CHOICES]
-
-
-def earlier_file(
-    request: ToolRequest, sources: list[Path], known: set[Path],
-    *, authors: bool = True,
-) -> tuple[Path, str] | None:
-    """Return the file the newest earlier turn names or clearly discusses.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        The question, with the earlier turns it points back to.
-    sources: list[pathlib.Path]
-        Indexed files.
-    known: set[pathlib.Path]
-        The same files, as a set.
-    authors: bool, optional
-        Allow author-prefix inference in earlier questions. Defaults to
-        ``True``. Explicit filenames and evidence-based focus are
-        considered independently of this setting.
-
-    Returns
-    -------
-    tuple[pathlib.Path, str] | None
-        The file and why, or None when no earlier turn settles one.
-
-    """
-
-    decision = _antecedent(request, sources, {}, authors)
-    if decision.resolved and decision.paths[0] in known:
-        return decision.paths[0], decision.reason
-    return None
-
-
-def document_scope(
-    request: ToolRequest,
-    ask_router: Callable[[str, str, int], str],
-    sources: list[Path],
-    cards: Mapping[Path, Mapping[str, str]] | None = None,
-    *, authors: bool = True,
-) -> DocumentResolution:
-    """Return a typed decision for the original documentary request.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        Original request and eligible earlier turns.
-    ask_router: callable
-        Existing router fallback for ambiguous topical follow-ups.
-    sources: list[pathlib.Path]
-        Source identities considered by this caller.
-    cards: mapping | None, optional
-        Accepted identifying metadata.
-    authors: bool, optional
-        Permit author-prefix inference for documentary requests.
-
-    Returns
-    -------
-    DocumentResolution
-        Interpretation that distinguishes project-wide requests from
-        unsuccessful operand resolution.
-
-    """
-
-    return resolve_documents(
-        request, ask_router, sources, cards=cards, authors=authors,
-    )

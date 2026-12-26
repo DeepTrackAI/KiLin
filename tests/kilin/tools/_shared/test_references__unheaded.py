@@ -20,9 +20,7 @@ import kilin
 from kilin.tools._shared.references import (
     joined_text,
     numbered_reference_entries,
-    reference_body,
     reference_entries,
-    reference_list,
     reference_lists,
 )
 from tests.kilin.tools._shared._references_support import (
@@ -76,19 +74,15 @@ class TestUntitledReferenceList(unittest.TestCase):
 
     def test_list_without_a_heading_is_found(self) -> None:
         passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
-        self.assertTrue(
-            reference_list(passages, LAYOUT).startswith("[1] D. J. Evans")
-        )
         entries = numbered_reference_entries(passages, LAYOUT)
         self.assertEqual([entry.number for entry in entries],
                          [1, 2, 3, 4, 5, 6])
         self.assertTrue(entries[0].text.startswith("D. J. Evans"))
-        self.assertEqual(
-            [found.label for found in reference_lists(passages, LAYOUT)],
-            ["References (no heading) (6 entries, 1–6)"],
-        )
+        found = reference_lists(passages, LAYOUT)
+        self.assertEqual([item.label for item in found],
+                         ["References (no heading) (6 entries, 1–6)"])
         # In-text citations are read from the text before the list.
-        body = joined_text(reference_body(passages))
+        body = joined_text(found[0].body)
         self.assertIn("Note added", body)
         self.assertNotIn("Gallavotti", body)
 
@@ -112,10 +106,6 @@ class TestUntitledReferenceList(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertEqual(list(found[0].entries), expected)
                 self.assertEqual(found[0].body, (passages[0],))
-                self.assertEqual(reference_body(passages), found[0].body)
-                self.assertTrue(reference_list(
-                    passages, LAYOUT,
-                ).startswith("1)"))
                 page = UNTITLED_BODY.rstrip() + "\f" + text
                 self.assertEqual(numbered_reference_entries(
                     [chunk("page", page)], LAYOUT,
@@ -144,12 +134,10 @@ class TestUntitledReferenceList(unittest.TestCase):
         for text in (protocol, protocol.replace(". ", ") ")):
             with self.subTest(text=text[:40]):
                 passages = [chunk("a", text)]
-                self.assertEqual(reference_list(passages, LAYOUT), "")
                 self.assertEqual(reference_lists(passages, LAYOUT), [])
                 self.assertEqual(numbered_reference_entries(
                     passages, LAYOUT,
                 ), [])
-                self.assertEqual(reference_body(passages), tuple(passages))
 
     def test_identifiers_in_instructions_are_not_bibliographies(self):
         """Require more than identifiers embedded in numbered prose."""
@@ -165,8 +153,6 @@ class TestUntitledReferenceList(unittest.TestCase):
                     )
                     passages = [chunk("a", protocol)]
                     self.assertEqual(reference_lists(passages, LAYOUT), [])
-                    self.assertEqual(reference_body(passages),
-                                     tuple(passages))
 
     def test_unheaded_compact_locator_only_entries(self) -> None:
         """Keep standalone DOI/arXiv references as strong evidence."""
@@ -260,7 +246,8 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(
             len(numbered_reference_entries(passages, LAYOUT)), 6
         )
-        body = reference_body(passages)
+        (found,) = reference_lists(passages, LAYOUT)
+        body = found.body
         self.assertEqual([passage.identifier for passage in body], ["a"])
         self.assertNotIn("Evans", body[0].text)
 
@@ -288,7 +275,7 @@ class TestUntitledReferenceList(unittest.TestCase):
         ))
         self.assertIn("Ritort", found[1].entries[0].text)
         # The second list's citing text starts after the first list.
-        later = joined_text(reference_body(passages, which=1))
+        later = joined_text(found[1].body)
         self.assertIn("Supplemental text cites", later)
         self.assertNotIn("Note added", later)
 
@@ -304,9 +291,7 @@ class TestUntitledReferenceList(unittest.TestCase):
         ):
             with self.subTest(text=text[:30]):
                 passages = [chunk("a", text)]
-                self.assertEqual(reference_list(passages, LAYOUT), "")
                 self.assertEqual(reference_lists(passages, LAYOUT), [])
-                self.assertEqual(len(reference_body(passages)), 1)
 
     def test_numbered_sections_and_events_with_years(self) -> None:
         # Sections citing by author and year, under a heading that is not
@@ -333,7 +318,6 @@ class TestUntitledReferenceList(unittest.TestCase):
             with self.subTest(text=text[:20]):
                 passages = [chunk("a", text)]
                 self.assertEqual(reference_lists(passages, LAYOUT), [])
-                self.assertEqual(reference_body(passages), tuple(passages))
 
     def test_entries_printed_apart_from_their_numbers(self) -> None:
         # The list's first line is its number alone, which also starts a
@@ -349,10 +333,9 @@ class TestUntitledReferenceList(unittest.TestCase):
                     for n in range(1, 7)
                 )
                 passages = [chunk("a", body), chunk("b", entries, line=9)]
-                self.assertEqual(
-                    len(numbered_reference_entries(passages, LAYOUT)), 6
-                )
-                self.assertEqual(reference_body(passages), (passages[0],))
+                (found,) = reference_lists(passages, LAYOUT)
+                self.assertEqual(len(found.entries), 6)
+                self.assertEqual(found.body, (passages[0],))
 
     def test_two_lists_with_the_same_first_entry(self) -> None:
         supplement = UNTITLED_ENTRIES.replace("[2] D. J. Evans",
@@ -360,7 +343,7 @@ class TestUntitledReferenceList(unittest.TestCase):
         passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES
                           + "\nSupplemental text cites [1].\n\n"
                           + supplement)]
-        later = joined_text(reference_body(passages, which=1))
+        later = joined_text(reference_lists(passages, LAYOUT)[1].body)
         self.assertIn("Supplemental text cites", later)
         self.assertNotIn("Note added", later)
 
@@ -380,7 +363,7 @@ class TestUntitledReferenceList(unittest.TestCase):
             overlap_tokens=80,
         )
         self.assertGreater(len(passages), 3)
-        later = joined_text(reference_body(passages, which=1))
+        later = joined_text(reference_lists(passages, LAYOUT)[1].body)
         self.assertIn("Supplemental text cites", later)
         self.assertNotIn("Kurchan", later)
 
@@ -404,7 +387,6 @@ class TestUntitledReferenceList(unittest.TestCase):
         ):
             found = reference_lists(passages, LAYOUT, b"%PDF-1.7")
         self.assertEqual(found, [])
-        self.assertEqual(reference_body(passages), tuple(passages))
 
     def test_list_at_the_top_of_a_pdf_page(self) -> None:
         # Pages of pdf_text are separated by a form feed alone.
@@ -426,7 +408,6 @@ class TestUntitledReferenceList(unittest.TestCase):
         run = UNTITLED_ENTRIES + "\nText between the runs.\n\n"
         passages = [chunk("a", UNTITLED_BODY + run * 4)]
         self.assertEqual(reference_lists(passages, LAYOUT), [])
-        self.assertEqual(reference_body(passages), tuple(passages))
 
     def test_exact_bounds_exclude_inter_list_prose_and_captions(self) -> None:
         extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
@@ -442,7 +423,6 @@ class TestUntitledReferenceList(unittest.TestCase):
             for entry in found.entries:
                 self.assertNotIn(between, entry.text)
                 self.assertNotIn(caption, entry.text)
-            self.assertEqual(found.body, reference_body(passages, found.index))
         self.assertEqual(joined_text(lists[1].body).strip(), between)
         self.assertEqual(
             lists[0].entries[-1].text, lists[1].entries[-1].text,
@@ -456,7 +436,6 @@ class TestUntitledReferenceList(unittest.TestCase):
                 )
                 passages = [chunk("a", text)]
                 self.assertEqual(reference_lists(passages, LAYOUT), [])
-                self.assertEqual(reference_body(passages), tuple(passages))
 
     def test_mixed_headed_and_unheaded_lists_in_both_orders(self) -> None:
         extra = UNTITLED_ENTRIES.replace("Evans", "Ritort")
@@ -529,7 +508,6 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(len(lists), 1)
         self.assertEqual(len(lists[0].entries), 6)
         self.assertEqual(lists[0].body, ())
-        self.assertEqual(reference_body(passages), ())
 
     def test_empty_index_chunks_do_not_authorize_pdf_fallback(self) -> None:
         with mock.patch(
@@ -554,10 +532,8 @@ class TestUntitledReferenceList(unittest.TestCase):
 
     def test_out_of_range_does_not_silently_select_another_list(self) -> None:
         passages = [chunk("a", UNTITLED_BODY + UNTITLED_ENTRIES)]
-        self.assertEqual(reference_list(passages, LAYOUT, which=7), "")
         self.assertEqual(numbered_reference_entries(
             passages, LAYOUT, which=7), [])
-        self.assertEqual(reference_body(passages, which=7), ())
 
     def test_same_count_different_extraction_keeps_indexed(self) -> None:
         indexed = UNTITLED_BODY + UNTITLED_ENTRIES
@@ -570,7 +546,7 @@ class TestUntitledReferenceList(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("Evans", found[0].entries[0].text)
         self.assertNotIn("Ritort", found[0].entries[0].text)
-        self.assertEqual(found[0].body, reference_body(passages))
+        self.assertEqual(joined_text(found[0].body), UNTITLED_BODY)
 
     def test_cached_unindexed_lists_are_not_recovered(self) -> None:
         from kilin.sources._extraction import PdfPageExtraction
@@ -689,7 +665,6 @@ class TestCompleteUnheadedBibliography(unittest.TestCase):
         self.assertEqual(
             numbered_reference_entries(passages, LAYOUT), list(entries),
         )
-        self.assertEqual(lists[0].body, reference_body(passages))
         body = joined_text(lists[0].body)
         self.assertIn("Acknowledgments.", body)
         self.assertIn("Note added.", body)
@@ -709,7 +684,6 @@ class TestCompleteUnheadedBibliography(unittest.TestCase):
                 "120603-1\n")
         passage = replace(pdf_chunk("first", text, page=1),
                           pdf_extraction=PdfPageExtraction(1, "native"))
-        self.assertIn("120603-1", reference_list([passage], LAYOUT))
         self.assertIn("120603-1", reference_entries([passage], LAYOUT)[0])
 
 

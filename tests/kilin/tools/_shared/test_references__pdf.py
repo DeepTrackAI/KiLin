@@ -19,7 +19,7 @@ from kilin.tools._shared.references import (
     joined_text,
     numbered_reference_entries,
     pdf_text,
-    reference_list,
+    reference_entries,
     reference_lists,
 )
 from tests.kilin.tools._shared._references_support import (
@@ -92,8 +92,8 @@ class TestPdfText(unittest.TestCase):
         self.assertEqual(pdf_text(Path("missing.pdf")), "")
         passages = (chunk("a", NUMBERED),)
         self.assertEqual(
-            reference_list(passages, LAYOUT, Path("missing.pdf")),
-            reference_list(passages, LAYOUT),
+            reference_entries(passages, LAYOUT, Path("missing.pdf")),
+            reference_entries(passages, LAYOUT),
         )
 
 

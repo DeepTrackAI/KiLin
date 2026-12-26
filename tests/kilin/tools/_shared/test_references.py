@@ -19,15 +19,14 @@ from kilin.tools._shared.references import (
     ReferenceList,
     joined_text,
     numbered_reference_entries,
-    reference_body,
     reference_entries,
-    reference_list,
     reference_lists,
 )
 from tests.kilin.tools._shared._references_support import LAYOUT, NUMBERED
 from tests.kilin.tools._shared._support import chunk
 
 
+ENTRY = "Smith, J. A study of cells in culture. Nature 1, 2-3 (2019)."
 TWO_COLUMN = """References
 1.
 2.
@@ -45,15 +44,15 @@ class TestReferenceList(unittest.TestCase):
 
     def test_no_heading_gives_empty_list(self) -> None:
         passages = (chunk("a", "Introduction\nNo list here.\n"),)
-        self.assertEqual(reference_list(passages, LAYOUT), "")
+        self.assertEqual(reference_lists(passages, LAYOUT), [])
         self.assertEqual(reference_entries(passages, LAYOUT), [])
 
     def test_last_heading_wins_across_passages(self) -> None:
         passages = (
-            chunk("a", "References\nCited in the intro.\n"),
-            chunk("b", "## Bibliography\nThe real list.\n", line=3),
+            chunk("a", "References\nCited in the intro, not a list.\n"),
+            chunk("b", f"## Bibliography\n{ENTRY}\n", line=3),
         )
-        self.assertEqual(reference_list(passages, LAYOUT), "The real list.")
+        self.assertEqual(reference_entries(passages, LAYOUT), [ENTRY])
 
     def test_heading_variants(self) -> None:
         for heading in (
@@ -64,29 +63,35 @@ class TestReferenceList(unittest.TestCase):
             "Bibliography",
         ):
             with self.subTest(heading=heading):
-                passages = (chunk("a", f"{heading}\nEntry text.\n"),)
+                passages = (chunk("a", f"{heading}\n{ENTRY}\n"),)
                 self.assertEqual(
-                    reference_list(passages, LAYOUT), "Entry text."
+                    reference_entries(passages, LAYOUT), [ENTRY]
                 )
 
     def test_max_characters_cuts_the_list(self) -> None:
-        passages = (chunk("a", "References\n" + "x" * 100),)
-        layout = replace(LAYOUT, max_characters=10)
-        # The limit counts from the end of the heading, its newline included.
-        cut = reference_list(passages, layout)
-        self.assertEqual(cut, "x" * 9)
+        passages = (chunk("a", f"References\n{ENTRY}\n{ENTRY}\n"),)
+        for limit, expected in ((1000, [ENTRY] * 2), (len(ENTRY) + 1, [ENTRY]),
+                                # The limit counts from the end of the
+                                # heading, its newline included.
+                                (len(ENTRY), [ENTRY[:-1]])):
+            with self.subTest(limit=limit):
+                layout = replace(LAYOUT, max_characters=limit)
+                self.assertEqual(
+                    reference_entries(passages, layout), expected
+                )
 
 
 class TestReferenceBody(unittest.TestCase):
-    """Return the text before the reference list."""
+    """Give the text that cites a list, without the list."""
 
     def test_cut_before_the_last_heading(self) -> None:
         passages = (
             chunk("a", "Introduction\nCells grow [1].\n"),
-            chunk("b", "Results hold [2].\nReferences\n1. Smith\n", line=3),
-            chunk("c", "2. Lee\n", line=6),
+            chunk("b", f"Results hold [2].\nReferences\n1. {ENTRY}\n",
+                  line=3),
+            chunk("c", f"2. {ENTRY}\n", line=6),
         )
-        body = reference_body(passages)
+        body = reference_lists(passages, LAYOUT)[-1].body
         self.assertEqual(len(body), 2)
         self.assertEqual(body[1].text, "Results hold [2].\n")
         self.assertEqual((body[1].start_line, body[1].end_line), (3, 4))
@@ -94,13 +99,11 @@ class TestReferenceBody(unittest.TestCase):
     def test_heading_at_passage_start_drops_it(self) -> None:
         passages = (
             chunk("a", "Text [1].\n"),
-            chunk("b", "References\n1. Smith\n", line=2),
+            chunk("b", f"References\n1. {ENTRY}\n", line=2),
         )
-        self.assertEqual(reference_body(passages), passages[:1])
-
-    def test_no_heading_keeps_everything(self) -> None:
-        passages = (chunk("a", "Text only.\n"),)
-        self.assertEqual(reference_body(passages), passages)
+        self.assertEqual(
+            reference_lists(passages, LAYOUT)[-1].body, passages[:1]
+        )
 
 
 class TestReferenceEntries(unittest.TestCase):
@@ -474,12 +477,10 @@ class TestReferenceEntries(unittest.TestCase):
         )
         # Each list's citing text: the main text, or the supplement.
         self.assertEqual(
-            reference_body(passages, 0)[0].text.strip(),
+            lists[0].body[0].text.strip(),
             "Intro cites [1] and [6].",
         )
-        supplement = " ".join(
-            passage.text for passage in reference_body(passages, 1)
-        )
+        supplement = " ".join(passage.text for passage in lists[1].body)
         self.assertIn("The supplement cites [5].", supplement)
         self.assertNotIn("Main1", supplement)
         self.assertNotIn("Intro", supplement)
@@ -499,19 +500,15 @@ class TestReferenceEntries(unittest.TestCase):
             "(2020).\n"
         )
         passages = (chunk("a", text),)
-        self.assertEqual(
-            [len(ref.entries) for ref in reference_lists(passages, LAYOUT)],
-            [6, 1],
-        )
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual([len(ref.entries) for ref in lists], [6, 1])
         self.assertTrue(all(
             "Supplementary" not in entry.text
             for entry in numbered_reference_entries(
                 passages, LAYOUT, which=0
             )
         ))
-        supplement = " ".join(
-            part.text for part in reference_body(passages, 1)
-        )
+        supplement = " ".join(part.text for part in lists[1].body)
         self.assertIn("Additional experiments cite [1].", supplement)
         self.assertNotIn("Main1", supplement)
 

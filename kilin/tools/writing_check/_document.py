@@ -87,10 +87,9 @@ __all__ = [
     "read_document",
 ]
 
-# File types read as LaTeX, Markdown, or plain text.
+# File types read as LaTeX and as Markdown. All others are plain text.
 LATEX_SUFFIXES: Final[frozenset[str]] = frozenset({".tex"})
 MARKDOWN_SUFFIXES: Final[frozenset[str]] = frozenset({".md", ".markdown"})
-TEXT_SUFFIXES: Final[frozenset[str]] = frozenset({".txt"})
 
 # LaTeX environments whose content is not prose to check.
 _SKIPPED: Final[frozenset[str]] = frozenset({
