@@ -554,33 +554,92 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
     return uses
 
 
-def _needs_others(
-    text: str, mentions: Sequence[_Mention], set_back: bool,
-) -> bool:
-    """Tell whether a request needs more than the documents that it names.
+def _references(
+    text: str, mentions: Sequence[_Mention],
+) -> list[_Mention]:
+    """Find words such as "it" that stand for a document of the request.
 
     Parameters
     ----------
     text: str
         Normalized request.
     mentions: Sequence[_Mention]
-        The documents, in their order.
+        The documents that it names, in their order.
+
+    Returns
+    -------
+    list[_Mention]
+        Their places, without files. In "Read A and compare it with B", "it"
+        is A, but not in "Compare A with it". If the request names no
+        document, these are the words for one of an earlier turn.
+
+    """
+    if not mentions:
+        return [_Mention(*match.span())
+                for match in _WORDS.BACK.finditer(text)]
+    found = []
+    steps = [*_USE.NEXT_STEP.finditer(text, mentions[0].end)]
+    ends = [*(step.start() for step in steps[1:]), len(text)]
+    for step, end in zip(steps, ends, strict=False):
+        # A second one can be another document: "Compare it with that paper".
+        found += [
+            _Mention(*match.span())
+            for match in _USE.IT.finditer(text, step.end(), end)
+            if all(match.end() <= item.start or item.end <= match.start()
+                   for item in mentions)
+        ][:1]
+    return found
+
+
+def _needs_others(
+    text: str, mentions: Sequence[_Mention], set_back: bool, single: bool,
+) -> bool:
+    """Tell whether a request needs more than the documents it is about.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents that it names, in their order.
     set_back: bool
-        Whether "both papers" are those of an earlier turn.
+        Whether it is about "both papers" of an earlier turn.
+    single: bool
+        Whether it is about one document.
 
     Returns
     -------
     bool
         True for "Do our results agree with A?" and "Which papers support
-        A?", but not for "Which papers are cited in A?".
+        A?", but not for "Which papers are cited in A?" and "Read A and list
+        the functions".
 
     """
-    text = _with_signs(text, mentions)
+    sign = _USE.THE_DOCUMENT
+    text = _with_signs(
+        text, sorted((*mentions, *_references(text, mentions))))
     if set_back:
-        text = _WORDS.SET_BACK.sub(_USE.THE_DOCUMENT, text)
-    return bool(_USE.OTHERS.search(text) or (
-        mentions and _USE.SEVERAL.search(text)
-        and not _USE.PLACE.search(text)))
+        text = _WORDS.SET_BACK.sub(sign, text)
+    if single and _USE.BOTH.search(text):
+        return True
+    steps = _USE.NEXT_STEP.split(text)
+    named = next((n for n, step in enumerate(steps) if sign in step), 0)
+    # Not in "Which function reads the data? Use A."
+    before = not _USE.ONLY_NAMED.match(steps[named])
+    asked = False
+    for number, step in enumerate(steps):
+        step = _USE.RELATES.sub("", step)
+        near = sign in step or before and number < named
+        if near and _USE.SEVERAL.search(step) and not _USE.PLACE.search(step):
+            return True
+        if not _USE.TOLD.search(step) and (
+                _USE.OTHERS.search(step)
+                or (near or asked) and _USE.OURS.search(step)
+                or near and _USE.BESIDE.search(step)):
+            return True
+        asked = asked or bool(near and _USE.ASKS.match(step)
+                              and not _USE.ONLY_NAMED.match(step))
+    return False
 
 
 def _antecedent(
@@ -944,8 +1003,9 @@ def resolve_documents(
         if not matches:
             reason = earlier.reason
     if paths:
-        wider = remainder or widen and not comparison and _needs_others(
-            text, named, plural_back is not None)
+        others = widen and _needs_others(
+            text, named, set_back, len(paths) == 1)
+        wider = remainder or others
         if comparison and not remainder:
             # What else they are compared with stands in front of the first
             # one or behind the last one.
@@ -967,7 +1027,7 @@ def resolve_documents(
                     "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
                     spellings,
                 )
-            wider = against_all or widen and other == "project"
+            wider = against_all or others or widen and other == "project"
         return available(DocumentResolution(
             "preferred" if wider else "restricted", paths,
             reason, antecedents, spellings,

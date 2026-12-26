@@ -556,13 +556,20 @@ to them, unless the answer is in other documents. The words for this are in
 
 | Request | Searched |
 | --- | --- |
-| "What does A say?", "Which papers are cited in A?" | A |
-| "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A" | The project, A first |
+| "What does A say about our results?", "Which papers are cited in A?", "Read A and list the functions" | A |
+| "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A", "What does A report, and what did the original experiment show?" | The project, A first |
 | "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
 | "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
 
 "A first" is the scope *preferred*: the named documents come first, and the
 others are searched too.
+
+**A request is read step by step**, such as "Read A" and "list the functions".
+"The functions", "the sources" and "which papers" ask for others only in the
+step that names A. Behind "Read A", they are its own. "Other papers", "the
+project" and "who disagrees" ask for others in every step. "It" is the document
+that was named before, in this request or in an earlier turn: "Read A. Which
+papers support it?"
 
 A comparison retains all reliably identified sources, including the
 earlier turn's document when the question says "it", or its documents when it

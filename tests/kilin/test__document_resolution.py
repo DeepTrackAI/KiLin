@@ -889,6 +889,16 @@ class TestUseOfDocuments(_SystemTestCase):
             "Use lee21.pdf to improve my introduction.",
             "Do these papers agree with lee21.pdf?",
             "Summarize the project, above all lee21.pdf.",
+            "Does lee21.pdf agree with previous work?",
+            "Does lee21.pdf use the same camera as our experiment?",
+            "Does lee21.pdf leave out any of our results?",
+            "Do lee21.pdf and the later notes give the same exposure?",
+            "Does any source before lee21.pdf state a temperature?",
+            "Is there anything about noise outside lee21.pdf?",
+            "Check the numbers in lee21.pdf against the protocol.",
+            "Which papers of the project does lee21.pdf not cite?",
+            "Frame 3 is left out in lee21.pdf. How many remain? Cite both "
+            "files.",
         ), "preferred", "lee21.pdf", tool="restricted")
         self.check((
             "Find a source for the first sentence of draft.docx.",
@@ -899,12 +909,53 @@ class TestUseOfDocuments(_SystemTestCase):
         # The named one has the answer.
         self.check((
             "Which studies does lee21.pdf review?",
+            "Give me an overview of lee21.pdf for my thesis.",
             "List all papers in lee21.pdf.",
             "What do the papers cited in lee21.pdf measure?",
             "Summarize the Lee paper for my talk.",
         ), "restricted", "lee21.pdf")
         self.check(("What are our results in draft.docx?",),
                    "restricted", "draft.docx")
+
+    def test_each_step_of_a_request(self):
+        """Behind "Read A", "the functions" are those of A."""
+        self.check((
+            "Read main.py and list the functions.",
+            "Open main.py. Which functions are never called?",
+            "main.py: which files does it write?",
+            "For main.py, list the classes and functions.",
+            "Read main.py and explain the code.",
+            "Which function reads the data? Use main.py.",
+            "List the functions that main.py defines.",
+        ), "restricted", "main.py")
+        self.check((
+            "Read draft.docx and check the sources.",
+            "Look at draft.docx and shorten our introduction.",
+            "In draft.docx, what are our main results?",
+            "What does draft.docx say about our results?",
+            "Which earlier studies does draft.docx cite?",
+            "What is the first result of draft.docx, and which other results "
+            "are there?",
+            "What temperature does draft.docx report in both parts?",
+            "Summarize draft.docx and list our main results.",
+            "Read draft.docx. What is the aim? What are our main results?",
+        ), "restricted", "draft.docx")
+        # Others can be needed in a later step, or in an earlier one.
+        self.check((
+            "Read lee21.pdf and find other papers on noise.",
+            "Read lee21.pdf and tell me which papers support it.",
+            "Summarize lee21.pdf. Do our results agree?",
+            "Summarize lee21.pdf. What do the papers say about noise?",
+            "What does lee21.pdf report, and what did we find?",
+            "What does lee21.pdf report, and why? What did we find?",
+            "What temperature does lee21.pdf report, and how many runs did "
+            "the original experiment need?",
+            "For each paper, tell me whether it agrees with lee21.pdf.",
+        ), "preferred", "lee21.pdf", tool="restricted")
+        self.check((
+            "Summarize lee21.pdf and draft.docx. Cite both files.",
+            "Read draft.docx. Does the paper by Lee support it?",
+        ), "restricted", "lee21.pdf", "draft.docx")
 
     def test_reference_to_an_earlier_document_beside_a_named_one(self):
         turns = [(EarlierTurn(
@@ -913,7 +964,8 @@ class TestUseOfDocuments(_SystemTestCase):
             for names in (("smith2020.pdf",), ("smith2020.pdf", "draft.docx"))]
         self.check(("Does it cite lee21.pdf?", "Which papers does it cite?"),
                    "restricted", "smith2020.pdf", earlier=turns[0])
-        self.check(("Do our results agree with it?",), "preferred",
+        self.check(("Do our results agree with it?", "Which papers cite it?",
+                    "Is this paper cited anywhere?"), "preferred",
                    "smith2020.pdf", tool="restricted", earlier=turns[0])
         # "It" is the Lee paper.
         self.check(("Is lee21.pdf cited anywhere? What does it show?",),
