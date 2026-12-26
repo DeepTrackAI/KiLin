@@ -696,8 +696,8 @@ class LLM:
             ),
             GenerationParameter(
                 "temperature", "number", 0.0,
-                "Finite nonnegative native temperature; zero disables "
-                "sampling through the existing backend policy.",
+                "Native temperature. At zero, the model always takes the "
+                "most probable token.",
                 minimum=0, group="Sampling",
             ),
             GenerationParameter(
