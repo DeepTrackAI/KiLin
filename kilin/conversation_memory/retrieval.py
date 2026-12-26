@@ -591,19 +591,13 @@ def _allocate_groups(
             selected.append(group)
             minimum = tentative
     if not selected:
-        for group in ranked:
-            for hit in group:
-                if hit.matched:
-                    single = _minimum_group((hit,))
-                    if (estimate_tokens(render_memory_hits(single))
-                            <= max_tokens):
-                        selected = [(hit,)]
-                        minimum = single
-                        break
-            if selected:
+        for hit in (hit for group in ranked for hit in group if hit.matched):
+            minimum = _minimum_group((hit,))
+            if estimate_tokens(render_memory_hits(minimum)) <= max_tokens:
+                selected = [(hit,)]
                 break
-    if not selected:
-        return ()
+        else:
+            return ()
 
     # The existing estimator counts one token per four rendered characters.
     # Include all headers, separators, and indentation in the reservation.
@@ -626,7 +620,9 @@ def _allocate_groups(
             remaining -= extra
     result = tuple(hit for group, budget in zip(selected, budgets)
                    for hit in _expand_group(group, budget))
-    # Guard the complete rendered budget, including future renderer changes.
+    # A link such as "[1](address)" that the minimum cuts behind "[1]" looks
+    # like a citation. Rendering leaves it out, so the minimum was measured
+    # too short, and the result can exceed the limit.
     if estimate_tokens(render_memory_hits(result)) > max_tokens:
         return minimum
     return result

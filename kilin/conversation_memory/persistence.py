@@ -148,10 +148,7 @@ def read_memory_index(path: Path) -> dict[str, object] | None:
     if not path.is_file() or path.stat().st_size > _MAX_BYTES:
         return None
     try:
-        content = path.read_bytes()
-        if len(content) > _MAX_BYTES:
-            return None
-        loaded = json.loads(content)
+        loaded = json.loads(path.read_bytes())
         if not isinstance(loaded, dict):
             return None
         expected = loaded.pop("checksum", None)

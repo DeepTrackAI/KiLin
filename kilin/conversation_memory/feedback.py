@@ -47,7 +47,7 @@ Examples
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -187,8 +187,6 @@ class FeedbackStore:
         if not self.path.is_file() or self.path.stat().st_size > _MAX_BYTES:
             raise ValueError("The saved conversation feedback is invalid.")
         content = self.path.read_bytes()
-        if len(content) > _MAX_BYTES:
-            raise ValueError("The saved conversation feedback is invalid.")
         revision = sha256(content).hexdigest()
         try:
             payload = json.loads(content)
@@ -285,12 +283,14 @@ class FeedbackStore:
 
         identifier = require_turn_uuid(turn_uuid)
         kind = require_feedback_role(role)
+        changes = {
+            name: value for name, value in (
+                ("saved", saved), ("reaction", reaction),
+                ("excluded", excluded),
+            ) if value is not None
+        }
         # Reject invalid supplied values before entering the file lease.
-        MessageFeedback(
-            saved=False if saved is None else saved,
-            reaction="neutral" if reaction is None else reaction,
-            excluded=False if excluded is None else excluded,
-        )
+        MessageFeedback(**changes)
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("Feedback needs an active conversation ID.")
         if expected_revision is not None and (
@@ -331,16 +331,7 @@ class FeedbackStore:
                 key: dict(value) for key, value in current.entries.items()
             }
             ratings = entries.setdefault(identifier, {})
-            existing = ratings.get(kind, MessageFeedback())
-            rating = MessageFeedback(
-                saved=existing.saved if saved is None else saved,
-                reaction=(
-                    existing.reaction if reaction is None else reaction
-                ),
-                excluded=(
-                    existing.excluded if excluded is None else excluded
-                ),
-            )
+            rating = replace(ratings.get(kind, MessageFeedback()), **changes)
             if rating == MessageFeedback():
                 ratings.pop(kind, None)
             else:
@@ -356,9 +347,9 @@ class FeedbackStore:
                             "reaction": value.reaction,
                             **({"excluded": True} if value.excluded else {}),
                         }
-                        for item, value in sorted(ratings.items())
+                        for item, value in ratings.items()
                     }
-                    for key, ratings in sorted(entries.items())
+                    for key, ratings in entries.items()
                 },
             }
             content = json.dumps(

@@ -38,21 +38,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from kilin.answering import strip_thinking
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     conversation_state,
     read_conversation_json,
 )
 from kilin.conversation_memory.feedback import FeedbackStore
-from kilin.conversation_memory.index import _eligible, _manifest
-from kilin.conversation_memory.models import (
-    require_saved_turn_ids,
-    require_turn_uuid,
+from kilin.conversation_memory.index import (
+    _eligible, _manifest, _saved_messages,
 )
+from kilin.conversation_memory.models import require_turn_uuid
 from kilin.conversations import ConversationStore
 from kilin.project_type import ProjectType
-from kilin.regeneration import replaced_turns
 
 __all__ = [
     "MemoryMessagePage", "inspect_memory_messages", "read_memory_summaries",
@@ -126,68 +123,34 @@ def inspect_memory_messages(
     feedback = FeedbackStore(root).load()
     seen: dict[tuple[str, str], dict[str, object]] = {}
     originals: dict[tuple[str, str], tuple[str, str]] = {}
-    for name, _, _ in _manifest(root):
-        path = root / "logs" / "traces" / name
-        record = conversation_state(read_conversation_json(
-            path.read_text(encoding="utf-8")
-        ))
-        conversation_id = record.get("conversation_id", path.stem)
-        display_name = record.get("name", conversation_id)
-        if (not isinstance(conversation_id, str) or not conversation_id
-                or not isinstance(display_name, str)):
-            raise ValueError("The saved conversation identity is invalid.")
-        turns = record.get("turns", [])
-        identities = require_saved_turn_ids(turns)
-        replaced = replaced_turns(turn["parameters"] for turn in turns)
-        for number, (turn, identifier) in enumerate(
-            zip(turns, identities), start=1
-        ):
-            if number in replaced:
-                continue
-            params = turn["parameters"]
-            timestamp = turn["timestamp"]
-            for role, field in (("user", "question"),
-                                ("assistant", "answer")):
-                if role == "assistant" and params.get("completion"):
-                    continue
-                text = turn[field]
-                text = (
-                    strip_thinking(text) if role == "assistant" else text
-                ).strip()
-                if not text:
-                    continue
-                key = (identifier, role)
-                if key in seen:
-                    if originals[key] != (text, timestamp):
-                        raise ValueError(
-                            "Branches disagree on an inherited memory turn."
-                        )
-                    continue
-                originals[key] = (text, timestamp)
-                rating = feedback.get(identifier, role)
-                eligible, _ = _eligible(
-                    role, params.get("intent"), config, feedback,
-                    identifier,
-                )
-                state = (
-                    "excluded" if rating.excluded else
-                    "disliked" if rating.reaction == "disliked" else
-                    "eligible" if config.conversation_memory.enabled
-                    and eligible else "policy"
-                )
-                seen[key] = {
-                    "turn_uuid": identifier,
-                    "role": role,
-                    "preview": " ".join(text.split())[:180],
-                    "timestamp": timestamp,
-                    "conversation_id": conversation_id,
-                    "conversation_name": display_name,
-                    "turn_number": number,
-                    "status": state,
-                    "saved": rating.saved,
-                    "reaction": rating.reaction,
-                    "excluded": rating.excluded,
-                }
+    for message in _saved_messages(root, _manifest(root)):
+        key = (message.turn_uuid, message.role)
+        content = (message.text, message.timestamp)
+        if originals.setdefault(key, content) != content:
+            raise ValueError("Branches disagree on an inherited memory turn.")
+        if key in seen:
+            continue
+        rating = feedback.get(*key)
+        eligible, _ = _eligible(message, config, feedback)
+        state = (
+            "excluded" if rating.excluded else
+            "disliked" if rating.reaction == "disliked" else
+            "eligible" if config.conversation_memory.enabled
+            and eligible else "policy"
+        )
+        seen[key] = {
+            "turn_uuid": message.turn_uuid,
+            "role": message.role,
+            "preview": " ".join(message.text.split())[:180],
+            "timestamp": message.timestamp,
+            "conversation_id": message.conversation_id,
+            "conversation_name": message.conversation_name,
+            "turn_number": message.turn_number,
+            "status": state,
+            "saved": rating.saved,
+            "reaction": rating.reaction,
+            "excluded": rating.excluded,
+        }
     ordered = sorted(
         seen.values(),
         key=lambda item: (
@@ -237,6 +200,7 @@ def _trace_answer_summaries(
     ----------
     payload: dict[str, object]
         Entire conversation trace, including grouped diagnostic operations.
+        ``conversation_state`` has accepted its conversation session.
 
     Returns
     -------
@@ -253,19 +217,10 @@ def _trace_answer_summaries(
 
     """
 
-    sessions = payload.get("sessions", {})
-    if not isinstance(sessions, dict):
-        return {}
-    session = sessions.get(CONVERSATION_SESSION_KEY, {})
-    if not isinstance(session, dict):
-        return {}
-    turns = session.get("turns", {})
-    if not isinstance(turns, dict):
-        return {}
-
     summaries: dict[str, str] = {}
     seen: set[str] = set()
-    for trace_turn in turns.values():
+    session = payload["sessions"][CONVERSATION_SESSION_KEY]
+    for trace_turn in session["turns"].values():
         identifiers: list[str] = []
         generation = _trace_operations(trace_turn, "05_generation")
         for operation in generation.values():
@@ -382,12 +337,11 @@ def read_memory_summaries(
                         path.read_text(encoding="utf-8")
                     )
             payload = snapshots[name]
-            if not isinstance(payload, dict):
+            if payload is None:
                 continue
-            state = conversation_state(payload)
-            turns = state.get("turns", [])
-            ids = require_saved_turn_ids(turns)
-            if number > len(ids) or ids[number - 1] != identifier:
+            turns = conversation_state(payload).get("turns", [])
+            if (number > len(turns) or identifier
+                    != turns[number - 1]["conversation_turn_uuid"]):
                 continue
             turn = turns[number - 1]
             if role == "user":
