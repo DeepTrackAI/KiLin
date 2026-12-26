@@ -72,7 +72,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 import re
 from typing import Final
 
@@ -84,9 +84,9 @@ from kilin.tools._shared.planning import pack
 from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
+    length_target,
 )
 from ._documents import ProjectDocument
-# Numerical assertions are checked against source passages, not notes.
 from ._facts import (
     _FACT_NUMBER,
     _QUANTITY,
@@ -120,6 +120,7 @@ __all__ = [
     "headline_prompt",
     "key_documents_prompt",
     "note_groups",
+    "notes_text",
     "numeric_support_problem",
     "per_document_markdown",
     "section_prompt",
@@ -166,38 +167,12 @@ _DOCUMENT_NAMES = re.compile(
 # is flagged when another document shares this many of them.
 _SUPPORT_WORDS_MIN: Final[int] = 2
 _NUMBERS = re.compile(r"\d+")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 # Break assertions at paragraph, list-item, sentence and semicolon boundaries.
 _STATEMENT_END = re.compile(r"(?<=[.!?])\s+(?=\S)|;\s*(?=\S)")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
 # Unclear documents named in a per-document section's count line.
 _UNCLEAR_NAMED: Final[int] = 10
-
-
-def _length(section: TemplateSection) -> str:
-    """Return how long a section should be, for a prompt.
-
-    Parameters
-    ----------
-    section: TemplateSection
-        The section.
-
-    Returns
-    -------
-    str
-        "about 50 words (40-60)", "one line only", or "a few concise
-        sentences".
-
-    """
-
-    if section.inline:
-        return "one line only"
-    if section.words:
-        low, high = section.words
-        return f"about {(low + high) // 2} words ({low}-{high})"
-    if section.items:
-        low, high = section.items
-        return f"{low}-{high} items, one per line starting with '- '"
-    return "a few concise sentences"
 
 
 def note_groups(
@@ -224,7 +199,7 @@ def note_groups(
     return pack(notes, lambda note: estimate_tokens(note[1]) + 4, tokens)
 
 
-def _notes_text(
+def notes_text(
     notes: Sequence[tuple[int, str]], *, logical: bool = False,
 ) -> str:
     """Return notes as prompt lines, each with its document's number.
@@ -275,7 +250,7 @@ def condense_prompt(
     user = (
         f"Notes on several documents for the report section "
         f"“{section.name}” ({section.guidance}):\n\n"
-        f"{_notes_text(notes, logical=logical)}"
+        f"{notes_text(notes, logical=logical)}"
         "\n\nCondense them into short lines of facts, grouping documents "
         "that say the same and keeping each line's document numbers, such "
         "as “U-Net models segment nuclei [3, 7].” Keep differences between "
@@ -323,7 +298,7 @@ def section_prompt(
         + (f" — {template.description}" if template.description else "")
         + f"\n\nSection: {section.name}\nWhat it should say: "
         f"{section.guidance or section.name}\nLength: "
-        f"{_length(section)}\n\nNotes:\n{notes or _NO_NOTES}\n\n"
+        f"{length_target(section)}\n\nNotes:\n{notes or _NO_NOTES}\n\n"
         "Write only the section's content, "
         "without its heading. When the notes say nothing about it, say so "
         "in one sentence."
@@ -372,7 +347,7 @@ def fix_prompt(
 
     user = (
         f"This report section has a problem: {problem}\nLength wanted: "
-        f"{_length(section)}\n\nSection “{section.name}”:\n{content}\n\n"
+        f"{length_target(section)}\n\nSection “{section.name}”:\n{content}\n\n"
     )
     if problem == _NAMES_DOCUMENTS:
         return _SYSTEM, user + (
@@ -651,7 +626,7 @@ def _substantive(text: str) -> bool:
 
     """
 
-    text = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)", "", text)
+    text = _LIST_LINE.sub("", text)
     return bool(_FACT_NUMBER.search(text)) or len(topic_stems(text)) >= 2
 
 
@@ -865,6 +840,37 @@ def _shared_matches(
     ]
 
 
+def _cited_clauses(
+    content: str, known: Collection[int],
+) -> Iterator[tuple[str, list[int]]]:
+    """Yield the text before each citation, with the documents it cites.
+
+    Parameters
+    ----------
+    content: str
+        A section written from the notes.
+    known: Collection[int]
+        Numbers of the documents that a citation can name.
+
+    Yields
+    ------
+    tuple[str, list[int]]
+        The words from the start of the sentence, or from the citation
+        before, and the cited documents. Brackets that cite no known
+        document are passed over.
+
+    """
+
+    for sentence in _SENTENCE_END.split(content):
+        start = 0
+        for match in _BRACKETS.finditer(sentence):
+            clause = sentence[start:match.start()]
+            start = match.end()
+            cited = _cited(match.group(1), known)
+            if cited:
+                yield clause, cited
+
+
 def support_problem(
     content: str, texts: dict[int, str], *, strict: bool = False,
 ) -> str:
@@ -900,67 +906,60 @@ def support_problem(
         if len(stems) > 1
         and sum(stem in found for found in stems.values()) * 2 > len(stems)
     }
-    for sentence in re.split(r"(?<=[.!?])\s+", content):
-        start = 0
-        for match in _BRACKETS.finditer(sentence):
-            phrase = sentence[start:match.start()]
-            start = match.end()
-            cited = _cited(match.group(1), stems)
-            if not cited:
-                continue
-            if len(cited) > 1:
-                parts = _shared_parts(phrase)
-                matches = _shared_matches(parts, cited, texts, stems)
-                uncovered = [
-                    part for part, numbers in zip(parts, matches)
-                    if not numbers
-                ]
-                covered = set().union(*matches)
-                unused = [number for number in cited if number not in covered]
-                if uncovered or unused:
-                    if unused:
-                        number = unused[0]
-                        return (
-                            f"Shared citation cites [{number}] without a "
-                            "distinct source-backed part in the original "
-                            "source passages; check each assertion and source."
-                        )
-                    shown = " ".join(uncovered[0].split())[:100]
+    for phrase, cited in _cited_clauses(content, stems):
+        if len(cited) > 1:
+            parts = _shared_parts(phrase)
+            matches = _shared_matches(parts, cited, texts, stems)
+            uncovered = [
+                part for part, numbers in zip(parts, matches)
+                if not numbers
+            ]
+            covered = set().union(*matches)
+            unused = [number for number in cited if number not in covered]
+            if uncovered or unused:
+                if unused:
+                    number = unused[0]
                     return (
-                        f"Shared citation has an unsupported assertion: "
-                        f"“{shown}”. Check original source passages."
+                        f"Shared citation cites [{number}] without a "
+                        "distinct source-backed part in the original "
+                        "source passages; check each assertion and source."
                     )
-                continue
-            clause = _PAPER.CITED_CLAUSE.split(phrase)[-1]
-            threshold = 1 if strict else _SUPPORT_WORDS_MIN
-            if len(topic_stems(clause) - common) >= threshold:
-                phrase = clause
-            words = topic_stems(phrase) - common
-            if len(words) < threshold:
-                continue
-            for number in cited:
-                if words & stems.get(number, set()):
-                    continue
-                best = max(
-                    (n for n in stems if n not in cited),
-                    key=lambda n: len(words & stems[n]),
-                    default=None,
+                shown = " ".join(uncovered[0].split())[:100]
+                return (
+                    f"Shared citation has an unsupported assertion: "
+                    f"“{shown}”. Check original source passages."
                 )
-                shown = " ".join(phrase.strip(" ,;:").split()[-8:])
-                if best is not None and len(words & stems[best]) >= (
-                    _SUPPORT_WORDS_MIN
-                ):
-                    return (
-                        f"“{shown}” cites [{number}], whose source text "
-                        f"does not mention it; it may be [{best}]. Cite "
-                        "the document each statement comes from."
-                    )
-                if strict:
-                    return (
-                        f"“{shown}” cites [{number}] without a recognizable "
-                        "anchor in its original source passages. Check "
-                        "the claim against the source."
-                    )
+            continue
+        clause = _PAPER.CITED_CLAUSE.split(phrase)[-1]
+        threshold = 1 if strict else _SUPPORT_WORDS_MIN
+        if len(topic_stems(clause) - common) >= threshold:
+            phrase = clause
+        words = topic_stems(phrase) - common
+        if len(words) < threshold:
+            continue
+        for number in cited:
+            if words & stems.get(number, set()):
+                continue
+            best = max(
+                (n for n in stems if n not in cited),
+                key=lambda n: len(words & stems[n]),
+                default=None,
+            )
+            shown = " ".join(phrase.strip(" ,;:").split()[-8:])
+            if best is not None and len(words & stems[best]) >= (
+                _SUPPORT_WORDS_MIN
+            ):
+                return (
+                    f"“{shown}” cites [{number}], whose source text "
+                    f"does not mention it; it may be [{best}]. Cite "
+                    "the document each statement comes from."
+                )
+            if strict:
+                return (
+                    f"“{shown}” cites [{number}] without a recognizable "
+                    "anchor in its original source passages. Check "
+                    "the claim against the source."
+                )
     return ""
 
 
@@ -999,63 +998,56 @@ def numeric_support_problem(
         }
         for number, text in texts.items()
     }
-    for sentence in re.split(r"(?<=[.!?])\s+", content):
-        start = 0
-        for match in _BRACKETS.finditer(sentence):
-            clause = sentence[start:match.start()]
-            start = match.end()
-            numbers = _FACT_NUMBER.findall(clause)
-            cited = _cited(match.group(1), texts)
-            if not cited:
-                continue
-            if len(cited) > 1:
-                parts = _shared_parts(clause)
-                if len(parts) > 1:
-                    stems = {
-                        number: topic_stems(texts.get(number, ""))
-                        for number in cited
-                    }
-                    matches = _shared_matches(parts, cited, texts, stems)
-                    for part, backing in zip(parts, matches):
-                        if not _FACT_NUMBER.search(part) or backing:
-                            continue
-                        shown = " ".join(part.split())[:100]
-                        return (
-                            f"Numerical assertion “{shown}” in shared "
-                            "citation has no matching original source "
-                            "among its cited documents."
-                        )
-                    continue
-            for number in cited:
-                for comparison in _comparisons(clause):
-                    if comparison not in source_comparisons.get(
-                        number, set()
-                    ):
-                        key, operator, value = comparison
-                        return (
-                            f"Comparison {key} {operator} {value} cited "
-                            f"as [{number}] was not found in that "
-                            "document's original source passages."
-                        )
-                for value in numbers:
-                    if _number(value) not in source_numbers.get(
-                        number, set()
-                    ):
-                        return (
-                            f"Value {value} cited as [{number}] was not "
-                            "found in that document's original source "
-                            "passages. Check or remove the claim."
-                        )
-                for value, unit in _QUANTITY.findall(clause):
-                    if unit.casefold() in _PAPER.UNIT_IGNORED:
+    for clause, cited in _cited_clauses(content, texts):
+        numbers = _FACT_NUMBER.findall(clause)
+        if len(cited) > 1:
+            parts = _shared_parts(clause)
+            if len(parts) > 1:
+                stems = {
+                    number: topic_stems(texts.get(number, ""))
+                    for number in cited
+                }
+                matches = _shared_matches(parts, cited, texts, stems)
+                for part, backing in zip(parts, matches):
+                    if not _FACT_NUMBER.search(part) or backing:
                         continue
-                    normalized = (_number(value), unit.casefold())
-                    if normalized not in source_quantities.get(number, set()):
-                        return (
-                            f"Quantity {value} {unit} cited as [{number}] "
-                            "was not found in that document's original "
-                            "source passages."
-                        )
+                    shown = " ".join(part.split())[:100]
+                    return (
+                        f"Numerical assertion “{shown}” in shared "
+                        "citation has no matching original source "
+                        "among its cited documents."
+                    )
+                continue
+        for number in cited:
+            for comparison in _comparisons(clause):
+                if comparison not in source_comparisons.get(
+                    number, set()
+                ):
+                    key, operator, value = comparison
+                    return (
+                        f"Comparison {key} {operator} {value} cited "
+                        f"as [{number}] was not found in that "
+                        "document's original source passages."
+                    )
+            for value in numbers:
+                if _number(value) not in source_numbers.get(
+                    number, set()
+                ):
+                    return (
+                        f"Value {value} cited as [{number}] was not "
+                        "found in that document's original source "
+                        "passages. Check or remove the claim."
+                    )
+            for value, unit in _QUANTITY.findall(clause):
+                if unit.casefold() in _PAPER.UNIT_IGNORED:
+                    continue
+                normalized = (_number(value), unit.casefold())
+                if normalized not in source_quantities.get(number, set()):
+                    return (
+                        f"Quantity {value} {unit} cited as [{number}] "
+                        "was not found in that document's original "
+                        "source passages."
+                    )
     return ""
 
 
@@ -1082,7 +1074,7 @@ def agreement_problem(
 
     """
 
-    for sentence in re.split(r"(?<=[.!?])\s+", content):
+    for sentence in _SENTENCE_END.split(content):
         if not _PAPER.AGREEMENT.search(sentence):
             continue
         for match in _BRACKETS.finditer(sentence):

@@ -138,6 +138,10 @@ Module Structure
 
     Count the list items in section content.
 
+- ``length_target``
+
+    Say in a prompt how long a section should be.
+
 - ``without_request``
 
     Remove the lines of the request that a reply begins with.
@@ -198,6 +202,7 @@ __all__ = [
     "check_template_name",
     "count_items",
     "count_words",
+    "length_target",
     "load_template",
     "parse_template",
     "section_problem",
@@ -1208,6 +1213,33 @@ def count_items(text: str) -> int:
     """
 
     return sum(1 for line in text.splitlines() if _ITEM.match(line))
+
+
+def length_target(section: TemplateSection) -> str:
+    """Return how long a section should be, in words for a prompt.
+
+    Parameters
+    ----------
+    section: TemplateSection
+        The section, with its limits.
+
+    Returns
+    -------
+    str
+        "about 50 words (40-60)", "2-3 items, one per line starting with
+        '- '", "one line only", or "a few concise sentences".
+
+    """
+
+    if section.inline:
+        return "one line only"
+    if section.words:
+        low, high = section.words
+        return f"about {(low + high) // 2} words ({low}-{high})"
+    if section.items:
+        low, high = section.items
+        return f"{low}-{high} items, one per line starting with '- '"
+    return "a few concise sentences"
 
 
 def section_problem(

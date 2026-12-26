@@ -97,14 +97,9 @@ from kilin.tools._registry import TOOL_PROJECT_SUMMARY
 from kilin.tools._shared.group_reading import reading_policy, role_fields
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
-    without_report_references,
-    ReportEntry,
-    ReportSelectionMessages,
-    TEMPLATE_CHOOSE,
-    choose_report_template,
-    report_entries,
-    report_routing,
-    sibling_report_entries,
+    TEMPLATE_CHOOSE, ReportEntry, ReportSelectionMessages,
+    choose_report_template, report_entries, report_routing, shipped_templates,
+    sibling_report_entries, without_report_references,
 )
 from kilin.tools._shared.report_templates import (
     SCOPE_PROJECT,
@@ -123,7 +118,6 @@ from kilin.tools._shared.report_templates import (
 from kilin.tools._shared.search_sources import resolved_search_sources
 from kilin.workspace_resources import (
     WorkspaceResource,
-    template_resource,
     templates_folder,
 )
 from . import _configuration as _config
@@ -164,6 +158,7 @@ from ._reduce import (
     headline_prompt,
     key_documents_prompt,
     note_groups,
+    notes_text,
     numeric_support_problem,
     per_document_markdown,
     physical_marker,
@@ -328,14 +323,8 @@ def workspace_resources(
 
     """
 
-    if settings.template == TEMPLATE_CHOOSE:
-        sources = sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
-    else:
-        source = SHIPPED_TEMPLATES_DIR / f"{settings.template}.md"
-        sources = [source] if source.exists() else []
-    return tuple(
-        template_resource(source, TOOL_PROJECT_SUMMARY)
-        for source in sources
+    return shipped_templates(
+        SHIPPED_TEMPLATES_DIR, settings.template, TOOL_PROJECT_SUMMARY,
     )
 
 
@@ -689,10 +678,7 @@ def _write_section(
         ]
         text = "\n".join(condensed)
     else:
-        text = "\n".join(
-            f"G{n}: {note}" if logical else f"[{n}] {note}"
-            for n, note in lines
-        )
+        text = notes_text(lines, logical=logical)
     content = _clean(ask_writing(
         *section_prompt(template, section, text, len(documents),
                         logical=logical), None
@@ -707,13 +693,15 @@ def _write_section(
                set(texts) == set(range(1, len(documents) + 1)) else texts)
     group_memberships = memberships if logical else None
 
-    def problem_of(text: str) -> str:
+    def problem_of(text: str, *, limits: bool = True) -> str:
         """Return the section's first problem, or ``""``.
 
         Parameters
         ----------
         text: str
             The section's content.
+        limits: bool, optional
+            Whether its length and form count. Defaults to True.
 
         Returns
         -------
@@ -731,7 +719,8 @@ def _write_section(
             or agreement_problem(text, group_memberships)
             or (coverage_problem(text, noted, group_memberships)
                 if section.all_documents else "")
-            or section_problem(section, text, _config.TEMPLATE_RULES)
+            or (section_problem(section, text, _config.TEMPLATE_RULES)
+                if limits else "")
             or numeric_support_problem(text, texts)
             or support_problem(text, texts, strict=True)
             or ""
@@ -751,15 +740,8 @@ def _write_section(
     if removed:
         failures.append(_WORDS.CITATIONS_REMOVED.format(
             section=section.name, number=removed))
-    left = (
-        citation_problem(content, allowed, cite)
-        or statement_citation_problem(content, allowed)
-        or agreement_problem(content, group_memberships)
-        or (coverage_problem(content, noted, group_memberships)
-            if section.all_documents else "")
-        or numeric_support_problem(content, texts)
-        or support_problem(content, texts, strict=True)
-    )
+    # The check of the whole report names what is missing or too long.
+    left = problem_of(content, limits=False)
     if left:
         failures.append(f"{section.name}: {left}")
         if logical:
@@ -1275,10 +1257,10 @@ def run(
         "estimated_tokens": estimate_tokens(final),
     })
     note = f"\n\n*{_WORDS.SAVED.format(path=saved.as_posix())}*"
-    evidence_items: list[dict[str, object]] = []
-    for number, passage in sorted(representatives.items()):
-        evidence_items.append(_chunk_evidence(passage, number))
-    evidence = tuple(evidence_items)
+    evidence = tuple(
+        _chunk_evidence(passage, number)
+        for number, passage in sorted(representatives.items())
+    )
     context.done(
         f"Wrote the {template.title}", evidence_count=len(evidence)
     )

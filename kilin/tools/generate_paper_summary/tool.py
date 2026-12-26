@@ -228,15 +228,9 @@ from kilin.tools._shared.references import (
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools._shared.report_selection import (
-    ReportEntry,
-    ReportSelectionMessages,
-    TEMPLATE_CHOOSE,
-    choose_report_template,
-    report_entries,
-    report_matches,
-    report_routing,
-    sibling_report_entries,
-    without_report_references,
+    TEMPLATE_CHOOSE, ReportEntry, ReportSelectionMessages,
+    choose_report_template, report_entries, report_matches, report_routing,
+    shipped_templates, sibling_report_entries, without_report_references,
 )
 from kilin.tools._shared.report_templates import (
     SCOPE_DOCUMENT,
@@ -247,13 +241,13 @@ from kilin.tools._shared.report_templates import (
     TemplateSection,
     check_template_name,
     count_words,
+    length_target,
     without_request,
 )
 from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.source_access import optional_source_bytes
 from kilin.workspace_resources import (
     WorkspaceResource,
-    template_resource,
     templates_folder,
 )
 from . import _configuration as _config
@@ -462,17 +456,9 @@ def workspace_resources(
 
     """
 
-    if settings.template == TEMPLATE_CHOOSE:
-        return tuple(
-            template_resource(source, TOOL_GENERATE_PAPER_SUMMARY)
-            for source in sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
-        )
-    name = f"{settings.template}.md"
-    source = SHIPPED_TEMPLATES_DIR / name
-    if not source.exists():
-        # A custom project-type template may be supplied by the user later.
-        return ()
-    return (template_resource(source, TOOL_GENERATE_PAPER_SUMMARY),)
+    return shipped_templates(
+        SHIPPED_TEMPLATES_DIR, settings.template, TOOL_GENERATE_PAPER_SUMMARY,
+    )
 
 
 def _mentions_output_name(text: str, name: str) -> bool:
@@ -1161,7 +1147,7 @@ def section_prompt(
 {name}.
 
 What it contains: {section.guidance}
-Length: {_length(section)}
+Length: {length_target(section)}
 
 Rules:
 - Use only information in the notes. If they do not cover this section,
@@ -1282,7 +1268,7 @@ from it, and put no other numbers in their place. If the reading notes
 report no results, say so plainly.""" if unknown_numbers else ""
     user = f"""Problem: {problem}
 
-Rewrite the "{section.name}" section so it has {_length(section)}. Keep
+Rewrite the "{section.name}" section so it has {length_target(section)}. Keep
 its facts and passage citations. To make it longer, add relevant details
 from the reading notes below, never filler; to make it shorter, keep the
 most important points. Add nothing the notes do not support.{numbers}
@@ -1334,40 +1320,6 @@ def numbers_problem(
         + ", ".join(missing[:_NUMBERS_SHOWN])
         + (f" and {more} more." if more > 0 else ".")
     )
-
-
-def _length(section: TemplateSection) -> str:
-    """Describe a section's length for a prompt.
-
-    Parameters
-    ----------
-    section: TemplateSection
-        The section.
-
-    Returns
-    -------
-    str
-        For example "about 135 words (120-150)": the midpoint is the
-        target, so the sections together fit the page. Labelled lines are
-        "one line only", and sections without limits "a few concise
-        sentences".
-
-    """
-
-    if section.inline:
-        return "one line only"
-
-    if section.words:
-        low, high = section.words
-        return f"about {(low + high) // 2} words ({low}-{high})"
-
-    if section.items:
-        return (
-            f"{section.items[0]}-{section.items[1]} items, one per line "
-            "starting with '- '"
-        )
-
-    return "a few concise sentences"
 
 
 def _content(reply: str, section: TemplateSection) -> str:

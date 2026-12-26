@@ -15,6 +15,7 @@ Key Features
 Module Structure
 ----------------
 
+- ``shipped_templates``: the packaged templates for a new project.
 - ``report_entries`` and ``sibling_report_entries``: inspect namespaces.
 - ``report_matches`` and ``select_report_matches``: resolve named requests.
 - ``ReportSelectionMessages``, ``choose_report_template``: select a
@@ -56,7 +57,9 @@ from kilin.tools._shared.report_templates import (
     load_template,
     template_names,
 )
-from kilin.workspace_resources import templates_folder
+from kilin.workspace_resources import (
+    WorkspaceResource, template_resource, templates_folder,
+)
 
 _WORDS: Final = MESSAGES.reports
 
@@ -77,6 +80,7 @@ __all__ = [
     "report_matches",
     "select_report_matches",
     "report_intent_override",
+    "shipped_templates",
 ]
 
 TEMPLATE_CHOOSE: Final[str] = "choose"
@@ -96,6 +100,37 @@ _BARE_MARKDOWN: Final[re.Pattern[str]] = re.compile(
     r"[^/\\\r\n`\"]*?\.md" + _PATH_END,
     re.I,
 )
+
+
+def shipped_templates(
+    folder: Path, template: str, tool: str,
+) -> tuple[WorkspaceResource, ...]:
+    """Declare the packaged templates that an intent needs in a project.
+
+    Parameters
+    ----------
+    folder: pathlib.Path
+        Folder with the templates that the tool ships.
+    template: str
+        The template of the intent, or ``TEMPLATE_CHOOSE``.
+    tool: str
+        The report tool.
+
+    Returns
+    -------
+    tuple[WorkspaceResource, ...]
+        For ``TEMPLATE_CHOOSE``, all templates and the guide to the format.
+        Otherwise the named template, or none when the tool does not ship
+        it: the user can provide it later.
+
+    """
+
+    if template == TEMPLATE_CHOOSE:
+        sources = sorted(folder.glob("*.md"))
+    else:
+        source = folder / f"{template}.md"
+        sources = [source] if source.exists() else []
+    return tuple(template_resource(source, tool) for source in sources)
 
 
 def report_entries(
