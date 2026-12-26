@@ -557,6 +557,7 @@ to them, unless the answer is in other documents. The words for this are in
 | Request | Searched |
 | --- | --- |
 | "What does A say?", "Which papers are cited in A?" | A |
+| "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A" | The project, A first |
 | "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
 | "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
 
@@ -578,9 +579,10 @@ project.
 
 So **a comparison is refused only if it refers to a document that is neither
 named nor known from an earlier turn.** A tool that reads documents takes the
-named ones alone, unless the question names the rest of the project ("all other
-papers"). For "Which papers cite A?" it takes the project. No scope resolution
-guarantees that every requested source fits the evidence budget.
+named ones alone, also if the project would be searched with them first, unless
+the question names the rest of the project ("all other papers"). For "Which
+papers cite A?" it takes the project. No scope resolution guarantees that every
+requested source fits the evidence budget.
 
 ## Four-channel source-first retrieval and evidence budgets
 

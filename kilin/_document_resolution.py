@@ -553,6 +553,35 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
     return uses
 
 
+def _needs_others(
+    text: str, mentions: Sequence[_Mention], set_back: bool,
+) -> bool:
+    """Tell whether a request needs more than the documents that it names.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents, in their order.
+    set_back: bool
+        Whether "both papers" are those of an earlier turn.
+
+    Returns
+    -------
+    bool
+        True for "Do our results agree with A?" and "Which papers support
+        A?", but not for "Which papers are cited in A?".
+
+    """
+    text = _with_signs(text, mentions)
+    if set_back:
+        text = _WORDS.SET_BACK.sub(_USE.THE_DOCUMENT, text)
+    return bool(_USE.OTHERS.search(text) or (
+        mentions and _USE.SEVERAL.search(text)
+        and not _USE.PLACE.search(text)))
+
+
 def _antecedent(
     request: ToolRequest, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
@@ -909,7 +938,8 @@ def resolve_documents(
         if not matches:
             reason = earlier.reason
     if paths:
-        wider = remainder
+        wider = remainder or widen and not comparison and _needs_others(
+            text, named, plural_back is not None)
         if comparison and not remainder:
             # What else they are compared with stands in front of the first
             # one or behind the last one.

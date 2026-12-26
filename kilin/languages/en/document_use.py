@@ -8,6 +8,7 @@ Key Features
 ------------
 - Documents that a request leaves out.
 - Documents that others cite or use, or that are still to be written.
+- Requests that need more than the documents they name.
 - Files that a request asks to read, and files that it only talks about.
 
 Module Structure
@@ -15,7 +16,8 @@ Module Structure
 The comment above a constant tells what it is for. The code uses the names in
 ``__all__``. Names with an underscore are parts of the patterns below them. In
 the patterns, ``THE_DOCUMENT`` stands for each document, whatever its name is.
-They are tried on one sentence at a time.
+They are tried on one sentence at a time, except for ``OTHERS``, ``SEVERAL``
+and ``PLACE``.
 
 Examples
 --------
@@ -31,8 +33,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "ASKS", "HANDLES_FILES", "LEFT_OUT", "NEW", "QUOTED", "READS", "SENTENCE",
-    "TEXT_FOLLOWS", "THE_DOCUMENT", "USED_BY",
+    "ASKS", "HANDLES_FILES", "LEFT_OUT", "NEW", "OTHERS", "PLACE", "QUOTED",
+    "READS", "SENTENCE", "SEVERAL", "TEXT_FOLLOWS", "THE_DOCUMENT", "USED_BY",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -52,6 +54,8 @@ _DOCUMENTS: Final[str] = (
     r"|manuscript|module|notebook|paper|proposal|report|review|script|source"
     r"|test|tutorial)s|studies|theses)"
 )
+_PAPERS: Final[str] = (
+    r"(?:(?:application|article|paper|proposal|publication|source)s|studies)")
 # What can stand in front of a name: "the paper by", "our draft", a quote.
 _THE: Final[str] = (
     rf"(?:(?:the|this|that|my|our)\s+)?(?:(?:[\w-]+\s+)?{_DOCUMENT}\s+"
@@ -98,6 +102,43 @@ USED_BY: Final[re.Pattern[str]] = re.compile(
 NEW: Final[re.Pattern[str]] = re.compile(
     r"\b(?:add|compose|create|draft|generate|make|need|prepare|write)\s+"
     r"(?:me\s+)?(?:an?|another)\s+(?:[\w-]+\s+)?\0", _I)
+
+# What stands in other documents: "our results", "the other papers", "the
+# code". Not if it is in the named one: "our results in A", "the papers cited
+# in A".
+_NOT_IN_IT: Final[str] = (
+    rf"\b(?!\s+(?:(?:\w+\s+)?(?:by|from|in|of)\s+)?{_THE}\0)")
+OTHERS: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:(?:all|the)\s+(?:[\w-]+\s+)?{_PAPERS}"
+    r"|(?:additional|another|earlier|each|every|further|later|newer|other"
+    r"|recent|related|remaining|similar)\s+(?:[\w-]+\s+)?"
+    rf"(?:{_DOCUMENTS}|{_DOCUMENT}|evidence|findings|literature|results|work)"
+    r"|(?:my|our|the|this)\s+(?:code(?:\s?base)?|literature|project"
+    r"|repo(?:sitory)?|rest)|(?:my|our)\s+(?:[\w-]+\s+)?(?:abstract|analysis"
+    r"|approach|article|chapter|conclusions?|data|dataset|discussion|draft"
+    r"|experiments?|findings|hypothes[ei]s|introduction|manuscript"
+    r"|measurements?|methods?|model|notes|paper|proposal|report|results?"
+    rf"|review|section|study|text|thesis|work)){_NOT_IN_IT}"
+    # What others say or do: "Which papers support", "should I cite".
+    rf"|\b(?:{_PAPERS}\s+(?:also\s+)?(?:agree|build|challenge|cite"
+    r"|confirm|contradict|cover|criticize|describe|disagree|discuss|extend"
+    r"|find|follow|have|measure|mention|refute|report|reproduce|share|show"
+    r"|support|use)|anywhere|elsewhere|everywhere|others"
+    r"|somewhere\s+else|who\s+else|should\s+(?:i|we)\s+(?:also\s+)?(?:add"
+    r"|cite|include|mention|read|use)|(?:find|is\s+there|look\s+for|need"
+    r"|recommend|search\s+for|suggest)\s+(?:(?:an?|any|good|more|some)\s+)*"
+    r"(?:evidence|references?|sources?|support)\s+(?:for|supporting))\b", _I)
+# Some of several: "Which papers are newer than A?", "Is there a file like A?".
+SEVERAL: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:any|(?:are|is)\s+there|find|list|(?:look|search)\s+for"
+    r"|show(?:\s+me)?|what|which)\s+(?:(?:an?|more|of|the)\s+)*"
+    rf"(?:[\w-]+\s+)?(?:{_DOCUMENTS}|{_DOCUMENT}|class(?:es)?|functions?)\b",
+    _I)
+# Unless the named document tells it: "Which papers are cited in A?", "Which
+# files does A write?".
+PLACE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:according\s+to|based\s+on|by|did|do|does|from|has|have|in|inside"
+    rf"|of|within)\s+{_THE}\0", _I)
 
 # A request to read a file: "Summarize A", "What does A say?", "the abstract
 # of A".
