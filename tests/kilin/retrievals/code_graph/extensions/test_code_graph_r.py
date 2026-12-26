@@ -176,6 +176,25 @@ class TestRCodeGraphExtension(unittest.TestCase):
             )
         )
 
+    def test_scripts_are_found_beside_the_file_or_from_the_top(self) -> None:
+        files = [
+            source_file("scripts/run.R", (
+                'source("helpers.R")\n'
+                'source("lib/plots.R")\n'
+                'source("missing.R")\n'
+                'source("../../outside.R")\n'
+                '# source("comment.R")\n'
+                "text <- 'source(\"string.R\")'\n"
+            )),
+            source_file("scripts/helpers.R", "help <- function() 1\n"),
+            source_file("lib/plots.R", "draw <- function() 1\n"),
+        ]
+        graph = cg.build_code_graph(files, extract_source_units(files))
+        self.assertEqual({
+            relation.target for relation in graph.relations
+            if relation.relation == "imports"
+        }, {"scripts.helpers", "lib.plots", "scripts/missing.R"})
+
     def test_extension_alone(self) -> None:
         relations = r.extract_code_relations(
             source_file("a.R", "a <- function() {\n  b()\n}\n"), {}

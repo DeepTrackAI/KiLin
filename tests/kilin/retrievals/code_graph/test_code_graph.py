@@ -114,6 +114,27 @@ class TestCodeGraphNames(unittest.TestCase):
             "_candidate",
         )
 
+    def test_a_module_does_not_hide_the_function_of_its_name(self) -> None:
+        """Take the only candidate that is not the name as written."""
+
+        known: dict[str, set[str]] = {}
+        cg._remember_name(known, "helper")
+        cg._remember_name(known, "pkg.helper")
+        self.assertEqual(cg._resolve_name("helper", known), "pkg.helper")
+        cg._remember_name(known, "other.helper")
+        self.assertEqual(cg._resolve_name("helper", known), "helper")
+
+    def test_an_attribute_of_another_class_is_not_guessed(self) -> None:
+        """Leave ``self.close`` alone if its own class does not define it."""
+
+        known: dict[str, set[str]] = {}
+        for name in ("pkg.other.close", "pkg.other.Writer.close",
+                     "pkg.store.Store.close"):
+            cg._remember_name(known, name)
+        self.assertEqual(cg._resolve_name(
+            "self.close", known, "pkg.other.Reader.read", "pkg.other",
+        ), "self.close")
+
     def test_class_equal_to_parent_uses_named_fallback(self) -> None:
         """A special class-name collision receives a qualified suffix.
 
@@ -347,6 +368,19 @@ class TestCodeGraphLanguages(unittest.TestCase):
             {target for caller, target in calls if caller == "run.run"},
             {"project.real.smooth", "py.numpy.smooth",
              "py.different.smooth"},
+        )
+
+    def test_a_function_of_python_is_not_one_of_the_project(self) -> None:
+        """Keep ``py.len`` apart from the project's own MATLAB ``len``."""
+
+        calls = self._calls([
+            source_file("len.m", "function n = len(x)\nn = 1;\nend\n"),
+            source_file("lib/stats.py", "def smooth(x):\n    pass\n"),
+            source_file("run.m", "function run(x)\nn = py.len(x);\nend\n"),
+        ])
+        self.assertEqual(
+            {target for caller, target in calls if caller == "run.run"},
+            {"py.len"},
         )
 
     def test_prefixed_qualified_suffix_requires_unique_target(

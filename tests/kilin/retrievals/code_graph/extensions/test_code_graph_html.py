@@ -72,6 +72,17 @@ class TestHtmlCodeGraphExtension(unittest.TestCase):
             },
         )
 
+    def test_links_without_a_target_in_the_project_are_left_out(self):
+        page = source_file(
+            "web/index.html",
+            '<script src></script>\n'
+            '<script src="?v=2"></script>\n'
+            '<script src="../../elsewhere/app.js"></script>\n'
+            '<button disabled onclick>Save</button>\n'
+            '<button onclick="this.value = 1">Save</button>\n',
+        )
+        self.assertEqual(html.extract_code_relations(page, {}), set())
+
     def test_page_text_has_no_relations(self) -> None:
         page = source_file("notes.html", "# Notes\n\nSave the file.\n")
         self.assertEqual(html.extract_code_relations(page, {}), set())

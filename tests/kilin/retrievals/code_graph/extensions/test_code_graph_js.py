@@ -106,6 +106,26 @@ class TestJavaScriptCodeGraphExtension(unittest.TestCase):
             )
         )
 
+    def test_calls_inside_the_brackets_of_a_call_or_a_signature(self):
+        text = (
+            "function run() {\n"
+            "  save(load(1), (2));\n"
+            "  return {\n"
+            "    fake(first = make(3)) { return 1; }\n"
+            "  };\n"
+            "}\n"
+            "function cut() { open(load(\n"
+        )
+        file = source_file("mini.js", text)
+        graph = cg.build_code_graph([file], extract_source_units([file]))
+        self.assertEqual({
+            (relation.source, relation.target) for relation in graph.relations
+            if relation.relation == "calls"
+        }, {
+            ("mini.run", "save"), ("mini.run", "load"), ("mini.run", "make"),
+            ("mini.cut", "open"), ("mini.cut", "load"),
+        })
+
     def test_nested_object_signature_is_not_a_call(self) -> None:
         text = (
             "class Handler {\n"

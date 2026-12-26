@@ -793,6 +793,59 @@ class TestContextExpansionPlanning(unittest.TestCase):
             context_expansion.plan_context_expansion(question, graph, ()),
         )
 
+    def test_a_limit_of_zero_switches_one_way_off(self) -> None:
+        """Each limit removes what its own way added, and nothing else.
+
+        """
+        ways = {
+            "_CALLEE_EXPANSION_MAX": "pkg.m.prepare",
+            "_CALLEE_EXPANSION_DEPTH": "pkg.m.prepare",
+            "_CLASS_METHOD_EXPANSION_MAX": "pkg.lock.Lock.release",
+            "_NAME_WORD_EXPANSION_MAX": "pkg.text.page_title",
+            "_TEST_SUBJECT_EXPANSION_MAX": "pkg.sub.tested",
+            "_MODULE_FUNCTION_EXPANSION_MAX": "pkg.mod.part",
+            "_DOCUMENTATION_NAME_EXPANSION_MAX": "pkg.lex.lexical_terms",
+        }
+        kinds = {
+            **dict.fromkeys(ways.values(), "python_function"),
+            "pkg.lock.Lock.release": "python_method",
+            "pkg.lock.Lock": "python_class",
+            "pkg.mod": "source_file",
+            "pkg.m.run": "python_function",
+            "tests.test_sub.test_it": "python_function",
+        }
+        graph = CodeGraph(
+            entities=tuple(
+                CodeEntity(name, kind, Path(*name.split(".")[:2])
+                           .with_suffix(".py"))
+                for name, kind in kinds.items()
+            ),
+            relations=(
+                CodeRelation("pkg.m.run", "calls", "pkg.m.prepare"),
+                CodeRelation("tests.test_sub.test_it", "calls",
+                             "pkg.sub.tested"),
+            ),
+        )
+        results = [
+            ranked(chunk("t", path="tests/test_sub.py", symbol="test_it")),
+            ranked(chunk("h", path="pkg/mod.py",
+                         kind="python_module_context")),
+            ranked(chunk("g", "Use `lexical_terms`.", path="docs/a.md",
+                         kind="markdown_section")),
+        ]
+        question = "How does `run` use `Lock` for its page titles?"
+
+        def related() -> set[str]:
+            return set(context_expansion.plan_context_expansion(
+                question, graph, results,
+            ).related_functions)
+
+        self.assertEqual(related(), set(ways.values()))
+        for limit, name in ways.items():
+            with self.subTest(limit=limit), \
+                    patch.object(context_expansion, limit, 0):
+                self.assertEqual(related(), set(ways.values()) - {name})
+
     def test_large_module_adds_only_functions_sharing_words(self) -> None:
         """A module with many functions adds those matching the question.
 
