@@ -392,9 +392,8 @@ def run(
     scope = (list(resolution.paths)
              if resolution.status == "restricted" else [])
     why = resolution.reason
-    summary["unsearchable_files"] = [
-        p.as_posix() for p in unindexed_sources(sources)
-    ]
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
@@ -402,14 +401,6 @@ def run(
             (), summary,
         )
     files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
-    unavailable = unindexed_sources(sources)
-    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
-    if not files:
-        context.done("No eligible documents", evidence_count=0)
-        return ToolResult(
-            _TEXTS.NO_DOCUMENTS_THERE,
-            (), summary,
-        )
 
     # The documents in scope come first: they keep their passage numbers and
     # their place in the budget. The files linked to them follow, named with
@@ -695,7 +686,7 @@ def run(
         system, source_count=len(paths), incomplete_coverage=True,
     ), prompt, None)
     sources.validate()
-    answer, linked = link_worded_citations(answer, cited)
+    answer, worded = link_worded_citations(answer, cited)
     number_of = {index: number for number, index in numbering.items()}
     answer, quotes = quote_citations(
         answer, {number_of[index]: texts[index] for index in given}
@@ -731,15 +722,15 @@ def run(
         }
     )
 
-    if linked:
-        summary["linked_citations"] = linked
+    if worded:
+        summary["linked_citations"] = worded
     if citation_report.invalid_groups:
         summary["invalid_citation_groups"] = list(
             citation_report.invalid_groups
         )
 
     # Evidence ``n`` is the passage the answer cites as [n].
-    cited = _cited(answer, len(numbering)) - {
+    cited = set(citation_report.valid) - {
         number for failure in failures
         for number in failure["passage_numbers"]
     }
@@ -877,27 +868,6 @@ def _plan_scope(
         return f"{files[0].name} ({why})"
     return f"All {len(files)} indexed files"
 
-
-def _cited(answer: str, count: int) -> set[int]:
-    """Return the passage numbers cited in an answer, from 1 to ``count``.
-
-    Citations may list numbers ([3, 5]) or ranges ([3-5]).
-
-    Parameters
-    ----------
-    answer: str
-        Answer text to inspect.
-    count: int
-        Maximum numbered passage to include.
-
-    Returns
-    -------
-    set[int]
-        the passage numbers cited in an answer, from 1 to ``count``.
-
-    """
-
-    return set(inspect_citations(answer, count).valid)
 
 def _estimate(
     parts: list[list[int]], texts: list[str]

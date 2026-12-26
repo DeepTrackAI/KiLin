@@ -21,7 +21,6 @@ from kilin.tools._shared.planning import (
     PLAN_CHOICE_CONTINUE,
     PLAN_CHOICE_QUICK,
 )
-from kilin.tools.find_fact.tool import _cited
 from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
     assert_registry_entry,
@@ -87,15 +86,6 @@ class TestFindFact(unittest.TestCase):
         )
         self.assertIn("give no passage", empty)
         self.assertNotRegex(system + empty, r"\[\d+\]")
-
-    def test_evidence_uses_only_valid_bounded_citations(self) -> None:
-        """Reject oversized ranges without admitting partial evidence.
-
-        """
-
-        self.assertEqual(_cited("Found [1, 3-9]", 3), {1})
-        self.assertEqual(_cited("Found [1-99999999]", 2), set())
-        self.assertEqual(_cited("Found [1–2]", 2), {1, 2})
 
     def test_invalid_ranges_are_reported_in_tool_summary(self) -> None:
         """Preserve numeric diagnostics and report invalid range parts.

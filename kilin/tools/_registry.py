@@ -155,6 +155,8 @@ TOOL_SUGGEST_REFERENCE: Final[ToolName] = "suggest_reference"
 TOOL_WRITING_CHECK: Final[ToolName] = "writing_check"
 TOOL_PROJECT_SUMMARY: Final[ToolName] = "project_summary"
 TOOL_ASSISTANT_GUIDE: Final[ToolName] = "assistant_guide"
+# Order of the bundled tools wherever they are listed. A package that is
+# missing here is registered all the same, after these.
 _BUILTIN_TOOL_ORDER: Final[tuple[ToolName, ...]] = (
     TOOL_PROJECT_INVENTORY,
     TOOL_SCAN_AND_LIST,
@@ -171,27 +173,6 @@ _BUILTIN_TOOL_ORDER: Final[tuple[ToolName, ...]] = (
     TOOL_WRITING_CHECK,
     TOOL_PROJECT_SUMMARY,
     TOOL_ASSISTANT_GUIDE,
-)
-
-
-# Define registry iteration order separately from chooser order. Neither
-# preference list controls which packages are discovered.
-_BUILTIN_REGISTRY_ORDER: Final[tuple[ToolName, ...]] = (
-    TOOL_PROJECT_INVENTORY,
-    TOOL_SCAN_AND_LIST,
-    TOOL_BATCH_CLASSIFY,
-    TOOL_BATCH_REVIEW,
-    TOOL_FILTER_RESULTS,
-    TOOL_FIND_FACT,
-    TOOL_FIND_PASSAGES,
-    TOOL_PAPER_OVERVIEW,
-    TOOL_REFERENCE_CHECK,
-    TOOL_SUGGEST_REFERENCE,
-    TOOL_WRITING_CHECK,
-    TOOL_ASSISTANT_GUIDE,
-    TOOL_SHOW_SOURCE,
-    TOOL_GENERATE_PAPER_SUMMARY,
-    TOOL_PROJECT_SUMMARY,
 )
 
 
@@ -531,8 +512,8 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
     Returns
     -------
     dict[ToolName, Tool]
-        Tool definitions in their established registration order, followed
-        by newly distributed and then user packages in alphabetical order.
+        Bundled tools in their fixed order, then other bundled packages and
+        the packages of the user, each group in alphabetical order.
 
     Raises
     ------
@@ -548,11 +529,9 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
         name = directory.name
         if name.startswith("_") or not (directory / "__init__.py").is_file():
             continue
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError(f"Invalid bundled tool package: {name!r}.")
         module = import_module(f"kilin.tools.{name}")
         entries[name] = _register_tool(module, directory)
-    order = (*_BUILTIN_REGISTRY_ORDER, *entries)
+    order = (*_BUILTIN_TOOL_ORDER, *entries)
     entries = {name: entries[name] for name in order if name in entries}
     _rejected_tools = _discover_user_tools(
         entries, root / "tools",
@@ -599,7 +578,7 @@ def registered_tools() -> Mapping[ToolName, Tool]:
     Returns
     -------
     Mapping[ToolName, Tool]
-        Registered tools in their established registration order.
+        Registered tools, in the order of ``tool_choices()``.
 
     """
 
@@ -607,19 +586,17 @@ def registered_tools() -> Mapping[ToolName, Tool]:
 
 
 def tool_choices() -> tuple[ToolName, ...]:
-    """Return the available tool identifiers in their established order.
+    """Return the names of the registered tools.
 
     Returns
     -------
     tuple[ToolName, ...]
-        Registered identifiers, with the original bundled ordering.
+        The bundled tools in their fixed order, then those of the user in
+        alphabetical order.
 
     """
 
-    entries = _tool_registry()
-    return tuple(name for name in _BUILTIN_TOOL_ORDER if name in entries) + (
-        tuple(name for name in entries if name not in _BUILTIN_TOOL_ORDER)
-    )
+    return tuple(_tool_registry())
 
 
 def parse_tool(where: str, data: object) -> ToolUse:

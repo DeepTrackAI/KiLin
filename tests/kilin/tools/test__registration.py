@@ -30,7 +30,9 @@ from kilin.project_layout import (
     install_project_resources,
     plan_project_layout,
 )
-from kilin.tools import Tool, ToolResult, ToolUse, registered_tools
+from kilin.tools import (
+    Tool, ToolResult, ToolUse, registered_tools, tool_choices,
+)
 from kilin.plugins._versioning import _require_semver
 from kilin.tools._registry import _register_tool
 
@@ -63,12 +65,13 @@ class TestToolRegistration(unittest.TestCase):
         expected = (
             "project_inventory", "scan_and_list", "batch_classify",
             "batch_review", "filter_results", "find_fact", "find_passages",
-            "paper_overview", "reference_check", "suggest_reference",
-            "writing_check", "assistant_guide", "show_source",
-            "generate_paper_summary", "project_summary",
+            "generate_paper_summary", "paper_overview", "reference_check",
+            "show_source", "suggest_reference", "writing_check",
+            "project_summary", "assistant_guide",
         )
         tools = registered_tools()
         self.assertEqual(tuple(tools), expected)
+        self.assertEqual(tool_choices(), expected)
         off = {
             "batch_classify", "batch_review", "filter_results",
             "find_passages", "generate_paper_summary", "writing_check",

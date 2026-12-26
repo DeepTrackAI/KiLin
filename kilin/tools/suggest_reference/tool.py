@@ -184,8 +184,7 @@ _CITABLE: Final[tuple[str, ...]] = (VERDICT_SUPPORTED, VERDICT_PARTLY)
 _ORDER: Final[dict[str, int]] = {
     verdict: index
     for index, verdict in enumerate((
-        *_SUGGESTED, VERDICT_BACKGROUND, VERDICT_CONTRADICTED,
-        VERDICT_NOT_SUPPORTED,
+        *_SUGGESTED, VERDICT_CONTRADICTED, VERDICT_NOT_SUPPORTED,
         VERDICT_NOT_FOUND, VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
     ))
 }
@@ -651,10 +650,7 @@ def chat_answer(
     to_check = [s for s in ordered if unconfirmed(s)]
     suggested = confirmed + to_check
     background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
-    others = [
-        s for s in ordered
-        if s.verdict not in _SUGGESTED and s.verdict != VERDICT_BACKGROUND
-    ]
+    others = [s for s in ordered if s.verdict not in _SUGGESTED]
     lines = [
         _WORDS.LOOKING_FOR.format(name=_escape(name)) if name
         else _WORDS.STATEMENT.format(statement=_escape(statement)),

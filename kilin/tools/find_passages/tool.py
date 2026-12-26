@@ -369,9 +369,8 @@ def run(
         })
     scope = (list(resolution.paths)
              if resolution.status == "restricted" else [])
-    summary["unsearchable_files"] = [
-        p.as_posix() for p in unindexed_sources(sources)
-    ]
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
@@ -389,15 +388,6 @@ def run(
             summary,
         )
 
-    unavailable = unindexed_sources(sources)
-    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
-    eligible = {chunk.path for chunk in sources.chunks}
-    if not eligible:
-        context.done("No eligible documents", evidence_count=0)
-        return ToolResult(
-            _TEXTS.NO_DOCUMENTS_THERE,
-            (), summary,
-        )
     chunks = sorted(
         sources.chunks,
         # PDF line numbers are page-local. Stable sorting preserves the
@@ -415,18 +405,11 @@ def run(
     # one, found by Python without the model; otherwise the sentences of
     # the best-ranked passages, judged by the model.
     terms, hits = term_hits(request.question, context, chunks)
-    ranked = [
-        result for result in sources.rank(topic)
-        if result.chunk.path in eligible
-    ] if eligible else []
     if terms:
         quick_chunks = [chunks[index] for index in hits]
     else:
-        quick_chunks = [
-            result.chunk
-            for result in ranked[: settings.quick_passages]
-            if not scope or result.chunk.path in scope
-        ]
+        ranked = sources.rank(topic)[: settings.quick_passages]
+        quick_chunks = [result.chunk for result in ranked]
     quick_sentences = split_sentences(
         quick_chunks, min_words=_config.MIN_WORDS, join_across_chunks=False,
     )
