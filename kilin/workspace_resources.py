@@ -158,8 +158,7 @@ def template_resource(source: Path, tool_name: str) -> WorkspaceResource:
 
     path = Path(source)
     if (
-        not path.name or path.name in (".", "..")
-        or path.name.endswith((".", " "))
+        not path.name or path.name.endswith((".", " "))
         or any(char in path.name for char in ("\\", ":", "\x00"))
     ):
         raise ValueError(f"Invalid template filename: {path.name!r}")

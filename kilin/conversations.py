@@ -311,7 +311,7 @@ class ConversationStore:
 
         """
 
-        if self._active_id is None or self._active_id not in self._items:
+        if self._active_id not in self._items:
             raise RuntimeError("No active conversation is available.")
         return self._items[self._active_id]
 

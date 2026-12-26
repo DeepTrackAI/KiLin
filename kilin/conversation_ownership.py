@@ -209,7 +209,6 @@ class ConversationFileLock:
             self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             flags = os.O_RDWR | os.O_CREAT
             flags |= getattr(os, "O_NOFOLLOW", 0)
-            flags |= getattr(os, "O_CLOEXEC", 0)
             descriptor = os.open(self.lock_path, flags, 0o600)
             stage = "lock"
             if os.name == "nt":
