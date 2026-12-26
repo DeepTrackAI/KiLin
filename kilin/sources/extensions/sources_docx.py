@@ -9,9 +9,10 @@ Word passage is cited by its line range and its heading like a Markdown
 passage. Line numbers refer to the extracted text, not to Word pages.
 
 Tracked changes count as accepted: inserted text is read, deleted text is
-not. Headers, footers, footnotes, comments, text boxes, images, equations,
-and the table of contents that Word inserts are not read. Macros and embedded
-objects are never executed.
+not. Footnotes and endnotes stand below the paragraph or table that has their
+mark. Headers, footers, comments, text boxes, images, equations, and the table
+of contents that Word inserts are not read. Macros and embedded objects are
+never executed.
 
 A file is recognized by its first bytes, not by its name: a ``.docx`` file
 that is really an old ``.doc`` file is read by the ``.doc`` reader.
@@ -59,6 +60,7 @@ The Word hook requires the ``python-docx`` package when imported.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 import re
@@ -67,7 +69,10 @@ from zipfile import BadZipFile
 
 try:
     from docx import Document as _open_document
+    from docx.document import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE
     from docx.opc.exceptions import PackageNotFoundError
+    from docx.oxml import OxmlElement, parse_xml
     from docx.oxml.ns import nsmap, qn
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
@@ -120,6 +125,18 @@ _NO_CONTENT: Final[XPath] = XPath(
     "w:sdtPr/w:showingPlcHdr | w:sdtPr/w:docPartObj/w:docPartGallery"
     "[@w:val = 'Table of Contents']", namespaces=nsmap,
 )
+# The two kinds of notes: the mark in the text, the part of the file with the
+# notes, and the word in front of a note.
+_NOTES: Final[tuple[tuple[str, str, str], ...]] = (
+    (qn("w:footnoteReference"), RELATIONSHIP_TYPE.FOOTNOTES, "Footnote"),
+    (qn("w:endnoteReference"), RELATIONSHIP_TYPE.ENDNOTES, "Endnote"),
+)
+_OFF: Final[tuple[str, ...]] = ("0", "false", "off")
+# Settings with which notes are not simply counted from 1 on.
+_OTHER_COUNT: Final[XPath] = XPath(
+    "//w:numStart[@w:val != '1'] | //w:numRestart[@w:val != 'continuous']",
+    namespaces=nsmap,
+)
 # Errors raised by python-docx and its zip and XML layers for bad files.
 _READ_ERRORS: Final[tuple[type[Exception], ...]] = (
     BadZipFile,
@@ -166,6 +183,7 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     try:
         document = _open_document(str(target))
         _unwrap_content(document.element.body)
+        _insert_notes(document)
         blocks = _block_texts(document.iter_inner_content())
     except _READ_ERRORS as error:
         failure = (
@@ -208,6 +226,79 @@ def _unwrap_content(body: _Element) -> None:
         parent = element.getparent()
         position = parent.index(element)
         parent[position:position + 1] = content
+
+
+def _insert_notes(document: Document) -> None:
+    """Put each note below the paragraph or table that has its mark.
+
+    Parameters
+    ----------
+    document: docx.document.Document
+        Opened document, changed in memory only.
+
+    Notes
+    -----
+    A note becomes one paragraph, such as "Footnote 2: Smith (2020), p. 5."
+    The file does not save the numbers, so they are counted here as Word
+    counts them. A note whose mark the author chose ("*") has no number, and
+    none has one if the count begins again on each page or in each section.
+
+    """
+
+    texts = _note_texts(document)
+    kinds = {mark: kind for mark, _, kind in _NOTES}
+    counted = not (_OTHER_COUNT(document.element)
+                   or _OTHER_COUNT(document.settings.element))
+    numbers: Counter[str] = Counter()
+    lines = []
+    for mark in document.element.body.iter(*kinds):
+        label = kinds[mark.tag]
+        if counted and mark.get(qn("w:customMarkFollows"), "0") in _OFF:
+            numbers[label] += 1
+            label += f" {numbers[label]}"
+        text = texts.get((mark.tag, mark.get(qn("w:id"))))
+        if text:
+            lines.append((mark, f"{label}: {text}"))
+
+    # From the last mark to the first: notes of one block keep their order.
+    for block, line in reversed(lines):
+        while block.getparent() is not document.element.body:
+            block = block.getparent()
+        paragraph = OxmlElement("w:p")
+        paragraph.add_r().text = line
+        block.addnext(paragraph)
+
+
+def _note_texts(document: Document) -> dict[tuple[str, str], str]:
+    """Return the text of each footnote and endnote on one line.
+
+    Parameters
+    ----------
+    document: docx.document.Document
+        Opened document.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        Texts by the kind of mark in the body and the identifier of the note.
+        The lines that separate notes from the body have an empty text.
+
+    """
+
+    texts = {}
+    for mark, relationship, _ in _NOTES:
+        try:
+            part = document.part.part_related_by(relationship)
+        except KeyError:
+            continue
+        notes = parse_xml(part.blob)
+        _unwrap_content(notes)
+        for note in notes:
+            paragraphs = (item.text for item in note.iter(qn("w:p")))
+            texts[mark, note.get(qn("w:id"))] = " ".join(
+                " ".join(paragraphs).split()
+            )
+    return texts
 
 
 def _block_texts(blocks: Iterable[Paragraph | Table]) -> list[str]:

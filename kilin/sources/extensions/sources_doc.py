@@ -5,13 +5,15 @@ container file. The text sits in the ``WordDocument`` stream, and a small
 index there, the piece table, says which byte ranges hold text and whether
 each range uses one byte (Windows-1252) or two bytes (UTF-16) per letter.
 The reader opens the container with ``olefile``, follows the piece table,
-and keeps the main body text only. Headers, footers, footnotes, comments,
-text boxes, images, and formatting are not read, and headings are not
-recognized, so a ``.doc`` passage is cited by line range only. Macros and
-embedded objects are never executed.
+and keeps the body text with its footnotes and endnotes. Headers, footers,
+comments, text boxes, images, and formatting are not read, and headings are
+not recognized, so a ``.doc`` passage is cited by line range only. Deleted
+text of tracked changes is read too. Macros and embedded objects are never
+executed.
 
-Paragraphs become blocks separated by blank lines, and each table row
-becomes one line with its cells separated by `` | ``, as for ``.docx``.
+Paragraphs become blocks separated by blank lines, each table row becomes
+one line with its cells separated by `` | ``, and a note stands below the
+paragraph or table row that has its mark, as for ``.docx``.
 Field codes, such as the target of a link, are dropped and the shown text
 kept. Line numbers refer to the extracted text, not to Word pages.
 
@@ -60,6 +62,7 @@ The old Word hook requires the ``olefile`` package when imported.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 import re
 import struct
@@ -99,9 +102,19 @@ _FLAG_TABLE_1: Final[int] = 0x0200
 _FLAG_ENCRYPTED: Final[int] = 0x0100
 _FLAG_OBFUSCATED: Final[int] = 0x8000
 _FIB_BASE_SIZE: Final[int] = 32
-# Position of the main text length and of the piece table in the FIB.
+# Position of the main text length, of the document settings and of the piece
+# table in the FIB.
 _TEXT_LENGTH_INDEX: Final[int] = 3
+_SETTINGS_INDEX: Final[int] = 31
 _PIECE_TABLE_INDEX: Final[int] = 33
+# The two kinds of notes: the word in front of a note, the position in the FIB
+# of the length of their texts, of their marks and of the beginnings of their
+# texts, and the place of the rule for their numbers in the settings.
+_NOTES: Final[tuple[tuple[str, int, int, int, int], ...]] = (
+    ("Footnote", 4, 2, 3, 2), ("Endnote", 8, 46, 47, 52),
+)
+# The rule "count from 1 through the whole document".
+_COUNT_THROUGH: Final[bytes] = b"\x04\x00"
 
 # Piece table records and their flags.
 _CLX_PROPERTIES: Final[int] = 0x01
@@ -119,6 +132,8 @@ _CELL_END: Final[str] = "\x07"
 _PARAGRAPH_END: Final[str] = "\r"
 # Line, page, section, and column breaks start a new block.
 _BREAKS: Final[re.Pattern[str]] = re.compile(r"[\x0b\x0c\x0e]")
+# What ends a paragraph, or the table row that a mark of a note stands in.
+_BLOCK_END: Final[re.Pattern[str]] = re.compile(r"\x07\x07|[\r\x0c]")
 # Other control characters (pictures, notes, optional hyphens) carry no text.
 _CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0f-\x1f]")
 _NON_BREAKING_HYPHEN: Final[str] = "\x1e"
@@ -252,13 +267,24 @@ def _raw_text(target: Path) -> str:
         table_name = "1Table" if flags & _FLAG_TABLE_1 else "0Table"
         table = container.openstream(table_name).read()
 
-    text_length, clx_offset, clx_size = _fib_fields(word)
-    clx = table[clx_offset : clx_offset + clx_size]
-    return _piece_text(word, clx)[:text_length]
+    lengths, places = _fib_arrays(word)
+    offset, size = places[_PIECE_TABLE_INDEX]
+    stored = _stored_text(word, table[offset:offset + size])
+    text = _part(stored, 0, max(lengths[_TEXT_LENGTH_INDEX], 0))
+    # From the last mark to the first: notes of one block keep their order.
+    for position, line in sorted(
+        _note_lines(stored, table, lengths, places), reverse=True,
+    ):
+        block = _BLOCK_END.search(text, len(_part(stored, 0, position)))
+        end = len(text) if block is None else block.end()
+        text = _PARAGRAPH_END.join((text[:end], line, text[end:]))
+    return text
 
 
-def _fib_fields(word: bytes) -> tuple[int, int, int]:
-    """Return the body text length and piece table location from the FIB.
+def _fib_arrays(
+    word: bytes,
+) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+    """Return the lengths and the places that the FIB stores.
 
     Parameters
     ----------
@@ -267,9 +293,9 @@ def _fib_fields(word: bytes) -> tuple[int, int, int]:
 
     Returns
     -------
-    tuple[int, int, int]
-        Number of body characters, and the offset and size of the piece
-        table records in the table stream.
+    tuple[tuple[int, ...], tuple[tuple[int, int], ...]]
+        Lengths of the texts in characters, and the offset and size of each
+        table in the table stream.
 
     """
 
@@ -278,20 +304,95 @@ def _fib_fields(word: bytes) -> tuple[int, int, int]:
     (short_count,) = struct.unpack_from("<H", word, position)
     position += 2 + 2 * short_count
     (long_count,) = struct.unpack_from("<H", word, position)
-    longs = position + 2
-    position = longs + 4 * long_count
-    pairs = position + 2
-
-    (text_length,) = struct.unpack_from(
-        "<i", word, longs + 4 * _TEXT_LENGTH_INDEX
-    )
-    clx_offset, clx_size = struct.unpack_from(
-        "<II", word, pairs + 8 * _PIECE_TABLE_INDEX
-    )
-    return max(text_length, 0), clx_offset, clx_size
+    lengths = struct.unpack_from(f"<{long_count}i", word, position + 2)
+    position += 2 + 4 * long_count
+    (pair_count,) = struct.unpack_from("<H", word, position)
+    places = struct.unpack_from(f"<{2 * pair_count}I", word, position + 2)
+    return lengths, tuple(zip(places[::2], places[1::2]))
 
 
-def _piece_text(word: bytes, clx: bytes) -> str:
+def _part(stored: bytes, start: int, end: int) -> str:
+    """Return the text between two character positions of Word.
+
+    Parameters
+    ----------
+    stored: bytes
+        All text in UTF-16, two bytes for each position.
+    start: int
+        First position.
+    end: int
+        Position after the last one.
+
+    Returns
+    -------
+    str
+        Text with Word's control characters.
+
+    """
+
+    return stored[2 * start:2 * end].decode("utf-16-le")
+
+
+def _note_lines(
+    stored: bytes, table: bytes, lengths: tuple[int, ...],
+    places: tuple[tuple[int, int], ...],
+) -> list[tuple[int, str]]:
+    """Return each footnote and endnote as one paragraph.
+
+    Parameters
+    ----------
+    stored: bytes
+        All text in UTF-16. The notes come after the body.
+    table: bytes
+        Content of the table stream.
+    lengths: tuple[int, ...]
+        Lengths of the texts from the FIB.
+    places: tuple[tuple[int, int], ...]
+        Offset and size of each table from the FIB.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        Position of the mark in the body, and the note, such as "Footnote 2:
+        Smith (2020), p. 5." A note whose mark the author chose ("*") has no
+        number, and none has one if the count begins again on each page or in
+        each section.
+
+    """
+
+    lines = []
+    settings = places[_SETTINGS_INDEX][0]
+    for kind, length, marks, texts, rule in _NOTES:
+        offset, size = places[marks]
+        # n + 1 positions, then two bytes for each of the n marks.
+        count = (size - 4) // 6
+        if count < 1:
+            continue
+        positions = struct.unpack_from(f"<{count}I", table, offset)
+        automatic = struct.unpack_from(
+            f"<{count}H", table, offset + 4 * (count + 1)
+        )
+        borders = struct.unpack_from(
+            f"<{count + 1}I", table, places[texts][0]
+        )
+        start = sum(lengths[_TEXT_LENGTH_INDEX:length])
+        counted = table[settings + rule:][:2] == _COUNT_THROUGH
+        number = 0
+        for position, numbered, (first, last) in zip(
+            positions, automatic, pairwise(borders)
+        ):
+            label = kind
+            if counted and numbered:
+                number += 1
+                label += f" {number}"
+            text = _part(stored, start + first, start + last)
+            text = _BREAKS.sub(" ", text.replace(_PARAGRAPH_END, " "))
+            if _blocks(text):
+                lines.append((position, f"{label}: {text}"))
+    return lines
+
+
+def _stored_text(word: bytes, clx: bytes) -> bytes:
     """Join the text pieces listed in the piece table, in order.
 
     Parameters
@@ -303,8 +404,8 @@ def _piece_text(word: bytes, clx: bytes) -> str:
 
     Returns
     -------
-    str
-        Document text, including notes and headers after the body.
+    bytes
+        Document text in UTF-16, including notes and headers after the body.
 
     Raises
     ------
@@ -334,14 +435,14 @@ def _piece_text(word: bytes, clx: bytes) -> str:
         (location,) = struct.unpack_from(
             "<I", pieces, descriptors + _PIECE_SIZE * index + 2
         )
+        start = location & _PIECE_OFFSET
         if location & _PIECE_COMPRESSED:
-            start = (location & _PIECE_OFFSET) // 2
-            parts.append(word[start : start + length].decode("cp1252"))
+            start //= 2
+            data = word[start:start + length]
+            parts.append(data.decode("cp1252").encode("utf-16-le"))
         else:
-            start = location & _PIECE_OFFSET
-            data = word[start : start + 2 * length]
-            parts.append(data.decode("utf-16-le"))
-    return "".join(parts)
+            parts.append(word[start:start + 2 * length])
+    return b"".join(parts)
 
 
 def _blocks(raw: str) -> list[str]:

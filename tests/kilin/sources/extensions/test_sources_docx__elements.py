@@ -1,8 +1,9 @@
 """Check that Word files are read as Word shows them.
 
 In the XML of a Word file, other elements can stand around text: citations of
-reference managers, changes that wait to be accepted, cross-references. The
-tests write such elements into the body of a new document.
+reference managers, changes that wait to be accepted, cross-references. Notes
+stand in a part of their own. The tests write such elements into a new
+document.
 
 """
 
@@ -18,6 +19,9 @@ import unittest
 
 try:
     from docx import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
     from docx.oxml import parse_xml
     from docx.oxml.ns import nsdecls
     from kilin.sources.extensions import sources_docx
@@ -54,16 +58,19 @@ def _paragraph(*content: str) -> str:
     return _around("p", "".join(content))
 
 
-@unittest.skipIf(sources_docx is None, "Optional Word reader unavailable")
-class TestShownText(unittest.TestCase):
+class _WordFile(unittest.TestCase):
 
     def setUp(self) -> None:
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "notes.docx"
 
-    def _read(self, *blocks: str) -> str:
-        """Read a document with these blocks as its body."""
+    def _read(self, *blocks: str, **notes: str) -> str:
+        """Read a document with these blocks as its body.
+
+        ``footnotes`` and ``endnotes`` are the contents of those parts.
+
+        """
 
         document = Document()
         body = document.element.body
@@ -71,10 +78,22 @@ class TestShownText(unittest.TestCase):
             f"<w:body {nsdecls('w')}>{''.join(blocks)}</w:body>"
         ):
             body.insert(len(body) - 1, block)
+        for name, content in notes.items():
+            document.part.relate_to(Part(
+                PackURI(f"/word/{name}.xml"),
+                "application/vnd.openxmlformats-officedocument."
+                f"wordprocessingml.{name}+xml",
+                _around(name, content, nsdecls("w")).encode("utf-8"),
+                document.part.package,
+            ), getattr(RELATIONSHIP_TYPE, name.upper()))
         document.save(str(self.path))
         return sources_docx.read_source_file(
             self.path, Path("notes.docx")
         ).text
+
+
+@unittest.skipIf(sources_docx is None, "Optional Word reader unavailable")
+class TestShownText(_WordFile):
 
     def test_text_is_read_whatever_stands_around_it(self) -> None:
         citation = _run("(Smith 2020)")
@@ -149,6 +168,96 @@ class TestShownText(unittest.TestCase):
             "<w:r><w:instrText>ADDIN ZOTERO_ITEM {}</w:instrText></w:r>",
             mark("separate"), _run("[1]"), mark("end"), _run("."),
         )), "Dyes bleach [1].\n")
+
+
+def _mark(
+    identifier: int, kind: str = "footnote", attributes: str = "",
+) -> str:
+    """Return the mark of a note in the text."""
+
+    return f'<w:r><w:{kind}Reference w:id="{identifier}" {attributes}/></w:r>'
+
+
+def _note(identifier: int, *paragraphs: str, kind: str = "footnote") -> str:
+    """Return a note of some paragraphs."""
+
+    return _around(kind, "".join(paragraphs), f'w:id="{identifier}"')
+
+
+@unittest.skipIf(sources_docx is None, "Optional Word reader unavailable")
+class TestNotes(_WordFile):
+
+    def test_notes_stand_below_the_block_with_their_mark(self) -> None:
+        def cell(*content: str) -> str:
+            return _around("tc", _paragraph(*content))
+
+        separator = '<w:footnote w:type="separator" w:id="-1"><w:p><w:r>' \
+                    "<w:separator/></w:r></w:p></w:footnote>"
+        text = self._read(
+            _paragraph('<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>',
+                       _run("Dyes"), _mark(1)),
+            _paragraph(_run("They bleach."), _mark(4, "endnote"), _mark(2),
+                       _run(" Always.")),
+            _around("tbl", "<w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/>"
+                    "</w:tblGrid>" + _around(
+                        "tr", cell(_run("Red"), _mark(3)) + cell(_run("5"))
+                    ) + _around("tr", cell(_run("Blue")) + cell(_run("9")))),
+            _paragraph(_run("The end.")),
+            footnotes=separator + "".join(
+                _note(number, _paragraph(_run(f" Text {number}.")))
+                for number in (3, 1, 2)
+            ),
+            endnotes=_note(4, _paragraph(_run("Text 4.")), kind="endnote"),
+        )
+        self.assertEqual(text.split("\n\n"), [
+            "# Dyes", "Footnote 1: Text 1.",
+            "They bleach. Always.", "Endnote 1: Text 4.",
+            "Footnote 2: Text 2.",
+            "Red | 5\nBlue | 9", "Footnote 3: Text 3.",
+            "The end.\n",
+        ])
+
+    def test_the_text_of_a_note_is_read_like_the_body(self) -> None:
+        self.assertEqual(self._read(
+            _paragraph(_run("Dyes bleach."), _mark(1)),
+            footnotes=_note(1, _paragraph(
+                _run("See "), _control(_run("(Smith 2020)")),
+                _around("ins", _run(", p. 5"), CHANGE),
+                _around("moveFrom", _run(", p. 6"), CHANGE), _run("."),
+            ), _paragraph(), _paragraph(_run("# Not a heading."))),
+        ), "Dyes bleach.\n\n"
+           "Footnote 1: See (Smith 2020), p. 5. # Not a heading.\n")
+
+    def test_only_shown_marks_of_word_are_counted(self) -> None:
+        self.assertEqual(self._read(
+            _paragraph(
+                _run("One"), _around("del", _mark(1), CHANGE),
+                _mark(2, attributes='w:customMarkFollows="1"'), _run("*"),
+                _mark(3), _mark(9), _mark(4),
+            ),
+            footnotes="".join(_note(number, _paragraph(_run(text)))
+                              for number, text in (
+                (1, "Deleted."), (2, "* Own mark."), (3, "First."),
+                (4, "Third."),
+            )),
+        ), "One*\n\nFootnote: * Own mark.\n\nFootnote 1: First.\n\n"
+           "Footnote 3: Third.\n")
+
+    def test_other_ways_of_counting_give_no_numbers(self) -> None:
+        for rule, label in (
+            ("", "Footnote 1"),
+            ('<w:numRestart w:val="continuous"/>', "Footnote 1"),
+            ('<w:numRestart w:val="eachPage"/>', "Footnote"),
+            ('<w:numRestart w:val="eachSect"/>', "Footnote"),
+            ('<w:numStart w:val="4"/>', "Footnote"),
+        ):
+            with self.subTest(rule=rule):
+                section = _around("sectPr", _around("footnotePr", rule))
+                self.assertEqual(self._read(
+                    _paragraph(_around("pPr", section), _run("One"),
+                               _mark(1)),
+                    footnotes=_note(1, _paragraph(_run("Text."))),
+                ), f"One\n\n{label}: Text.\n")
 
 
 if __name__ == "__main__":

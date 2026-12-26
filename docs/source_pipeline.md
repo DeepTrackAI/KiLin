@@ -165,8 +165,8 @@ It does **not execute source files or notebook cells**.
 | `sources_md.py` | ATX Markdown headings and sections |
 | `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
 | `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates |
-| `sources_docx.py` | Word body text in reading order; Markdown heading sections |
-| `sources_doc.py` | Old Word 97-2003 body text in reading order; no headings |
+| `sources_docx.py` | Word text with its notes in reading order; Markdown heading sections |
+| `sources_doc.py` | Old Word 97-2003 text with its notes in reading order; no headings |
 | `sources_html.py` | HTML page text with heading sections; as code, source markup split at main HTML elements |
 | `sources_js.py` | JavaScript line-leading functions, classes, and direct methods; lexical masking and balanced braces prevent spurious declarations and scope crossings |
 | `sources_r.py` | R top-level functions, classes, and S4 methods, with attached comment blocks and class-method children |
@@ -175,6 +175,11 @@ It does **not execute source files or notebook cells**.
 | `sources_bib.py` | BibTeX entries and macros as independently indexed units with citation keys |
 | `sources_bbl.py` | Compiled LaTeX `\bibitem` references with original line and key provenance |
 | `sources_txt.py` | Nonblank paragraph text units |
+
+Footnotes and endnotes of Word files stand below the paragraph or table that
+has their mark, with the number that Word shows: `Footnote 2: Smith (2020),
+p. 5.` There is no number if the author chose the mark, or if the count begins
+again on each page or in each section.
 
 A `.docx` file is read as if all tracked changes were accepted: inserted text
 is there, deleted text is not. In an old `.doc` file, deleted text is read
