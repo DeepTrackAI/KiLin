@@ -35,7 +35,7 @@ import unicodedata
 from kilin._model_completion import strip_thinking
 from kilin._paths import is_linked
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import file_identity, is_incidental_metadata
 from .timeline import TimelineOperation
 from .traces import TraceEvent, safe_path
 
@@ -1197,20 +1197,7 @@ def inventory(root: Path, directory: str, *,
                             raise ValueError(f"Nonregular file: {relative}")
                         if is_incidental_metadata(child, relative, recorded):
                             continue
-                        with child.open("rb") as stream:
-                            before = os.fstat(stream.fileno())
-                            digest = sha256()
-                            for block in iter(lambda: stream.read(1024 * 1024),
-                                              b""):
-                                digest.update(block)
-                            after = os.fstat(stream.fileno())
-                        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns",
-                                  "st_ctime_ns")
-                        if any(getattr(before, key) != getattr(after, key)
-                               for key in fields):
-                            raise ValueError(f"File changed: {relative}")
-                        files[relative] = {"size_bytes": after.st_size,
-                                           "sha256": digest.hexdigest()}
+                        files[relative] = file_identity(child, relative)
                     except (ValueError, OSError) as error:
                         issues.append(str(error))
     except (ValueError, OSError) as error:

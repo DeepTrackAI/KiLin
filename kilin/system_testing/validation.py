@@ -53,7 +53,9 @@ from kilin.llm._preferences import (
 from kilin.repository import _manifest_files
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import (
+    file_identity, is_incidental_metadata, raise_error,
+)
 from ._plugin_provenance import plugin_observations
 from ._remembered import RememberedHistory, entry_marks
 from ._semantic_replay import validate_semantic_history
@@ -558,7 +560,7 @@ class _SourceHistory:
         try:
             directory = safe_path(self.root, "sources")
             _require(directory.is_dir(), "Missing managed source directory.")
-            for parent, dirs, files in os.walk(directory, onerror=_raise_os):
+            for parent, dirs, files in os.walk(directory, onerror=raise_error):
                 dirs.sort()
                 for name in sorted(dirs + files):
                     path = Path(parent) / name
@@ -589,39 +591,10 @@ class _SourceHistory:
                 expected = self.hashes.get(relative)
                 _require(expected is not None,
                          "Source lacks a historical content manifest.")
-                with path.open("rb") as stream:
-                    before = os.fstat(stream.fileno())
-                    digest = sha256()
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-                    after = os.fstat(stream.fileno())
-                fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns",
-                          "st_ctime_ns")
-                _require(all(getattr(before, field) == getattr(after, field)
-                             for field in fields),
-                         "Source changed during inspection.")
-                _require(expected == {"sha256": digest.hexdigest(),
-                                      "size_bytes": after.st_size},
+                _require(expected == file_identity(path, relative),
                          "Retained source differs from recorded content.")
             except (OSError, ValueError) as error:
                 recording.issue("source.content", str(error), relative)
-
-
-def _raise_os(error: OSError) -> None:
-    """Propagate a failed directory traversal.
-
-    Parameters
-    ----------
-    error: OSError
-        Directory scan error.
-
-    Raises
-    ------
-    OSError
-        Always the given error.
-
-    """
-    raise error
 
 
 @dataclass(slots=True)

@@ -27,7 +27,7 @@ from kilin._paths import is_linked
 from kilin.repository import _manifest_files
 from kilin.workspace import _hash_file
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import is_incidental_metadata, raise_error
 from .timeline import TimelineOperation, one
 from .traces import safe_path
 
@@ -58,23 +58,6 @@ class SourceCommand:
     decisions: dict[str, str] | None = None
     manifest: dict[str, dict] = field(default_factory=dict)
     omitted: tuple[str, ...] = ()
-
-
-def _scan_error(error: OSError) -> None:
-    """Propagate an inaccessible source directory.
-
-    Parameters
-    ----------
-    error: OSError
-        Directory traversal failure.
-
-    Raises
-    ------
-    OSError
-        Always the given error.
-
-    """
-    raise error
 
 
 class SourceReplay:
@@ -285,7 +268,7 @@ class SourceReplay:
         if not root.is_dir():
             raise ValueError("Replay has no managed source directory.")
         found = set()
-        for parent, directories, files in os.walk(root, onerror=_scan_error):
+        for parent, directories, files in os.walk(root, onerror=raise_error):
             for name in directories + files:
                 path = Path(parent) / name
                 if is_linked(path):

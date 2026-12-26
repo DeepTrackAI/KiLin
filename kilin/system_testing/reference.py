@@ -29,7 +29,9 @@ from typing import Final
 from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import (
+    file_identity, is_incidental_metadata, raise_error,
+)
 from ._inspection import inspection_suffix
 from .traces import TraceEvent, read_json, safe_path
 from .validation import ValidationReport
@@ -129,21 +131,9 @@ def _artifacts(original: Path) -> dict[str, str]:
         root = safe_path(original, folder)
         if not root.is_dir():
             raise ValueError(f"Expected a real artifact directory: {root}")
-
-        def on_error(error: OSError) -> None:
-            """Propagate a failed artifact inspection.
-
-            Parameters
-            ----------
-            error: OSError
-                Error raised during directory enumeration.
-
-            """
-            raise error
-
         # Inspect children before descent; recursive globbing can enumerate
         # junction targets before a later link check sees the junction.
-        for directory, folders, names in root.walk(on_error=on_error):
+        for directory, folders, names in root.walk(on_error=raise_error):
             folders.sort()
             for name in sorted(folders + names):
                 relative = (directory / name).relative_to(original).as_posix()
@@ -155,11 +145,7 @@ def _artifacts(original: Path) -> dict[str, str]:
                 # The files of the macOS Finder are no part of a reference.
                 if is_incidental_metadata(path, relative):
                     continue
-                digest = sha256()
-                with path.open("rb") as stream:
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-                files[relative] = digest.hexdigest()
+                files[relative] = file_identity(path, relative)["sha256"]
     return files
 
 
