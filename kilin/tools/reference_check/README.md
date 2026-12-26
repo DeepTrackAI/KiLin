@@ -122,10 +122,10 @@ For "check the references of the Smith paper", the tool:
    `\parencite`, `\autocite`, ...) is read as the numbers it prints, the
    rest of the LaTeX is reduced to readable text line by line, and the
    bibliography environment is left out of the text searched for
-   citations. The shared LaTeX reader now normalizes TeX typography
-   in displayed text: for example, ``--`` becomes an en dash and
-   ``---`` becomes an em dash. These are presentation conversions,
-   not changes to bibliography keys or source files.
+   citations. Dashes, letters, accents and common signs are printed
+   (`--` as an en dash, `{\o}` as "ø"), and a command that the paper
+   defines without arguments is read as its text. Bibliography keys and
+   source files stay as they are.
    Keys cited but missing from the bibliography are listed in
    a note, not numbered; `\nocite` does not count as a citation.
 5. Checks each claim (a citing sentence and one cited work that is in the

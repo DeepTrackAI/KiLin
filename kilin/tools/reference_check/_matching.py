@@ -150,8 +150,10 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
 _AUTHOR_END: Final[re.Pattern[str]] = re.compile(
     rf",|\.\s|\s&\s|\s{_WORDS.AND}\s|\s\("
 )
-# Initials after a surname ("M", "MP", "Y.-W.", "J.A.").
-_INITIALS: Final[re.Pattern[str]] = re.compile(r"[A-Z][A-Z.\-]{0,5}")
+# Initials after a surname ("M", "MP", "Y.-W.", "J.A."), without accents.
+_INITIALS: Final[re.Pattern[str]] = re.compile(
+    r"[A-ZÆØŒŁ][A-ZÆØŒŁ.\-]{0,5}"
+)
 # Most words of a surname ("van den Heuvel"); more is not a person.
 _SURNAME_WORDS: Final[int] = 3
 
@@ -339,7 +341,8 @@ def first_author(entry: str) -> str | None:
 
     head = _AUTHOR_END.split(entry.strip(), maxsplit=1)[0]
     words = [
-        word for word in head.split() if not _INITIALS.fullmatch(word)
+        word for word in head.split()
+        if not _INITIALS.fullmatch(_without_accents(word))
     ]
     if not 0 < len(words) <= _SURNAME_WORDS:
         return None
@@ -601,8 +604,8 @@ def _metadata(file: Path | bytes | None) -> tuple[str, str]:
     )
 
 
-def _plain(text: str) -> str:
-    """Return lowercase text without accents and ligatures.
+def _without_accents(text: str) -> str:
+    """Return text without accents and ligatures.
 
     Parameters
     ----------
@@ -613,15 +616,32 @@ def _plain(text: str) -> str:
     -------
     str
         NFKD-decomposed ("ﬂ" becomes "fl"), combining marks and spacing
-        diacritics ("Lundstr¨om") removed, case-folded.
+        diacritics ("Lundstr¨om") removed.
 
     """
 
-    decomposed = unicodedata.normalize("NFKD", text)
     return "".join(
-        ch for ch in decomposed
+        ch for ch in unicodedata.normalize("NFKD", text)
         if not unicodedata.combining(ch) and ch not in "¨´`^~¸˚"
-    ).casefold()
+    )
+
+
+def _plain(text: str) -> str:
+    """Return case-folded text without accents and ligatures.
+
+    Parameters
+    ----------
+    text: str
+        Any text.
+
+    Returns
+    -------
+    str
+        ``_without_accents``, case-folded.
+
+    """
+
+    return _without_accents(text).casefold()
 
 
 def _flat(text: str) -> str:

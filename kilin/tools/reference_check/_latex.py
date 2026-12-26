@@ -70,6 +70,7 @@ from kilin.tools._shared.latex_text import (
     LATEX_CITE,
     LATEX_COMMENT,
     NOT_CITING,
+    own_commands,
     readable_latex,
 )
 from kilin.tools._shared.references import ReferenceEntry
@@ -214,20 +215,15 @@ def latex_references(
     available = bibliography_files or {}
     linked = selected_bibliographies is not None
     selected = (tuple(available) if not linked else selected_bibliographies)
-    source_text = _read(file) if file is not None else ""
-    ignored = _verbatim_lines(source_text, ordered)
-    if source_text:
-        numbered = enumerate(source_text.splitlines(), 1)
-    else:
-        numbered = sorted({
-            (chunk.start_line + offset, line)
-            for chunk in ordered
-            for offset, line in enumerate(chunk.text.splitlines())
-        })
+    numbered = _numbered_lines(
+        _read(file) if file is not None else "", ordered
+    )
+    ignored = _verbatim_lines(numbered)
     uncommented = "\n".join(
         "" if number in ignored else _COMMENT.sub("", line)
         for number, line in numbered
     )
+    commands = own_commands(uncommented)
     cited = list(dict.fromkeys(
         key
         for match in _CITE.finditer(uncommented)
@@ -235,7 +231,7 @@ def latex_references(
         for key in _keys(match["keys"])
     ))
 
-    items, source = _bibitems(uncommented), "thebibliography"
+    items, source = _bibitems(uncommented, commands), "thebibliography"
     if not items:
         bbl_path, _ = resolve_companion(path.stem + ".bbl", path, selected)
         if linked and bbl_path not in available:
@@ -265,9 +261,10 @@ def latex_references(
         )
     numbers = {key: number for number, key in keys.items()}
     undefined = tuple(key for key in cited if key not in numbers)
-    listed = _bibliography_lines(source_text, ordered) | ignored
+    skipped = _bibliography_lines(numbered) | ignored
     body = tuple(
-        _readable_chunk(chunk, numbers, listed) for chunk in ordered
+        _readable_chunk(chunk, numbers, skipped, commands)
+        for chunk in ordered
     )
     return LatexReferences(
         entries, body, keys, source if entries else "", undefined,
@@ -316,13 +313,18 @@ def _keys(text: str) -> list[str]:
     return [key.strip() for key in text.split(",") if key.strip()]
 
 
-def _bibitems(text: str) -> list[tuple[str, str]]:
+def _bibitems(
+    text: str, commands: Mapping[str, str] | None = None
+) -> list[tuple[str, str]]:
     """Return the ``\\bibitem`` entries of a ``thebibliography``.
 
     Parameters
     ----------
     text: str
         LaTeX text without comments: a paper or a ``.bbl`` file.
+    commands: Mapping[str, str] | None, optional
+        The commands that the paper defines. Defaults to ``None``, also
+        for a ``.bbl`` file: its definitions serve the bibliography style.
 
     Returns
     -------
@@ -345,7 +347,7 @@ def _bibitems(text: str) -> list[tuple[str, str]]:
             else len(block)
         )
         words = " ".join(
-            _readable_line(line, {})
+            _readable_line(line, {}, commands)
             for line in block[match.end():stop].splitlines()
         )
         items.append((match.group(1).strip(), " ".join(words.split())))
@@ -609,17 +611,43 @@ def bib_entry_text(fields: dict[str, str]) -> str:
     return text.strip()
 
 
-def _verbatim_lines(
+def _numbered_lines(
     source_text: str, passages: Sequence[Chunk]
-) -> frozenset[int]:
-    """Locate LaTeX example lines whose citation commands are not prose.
+) -> list[tuple[int, str]]:
+    """Return the lines of a paper with their numbers.
 
     Parameters
     ----------
     source_text: str
-        Complete selected document, or empty when unavailable.
+        The paper's file text, or ``""`` when it could not be read.
     passages: Sequence[Chunk]
-        Indexed lines used when the original document is not readable.
+        The paper's passages, used when the file text is missing.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        One-based numbers and lines, in order. Lines end where the reader
+        of source files ends them (``str.splitlines``), also at a page
+        break, so the numbers agree with those of the passages.
+
+    """
+
+    if source_text:
+        return list(enumerate(source_text.splitlines(), start=1))
+    return sorted({
+        (chunk.start_line + offset, line)
+        for chunk in passages
+        for offset, line in enumerate(chunk.text.splitlines())
+    })
+
+
+def _verbatim_lines(numbered: Sequence[tuple[int, str]]) -> frozenset[int]:
+    """Locate LaTeX example lines whose citation commands are not prose.
+
+    Parameters
+    ----------
+    numbered: Sequence[tuple[int, str]]
+        The paper's lines (``_numbered_lines``).
 
     Returns
     -------
@@ -629,14 +657,6 @@ def _verbatim_lines(
 
     """
 
-    if source_text:
-        numbered = list(enumerate(source_text.splitlines(), 1))
-    else:
-        numbered = sorted({
-            (chunk.start_line + offset, line)
-            for chunk in passages
-            for offset, line in enumerate(chunk.text.splitlines())
-        })
     inside: str | None = None
     ignored = set()
     for number, line in numbered:
@@ -657,16 +677,14 @@ def _verbatim_lines(
 
 
 def _bibliography_lines(
-    source_text: str, passages: Sequence[Chunk]
+    numbered: Sequence[tuple[int, str]]
 ) -> frozenset[int]:
     """Return the line numbers of a ``thebibliography`` environment.
 
     Parameters
     ----------
-    source_text: str
-        The paper's file text, or ``""`` when it could not be read.
-    passages: Sequence[Chunk]
-        The paper's passages, used when the file text is missing.
+    numbered: Sequence[tuple[int, str]]
+        The paper's lines (``_numbered_lines``).
 
     Returns
     -------
@@ -676,14 +694,6 @@ def _bibliography_lines(
 
     """
 
-    if source_text:
-        numbered = list(enumerate(source_text.split("\n"), start=1))
-    else:
-        numbered = sorted({
-            (chunk.start_line + offset, line)
-            for chunk in passages
-            for offset, line in enumerate(chunk.text.split("\n"))
-        })
     inside = False
     lines = set()
     for number, line in numbered:
@@ -698,7 +708,8 @@ def _bibliography_lines(
 
 
 def _readable_chunk(
-    chunk: Chunk, numbers: dict[str, int], skipped: frozenset[int]
+    chunk: Chunk, numbers: dict[str, int], skipped: frozenset[int],
+    commands: Mapping[str, str],
 ) -> Chunk:
     """Return a passage as readable text, citations as numbers.
 
@@ -710,6 +721,8 @@ def _readable_chunk(
         Reference number by citation key.
     skipped: frozenset[int]
         One-based lines to leave blank: the bibliography.
+    commands: Mapping[str, str]
+        The commands that the paper defines.
 
     Returns
     -------
@@ -719,12 +732,14 @@ def _readable_chunk(
 
     """
 
-    readable = [
+    readable = "\n".join(
         "" if chunk.start_line + offset in skipped
-        else _readable_line(line, numbers)
-        for offset, line in enumerate(chunk.text.split("\n"))
-    ]
-    return replace(chunk, text="\n".join(readable))
+        else _readable_line(line, numbers, commands)
+        for offset, line in enumerate(chunk.text.splitlines())
+    )
+    return replace(
+        chunk, text=readable + "\n" * chunk.text.endswith("\n")
+    )
 
 
 def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
@@ -754,7 +769,10 @@ def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
     return f"[{', '.join(found)}]" if found else "[?]"
 
 
-def _readable_line(line: str, numbers: dict[str, int]) -> str:
+def _readable_line(
+    line: str, numbers: dict[str, int],
+    commands: Mapping[str, str] | None = None,
+) -> str:
     """Return one line of LaTeX as readable text.
 
     Parameters
@@ -763,19 +781,17 @@ def _readable_line(line: str, numbers: dict[str, int]) -> str:
         One line.
     numbers: dict[str, int]
         Reference number by citation key.
+    commands: Mapping[str, str] | None, optional
+        The commands that the paper defines. Defaults to ``None``.
 
     Returns
     -------
     str
-        The line without its comment, citations as "[2, 5]"
-        (``_citation_numbers``), math kept without brackets (so "[0, 1]"
-        is not a citation), section titles ending with a full stop so
-        they do not join the next sentence, cross-references as "(ref)",
-        formatting commands reduced to their words, other commands and
-        braces removed (``_shared.latex_text.readable_latex``).
+        Its readable text (``_shared.latex_text.readable_latex``), with
+        citations as "[2, 5]" (``_citation_numbers``).
 
     """
 
     return readable_latex(
-        line, lambda match: _citation_numbers(match, numbers)
+        line, lambda match: _citation_numbers(match, numbers), commands
     )

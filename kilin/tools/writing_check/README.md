@@ -70,7 +70,10 @@ validates the operation and verifies the physical file has not changed.
   a figure, table or other float, read as its own paragraph. Each line is
   reduced to the text it prints with `kilin/tools/_shared/latex_text.py`;
   citations become `[cite]`, `\citeauthor` and `\citeyear` `[author]` and
-  `[year]`.
+  `[year]`. A command that the file defines without arguments, such as
+  `\newcommand{\ours}{Our Toolbox}`, is read as its text. A command that is
+  defined in another file is read as its name when it stands like a word
+  (`\ours{}`), and is left out otherwise.
 - **Markdown** (`.md`): ATX headings, numbered when the title starts with
   a number ("2.1 Data"); code fences and table rows are not prose; links
   and emphasis are reduced to their words.

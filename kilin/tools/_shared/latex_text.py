@@ -11,8 +11,15 @@ Key Features
 
 - **Line by line**
 
-    Comments, labels and environment commands are removed; formatting
-    commands keep their words; accents are written as plain letters.
+    Comments, definitions, labels and environment commands are removed;
+    formatting commands keep their words; letters, accents and common
+    signs that are written as commands are printed.
+
+- **Commands of the author**
+
+    A command that the file defines without arguments is replaced by its
+    text. Another command that is used like a word ("\\ours{} is") is
+    replaced by its name.
 
 - **Caller-defined citations**
 
@@ -26,28 +33,37 @@ Module Structure
     The citation command, a comment, and citation-like commands that
     do not cite.
 
+- ``own_commands``
+
+    The commands that a file defines, with their text.
+
 - ``readable_latex``
 
     One line of LaTeX as readable text.
 
 Examples
 --------
->>> from kilin.tools._shared.latex_text import readable_latex
+>>> from kilin.tools._shared.latex_text import own_commands, readable_latex
 >>> readable_latex(r"As \\emph{shown} \\cite{a}. % note", lambda m: "[1]")
 'As shown [1]. '
+>>> commands = own_commands("\\\\newcommand{\\\\ours}{Our App}")
+>>> readable_latex("\\\\ours{} is local.", lambda m: "", commands)
+'Our App is local.'
 
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import re
 from typing import Final
+import unicodedata
 
 __all__ = [
     "LATEX_CITE",
     "LATEX_COMMENT",
     "NOT_CITING",
+    "own_commands",
     "readable_latex",
 ]
 
@@ -82,32 +98,146 @@ _WRAPPED: Final[re.Pattern[str]] = re.compile(
     r"\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{([^{}]*)\}"
 )
 _COMMAND: Final[re.Pattern[str]] = re.compile(r"\\[A-Za-z]+\*?")
-# Symbols written as commands, mostly in math ("15\times15\,\mu m").
+# A line that defines a command or an environment: it prints nothing.
+_DEFINITION_LINE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand|def"
+    r"|DeclareMathOperator|(?:re)?newenvironment)(?![A-Za-z])"
+)
+# A command defined without arguments, up to the brace that opens its text:
+# "\newcommand{\ours}", "\newcommand\ours" or "\def\ours".
+_DEFINITION: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand|def)"
+    r"(?![A-Za-z])\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))\s*(?=\{)"
+)
+# How deep definitions that use each other are followed.
+_DEFINITION_DEPTH: Final[int] = 5
+_NAMED: Final[re.Pattern[str]] = re.compile(r"\\([A-Za-z]+)(?:\{\})?")
+# A command used like a word: with empty braces ("\ours{} is") or before a
+# control space ("\ours\ is").
+_WORD: Final[re.Pattern[str]] = re.compile(r"\\([A-Za-z]+)(?:\{\}|(?=\\ ))")
+# Commands that print nothing without an argument, also when they are written
+# like a word: layout, fonts, LaTeX's own names ("\textbackslash"), and
+# commands whose argument is empty.
+_SILENT: Final[re.Pattern[str]] = re.compile(
+    r"text[a-z]+|xspace|protect|relax|null|item|(?:no)?indent|par"
+    r"|newline|(?:no)?(?:line|page)break|newpage|clear(?:double)?page"
+    r"|(?:small|med|big)skip|[hv]fill?|q?quad|enspace|thinspace"
+    r"|centering|ragged(?:left|right)|maketitle|tableofcontents|appendix"
+    r"|(?:front|main|back)matter|tiny|scriptsize|footnotesize|small"
+    r"|normalsize|[Ll]arge|LARGE|[Hh]uge|bf|it|rm|sc|sf|tt|em|normalfont"
+    r"|(?:bf|md)series|(?:it|sc|sl|up)shape|(?:rm|sf|tt)family"
+    r"|emph|underline|url|href|code|footnote(?:mark|text)?|thanks|caption"
+    r"|title|author|date|(?:sub)*section|(?:sub)?paragraph|chapter|part"
+    r"|[hmf]box|makebox|[hv]?phantom"
+)
+# Letters written as commands ("S\o{}ren", "{\AA}str\"om"), with the braces
+# or the space that end the command.
+_LETTERS: Final[dict[str, str]] = {
+    "aa": "å", "AA": "Å", "ae": "æ", "AE": "Æ", "oe": "œ", "OE": "Œ",
+    "o": "ø", "O": "Ø", "l": "ł", "L": "Ł", "ss": "ß", "i": "ı", "j": "ȷ",
+}
+_LETTER: Final[re.Pattern[str]] = re.compile(
+    r"\\(" + "|".join(_LETTERS) + r")(?![A-Za-z])(?:\{\}|[ \t]*)"
+)
+# Signs written as commands, mostly in math ("15\times15\,\mu m").
 _SYMBOLS: Final[dict[str, str]] = {
-    "times": "×", "mu": "µ", "pm": "±", "approx": "≈", "le": "≤",
-    "leq": "≤", "ge": "≥", "geq": "≥", "sim": "~", "cdot": "·",
-    "degree": "°", "circ": "°", "alpha": "α", "beta": "β", "gamma": "γ",
-    "delta": "δ", "lambda": "λ", "sigma": "σ", "tau": "τ", "theta": "θ",
-    "Delta": "Δ",
+    "times": "×", "pm": "±", "approx": "≈", "le": "≤", "leq": "≤",
+    "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "ll": "≪", "gg": "≫",
+    "sim": "~", "propto": "∝", "infty": "∞", "cdot": "·", "degree": "°",
+    "circ": "°", "to": "→", "rightarrow": "→", "ldots": "…", "dots": "…",
+    "cdots": "…", "textmu": "µ", "textdegree": "°",
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ",
+    "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
+    "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "µ", "nu": "ν",
+    "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ",
+    "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
+    "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
 }
 _SYMBOL: Final[re.Pattern[str]] = re.compile(
-    r"\\(" + "|".join(sorted(_SYMBOLS, key=len, reverse=True))
-    + r")(?![A-Za-z])"
+    r"\\(" + "|".join(_SYMBOLS) + r")(?![A-Za-z])(?:\{\})?"
 )
 # Spacing commands ("vs.\ 81", "15\,µm") and TeX dashes and quotes.
 _SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
     ("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
 )
-# A command that writes a character with an accent ("\'e", "\"{o}",
-# "\v{c}"); a letter accent is not the start of a longer command.
+# The combining marks of accents ("\'e", "\"{o}", "\v{c}").
+_MARKS: Final[dict[str, str]] = {
+    "`": "\u0300", "'": "\u0301", "^": "\u0302", "~": "\u0303",
+    "=": "\u0304", ".": "\u0307", '"': "\u0308", "u": "\u0306",
+    "r": "\u030a", "H": "\u030b", "v": "\u030c", "c": "\u0327",
+    "k": "\u0328",
+}
+# A command that writes a letter with an accent. An accent named by a letter
+# counts only with braces: "\d x" and "\u of" are commands of the author.
 _ACCENT: Final[re.Pattern[str]] = re.compile(
-    r"\\(?:[`'^\"~=.]|[uvHcdbtk](?![A-Za-z]))\s*\{?([A-Za-z])\}?"
+    r"\\(?:([`'^\"~=.])\s*\{?|([ruvHck])\s*\{|[ruvHckbdt](?![A-Za-z])\s*\{?)"
+    r"\s*([A-Za-zıȷ])\}?"
 )
 
 
+def own_commands(text: str) -> dict[str, str]:
+    """Return the commands that a LaTeX file defines without arguments.
+
+    Parameters
+    ----------
+    text: str
+        The file.
+
+    Returns
+    -------
+    dict[str, str]
+        LaTeX text by name of the command, for ``\\newcommand``,
+        ``\\renewcommand``, ``\\providecommand``,
+        ``\\DeclareRobustCommand`` and ``\\def``. The last definition of a
+        name counts. Commands with arguments are left out.
+
+    """
+
+    text = "\n".join(LATEX_COMMENT.sub("", line) for line in text.split("\n"))
+    commands = {}
+    for match in _DEFINITION.finditer(text):
+        end = _closing_brace(text, match.end())
+        if end is not None:
+            commands[match[1] or match[2]] = re.sub(
+                r"\s+", " ", text[match.end() + 1:end]
+            )
+    return commands
+
+
+def _closing_brace(text: str, start: int) -> int | None:
+    """Return where the brace that opens at a position is closed.
+
+    Parameters
+    ----------
+    text: str
+        LaTeX text.
+    start: int
+        Position of an opening brace.
+
+    Returns
+    -------
+    int | None
+        Position of its closing brace, or None. Escaped braces do not
+        count.
+
+    """
+
+    depth = 0
+    for brace in re.finditer(r"\\.|[{}]", text[start:], flags=re.S):
+        if brace[0] == "{":
+            depth += 1
+        elif brace[0] == "}":
+            depth -= 1
+            if not depth:
+                return start + brace.start()
+    return None
+
+
 def readable_latex(
-    line: str, cite: Callable[[re.Match[str]], str]
+    line: str, cite: Callable[[re.Match[str]], str],
+    commands: Mapping[str, str] | None = None,
 ) -> str:
     """Return one line of LaTeX as readable text.
 
@@ -118,31 +248,38 @@ def readable_latex(
     cite: Callable[[re.Match[str]], str]
         The text replacing each citation command (a ``LATEX_CITE`` match,
         with groups ``name`` and ``keys``).
+    commands: Mapping[str, str] | None, optional
+        The commands that the file defines (``own_commands``). Defaults to
+        ``None``.
 
     Returns
     -------
     str
-        The line without its comment, citations as ``cite`` writes them,
-        math kept without brackets (so "[0, 1]" is not a citation),
-        common symbols printed ("\\times" as "×", "\\mu" as "µ"),
-        spacing commands as spaces, TeX dashes and quotes printed,
-        section titles ending with a full stop so they do not join the
-        next sentence, cross-references as "(ref)", formatting commands
-        reduced to their words, other commands and braces removed.
+        The line without its comment, the author's own commands as their
+        text, citations as ``cite`` writes them, math kept without
+        brackets (so "[0, 1]" is not a citation), letters, accents and
+        common signs printed ("\\o" as "ø", "\\times" as "×"), spacing
+        commands as spaces, TeX dashes and quotes printed, section titles
+        ending with a full stop so they do not join the next sentence,
+        cross-references as "(ref)", formatting commands reduced to their
+        words, unknown commands with empty braces as their names, other
+        commands and braces removed. Empty for a line that defines a
+        command.
 
     """
 
     text = LATEX_COMMENT.sub("", line)
+    if _DEFINITION_LINE.match(text):
+        return ""
+    text = _with_definitions(text, commands or {})
     text = LATEX_CITE.sub(cite, text)
-    text = _INLINE_MATH.sub(
-        lambda match: _SYMBOL.sub(
-            lambda symbol: _SYMBOLS[symbol.group(1)],
-            (match.group(1) or match.group(2) or "")
-            .replace("^\\circ", "°").replace("^{\\circ}", "°"),
-        ).replace("[", "(").replace("]", ")"),
+    text = _INLINE_MATH.sub(_math, text)
+    text = _SYMBOL.sub(lambda match: _SYMBOLS[match[1]], text)
+    text = _LETTER.sub(lambda match: _LETTERS[match[1]], text)
+    text = _WORD.sub(
+        lambda match: "" if _SILENT.fullmatch(match[1]) else match[1],
         text,
     )
-    text = _SYMBOL.sub(lambda match: _SYMBOLS[match.group(1)], text)
     text = _SPACING.sub(
         lambda match: " " if match.group(0)[1] in " ," else "", text
     )
@@ -151,7 +288,7 @@ def readable_latex(
     heading = _HEADING.match(text) is not None
     text = _REFERENCE.sub("(ref)", text)
     text = _DROPPED.sub("", text)
-    text = _ACCENT.sub(r"\1", text)
+    text = _ACCENT.sub(_accented, text)
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
@@ -161,3 +298,76 @@ def readable_latex(
     if heading and text.strip() and text.rstrip()[-1] not in ".?!:":
         text = text.rstrip() + "."
     return text
+
+
+def _with_definitions(text: str, commands: Mapping[str, str]) -> str:
+    """Return a line with the author's own commands as their text.
+
+    Parameters
+    ----------
+    text: str
+        One line.
+    commands: Mapping[str, str]
+        The commands that the file defines.
+
+    Returns
+    -------
+    str
+        The line; a definition may use other definitions.
+
+    """
+
+    for _ in range(_DEFINITION_DEPTH if commands else 0):
+        previous, text = text, _NAMED.sub(
+            lambda match: commands.get(match[1], match[0]), text
+        )
+        if text == previous:
+            break
+    return text
+
+
+def _math(match: re.Match[str]) -> str:
+    """Return inline math without its signs and square brackets.
+
+    Parameters
+    ----------
+    match: re.Match[str]
+        The math (``_INLINE_MATH``).
+
+    Returns
+    -------
+    str
+        Its content with common signs printed. A command is never printed
+        by its name here.
+
+    """
+
+    text = _SYMBOL.sub(
+        lambda symbol: _SYMBOLS[symbol[1]],
+        (match[1] or match[2] or "")
+        .replace("^\\circ", "°").replace("^{\\circ}", "°"),
+    )
+    return _WORD.sub("", text).replace("[", "(").replace("]", ")")
+
+
+def _accented(match: re.Match[str]) -> str:
+    """Return the letter that an accent command writes.
+
+    Parameters
+    ----------
+    match: re.Match[str]
+        The command (``_ACCENT``).
+
+    Returns
+    -------
+    str
+        The letter with its accent if there is such a letter, otherwise
+        the plain letter.
+
+    """
+
+    letter = {"ı": "i", "ȷ": "j"}.get(match[3], match[3])
+    composed = unicodedata.normalize(
+        "NFC", letter + _MARKS.get(match[1] or match[2], "")
+    )
+    return composed if len(composed) == 1 else letter

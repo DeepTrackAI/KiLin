@@ -16,6 +16,7 @@ import unittest
 from kilin.tools._shared.latex_text import (
     LATEX_CITE,
     NOT_CITING,
+    own_commands,
     readable_latex,
 )
 
@@ -33,14 +34,75 @@ class TestReadableLatex(unittest.TestCase):
             ("Rate 5\\% % \\cite{x} commented", "Rate 5% "),
             ("Range $[0,1]$ here.", "Range (0,1) here."),
             ("Na\\\"{i}ve \\emph{bold} Fig.~\\ref{f}",
-             "Naive bold Fig. (ref)"),
+             "Naïve bold Fig. (ref)"),
             ("\\section{The \\emph{X} tool}\\label{s}", "The X tool."),
-            ("\\textbf{Bold} \\v{c}a \\bibitem", "Bold ca "),
+            ("\\textbf{Bold} \\v{c}a \\bibitem", "Bold ča "),
             ("vs.\\ 81 in ($15\\times15\\,\\mu$m) at 37$^\\circ$C",
              "vs. 81 in (15×15 µm) at 37°C"),
             ("one stage --- a change --- in Fig.~\\ref{f}b--g, $x^2$",
              "one stage — a change — in Fig. (ref)b–g, x^2"),
             ("``quoted''", "“quoted”"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(readable_latex(line, _keys), readable)
+
+    def test_letters_and_signs_written_as_commands(self) -> None:
+        for line, readable in (
+            ("J{\\o}rgensen and S\\o{}ren, S\\o ren",
+             "Jørgensen and Søren, Søren"),
+            ("{\\AA}str\\\"om, \\AA ngstr\\\"{o}m", "Åström, Ångström"),
+            ("Stra{\\ss}e, Wa{\\l}\\k{e}sa, \\'{\\i}, \\OE uvre",
+             "Straße, Wałęsa, í, Œuvre"),
+            ("The function $\\psi$ and $\\Omega_{0}$, 1, \\ldots{}, 5",
+             "The function ψ and Ω_0, 1, …, 5"),
+            ("10\\,\\textmu{}m at 37\\,\\textdegree{}C", "10 µm at 37 °C"),
+            # Commands of an author with the name of an accent.
+            ("The velocity \\u of $f(t) \\d t$", "The velocity of f(t) t"),
+            # A letter that has no such accent.
+            ("\\.q \\c{w}", "q w"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(readable_latex(line, _keys), readable)
+
+    def test_commands_of_the_author(self) -> None:
+        commands = own_commands(
+            "\\newcommand{\\kilin}{K\\'{i}L\\'{i}n\\xspace}\n"
+            "\\newcommand*\\both{\\kilin{} and\n  \\textsc{Braph}~2}\n"
+            "\\def\\ie{i.e.\\ }\n"
+            "%\\newcommand{\\gone}{never}\n"
+            "\\newcommand{\\vect}[1]{\\mathbf{#1}}\n"
+            "\\newcommand{\\open}{never closed \\}"
+        )
+        self.assertEqual(set(commands), {"kilin", "both", "ie"})
+        for line, readable in (
+            ("\\kilin{} answers, and \\kilin, too.",
+             "KíLín answers, and KíLín, too."),
+            ("\\section{The \\kilin\\ app}", "The KíLín app."),
+            ("We use \\both (\\ie all of it).",
+             "We use KíLín and Braph 2 (i.e.  all of it)."),
+            ("\\vect{x} stays", "x stays"),
+            ("\\newcommand{\\kilin}{K\\'{i}L\\'{i}n\\xspace}", ""),
+            ("\\renewenvironment{quote}{\\it}{}", ""),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    readable_latex(line, _keys, commands), readable
+                )
+
+    def test_definitions_that_use_themselves_end(self) -> None:
+        commands = own_commands("\\def\\a{\\b x}\\def\\b{\\a}")
+        readable = readable_latex("\\a", _keys, commands)
+        self.assertEqual(set(readable.split()), {"x"})
+
+    def test_unknown_commands_that_are_used_like_words(self) -> None:
+        for line, readable in (
+            ("\\ours{} is fast; \\ours{}-based and \\ours\\ methods.",
+             "ours is fast; ours-based and ours methods."),
+            ("\\LaTeX{} files", "LaTeX files"),
+            # Without a sign that it is a word, or with another meaning.
+            ("In \\ours, \\noindent{} text \\emph{} and \\item{} one",
+             "In ,  text  and  one"),
+            ("$a \\foo\\ b$", "a  b"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)

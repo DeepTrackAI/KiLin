@@ -129,6 +129,21 @@ class TestLatex(unittest.TestCase):
             with self.subTest(left_out=left_out):
                 self.assertNotIn(left_out, text)
 
+    def test_commands_and_letters_of_the_author_are_words(self) -> None:
+        document = read_document(Path("draft.tex"), (
+            "\\newcommand{\\kilin}{K\\'{i}L\\'{i}n}\n\\begin{document}\n"
+            "\\section{The \\kilin{} app}\n"
+            "\\kilin{} reads files.\nS\\o{}ren asked \\kilin.\n"
+            "\\begin{itemize}\n\\item \\kilin{} is local.\n\\end{itemize}\n"
+            "\\begin{figure}\n\\caption{How \\kilin{} works.}\n"
+            "\\end{figure}\n\\end{document}\n"
+        ))
+        self.assertEqual(
+            [paragraph.text for paragraph in document.paragraphs],
+            ["KíLín reads files. Søren asked KíLín.", "KíLín is local.",
+             "How KíLín works."],
+        )
+
     def test_single_line_display_math_is_not_prose(self) -> None:
         """Exclude even math blocks that open and close on one line.
 

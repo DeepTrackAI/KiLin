@@ -74,6 +74,7 @@ from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
     LATEX_COMMENT,
     NOT_CITING,
+    own_commands,
     readable_latex,
 )
 
@@ -526,6 +527,7 @@ def _latex(
 
     """
 
+    commands = own_commands(text)
     first, last, headings = latex_headings(text)
     marks = [
         (heading.line, heading.level, heading.title, heading.number)
@@ -547,7 +549,9 @@ def _latex(
                 name == skipped for name in _END.findall(code)
             ):
                 skipped = None
-            prose[number] = _latex_line(part).strip() if part else ""
+            prose[number] = (
+                _latex_line(part, commands).strip() if part else ""
+            )
             if prose[number]:
                 captions.add(number)
             continue
@@ -576,12 +580,14 @@ def _latex(
             prose[number] = ""
             continue
         if _SECTIONING.match(code) or _ITEM.match(code):
-            readable = "" if _SECTIONING.match(code) else _latex_line(code)
+            readable = (
+                "" if _SECTIONING.match(code) else _latex_line(code, commands)
+            )
             prose[number] = ""
             if readable.strip():
                 prose[number] = "\0" + readable.strip()
             continue
-        prose[number] = _latex_line(code)
+        prose[number] = _latex_line(code, commands)
     marks.sort()
     return _sections(marks, last), prose, frozenset(captions)
 
@@ -628,13 +634,15 @@ def _caption_part(code: str, depth: int) -> tuple[str, int]:
     return code[start:], depth
 
 
-def _latex_line(line: str) -> str:
+def _latex_line(line: str, commands: dict[str, str]) -> str:
     """Return one LaTeX line as readable text, citations as "[cite]".
 
     Parameters
     ----------
     line: str
         One line.
+    commands: dict[str, str]
+        The commands that the file defines (``own_commands``).
 
     Returns
     -------
@@ -666,7 +674,7 @@ def _latex_line(line: str) -> str:
             return "[author]" if "author" in name else "[year]"
         return "[cite]"
 
-    return readable_latex(line, cite)
+    return readable_latex(line, cite, commands)
 
 
 def _markdown(lines: list[str]) -> tuple[list[Section], dict[int, str]]:
