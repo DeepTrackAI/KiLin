@@ -42,6 +42,10 @@ class TestReadableLatex(unittest.TestCase):
             ("one stage --- a change --- in Fig.~\\ref{f}b--g, $x^2$",
              "one stage — a change — in Fig. (ref)b–g, x^2"),
             ("``quoted''", "“quoted”"),
+            ("Cells \\& mice", "Cells & mice"),
+            ("Shown \\([1, 2]\\) and 3\\!4", "Shown (1, 2) and 34"),
+            ("\\section{Does it work?}", "Does it work?"),
+            ("\\input{part} \\label{a}Text", " Text"),
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)
@@ -53,6 +57,7 @@ class TestReadableLatex(unittest.TestCase):
             ("{\\AA}str\\\"om, \\AA ngstr\\\"{o}m", "Åström, Ångström"),
             ("Stra{\\ss}e, Wa{\\l}\\k{e}sa, \\'{\\i}, \\OE uvre",
              "Straße, Wałęsa, í, Œuvre"),
+            ("\\v{\\j}, \\={o}, \\u{g}, \\H o, \\r{a}", "ǰ, ō, ğ, o, å"),
             ("The function $\\psi$ and $\\Omega_{0}$, 1, \\ldots{}, 5",
              "The function ψ and Ω_0, 1, …, 5"),
             ("10\\,\\textmu{}m at 37\\,\\textdegree{}C", "10 µm at 37 °C"),
