@@ -39,7 +39,7 @@ from kilin.atomic_writes import atomic_create_text
 
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
-from .reference import _prefix_digest
+from .reference import _ends_closed, _prefix_counts, _prefix_digest
 from .replay import ProgressCallback, ReplayError, ReplayResult
 from .traces import read_json
 from .validation import ValidationReport
@@ -251,20 +251,12 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
         if report.workspace != workspace.resolve():
             raise ValueError("Validation describes another workspace.")
         prefix = data["replayed"]
-        count = prefix["event_count"]
-        operations = prefix["operation_count"]
-        if (type(count) is not int or count < 1 or
-                type(operations) is not int or operations < 1):
-            raise ValueError("Invalid replay prefix counts.")
+        count, operations = _prefix_counts(prefix)
         if not report.valid:
             return {"status": "not_validated", "recorded": data}
         if (count > report.event_count or
                 _prefix_digest(report.events, count) != prefix["prefix_sha256"]
-                or operations > len(report.operations) or
-                report.operations[operations - 1].kind != "close_project" or
-                report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count)):
+                or not _ends_closed(report, count, operations)):
             return {"status": "changed", "recorded": data}
         return {"status": "recorded", "recorded": data,
                 "additional_events": report.event_count - count}
@@ -295,16 +287,10 @@ def reference_execution_match(provenance: dict,
         return "unavailable"
     try:
         prefix = provenance["recorded"]["reference"]
-        count, operations = prefix["event_count"], prefix["operation_count"]
-        if (type(count) is not int or count < 1 or
-                type(operations) is not int or operations < 1):
-            return "error"
-        if (count > report.event_count or operations > len(report.operations)
-                or report.operations[operations - 1].kind != "close_project"
-                or report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count) or
-                _prefix_digest(report.events, count) !=
+        count, operations = _prefix_counts(prefix)
+        if (count > report.event_count
+                or not _ends_closed(report, count, operations)
+                or _prefix_digest(report.events, count) !=
                 prefix["prefix_sha256"]):
             return "changed"
         if (count == report.event_count and

@@ -106,6 +106,62 @@ def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
     return digest.hexdigest()
 
 
+def _prefix_counts(record: dict) -> tuple[int, int]:
+    """Read how many events and commands a receipt describes.
+
+    Parameters
+    ----------
+    record: dict
+        Receipt, or the part of it about one recording.
+
+    Returns
+    -------
+    tuple[int, int]
+        Number of events and of commands.
+
+    Raises
+    ------
+    ValueError
+        If one of them is no positive integer.
+    KeyError
+        If one of them is missing.
+
+    """
+    counts = record["event_count"], record["operation_count"]
+    if any(type(count) is not int or count < 1 for count in counts):
+        raise ValueError("Invalid counts of events and commands.")
+    return counts
+
+
+def _ends_closed(report: ValidationReport, count: int,
+                 operations: int) -> bool:
+    """Tell whether two counts describe the same closed part of a recording.
+
+    Parameters
+    ----------
+    report: ValidationReport
+        Valid recording.
+    count: int
+        Number of events of the part.
+    operations: int
+        Number of commands of the part.
+
+    Returns
+    -------
+    bool
+        Whether the last of the commands closed the project, and the next one,
+        if there is one, begins after the events. A count from the middle of a
+        later session gives False.
+
+    """
+    commands = report.operations
+    return (operations <= len(commands)
+            and commands[operations - 1].kind == "close_project"
+            and commands[operations - 1].end_sequence <= count
+            and (operations == len(commands)
+                 or commands[operations].start_sequence > count))
+
+
 def _artifacts(original: Path) -> dict[str, str]:
     """Fingerprint managed source, template and output files only.
 
@@ -248,10 +304,7 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
                 data["format_version"] != REFERENCE_RECEIPT_FORMAT_VERSION or
                 data["reference"] != original.name):
             raise ValueError("Receipt does not identify this reference.")
-        count, operations = data["event_count"], data["operation_count"]
-        if (type(count) is not int or type(operations) is not int or
-                count < 1 or operations < 1):
-            raise ValueError("Invalid publication counts.")
+        count, operations = _prefix_counts(data)
         if (not isinstance(data["coverage"], list) or
                 any(not isinstance(item, str) for item in data["coverage"])):
             raise ValueError("Invalid publication coverage.")
@@ -276,29 +329,19 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
         if changed:
             return {**result, "status": "changed", "artifacts": changed,
                     "message": "Published managed artifacts differ."}
-        # A receipt must describe a closed command prefix, not a count
-        # chosen from inside a later inspection session.
-        if (operations > len(report.operations) or
-                report.operations[operations - 1].kind != "close_project" or
-                report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count)):
+        if not _ends_closed(report, count, operations):
             return {**result, "status": "changed",
                     "message": "Published command boundary differs."}
-        if len(report.operations) == operations:
-            if report.event_count != count:
-                result.update(status="extended",
-                              message="Additional diagnostic events.")
-        elif len(report.operations) > operations:
+        if operations < len(report.operations):
             tail = inspection_suffix(report, operations)
             if tail:
                 result.update(status="inspection_only", operations=tail)
             else:
                 result.update(status="extended",
                               message="Additional recorded commands.")
-        else:
-            result.update(status="changed",
-                          message="Published operation count decreased.")
+        elif report.event_count != count:
+            result.update(status="extended",
+                          message="Additional diagnostic events.")
         return result
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         return {"status": "error", "message": str(error)}
