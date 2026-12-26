@@ -4,6 +4,7 @@
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import errno
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -49,6 +50,27 @@ class TestSourceFormats(unittest.TestCase):
         with patch.object(Path, "open", side_effect=OSError("unreadable")):
             with self.assertRaisesRegex(OSError, "unreadable"):
                 sources._unsupported_format_reason(Path("notes.odd"))
+
+    def test_only_trouble_with_the_file_itself_leaves_it_out(self) -> None:
+        """Stop for a fault of the computer, not for a damaged document."""
+
+        for error, of_the_file in (
+            # Libraries say "not a Word file" with an error without a number.
+            (OSError("not an OLE2 structured storage file"), True),
+            (ValueError("bad piece table"), True),
+            (PermissionError(errno.EACCES, "denied"), True),
+            (OSError(errno.EIO, "read error"), True),
+            (OSError(errno.EMFILE, "too many open files"), False),
+            (OSError(errno.ENOSPC, "no space left"), False),
+        ):
+            with self.subTest(error=error):
+                failure = sources._read_failure(error, "Cannot read a.doc")
+                self.assertEqual(str(failure), "Cannot read a.doc")
+                self.assertIs(
+                    type(failure),
+                    sources._SourceContentError if of_the_file
+                    else ValueError,
+                )
 
     def test_low_level_reading_stays_strict(self) -> None:
         """A caller's explicit invalid scan remains a reader error."""

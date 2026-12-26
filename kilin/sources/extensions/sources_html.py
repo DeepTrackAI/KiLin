@@ -69,6 +69,11 @@ import re
 from typing import Final
 
 from kilin.sources.extensions import sources_md
+from kilin.sources.extensions.sources_md import (
+    _BLOCK_SEPARATOR,
+    _CELL_SEPARATOR,
+    _plain_line,
+)
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -148,9 +153,6 @@ _ROWS: Final[frozenset[str]] = frozenset({"tr", "thead", "tbody", "tfoot"})
 _HEADINGS: Final[dict[str, int]] = {
     f"h{level}": level for level in range(1, 7)
 }
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
 # Marks a <br> in collected text; line ends in the source are only spaces.
 _LINE_BREAK: Final[str] = "\x00"
 _CHARSET: Final[re.Pattern[bytes]] = re.compile(
@@ -320,7 +322,7 @@ class _PageText(HTMLParser):
         blocks = list(self.blocks)
         if title and not any(block.startswith("# ") for block in blocks):
             blocks.insert(0, f"# {title}")
-        return "\n\n".join(blocks) + "\n" if blocks else ""
+        return _BLOCK_SEPARATOR.join(blocks) + "\n" if blocks else ""
 
     def _end_cell(self) -> None:
         """Finish the current cell of the open row."""
@@ -341,7 +343,7 @@ class _PageText(HTMLParser):
             return
         self._end_cell()
         if self.cells:
-            self.blocks.append(_escape(_CELL_SEPARATOR.join(self.cells)))
+            self.blocks.append(_plain_line(_CELL_SEPARATOR.join(self.cells)))
         self.cells = None
 
     def _end_table(self) -> None:
@@ -403,32 +405,12 @@ class _PageText(HTMLParser):
         # A heading keeps its "#"; any other block is escaped, prefix included
         # ("- # 1" cannot read as a heading, so escaping it is harmless).
         first = (
-            _escape(lines[0]) if not self.prefix else self.prefix + lines[0]
+            self.prefix + lines[0] if self.prefix else _plain_line(lines[0])
         )
         self.blocks.append(
-            "\n".join([first, *(_escape(line) for line in lines[1:])])
+            "\n".join([first, *(_plain_line(line) for line in lines[1:])])
         )
         self.prefix = ""
-
-
-def _escape(line: str) -> str:
-    """Keep a text line from reading as a Markdown heading or code fence.
-
-    Parameters
-    ----------
-    line: str
-        One line of page text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or fence.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line
 
 
 def page_text(html: str) -> str:

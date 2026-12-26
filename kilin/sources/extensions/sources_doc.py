@@ -78,11 +78,16 @@ except ModuleNotFoundError as error:
     ) from error
 
 from kilin.sources.extensions import sources_md
-from kilin.repository import _source_access_error
+from kilin.sources.extensions.sources_md import (
+    _BLOCK_SEPARATOR,
+    _CELL_SEPARATOR,
+    _plain_line,
+)
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
     SourceUnit,
+    _read_failure,
 )
 
 __all__ = [
@@ -90,9 +95,8 @@ __all__ = [
     "extract_source_units",
 ]
 
-# First bytes of an old Office container and of a zip (.docx) file.
-OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-ZIP_SIGNATURE: Final[bytes] = b"PK\x03\x04"
+# First bytes of a zip (.docx) file.
+_ZIP_SIGNATURE: Final[bytes] = b"PK\x03\x04"
 
 # File information block (FIB) at the start of the WordDocument stream.
 _WORD_IDENT: Final[int] = 0xA5EC
@@ -138,10 +142,6 @@ _BLOCK_END: Final[re.Pattern[str]] = re.compile(r"\x07\x07|[\r\x0c]")
 _CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0f-\x1f]")
 _NON_BREAKING_HYPHEN: Final[str] = "\x1e"
 
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
-_BLOCK_SEPARATOR: Final[str] = "\n\n"
 # Errors raised by olefile, struct, and decoding for bad files.
 _READ_ERRORS: Final[tuple[type[Exception], ...]] = (
     IndexError,
@@ -176,8 +176,8 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     """
 
     with target.open("rb") as handle:
-        start = handle.read(len(OLE_SIGNATURE))
-    if start.startswith(ZIP_SIGNATURE):
+        start = handle.read(len(_ZIP_SIGNATURE))
+    if start == _ZIP_SIGNATURE:
         # A .docx file with a .doc name; imported here to avoid a cycle.
         from kilin.sources.extensions import sources_docx
 
@@ -189,14 +189,9 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     except _DocumentProblem as problem:
         raise _SourceContentError(f"{problem}: {name}") from None
     except _READ_ERRORS as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and error.errno is not None and not _source_access_error(error)
-            else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read Word file; it may be damaged or "
-            f"password-protected: {name}"
+        raise _read_failure(
+            error, "Cannot read Word file; it may be damaged or "
+            f"password-protected: {name}",
         ) from error
 
     text = _BLOCK_SEPARATOR.join(_blocks(raw))
@@ -511,24 +506,3 @@ def _shown_text(raw: str) -> str:
         elif not any(fields):
             kept.append(character)
     return "".join(kept)
-
-
-def _plain_line(line: str) -> str:
-    """Escape a body line that Markdown would read as markup.
-
-    Parameters
-    ----------
-    line: str
-        One line of paragraph or table text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or code fence so
-        it cannot start a false section.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line

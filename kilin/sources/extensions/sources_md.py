@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from typing import Final
 
 from kilin.sources.sources import (
     SourceFile,
@@ -57,6 +58,31 @@ __all__ = [
 MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+# Word files and web pages become Markdown text: the blank line between two
+# blocks, the mark between two cells of a table row, and how a line begins that
+# would start a heading or a code fence.
+_BLOCK_SEPARATOR: Final[str] = "\n\n"
+_CELL_SEPARATOR: Final[str] = " | "
+_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
+
+
+def _plain_line(line: str) -> str:
+    """Escape a line of text that would start a heading or a code fence.
+
+    Parameters
+    ----------
+    line: str
+        One line of a paragraph or a table.
+
+    Returns
+    -------
+    str
+        The line, with a backslash in front if it begins with ``#`` or a
+        fence.
+
+    """
+
+    return f"\\{line}" if _MARKUP.match(line) else line
 
 
 def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:

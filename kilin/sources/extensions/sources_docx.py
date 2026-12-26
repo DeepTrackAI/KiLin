@@ -84,13 +84,14 @@ except ModuleNotFoundError as error:
         name=error.name,
     ) from error
 
+from kilin.sources._word_metadata import OLE_SIGNATURE
 from kilin.sources.extensions import sources_md
-from kilin.repository import _source_access_error
-from kilin.sources.sources import (
-    _SourceContentError,
-    SourceFile,
-    SourceUnit,
+from kilin.sources.extensions.sources_md import (
+    _BLOCK_SEPARATOR,
+    _CELL_SEPARATOR,
+    _plain_line,
 )
+from kilin.sources.sources import SourceFile, SourceUnit, _read_failure
 
 __all__ = [
     "read_source_file",
@@ -101,14 +102,9 @@ __all__ = [
 _HEADING_STYLE: Final[re.Pattern[str]] = re.compile(r"^Heading ([1-9])$")
 _TITLE_STYLE: Final[str] = "Title"
 _MAX_HEADING_LEVEL: Final[int] = 6
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
-_OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _BUILTIN_LIST_STYLE: Final[re.Pattern[str]] = re.compile(
     r"^List (?:Bullet|Number)(?: ([2-9]))?$"
 )
-_BLOCK_SEPARATOR: Final[str] = "\n\n"
 # Elements that only stand around text, rows or cells: content controls (such
 # as the citations of Word and Mendeley), tracked insertions, simple fields,
 # tags, and marks of the writing direction.
@@ -173,8 +169,8 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     """
 
     with target.open("rb") as handle:
-        start = handle.read(len(_OLE_SIGNATURE))
-    if start == _OLE_SIGNATURE:
+        start = handle.read(len(OLE_SIGNATURE))
+    if start == OLE_SIGNATURE:
         # Only an OLE file needs the ``.doc`` reader and olefile.
         from kilin.sources.extensions import sources_doc
 
@@ -186,14 +182,9 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         _insert_notes(document)
         blocks = _block_texts(document.iter_inner_content())
     except _READ_ERRORS as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and error.errno is not None and not _source_access_error(error)
-            else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read Word file; it may be damaged or "
-            f"password-protected: {relative_path.as_posix()}"
+        raise _read_failure(
+            error, "Cannot read Word file; it may be damaged or "
+            f"password-protected: {relative_path.as_posix()}",
         ) from error
 
     text = _BLOCK_SEPARATOR.join(blocks)
@@ -511,27 +502,6 @@ def _cell_text(cell: _Cell) -> str:
         else:
             parts.append(block.text)
     return " ".join(" ".join(parts).split())
-
-
-def _plain_line(line: str) -> str:
-    """Escape a body line that Markdown would read as markup.
-
-    Parameters
-    ----------
-    line: str
-        One line of paragraph or table text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or code fence so
-        it cannot start a false section.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line
 
 
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:

@@ -76,12 +76,12 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from kilin.sources.extensions import _pdf_ocr
-from kilin.repository import _source_access_error
 from kilin.sources._extraction import OCR_MODES, _validate_page_records
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
     SourceUnit,
+    _read_failure,
     _source_unit,
 )
 
@@ -312,12 +312,8 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
     try:
         reader = PdfReader(target)
     except (OSError, PdfReadError) as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and not _source_access_error(error) else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read PDF: {relative_path.as_posix()}"
+        raise _read_failure(
+            error, f"Cannot read PDF: {relative_path.as_posix()}",
         ) from error
 
     if reader.is_encrypted:

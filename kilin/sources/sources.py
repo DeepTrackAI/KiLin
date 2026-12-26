@@ -98,6 +98,32 @@ class _SourceContentError(ValueError):
     """Signal expected invalid document content, not a broken reader."""
 
 
+def _read_failure(error: Exception, message: str) -> ValueError:
+    """Return the error for a file that its reader could not open.
+
+    Parameters
+    ----------
+    error: Exception
+        What the library for the format raised.
+    message: str
+        Message for the user, with the path of the file.
+
+    Returns
+    -------
+    ValueError
+        ``_SourceContentError`` if the file is damaged or cannot be accessed.
+        Libraries also raise an ``OSError`` without a number for a damaged
+        file. One with a number, such as too many open files, does not concern
+        the file, so it gives a plain ``ValueError``.
+
+    """
+
+    if (isinstance(error, OSError) and error.errno is not None
+            and not _source_access_error(error)):
+        return ValueError(message)
+    return _SourceContentError(message)
+
+
 @dataclass(frozen=True, slots=True)
 class SourceFile:
     """One repository file converted to text.
