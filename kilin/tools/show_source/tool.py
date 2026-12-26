@@ -73,14 +73,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import re
 from typing import Final
 
 from kilin._evidence_provenance import (
-    _chunk_evidence, _format_location, _has_structural_location,
+    _chunk_evidence, _has_structural_location,
     _html_as_code, _page_number, _source_location,
 )
 from kilin._model_completion import IncompleteModelResponse
@@ -97,7 +97,7 @@ from kilin.tools import (
     reject_unknown,
     require_source_services,
 )
-from kilin.tools._shared.earlier_turns import newest_listed
+from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
@@ -276,19 +276,12 @@ def run(
     focus_windows: list[str] = []
     historical: list[int] = []
     for index in items:
-        path = turn.paths[index]
-        page = turn.pages[index] if turn.pages else None
-        cell = turn.cells[index] if turn.cells else None
-        kind = turn.kinds[index] if turn.kinds else None
-        section = turn.sections[index] if turn.sections else None
-        symbol = turn.symbols[index] if turn.symbols else None
-        extraction = (turn.pdf_extractions[index]
-                      if turn.pdf_extractions else None)
-        first = turn.lines[index] if turn.lines else 0
+        saved = saved_passage(turn, index)
         sentences, focus, matched = _window(
-            services.chunks, path, first, turn.texts[index], clue,
-            settings.context_sentences, page=page, cell=cell,
-            kind=kind, section=section, pdf_extraction=extraction,
+            services.chunks, saved.path, saved.start_line, saved.text, clue,
+            settings.context_sentences, page=saved.page, cell=saved.cell,
+            kind=saved.kind, section=saved.section,
+            pdf_extraction=saved.pdf_extraction,
         )
         numbers = []
         chunks = {
@@ -310,7 +303,7 @@ def run(
                 windows.append(
                     (number, _source_location(chunk), chunk.text)
                 )
-                places.append(_source_location(chunk, name=path.name))
+                places.append(_source_location(chunk, name=saved.path.name))
             label = "; ".join(dict.fromkeys(places))
             cites = ", ".join(map(str, numbers))
             focus_windows.append(
@@ -319,38 +312,20 @@ def run(
         else:
             number = len(evidence) + 1
             numbers.append(number)
-            if not matched:
-                # Preserve the original saved excerpt and coordinates.
-                text = turn.texts[index]
-                first = max(1, first)
-                last = (turn.end_lines[index] if turn.end_lines else
-                        first + max(0, len(text.splitlines()) - 1))
-            else:
-                first = sentences[0].line if sentences else max(1, first)
-                last = sentences[-1].line if sentences else first
-                text = " ".join(sentence.text for sentence in sentences)
+            # A saved excerpt that is no longer indexed keeps its place.
+            if matched:
                 # A plain-text window has file lines; keep a unit kind only
                 # if all contributing chunks have the same kind.
                 kinds = {chunk.kind for chunk in chunks.values()}
-                kind = next(iter(kinds)) if len(kinds) == 1 else None
-                section = None
-                symbol = None
-            label = _format_location(
-                path, first, last, name=path.name, page=page, cell=cell,
-                kind=kind, section=section, symbol=symbol,
-                pdf_extraction=extraction,
-            )
-            prompt_label = label
-            evidence.append({
-                "citation": number, "path": path,
-                "start_line": first, "end_line": last, "symbol": symbol,
-                "text": text, "cell": cell,
-                **({"page": page} if page is not None else {}),
-                **({"kind": kind} if kind is not None else {}),
-                **({"section": section} if section is not None else {}),
-                **({"pdf_extraction": extraction}
-                   if extraction is not None else {}),
-            })
+                saved = replace(
+                    saved, start_line=sentences[0].line,
+                    end_line=sentences[-1].line,
+                    text=" ".join(sentence.text for sentence in sentences),
+                    kind=next(iter(kinds)) if len(kinds) == 1 else None,
+                    section=None, symbol=None,
+                )
+            prompt_label = label = saved.location()
+            evidence.append(saved.evidence(number))
             if not matched:
                 historical.append(number)
                 prompt_label += " (saved earlier evidence)"

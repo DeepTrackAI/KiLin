@@ -68,7 +68,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from kilin._evidence_provenance import _format_location
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
@@ -79,7 +78,7 @@ from kilin.tools import (
     partial_result,
     reject_unknown,
 )
-from kilin.tools._shared.earlier_turns import newest_listed
+from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
 from kilin.tools._shared.model_results import selected_numbers
 from kilin.tools._shared.planning import pack
 from . import _configuration as _config
@@ -257,43 +256,13 @@ def run(
     ]
     evidence = []
     for citation, number in enumerate(picked, start=1):
-        path = turn.paths[number - 1]
-        index = number - 1
-        line = turn.lines[index] if turn.lines else 0
-        page = turn.pages[index] if turn.pages else None
-        cell = turn.cells[index] if turn.cells else None
-        last = turn.end_lines[index] if turn.end_lines else line
-        kind = turn.kinds[index] if turn.kinds else None
-        section = turn.sections[index] if turn.sections else None
-        symbol = turn.symbols[index] if turn.symbols else None
-        extraction = (turn.pdf_extractions[index]
-                      if turn.pdf_extractions else None)
-        location = _format_location(
-            path, line, last, name=path.name, page=page, cell=cell,
-            kind=kind, section=section, symbol=symbol,
-            pdf_extraction=extraction,
-        )
+        saved = saved_passage(turn, number - 1)
         lines.append(
-            f"{citation}. {location}: "
+            f"{citation}. {saved.location()}: "
             f"“{items[number - 1][1]}” "
             f"[{citation}]"
         )
-        evidence.append(
-            {
-                "citation": citation,
-                "path": path,
-                "start_line": line,
-                "end_line": last,
-                "symbol": symbol,
-                "text": turn.texts[index],
-                "cell": cell,
-                **({"page": page} if page is not None else {}),
-                **({"kind": kind} if kind is not None else {}),
-                **({"section": section} if section is not None else {}),
-                **({"pdf_extraction": extraction}
-                   if extraction is not None else {}),
-            }
-        )
+        evidence.append(saved.evidence(citation))
     if not picked:
         lines.append(
             _WORDS.NONE_SO_FAR

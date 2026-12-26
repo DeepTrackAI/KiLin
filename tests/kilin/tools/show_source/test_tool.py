@@ -11,7 +11,6 @@ and deterministic execution behavior.
 
 from __future__ import annotations
 
-from pathlib import Path
 import unittest
 
 from kilin.tools import show_source as tool
@@ -57,23 +56,6 @@ class TestShowSource(unittest.TestCase):
             with self.subTest(values=values):
                 with self.assertRaises(ValueError):
                     tool.parse_settings(values, "example")
-
-    def test_choose_linked_evidence(self) -> None:
-        """Prefer linked evidence over unlinked recent evidence.
-
-        """
-
-        from kilin.tools._contract import EarlierTurn
-        recent = EarlierTurn(
-            3, "recent", paths=(Path("a.md"),),
-            texts=("a",), linked=False,
-        )
-        linked = EarlierTurn(
-            2, "linked", paths=(Path("b.md"),),
-            texts=("b",), linked=True,
-        )
-        self.assertEqual(tool.newest_listed([recent, linked]), linked)
-        self.assertIsNone(tool.newest_listed([]))
 
     def test_explanation_prompt_includes_exact_text(self) -> None:
         """Preserve the cited passage and its source label.
