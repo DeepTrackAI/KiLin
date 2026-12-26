@@ -82,6 +82,10 @@ PROJECT_BEHAVIOR_FILE: Final[str] = "project_behavior.json"
 _FORMAT: Final[str] = "project-behavior"
 _DELETE: Final[dict[str, bool]] = {"$delete": True}
 _MAX_BYTES: Final[int] = 1_048_576
+# Parts of the file, each one with the changes of one kind of settings.
+_SECTIONS: Final[tuple[str, ...]] = (
+    "global", "intents", "capabilities", "memory",
+)
 _GLOBAL_FIELDS: Final[frozenset[str]] = frozenset((
     "description", "system_prompt", "answer_guidance",
     "conditional_prompts", "conditional_answer_guidance",
@@ -195,6 +199,31 @@ def _memory_values(definition: ProjectType) -> dict[str, object]:
     }
 
 
+def _source_limit_values(intent: Intent) -> dict[str, object]:
+    """Return how much evidence a search by sources can take.
+
+    Parameters
+    ----------
+    intent: Intent
+        Packaged or effective intent.
+
+    Returns
+    -------
+    dict[str, object]
+        Limits under the names of the project type schema.
+
+    """
+
+    limits = intent.source_limits()
+    return {
+        "max_sources": limits.max_sources,
+        "passages_per_source": limits.passages_per_source,
+        "max_passages": limits.max_passages,
+        "evidence_tokens": limits.max_tokens,
+        "coverage": limits.coverage,
+    }
+
+
 def _intent_memory_values(intent: Intent) -> dict[str, object]:
     """Return the per-intent indexing and memory-search policy.
 
@@ -248,14 +277,8 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         and intent.retrieval_strategy == "source_first"
         and intent.tool is None
     ):
-        limits = intent.source_limits()
         retrieval.update({
-            "max_sources": limits.max_sources,
-            "passages_per_source": limits.passages_per_source,
-            "max_passages": limits.max_passages,
-            "evidence_tokens": limits.max_tokens,
-            "coverage": limits.coverage,
-            "grouped": intent.grouped,
+            **_source_limit_values(intent), "grouped": intent.grouped,
         })
     return {
         "description": intent.description,
@@ -348,7 +371,7 @@ def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
     """
 
     global_values = _check_keys(
-        saved.get("global", {}), _GLOBAL_FIELDS, "Behavior global settings"
+        saved["global"], _GLOBAL_FIELDS, "Behavior global settings"
     )
     for key in ("conditional_prompts", "conditional_answer_guidance"):
         if key in global_values and global_values[key] != _DELETE:
@@ -357,14 +380,13 @@ def _check_override_shape(saved: dict, defaults: ProjectType) -> None:
     if "history" in global_values and global_values["history"] != _DELETE:
         _check_global_history(global_values["history"])
     _check_keys(
-        saved.get("capabilities", {}), _CAPABILITY_FIELDS,
+        saved["capabilities"], _CAPABILITY_FIELDS,
         "Behavior indexing capabilities",
     )
     _check_keys(
-        saved.get("memory", {}), _MEMORY_FIELDS,
-        "Behavior conversation memory",
+        saved["memory"], _MEMORY_FIELDS, "Behavior conversation memory",
     )
-    intents = saved.get("intents", {})
+    intents = saved["intents"]
     _check_keys(intents, frozenset(defaults.intents), "Behavior intents")
     for name, value in intents.items():
         fields = _check_keys(
@@ -468,12 +490,7 @@ def _state(root: Path, type_id: str) -> tuple[dict, str]:
 
     path = root / PROJECT_BEHAVIOR_FILE
     if not path.exists() and not path.is_symlink():
-        return {
-            "global": {}, "intents": {}, "capabilities": {},
-            "memory": {},
-        }, (
-            sha256(b"").hexdigest()
-        )
+        return {name: {} for name in _SECTIONS}, sha256(b"").hexdigest()
     if path.is_symlink() or not path.is_file():
         raise ValueError("Project behavior must be a regular project file.")
     if path.stat().st_size > _MAX_BYTES:
@@ -487,16 +504,13 @@ def _state(root: Path, type_id: str) -> tuple[dict, str]:
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("Project behavior file is not valid UTF-8 JSON.") \
             from error
-    expected = frozenset((
-        "format", "project_type_id", "global", "intents",
-        "capabilities", "memory",
-    ))
+    expected = frozenset(("format", "project_type_id", *_SECTIONS))
     _check_keys(saved, expected, "Project behavior")
     if saved.get("format") != _FORMAT:
         raise ValueError("Unsupported project behavior format.")
     if set(saved) != expected:
         raise ValueError("Project behavior has missing required settings.")
-    if saved.get("project_type_id") != type_id:
+    if saved["project_type_id"] != type_id:
         raise ValueError("Project behavior belongs to another project type.")
     _check_override_shape(saved, project_type(type_id))
     return saved, sha256(raw).hexdigest()
@@ -518,11 +532,11 @@ def _merged_overrides(saved: dict) -> dict:
     """
 
     result = {
-        **saved.get("global", {}),
-        "capabilities": saved.get("capabilities", {}),
-        "intents": saved.get("intents", {}),
+        **saved["global"],
+        "capabilities": saved["capabilities"],
+        "intents": saved["intents"],
     }
-    memory = dict(saved.get("memory", {}))
+    memory = dict(saved["memory"])
     if "exclude_disliked_answers" in memory:
         history = result.get("history", {})
         if history == _DELETE:
@@ -556,9 +570,7 @@ def _resolved(root: Path, type_id: str) -> tuple[ProjectType, str]:
     """
 
     saved, revision = _state(root, type_id)
-    if not any(saved.get(key) for key in (
-        "global", "intents", "capabilities", "memory"
-    )):
+    if not any(saved[name] for name in _SECTIONS):
         return project_type(type_id), revision
     raw = project_type_raw(type_id)
     return _parse_project_type(
@@ -633,30 +645,38 @@ def project_behavior_settings(directory: str | Path) -> dict[str, object]:
                     ),
                     "defaults": _intent_memory_values(intent),
                 },
-                "source_first_defaults": {
-                    "max_sources": (
-                        effective.intents[intent_id]
-                        .source_limits().max_sources
-                    ),
-                    "passages_per_source": (
-                        effective.intents[intent_id]
-                        .source_limits().passages_per_source
-                    ),
-                    "max_passages": (
-                        effective.intents[intent_id]
-                        .source_limits().max_passages
-                    ),
-                    "evidence_tokens": (
-                        effective.intents[intent_id].source_limits().max_tokens
-                    ),
-                    "coverage": (
-                        effective.intents[intent_id].source_limits().coverage
-                    ),
-                },
+                "source_first_defaults": _source_limit_values(
+                    effective.intents[intent_id]
+                ),
             }
             for intent_id, intent in defaults.intents.items()
         ],
     }
+
+
+def _with_intent(intents: dict, intent_id: str, own: dict) -> dict:
+    """Return the changes of all intents after one of them was edited.
+
+    Parameters
+    ----------
+    intents: dict
+        Changes by intent ID.
+    intent_id: str
+        Edited intent.
+    own: dict
+        All its changes, empty if it has none.
+
+    Returns
+    -------
+    dict
+        New mapping, without this intent if it has no changes.
+
+    """
+
+    changed = {**intents, intent_id: own}
+    if not own:
+        del changed[intent_id]
+    return changed
 
 
 def save_project_behavior(
@@ -701,7 +721,7 @@ def save_project_behavior(
     project = open_project(directory)
     defaults = project_type(project.profile.type_id)
     saved, revision = _state(project.root, defaults.id)
-    before = json.loads(json.dumps(saved))
+    before = deepcopy(saved)
     if expected_revision is not None and expected_revision != revision:
         raise ValueError(
             "Project behavior changed since it was loaded. Reload and "
@@ -717,8 +737,7 @@ def save_project_behavior(
             values["conditional_answer_guidance"], "Global",
         )
         history = _check_global_history(values["history"])
-        # Older callers may save only recent_turns. Preserve any settings
-        # they cannot edit; explicit restore uses the complete defaults.
+        # A caller can leave out the compact context, which then stays.
         default_values = _global_values(defaults)
         current = _merge(default_values, saved["global"]).get(
             "history", {}
@@ -750,35 +769,23 @@ def save_project_behavior(
                     "Intent history")
         _check_keys(values["retrieval"], _RETRIEVAL_FIELDS,
                     "Intent retrieval")
-        changed = _diff(_intent_values(defaults.intents[intent_id]), values)
-        intents = dict(saved.get("intents", {}))
-        # The existing GUI edits ordinary intent settings without touching
-        # the separately owned memory policy saved for the same intent.
-        memory = intents.get(intent_id, {}).get("memory")
-        updated = dict(changed)
+        own = _diff(_intent_values(defaults.intents[intent_id]), values)
+        # The memory of an intent has its own editor and stays as it is.
+        memory = saved["intents"].get(intent_id, {}).get("memory")
         if memory:
-            updated["memory"] = memory
-        if updated:
-            intents[intent_id] = updated
-        else:
-            intents.pop(intent_id, None)
-        saved["intents"] = intents
+            own["memory"] = memory
+        saved["intents"] = _with_intent(saved["intents"], intent_id, own)
     elif scope == "intent_memory" and intent_id in defaults.intents:
         if set(values) != _INTENT_MEMORY_FIELDS:
             raise ValueError("Supply all intent memory fields.")
-        intents = dict(saved.get("intents", {}))
-        updated = dict(intents.get(intent_id, {}))
-        updated.pop("memory", None)
-        changed = _diff(
+        own = dict(saved["intents"].get(intent_id, {}))
+        own.pop("memory", None)
+        memory = _diff(
             _intent_memory_values(defaults.intents[intent_id]), values
         )
-        if changed:
-            updated["memory"] = changed
-        if updated:
-            intents[intent_id] = updated
-        else:
-            intents.pop(intent_id, None)
-        saved["intents"] = intents
+        if memory:
+            own["memory"] = memory
+        saved["intents"] = _with_intent(saved["intents"], intent_id, own)
     else:
         raise ValueError(
             "Choose a global, indexing, memory, or intent editor."
@@ -789,10 +796,7 @@ def save_project_behavior(
     state = {
         "format": _FORMAT,
         "project_type_id": defaults.id,
-        "global": saved["global"],
-        "intents": saved["intents"],
-        "capabilities": saved.get("capabilities", {}),
-        "memory": saved.get("memory", {}),
+        **{name: saved[name] for name in _SECTIONS},
     }
     content = json.dumps(state, indent=2, ensure_ascii=False) + "\n"
     if len(content.encode("utf-8")) > _MAX_BYTES:
