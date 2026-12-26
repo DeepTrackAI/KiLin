@@ -407,17 +407,9 @@ def _event_differences(data: dict, inventory: dict) -> list[dict]:
                 for item in inventory["differences"]]
     for op in data["operations"]:
         local = {side: Counter() for side in sides}
-        if not isinstance(op.get("stages"), list):
-            return fallback
         for stage in op["stages"]:
-            name = stage.get("event_type")
             for side in sides:
-                count = (stage.get(side) or {}).get("count")
-                if (not isinstance(name, str) or type(count) is not int
-                        or count < 0):
-                    # No reliable operation-level attribution is possible.
-                    return fallback
-                local[side][name] += count
+                local[side][stage["event_type"]] += stage[side]["count"]
         for side in sides:
             counted[side].update(local[side])
         for name in sorted(local["original"].keys() |
@@ -426,7 +418,7 @@ def _event_differences(data: dict, inventory: dict) -> list[dict]:
             if a != b:
                 result.append({"event_type": name, "original": a,
                                "replayed": b,
-                               "sequence": op.get("original_sequence")})
+                               "sequence": op["original_sequence"]})
     remainder = {}
     for side in sides:
         remainder[side] = Counter(inventory["counts"][side])
@@ -478,25 +470,21 @@ def _tool_finding(tools: dict) -> tuple[str, str] | None:
         Diagnostic code and concise comparison, when attention is warranted.
 
     """
-    outcomes = tools.get("outcomes", {})
-    transition = tools.get("transition")
-    states = [outcomes.get(side, {}).get("status")
-              for side in ("original", "replayed")]
-    failed = [side for side, state in zip(("original", "replayed"), states)
-              if state == "incomplete"]
+    outcomes, transition = tools["outcomes"], tools["transition"]
+    states = [outcomes[side]["status"] for side in ("original", "replayed")]
     labels = {
         "incomplete_reproduced": "Incomplete outcome reproduced",
         "potential_regression": "Potential regression: complete to incomplete",
         "possible_improvement": "Changed outcome: incomplete to complete",
         "changed": "Recorded tool applicability or outcome changed",
     }
-    if transition in labels or failed:
+    if transition in labels or "incomplete" in states:
         label = labels.get(transition, "Incomplete recorded result")
         reasons = []
         for side, outcome in outcomes.items():
-            completion = outcome.get("completion") or {}
-            reason = completion.get("reason") or outcome.get("finish_reason")
-            items = outcome.get("incomplete_items") or completion.get(
+            completion = outcome["completion"]
+            reason = completion.get("reason") or outcome["finish_reason"]
+            items = outcome["incomplete_items"] or completion.get(
                 "incomplete_items") or []
             item_reasons = sorted({item["reason"] for item in items
                                    if isinstance(item, dict) and isinstance(
@@ -568,7 +556,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
         elif entry.get("status") == "retained" and row.get("render_requested"):
             add("review", f"notebook.{kind}.retained",
                 "Existing notebook retained; not pre-executed.")
-    execution = (data or {}).get("replay_execution", {})
+    execution = {} if data is None else data["replay_execution"]
     action = row.get("replay_execution") or {}
     # Retained diagnostics must not be relabeled as strict executions.
     receipts = [item.get("recorded", item) for item in (action, execution)]
@@ -586,23 +574,17 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
     if data is None:
         return issues
     alignment = data["alignment"]
-    inspection = data.get("inspection", data.get("batch_inspection"))
-    if (isinstance(inspection, dict) and
-            inspection.get("status") == "inspection_only" and
-            alignment.get("status") == "diverged"):
-        add("info", "alignment.inspection", inspection["message"])
-    elif alignment.get("status") not in ("complete", "diagnostic"):
-        add("critical", "alignment", alignment.get("reason") or
-            alignment.get("status"))
-    receipt = data.get("reference_publication", {})
-    if receipt.get("status") == "inspection_only":
+    if data["inspection"] is not None:
+        add("info", "alignment.inspection", data["inspection"]["message"])
+    elif alignment["status"] not in ("complete", "diagnostic"):
+        add("critical", "alignment", alignment["reason"])
+    receipt = data["reference_publication"]
+    if receipt["status"] == "inspection_only":
         add("info", "reference.inspection",
             "Published reference retained; inspection sessions appended.")
-    elif receipt.get("status") in ("changed", "extended", "error"):
-        add("review", "reference." + receipt["status"],
-            receipt.get("message"))
-    execution = data.get("replay_execution", {})
-    for observation in (row.get("replay_execution", {}), execution):
+    elif receipt["status"] in ("changed", "extended", "error"):
+        add("review", "reference." + receipt["status"], receipt["message"])
+    for observation in (action, execution):
         status = observation.get("status")
         match = observation.get("reference_match")
         if status in ("changed", "error") or match in ("changed", "error"):
@@ -610,96 +592,92 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
                 "Execution receipt or recorded reference prefix differs.")
             break
     for hint in receipt.get("coverage", []):
-        if isinstance(hint, str) and hint.startswith("REVIEW:"):
+        if hint.startswith("REVIEW:"):
             add("info", "generator.coverage",
                 "Reference at publication: " + hint)
     for side in ("original", "replayed"):
         workspace = data[side]
-        if workspace.get("valid") is not True:
+        if not workspace["valid"]:
             add("critical", f"{side}.invalid", "Recording is not valid.")
         for field, level in (("validation_issues", "critical"),
                              ("validation_warnings", "review")):
-            for issue in workspace.get(field, []):
-                severity = ("info" if issue.get("code") in (
+            for issue in workspace[field]:
+                severity = ("info" if issue["code"] in (
                     "recording.limit", "environment.difference") else level)
-                add(severity, f'{side}.{issue.get("code")}',
-                    issue.get("message"), issue.get("sequence"), side=side)
-    for issue in data.get("report_issues", []):
+                add(severity, f'{side}.{issue["code"]}',
+                    issue["message"], issue["sequence"], side=side)
+    for issue in data["report_issues"]:
         add("critical", "report.issue", issue)
-    evaluation = data.get("embedding_evaluation", {})
-    if evaluation.get("error"):
+    evaluation = data["embedding_evaluation"]
+    if evaluation["error"]:
         add("review", "embedding.error", evaluation["error"])
-    if alignment.get("status") != "complete":
+    if alignment["status"] != "complete":
         # The matched prefix is not evidence of a complete execution.
         add("info", "alignment.coverage", "Only reliable pairs are shown.")
     for op in data["operations"]:
-        seq = op.get("original_sequence")
-        for issue in op.get("issues", []):
+        seq = op["original_sequence"]
+        for issue in op["issues"]:
             add("critical", "operation.issue", issue, seq)
-        for diff in op.get("settings_differences", []):
+        for diff in op["settings_differences"]:
             add("review", "settings.difference", diff, seq)
-        for pair in op.get("plugin_provenance", []):
+        for pair in op["plugin_provenance"]:
             if pair["status"] == "changed":
                 add("review", "plugin.environment.difference", pair, seq)
-        for stage in op.get("stages", []):
+        for stage in op["stages"]:
             for side in ("original", "replayed"):
-                statuses = (stage.get(side) or {}).get("statuses", {})
-                for status, count in statuses.items():
-                    if count and status in {"error", "failed", "cancelled",
-                                            "aborted", "interrupted"}:
+                for status, count in stage[side]["statuses"].items():
+                    if status in {"error", "failed", "cancelled", "aborted",
+                                  "interrupted"}:
                         # These are intermediate events in a matched valid
                         # command. Blocking command failures are handled by
                         # recording validation/alignment above.
                         add("review", "stage.failure",
-                            f'{side}: {stage.get("event_type")} '
+                            f'{side}: {stage["event_type"]} '
                             f'{status} ({count})', seq)
-        question = op.get("question")
-        for context in op.get("context", []):
-            kind = context.get("event_type")
-            for issue in context.get("issues", []):
+        for context in op["context"]:
+            kind = context["event_type"]
+            for issue in context["issues"]:
                 add("review", "context.unavailable", issue, seq)
-            if context.get("identity_equal") is False:
+            if context["identity_equal"] is False:
                 if kind == "history.selection.result":
-                    flags = context.get("selection_equal", {})
-                    different = [key for key, equal in flags.items()
+                    different = [key for key, equal
+                                 in context["selection_equal"].items()
                                  if equal is False]
                     add("review", "context.history", ", ".join(different),
                         seq)
                 else:
                     add("review", "context.identity", kind, seq)
-            elif context.get("identity_equal") is None and not context.get(
-                    "issues"):
+            elif context["identity_equal"] is None and not context["issues"]:
                 add("review", "context.unavailable", kind, seq)
-        for ranking in op.get("rankings", []):
-            for issue in ranking.get("issues", []):
+        for ranking in op["rankings"]:
+            for issue in ranking["issues"]:
                 add("review", "ranking.issue", issue, seq)
-            overlap = ranking.get("overlap") or {}
-            jaccard = overlap.get("jaccard")
-            if type(jaccard) in (int, float) and jaccard < 1:
+            jaccard = (ranking["overlap"] or {}).get("jaccard")
+            if jaccard is not None and jaccard < 1:
                 add("review", "ranking.difference",
-                    f'{ranking.get("event_type")}: {jaccard:.4f}', seq)
-        for call in op.get("model_calls") or []:
-            old, new = call.get("original"), call.get("replayed")
+                    f'{ranking["event_type"]}: {jaccard:.4f}', seq)
+        for call in op["model_calls"] or []:
+            old, new = call["original"], call["replayed"]
             if (old is None) != (new is None):
                 add("review", "model_call.difference",
-                    f'{call.get("stage")}: unmatched call', seq)
+                    f'{call["stage"]}: unmatched call', seq)
             for side, entry in (("original", old), ("replayed", new)):
-                if isinstance(entry, dict) and entry.get("issue"):
+                if entry is not None and entry.get("issue"):
                     add("review", "model_call.issue",
                         f'{side}: {entry["issue"]}', seq)
-            flags = call.get("inference", {})
-            label = f'{call.get("stage")} #{call.get("occurrence")}'
+            flags = call["inference"]
+            label = f'{call["stage"]} #{call["occurrence"]}'
             changed = [key for key in ("model_equal", "settings_equal",
                                        "finish_reason_equal")
-                       if flags.get(key) is False]
-            if (flags.get("rendered_prompt_equal") is True and
-                    flags.get("input_token_count_equal") is False):
+                       if flags[key] is False]
+            if (flags["rendered_prompt_equal"] is True and
+                    flags["input_token_count_equal"] is False):
                 changed.append("input_token_count_equal")
             if changed:
                 add("review", "model_call.configuration",
                     f'{label}: {", ".join(changed)}', seq)
-            category = flags.get("conditional_category")
-            if flags.get("output_equal") is False:
+            category = flags["conditional_category"]
+            if flags["output_equal"] is False:
                 if category == "zero_temperature":
                     add("review", "model_call.conditional_output",
                         f"{label}: different output with identical recorded "
@@ -708,38 +686,31 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
                     add("info", "model_call.stochastic_output",
                         f"{label}: output differs at nonzero temperature.",
                         seq)
-        if not isinstance(question, dict):
+        if "question" not in op:
             continue
-        for issue in question.get("issues", []):
+        question = op["question"]
+        for issue in question["issues"]:
             add("critical", "question.issue", issue, seq)
-        tools = question.get("tool_comparison")
-        if isinstance(tools, dict):
-            if tools.get("functional_equal") is False:
-                add("review", "question.tool", "Functional results differ.",
-                    seq)
-            finding = _tool_finding(tools)
-            if finding is not None:
-                add("review", *finding, seq)
-            ordinary = [side for side in ("original", "replayed")
-                        if tools.get("outcomes", {}).get(side, {}).get(
-                            "status") in ("not_applicable", "unknown") and
-                        _incomplete_answer(
-                            (question.get("completion") or {}).get(side),
-                            (question.get("finish_reason") or {}).get(side))]
-            if ordinary:
-                add("review", "answer.incomplete",
-                    "Incomplete saved answer: " + ", ".join(ordinary), seq)
-        fields = ("intent", "retrieval_mode", "completion",
-                  "finish_reason", "interactions")
-        if not isinstance(tools, dict):
-            fields += ("tool",)
-        for field in fields:
-            pair = question.get(field) or {}
-            if ("original" in pair and "replayed" in pair and
-                    pair["original"] != pair["replayed"]):
+        tools = question["tool_comparison"]
+        if not tools["functional_equal"]:
+            add("review", "question.tool", "Functional results differ.", seq)
+        finding = _tool_finding(tools)
+        if finding is not None:
+            add("review", *finding, seq)
+        ordinary = [side for side in ("original", "replayed")
+                    if tools["outcomes"][side]["status"] in (
+                        "not_applicable", "unknown") and _incomplete_answer(
+                            question["completion"][side],
+                            question["finish_reason"][side])]
+        if ordinary:
+            add("review", "answer.incomplete",
+                "Incomplete saved answer: " + ", ".join(ordinary), seq)
+        for field in ("intent", "retrieval_mode", "completion",
+                      "finish_reason", "interactions"):
+            if question[field]["original"] != question[field]["replayed"]:
                 add("review", f"question.{field}",
                     "Recorded observations differ.", seq)
-        evidence = question.get("evidence") or {}
+        evidence = question["evidence"] or {}
         citations = evidence.get("citations") or {}
         for side in ("original", "replayed"):
             if citations.get(f"{side}_unresolved"):
@@ -747,52 +718,47 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
                     f"{side}: {citations[f'{side}_unresolved']}", seq)
         for name, item in (("evidence", evidence), ("citation", citations)):
             overlap = item.get("overlap") or {}
-            structural = overlap.get("structural_jaccard",
-                                     overlap.get("jaccard"))
-            if type(structural) in (int, float) and structural < 1:
+            structural = overlap.get("structural_jaccard")
+            if structural is not None and structural < 1:
                 detail = f"Structural passage overlap: {structural:.4f}"
-                if "structural_jaccard" not in overlap:
-                    detail = f"Legacy passage overlap: {structural:.4f}"
                 for level in ("content", "source"):
-                    value = overlap.get(f"{level}_jaccard")
-                    if type(value) in (int, float):
+                    value = overlap[f"{level}_jaccard"]
+                    if value is not None:
                         detail += f"; {level}: {value:.4f}"
                 add("review", f"{name}.difference", detail, seq)
         if (question.get("remembered") or {}).get("equal") is False:
             add("review", "remembered.difference",
                 "KíLín was given other things to remember.", seq)
-        if (question.get("answer") or {}).get("normalized_equal") is False:
+        if not question["answer"]["normalized_equal"]:
             add("info", "answer.difference", "Visible answers differ.", seq)
-    for directory, inventory in data.get("files", {}).items():
+    for directory, inventory in data["files"].items():
         for side in ("original", "replayed"):
-            for issue in (inventory.get(side) or {}).get("issues", []):
+            for issue in inventory[side]["issues"]:
                 add("critical", "files.inventory",
                     f"{side}: {directory}: {issue}")
-        changes = inventory.get("changes") or {}
+        changes = inventory["changes"] or {}
         if any(changes.get(key) for key in ("added", "removed", "changed")):
             add("review", "files.difference", f"{directory}: files differ.")
-    for item in data.get("final_state", {}).get("conversations", []):
+    for item in data["final_state"]["conversations"]:
         for field in ("name_equal", "lineage_equal", "archival_equal",
                       "turn_prefix_equal", "kept_out_equal",
                       "remembered_equal"):
             if item.get(field) is False:
-                origins = item.get("name_origin", {})
                 generated = (field == "name_equal" and
-                             origins.get("original") == "generated" and
-                             origins.get("replayed") == "generated")
+                             set(item["name_origin"].values()) == {
+                                 "generated"})
                 add("info" if generated else "review", "state.difference",
                     field)
-    for item in data.get("final_state", {}).get("feedback", []):
-        if item.get("equal") is False:
+    for item in data["final_state"]["feedback"]:
+        if not item["equal"]:
             add("review", "state.feedback", "Mapped feedback differs.")
     events = event_inventory(data)
     if events["complete"]:
         for item in _event_differences(data, events):
             # A runtime message is a diagnostic, not a failed command.
             level = ("info" if (item["event_type"] == "runtime.output" or
-                     item["event_type"] in data.get(
-                         "expected_event_differences", []) or
-                     alignment.get("status") != "complete") else "review")
+                     item["event_type"] in data["expected_event_differences"]
+                     or alignment["status"] != "complete") else "review")
             location = (
                 "Workspace total (operation attribution unavailable): "
                 if item.get("attribution") == "unavailable" else
@@ -801,28 +767,27 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
             add(level, "events.difference", location +
                 f'{item["event_type"]}: {item["original"]} -> '
                 f'{item["replayed"]}', item.get("sequence"))
-    elif alignment.get("status") == "complete":
+    elif alignment["status"] == "complete":
         add("review", "events.coverage", "Full event counts unavailable.")
     # A missing or invalid replay does not suppress independently saved
     # tool outcomes. Do not duplicate already aligned questions.
     for side in ("original", "replayed"):
-        paired = {op["question"].get(side + "_turn_uuid")
-                  for op in data["operations"] if op.get("question")}
-        for question in data[side].get("saved_questions", []):
-            if question.get("turn_uuid") in paired:
+        paired = {op["question"][side + "_turn_uuid"]
+                  for op in data["operations"] if "question" in op}
+        for question in data[side]["saved_questions"]:
+            if question["turn_uuid"] in paired:
                 continue
-            status = question.get("tool_outcome", {}).get("status")
+            status = question["tool_outcome"]["status"]
             if status == "incomplete":
                 add("review", "capability.incomplete", f"{side}: "
                     "independently observed incomplete result.",
-                    question.get("sequence"), side=side)
-            elif status in ("not_applicable", "unknown", None) and (
-                    _incomplete_answer(
-                        question.get("completion"),
-                        question.get("finish_reason"))):
+                    question["sequence"], side=side)
+            elif status in ("not_applicable", "unknown") and (
+                    _incomplete_answer(question["completion"],
+                                       question["finish_reason"])):
                 add("review", "answer.incomplete", f"{side}: "
                     "independently observed incomplete answer.",
-                    question.get("sequence"), side=side)
+                    question["sequence"], side=side)
     return issues
 
 
@@ -845,13 +810,13 @@ def group_issues(issues, data):
 
     """
     groups = {}
-    missing = bool(data and not data["replayed"].get("valid") and
-                   data["replayed"].get("event_count") == 0)
-    original_invalid = bool(data and not data["original"].get("valid"))
-    operations = {op["original_sequence"]: op for op in
-                  (data or {}).get("operations", [])}
+    missing = data is not None and (not data["replayed"]["valid"] and
+                                    data["replayed"]["event_count"] == 0)
+    original_invalid = data is not None and not data["original"]["valid"]
+    operations = {} if data is None else {
+        op["original_sequence"]: op for op in data["operations"]}
     questions = {op["original_sequence"]: i for i, op in enumerate(
-        (op for op in operations.values() if op.get("question")), 1)}
+        (op for op in operations.values() if "question" in op), 1)}
     for i, issue in enumerate(issues):
         code, seq = issue["code"], issue["sequence"]
         key = (issue["severity"], code, i)
@@ -961,9 +926,6 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
                 result = experiment.compare(destination=destination,
                                             **evaluation)
                 data = result.data
-                row["reference_publication"] = data.get(
-                    "reference_publication", {"status": "unavailable"})
-                row["inspection"] = data.get("inspection")
                 row["snapshot"] = "current"
                 row["alignment"] = data["alignment"]["status"]
             except Exception as error:
@@ -1108,12 +1070,9 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
                 row["snapshot_error"] = str(error)
         if data is not None:
             try:
-                row["inspection"] = data.get(
-                    "inspection", data.get("batch_inspection"))
-                row["reference_publication"] = data.get(
-                    "reference_publication", {"status": "unavailable"})
-                row["comparison_replay_execution"] = data.get(
-                    "replay_execution", {"status": "unavailable"})
+                row["inspection"] = data["inspection"]
+                row["reference_publication"] = data["reference_publication"]
+                row["comparison_replay_execution"] = data["replay_execution"]
                 matched = data["alignment"]["matched_operations"]
                 questions = data["summary"]["questions"]
                 if any(type(n) is not int or n < 0
@@ -1128,7 +1087,7 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
                                  for category in ("evidence", "citation")
                                  for level in ("structural", "content",
                                                "source"))):
-                    row[metric] = data["summary"].get(metric)
+                    row[metric] = data["summary"][metric]
                 # Ensure the snapshot is serializable before exposing it
                 # to either notebook or the compiled dashboard.
                 _canonical_json(data)

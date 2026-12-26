@@ -305,7 +305,8 @@ class TestInferenceAndPerformance(unittest.TestCase):
         rows = [{"original": a, "replayed": a, "inference": flags},
                 {"original": a, "replayed": a, "inference": absent},
                 {"original": b, "replayed": b, "inference": stochastic},
-                {"original": None, "replayed": b}]
+                {"original": None, "replayed": b,
+                 "inference": inference_comparison(None, b, {})}]
         summary = inference_summary([{"model_calls": rows},
                                      {"model_calls": None}])
         self.assertEqual(summary["paired_calls"], 3)

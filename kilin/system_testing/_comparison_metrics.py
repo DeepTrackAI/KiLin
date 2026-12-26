@@ -814,31 +814,47 @@ def inference_summary(operations: list[dict]) -> dict:
         Model calls outside matched commands are not included.
 
     """
-    rows = [row for op in operations for row in op.get("model_calls") or []]
-    sides = {side: sum(isinstance(row.get(side), dict) and
-                       row[side].get("input_sequence") is not None
-                       for row in rows) for side in ("original", "replayed")}
-    paired = [row for row in rows if all(
-        isinstance(row.get(side), dict) and
-        row[side].get("input_sequence") is not None
-        for side in ("original", "replayed"))]
+    def has_input(row: dict, side: str) -> bool:
+        """Tell whether the input of one side of a call was recorded.
+
+        Parameters
+        ----------
+        row: dict
+            Compared model call.
+        side: str
+            ``"original"`` or ``"replayed"``.
+
+        Returns
+        -------
+        bool
+            False also for a call that only the other side made.
+
+        """
+        return (row[side] is not None
+                and row[side]["input_sequence"] is not None)
+
+    rows = [row for op in operations for row in op["model_calls"] or []]
+    sides = {side: sum(has_input(row, side) for row in rows)
+             for side in ("original", "replayed")}
+    paired = [row for row in rows
+              if has_input(row, "original") and has_input(row, "replayed")]
     result = {"input_calls": sides, "paired_calls": len(paired),
               "unpaired_inputs": {s: n - len(paired)
                                   for s, n in sides.items()},
               "unavailable_operations": sum(
-                  op.get("model_calls") is None for op in operations),
+                  op["model_calls"] is None for op in operations),
               "agreement": {}, "conditional": {}}
-    diagnostics = [row.get("inference", {}) for row in paired]
+    diagnostics = [row["inference"] for row in paired]
     for key in _INFERENCE_FLAGS:
-        values = [d[key] for d in diagnostics if type(d.get(key)) is bool]
+        values = [d[key] for d in diagnostics if d[key] is not None]
         result["agreement"][key] = {"equal": sum(values),
                                      "available": len(values),
                                      "total": len(paired)}
     for key in _CONDITIONAL:
         eligible = [d for d in diagnostics
-                    if d.get("conditional_category") == key]
+                    if d["conditional_category"] == key]
         outputs = [d["output_equal"] for d in eligible
-                   if type(d.get("output_equal")) is bool]
+                   if d["output_equal"] is not None]
         result["conditional"][key] = {
             "identical_inputs": len(eligible),
             "available_outputs": len(outputs),

@@ -13,6 +13,7 @@ from kilin.system_testing._first_divergence import (
 from kilin.system_testing._plugin_provenance import compare_plugins
 from kilin.system_testing.timeline import TimelineOperation
 from kilin.system_testing.traces import TraceEvent
+from tests.kilin.system_testing._analysis_support import operation
 
 
 class _Operation:
@@ -36,8 +37,9 @@ def _call(stage, start, end, **flags):
             "inference": {"model_equal": True, "settings_equal": True,
                           "rendered_prompt_equal": True,
                           "input_token_count_equal": True,
+                          "normalized_structured_prompt_equal": None,
                           "output_equal": True, "finish_reason_equal": True,
-                          **flags}}
+                          "conditional_category": None, **flags}}
 
 
 def _plugin_event(scope, sequence, digest, name="example"):
@@ -81,11 +83,11 @@ class TestFirstDivergence(unittest.TestCase):
     """Check chronological attribution, uncertainty and propagation notes."""
 
     def test_prompt_precedes_later_output_in_unsorted_calls(self):
-        row = {"model_calls": [
+        row = operation(1, model_calls=[
             _call("answer", 20, 21, output_equal=False),
             _call("router", 10, 11, rendered_prompt_equal=False,
                   normalized_structured_prompt_equal=True),
-        ]}
+        ])
         d = operation_divergence(row, _Operation([]), _Operation([]))
         self.assertEqual(d["first"]["category"], "model_prompt")
         self.assertEqual(d["first"]["original_sequence"], 10)
@@ -95,10 +97,9 @@ class TestFirstDivergence(unittest.TestCase):
 
     def test_context_precedes_model_and_unavailable_is_not_equal(self):
         stage = "history.selection.result"
-        row = {"context": [{"event_type": stage, "occurrence": 1,
-                            "identity_equal": False}],
-               "model_calls": [_call("answer", 20, 21,
-                                     rendered_prompt_equal=None)]}
+        row = operation(1, context=[
+            {"event_type": stage, "occurrence": 1, "identity_equal": False},
+        ], model_calls=[_call("answer", 20, 21, rendered_prompt_equal=None)])
         d = operation_divergence(row, _Operation([(stage, 12)]),
                                  _Operation([(stage, 312)]))
         self.assertEqual(d["first"]["category"], "context")
@@ -116,11 +117,10 @@ class TestFirstDivergence(unittest.TestCase):
                     _plugin_event(scope, 11, "a" * 64))
                 replayed = _plugin_operation(
                     _plugin_event(scope, 311, "b" * 64))
-                row = {
-                    "plugin_provenance": compare_plugins(original, replayed),
-                    "model_calls": [_call("answer", 20, 21,
-                                          rendered_prompt_equal=False)],
-                }
+                row = operation(
+                    1, plugin_provenance=compare_plugins(original, replayed),
+                    model_calls=[_call("answer", 20, 21,
+                                       rendered_prompt_equal=False)])
                 d = operation_divergence(row, original, replayed)
                 self.assertEqual(d["first"], {
                     "category": "plugin_identity", "stage": stage,
@@ -128,7 +128,7 @@ class TestFirstDivergence(unittest.TestCase):
                     "detail": detail,
                 })
                 self.assertEqual(d["unavailable_observations"], 0)
-                row.update(original_sequence=1, divergence=d)
+                row["divergence"] = d
                 self.assertEqual(first_divergence([row], "complete")[
                     "first"]["category"], "plugin_identity")
 
@@ -146,8 +146,8 @@ class TestFirstDivergence(unittest.TestCase):
             _plugin_event("execution", 200, "b" * 64, "z_tool"),
             _plugin_event("execution", 300, "b" * 64, "a_tool"),
         )
-        row = {"plugin_provenance": compare_plugins(original, replayed),
-               "model_calls": []}
+        row = operation(
+            1, plugin_provenance=compare_plugins(original, replayed))
         d = operation_divergence(row, original, replayed)
         self.assertEqual(d["first"]["detail"], "tool: z_tool")
         self.assertEqual(d["first"]["original_sequence"], 20)
@@ -171,9 +171,9 @@ class TestFirstDivergence(unittest.TestCase):
                 with self.subTest(status=status, original=original.events):
                     pairs = compare_plugins(original, replayed)
                     self.assertEqual(pairs[0]["status"], status)
-                    d = operation_divergence({"plugin_provenance": pairs,
-                                              "model_calls": []},
-                                             original, replayed)
+                    d = operation_divergence(
+                        operation(1, plugin_provenance=pairs),
+                        original, replayed)
                     self.assertIsNone(d["first"])
                     self.assertEqual(d["unlocalized"], [])
                     self.assertEqual(d["unavailable_observations"],
@@ -187,9 +187,9 @@ class TestFirstDivergence(unittest.TestCase):
     def test_output_categories(self):
         for temperature in ("zero_temperature", "nonzero_temperature", None):
             with self.subTest(temperature=temperature):
-                row = {"model_calls": [_call(
+                row = operation(1, model_calls=[_call(
                     "answer", 20, 21, output_equal=False,
-                    conditional_category=temperature)]}
+                    conditional_category=temperature)])
                 d = operation_divergence(row, _Operation([]), _Operation([]))
                 expected = (f"{temperature}_output" if temperature else
                             "output_with_unverified_or_changed_inputs")
@@ -199,7 +199,7 @@ class TestFirstDivergence(unittest.TestCase):
     def test_replay_only_call_is_not_assigned_original_sequence(self):
         call = _call("router", 10, 11)
         call["original"] = None
-        d = operation_divergence({"model_calls": [call]},
+        d = operation_divergence(operation(1, model_calls=[call]),
                                  _Operation([]), _Operation([]))
         self.assertIsNone(d["first"])
         self.assertEqual(len(d["unlocalized"]), 1)
@@ -212,8 +212,8 @@ class TestFirstDivergence(unittest.TestCase):
     def test_summary_preserves_alignment_and_later_question_numbers(self):
         rows = []
         for i in range(3):
-            d = operation_divergence({"model_calls": [_call(
-                "answer", 10 * i + 1, 10 * i + 2, output_equal=i == 0)]},
+            d = operation_divergence(operation(1, model_calls=[_call(
+                "answer", 10 * i + 1, 10 * i + 2, output_equal=i == 0)]),
                 _Operation([]), _Operation([]))
             rows.append({"original_sequence": 10 * i, "question": {},
                          "divergence": d})

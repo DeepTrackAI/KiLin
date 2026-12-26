@@ -444,8 +444,7 @@ def _questions(data):
         Aligned question operations in chronological order.
 
     """
-    return [op for op in data["operations"]
-            if isinstance(op.get("question"), dict)]
+    return [op for op in data["operations"] if "question" in op]
 
 
 def _question_metrics(op):
@@ -488,30 +487,16 @@ def _agreement(data):
     questions = _questions(data)
     rows = []
     for field, label in (("intent", "Intent"),
-                         ("retrieval_mode", "Retrieval mode"),
-                         ("tool", "Functional tool result")):
-        if field == "tool":
-            values = []
-            for op in questions:
-                q = op["question"]
-                if "tool_comparison" in q:
-                    values.append(_at(q, "tool_comparison",
-                                      "functional_equal"))
-                else:
-                    pair = _dict(q.get("tool"))
-                    if all(side in pair for side in SIDES):
-                        values.append(pair["original"] == pair["replayed"])
-            measured = [v for v in values if type(v) is bool]
-            rows.append((label, sum(measured), len(measured),
-                         len(questions)))
-            continue
-        pairs = [_dict(op["question"].get(field)) for op in questions]
-        available = [pair for pair in pairs if all(
-            side in pair and (field == "tool" or pair[side] is not None)
-            for side in SIDES)]
+                         ("retrieval_mode", "Retrieval mode")):
+        pairs = [op["question"][field] for op in questions]
+        available = [pair for pair in pairs
+                     if all(pair[side] is not None for side in SIDES)]
         rows.append((label, sum(pair["original"] == pair["replayed"]
                                 for pair in available),
                      len(available), len(questions)))
+    rows.append(("Functional tool result", sum(
+        op["question"]["tool_comparison"]["functional_equal"]
+        for op in questions), len(questions), len(questions)))
     return rows
 
 
@@ -538,8 +523,8 @@ def _mapped_state(data):
                        ("kept_out_equal", "Kept out of the overview"),
                        ("remembered_equal", "What KíLín remembers"),
                        ("feedback_equal", "Feedback")):
-        items = (_list(state.get("feedback")) if key == "feedback_equal"
-                 else _list(state.get("conversations")))
+        items = state["feedback" if key == "feedback_equal" else
+                      "conversations"]
         flag = "equal" if key == "feedback_equal" else key
         observed = [item[flag] for item in items
                     if type(item.get(flag)) is bool]
@@ -561,9 +546,9 @@ def _alignment_label(data):
         Alignment label, including inspection-only annotation.
 
     """
-    if data.get("inspection", data.get("batch_inspection")):
+    if data["inspection"] is not None:
         return "diverged (inspection only)"
-    return data["alignment"].get("status")
+    return data["alignment"]["status"]
 
 
 def _status(data):
@@ -580,9 +565,9 @@ def _status(data):
         CSS status tone.
 
     """
-    status = data["alignment"].get("status")
     return {"complete": "ok", "invalid_recording": "bad",
-            "diverged": "warn", "diagnostic": "warn"}.get(status, "muted")
+            "diverged": "warn", "diagnostic": "warn"}[
+                data["alignment"]["status"]]
 
 
 def load_report(path: str | Path) -> dict:
@@ -615,10 +600,11 @@ def load_report(path: str | Path) -> dict:
         raise ValueError("Unsupported comparison report format version; "
                          "regenerate the comparison report.")
     for key in ("alignment", "summary", "original", "replayed", "files",
-                "final_state", "embedding_evaluation"):
+                "final_state", "embedding_evaluation", "performance",
+                "reference_publication", "replay_execution"):
         if not isinstance(data.get(key), dict):
             raise ValueError(f"Invalid report section: {key}")
-    for key in ("operations", "report_issues"):
+    for key in ("operations", "report_issues", "expected_event_differences"):
         if not isinstance(data.get(key), list):
             raise ValueError(f"Invalid report section: {key}")
     if any(not isinstance(op, dict) for op in data["operations"]):
@@ -685,28 +671,25 @@ def _diagnostics(data):
         rows = []
         for key, label in (("validation_issues", "Issue"),
                            ("validation_warnings", "Warning")):
-            for issue in _list(value.get(key)):
-                rows.append((label, issue.get("code"), issue.get("sequence"),
-                             issue.get("path"), issue.get("message")))
+            for issue in value[key]:
+                rows.append((label, issue["code"], issue["sequence"],
+                             issue["path"], issue["message"]))
         body = _table(("Level", "Code", "Sequence", "Path", "Message"), rows)
         blocks.append(body if rows else "<p>No recorded diagnostics.</p>")
     alignment = data["alignment"]
     body = _pair(*blocks)
-    if alignment.get("reason") is not None:
+    if alignment["reason"] is not None:
         body += f'<p>{_e(alignment["reason"])}</p>'
-    if data.get("inspection", data.get("batch_inspection")):
-        note = data.get("inspection", data.get("batch_inspection"))
-        body += "<p>" + _e(note["message"]) + "</p>"
-    if data.get("reference_publication"):
-        body += _section("Reference publication", _raw(
-            data["reference_publication"]))
-    if data.get("replay_execution"):
-        body += _section("Replay execution provenance", _raw(
-            data["replay_execution"]))
+    if data["inspection"] is not None:
+        body += "<p>" + _e(data["inspection"]["message"]) + "</p>"
+    body += _section("Reference publication", _raw(
+        data["reference_publication"]))
+    body += _section("Replay execution provenance", _raw(
+        data["replay_execution"]))
     for key in ("original_unmatched", "replayed_unmatched"):
-        rows = _list(alignment.get(key))
-        if rows:
-            body += _section(key.replace("_", " ").title(), _raw(rows))
+        if alignment[key]:
+            body += _section(key.replace("_", " ").title(),
+                             _raw(alignment[key]))
     if data["report_issues"]:
         body += _section("Report issues", _raw(data["report_issues"]),
                          expanded=True)
@@ -780,18 +763,17 @@ def _state(data):
             'overlap; do not add them.</p>' + _table(
                 ("Boundary", "Original", "Coverage", "Replay", "Coverage"),
                 rows))
-    diffs = [(op.get("original_sequence"), item)
-             for op in data["operations"]
-             for item in _list(op.get("settings_differences"))]
+    diffs = [(op["original_sequence"], item) for op in data["operations"]
+             for item in op["settings_differences"]]
     body += "<h3>Recorded settings differences</h3>"
     body += (_table(("Sequence", "Difference"), diffs) if diffs else
              "<p>No differences reported for the matched operations.</p>")
     rows = []
     for kind, inventory in data["files"].items():
-        changes = _dict(_at(inventory, "changes"))
-        rows.append([kind] + [len(changes[k]) if isinstance(
-            changes.get(k), list) else None for k in
-            ("added", "removed", "changed", "unchanged")])
+        changes = inventory["changes"]
+        rows.append([kind] + [None if changes is None else len(changes[key])
+                              for key in ("added", "removed", "changed",
+                                          "unchanged")])
     body += "<h3>Final file inventories</h3>" + _table(
         ("Directory", "Added", "Removed", "Changed", "Unchanged"), rows)
     body += _section("Complete file identities and inventory issues",
@@ -803,22 +785,20 @@ def _state(data):
     body += _section("Recorded environments and model identities", _pair(
         *[_raw({k: data[s].get(k) for k in ("environments", "models")})
           for s in SIDES]))
-    if any("plugin_provenance" in data[s] for s in SIDES):
-        body += _section("Recorded plugin identities", _pair(
-            *[_raw(data[s].get("plugin_provenance")) for s in SIDES]))
-        changes = [(op.get("original_sequence"), pair)
-                   for op in data["operations"]
-                   for pair in _list(op.get("plugin_provenance"))
-                   if pair.get("status") != "equal"]
-        body += _section("Plugin identity differences and unknowns",
-                         _table(("Sequence", "Observation"), changes))
-    if any(data[s].get("source_organization") for s in SIDES):
+    body += _section("Recorded plugin identities", _pair(
+        *[_raw(data[s]["plugin_provenance"]) for s in SIDES]))
+    changes = [(op["original_sequence"], pair) for op in data["operations"]
+               for pair in op["plugin_provenance"]
+               if pair["status"] != "equal"]
+    body += _section("Plugin identity differences and unknowns",
+                     _table(("Sequence", "Observation"), changes))
+    if any(data[s]["source_organization"] for s in SIDES):
         body += _section("Recorded semantic source organization", _pair(
-            *[_raw(data[s].get("source_organization")) for s in SIDES]))
-        changes = [(op.get("original_sequence"), pair)
+            *[_raw(data[s]["source_organization"]) for s in SIDES]))
+        changes = [(op["original_sequence"], pair)
                    for op in data["operations"]
-                   for pair in _list(op.get("source_organization"))
-                   if pair.get("equal") is not True]
+                   for pair in op["source_organization"]
+                   if pair["equal"] is not True]
         body += _section("Semantic source differences and unknowns",
                          _table(("Sequence", "Observation"), changes))
     return body
@@ -841,34 +821,30 @@ def overview(data: dict) -> str:
     """
     a, s = data["alignment"], data["summary"]
     ops, questions = data["operations"], _questions(data)
-    diffs = sum(len(_list(op.get("settings_differences"))) for op in ops)
-    matched = a.get("matched_operations")
+    diffs = sum(len(op["settings_differences"]) for op in ops)
     body = ("<h2>Workspace comparison</h2>"
             '<p class="ks-caption">Saved measurement snapshot. '
             'Similarity is not a correctness or quality verdict.</p>')
     body += '<div class="ks-cards">' + _card(
-        "Alignment", _alignment_label(data), a.get("reason") or "",
+        "Alignment", _alignment_label(data), a["reason"] or "",
         _status(data))
-    body += _card("Matched operations", matched,
-                  "Original / replay: " + " / ".join(_format(len(
-                      _list(data[k].get("operations")))) for k in SIDES))
-    body += _card("Matched questions", s.get("questions"),
-                  f'{_format(s.get("exact_answers"))} exact saved answers')
+    body += _card("Matched operations", a["matched_operations"],
+                  "Original / replay: " + " / ".join(
+                      str(len(data[side]["operations"])) for side in SIDES))
+    body += _card("Matched questions", s["questions"],
+                  f'{s["exact_answers"]} exact saved answers')
     body += _card("Settings differences", diffs, "Matched operations")
     for key, label in (*METRICS, *PROVENANCE_METRICS):
-        metric = _dict(s.get(key))
-        body += _card(label, _metric_value(metric.get("mean")),
-                      f'{_format(metric.get("available"))}/'
-                      f'{_format(metric.get("total"))} available')
+        body += _card(label, _metric_value(s[key]["mean"]),
+                      f'{s[key]["available"]}/{s[key]["total"]} available')
     body += "</div>"
     body += _table(("Workspace", "Valid", "Events", "Commands"), [
-        (side.title(), data[side].get("valid"), data[side].get("event_count"),
-         len(_list(data[side].get("operations")))) for side in SIDES])
+        (side.title(), data[side]["valid"], data[side]["event_count"],
+         len(data[side]["operations"])) for side in SIDES])
     body += _section("Validation and alignment diagnostics", _diagnostics(
-        data), expanded=a.get("status") != "complete")
-    if "first_divergence" in data:
-        body += _section("First observed divergence (not causal)",
-                         _raw(data["first_divergence"]), expanded=True)
+        data), expanded=a["status"] != "complete")
+    body += _section("First observed divergence (not causal)",
+                     _raw(data["first_divergence"]), expanded=True)
     body += "<h3>Question agreement</h3>"
     if not questions:
         body += "<p>No aligned committed question pairs.</p>"
@@ -898,11 +874,11 @@ def overview(data: dict) -> str:
     body += _section("Stage-specific performance", _performance_html(data),
                      expanded=True)
     body += "<h3>Recorded operation durations</h3>" + _timings(data)
-    duration = _dict(s.get("paired_command_duration_ms"))
+    duration = s["paired_command_duration_ms"]
     body += ('<p><b>Paired measured total:</b> '
-             f'{_e(_seconds(duration.get("original")))} / '
-             f'{_e(_seconds(duration.get("replayed")))} · '
-             f'{_e(duration.get("available"))}/{_e(duration.get("total"))} '
+             f'{_seconds(duration["original"])} / '
+             f'{_seconds(duration["replayed"])} · '
+             f'{duration["available"]}/{duration["total"]} '
              'operations. Nested diagnostics are not summed.</p>')
     body += _state(data)
     body += _section("Embedding evaluation", _raw(
@@ -1134,8 +1110,7 @@ def _release_measurements(data: dict) -> dict:
                  for label, equal, available, total in _agreement(data)}
     agreement["Exact saved answers"] = _flag_counts(
         _at(op, "question", "answer", "exact_equal") for op in questions)
-    context = [row for op in data["operations"]
-               for row in _list(op.get("context"))]
+    context = [row for op in data["operations"] for row in op["context"]]
     for label, kinds, field in (
         ("Final history selection", ("history.selection.result",),
          "final_turn_ids"),
@@ -1144,12 +1119,10 @@ def _release_measurements(data: dict) -> dict:
         ("Retrieved memory identities", ("conversation_memory.retrieved",),
          None),
     ):
-        if not all("context" in op for op in data["operations"]):
-            continue
         agreement[label] = _flag_counts(
             _at(row, "selection_equal", field) if field else
-            row.get("identity_equal") for row in context
-            if row.get("event_type") in kinds)
+            row["identity_equal"] for row in context
+            if row["event_type"] in kinds)
     for name, label in (("evidence_jaccard", "Exact evidence agreement"),
                         ("citation_jaccard", "Resolved citation agreement")):
         index = 2 if name == "evidence_jaccard" else 3
@@ -1157,8 +1130,6 @@ def _release_measurements(data: dict) -> dict:
         agreement[label] = _flag_counts(
             v == 1 if _number(v) is not None else None for v in values)
     for key, label in PROVENANCE_METRICS:
-        if key not in summary:
-            continue
         category, metric = key.split("_", 1)
         path = ("question", "evidence")
         if category == "citation":
@@ -1166,32 +1137,26 @@ def _release_measurements(data: dict) -> dict:
         values = [_at(op, *path, "overlap", metric) for op in questions]
         agreement[label] = _flag_counts(
             v == 1 if _number(v) is not None else None for v in values)
-    model = _dict(summary.get("model_reproducibility"))
+    model = summary["model_reproducibility"]
     for label, category in (("Comparable T=0 model outputs",
                              "zero_temperature"),
                             ("Comparable T>0 model outputs",
                              "nonzero_temperature")):
-        metric = _at(model, "conditional", category)
-        if isinstance(metric, dict):
-            agreement[label] = {
-                "equal": metric.get("equal_outputs"),
-                "available": metric.get("available_outputs"),
-                "total": metric.get("identical_inputs"),
-            }
+        metric = model["conditional"][category]
+        agreement[label] = {"equal": metric["equal_outputs"],
+                            "available": metric["available_outputs"],
+                            "total": metric["identical_inputs"]}
     coverage = {}
     for name, field, matched in (
-        ("operations", "operations", data["alignment"].get(
-            "matched_operations")),
-        ("questions", "saved_questions", summary.get("questions")),
+        ("operations", "operations", data["alignment"]["matched_operations"]),
+        ("questions", "saved_questions", summary["questions"]),
     ):
         coverage[name] = {"matched": matched, **{
-            side: len(data[side][field]) if isinstance(data[side].get(field),
-                                                       list) else None
-            for side in SIDES}}
+            side: len(data[side][field]) for side in SIDES}}
     return {"coverage": coverage, "agreement": agreement,
-            "token_f1": summary.get("token_f1"),
-            "tool_transitions": summary.get("tool_transitions"),
-            "model_reproducibility": model or None}
+            "token_f1": summary["token_f1"],
+            "tool_transitions": summary["tool_transitions"],
+            "model_reproducibility": model}
 
 
 def _coverage_text(numerator, denominator):
@@ -1340,19 +1305,17 @@ def _model_reproducibility_html(data):
         Escaped HTML tables with explicit measurement boundaries.
 
     """
-    model = _at(data, "summary", "model_reproducibility")
-    if not isinstance(model, dict):
-        return "<p>Effective model-call measurements unavailable.</p>"
-    body = (f'<p>Paired calls: {_e(model.get("paired_calls"))}; '
-            f'unpaired inputs: {_e(model.get("unpaired_inputs"))}.</p>')
+    model = data["summary"]["model_reproducibility"]
+    body = (f'<p>Paired calls: {model["paired_calls"]}; '
+            f'unpaired inputs: {_e(model["unpaired_inputs"])}.</p>')
     body += _table(("Observation", "Equal", "Available", "Paired calls"), [
-        (key, value.get("equal"), value.get("available"), value.get("total"))
-        for key, value in _dict(model.get("agreement")).items()])
+        (key, value["equal"], value["available"], value["total"])
+        for key, value in model["agreement"].items()])
     body += _table(("Conditional category", "Equal outputs",
                     "Available outputs", "Identical recorded inputs"), [
-        (key, value.get("equal_outputs"), value.get("available_outputs"),
-         value.get("identical_inputs")) for key, value in
-        _dict(model.get("conditional")).items()])
+        (key, value["equal_outputs"], value["available_outputs"],
+         value["identical_inputs"])
+        for key, value in model["conditional"].items()])
     body += ("<p>Conditional agreement uses equal recorded model revision, "
              "backend, device, effective settings, rendered prompt and token "
              "count. Normalized prompts are diagnostic only. This does not "
@@ -1371,12 +1334,10 @@ def _performance_html(data):
     Returns
     -------
     str
-        Escaped timing observations and coverage, or unavailable note.
+        Escaped timing observations and coverage.
 
     """
-    performance = data.get("performance")
-    if not isinstance(performance, dict):
-        return "<p>Stage-specific performance unavailable.</p>"
+    performance = data["performance"]
     names = dict.fromkeys(name for side in SIDES for name in
                           _dict(_at(performance, side, "spans")))
     rows = []
@@ -1423,14 +1384,12 @@ def _tool_outcomes_html(data):
     """
     rows, detail = [], ""
     for i, op in enumerate(_questions(data), 1):
-        tools = _dict(_at(op, "question", "tool_comparison"))
-        transition = tools.get("transition")
-        if transition in (None, "not_applicable"):
+        tools = op["question"]["tool_comparison"]
+        transition, outcomes = tools["transition"], tools["outcomes"]
+        if transition == "not_applicable":
             continue
-        outcomes = _dict(tools.get("outcomes"))
-        rows.append((f"Q{i}", *(_at(outcomes, side, "status")
-                                for side in SIDES), transition,
-                     *(_at(outcomes, side, "tool") for side in SIDES)))
+        rows.append((f"Q{i}", *(outcomes[side]["status"] for side in SIDES),
+                     transition, *(outcomes[side]["tool"] for side in SIDES)))
         detail += _section(f"Q{i} · {transition}", _raw(outcomes))
     if not rows:
         return "<p>No paired applicable tool outcomes measured.</p>"
@@ -1571,10 +1530,10 @@ def batch_overview(reports: dict, errors: dict | None = None,
                 (label, _metric_value(_at(summary, key, "mean")),
                  _at(summary, key, "available"), _at(summary, key, "total"))
                 for key, label in (*METRICS, *PROVENANCE_METRICS)])
-            duration = _dict(summary.get("paired_command_duration_ms"))
+            duration = summary["paired_command_duration_ms"]
             table += (f'<p>Paired command duration: '
-                      f'{_e(_seconds(duration.get("original")))} / '
-                      f'{_e(_seconds(duration.get("replayed")))}.</p>')
+                      f'{_seconds(duration["original"])} / '
+                      f'{_seconds(duration["replayed"])}.</p>')
             table += _section("Effective model-call measurements",
                               _model_reproducibility_html(data))
             table += _section("Tool outcome transitions",
@@ -2049,12 +2008,10 @@ def _question_panel(op, ordinal, roots, cache, include_text, expanded):
         a.get("original"), a.get("replayed")))
     body += _section("Routing, tool, token use and saved turn identity",
                      _paired_fields(q), expanded=True)
-    if "tool_comparison" in q:
-        body += _section("Functional tool result and completion", _raw(
-            q["tool_comparison"]), expanded=True)
-    if "context" in op:
-        body += _section("Mapped history and memory selections", _raw(
-            op["context"]))
+    body += _section("Functional tool result and completion", _raw(
+        q["tool_comparison"]), expanded=True)
+    body += _section("Mapped history and memory selections", _raw(
+        op["context"]))
     body += _section("Evidence and citations", _evidence(q))
     body += _section("Ranked retrieval comparisons", _rankings(op))
     body += _section("Execution stages (nested; not additive)", _stages(op))
@@ -2066,9 +2023,9 @@ def _question_panel(op, ordinal, roots, cache, include_text, expanded):
     body += _section("Recorded interactions", _pair(*[_raw(
         _at(q, "interactions", s)) for s in SIDES]))
     body += _section("Settings differences and diagnostic issues", _raw({
-        "settings_differences": op.get("settings_differences"),
-        "operation_issues": op.get("issues"),
-        "question_issues": q.get("issues")}))
+        "settings_differences": op["settings_differences"],
+        "operation_issues": op["issues"],
+        "question_issues": q["issues"]}))
     return _section(title, body, expanded=expanded)
 
 
@@ -2128,16 +2085,13 @@ def question_explorer(data: dict, *, question: int | None = None,
         changed = (_at(q, "answer", "exact_equal") is not True or
                    any(_at(q, key, "original") != _at(q, key, "replayed")
                        for key in ("intent", "retrieval_mode")) or
-                   (_at(q, "tool_comparison", "functional_equal") is False
-                    if "tool_comparison" in q else
-                    _at(q, "tool", "original") != _at(q, "tool", "replayed"))
-                   or any(outcome.get("status") == "incomplete" for outcome
-                          in _dict(_at(q, "tool_comparison", "outcomes")
-                                   ).values()) or
-                   bool(op.get("settings_differences") or op.get("issues")
-                        or q.get("issues")) or
-                   any(row.get("identity_equal") is False or row.get("issues")
-                       for row in _list(op.get("context"))) or
+                   not q["tool_comparison"]["functional_equal"] or
+                   any(outcome["status"] == "incomplete" for outcome
+                       in q["tool_comparison"]["outcomes"].values()) or
+                   bool(op["settings_differences"] or op["issues"]
+                        or q["issues"]) or
+                   any(row["identity_equal"] is False or row["issues"]
+                       for row in op["context"]) or
                    any(_at(call, "inference", key) is False for call in
                        _list(op.get("model_calls")) for key in (
                            "model_equal", "settings_equal", "output_equal",
@@ -2174,23 +2128,21 @@ def question_explorer(data: dict, *, question: int | None = None,
         for side in SIDES:
             paired = {op["question"].get(side + "_turn_uuid")
                       for op in questions}
-            unmatched = [q for q in _list(_at(data, side, "saved_questions"))
-                         if q.get("turn_uuid") not in paired]
+            unmatched = [q for q in data[side]["saved_questions"]
+                         if q["turn_uuid"] not in paired]
             if unmatched:
                 panel = ""
                 for q in unmatched:
-                    trust = ("validated" if q.get("validated") else
+                    trust = ("validated" if q["validated"] else
                              "unverified recording")
-                    title = (f'{q.get("sequence")} · {q.get("question")}'
-                             f" · {trust}")
+                    title = f'{q["sequence"]} · {q["question"]} · {trust}'
                     panel += _section(
                         title,
-                        _answer_html(q.get("answer")) + _raw({
-                            "intent": q.get("intent"),
-                            "tool_outcome": q.get("tool_outcome"),
-                            "completion": q.get("completion"),
-                            "finish_reason": q.get("finish_reason"),
-                            "validated": q.get("validated")}), expanded=True)
+                        _answer_html(q["answer"]) + _raw({
+                            key: q[key] for key in (
+                                "intent", "tool_outcome", "completion",
+                                "finish_reason", "validated")}),
+                        expanded=True)
                 body += _section(f"{side.title()} — independently saved "
                                  "questions (not paired)", panel,
                                  expanded=True)
@@ -2320,36 +2272,29 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
     questions = _questions(data)
     lines = [f"# {_md(name)} — visual analysis", "",
              "Saved comparison snapshot; not a correctness verdict.", "",
-             f'**Alignment:** {_md(align.get("status"))}  ',
-             f'**Matched operations:** {_md(align.get("matched_operations"))}'
-             f' · **Questions:** {_md(summary.get("questions"))}  ',
-             f'**Exact answers:** {_md(summary.get("exact_answers"))}', ""]
-    if align.get("reason") is not None:
+             f'**Alignment:** {_md(align["status"])}  ',
+             f'**Matched operations:** {align["matched_operations"]}'
+             f' · **Questions:** {summary["questions"]}  ',
+             f'**Exact answers:** {summary["exact_answers"]}', ""]
+    if align["reason"] is not None:
         lines.extend([_md(align["reason"]), ""])
-    if data.get("inspection", data.get("batch_inspection")):
-        note = data.get("inspection", data.get("batch_inspection"))
-        lines += [_md(note["message"]), ""]
-    receipt = data.get("reference_publication", {})
-    if receipt:
-        lines += ["**Reference publication:** " +
-                  _md(receipt.get("status")), ""]
-        if receipt.get("message"):
-            lines += [_md(receipt["message"]), ""]
-        lines += [f"- {_md(hint)}" for hint in receipt.get("coverage", [])]
-        lines += [""]
-    lines += ["## Validity and coverage", ""] + _md_table(
+    if data["inspection"] is not None:
+        lines += [_md(data["inspection"]["message"]), ""]
+    receipt = data["reference_publication"]
+    lines += ["**Reference publication:** " + _md(receipt["status"]), ""]
+    if "message" in receipt:
+        lines += [_md(receipt["message"]), ""]
+    lines += [f"- {_md(hint)}" for hint in receipt.get("coverage", [])]
+    lines += ["", "## Validity and coverage", ""] + _md_table(
         ("Workspace", "Valid", "Events", "Commands", "Issues"), [
-            (side.title(), data[side].get("valid"),
-             data[side].get("event_count"),
-             len(_list(data[side].get("operations"))),
-             len(_list(data[side].get("validation_issues"))))
-            for side in SIDES])
+            (side.title(), data[side]["valid"], data[side]["event_count"],
+             len(data[side]["operations"]),
+             len(data[side]["validation_issues"])) for side in SIDES])
     lines += ["## Agreement", ""] + _md_table(
         ("Metric", "Mean", "Coverage", "0–1 scale"), [
-            (label, _metric_value(_at(summary, key, "mean")),
-             f'{_format(_at(summary, key, "available"))}/'
-             f'{_format(_at(summary, key, "total"))}',
-             _md_bar(_at(summary, key, "mean")))
+            (label, _metric_value(summary[key]["mean"]),
+             f'{summary[key]["available"]}/{summary[key]["total"]}',
+             _md_bar(summary[key]["mean"]))
             for key, label in (*METRICS, *PROVENANCE_METRICS)])
     lines += ["Missing values are not zeros. Negative cosine values are "
               "shown numerically without a nonnegative bar.", "",
@@ -2373,55 +2318,50 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
         _agreement(data))
     lines += ["Equal null tool summaries mean equal recorded absences, "
               "not proof that no tool ran.", ""]
-    model = _at(data, "summary", "model_reproducibility")
-    if isinstance(model, dict):
-        lines += ["## Effective model-call reproducibility", ""] + _md_table(
-            ("Observation", "Equal", "Available", "Paired calls"), [
-                (key, value.get("equal"), value.get("available"),
-                 value.get("total")) for key, value in
-                _dict(model.get("agreement")).items()])
-        lines += _md_table(("Conditional category", "Equal outputs",
-                            "Available outputs", "Identical inputs"), [
-            (key, value.get("equal_outputs"), value.get("available_outputs"),
-             value.get("identical_inputs")) for key, value in
-            _dict(model.get("conditional")).items()])
-        lines += ["Conditional equality uses exact recorded inputs, not "
-                  "metadata-normalized prompts.", ""]
+    model = summary["model_reproducibility"]
+    lines += ["## Effective model-call reproducibility", ""] + _md_table(
+        ("Observation", "Equal", "Available", "Paired calls"), [
+            (key, value["equal"], value["available"], value["total"])
+            for key, value in model["agreement"].items()])
+    lines += _md_table(("Conditional category", "Equal outputs",
+                        "Available outputs", "Identical inputs"), [
+        (key, value["equal_outputs"], value["available_outputs"],
+         value["identical_inputs"])
+        for key, value in model["conditional"].items()])
+    lines += ["Conditional equality uses exact recorded inputs, not "
+              "metadata-normalized prompts.", ""]
+    tools = [(f"Q{i}", op["question"]["tool_comparison"])
+             for i, op in enumerate(questions, 1)]
     lines += ["## Recorded tool outcomes", ""] + _md_table(
         ("Question", "Original", "Replay", "Transition"), [
-            (f"Q{i}", *(_at(op, "question", "tool_comparison", "outcomes",
-                             side, "status") for side in SIDES),
-             _at(op, "question", "tool_comparison", "transition"))
-            for i, op in enumerate(questions, 1) if _at(
-                op, "question", "tool_comparison", "transition") not in (
-                    None, "not_applicable")])
+            (label, *(item["outcomes"][side]["status"] for side in SIDES),
+             item["transition"]) for label, item in tools
+            if item["transition"] != "not_applicable"])
     lines += ["Unknown tool completion is not proof of success.", ""]
-    performance = data.get("performance")
-    if isinstance(performance, dict):
-        names = dict.fromkeys(name for side in SIDES for name in
-                              _dict(_at(performance, side, "spans")))
-        lines += ["## Recorded performance categories", ""] + _md_table(
-            ("Category", "Original", "Coverage", "Replay", "Coverage"), [
-                (name, *[value for side in SIDES for value in (
-                    _seconds(_at(performance, side, "spans", name,
-                                 "duration_ms")),
-                    _coverage_text(_at(performance, side, "spans", name,
-                                       "available"), _at(performance, side,
-                                                         "spans", name,
-                                                         "total")))])
-                for name in names])
-        lines += _md_table(("Rate", "Original tokens/s", "Coverage",
-                            "Replay tokens/s", "Coverage"), [
+    performance = data["performance"]
+    names = dict.fromkeys(name for side in SIDES for name in
+                          _dict(_at(performance, side, "spans")))
+    lines += ["## Recorded performance categories", ""] + _md_table(
+        ("Category", "Original", "Coverage", "Replay", "Coverage"), [
             (name, *[value for side in SIDES for value in (
-                _at(performance, side, "throughput", name,
-                    "tokens_per_second"),
-                _coverage_text(_at(performance, side, "throughput", name,
+                _seconds(_at(performance, side, "spans", name,
+                             "duration_ms")),
+                _coverage_text(_at(performance, side, "spans", name,
                                    "available"), _at(performance, side,
-                                                     "throughput", name,
+                                                     "spans", name,
                                                      "total")))])
-            for name in ("generation", "reply")])
-        lines += ["Categories overlap and are not additive. Rates are not "
-                  "necessarily decoding-only throughput.", ""]
+            for name in names])
+    lines += _md_table(("Rate", "Original tokens/s", "Coverage",
+                        "Replay tokens/s", "Coverage"), [
+        (name, *[value for side in SIDES for value in (
+            _at(performance, side, "throughput", name, "tokens_per_second"),
+            _coverage_text(_at(performance, side, "throughput", name,
+                               "available"), _at(performance, side,
+                                                 "throughput", name,
+                                                 "total")))])
+        for name in ("generation", "reply")])
+    lines += ["Categories overlap and are not additive. Rates are not "
+              "necessarily decoding-only throughput.", ""]
     lines += ["## Performance", "",
               "All operation bars share the same duration scale (rounded; "
               "positive values get at least one block). Nested "
@@ -2434,12 +2374,11 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
          *(_seconds(_at(op, "duration", side, "ms")) for side in SIDES),
          *(_md_bar(_at(op, "duration", side, "ms"), maximum)
            for side in SIDES)) for op in data["operations"]])
-    duration = _dict(summary.get("paired_command_duration_ms"))
+    duration = summary["paired_command_duration_ms"]
     lines += [f'**Paired measured total:** '
-              f'{_seconds(duration.get("original"))} / '
-              f'{_seconds(duration.get("replayed"))} · '
-              f'{_format(duration.get("available"))}/'
-              f'{_format(duration.get("total"))} operations.', ""]
+              f'{_seconds(duration["original"])} / '
+              f'{_seconds(duration["replayed"])} · '
+              f'{duration["available"]}/{duration["total"]} operations.', ""]
     lines += _md_table(("Token boundary", "Original", "Replay"), [
         (f"{key}.{field}", *(_at(data, side, key, field, "recorded_total")
                              for side in SIDES)) for key in
@@ -2448,18 +2387,18 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
     lines += ["Saved-turn and traced-call tokens overlap; do not sum them. "
               "See the native report for token coverage.", "",
               "## Configuration and final state", ""]
-    diffs = [(op.get("original_sequence"), difference)
-             for op in data["operations"] for difference in
-             _list(op.get("settings_differences"))]
+    diffs = [(op["original_sequence"], difference)
+             for op in data["operations"]
+             for difference in op["settings_differences"]]
     lines += [f"Recorded settings differences: **{len(diffs)}** "
               "across matched operations.", ""]
     if diffs:
         lines += _md_table(("Sequence", "Difference"), diffs)
     lines += _md_table(("Directory", "Added", "Removed", "Changed",
                         "Unchanged"), [
-        (directory, *(len(_at(entry, "changes", key)) if isinstance(
-            _at(entry, "changes", key), list) else None for key in
-            ("added", "removed", "changed", "unchanged")))
+        (directory, *(
+            None if entry["changes"] is None else len(entry["changes"][key])
+            for key in ("added", "removed", "changed", "unchanged")))
         for directory, entry in data["files"].items()])
     lines += _md_table(("Final state", "Equal", "Available", "Mapped"),
                        _mapped_state(data))
@@ -2482,10 +2421,10 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
     for side in SIDES:
         lines += [f"### {side.title()}", ""]
         for key in ("validation_issues", "validation_warnings"):
-            for issue in _list(data[side].get(key)):
-                lines.append(f'- {_md(key)} · {_md(issue.get("code"))} · '
-                             f'{_md(issue.get("sequence"))}: '
-                             f'{_md(issue.get("message"))}')
+            for issue in data[side][key]:
+                lines.append(f'- {_md(key)} · {_md(issue["code"])} · '
+                             f'{_md(issue["sequence"])}: '
+                             f'{_md(issue["message"])}')
         lines.append("")
     for issue in data["report_issues"]:
         lines.append(f'- Report: {_md(issue)}')

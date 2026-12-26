@@ -129,8 +129,8 @@ def operation_divergence(row, original, replayed):
                 _sequence(original, stage, occurrence),
                 _sequence(replayed, stage, occurrence), detail)
 
-    for difference in row.get("settings_differences", []):
-        field = difference.get("field", "")
+    for difference in row["settings_differences"]:
+        field = difference["field"]
         for prefix, stage in (
             ("configuration", "gui.project.configuration.effective"),
             ("question.resolved", "gui.question.settings.resolved"),
@@ -149,19 +149,19 @@ def operation_divergence(row, original, replayed):
         "turn": "turn.settings.snapshot",
         "execution": "tool.run.started",
     }
-    for item in row.get("plugin_provenance", []):
+    for item in row["plugin_provenance"]:
         equal = {"equal": True, "changed": False}.get(item["status"])
         observe(equal, "plugin_identity", plugin_stages[item["scope"]],
                 (item["original"] or {}).get("sequence"),
                 (item["replayed"] or {}).get("sequence"),
                 f"{item['kind']}: {item['name']}")
 
-    for item in row.get("source_organization", []):
+    for item in row["source_organization"]:
         observe(item["equal"], "source_organization", item["event_type"],
                 (item["original"] or {}).get("sequence"),
                 (item["replayed"] or {}).get("sequence"), item["occurrence"])
 
-    for item in row.get("context", []):
+    for item in row["context"]:
         stage = item["event_type"]
         fields = ["identity_equal", "fingerprints_equal",
                   "priorities_equal", "historical_lookup_equal",
@@ -171,17 +171,16 @@ def operation_divergence(row, original, replayed):
             if field in item:
                 event(item[field], "context", stage, item["occurrence"],
                       field)
-    for item in row.get("rankings", []):
-        a, b = item.get("original"), item.get("replayed")
+    for item in row["rankings"]:
+        a, b = item["original"], item["replayed"]
         equal = a == b if a is not None and b is not None else None
         event(equal, "retrieval_ranking", item["event_type"],
               item["occurrence"])
 
-    calls = row.get("model_calls")
-    if calls is None:
+    if row["model_calls"] is None:
         unavailable += 1
-    for call in calls or []:
-        a, b = call.get("original"), call.get("replayed")
+    for call in row["model_calls"] or []:
+        a, b = call["original"], call["replayed"]
         stage = call["stage"]
         if a is None or b is None:
             observe(False, "unmatched_model_call", stage,
@@ -189,49 +188,45 @@ def operation_divergence(row, original, replayed):
                     (b or {}).get("input_sequence"), call["occurrence"])
             unavailable += 1
             continue
-        flags = call.get("inference", {})
+        flags = call["inference"]
         for field, category in (("model_equal", "model_identity"),
                                 ("settings_equal", "model_settings"),
                                 ("rendered_prompt_equal", "model_prompt"),
                                 ("input_token_count_equal", "input_tokens")):
             detail = field
             if (field == "rendered_prompt_equal" and
-                    flags.get("normalized_structured_prompt_equal") is True):
+                    flags["normalized_structured_prompt_equal"] is True):
                 detail = "normalized structured prompts equal"
-            observe(flags.get(field), category, stage,
-                    a.get("input_sequence"), b.get("input_sequence"), detail)
-        category = flags.get("conditional_category")
+            observe(flags[field], category, stage,
+                    a["input_sequence"], b["input_sequence"], detail)
         output = {
             "zero_temperature": "zero_temperature_output",
             "nonzero_temperature": "nonzero_temperature_output",
-        }.get(category, "output_with_unverified_or_changed_inputs")
-        observe(flags.get("output_equal"), output, stage,
-                a.get("output_sequence"), b.get("output_sequence"))
-        observe(flags.get("finish_reason_equal"), "finish_reason", stage,
-                a.get("output_sequence"), b.get("output_sequence"))
+        }.get(flags["conditional_category"],
+              "output_with_unverified_or_changed_inputs")
+        observe(flags["output_equal"], output, stage,
+                a["output_sequence"], b["output_sequence"])
+        observe(flags["finish_reason_equal"], "finish_reason", stage,
+                a["output_sequence"], b["output_sequence"])
 
-    regeneration = row.get("regeneration")
-    if regeneration is not None:
-        event(regeneration["equal"], "regeneration",
+    if "regeneration" in row:
+        event(row["regeneration"]["equal"], "regeneration",
               "turn.regeneration.started")
-    question = row.get("question")
-    if question is not None:
+    if "question" in row:
+        question = row["question"]
         for field, stage in (("intent", "intent.classification.decided"),
                              ("retrieval_mode", "retrieval.plan")):
-            pair = question.get(field, {})
-            a, b = pair.get("original"), pair.get("replayed")
+            a, b = question[field]["original"], question[field]["replayed"]
             equal = a == b if a is not None and b is not None else None
             event(equal, field, stage)
-        evidence = question.get("evidence") or {}
-        a, b = evidence.get("original"), evidence.get("replayed")
-        equal = a == b if a is not None and b is not None else None
-        event(equal, "evidence", "evidence.finalized")
-        tool = question.get("tool_comparison") or {}
-        if tool:
-            event(tool.get("functional_equal"), "tool_result",
-                  "gui.question.saved")
-        event((question.get("answer") or {}).get("normalized_equal"),
-              "saved_answer", "gui.question.saved")
+        evidence = question["evidence"]
+        event(None if evidence is None else
+              evidence["original"] == evidence["replayed"],
+              "evidence", "evidence.finalized")
+        event(question["tool_comparison"]["functional_equal"], "tool_result",
+              "gui.question.saved")
+        event(question["answer"]["normalized_equal"], "saved_answer",
+              "gui.question.saved")
 
     located = [item for item in differences
                if item["original_sequence"] is not None]
@@ -272,12 +267,9 @@ def first_divergence(operations, alignment):
     unlocalized = 0
     unavailable = 0
     for row in operations:
-        is_question = isinstance(row.get("question"), dict)
+        is_question = "question" in row
         question_number += int(is_question)
-        diagnostic = row.get("divergence")
-        if diagnostic is None:
-            unavailable += 1
-            continue
+        diagnostic = row["divergence"]
         unlocalized += len(diagnostic["unlocalized"])
         unavailable += diagnostic["unavailable_observations"]
         item = diagnostic["first"]

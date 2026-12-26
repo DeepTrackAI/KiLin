@@ -118,161 +118,148 @@ def markdown_report(data: dict) -> str:
         for warning in workspace["validation_warnings"]:
             lines.append(f"- Warning: {_cell(warning['message'])}")
         lines.append("")
-    if "first_divergence" in data:
-        lines.extend(("## First observed divergence", "",
-                      "Ordered by original trace sequence; not a causal "
-                      "diagnosis. Later changes may be downstream.", "",
-                      _cell(data["first_divergence"]), ""))
+    lines.extend(("## First observed divergence", "",
+                  "Ordered by original trace sequence; not a causal "
+                  "diagnosis. Later changes may be downstream.", "",
+                  _cell(data["first_divergence"]), ""))
     for key, label in (("reference_publication", "Reference publication"),
                        ("replay_execution", "Replay execution provenance")):
-        if key in data:
-            lines.extend((f"## {label}", "", _cell(data[key]), ""))
-    if any("plugin_provenance" in side for side in (a, b)):
-        lines.extend(("## Recorded plugin provenance", "",
-                      "Unknown identities are not inferred from installed "
-                      "plugins. Changed identities describe an environment "
-                      "difference, not answer quality.", "",
-                      "| Workspace | Recorded | Unknown | Invalid |",
-                      "|---|---:|---:|---:|"))
-        for label, workspace in (("Original", a), ("Replayed", b)):
-            observations = workspace.get("plugin_provenance", [])
-            lines.append(_row(label, *(sum(item["status"] == status
-                                         for item in observations)
-                                       for status in ("recorded", "unknown",
-                                                      "invalid"))))
-        lines.extend(("", "| Original seq. | Scope | Plugin | Status | "
-                      "Original identity | Replayed identity |",
-                      "|---:|---|---|---|---|---|"))
-        for op in data["operations"]:
-            for pair in op.get("plugin_provenance", []):
-                if pair["status"] != "equal":
-                    lines.append(_row(op["original_sequence"], pair["scope"],
-                                      pair["name"], pair["status"],
-                                      (pair["original"] or {}).get("identity"),
-                                      (pair["replayed"] or {}).get(
-                                          "identity")))
-        lines.append("")
-    if any(side.get("source_organization") for side in (a, b)):
+        lines.extend((f"## {label}", "", _cell(data[key]), ""))
+    lines.extend(("## Recorded plugin provenance", "",
+                  "Unknown identities are not inferred from installed "
+                  "plugins. Changed identities describe an environment "
+                  "difference, not answer quality.", "",
+                  "| Workspace | Recorded | Unknown | Invalid |",
+                  "|---|---:|---:|---:|"))
+    for label, workspace in (("Original", a), ("Replayed", b)):
+        lines.append(_row(label, *(
+            sum(item["status"] == status
+                for item in workspace["plugin_provenance"])
+            for status in ("recorded", "unknown", "invalid"))))
+    lines.extend(("", "| Original seq. | Scope | Plugin | Status | "
+                  "Original identity | Replayed identity |",
+                  "|---:|---|---|---|---|---|"))
+    for op in data["operations"]:
+        for pair in op["plugin_provenance"]:
+            if pair["status"] != "equal":
+                lines.append(_row(op["original_sequence"], pair["scope"],
+                                  pair["name"], pair["status"],
+                                  (pair["original"] or {}).get("identity"),
+                                  (pair["replayed"] or {}).get("identity")))
+    lines.append("")
+    if any(side["source_organization"] for side in (a, b)):
         lines.extend(("## Semantic source organization", "",
                       "Compared recorded semantic states and bound views, "
                       "not live preview tokens or project paths.", "",
                       "| Original seq. | Event | Occurrence | Equal |",
                       "|---:|---|---:|---|"))
         for op in data["operations"]:
-            for pair in op.get("source_organization", []):
+            for pair in op["source_organization"]:
                 if pair["equal"] is not True:
                     lines.append(_row(op["original_sequence"],
                                       pair["event_type"], pair["occurrence"],
                                       pair["equal"]))
         lines.append("")
-    inspection = data.get("inspection")
-    if inspection is not None:
+    if data["inspection"] is not None:
         lines.extend(("## Additional reference inspection", "",
-                      _cell(inspection["message"]), ""))
+                      _cell(data["inspection"]["message"]), ""))
     lines.extend(("## Independently observed saved questions", "",
                   "Unverified text is not evidence of a valid recording.",
                   "", "| Workspace | Saved questions | Validated |",
                   "|---|---:|---:|"))
     for side in ("original", "replayed"):
-        questions = data[side].get("saved_questions", [])
+        questions = data[side]["saved_questions"]
         lines.append(_row(side, len(questions), sum(
             q["validated"] for q in questions)))
     lines.extend(("", "## Context, prompt and tool diagnostics", "",
                   "| Measurement | Equal | Available | Total |",
                   "|---|---:|---:|---:|"))
-    context = [item for op in data["operations"]
-               for item in op.get("context", [])]
+    context = [item for op in data["operations"] for item in op["context"]]
     calls = [call["text"] for op in data["operations"]
-             for call in op.get("model_calls") or []]
+             for call in op["model_calls"] or []]
     tools = [op["question"]["tool_comparison"] for op in data["operations"]
-             if "tool_comparison" in op.get("question", {})]
+             if "question" in op]
     for label, values in (
         ("Mapped context identity", [c["identity_equal"] for c in context]),
-        ("Structured model input", [c.get("structured_raw_equal")
-                                     for c in calls]),
-        ("Metadata-normalized model input", [c.get(
-            "structured_normalized_equal") for c in calls]),
+        ("Structured model input", [c["structured_raw_equal"]
+                                    for c in calls]),
+        ("Metadata-normalized model input", [
+            c["structured_normalized_equal"] for c in calls]),
         ("Functional tool summary", [t["functional_equal"] for t in tools]),
     ):
         lines.append(_row(label, sum(v is True for v in values),
                           sum(type(v) is bool for v in values), len(values)))
     for side in ("original", "replayed"):
-        incomplete = [q["sequence"] for q in data[side].get(
-            "saved_questions", []) if q["tool_outcome"]["status"] ==
-            "incomplete"]
+        incomplete = [q["sequence"] for q in data[side]["saved_questions"]
+                      if q["tool_outcome"]["status"] == "incomplete"]
         if incomplete:
             lines.extend(("", f"{side.capitalize()} explicitly incomplete "
                           f"saved outcomes: {_cell(incomplete)}."))
     lines.append("")
-    model = summary.get("model_reproducibility")
-    if model is not None:
-        lines.extend(("## Model-call reproducibility", "",
-                      f"Paired input calls: {model['paired_calls']}; "
-                      f"unpaired inputs: {_cell(model['unpaired_inputs'])}.",
-                      "Matched operations only; stage and occurrence pairing "
-                      "does not establish causal equivalence.", "",
-                      "| Observation | Equal | Available | Paired calls |",
-                      "|---|---:|---:|---:|"))
-        for name, metric in model["agreement"].items():
-            lines.append(_row(name, metric["equal"], metric["available"],
-                              metric["total"]))
-        lines.extend(("", "| Conditional category | Equal outputs | "
-                      "Available outputs | Identical recorded inputs |",
-                      "|---|---:|---:|---:|"))
-        for name, metric in model["conditional"].items():
-            lines.append(_row(name, metric["equal_outputs"],
-                              metric["available_outputs"],
-                              metric["identical_inputs"]))
-        lines.extend(("", "Conditional agreement requires a recorded model "
-                      "snapshot, backend, device, complete equal effective "
-                      "settings, exact rendered prompt and input-token count. "
-                      "Normalized prompts never qualify as identical input. "
-                      "This is evidence about recorded inputs, not a "
-                      "guarantee "
-                      "of identical runtime state.", ""))
-    if "tool_transitions" in summary:
-        lines.extend(("## Recorded tool outcomes", "",
-                      "| Original / replay outcome | Questions |",
-                      "|---|---:|"))
-        for label, count in summary["tool_transitions"].items():
-            lines.append(_row(label, count))
-        lines.extend(("", "Unknown completion is not a failure or a success. "
-                      "Historical generator coverage observations are not "
-                      "current replay outcomes.", ""))
-    performance = data.get("performance")
-    if performance is not None:
-        lines.extend(("## Recorded performance categories", "",
-                      "Complete workspace recordings, including calls outside "
-                      "matched commands. Timings are inclusive across "
-                      "categories; do not sum them. Within a category nested "
-                      "intervals in the same logger are counted once.", "",
-                      "| Category | Original ms | Coverage | Replay ms | "
-                      "Coverage |", "|---|---:|---:|---:|---:|"))
-        kinds = dict.fromkeys(k for side in ("original", "replayed")
-                             for k in (performance.get(side) or {}).get(
-                                 "spans", {}))
-        for kind in kinds:
-            values = [(performance.get(side) or {}).get("spans", {}).get(
-                kind, {}) for side in ("original", "replayed")]
-            lines.append(_row(kind, *(value for metric in values for value in (
-                metric.get("duration_ms"),
-                f"{metric['available']}/{metric['total']}" if metric
-                else None))))
-        lines.extend(("", "| Throughput | Original tokens/s | Coverage | "
-                      "Replay tokens/s | Coverage |",
-                      "|---|---:|---:|---:|---:|"))
-        for kind in ("generation", "reply"):
-            values = [(performance.get(side) or {}).get("throughput", {}).get(
-                kind, {}) for side in ("original", "replayed")]
-            lines.append(_row(kind, *(value for metric in values for value in (
-                metric.get("tokens_per_second"),
-                f"{metric['available']}/{metric['total']}" if metric
-                else None))))
-        lines.extend(("", "Only recorded generated-token counts with positive "
-                      "timing enter throughput. Generation includes backend "
-                      "prompt processing; reply includes additional overhead. "
-                      "Uncontrolled execution conditions preclude performance "
-                      "verdicts.", ""))
+    model = summary["model_reproducibility"]
+    lines.extend(("## Model-call reproducibility", "",
+                  f"Paired input calls: {model['paired_calls']}; "
+                  f"unpaired inputs: {_cell(model['unpaired_inputs'])}.",
+                  "Matched operations only; stage and occurrence pairing "
+                  "does not establish causal equivalence.", "",
+                  "| Observation | Equal | Available | Paired calls |",
+                  "|---|---:|---:|---:|"))
+    for name, metric in model["agreement"].items():
+        lines.append(_row(name, metric["equal"], metric["available"],
+                          metric["total"]))
+    lines.extend(("", "| Conditional category | Equal outputs | "
+                  "Available outputs | Identical recorded inputs |",
+                  "|---|---:|---:|---:|"))
+    for name, metric in model["conditional"].items():
+        lines.append(_row(name, metric["equal_outputs"],
+                          metric["available_outputs"],
+                          metric["identical_inputs"]))
+    lines.extend(("", "Conditional agreement requires a recorded model "
+                  "snapshot, backend, device, complete equal effective "
+                  "settings, exact rendered prompt and input-token count. "
+                  "Normalized prompts never qualify as identical input. "
+                  "This is evidence about recorded inputs, not a guarantee "
+                  "of identical runtime state.", ""))
+    lines.extend(("## Recorded tool outcomes", "",
+                  "| Original / replay outcome | Questions |",
+                  "|---|---:|"))
+    for label, count in summary["tool_transitions"].items():
+        lines.append(_row(label, count))
+    lines.extend(("", "Unknown completion is not a failure or a success. "
+                  "Historical generator coverage observations are not "
+                  "current replay outcomes.", ""))
+    # A recording that is not valid has no measurements.
+    performance = {side: data["performance"][side] or
+                   {"spans": {}, "throughput": {}}
+                   for side in ("original", "replayed")}
+    lines.extend(("## Recorded performance categories", "",
+                  "Complete workspace recordings, including calls outside "
+                  "matched commands. Timings are inclusive across "
+                  "categories; do not sum them. Within a category nested "
+                  "intervals in the same logger are counted once.", "",
+                  "| Category | Original ms | Coverage | Replay ms | "
+                  "Coverage |", "|---|---:|---:|---:|---:|"))
+    kinds = dict.fromkeys(kind for side in performance.values()
+                          for kind in side["spans"])
+    for kind in kinds:
+        values = [side["spans"].get(kind, {}) for side in performance.values()]
+        lines.append(_row(kind, *(value for metric in values for value in (
+            metric.get("duration_ms"),
+            f"{metric['available']}/{metric['total']}" if metric else None))))
+    lines.extend(("", "| Throughput | Original tokens/s | Coverage | "
+                  "Replay tokens/s | Coverage |",
+                  "|---|---:|---:|---:|---:|"))
+    for kind in ("generation", "reply"):
+        values = [side["throughput"].get(kind, {})
+                  for side in performance.values()]
+        lines.append(_row(kind, *(value for metric in values for value in (
+            metric.get("tokens_per_second"),
+            f"{metric['available']}/{metric['total']}" if metric else None))))
+    lines.extend(("", "Only recorded generated-token counts with positive "
+                  "timing enter throughput. Generation includes backend "
+                  "prompt processing; reply includes additional overhead. "
+                  "Uncontrolled execution conditions preclude performance "
+                  "verdicts.", ""))
     lines.extend(("## Question metrics", "",
                   "Each mean includes only available measurements. "
                   "An empty evidence union is not a similarity of zero.",
@@ -283,10 +270,9 @@ def markdown_report(data: dict) -> str:
                 *(f"{category}_{level}_jaccard"
                   for category in ("evidence", "citation")
                   for level in ("structural", "content", "source"))):
-        if key in summary:
-            metric = summary[key]
-            lines.append(_row(key, metric["mean"], metric["available"],
-                              metric["total"]))
+        metric = summary[key]
+        lines.append(_row(key, metric["mean"], metric["available"],
+                          metric["total"]))
     lines.extend(("", f"Exact saved answers: {summary['exact_answers']}; "
                   f"normalized visible answers equal: "
                   f"{summary['normalized_equal_answers']}.", "",
@@ -304,25 +290,23 @@ def markdown_report(data: dict) -> str:
                           evidence["overlap"]["jaccard"] if evidence else None,
                           evidence["citations"]["overlap"]["jaccard"]
                           if evidence else None))
-    if "evidence_structural_jaccard" in summary:
-        lines.extend(("", "### Provenance-aware passage overlap", "",
-                      "Legacy Jaccard and rank metrics remain unchanged.",
-                      "", "| Original seq. | Evidence structural | "
-                      "Evidence content | Evidence source | "
-                      "Citation structural | Citation content | "
-                      "Citation source |",
-                      "|---:|---:|---:|---:|---:|---:|---:|"))
-        for op in data["operations"]:
-            q = op.get("question")
-            if q is None:
-                continue
-            evidence = q.get("evidence") or {}
-            citations = evidence.get("citations") or {}
-            lines.append(_row(op["original_sequence"], *(
-                (item.get("overlap") or {}).get(f"{level}_jaccard")
-                for item in (evidence, citations)
-                for level in ("structural", "content", "source")
-            )))
+    lines.extend(("", "### Provenance-aware passage overlap", "",
+                  "| Original seq. | Evidence structural | "
+                  "Evidence content | Evidence source | "
+                  "Citation structural | Citation content | "
+                  "Citation source |",
+                  "|---:|---:|---:|---:|---:|---:|---:|"))
+    for op in data["operations"]:
+        q = op.get("question")
+        if q is None:
+            continue
+        evidence = q["evidence"] or {}
+        citations = evidence.get("citations") or {}
+        lines.append(_row(op["original_sequence"], *(
+            (item.get("overlap") or {}).get(f"{level}_jaccard")
+            for item in (evidence, citations)
+            for level in ("structural", "content", "source")
+        )))
     evaluator = data["embedding_evaluation"]
     lines.extend(("", "Embedding evaluation: " + _cell(evaluator), "",
                   "## Operations and recorded duration", "",
@@ -416,28 +400,23 @@ def markdown_report(data: dict) -> str:
                               "output_tokens"]),
                       _row("Saved trace", q["original_trace"],
                            q["replayed_trace"]), ""))
-        if "tool_comparison" in q:
-            tools = q["tool_comparison"]
-            if "transition" in tools:
-                lines.extend(("Recorded tool transition: " +
-                              _cell(tools["transition"]), "",
-                              "| Tool observation | Original | Replay |",
-                              "|---|---|---|",
-                              _row("Tool outcome", *(
-                                  tools["outcomes"][side] for side in
-                                  ("original", "replayed"))), ""))
-        calls = op.get("model_calls") or []
-        if any("inference" in call for call in calls):
+        tools = q["tool_comparison"]
+        lines.extend(("Recorded tool transition: " +
+                      _cell(tools["transition"]), "",
+                      "| Tool observation | Original | Replay |",
+                      "|---|---|---|",
+                      _row("Tool outcome", tools["outcomes"]["original"],
+                           tools["outcomes"]["replayed"]), ""))
+        if op["model_calls"]:
             lines.extend(("| Stage | Occurrence | Model | Settings | "
                           "Exact prompt | Output | Finish reason |",
                           "|---|---:|---|---|---|---|---|"))
-            for call in calls:
-                flags = call.get("inference", {})
+            for call in op["model_calls"]:
                 lines.append(_row(call["stage"], call["occurrence"], *(
-                    flags.get(k) for k in ("model_equal", "settings_equal",
-                                          "rendered_prompt_equal",
-                                          "output_equal",
-                                          "finish_reason_equal"))))
+                    call["inference"][key] for key in (
+                        "model_equal", "settings_equal",
+                        "rendered_prompt_equal", "output_equal",
+                        "finish_reason_equal"))))
             lines.append("")
         if op["rankings"]:
             lines.extend(("| Ranking channel | Occurrence | Exact Jaccard | "
@@ -495,7 +474,7 @@ def markdown_report(data: dict) -> str:
             for kind in ("added", "removed", "changed"):
                 for path in changes[kind]:
                     lines.append(f"- {kind}: {_cell(path)}")
-    if data.get("report_issues"):
+    if data["report_issues"]:
         lines.extend(("", "## Unavailable diagnostic values", ""))
         for issue in data["report_issues"]:
             lines.append(f"- {_cell(issue)}")

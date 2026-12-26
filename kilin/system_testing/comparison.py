@@ -795,8 +795,8 @@ def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
             "turn_prefix_equal": mapped == second["turn_uuids"],
             "kept_out_equal": first["kept_out"] == second["kept_out"],
             "remembered_equal": [
-                _entry(item, turns) for item in first.get("remembered", ())
-            ] == [_entry(item) for item in second.get("remembered", ())],
+                _entry(item, turns) for item in first["remembered"]
+            ] == [_entry(item) for item in second["remembered"]],
         })
     for old, new in turns.items():
         first = left["feedback"].get(old, {})

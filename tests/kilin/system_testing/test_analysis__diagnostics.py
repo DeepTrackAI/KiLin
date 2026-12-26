@@ -10,7 +10,9 @@ from kilin.system_testing.analysis import (
     batch_overview, event_inventory, question_explorer,
     _release_agreement_rows, _release_totals,
 )
-from tests.kilin.system_testing._analysis_support import report
+from tests.kilin.system_testing._analysis_support import (
+    evidence, operation, question, report, stage,
+)
 
 
 class TestDiagnostics(unittest.TestCase):
@@ -51,24 +53,17 @@ class TestDiagnostics(unittest.TestCase):
         self.assertIn("2/3", html)
 
     def test_differences_include_incomplete_equal_answers(self):
-        data = report()
-        question = {"answer": {"exact_equal": True},
-                    "original_turn_uuid": "a", "replayed_turn_uuid": "b"}
-        op = {"original_sequence": 1, "question": question, "stages": [{
-            "event_type": "tool", "original": {"count": 1},
-            "replayed": {"count": 1}}]}
-        data["operations"] = [op]
-        self.assertIn("Showing 0 of 1", question_explorer(
-            data, differences_only=True))
-        question["tool_comparison"] = {"functional_equal": True,
-                                      "outcomes": {"original": {
-                                          "status": "incomplete"}}}
-        self.assertIn("Showing 1 of 1", question_explorer(
-            data, differences_only=True))
-        question.pop("tool_comparison")
-        question["evidence"] = {"citations": {"original_unresolved": [1]}}
-        self.assertIn("Showing 1 of 1", question_explorer(
-            data, differences_only=True))
+        tool = {"status": "incomplete"}
+        for shown, parts in (
+            (0, {}),
+            (1, {"tool": {"original": tool, "replayed": tool}}),
+            (1, {"evidence": evidence(original_unresolved=[1])}),
+        ):
+            with self.subTest(parts=parts):
+                data = report(operation(1, question=question(**parts),
+                                        stages=[stage("tool", 1, 1)]))
+                self.assertIn(f"Showing {shown} of 1", question_explorer(
+                    data, differences_only=True))
 
 
 if __name__ == "__main__":
