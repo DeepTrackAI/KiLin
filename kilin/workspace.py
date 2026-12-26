@@ -1894,12 +1894,7 @@ def remove_workspace_sources(
 
     """
 
-    if not isinstance(project, QAProject):
-        raise TypeError("Expected an opened QAProject.")
-    current = _read_project(project.root, require_registered_type=False)
-    if current.source != project.source:
-        raise ValueError("Project source changed; reopen before removal.")
-    project = current
+    project = _read_again(project)
     root = _managed_root(project)
     managed = root / PROJECT_SOURCES_DIRECTORY
     if not isinstance(paths, (list, tuple)) or not paths:
@@ -2147,12 +2142,7 @@ def sync_project_sources(
 
     """
 
-    if not isinstance(project, QAProject):
-        raise TypeError("Expected an opened QAProject.")
-    current = _read_project(project.root, require_registered_type=False)
-    if current.source != project.source:
-        raise ValueError("Project source changed; reopen before sync.")
-    project = current
+    project = _read_again(project)
     root = _managed_root(project)
     done = _empty_changes()
     manifest = root / "sources.json"
@@ -2599,6 +2589,38 @@ def _managed_root(project: QAProject) -> Path:
     root = project.root.resolve(strict=True)
     validate_project_sources(root, project.source)
     return root
+
+
+def _read_again(project: QAProject) -> QAProject:
+    """Read the files of an opened project before its sources are changed.
+
+    Parameters
+    ----------
+    project: QAProject
+        Project as it was opened, perhaps a long time ago.
+
+    Returns
+    -------
+    QAProject
+        The project with its present settings. Its type need not be known.
+
+    Raises
+    ------
+    TypeError
+        If the input is not a project.
+    ValueError
+        If its files are invalid or its sources are now somewhere else.
+    OSError
+        If the project cannot be read.
+
+    """
+
+    if not isinstance(project, QAProject):
+        raise TypeError("Expected an opened QAProject.")
+    current = _read_project(project.root, require_registered_type=False)
+    if current.source != project.source:
+        raise ValueError("Project source changed; reopen the project.")
+    return current
 
 
 def _linked_source_parent(original: Path, source: Path) -> bool:
