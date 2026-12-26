@@ -55,9 +55,10 @@ EARLIER_ANSWER: Final[re.Pattern[str]] = re.compile(
     re.I,
 )
 # Wording that tells whether a request has a text to work on (see
-# ``_without_text``). A statement ("We use the 532 nm laser."), a question
-# and a lasting wish ("In all texts, ...") are no requests: they begin with
-# one of these words, or have an auxiliary verb near their beginning.
+# ``_without_text`` in ``kilin.answering``). A statement ("We use the 532 nm
+# laser."), a question and a lasting wish ("In all texts, ...") are no
+# requests: they begin with one of these words, or have an auxiliary verb
+# near their beginning.
 REQUEST: Final[re.Pattern[str]] = re.compile(
     r"^\W*(?>(?:(?:good\s+(?:morning|afternoon|evening)|hi|hello|please|now"
     r"|then|next|also|and|ok(?:ay)?|so)\b\W*)*)"

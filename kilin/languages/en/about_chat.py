@@ -284,7 +284,7 @@ RECALLS: Final[re.Pattern[str]] = re.compile(
 # do you follow?".
 REMEMBERS: Final[re.Pattern[str]] = re.compile(
     r"\b(?:remember(?:ed)?|recall|(?:in|to) mind|your (?:memory|list))\b", _I)
-# Questions that were not answered, in other words than ``_FIXED``.
+# Questions that were not answered, in other words than ``FIXED``.
 NOT_SETTLED: Final[tuple[re.Pattern[str], ...]] = tuple(
     re.compile(pattern, _I) for pattern in (
         r"\b(?:our|my) (?:questions?|points?) (?:could not|couldn't|cannot"

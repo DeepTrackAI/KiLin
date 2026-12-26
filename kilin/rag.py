@@ -2790,6 +2790,8 @@ class RAGSession:
                         source_limits = replace(
                             source_limits, coverage=COVERAGE_EXHAUSTIVE
                         )
+                # One matched document is not enough for a comparison: the
+                # other one may be unresolved. Wording tells it, not a model.
                 comparison = bool(
                     intent.intent_id == "compare_sources"
                     or _CHOICE.COMPARES.search(question)
