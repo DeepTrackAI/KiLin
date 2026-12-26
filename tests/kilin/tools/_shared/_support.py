@@ -7,14 +7,18 @@ and light stand-ins for the context of a tool.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import MISSING, fields
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from kilin.chunking import Chunk
+from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools import ToolContext
 
-__all__ = ["bind_sources", "chunk", "tool_context"]
+__all__ = ["bind_sources", "chunk", "run_context", "tool_context"]
 
 
 def chunk(
@@ -71,6 +75,51 @@ def tool_context(**values):
     defaults = {field.name: field.default for field in fields(ToolContext)
                 if field.default is not MISSING}
     return SimpleNamespace(**defaults | values)
+
+
+def run_context(chunks: Sequence[Chunk], **values):
+    """Return a context in which a tool can run without a model.
+
+    Messages and events go to mocks. The router model names nothing, a
+    ranking has the order of the chunks, and nobody can be asked. The other
+    models are missing: a test that expects their calls gives them.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        The indexed passages, which are also the selected sources.
+    **values
+        Fields that the test needs otherwise.
+
+    Returns
+    -------
+    types.SimpleNamespace
+        The context with bound sources; see ``bind_sources`` for others.
+
+    """
+    context = tool_context(**{
+        "chunks": list(chunks),
+        "graph": SimpleNamespace(entities={}),
+        "rank": lambda text: [
+            HybridResult(1 / (60 + place), item, ("semantic",))
+            for place, item in enumerate(chunks)
+        ],
+        "retrieval_count": 5,
+        "ask_router": Mock(return_value="NONE"),
+        "model_id": "model",
+        "progress": Mock(),
+        "done": Mock(),
+        "confirm": None,
+        "trace": SimpleNamespace(
+            emit=Mock(), include_content=False,
+            span=lambda *_, **__: nullcontext(),
+        ),
+        "trace_turn_id": None,
+        "instruct": lambda system, **_: system,
+        **values,
+    })
+    bind_sources(context)
+    return context
 
 
 def bind_sources(context, *, selected=None, links=(), roles=None):
