@@ -158,8 +158,7 @@ exactly (including whitespace); `01_generated_answer` is the normalized
 reply with surrounding whitespace removed. Raw text means the available
 **decoded** output, not undecoded bytes or special tokens excluded by the
 native decoder. An empty decoded string is recorded as such, whereas absent
-decoded text produces no text artifact. Older traces containing only the
-normalized section do not establish the exact raw string.
+decoded text produces no text artifact.
 
 Both native adapters emit `llm.call.output.tokens` when a generated-token
 count is available. `01_output_token_ids` in its exact content preserves
@@ -178,7 +177,7 @@ If native generation raises after an existing stopping criterion exposed a
 sequence, the last available prefix is recorded with source
 `stopping_criteria_token_ids` and incomplete count coverage. No additional
 stopping criterion, inference, or tokenization is required to reconstruct
-missing observations. The existing `retokenized_decoded_text` fallback for
+missing observations. The `retokenized_decoded_text` fallback for
 returned custom-backend results is an estimate, not a native count.
 
 These guarantees apply to ordinary Python execution, including cooperative
@@ -198,14 +197,13 @@ requested template policy, not proof that a particular model complied.
 returned text (null when no result was prepared): recognized thinking content is nonempty (including
 unfinished template-opened thinking), or is absent. This is not a test of
 internal reasoning. Direct model turns record that observation when
-available; tool-written turns do not claim a single observation, and
-legacy turns may lack it. An intent override is recorded within these
-existing events and the turn's checkpoint.
+available; tool-written turns do not claim a single observation. An intent
+override is recorded within these events and the turn's checkpoint.
 
 Native sampling observations distinguish `requested_generation` (core values
 and sparse advanced overrides), `resolved_generation` (including model and
 backend defaults and the actual numeric token allowance), and `generation`
-(active managed controls and the existing language-suppression fields).
+(active managed controls and the language-suppression fields).
 `generation_provenance.sources` identifies the origin of each resolved value;
 `inherit_sampling` records the independent-call policy and
 `sampling_diagnostics` describes ignored or unavailable recommendations.
@@ -234,8 +232,8 @@ contains the seed as well, so that a replay can hand it over.
 
 A question [about the chat](answering_pipeline.md#questions-about-the-chat) adds
 `turn.about_chat.recognized` before the routing: `kind`, `where` and `formatted` tell what
-was recognized, `answered` whether the saved turns could answer it, and `references` how
-many of them the answer shows; content traces also have the `topic`. If they answer it,
+was recognized, `topic` what it is about, `answered` whether the saved turns could answer
+it, and `references` how many of them the answer shows. If they answer it,
 `intent.classification.decided` has the intent `about_the_chat` and a `shortcut` such as
 `about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
 `from_documents` if the documents were asked for instead.
@@ -294,9 +292,9 @@ text or source content.
 `generation.input.prepared.history_message_count` counts the actual
 restored user and assistant messages, excluding the system prompt and
 skipped incomplete turns. Its history instruction is present when
-full history or compact excerpts are supplied. Existing enabled LLM input
-tracing retains actual token counts and the complete composed messages.
-No transcript or checkpoint format changes are required. Direct generation also records
+full history or compact excerpts are supplied. `llm.call.input` has the
+actual token counts and the complete composed messages.
+Direct generation also records
 `conditional_answer_guidance` (active names only, in registry order).
 The editable wording is available from the project-type configuration and
 is not duplicated in this event.
@@ -312,8 +310,8 @@ absent if the answer was not compared.
 
 ### Compact context
 
-The existing direct-answer `generation.input.prepared` event contains an
-additional `compact_context` object. It describes the final prepared
+The `generation.input.prepared` event of a direct answer contains a
+`compact_context` object. It describes the final prepared
 input, not an earlier candidate or proof that generation completed:
 
 | Field | Meaning |
@@ -330,8 +328,8 @@ The reasons are `accepted`, `disabled`, `zero_budget`, `history_none`,
 `output_only`, `historical_lookup`, `no_candidates`, `no_eligible_turns`,
 `budget_exhausted`, `preflight_unavailable`, `actual_budget_exceeded`,
 `baseline_output_no_room`, `context_no_room`, and
-`auto_output_allowance`. The latter means extra input would reduce the
-existing Auto output allowance. For example, with `enabled: true`,
+`auto_output_allowance`. The latter means extra input would shorten the
+longest possible answer under Auto. For example, with `enabled: true`,
 `max_tokens: 512`, baseline 900 and candidate 1040 template tokens,
 `accepted` records 140 actual added tokens and the selected turn positions.
 If Auto instead rejects the candidate, the measured counts may be the same,
@@ -341,12 +339,10 @@ Compare the prepared event with the corresponding direct answer's
 `llm.call.input` event: inspect `details.input_token_count` and the
 structured messages in `exact_content`. An accepted candidate's token
 count should match this input; an omitted candidate submits the baseline
-instead. Full-history IDs/counts and the PR2c conditional names and source
-facts retain their meanings. No tool or operational call receives this
-compact-context metadata. The metadata itself contains no excerpt text,
-UUIDs or summary provenance. As before, an enabled trace records exact
-model input (including excerpts); it is private project data and must not
-be shared without review. Disabled tracing creates no new trace records.
+instead. No tool or operational call receives this
+compact-context metadata, and it contains no excerpt text, UUIDs or summary
+provenance. The excerpts themselves are in the model input of the same trace,
+which is private project data and must not be shared without review.
 
 ### Project-type metadata
 
@@ -354,7 +350,7 @@ The [identifier schema](configuration.md#canonical-identifiers-and-schemas)
 distinguishes profile `type_id` from qualified `project_type_id` in turn and
 intent metadata. An empty source collection reports
 `index.empty` and index status `empty` without fabricating passages or
-saving a retrieval bundle. Source-entity `kind` metadata is unchanged.
+saving a retrieval bundle.
 
 ## Persistence and write failures
 
@@ -384,10 +380,10 @@ durability is claimed.
 
 The shared project trace (`project.json`) retains every recorded event and
 its original sequence, identity, timing, payload, and span relationships.
-Each rewrite reads and writes the full workspace history (issue 223).
-The logger accumulates events in memory and publishes its complete current
-run at checkpoints, preserving the sessions of other writers. The write
-policy changes publication frequency, not the trace format or event coverage.
+Each rewrite reads and writes the full workspace history. The logger
+therefore accumulates events in memory and publishes its complete current
+run at checkpoints, preserving the sessions of other writers. Every event is
+recorded; only the time of its publication depends on this policy.
 
 The project logger publishes immediately at lifecycle checkpoints
 (`trace.started`, `session.ready`, `indexing.completed`, `session.closed`,
@@ -395,7 +391,7 @@ The project logger publishes immediately at lifecycle checkpoints
 (`workspace.prepare.completed`, `workspace.sync.completed`),
 `project.source_cards.regenerate.completed`, `project.llm_settings.changed`,
 project-scoped `gui.*` events, and failed events. Configuration and source
-snapshot references still publish immediately under the project lease.
+snapshots publish immediately as well, under the project lease.
 Explicit flushes also publish pending events: after the core saves project
 configuration (including unchanged settings), after the final initialization
 progress event, and at core and engine question boundaries. Normal close
@@ -525,7 +521,6 @@ python -m pytest -q \
 
 The project targets Python 3.12; run these tests under that interpreter and
 verify the OS-specific file-lock behavior on supported platforms.
-
 
 ### Project renaming
 

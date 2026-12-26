@@ -21,10 +21,9 @@ is valid; a partially present group is invalid. Fixed records reject unknown
 fields. Required nullable fields must be present as JSON `null` when unused.
 Readers reject duplicate JSON keys, incorrect scalar types, and unsupported
 state fields without coercion, repair, or file rewriting. Resumable-state
-parameters contain only finite JSON values. The diagnostic writer's existing
-nonfinite-number representation remains readable outside resumable state;
-diagnostic numeric values do not prevent restoring valid history. Recording
-inspection retains its separate, stricter diagnostic-data requirements.
+parameters contain only finite JSON values. Diagnostics may contain nonfinite
+numbers; these do not prevent restoring valid history. Recording
+inspection has its own, stricter requirements for diagnostic data.
 
 | Lifecycle state | Required content |
 | --- | --- |
@@ -36,8 +35,8 @@ inspection retains its separate, stricter diagnostic-data requirements.
 | Truncated branch | Keeps `system_prompt` and the selected prefix of `turns`; omits both checkpoint fields. |
 | Interrupted attempt | Retains the previous completed state; an unfinished diagnostic turn does not become saved history. |
 
-A missing conversation file means a new in-memory history. Existing invalid
-files never mean an empty history. The named store retains accessible valid
+A missing conversation file means a new in-memory history. An invalid
+file never means an empty history. The named store retains accessible valid
 records, reports invalid candidates through logging and `discovery_errors()`,
 and refuses to silently create an empty replacement if every registered
 candidate is invalid. Valid core-only files remain outside the named catalog
@@ -92,10 +91,14 @@ the saved path is a nonempty, NUL-free string. Historical evidence is read
 without resolving or requiring the source file to exist. These references
 grant no filesystem access.
 
+A record can also have `kind` and `section`, both strings or `null`, and for a
+PDF file its `page` and `pdf_extraction` (how the text of the page was read).
+A page excludes a `cell`, and a section such as "Page 3" must agree with it.
+
 A timeline requires `elapsed_ms` and `steps`; every step requires `phase`,
 `label`, and `ms`. Durations are nonnegative exact integers, step durations
-sum to elapsed time, and phase and label are nonblank strings. The existing
-timeline parser owns those duration rules. Missing timing and explicit
+sum to elapsed time, and phase and label are nonblank strings;
+`answer_timeline.py` owns these rules. Missing timing and explicit
 `null` timing have different meanings: only the latter is an untimed turn.
 
 A turn whose parameters contain `replaces_turn_uuid` is a
@@ -110,8 +113,8 @@ The outer `checkpoint_id` and `checkpoint` object are optional together.
 When present, the checkpoint requires `checkpoint_id`,
 `parent_checkpoint_id`, `conversation_sha256`, `index_fingerprint`, and
 `turn_count`. The two checkpoint identifiers must agree, the exact integer
-count must match the saved turn list, and the SHA256 must match the existing
-writer's sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
+count must match the saved turn list, and the SHA256 must match the
+sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
 The parent identifier is explicitly nullable and the index fingerprint is
 a string. Checkpoint identifiers are not recomputed using current models,
 project locations, or index settings: the original full snapshot includes
@@ -199,26 +202,23 @@ A tracing-disabled RAG session *still saves checkpoints* and retains
 exclusive ownership. This is important because disabling diagnostic tracing
 must not disable persistence protection.
 
-Core answer timelines are included directly in each serialized
-`ConversationTurn` before the checkpoint commit. They therefore share the
-conversation's existing atomic write and ownership lease rather than
-creating another timing file or introducing a post-commit update. The
-GUI consumes the saved turn directly; it does not maintain a separate
-presentation timing file for notebook, API, or GUI answers.
+The timeline of an answer is part of its serialized `ConversationTurn`, so it
+is written with the checkpoint, under the same lease.
 
 ## Stable turn IDs and separate feedback ownership
 
 Each committed turn includes a `conversation_turn_uuid` allocated when the
 completed turn is constructed, alongside its timestamp. Branching preserves
 these IDs, and invalid or duplicate stored identities are not repaired.
-The original checkpoint remains authoritative for questions and answers.
+The checkpoint remains authoritative for questions and answers.
 
 User Save/Like/Dislike feedback is stored in a separate project-local
-`memory/feedback.json`. Its independent companion-file lock and atomic
-replacement protect feedback without rewriting conversation checkpoints
-or changing their hashes. Archiving a conversation does not delete shared
-feedback; another branch retaining the turn UUID can still use it.
-See [Conversation memory](conversation_memory.md) for the strict schema,
+`memory/feedback.json`, and what KíLín was asked to remember in
+`memory/remembered.json`. Both name their messages by the turn UUID. Each has
+its own companion-file lock and is replaced atomically, so no conversation
+checkpoint is rewritten and no hash changes. Archiving a conversation does not
+delete these files; another branch retaining the turn UUID can still use them.
+See [Conversation memory](conversation_memory.md) for the strict schemas,
 revision checks, and active-origin rules.
 
 ## Switching, resetting, and archiving
@@ -272,8 +272,7 @@ uniquely named temporary file in the destination directory and atomically
 replaces the destination after completing the write. A pre-existing `.tmp`
 symlink cannot redirect the write; an unsuccessful write or replacement
 removes the temporary file and preserves the prior destination. The same
-helper is used for cached source text. Answer timelines are included in
-conversation checkpoints, not written separately. File-format
+helper is used for cached source text. File-format
 choices (such as indentation and sorting) remain with the callers.
 
 This atomicity concerns **one file at a time**. It does not synchronize
