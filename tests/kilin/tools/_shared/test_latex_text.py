@@ -43,6 +43,7 @@ class TestReadableLatex(unittest.TestCase):
              "one stage — a change — in Fig. (ref)b–g, x^2"),
             ("``quoted''", "“quoted”"),
             ("Cells \\& mice", "Cells & mice"),
+            ("One \\\\ two\\\\[2pt] three\\\\", "One   two  three "),
             ("Shown \\([1, 2]\\) and 3\\!4", "Shown (1, 2) and 34"),
             ("\\section{Does it work?}", "Does it work?"),
             ("\\input{part} \\label{a}Text", " Text"),

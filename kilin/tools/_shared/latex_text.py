@@ -157,6 +157,8 @@ _SYMBOLS: Final[dict[str, str]] = {
 _SYMBOL: Final[re.Pattern[str]] = re.compile(
     r"\\(" + "|".join(_SYMBOLS) + r")(?![A-Za-z])(?:\{\})?"
 )
+# A line break, which can say how much space follows: "\\", "\\*", "\\[2pt]".
+_LINE_BREAK: Final[re.Pattern[str]] = re.compile(r"\\\\\*?(?:\[[^\]]*\])?")
 # Spacing commands ("vs.\ 81", "15\,µm") and TeX dashes and quotes.
 _SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
@@ -259,18 +261,19 @@ def readable_latex(
         text, citations as ``cite`` writes them, math kept without
         brackets (so "[0, 1]" is not a citation), letters, accents and
         common signs printed ("\\o" as "ø", "\\times" as "×"), spacing
-        commands as spaces, TeX dashes and quotes printed, section titles
-        ending with a full stop so they do not join the next sentence,
-        cross-references as "(ref)", formatting commands reduced to their
-        words, unknown commands with empty braces as their names, other
-        commands and braces removed. Empty for a line that defines a
-        command.
+        commands and line breaks as spaces, TeX dashes and quotes printed,
+        section titles ending with a full stop so they do not join the
+        next sentence, cross-references as "(ref)", formatting commands
+        reduced to their words, unknown commands with empty braces as
+        their names, other commands and braces removed. Empty for a line
+        that defines a command.
 
     """
 
     text = LATEX_COMMENT.sub("", line)
     if _DEFINITION_LINE.match(text):
         return ""
+    text = _LINE_BREAK.sub(" ", text)
     text = _with_definitions(text, commands or {})
     text = LATEX_CITE.sub(cite, text)
     text = _INLINE_MATH.sub(_math, text)
@@ -292,7 +295,7 @@ def readable_latex(
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
-    text = text.replace("\\%", "%").replace("\\&", "&").replace("\\\\", " ")
+    text = text.replace("\\%", "%").replace("\\&", "&")
     text = _COMMAND.sub("", text)
     text = text.replace("{", "").replace("}", "").replace("~", " ")
     if heading and text.strip() and text.rstrip()[-1] not in ".?!:":
