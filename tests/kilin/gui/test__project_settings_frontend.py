@@ -313,7 +313,8 @@ const error = { textContent: "", classList: { remove: () => {} } };
             "keepNewProjectValue", "confirmedAnswerSettings",
             "sameAnswerSettings", "seedProblem", "displayAnswerSettings",
             "queueAnswerSettings", "matchesAnswerSettingsSave",
-            "answerSettingsSaved", "saveAnswerNumbers",
+            "confirmAnswerSettings", "answerSettingsSaved",
+            "saveAnswerNumbers",
         ):
             script += extract_function(source, name)
         script += r"""

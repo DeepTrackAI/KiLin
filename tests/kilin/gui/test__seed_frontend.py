@@ -107,7 +107,8 @@ for (const [seed, valid] of {cases}) {{
         self._run(_SETTINGS, (
             "confirmedAnswerSettings", "sameAnswerSettings", "seedProblem",
             "displayAnswerSettings", "queueAnswerSettings",
-            "matchesAnswerSettingsSave", "answerSettingsSaved",
+            "matchesAnswerSettingsSave", "confirmAnswerSettings",
+            "answerSettingsSaved",
             "saveAnswerNumbers",
         ), r"""
 let click;
@@ -153,7 +154,7 @@ assert.match(byId("model-download-status").textContent, /whole number/);
     def test_start_screen_has_no_seed_to_replace(self) -> None:
         self._run(_SETTINGS, (
             "confirmedAnswerSettings", "displayAnswerSettings",
-            "resetAnswerSettings",
+            "confirmAnswerSettings", "resetAnswerSettings",
         ), r"""
 ready = false;
 resetAnswerSettings({temperature: 0, nonthinking_temperature: 0,

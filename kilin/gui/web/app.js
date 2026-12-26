@@ -329,6 +329,21 @@ function showWorkspace(visible) {
 }
 
 /**
+ * Show the start screen in place of the project, which is no longer ready.
+ */
+function leaveProjectView() {
+  ready = false;
+  updateFloatingHeader();
+  chat.classList.add("hidden");
+  shell.classList.remove("chat-open");
+  byId("conversations-panel").classList.add("hidden");
+  byId("toggle-conversations").classList.add("hidden");
+  setup.classList.remove("hidden");
+  showWorkspace(false);
+  clearReferences();
+}
+
+/**
  * Show or hide the side panels because the user asked, and remember it.
  *
  * Automatic layout changes (opening a project, a new chat) then follow
@@ -639,28 +654,27 @@ function renderSidebarProjects(projects, current) {
 }
 
 /**
- * Rename the open project in place: Enter or leaving the field saves,
- * Escape cancels.
+ * Edit a name in place of its button in the sidebar: Enter or leaving the
+ * field saves, Escape cancels.
  *
- * @param button The project's row button, replaced while editing.
- * @param project The open project.
+ * @param button The button, which comes back at the end.
+ * @param current The name before.
+ * @param save Called with another name that is not empty, unless KíLín is
+ *   busy.
  */
-function renameProjectInSidebar(button, project) {
+function editSidebarName(button, current, save) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "conversation-rename";
-  input.value = project.name;
-  input.setAttribute("aria-label", `Rename ${project.name}`);
+  input.value = current;
+  input.setAttribute("aria-label", `Rename ${current}`);
   let done = false;
-  const finish = (save) => {
+  const finish = (accepted) => {
     if (done) return;
     done = true;
     const name = input.value.trim();
     input.replaceWith(button);
-    if (save && name && name !== project.name && !busy && ready) {
-      setBusy(true, "Renaming project…");
-      bridge.renameProject(name);
-    }
+    if (accepted && name && name !== current && !busy) save(name);
   };
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); finish(true); }
@@ -670,6 +684,20 @@ function renameProjectInSidebar(button, project) {
   button.replaceWith(input);
   input.focus();
   input.select();
+}
+
+/**
+ * Rename the open project in place.
+ *
+ * @param button The project's row button, replaced while editing.
+ * @param project The open project.
+ */
+function renameProjectInSidebar(button, project) {
+  editSidebarName(button, project.name, (name) => {
+    if (!ready) return;
+    setBusy(true, "Renaming project…");
+    bridge.renameProject(name);
+  });
 }
 
 /**
@@ -774,6 +802,28 @@ function previewSources() {
 }
 
 /**
+ * Forget what the preview found in one of the chosen sources.
+ *
+ * @param path File or folder that is no longer chosen.
+ */
+function forgetPreview(path) {
+  previewRoots.delete(path);
+  previewSkipped.delete(path);
+  checkedFiles.delete(path);
+}
+
+/**
+ * Empty the list of sources chosen for a new project.
+ */
+function clearSelectedSources() {
+  selectedSources.length = 0;
+  previewRoots.clear();
+  previewSkipped.clear();
+  checkedFiles.clear();
+  renderPreview();
+}
+
+/**
  * Discard only failed or unvalidated roots after a source preview.
  *
  * @param failed Backend failure rows indexed by the requested selection.
@@ -785,9 +835,7 @@ function discardFailedPreview(failed, rejected = false) {
     const path = selectedSources[index];
     if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
     selectedSources.splice(index, 1);
-    previewRoots.delete(path);
-    previewSkipped.delete(path);
-    checkedFiles.delete(path);
+    forgetPreview(path);
   }
 }
 
@@ -803,11 +851,7 @@ function receiveSourcePreview(data) {
     const original = selectedSources[index];
     const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
     selectedSources[index] = root.path;
-    if (original !== root.path) {
-      previewRoots.delete(original);
-      previewSkipped.delete(original);
-      checkedFiles.delete(original);
-    }
+    if (original !== root.path) forgetPreview(original);
     previewRoots.set(root.path, root.files);
     previewSkipped.set(root.path, root.skipped || []);
     const offered = [
@@ -1020,9 +1064,7 @@ function renderPreview() {
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       selectedSources.splice(selectedSources.indexOf(rootPath), 1);
-      previewRoots.delete(rootPath);
-      previewSkipped.delete(rootPath);
-      checkedFiles.delete(rootPath);
+      forgetPreview(rootPath);
       renderPreview();
     });
     const reasons = Object.fromEntries(skipped.map((item) => [item.path, skippedReason(item)]));
@@ -2125,6 +2167,22 @@ function behaviorFieldDraft(editor) {
 }
 
 /**
+ * Put unsaved values back into an editor that has been drawn again.
+ *
+ * @param editor Editor of the same scope as before.
+ * @param fields Values from `behaviorFieldDraft`, if any were unsaved.
+ */
+function restoreBehaviorDraft(editor, fields = []) {
+  for (const field of fields) {
+    const control = [...editor.querySelectorAll("[data-behavior-path]")]
+      .find((item) => item.dataset.behaviorPath === field.path);
+    if (!control) continue;
+    if (control.type === "checkbox") control.checked = field.value;
+    else control.value = field.value;
+  }
+}
+
+/**
  * Capture only dirty editors before refreshing after a different save.
  * @returns A map from editor identity to unsaved field snapshots.
  */
@@ -2553,9 +2611,7 @@ function renderProjectBehavior(data) {
   const previousIntentMemory = new Map();
   for (const editor of byId("intent-settings").querySelectorAll(
     ".intent-memory-editor")) {
-    const fields = [...editor.querySelectorAll("[data-behavior-path]")].map(
-      (field) => ({ path: field.dataset.behaviorPath,
-        value: field.type === "checkbox" ? field.checked : field.value }));
+    const fields = behaviorFieldDraft(editor);
     if (JSON.stringify(Object.fromEntries(fields.map((field) =>
       [field.path, field.value]))) !== editor.dataset.initial) {
       previousIntentMemory.set(editor.dataset.intentId, fields);
@@ -2613,26 +2669,14 @@ function renderProjectBehavior(data) {
   for (const editor of holder.querySelectorAll(".intent-memory-editor")) {
     if (data.saved && data.scope === "intent_memory"
         && data.intent_id === editor.dataset.intentId) continue;
-    for (const field of previousIntentMemory.get(editor.dataset.intentId) || []) {
-      const control = [...editor.querySelectorAll("[data-behavior-path]")]
-        .find((item) => item.dataset.behaviorPath === field.path);
-      if (!control) continue;
-      if (control.type === "checkbox") control.checked = field.value;
-      else control.value = field.value;
-    }
+    restoreBehaviorDraft(editor, previousIntentMemory.get(editor.dataset.intentId));
   }
   if (prior?.project === openProjectPath) {
     for (const editor of holder.querySelectorAll(".behavior-editor")) {
       const key = `${editor.dataset.behaviorScope}:${editor.dataset.intentId}`;
       if (data.saved && data.scope === editor.dataset.behaviorScope
           && (data.intent_id || "") === editor.dataset.intentId) continue;
-      for (const field of previous.get(key) || []) {
-        const control = [...editor.querySelectorAll("[data-behavior-path]")]
-          .find((item) => item.dataset.behaviorPath === field.path);
-        if (!control) continue;
-        if (control.type === "checkbox") control.checked = field.value;
-        else control.value = field.value;
-      }
+      restoreBehaviorDraft(editor, previous.get(key));
     }
   }
   for (const editor of holder.querySelectorAll(".behavior-editor")) {
@@ -3743,10 +3787,11 @@ function displayAnswerSettings(settings) {
 }
 
 /**
- * Adopt the configuration reported by the engine after opening a project.
- * @param settings Complete settings from the opened project.
+ * Keep the answer settings that the engine has read from the project.
+ *
+ * @param settings Complete settings, possibly with other fields.
  */
-function resetAnswerSettings(settings) {
+function confirmAnswerSettings(settings) {
   savedAnswerNumbers = {
     temperature: settings.temperature,
     nonthinking_temperature: settings.nonthinking_temperature,
@@ -3755,6 +3800,14 @@ function resetAnswerSettings(settings) {
     seed: settings.seed ?? "",
   };
   savedAnswerThinking = settings.thinking;
+}
+
+/**
+ * Adopt the configuration reported by the engine after opening a project.
+ * @param settings Complete settings from the opened project.
+ */
+function resetAnswerSettings(settings) {
+  confirmAnswerSettings(settings);
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = false;
@@ -3818,14 +3871,7 @@ function matchesAnswerSettingsSave(data) {
  */
 function answerSettingsSaved(data) {
   if (!matchesAnswerSettingsSave(data)) return;
-  savedAnswerNumbers = {
-    temperature: data.temperature,
-    nonthinking_temperature: data.nonthinking_temperature,
-    thinking_temperature: data.thinking_temperature,
-    max_new_tokens: data.max_new_tokens ?? null,
-    seed: data.seed ?? "",
-  };
-  savedAnswerThinking = data.thinking;
+  confirmAnswerSettings(data);
   const queued = answerSettingsSave.queued;
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
@@ -3852,16 +3898,7 @@ function answerSettingsFailed(data) {
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = data.verified !== true;
-  if (!answerSettingsSave.uncertain) {
-    savedAnswerNumbers = {
-      temperature: data.temperature,
-      nonthinking_temperature: data.nonthinking_temperature,
-      thinking_temperature: data.thinking_temperature,
-      max_new_tokens: data.max_new_tokens ?? null,
-      seed: data.seed ?? "",
-    };
-    savedAnswerThinking = data.thinking;
-  }
+  if (!answerSettingsSave.uncertain) confirmAnswerSettings(data);
   displayAnswerSettings(confirmedAnswerSettings());
   const message = answerSettingsSave.uncertain
     ? `${data.message} Reopen the project to verify its answer settings.`
@@ -4607,17 +4644,12 @@ function sourceSyncGroups(changes) {
 let sourceSyncChanges = null;
 
 /**
- * Build one file row: its name, folder and choices.
+ * Show the name of a file with its folder below it.
  *
- * @param group The file's change group.
- * @param path The copy's ``sources/`` path.
- * @param index A number that keeps each row's radio group separate.
- * @returns The list item.
+ * @param relative Folder and file name.
+ * @returns The element for a row of a source dialog.
  */
-function sourceSyncRow(group, path, index) {
-  const item = document.createElement("li");
-  item.className = `sync-row ${group}`;
-  const relative = path.replace(/^sources\//, "");
+function sourceName(relative) {
   const slash = relative.lastIndexOf("/");
   const name = document.createElement("span");
   name.className = "sync-name";
@@ -4629,7 +4661,22 @@ function sourceSyncRow(group, path, index) {
     folder.textContent = relative.slice(0, slash);
     name.append(folder);
   }
-  item.append(name);
+  return name;
+}
+
+/**
+ * Build one file row: its name, folder and choices.
+ *
+ * @param group The file's change group.
+ * @param path The copy's ``sources/`` path.
+ * @param index A number that keeps each row's radio group separate.
+ * @returns The list item.
+ */
+function sourceSyncRow(group, path, index) {
+  const item = document.createElement("li");
+  item.className = `sync-row ${group}`;
+  const relative = path.replace(/^sources\//, "");
+  item.append(sourceName(relative));
   const choices = sourceSyncChoices(group);
   if (!choices.length) {
     const note = document.createElement("span");
@@ -4794,21 +4841,10 @@ let sourceAddPaths = [];
 function sourceAddRow(group, relative, detail) {
   const item = document.createElement("li");
   item.className = `sync-row ${group}`;
-  const slash = relative.lastIndexOf("/");
-  const name = document.createElement("span");
-  name.className = "sync-name";
-  const file = document.createElement("strong");
-  file.textContent = relative.slice(slash + 1);
-  name.append(file);
-  if (slash > 0) {
-    const folder = document.createElement("small");
-    folder.textContent = relative.slice(0, slash);
-    name.append(folder);
-  }
   const side = document.createElement("span");
   side.className = "sync-kept";
   side.textContent = detail;
-  item.append(name, side);
+  item.append(sourceName(relative), side);
   return item;
 }
 
@@ -6939,14 +6975,14 @@ function renderConversations(data) {
     button.addEventListener("dblclick", (event) => {
       event.preventDefault();
       clearTimeout(opening);
-      if (!busy && !provisional) renameInSidebar(row, button, item);
+      if (!busy && !provisional) renameInSidebar(button, item);
     });
     button.title = `${name}\nDouble-click or right-click to rename`;
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       if (provisional) return;
       showWorkspaceMenu(event.clientX, event.clientY, [
-        ["Rename", () => renameInSidebar(row, button, item)],
+        ["Rename", () => renameInSidebar(button, item)],
         ["Delete…", () => remove.click()],
       ]);
     });
@@ -7169,38 +7205,16 @@ function restoreStoppedTurn() {
 }
 
 /**
- * Rename a conversation in place in the sidebar: Enter or clicking away
- * saves, Escape cancels.
+ * Rename a conversation in place in the sidebar. The backend's list of
+ * conversations then redraws it.
  *
- * @param row The conversation's sidebar row.
  * @param button The row's conversation button, replaced while editing.
  * @param item The conversation record from the backend.
  */
-function renameInSidebar(row, button, item) {
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "conversation-rename";
-  input.value = item.name;
-  input.setAttribute("aria-label", `Rename ${item.name}`);
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    if (save && name && name !== item.name && !busy) {
-      bridge.renameConversation(item.conversation_id, name);
-    }
-    // The backend's conversation list redraws the sidebar after a rename.
-    input.replaceWith(button);
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); finish(true); }
-    if (event.key === "Escape") { event.preventDefault(); finish(false); }
+function renameInSidebar(button, item) {
+  editSidebarName(button, item.name, (name) => {
+    bridge.renameConversation(item.conversation_id, name);
   });
-  input.addEventListener("blur", () => finish(true));
-  button.replaceWith(input);
-  input.focus();
-  input.select();
 }
 
 /**
@@ -8628,11 +8642,7 @@ function onEvent(raw) {
     requestProjectBehavior();
     messageAttachments = [];
     renderAttachments();
-    selectedSources.length = 0;
-    previewRoots.clear();
-    previewSkipped.clear();
-    checkedFiles.clear();
-    renderPreview();
+    clearSelectedSources();
     setup.classList.add("hidden");
     chat.classList.remove("hidden");
     shell.classList.add("chat-open");
@@ -8857,15 +8867,7 @@ function onEvent(raw) {
       bridge.resumeProjectConversation(openProjectPath, activeConversationId);
       return;
     }
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     // Stop preserves any committed or nonempty project directory.
     const preservedProjects = data.preserved_projects || [];
     byId("connection").textContent = preservedProjects.length
@@ -8890,15 +8892,7 @@ function onEvent(raw) {
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     showError(data.message, data.trace_path || activeTracePath);
   } else if (data.event === "backend_restarted") {
     globalThis.kilinModelGenerationPanel?.interrupted();
@@ -9590,20 +9584,8 @@ function returnToLaunch() {
   memoryNavigation = null;
   displayedMemoryProject = "";
   displayedMemoryRevision = "";
-  ready = false;
-  updateFloatingHeader();
-  chat.classList.add("hidden");
-  shell.classList.remove("chat-open");
-  byId("conversations-panel").classList.add("hidden");
-  byId("toggle-conversations").classList.add("hidden");
-  setup.classList.remove("hidden");
-  selectedSources.length = 0;
-  previewRoots.clear();
-  previewSkipped.clear();
-  checkedFiles.clear();
-  renderPreview();
-  showWorkspace(false);
-  clearReferences();
+  leaveProjectView();
+  clearSelectedSources();
   byId("project-title").value = "";
   showProjectSettings();
   bridge.requestSettings(byId("type-id").value, "");

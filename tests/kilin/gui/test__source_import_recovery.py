@@ -95,7 +95,7 @@ class TestSourceImportRecovery(unittest.TestCase):
                / "web" / "app.js")
         source = app.read_text(encoding="utf-8")
         script = "\n".join(extract_function(source, name) for name in (
-            "discardFailedPreview", "receiveSourcePreview",
+            "forgetPreview", "discardFailedPreview", "receiveSourcePreview",
         ))
         script += r"""
 const assert = require('node:assert/strict');

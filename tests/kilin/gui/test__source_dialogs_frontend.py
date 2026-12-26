@@ -21,7 +21,8 @@ from tests.kilin.gui._frontend_support import (
 _APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
 _FUNCTIONS = (
     "sourceSyncSummary", "sourceSyncChoices", "sourceSyncPlan",
-    "sourceSyncGroups", "sourceSyncRow", "setSourceSyncFileByFile",
+    "sourceSyncGroups", "sourceName", "sourceSyncRow",
+    "setSourceSyncFileByFile",
     "showSourceSync", "syncSources", "sourceAddPending", "sourceAddSummary",
     "sourceAddReason", "sourceAddRow", "showSourceAdd",
 )

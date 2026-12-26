@@ -30,6 +30,7 @@ class TestStopCleanupFrontend(unittest.TestCase):
             self.assertIn('data.preserved_projects || []', handler)
             self.assertIn('error.textContent =', handler)
             return
+        handler += extract_function(source, "leaveProjectView")
         script = r"""
 const assert = require("node:assert/strict");
 const calls = [];

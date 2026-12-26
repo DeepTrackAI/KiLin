@@ -271,6 +271,8 @@ console.log("saved project scroll passed");
                           handler)
             self.assertIn('bridge.closeProject();', launch)
             return
+        launch += extract_function(source, "leaveProjectView")
+        launch += extract_function(source, "clearSelectedSources")
         script = r"""
 const assert = require("node:assert/strict");
 class Element {

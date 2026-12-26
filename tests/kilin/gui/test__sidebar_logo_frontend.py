@@ -152,12 +152,69 @@ class TestSidebarLogoFrontend(unittest.TestCase):
         self.assertIn("sidebarConversationOrder(", render)
         self.assertIn("makeReorderable(row, id, ids", render)
         self.assertIn(
-            '["Rename", () => renameInSidebar(row, button, item)]', render
+            '["Rename", () => renameInSidebar(button, item)]', render
         )
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertNotIn(
             ":has(.conversation-item.active) .conversation-delete", styles
         )
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_names_are_edited_in_place(self):
+        """Enter or leaving the field saves another name, Escape does not."""
+
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        code = "".join(_function(source, name) for name in (
+            "editSidebarName", "renameProjectInSidebar", "renameInSidebar"))
+        script = r"""
+let busy = false, ready = true;
+const sent = [], list = new Node("nav"), button = new Node("button");
+const bridge = {
+  renameProject: (name) => sent.push(["project", name]),
+  renameConversation: (...values) => sent.push(values),
+};
+// Only what is in the page can be disabled.
+const setBusy = (on) => { busy = on; assert.equal(list.children[0], button); };
+const calls = [];
+for (const name of ["focus", "select"]) {
+  Node.prototype[name] = () => calls.push(name);
+}
+list.append(button);
+""" + code + r"""
+const edit = (rename, typed, end) => {
+  sent.length = calls.length = 0;
+  rename();
+  const [input] = list.children;
+  assert.equal(input.value, "First");
+  assert.equal(input.getAttribute("aria-label"), "Rename First");
+  assert.deepEqual(calls, ["focus", "select"]);
+  input.value = typed;
+  const event = { key: end, preventDefault() {} };
+  if (end !== "blur") input.handlers.keydown(event);
+  // A field that is taken out of the page also loses the focus.
+  if (end !== "a") input.handlers.blur();
+  assert.deepEqual(list.children, [end === "a" ? input : button]);
+  if (end === "a") input.replaceWith(button);
+  return sent;
+};
+const chat = () => renameInSidebar(
+  button, { conversation_id: "one", name: "First" });
+const project = () => renameProjectInSidebar(button, { name: "First" });
+assert.deepEqual(edit(chat, " Second ", "Enter"), [["one", "Second"]]);
+assert.deepEqual(edit(chat, "Second", "blur"), [["one", "Second"]]);
+for (const [typed, end] of [["Second", "Escape"], ["Second", "a"],
+  ["First", "Enter"], [" ", "Enter"]]) {
+  assert.deepEqual(edit(chat, typed, end), []);
+}
+assert.deepEqual(edit(project, "Second", "Enter"), [["project", "Second"]]);
+assert.equal(busy, true);
+assert.deepEqual(edit(project, "Second", "Enter"), []);
+assert.deepEqual(edit(chat, "Second", "Enter"), []);
+busy = false; ready = false;
+assert.deepEqual(edit(project, "Second", "Enter"), []);
+"""
+        result = run_node(PAGE_DOM + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_title_in_the_header_is_saved_when_it_is_left(self):
@@ -214,8 +271,6 @@ assert.equal(sent.length, 1);
         start = source.index('data.event === "opened"')
         opened = source[start : source.index("} else if (data.event", start)]
         self.assertNotIn("settingsAfterOpen", opened)
-        rename = _function(source, "renameProjectInSidebar")
-        self.assertIn("bridge.renameProject(name);", rename)
 
     def test_projects_list_follows_the_open_project(self):
         """Refreshed when a project opens; disabled while busy."""
