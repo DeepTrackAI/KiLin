@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from kilin import rag
 from kilin.conversation_format import conversation_state
+from kilin.conversation_memory import index as memory_index
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
     MemoryOrigin, memory_fingerprint, synchronize_memory,
@@ -40,6 +41,10 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.store = ConversationStore(self.root)
         self.main = self.store.create()
         self.embedding = FakeEmbedding()
+        # What other tests have read must not count here.
+        observed = patch.dict(memory_index._OBSERVED_MANIFESTS, clear=True)
+        observed.start()
+        self.addCleanup(observed.stop)
         original = project_type("code")
         self.config = replace(
             original,
@@ -243,18 +248,23 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertEqual(removed.records, ())
         self.assertEqual(removed.vectors, {})
 
-    def test_trace_only_edits_do_not_rewrite_index(self):
+    def test_diagnostics_are_read_once_and_change_nothing(self):
         self._sync()
         path = memory_index_path(self.root)
-        saved_bytes = path.read_bytes()
-        conversation_path = self.store.state_path(self.main)
-        data = json.loads(conversation_path.read_text(encoding="utf-8"))
+        saved = path.read_bytes()
+        chat = self.store.state_path(self.main)
+        data = json.loads(chat.read_text(encoding="utf-8"))
         data["diagnostic_only"] = {"progress": "retrieving"}
-        conversation_path.write_text(json.dumps(data), encoding="utf-8")
-        repeated = self._sync()
-        self.assertFalse(repeated.changed)
-        self.assertEqual(repeated.embedded_count, 0)
-        self.assertEqual(path.read_bytes(), saved_bytes)
+        chat.write_text(json.dumps(data), encoding="utf-8")
+        with patch.object(
+            memory_index, "_read_records", wraps=memory_index._read_records,
+        ) as reading:
+            for _ in range(2):
+                repeated = self._sync()
+                self.assertFalse(repeated.changed)
+                self.assertEqual(repeated.embedded_count, 0)
+        reading.assert_called_once()
+        self.assertEqual(path.read_bytes(), saved)
         self.assertEqual(len(self.embedding.embedded), 1)
 
     def test_answers_none_removes_even_a_liked_answer(self):
@@ -401,26 +411,6 @@ class TestMemoryLifecycle(unittest.TestCase):
         self.assertEqual(self._sync().records, ())
         self.store.archive(branch.conversation_id)
         self.assertEqual(self._sync().records, ())
-
-    def test_diagnostic_only_changes_are_read_once_per_process(self):
-        self._sync()
-        path = self.store.state_path(self.first)
-        data = json.loads(path.read_text())
-        data["diagnostics"] = {"not_a_turn": "progress"}
-        path.write_text(json.dumps(data), encoding="utf-8")
-        import kilin.conversation_memory.index as index_module
-        with patch.object(
-            index_module, "_read_records",
-            wraps=index_module._read_records,
-        ) as reading:
-            first = self._sync()
-            second = self._sync()
-        self.assertFalse(first.changed)
-        self.assertFalse(second.changed)
-        self.assertEqual(reading.call_count, 1)
-        self.assertEqual(self.embedding.embedded.count(
-            "Could optical tweezers measure folding?"
-        ), 1)
 
     def test_checkpoint_edit_invalidates_diagnostic_stat_cache(self):
         self._sync()

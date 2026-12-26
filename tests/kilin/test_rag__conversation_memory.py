@@ -211,29 +211,34 @@ class TestRAGConversationMemory(unittest.TestCase):
         references = self.session.turns[-1].parameters["memory_references"]
         self.assertEqual([item["role"] for item in references], ["user"])
 
-    def test_off_or_intent_read_false_does_not_embed(self):
-        disabled = replace(
-            self.config,
-            conversation_memory=replace(
-                self.config.conversation_memory, enabled=False,
-            ),
-        )
-        with patch.object(
-            self.session, "_behavior_config", return_value=disabled
-        ), _answer_patches(
-            self.session, self.intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertFalse(memory_index_path(self.root).exists())
-        self.assertEqual(self.embedding.embedded, [])
-        self.assertEqual(self.embedding.queries, [])
-        self.assertNotIn(
-            "CONVERSATION MEMORY",
-            self.session.chat_session.reply.call_args.args[0],
-        )
-        self.assertNotIn(
-            "memory_references", self.session.turns[-1].parameters
-        )
+    def test_memory_that_is_switched_off_leaves_no_trace(self):
+        """The project or the intent can switch it off."""
+        project = replace(self.config, conversation_memory=replace(
+            self.config.conversation_memory, enabled=False,
+        ))
+        intent = replace(self.config, intents={
+            **self.config.intents,
+            "writing": replace(self.intent, memory_read=False),
+        })
+        for name, config in (("project", project), ("intent", intent)):
+            with self.subTest(switched_off_by=name), patch.object(
+                self.session, "_behavior_config", return_value=config
+            ), _answer_patches(
+                self.session, config.intents["writing"],
+                RouteDecision("writing", True),
+            ):
+                self.session.ask("Recall our foldon terminology")
+                turn = self.session.turns[-1]
+                self.assertFalse(memory_index_path(self.root).exists())
+                self.assertEqual(self.embedding.embedded, [])
+                self.assertEqual(self.embedding.queries, [])
+                self.assertNotIn(
+                    "CONVERSATION MEMORY",
+                    self.session.chat_session.reply.call_args.args[0],
+                )
+                self.assertNotIn("memory_references", turn.parameters)
+                self.assertFalse(any(step.phase.startswith("memory_")
+                                     for step in turn.timeline.steps))
 
     def test_no_memory_hits_still_reports_retrieval_completion(self):
         """Make a zero-hit memory search visible without false references."""
@@ -262,44 +267,6 @@ class TestRAGConversationMemory(unittest.TestCase):
         self.assertNotIn(
             "memory_references", self.session.turns[-1].parameters
         )
-
-    def test_disabled_memory_adds_no_retrieval_timeline_steps(self):
-        """Leave disabled projects' timeline and prompt paths unchanged."""
-        disabled = replace(
-            self.config,
-            conversation_memory=replace(
-                self.config.conversation_memory, enabled=False,
-            ),
-        )
-        with patch.object(
-            self.session, "_behavior_config", return_value=disabled
-        ), _answer_patches(
-            self.session, self.intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertFalse(any(
-            step.phase.startswith("memory_")
-            for step in self.session.turns[-1].timeline.steps
-        ))
-
-    def test_intent_memory_read_disabled_avoids_embeddings(self):
-        config = replace(
-            self.config,
-            intents={
-                **self.config.intents,
-                "writing": replace(self.intent, memory_read=False),
-            },
-        )
-        intent = config.intents["writing"]
-        with patch.object(
-            self.session, "_behavior_config", return_value=config
-        ), _answer_patches(
-            self.session, intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertEqual(self.embedding.embedded, [])
-        self.assertEqual(self.embedding.queries, [])
-        self.assertFalse(memory_index_path(self.root).exists())
 
     def test_memory_qwen_query_differs_from_source_instruction(self):
         self.session.project.profile.query_format = "qwen3"
