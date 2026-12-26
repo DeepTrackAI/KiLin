@@ -765,6 +765,7 @@ class TestUnmatchedMentions(_SystemTestCase):
             ("Read `lee.pdf`!", "lee.pdf"),
             ('Read this: "Annual report.pdf"', "report.pdf"),
             ("We have report.pdf. Summarize it.", "report.pdf"),
+            ("lee.pdf: what is the main result?", "lee.pdf"),
             ("Has article.tex the same results as lee.pdf?", "lee.pdf"),
         ):
             with self.subTest(question=question):
@@ -813,8 +814,10 @@ class TestUseOfDocuments(_SystemTestCase):
             "Write a CONTRIBUTING.md.",
             "Write a summary of all papers to summary.md.",
             "Save a table of all methods as table.md.",
+            # "It" is the folder or the program.
+            "The program writes log.txt to a folder. Why is it slow?",
             # A statement, and a text to work on.
-            "The data are in archive.txt.",
+            "The data are in archive.txt. It is large.",
             "Improve this sentence: The values are in results.txt.",
             "Proofread this.\n\nIn methods.pdf, the laser is described.",
             'Shorten: "The protocol is described in protocol.pdf."',
@@ -853,6 +856,11 @@ class TestUseOfDocuments(_SystemTestCase):
         # A cited paper need not be there.
         self.check([question.format("Miller") for question in questions],
                    "project")
+        # It is cited, but no longer selected.
+        decision, _ = self.decide(
+            "Which papers cite the Lee paper?", self.known, cards=self.cards,
+            selected=self.known[:1], widen=True)
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
         self.check(("Where is loader.py used?", "Which modules import "
                     "loader.py?", "What happens if I change loader.py?"),
                    "preferred", "loader.py", tool="project")
@@ -879,6 +887,8 @@ class TestUseOfDocuments(_SystemTestCase):
             "Find papers similar to lee21.pdf.",
             "Is the result of lee21.pdf confirmed by others?",
             "Use lee21.pdf to improve my introduction.",
+            "Do these papers agree with lee21.pdf?",
+            "Summarize the project, above all lee21.pdf.",
         ), "preferred", "lee21.pdf", tool="restricted")
         self.check((
             "Find a source for the first sentence of draft.docx.",
@@ -901,7 +911,7 @@ class TestUseOfDocuments(_SystemTestCase):
             1, "Compare them.", _paths(*names),
             source_resolution=_saved("restricted", *names)),)
             for names in (("smith2020.pdf",), ("smith2020.pdf", "draft.docx"))]
-        self.check(("Does it cite lee21.pdf?",),
+        self.check(("Does it cite lee21.pdf?", "Which papers does it cite?"),
                    "restricted", "smith2020.pdf", earlier=turns[0])
         self.check(("Do our results agree with it?",), "preferred",
                    "smith2020.pdf", tool="restricted", earlier=turns[0])
