@@ -86,9 +86,6 @@ __all__ = [
 _SHARED: Final = MESSAGES.incomplete_answers
 
 # Shared with other LaTeX readers (``_shared.latex_text``).
-_CITE: Final[re.Pattern[str]] = LATEX_CITE
-_NOT_CITING: Final[frozenset[str]] = NOT_CITING
-_COMMENT: Final[re.Pattern[str]] = LATEX_COMMENT
 _BIBITEM: Final[re.Pattern[str]] = re.compile(
     r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}"
 )
@@ -219,14 +216,14 @@ def latex_references(
     )
     ignored = _verbatim_lines(numbered)
     uncommented = "\n".join(
-        "" if number in ignored else _COMMENT.sub("", line)
+        "" if number in ignored else LATEX_COMMENT.sub("", line)
         for number, line in numbered
     )
     commands = own_commands(uncommented)
     cited = list(dict.fromkeys(
         key
-        for match in _CITE.finditer(uncommented)
-        if match["name"].lower() not in _NOT_CITING
+        for match in LATEX_CITE.finditer(uncommented)
+        if match["name"].lower() not in NOT_CITING
         for key in _keys(match["keys"])
     ))
 
@@ -664,7 +661,7 @@ def _verbatim_lines(numbered: Sequence[tuple[int, str]]) -> frozenset[int]:
             if re.search(rf"\\end\s*\{{{re.escape(inside)}\}}", line):
                 inside = None
             continue
-        match = _VERBATIM_BEGIN.search(_COMMENT.sub("", line))
+        match = _VERBATIM_BEGIN.search(LATEX_COMMENT.sub("", line))
         if match is not None:
             ignored.add(number)
             name = match.group(1)
@@ -696,7 +693,7 @@ def _bibliography_lines(
     inside = False
     lines = set()
     for number, line in numbered:
-        line = _COMMENT.sub("", line)
+        line = LATEX_COMMENT.sub("", line)
         if _BIBLIOGRAPHY_BEGIN.search(line):
             inside = True
         if inside:
@@ -747,7 +744,7 @@ def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
     Parameters
     ----------
     match: re.Match[str]
-        The citation command (``_CITE``).
+        The citation command (``LATEX_CITE``).
     numbers: dict[str, int]
         Reference number by citation key.
 
@@ -758,7 +755,7 @@ def _citation_numbers(match: re.Match[str], numbers: dict[str, int]) -> str:
 
     """
 
-    if match["name"].lower() in _NOT_CITING:
+    if match["name"].lower() in NOT_CITING:
         if match["name"].lower() == "nocite":
             return ""
         return ", ".join(_keys(match["keys"]))

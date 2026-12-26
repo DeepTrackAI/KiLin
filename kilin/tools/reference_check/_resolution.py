@@ -91,23 +91,20 @@ _MAX_QUERY_LENGTH: Final[int] = 350
 _MAX_SEARCH_TITLE: Final[int] = 220
 # Bibliographic coordinates in journal-first or volume-first styles.
 _PAGE: Final[str] = r"[A-Za-z]?\d{1,12}[A-Za-z0-9]*"
-_COORDINATES_YEAR_FIRST: Final[re.Pattern[str]] = re.compile(
-    r"(?P<year>(?:19|20)\d{2})[a-z]?\s*[,;]\s*"
-    r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
-    r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")",
-    re.I,
-)
-_COORDINATES_YEAR_LAST: Final[re.Pattern[str]] = re.compile(
+_VOLUME_PAGE: Final[str] = (
     r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
     r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")"
-    r"(?:\s*[-–]\s*" + _PAGE + r")?\s*\(\s*"
+)
+_COORDINATES_YEAR_FIRST: Final[re.Pattern[str]] = re.compile(
+    r"(?P<year>(?:19|20)\d{2})[a-z]?\s*[,;]\s*" + _VOLUME_PAGE, re.I,
+)
+_COORDINATES_YEAR_LAST: Final[re.Pattern[str]] = re.compile(
+    _VOLUME_PAGE + r"(?:\s*[-–]\s*" + _PAGE + r")?\s*\(\s*"
     r"(?P<year>(?:19|20)\d{2})[a-z]?\s*\)",
     re.I,
 )
 _COORDINATES_VOLUME_PAGE: Final[re.Pattern[str]] = re.compile(
-    r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
-    r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")",
-    re.I,
+    _VOLUME_PAGE, re.I,
 )
 
 
@@ -548,6 +545,26 @@ def _doi(text: str) -> str:
     return match.group(1).rstrip(".,;:)]}") if match else ""
 
 
+def _plain(text: str) -> str:
+    """Return a text in lower case and without accents, for comparison.
+
+    Parameters
+    ----------
+    text: str
+        A name, a title or an entry.
+
+    Returns
+    -------
+    str
+        The text in ASCII; letters that have no plain form are left out.
+
+    """
+
+    return unicodedata.normalize("NFKD", text).encode(
+        "ascii", "ignore"
+    ).decode("ascii").lower()
+
+
 def _words(text: str) -> set[str]:
     """Return distinctive normalized words for title comparison.
 
@@ -563,10 +580,7 @@ def _words(text: str) -> set[str]:
 
     """
 
-    ascii_text = unicodedata.normalize("NFKD", text).encode(
-        "ascii", "ignore"
-    ).decode("ascii").lower()
-    return set(_WORD.findall(ascii_text)) - _PAPER.IGNORED_IN_ENTRIES
+    return set(_WORD.findall(_plain(text))) - _PAPER.IGNORED_IN_ENTRIES
 
 
 def _normalized_name(text: str) -> str:
@@ -584,10 +598,7 @@ def _normalized_name(text: str) -> str:
 
     """
 
-    normalized = unicodedata.normalize("NFKD", text).encode(
-        "ascii", "ignore"
-    ).decode("ascii").lower()
-    return "".join(re.findall(r"[a-z]+", normalized))
+    return "".join(re.findall(r"[a-z]+", _plain(text)))
 
 
 def _matches(entry: str, work: dict) -> bool:
@@ -672,9 +683,7 @@ def _journal_key(value: str) -> str:
 
     """
 
-    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize(
-        "NFKD", value
-    ).encode("ascii", "ignore").decode("ascii").lower())
+    return re.sub(r"[^a-z0-9]", "", _plain(value))
 
 
 def _first_page(value: str) -> str:
@@ -716,12 +725,8 @@ def _same_journal(expected: str, candidate: str) -> bool:
 
     if _journal_key(expected) == _journal_key(candidate):
         return True
-    a = re.findall(r"[a-z0-9]+", unicodedata.normalize(
-        "NFKD", expected
-    ).encode("ascii", "ignore").decode("ascii").lower())
-    b = re.findall(r"[a-z0-9]+", unicodedata.normalize(
-        "NFKD", candidate
-    ).encode("ascii", "ignore").decode("ascii").lower())
+    a = re.findall(r"[a-z0-9]+", _plain(expected))
+    b = re.findall(r"[a-z0-9]+", _plain(candidate))
     if len(a) < 2 or len(a) != len(b):
         return False
     return all(

@@ -693,55 +693,43 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
 
     """
 
-    suggestion = changed
     # Citations first: a dropped "(Smith 2020)" also drops a number.
-    if _cited_works(original) != _cited_works(suggestion):
+    if _cited_works(original) != _cited_works(changed):
         return _WORDS.REASONS["citations changed"]
     for pattern, kind in (
         (_NUMBER, "numbers changed"),
         (_PAPER.PLACEHOLDER, "citations changed"),
+        (_PAPER.NEGATION, "negations changed"),
+        (_PAPER.CLAIM_TERMS, "claim terms changed"),
+        (_PAPER.HEDGE, "hedges changed"),
     ):
-        if Counter(pattern.findall(original)) != Counter(
-            pattern.findall(suggestion)
-        ):
+        before, after = (
+            Counter(word.casefold() for word in pattern.findall(text))
+            for text in (original, changed)
+        )
+        if before != after:
             return _WORDS.REASONS[kind]
-    if Counter(
-        word.casefold() for word in _PAPER.NEGATION.findall(original)
-    ) != Counter(
-        word.casefold() for word in _PAPER.NEGATION.findall(suggestion)
-    ):
-        return _WORDS.REASONS["negations changed"]
-    if Counter(
-        word.casefold() for word in _PAPER.CLAIM_TERMS.findall(original)
-    ) != Counter(
-        word.casefold() for word in _PAPER.CLAIM_TERMS.findall(suggestion)
-    ):
-        return _WORDS.REASONS["claim terms changed"]
-    if Counter(word.casefold() for word in _PAPER.HEDGE.findall(original)) != (
-        Counter(word.casefold() for word in _PAPER.HEDGE.findall(suggestion))
-    ):
-        return _WORDS.REASONS["hedges changed"]
     old_order = _protected_order(original)
-    if old_order != _protected_order(suggestion):
+    if old_order != _protected_order(changed):
         return _WORDS.ORDER_CHANGED
     if old_order:
         if Counter(_SUBJECT_ID.findall(original)) != Counter(
-            _SUBJECT_ID.findall(suggestion)
+            _SUBJECT_ID.findall(changed)
         ):
             return _WORDS.SUBJECT_CHANGED
-        old_anchors, new_anchors = _shared_anchors(original, suggestion)
+        old_anchors, new_anchors = _shared_anchors(original, changed)
         if old_anchors != new_anchors:
             return _WORDS.SUBJECT_SWAPPED
     kept = [*glossary.acronyms, *set(glossary.terms.values())]
     for term in kept:
         pattern = rf"(?<![\w-]){re.escape(term)}(?![\w-])"
         if re.search(pattern, original, re.IGNORECASE) and not re.search(
-            pattern, suggestion, re.IGNORECASE
+            pattern, changed, re.IGNORECASE
         ):
             return _WORDS.TERM_REMOVED.format(term=term)
     for form in glossary.terms:
         pattern = rf"(?<![\w-]){re.escape(form)}(?![\w-])"
-        if re.search(pattern, suggestion, re.IGNORECASE):
+        if re.search(pattern, changed, re.IGNORECASE):
             return _WORDS.TERM_NOT_USED.format(term=form)
     return ""
 
