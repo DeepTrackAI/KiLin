@@ -18,6 +18,7 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
     extract_function as _function,
     run_node,
 )
@@ -157,6 +158,35 @@ class TestSidebarLogoFrontend(unittest.TestCase):
         self.assertNotIn(
             ":has(.conversation-item.active) .conversation-delete", styles
         )
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_title_in_the_header_is_saved_when_it_is_left(self):
+        """Enter ends the edit; an empty title is not sent."""
+
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        start = source.index("function commitConversationName()")
+        end = source.index("function returnToLaunch()", start)
+        code = source[start:source.rindex("/**", start, end)]
+        script = r"""
+let busy = false, activeConversationId = "one";
+const sent = [], title = byId("conversation-name");
+const bridge = { renameConversation: (...values) => sent.push(values) };
+title.blur = () => title.handlers.blur();
+""" + code + r"""
+const press = (key) => title.handlers.keydown(
+  { key, target: title, preventDefault() {} });
+title.textContent = "  New title\n";
+press("a");
+assert.deepEqual(sent, []);
+press("Enter");
+assert.deepEqual(sent, [["one", "New title"]]);
+title.textContent = " "; press("Enter");
+title.textContent = "Later"; busy = true; press("Enter");
+busy = false; activeConversationId = null; press("Enter");
+assert.equal(sent.length, 1);
+"""
+        result = run_node(PAGE_DOM + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_header_shows_only_the_chat(self):
         """Only the chat, centred between the toggles; no project heading."""

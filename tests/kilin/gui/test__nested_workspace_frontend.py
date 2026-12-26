@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import unittest
 
+from tests.kilin.gui._frontend_support import PAGE_DOM
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -71,6 +72,41 @@ menu[0][1]();
 assert.deepEqual(calls, [["templates/paper", "add"],
   ["templates/paper", "mkdir"], ["templates/paper", "add"]]);
 ''')
+
+    def test_menu_of_a_source_offers_what_can_be_done(self):
+        """Roles only for an organized file, deletion for each one."""
+
+        self._run(("hideSourceMenu", "showWorkspaceMenu", "showSourceMenu"),
+                  PAGE_DOM + r"""
+let busy = false, ready = true;
+const window = { innerWidth: 400, innerHeight: 300 }, calls = [];
+const sourceMenu = new Node("div");
+sourceMenu.box = { width: 100, height: 60 };
+Node.prototype.focus = function focus() { calls.push(this.textContent); };
+const removeSource = (...values) => calls.push(values);
+const labels = () => sourceMenu.children.map((x) => x.textContent);
+globalThis.kilinSourceOrganizationPanel = {
+  workspaceSource: (path) => (path === "sources/a.md" ? "a.md" : null),
+  workspaceActions: (name, choose) => [["Roles…",
+    () => choose([[`Main source ${name}`, () => calls.push("role")]])]],
+};
+showSourceMenu(390, 5, "sources/a.md", true);
+assert.deepEqual(labels(), ["Roles…", "Delete file from project…"]);
+// The menu stays inside the window.
+assert.deepEqual([sourceMenu.style.left, sourceMenu.style.top],
+  ["292px", "8px"]);
+sourceMenu.children[0].click();
+assert.deepEqual(labels(), ["Main source a.md"]);
+sourceMenu.children[0].click();
+assert.ok(sourceMenu.classList.contains("hidden"));
+showSourceMenu(50, 60, "sources/other", false);
+assert.deepEqual(labels(), ["Delete folder from project…"]);
+sourceMenu.children[0].click();
+assert.deepEqual(calls, ["Roles…", "Main source a.md", "role",
+  "Delete folder from project…", ["sources/other", false]]);
+busy = true; showSourceMenu(1, 1, "sources/a.md", true);
+assert.ok(sourceMenu.classList.contains("hidden"));
+""")
 
     def test_native_drop_bounds_include_visible_nested_targets(self):
         self._run(("syncSourceDropTarget",), r'''

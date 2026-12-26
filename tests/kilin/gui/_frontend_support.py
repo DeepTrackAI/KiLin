@@ -80,15 +80,26 @@ class Node {
   matches(selector) {
     const has = (name) => this.classList.contains(name);
     return selector.split(", ").some((one) => {
+      const outer = one.split(" "), last = outer.pop();
+      if (outer.length) {
+        const inside = this.parent?.closest(outer.join(" "));
+        return Boolean(inside) && this.matches(last);
+      }
       const excluded = [...one.matchAll(/:not\(\.([\w-]+)\)/g)];
       const simple = one.replace(/:not\(.*?\)/g, "");
-      const data = [...simple.matchAll(/\[data-([\w-]+)="?([\w-]+)"?\]/g)];
+      const DATA = /\[data-([\w-]+)(?:(\^?=)"?([\w.-]+)"?)?\]/g;
+      const data = [...simple.matchAll(DATA)];
       const key = (name) => name.replace(/-(\w)/g, (_, x) => x.toUpperCase());
       const tag = simple.match(/^[a-z]\w*/);
+      const names = simple.replace(DATA, "").matchAll(/\.([\w-]+)/g);
       return !excluded.some(([, name]) => has(name))
         && (!tag || tag[0] === this.tag)
-        && [...simple.matchAll(/\.([\w-]+)/g)].every(([, x]) => has(x))
-        && data.every(([, name, value]) => this.dataset[key(name)] === value);
+        && [...names].every(([, x]) => has(x))
+        && data.every(([, name, how, value]) => {
+          const found = this.dataset[key(name)];
+          return how === "^=" ? Boolean(found?.startsWith(value))
+            : how ? found === value : found !== undefined;
+        });
     });
   }
   querySelectorAll(selector) {

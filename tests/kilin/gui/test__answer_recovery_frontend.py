@@ -20,6 +20,7 @@ import unittest
 from kilin._model_completion import IncompleteModelResponse
 from kilin.rag import _incomplete_answer
 from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
     extract_function as _function,
     run_node as _node,
 )
@@ -214,6 +215,26 @@ console.log("question lifecycle passed");
                     "if (!data.turns.length) renderConversationEmpty();",
                     branch,
                 )
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_a_stopped_answer_is_shown_once_and_only_in_its_chat(self):
+        """The chat drawn after a restart has the answer below its turns."""
+
+        script = r"""
+let stoppedTurn = null, activeConversationId = "one";
+const item = new Node("article");
+restoreStoppedTurn();
+stoppedTurn = { item, conversationId: "one" };
+restoreStoppedTurn();
+assert.deepEqual(conversation.children, [item]);
+conversation.replaceChildren(); restoreStoppedTurn();
+stoppedTurn = { item, conversationId: "another" };
+restoreStoppedTurn();
+assert.deepEqual([conversation.children, stoppedTurn], [[], null]);
+"""
+        result = _node(PAGE_DOM + _function(
+            _APP.read_text(encoding="utf-8"), "restoreStoppedTurn") + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_stopping_label_cycles_its_dots(self):
