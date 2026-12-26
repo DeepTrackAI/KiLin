@@ -41,6 +41,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from dataclasses import replace
 import re
+from typing import Final
 
 from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse

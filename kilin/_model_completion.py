@@ -50,6 +50,7 @@ Examples
 from __future__ import annotations
 
 import re
+from typing import Final
 
 from kilin.languages import MESSAGES
 

@@ -38,7 +38,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from threading import Lock
 from time import perf_counter
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from kilin.languages import MESSAGES
 from kilin._model_completion import (

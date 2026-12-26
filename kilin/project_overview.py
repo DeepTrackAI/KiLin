@@ -41,6 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Final
 
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.remembered import RememberedStore

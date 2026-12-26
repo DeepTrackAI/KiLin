@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import re
+from typing import Final
 
 from kilin.languages import MESSAGES
 

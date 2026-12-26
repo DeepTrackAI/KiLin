@@ -155,7 +155,7 @@ from kilin.gui.model_catalog import (
     model_choices,
     thinking_switches,
 )
-from kilin import RAGSession, prepare_sources_workspace
+from kilin import ConversationTurn, RAGSession, prepare_sources_workspace
 from kilin.workspace import (
     _source_records,
     add_project_sources,
