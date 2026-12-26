@@ -63,7 +63,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import importlib
 from pathlib import Path
 import re
@@ -104,10 +104,7 @@ from kilin.tools._shared.search_sources import (
 from kilin.tools._shared.source_access import optional_source_bytes
 from . import _configuration as _config
 from ._checks import (
-    LEVEL_CONSISTENCY,
-    LEVEL_GRAMMAR,
-    LEVEL_STYLE,
-    Finding,
+    LEVEL_CONSISTENCY, LEVEL_GRAMMAR, LEVEL_STYLE, Finding, Glossary,
     check_document,
 )
 from ._document import (
@@ -322,19 +319,14 @@ def run(
     path, reason = chosen
     summary.update({"document": path.as_posix(), "reason": reason})
 
-    documents = _document_context(path, context)
-    raw = _raw_source(path, context, documents)
-    text, read_as, cached_pdf = _source_text(path, raw)
-    if raw is None or text is None:
+    source = _read(path, context)
+    if source is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             _WORDS.NOT_READABLE.format(name=path.name),
             (), summary,
         )
-    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
-                else read_document(read_as, text))
-    document = Document(path, document.sections, document.paragraphs)
-
+    document = source.document
     scope = _scope(request.question, document, context)
     if isinstance(scope, str):
         context.done("No part chosen", evidence_count=0)
@@ -350,114 +342,36 @@ def run(
     summary["text_origin"] = "question" if from_question else "source"
     if not scope.paragraphs:
         context.done("No prose in the part", evidence_count=0)
-        if path.suffix.lower() == ".tex" and re.search(
-            r"\\(?:input|include)\s*\{", text
-        ):
-            return ToolResult(
-                _WORDS.CHILD_FILES.format(name=path.name), (), summary,
-            )
-        return ToolResult(
-            _WORDS.NO_PROSE.format(part=scope.label, name=path.name),
-            (), summary,
+        answer = (
+            _WORDS.CHILD_FILES.format(name=path.name)
+            if source.has_child_files
+            else _WORDS.NO_PROSE.format(part=scope.label, name=path.name)
         )
+        return ToolResult(answer, (), summary)
 
     context.progress("Checking acronyms, terms and spelling")
     code_findings, glossary = check_document(document)
     in_scope = set(scope.paragraphs)
     findings = [f for f in code_findings if f.paragraph in in_scope]
 
-    card = _source_card(path, documents)
     levels = _levels(settings.level, request.question)
     paragraphs = scope.paragraphs
     # Reserve a scarce request for an actual paragraph, not a brief.
-    use_brief = not card and settings.max_model_calls > 1
-    calls = len(paragraphs) * len(levels) + int(use_brief)
-    allowed_calls = min(calls, settings.max_model_calls)
+    use_brief = not source.card and settings.max_model_calls > 1
     quick = min(len(paragraphs), settings.quick_paragraphs)
-    plan = ToolPlan(
-        tool="writing_check",
-        summary=(
-            f"Check {len(paragraphs)} paragraphs of {scope.label} of "
-            f"{path.name} for {' and '.join(levels)}, one model call per "
-            "paragraph and check"
-            + (", plus one to describe the document" if use_brief else "")
-            + f"; at most {settings.max_model_calls} model calls"
-            + "."
-        ),
-        scope=f"{scope.label}; acronyms, terms and spelling checked "
-        "without the model.",
-        items=len(paragraphs),
-        batches=calls,
-        batches_to_run=allowed_calls,
-        estimated_seconds=allowed_calls * _call_seconds(),
-        quick_items=quick,
-        quick_seconds=min(
-            quick + int(use_brief), settings.max_model_calls
-        ) * _call_seconds(),
-        quick_label=f"Grammar of the first {quick} paragraphs",
-    )
     choice, _asked = confirm_plan(
-        plan, settings.confirmation, settings.large_batches, context
+        _plan(settings, path, scope, levels, quick, use_brief=use_brief),
+        settings.confirmation, settings.large_batches, context,
     )
     notes = []
     if path.suffix.lower() in _READ_BY_EXTENSION and not from_question:
-        notes.append(
-            _WORDS.LINES_OF_TEXT
-        )
-    if path.suffix.lower() == ".tex" and (
-        re.search(r"\\(?:input|include)\s*\{", text)
-    ):
-        notes.append(
-            _WORDS.ONE_FILE_ONLY
-        )
-    failures: list[dict[str, object]] = []
-    dropped: list[tuple[int, str, Dropped]] = []
-    checked = 0
-    attempted_checks = 0
-    prompt_skipped_checks = 0
-    prompt_rejections = 0
-    model_calls = 0
-    omitted = 0
-    budget_omitted = 0
-    requested = 0
-    brief_skipped = False
-
-    def ask_limited(system: str, prompt: str, tokens: int | None) -> str:
-        """Apply the hard limit to every model request, even failed ones.
-
-        Parameters
-        ----------
-        system: str
-            System instructions for this logical model request.
-        prompt: str
-            User prompt for this request.
-        tokens: int | None
-            Requested reply-token limit, if specified.
-
-        Returns
-        -------
-        str
-            The model's reply.
-
-        Raises
-        ------
-        RuntimeError
-            If no more model calls are permitted.
-
-        """
-
-        nonlocal model_calls, prompt_rejections
-        message = _prompt_limit_message(
-            system, prompt, settings.max_prompt_characters
-        )
-        if message:
-            prompt_rejections += 1
-            raise ValueError(message)
-        if model_calls >= settings.max_model_calls:
-            raise RuntimeError("writing_check model-call budget exhausted")
-        model_calls += 1
-        return context.ask_model(system, prompt, tokens)
-
+        notes.append(_WORDS.LINES_OF_TEXT)
+    if source.has_child_files:
+        notes.append(_WORDS.ONE_FILE_ONLY)
+    calls = _ModelCalls(
+        context, settings.max_model_calls, settings.max_prompt_characters,
+    )
+    review = _ModelReview()
     if choice == PLAN_CHOICE_CANCEL:
         notes.append(_WORDS.CANCELLED)
     else:
@@ -465,120 +379,50 @@ def run(
             paragraphs, levels = paragraphs[:quick], (LEVEL_GRAMMAR,)
             notes.append(counted(
                 quick, _WORDS.QUICK, total=len(scope.paragraphs)))
-        brief = ""
-        if use_brief:
-            context.progress("Describing the document")
-            before = prompt_rejections
-            brief = document_brief(document, ask_limited)
-            brief_skipped = prompt_rejections > before
-            if brief_skipped:
-                notes.append(
-                    _WORDS.NO_DESCRIPTION
-                )
-        about = document_context(card, brief, glossary)
-        requested = len(paragraphs) * len(levels)
-        for position, index in enumerate(paragraphs, start=1):
-            for level in levels:
-                if model_calls >= settings.max_model_calls:
-                    break
-                context.progress(
-                    f"Checking {level} of paragraph {position} of "
-                    f"{len(paragraphs)}"
-                )
-                previous_calls = model_calls
-                previous_rejections = prompt_rejections
-                kept, rejected, failure = review_paragraph(
-                    level, document, index, about, glossary,
-                    ask_limited,
-                )
-                if model_calls > previous_calls:
-                    attempted_checks += 1
-                    if not failure:
-                        checked += 1
-                elif prompt_rejections > previous_rejections:
-                    prompt_skipped_checks += 1
-                findings += kept
-                line = document.paragraphs[index].start_line
-                dropped += [(line, level, item) for item in rejected]
-                if failure:
-                    failures.append({
-                        "item": _WORDS.ITEM.format(
-                            line=document.paragraphs[index].start_line,
-                            level=_WORDS.LEVELS[level]),
-                        "message": failure,
-                        "reason": (
-                            "prompt_limit" if prompt_rejections >
-                            previous_rejections else "model_result"
-                        ),
-                    })
-        omitted = requested - attempted_checks
-        budget_omitted = max(
-            0, omitted - prompt_skipped_checks
+        review = _review(
+            document, paragraphs, levels, glossary, source.card, calls,
+            use_brief=use_brief,
         )
-        if prompt_skipped_checks:
-            notes.append(
-                _WORDS.PROMPTS_TOO_LONG.format(number=prompt_skipped_checks)
-            )
-        if budget_omitted:
-            message = _WORDS.TOO_MANY_CALLS.format(
-                number=budget_omitted, limit=settings.max_model_calls)
-            notes.append(message)
-            failures.append({
-                "item": _WORDS.NOT_CHECKED,
-                "message": message,
-                "reason": "model_budget",
-            })
-    findings = _unique(findings)
+        notes += review.notes
+    findings = _unique(findings + review.findings)
     if not findings:
-        # Say what was checked, so "No findings" does not read as nothing
-        # having been checked.
-        amount = len(scope.paragraphs)
-        words = sum(
-            len(document.paragraphs[index].text.split())
-            for index in scope.paragraphs
-        )
-        what = _WORDS.BY_RULES
-        if checked and checked == requested:
-            what = _WORDS.BY_MODEL.format(levels=f" {_COMMON.AND} ".join(
-                _WORDS.LEVELS[level] for level in levels), rules=what)
-        notes.insert(0, counted(
-            amount, _WORDS.CHECKED, words=words, what=what))
-    if dropped:
-        notes.append(_dropped_note(dropped))
+        notes.insert(0, _checked_note(document, scope, levels, review))
+    if review.dropped:
+        notes.append(_dropped_note(review.dropped))
 
-    counts = Counter(finding.level for finding in findings)
-    raw.validate()
+    source.raw.validate()
     # Detect an edit made while the model was reviewing the captured text.
-    raw.read_bytes(path)
+    source.raw.read_bytes(path)
     saved = save_output_file(
         context.project_root,
         ("question_writing_check.md" if from_question else
          f"{path.stem}_writing_check.md"),
         report_markdown(
-            document, scope, findings, notes, dropped,
+            document, scope, findings, notes, review.dropped,
             from_question=from_question,
         )
-        + incomplete_notice(failures),
+        + incomplete_notice(review.failures),
         validate=context.validate_publication,
-    ) if findings or failures or dropped else None
+    ) if findings or review.failures or review.dropped else None
+    counts = Counter(finding.level for finding in findings)
     summary.update({
         "paragraphs": len(scope.paragraphs),
         "levels": list(levels),
-        "card": bool(card),
+        "card": bool(source.card),
         "findings": {level: counts[level] for level in _LEVEL_ORDER},
-        "dropped": len(dropped),
+        "dropped": len(review.dropped),
         "dropped_reasons": dict(Counter(
-            _why_kind(item.why) for _, _, item in dropped
+            _why_kind(item.why) for _, _, item in review.dropped
         )),
-        "model_calls": model_calls,
-        "model_checks": checked,
-        "model_attempted_checks": attempted_checks,
-        "prompt_skipped_checks": prompt_skipped_checks,
-        "brief_skipped_for_prompt_size": brief_skipped,
+        "model_calls": calls.used,
+        "model_checks": review.checked,
+        "model_attempted_checks": review.attempted,
+        "prompt_skipped_checks": review.too_long,
+        "brief_skipped_for_prompt_size": review.brief_too_long,
         "max_model_calls": settings.max_model_calls,
         "max_prompt_characters": settings.max_prompt_characters,
-        "omitted_model_checks": omitted,
-        "budget_omitted_checks": budget_omitted,
+        "omitted_model_checks": review.omitted,
+        "budget_omitted_checks": review.over_budget,
         "report": saved.as_posix() if saved else None,
     })
     answer, cited = chat_answer(
@@ -594,17 +438,394 @@ def run(
     )
     if choice == PLAN_CHOICE_CANCEL:
         completion = "Completed deterministic checks; model work cancelled"
-    elif checked == requested:
+    elif review.checked == review.requested:
         amount = len(paragraphs)
         unit = "paragraph" if amount == 1 else "paragraphs"
         completion = f"Checked {amount} {unit}"
     else:
-        completion = f"Completed {checked} of {requested} model checks"
+        completion = (
+            f"Completed {review.checked} of {review.requested} model checks"
+        )
     context.done(completion, evidence_count=len(evidence))
     return partial_result(
-        ToolResult(answer, evidence, summary), failures,
-        completed=checked > 0,
+        ToolResult(answer, evidence, summary), review.failures,
+        completed=review.checked > 0,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """The document to check, with what belongs to its file.
+
+    Attributes
+    ----------
+    document: Document
+        The document, divided into sections and paragraphs.
+    text: str
+        Its text.
+    raw: ToolSourceServices
+        Access to the file, to detect a change while the model works.
+    card: Mapping[str, str] | None
+        Fields of its card, if it has one.
+
+    """
+
+    document: Document
+    text: str
+    raw: ToolSourceServices
+    card: Mapping[str, str] | None
+
+    @property
+    def has_child_files(self) -> bool:
+        """Return whether a LaTeX file reads other files.
+
+        Returns
+        -------
+        bool
+            True when the prose may stand in files that are not checked.
+
+        """
+
+        return self.document.path.suffix.lower() == ".tex" and bool(
+            re.search(r"\\(?:input|include)\s*\{", self.text)
+        )
+
+
+def _read(path: Path, context: ToolContext) -> _Source | None:
+    """Read the document that is checked.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Its file, among the project's sources.
+    context: ToolContext
+        KíLín's services.
+
+    Returns
+    -------
+    _Source | None
+        The document, or None when its text cannot be read.
+
+    """
+
+    documents = _document_context(path, context)
+    raw = _raw_source(path, context, documents)
+    text, read_as, cached_pdf = _source_text(path, raw)
+    if raw is None or text is None:
+        return None
+    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
+                else read_document(read_as, text))
+    return _Source(
+        Document(path, document.sections, document.paragraphs), text, raw,
+        _source_card(path, documents),
+    )
+
+
+def _plan(
+    settings: WritingCheckSettings, path: Path, scope: Scope,
+    levels: Sequence[str], quick: int, *, use_brief: bool,
+) -> ToolPlan:
+    """Return the plan of a check, for the user to confirm.
+
+    Parameters
+    ----------
+    settings: WritingCheckSettings
+        The intent's settings.
+    path: pathlib.Path
+        The document.
+    scope: Scope
+        The paragraphs to check.
+    levels: Sequence[str]
+        The checks of each paragraph.
+    quick: int
+        Paragraphs of the quick version.
+    use_brief: bool
+        Whether the model describes the document first.
+
+    Returns
+    -------
+    ToolPlan
+        The plan.
+
+    """
+
+    paragraphs = len(scope.paragraphs)
+    calls = paragraphs * len(levels) + int(use_brief)
+    allowed_calls = min(calls, settings.max_model_calls)
+    return ToolPlan(
+        tool="writing_check",
+        summary=(
+            f"Check {paragraphs} paragraphs of {scope.label} of "
+            f"{path.name} for {' and '.join(levels)}, one model call per "
+            "paragraph and check"
+            + (", plus one to describe the document" if use_brief else "")
+            + f"; at most {settings.max_model_calls} model calls"
+            + "."
+        ),
+        scope=f"{scope.label}; acronyms, terms and spelling checked "
+        "without the model.",
+        items=paragraphs,
+        batches=calls,
+        batches_to_run=allowed_calls,
+        estimated_seconds=allowed_calls * _call_seconds(),
+        quick_items=quick,
+        quick_seconds=min(
+            quick + int(use_brief), settings.max_model_calls
+        ) * _call_seconds(),
+        quick_label=f"Grammar of the first {quick} paragraphs",
+    )
+
+
+@dataclass(slots=True)
+class _ModelCalls:
+    """The calls of one run, within the limits of the settings.
+
+    Attributes
+    ----------
+    context: ToolContext
+        KíLín's services.
+    most: int
+        Most calls.
+    longest_prompt: int
+        Most characters of a prompt with its instructions.
+    used: int, optional
+        Calls made so far. Defaults to 0.
+    too_long: int, optional
+        Prompts that were not sent because they were too long. Defaults to
+        0.
+
+    """
+
+    context: ToolContext
+    most: int
+    longest_prompt: int
+    used: int = 0
+    too_long: int = 0
+
+    def ask(self, system: str, prompt: str, tokens: int | None) -> str:
+        """Ask the answering model, unless a limit is reached.
+
+        Parameters
+        ----------
+        system: str
+            Instructions.
+        prompt: str
+            Prompt.
+        tokens: int | None
+            Most tokens of the reply, or None for the session's limit.
+
+        Returns
+        -------
+        str
+            The reply.
+
+        Raises
+        ------
+        ValueError
+            If the prompt is too long.
+        RuntimeError
+            If all calls are used.
+
+        """
+
+        message = _prompt_limit_message(system, prompt, self.longest_prompt)
+        if message:
+            self.too_long += 1
+            raise ValueError(message)
+        if self.used >= self.most:
+            raise RuntimeError("writing_check model-call budget exhausted")
+        self.used += 1
+        return self.context.ask_model(system, prompt, tokens)
+
+
+@dataclass(slots=True)
+class _ModelReview:
+    """What the model found, and what it did not check.
+
+    Attributes
+    ----------
+    findings: list[Finding]
+        Its findings, checked by code.
+    dropped: list[tuple[int, str, Dropped]]
+        Suggestions that the code refused: line, check and suggestion.
+    failures: list[dict[str, object]]
+        Checks that were not completed.
+    notes: list[str]
+        What the answer says about the reading.
+    requested: int
+        Checks to make: each paragraph for each level.
+    attempted: int
+        Checks for which the model was asked.
+    checked: int
+        Checks that were completed.
+    too_long: int
+        Checks left out because the paragraph made a prompt too long.
+    brief_too_long: bool
+        Whether the description of the document was left out for the same
+        reason.
+
+    """
+
+    findings: list[Finding] = field(default_factory=list)
+    dropped: list[tuple[int, str, Dropped]] = field(default_factory=list)
+    failures: list[dict[str, object]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    requested: int = 0
+    attempted: int = 0
+    checked: int = 0
+    too_long: int = 0
+    brief_too_long: bool = False
+
+    @property
+    def omitted(self) -> int:
+        """Return the number of checks that were not attempted.
+
+        Returns
+        -------
+        int
+            Checks without a call.
+
+        """
+
+        return self.requested - self.attempted
+
+    @property
+    def over_budget(self) -> int:
+        """Return the number of checks beyond the limit of calls.
+
+        Returns
+        -------
+        int
+            Checks that were left out, but not for a long prompt.
+
+        """
+
+        return max(0, self.omitted - self.too_long)
+
+
+def _review(
+    document: Document, paragraphs: Sequence[int], levels: Sequence[str],
+    glossary: Glossary, card: Mapping[str, str] | None, calls: _ModelCalls,
+    *, use_brief: bool,
+) -> _ModelReview:
+    """Let the model check the paragraphs one by one.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+    paragraphs: Sequence[int]
+        Positions of the paragraphs to check.
+    levels: Sequence[str]
+        The checks of each paragraph.
+    glossary: Glossary
+        Acronyms and terms of the document.
+    card: Mapping[str, str] | None
+        Fields of its card, if it has one.
+    calls: _ModelCalls
+        The calls that are left.
+    use_brief: bool
+        Whether the model describes the document first.
+
+    Returns
+    -------
+    _ModelReview
+        Findings, and what was not checked.
+
+    """
+
+    context = calls.context
+    review = _ModelReview(requested=len(paragraphs) * len(levels))
+    brief = ""
+    if use_brief:
+        context.progress("Describing the document")
+        brief = document_brief(document, calls.ask)
+        review.brief_too_long = calls.too_long > 0
+        if review.brief_too_long:
+            review.notes.append(_WORDS.NO_DESCRIPTION)
+    about = document_context(card, brief, glossary)
+    for position, index in enumerate(paragraphs, start=1):
+        for level in levels:
+            if calls.used >= calls.most:
+                break
+            context.progress(
+                f"Checking {level} of paragraph {position} of "
+                f"{len(paragraphs)}"
+            )
+            used, too_long = calls.used, calls.too_long
+            kept, rejected, failure = review_paragraph(
+                level, document, index, about, glossary, calls.ask,
+            )
+            if calls.used > used:
+                review.attempted += 1
+                if not failure:
+                    review.checked += 1
+            elif calls.too_long > too_long:
+                review.too_long += 1
+            review.findings += kept
+            line = document.paragraphs[index].start_line
+            review.dropped += [(line, level, item) for item in rejected]
+            if failure:
+                review.failures.append({
+                    "item": _WORDS.ITEM.format(
+                        line=line, level=_WORDS.LEVELS[level]),
+                    "message": failure,
+                    "reason": ("prompt_limit" if calls.too_long > too_long
+                               else "model_result"),
+                })
+    if review.too_long:
+        review.notes.append(
+            _WORDS.PROMPTS_TOO_LONG.format(number=review.too_long)
+        )
+    if review.over_budget:
+        message = _WORDS.TOO_MANY_CALLS.format(
+            number=review.over_budget, limit=calls.most)
+        review.notes.append(message)
+        review.failures.append({
+            "item": _WORDS.NOT_CHECKED,
+            "message": message,
+            "reason": "model_budget",
+        })
+    return review
+
+
+def _checked_note(
+    document: Document, scope: Scope, levels: Sequence[str],
+    review: _ModelReview,
+) -> str:
+    """Return what was checked, for an answer without findings.
+
+    "No findings" must not read as if nothing had been checked.
+
+    Parameters
+    ----------
+    document: Document
+        The document.
+    scope: Scope
+        The paragraphs to check.
+    levels: Sequence[str]
+        The checks of each paragraph.
+    review: _ModelReview
+        What the model checked.
+
+    Returns
+    -------
+    str
+        Numbers of paragraphs and words, and whether the model or only the
+        rules checked them.
+
+    """
+
+    words = sum(
+        len(document.paragraphs[index].text.split())
+        for index in scope.paragraphs
+    )
+    what = _WORDS.BY_RULES
+    if review.checked and review.checked == review.requested:
+        what = _WORDS.BY_MODEL.format(levels=f" {_COMMON.AND} ".join(
+            _WORDS.LEVELS[level] for level in levels), rules=what)
+    return counted(
+        len(scope.paragraphs), _WORDS.CHECKED, words=words, what=what)
 
 
 def _rewrite(
@@ -670,21 +891,17 @@ def _rewrite(
         record_resolution(context, negative)
         context.done("No document chosen", evidence_count=0)
         return ToolResult(negative.message(), (), summary)
-    documents = _document_context(path, context)
     record_resolution(context, DocumentResolution(
         "restricted", (path,), "writing-check operand",
     ))
     summary.update({"document": path.as_posix(), "rewrite_line": line})
-    raw = _raw_source(path, context, documents)
-    text, read_as, cached_pdf = _source_text(path, raw)
-    if raw is None or text is None:
+    source = _read(path, context)
+    if source is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
             _WORDS.NOT_READABLE_NOW.format(name=path.name), (), summary,
         )
-    document = (_read_pdf_document(cached_pdf) if cached_pdf is not None
-                else read_document(read_as, text))
-    document = Document(path, document.sections, document.paragraphs)
+    document = source.document
     target = target_text(document, line, findings, request.question)
     if target is None:
         context.done("No prose at the line", evidence_count=0)
@@ -695,8 +912,7 @@ def _rewrite(
     index, original, finding = target
     paragraph = document.paragraphs[index]
     _, glossary = check_document(document)
-    card = _source_card(path, documents)
-    about = document_context(card, "", glossary)
+    about = document_context(source.card, "", glossary)
     context.progress(f"Rewriting line {line}")
     system, prompt = rewrite_prompt(original, paragraph.text, about, finding)
     # A rewrite is new text for the user, unlike the findings of a check.
@@ -754,8 +970,8 @@ def _rewrite(
         completion = f"Proposed {len(kept)} {noun} for line {line}"
     else:
         completion = f"No acceptable rewrite for line {line}"
-    raw.validate()
-    raw.read_bytes(path)
+    source.raw.validate()
+    source.raw.read_bytes(path)
     context.done(completion, evidence_count=1)
     evidence = (_paragraph_evidence(document, paragraph, 1),)
     return ToolResult("\n".join(lines), evidence, summary)
