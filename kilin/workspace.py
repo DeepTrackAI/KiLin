@@ -152,6 +152,7 @@ from kilin._paths import (
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
 from kilin._source_manifest import canonical_path, check_aliases
+from kilin.atomic_writes import atomic_write_text
 from kilin.project import (
     _require_project_type, _read_project,
     ProjectTypeId,
@@ -1809,33 +1810,16 @@ def _write_records(path: Path, records: list[_SourceRecord]) -> None:
         Complete current source ownership records, including required file
         and stamp containers and optional retained versions.
 
-    Notes
-    -----
-    Uses a newly created temporary file in the same directory and replaces
-    the manifest after writing it completely. Temporary files are cleaned up
-    on errors. There is no multi-writer coordination.
+    Raises
+    ------
+    OSError
+        If the file cannot be written. The old one is then unchanged.
 
     """
 
-    stream = NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        delete=False,
-    )
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            stream.write(
-                json.dumps({"version": SOURCE_MANIFEST_VERSION,
-                            "sources": records}, indent=2)
-                + "\n"
-            )
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write_text(path, json.dumps(
+        {"version": SOURCE_MANIFEST_VERSION, "sources": records}, indent=2,
+    ) + "\n")
 
 
 def remove_workspace_sources(

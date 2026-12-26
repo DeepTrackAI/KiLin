@@ -1675,9 +1675,8 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         self._prepare([original])
         manifest = self.destination / "sources.json"
         before = manifest.read_bytes()
-        with patch.object(
-            workspace,
-            "NamedTemporaryFile",
+        with patch(
+            "kilin.atomic_writes.NamedTemporaryFile",
             side_effect=OSError("no temporary file"),
         ):
             with self.assertRaisesRegex(OSError, "no temporary file"):
