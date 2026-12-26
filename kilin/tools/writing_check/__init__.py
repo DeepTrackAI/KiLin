@@ -54,19 +54,14 @@ from kilin.tools import Tool
 from ._followup import asks_rewrite
 from .tool import (
     WritingCheckSettings,
-    chat_answer,
     parse_settings,
-    report_markdown,
     run,
 )
 
 __all__ = [
     "PLUGIN",
     "WritingCheckSettings",
-    "asks_rewrite",
-    "chat_answer",
     "parse_settings",
-    "report_markdown",
     "run",
 ]
 

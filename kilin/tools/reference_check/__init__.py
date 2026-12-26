@@ -44,12 +44,10 @@ from kilin.tools import Tool
 from .tool import (
     ReferenceCheckSettings,
     ReferenceReport,
-    chat_answer,
     check_references,
     parse_settings,
     source_policies,
     report_claims,
-    report_markdown,
     run,
 )
 
@@ -57,12 +55,10 @@ __all__ = [
     "PLUGIN",
     "ReferenceCheckSettings",
     "ReferenceReport",
-    "chat_answer",
     "check_references",
     "parse_settings",
     "source_policies",
     "report_claims",
-    "report_markdown",
     "run",
 ]
 

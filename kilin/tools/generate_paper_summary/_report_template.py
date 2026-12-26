@@ -1,42 +1,28 @@
 """Read report templates and check reports with this tool's limits.
 
-The template format, its parser and the report checks are shared with the
-other report tools (``kilin.tools._shared.report_templates``). This module
-binds them to ``generate_paper_summary``'s own limits, from its
-``defaults.json``, and holds the templates the tool ships, so the tool's
-callers keep the same names.
+The module also names the folder with the templates that the tool ships.
 
 Key Features
 ------------
 
-- **This tool's limits**
+- **Shared format**
 
-    ``LIMIT_TOLERANCE`` and the smallest ``max_words``, as
-    ``TEMPLATE_RULES``.
-
-- **Shipped templates**
-
-    ``SHIPPED_TEMPLATES_DIR``: the research briefing, popular science,
-    technical summary and experimental protocol templates, and the guide
-    to the format.
+    The format of a template, its parser and the checks of a report are those
+    of the other report tool (``kilin.tools._shared.report_templates``), with
+    the limits in ``_configuration.TEMPLATE_RULES``.
 
 Module Structure
 ----------------
 
-- ``SHIPPED_TEMPLATES_DIR``, ``LIMIT_TOLERANCE`` and ``TEMPLATE_RULES``
+- ``SHIPPED_TEMPLATES_DIR``
 
-    The tool's templates folder and limits.
+    The research briefing, the popular science and technical summaries, the
+    experimental protocol, and the guide to the format.
 
 - ``load_template``, ``parse_template``, ``section_problem`` and
   ``check_report``
 
     The shared functions with this tool's limits.
-
-- ``ReportCheck``, ``ReportTemplate``, ``TemplateSection``,
-  ``SectionSource``, the ``SECTION_SOURCE_*`` values, ``count_words``,
-  ``count_items`` and ``template_names``
-
-    Re-exported from the shared module.
 
 Examples
 --------
@@ -59,44 +45,20 @@ from typing import Final
 
 from kilin.tools._shared import report_templates as _shared
 from kilin.tools._shared.report_templates import (
-    SECTION_SOURCE_CHOICES,
-    SECTION_SOURCE_CITATION,
-    SECTION_SOURCE_NOTES,
-    SECTION_SOURCE_REFERENCES,
-    ReportCheck,
-    ReportTemplate,
-    SectionSource,
-    TemplateSection,
-    count_items,
-    count_words,
-    template_names,
+    ReportCheck, ReportTemplate, TemplateSection,
 )
 from ._configuration import TEMPLATE_RULES
 
 __all__ = [
-    "LIMIT_TOLERANCE",
-    "SECTION_SOURCE_CHOICES",
-    "SECTION_SOURCE_CITATION",
-    "SECTION_SOURCE_NOTES",
-    "SECTION_SOURCE_REFERENCES",
     "SHIPPED_TEMPLATES_DIR",
-    "TEMPLATE_RULES",
-    "ReportCheck",
-    "ReportTemplate",
-    "SectionSource",
-    "TemplateSection",
     "check_report",
-    "count_items",
-    "count_words",
     "load_template",
     "parse_template",
     "section_problem",
-    "template_names",
 ]
 
 # Templates shipped with KíLín; the core selects relevant files.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
-LIMIT_TOLERANCE: Final[float] = TEMPLATE_RULES.limit_tolerance
 
 
 def load_template(name: str, directory: Path) -> ReportTemplate:

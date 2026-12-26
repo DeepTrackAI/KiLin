@@ -19,13 +19,13 @@ from unittest.mock import Mock, patch
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools._shared.outputs import save_output_file
-from kilin.tools.generate_paper_summary import tool
-from kilin.tools.generate_paper_summary._report_format import markdown_to_html
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.report_templates import (
     SECTION_SOURCE_CITATION,
     SECTION_SOURCE_REFERENCES,
     TemplateSection,
 )
+from kilin.tools.generate_paper_summary import tool
+from kilin.tools.generate_paper_summary._report_format import markdown_to_html
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.generate_paper_summary._support import (
     ReportCompletionFixture,

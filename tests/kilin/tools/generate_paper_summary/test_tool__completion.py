@@ -20,11 +20,11 @@ from kilin._model_completion import IncompleteModelResponse
 from kilin.source_views import UnavailableMember
 from kilin.tools import ToolRequest
 from kilin.tools._shared.group_reading import GroupReading
-from kilin.tools.generate_paper_summary import tool
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.report_templates import (
     SECTION_SOURCE_REFERENCES,
     TemplateSection,
 )
+from kilin.tools.generate_paper_summary import tool
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.generate_paper_summary._support import (
     ReportCompletionFixture,

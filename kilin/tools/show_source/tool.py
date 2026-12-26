@@ -50,10 +50,6 @@ Module Structure
 
     Show the cited sentences with their surroundings and explain them.
 
-- ``newest_listed``
-
-    Return the earlier turn whose evidence a follow-up is about.
-
 Private helpers score words, pick the passages, and cut the window of
 sentences; they are not part of the public API.
 
@@ -109,7 +105,6 @@ from kilin.tools._shared.sentences import Sentence, split_sentences
 __all__ = [
     "SourceSettings",
     "explain_prompt",
-    "newest_listed",
     "parse_settings",
     "run",
 ]

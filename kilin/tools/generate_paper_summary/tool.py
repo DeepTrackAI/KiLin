@@ -233,13 +233,21 @@ from kilin.workspace_resources import (
     templates_folder,
 )
 from . import _configuration as _config
-from ._configuration import REFERENCE_LAYOUT
+from ._configuration import REFERENCE_LAYOUT, TEMPLATE_RULES
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_SUMMARY,
 )
 from kilin.tools._shared.report_templates import (
-    SCOPE_DOCUMENT, check_template_name, without_request,
+    SCOPE_DOCUMENT,
+    SECTION_SOURCE_CITATION,
+    SECTION_SOURCE_NOTES,
+    SECTION_SOURCE_REFERENCES,
+    ReportTemplate,
+    TemplateSection,
+    check_template_name,
+    count_words,
+    without_request,
 )
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
@@ -255,15 +263,8 @@ from kilin.tools._shared.report_selection import (
     without_report_references,
 )
 from ._report_template import (
-    SECTION_SOURCE_CITATION,
-    SECTION_SOURCE_NOTES,
-    SECTION_SOURCE_REFERENCES,
     SHIPPED_TEMPLATES_DIR,
-    TEMPLATE_RULES,
-    ReportTemplate,
-    TemplateSection,
     check_report,
-    count_words,
     load_template,
     section_problem,
 )

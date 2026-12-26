@@ -16,11 +16,11 @@ from unittest.mock import Mock, patch
 from kilin.tools import ToolRequest
 from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY
 from kilin.tools._shared.group_reading import GroupReading
-from kilin.tools.generate_paper_summary import tool
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
 )
+from kilin.tools.generate_paper_summary import tool
 from kilin.workspace_resources import templates_folder
 from tests.kilin.tools._shared._support import chunk, tool_context
 

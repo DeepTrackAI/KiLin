@@ -50,96 +50,21 @@ Key Features
 Module Structure
 ----------------
 
-- ``MAX_TERMS``
-
-    Most terms one question may scan for.
-
-- ``SCAN_SETTING_NAMES``
-
-    Names of the settings shared by tools that collect mentions.
-
-- ``ScanSettings``
+- ``ScanSettings`` and ``parse_settings``
 
     Settings of ``scan_and_list`` in a project type.
-
-- ``parse_settings``
-
-    Validate ``scan_and_list`` settings from a project type.
-
-- ``scan_fields``
-
-    Validate the settings every mention-collecting tool shares.
-
-- ``Mention``
-
-    One occurrence of a term.
-
-- ``MentionScan``
-
-    All mentions found, and what was scanned.
-
-- ``MentionCollection``
-
-    Every mention a question asks about, and how they were found.
 
 - ``run``
 
     List and count every exact mention the question asks about.
 
-- ``collect_mentions``
-
-    Find the terms and scope in the question, then every mention.
-
-- ``quoted_terms``
-
-    Return phrases the user put in double quotes or backticks.
-
-- ``terms_prompt``
-
-    Return the system and user prompts that ask a model for terms.
-
-- ``validated_terms``
-
-    Accept a model's suggested terms only when the user wrote them.
-
-- ``validated_document``
-
-    Accept a model's document phrase only when the user wrote it.
-
-- ``document_phrase``
-
-    Find words naming one document, such as "the Smith paper".
-
-- ``term_pattern``
-
-    Match a term flexibly: "XYZ2", "XYZ 2", "xyz-2" are one term.
-
-- ``scan_mentions``
-
-    Find every occurrence of the terms in the indexed text.
-
-- ``mention_evidence``
-
-    Return evidence fields for the first mentions.
-
 - ``mention_report``
 
     Write the answer: counts, listed mentions, and coverage.
 
-- ``mention_location``
-
-    Describe where a mention is: file, page or cell, lines, symbol.
-
-- ``mention_snippet``
-
-    Show the occurrence in bold with some text on each side, one line.
-
-- ``short_names``
-
-    Name each file by the shortest path ending that is unique.
-
-Private helpers reassemble units from chunks and read model replies; they
-are not part of the public API.
+The search for terms, documents and mentions is shared with
+``batch_classify``: ``kilin.tools._shared.terms`` and
+``kilin.tools._shared.mentions``.
 
 Examples
 --------
@@ -162,8 +87,7 @@ from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 from kilin.languages import MESSAGES, counted
 from kilin.tools._shared.scan_settings import (
-    SCAN_SETTING_NAMES,
-    scan_fields as _shared_scan_fields,
+    SCAN_SETTING_NAMES, scan_fields,
 )
 from kilin.tools._shared.mentions import (
     MentionScan,
@@ -190,7 +114,6 @@ __all__ = [
     "mention_report",
     "parse_settings",
     "run",
-    "scan_fields",
 ]
 
 _COMMON: Final = MESSAGES.common_words
@@ -242,38 +165,7 @@ def parse_settings(data: dict, where: str) -> ScanSettings:
     """
 
     reject_unknown(where, data, SCAN_SETTING_NAMES)
-    return ScanSettings(**scan_fields(data, where))
-
-
-def scan_fields(data: dict, where: str) -> dict[str, object]:
-    """Validate shared scanning fields using this tool's defaults.
-
-    Parameters
-    ----------
-    data: dict
-        Tool-specific settings to validate.
-    where: str
-        Location for errors.
-
-    Returns
-    -------
-    dict[str, object]
-        Validated shared scanning fields.
-
-    Raises
-    ------
-    ValueError
-        If a field has the wrong type or an invalid value.
-
-    """
-
-    return _shared_scan_fields(data, where, ScanSettings())
-
-
-
-
-
-
+    return ScanSettings(**scan_fields(data, where, ScanSettings()))
 
 
 def run(

@@ -62,14 +62,6 @@ Module Structure
 
     Validate ``find_passages`` settings from a project type.
 
-- ``Sentence``
-
-    One sentence of a passage, with its file and first line.
-
-- ``split_sentences``
-
-    Split passages into sentences, without repeats.
-
 - ``topic_prompt``
 
     Prompts that ask the router model for the topic and any one document.
@@ -152,11 +144,9 @@ from kilin.tools._shared.term_filter import term_hits, term_label
 
 __all__ = [
     "PassageSettings",
-    "Sentence",
     "judge_prompt",
     "parse_settings",
     "run",
-    "split_sentences",
     "topic_prompt",
 ]
 

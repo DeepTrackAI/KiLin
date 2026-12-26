@@ -36,7 +36,7 @@ True
 
 from kilin.tools import Tool
 
-from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin.tools._shared.sentences import split_sentences
 from .tool import (
     PassageSettings,
     judge_prompt,
@@ -48,7 +48,6 @@ from .tool import (
 __all__ = [
     "PLUGIN",
     "PassageSettings",
-    "Sentence",
     "judge_prompt",
     "parse_settings",
     "run",

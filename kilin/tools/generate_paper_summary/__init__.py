@@ -33,14 +33,14 @@ Module Structure
 
     Validated tool settings, execution, and packaged resource selection.
 
-- ``ReportTemplate``, ``TemplateSection``, ``load_template`` and
+- ``SHIPPED_TEMPLATES_DIR``, ``load_template``, ``parse_template`` and
   ``check_report``
 
-    Tool-owned template parsing and deterministic report checks.
+    The templates of this package, and the checks with its limits.
 
-- ``SHIPPED_TEMPLATES_DIR``
+- ``REFERENCE_LAYOUT`` and ``paper_citation``
 
-    Resource folder owned by this tool package.
+    How the reference list of a paper is read, and how it is cited.
 
 Examples
 --------
@@ -52,41 +52,23 @@ Examples
 
 from kilin.tools import Tool
 
+from kilin.tools._shared.report_templates import template_names
 from ._report_template import (
-    LIMIT_TOLERANCE,
-    SECTION_SOURCE_CHOICES,
-    SECTION_SOURCE_CITATION,
-    SECTION_SOURCE_NOTES,
-    SECTION_SOURCE_REFERENCES,
     SHIPPED_TEMPLATES_DIR,
-    ReportCheck,
-    ReportTemplate,
-    SectionSource,
-    TemplateSection,
     check_report,
-    count_items,
-    count_words,
     load_template,
     parse_template,
-    section_problem,
-    template_names,
 )
 from .tool import (
     REFERENCE_LAYOUT,
     TEMPLATE_CHOOSE,
     SummarySettings,
     choose_template,
-    fix_prompt,
-    headline_prompt,
-    paper_beginning,
     paper_citation,
     parse_settings,
     source_policies,
-    references_prompt,
     routing,
     run,
-    section_prompt,
-    summary_file_text,
     templates_answer,
     workspace_resources,
 )
@@ -94,36 +76,18 @@ from .tool import (
 __all__ = [
     "source_policies",
     "PLUGIN",
-    "LIMIT_TOLERANCE",
     "REFERENCE_LAYOUT",
-    "SECTION_SOURCE_CHOICES",
-    "SECTION_SOURCE_CITATION",
-    "SECTION_SOURCE_NOTES",
-    "SECTION_SOURCE_REFERENCES",
     "SHIPPED_TEMPLATES_DIR",
-    "ReportCheck",
-    "ReportTemplate",
-    "SectionSource",
     "SummarySettings",
     "TEMPLATE_CHOOSE",
-    "TemplateSection",
     "check_report",
     "choose_template",
-    "count_items",
-    "count_words",
-    "fix_prompt",
-    "headline_prompt",
     "load_template",
-    "paper_beginning",
     "paper_citation",
     "parse_settings",
     "parse_template",
-    "references_prompt",
     "routing",
     "run",
-    "section_problem",
-    "section_prompt",
-    "summary_file_text",
     "template_names",
     "templates_answer",
     "workspace_resources",

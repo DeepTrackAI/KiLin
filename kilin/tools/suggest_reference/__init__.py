@@ -50,7 +50,6 @@ from kilin.tools import Tool
 from .tool import (
     SuggestReferenceSettings,
     candidate_files,
-    chat_answer,
     name_statement,
     named_subject,
     parse_settings,
@@ -63,7 +62,6 @@ __all__ = [
     "PLUGIN",
     "SuggestReferenceSettings",
     "candidate_files",
-    "chat_answer",
     "name_statement",
     "named_subject",
     "parse_settings",

@@ -509,7 +509,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
     def test_group_report_saves_partial_only_and_anchor_metadata(self):
         from kilin.tools.generate_paper_summary import tool
-        from kilin.tools.generate_paper_summary._report_template import (
+        from kilin.tools._shared.report_templates import (
             ReportTemplate, TemplateSection,
         )
 
