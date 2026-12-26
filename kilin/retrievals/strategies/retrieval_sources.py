@@ -180,8 +180,9 @@ def source_first_search(
     Source ranks are consecutive after deduplication, rather than the
     positions of the original chunks. Raw similarity scores are never
     compared between channels. A shared best member gives its parents the
-    same group rank; later ranks skip the tied positions. No model or index
-    is queried here.
+    same group rank; later ranks skip the tied positions. Sources without a
+    word of the question are not in the lexical ranking and share the middle
+    one of its remaining positions. No model or index is queried here.
 
     """
 
@@ -216,6 +217,10 @@ def source_first_search(
                 if anchor not in seen:
                     seen.add(anchor)
                     positions.setdefault(anchor, {})[channel] = rank
+        if channel == "lexical" and seen:
+            middle = (len(seen) + 1 + len(positions)) // 2
+            for anchor in positions.keys() - seen:
+                positions[anchor][channel] = middle
 
     results = []
     for path, ranks in positions.items():

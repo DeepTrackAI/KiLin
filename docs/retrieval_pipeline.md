@@ -207,6 +207,13 @@ stable chunk identifier for ties. `RETRIEVAL.RRF_RANK_CONSTANT` is the
 packaged default smoothing constant. Per-query retrieval count limits the
 ranked output; explicit context expansion may yield more evidence.
 
+To choose documents, or the parts of one document, the complete rankings are
+combined, not only their best results. A passage without a word of the question
+is not in the lexical ranking. It then gets the middle one of the positions
+that this ranking leaves, as do all others like it, so that the other channels
+decide their order. The same holds for documents. If such passages got nothing,
+every passage with the word "this" could come before them.
+
 This has two implications for developers: (1) changing the relative channel
 scales does not directly influence fusion, but changing **order** does;
 (2) an optimization must preserve the content and ordering of evidence,
