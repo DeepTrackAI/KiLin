@@ -1,7 +1,8 @@
-"""Prepare a deterministic report publication fixture.
+"""Prepare report templates and report runs without a model.
 
 The same real tool path serves complete and partially failed report tests
-without model inference or PDF rendering.
+without model inference or PDF rendering. The tests of settings and
+templates share an empty project.
 
 """
 
@@ -13,13 +14,32 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin.tools import ToolRequest
+from kilin.tools._registry import TOOL_GENERATE_PAPER_SUMMARY
 from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools.generate_paper_summary import tool
 from kilin.tools.generate_paper_summary._report_template import (
     ReportTemplate,
     TemplateSection,
 )
+from kilin.workspace_resources import templates_folder
 from tests.kilin.tools._shared._support import chunk
+
+
+class TemplateFolderFixture(unittest.TestCase):
+    """Prepare an empty project with a folder for report templates."""
+
+    def setUp(self) -> None:
+        """Create an empty project root for isolated tool tests.
+
+        """
+
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.folder = templates_folder(
+            self.root, TOOL_GENERATE_PAPER_SUMMARY
+        )
+        self.folder.mkdir(parents=True)
 
 
 class ReportCompletionFixture(unittest.TestCase):

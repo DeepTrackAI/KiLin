@@ -1,8 +1,8 @@
 """Test using any report template of a project, by name or by choice.
 
-Check the format guide installed in ``templates/``, the routing built from
-a project's templates, choosing a template when the question names none,
-and listing and checking templates.
+Check which packaged templates a project gets, the format guide in
+``templates/``, the routing built from a project's templates, choosing a
+template when the question names none, and listing and checking templates.
 
 """
 
@@ -35,6 +35,9 @@ from kilin.tools.generate_paper_summary import (
     template_names,
     templates_answer,
     workspace_resources,
+)
+from tests.kilin.tools.generate_paper_summary._support import (
+    TemplateFolderFixture,
 )
 
 JOURNAL_CLUB = """---
@@ -130,6 +133,75 @@ class _Project(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.folder.cleanup()
+
+
+class TestProjectTemplates(TemplateFolderFixture):
+    """Install, read and name the templates of a project."""
+
+    def test_shipped_resources_belong_to_the_tool_package(self) -> None:
+        """Install exactly the configured template without file writes.
+
+        """
+
+        bundled = set(template_names(SHIPPED_TEMPLATES_DIR))
+        self.assertEqual(
+            bundled,
+            {
+                "research_briefing", "popular_science_summary",
+                "technical_summary", "experimental_protocol",
+            },
+        )
+        self.assertFalse(list(self.folder.iterdir()))
+        settings = SummarySettings(template="technical_summary")
+        resources = workspace_resources(settings)
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(
+            resources[0].destination,
+            "templates/generate_paper_summary/technical_summary.md"
+        )
+        self.assertEqual(
+            resources[0].source,
+            SHIPPED_TEMPLATES_DIR / "technical_summary.md",
+        )
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_custom_template_has_no_packaged_resource(self) -> None:
+        """Leave manually supplied formats untouched and uninstalled.
+
+        """
+
+        self.assertEqual(
+            workspace_resources(SummarySettings(template="my_format")),
+            (),
+        )
+
+    def test_template_is_read_from_the_project_not_the_package(self) -> None:
+        """Honor manual template removal and edits without fallback.
+
+        """
+
+        name = "research_briefing"
+        path = self.folder / f"{name}.md"
+        path.write_bytes((SHIPPED_TEMPLATES_DIR / path.name).read_bytes())
+        original = choose_template("summarize it", self.folder, name)
+        self.assertEqual(original.name, name)
+        self.assertEqual(original.title, "Research Briefing")
+
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "Unknown report template"):
+            choose_template("summarize it", self.folder, name)
+
+    def test_explicitly_named_template_takes_precedence(self) -> None:
+        """Choose a custom project-owned template by its title or name.
+
+        """
+
+        format_text = "# Sample\n\n## Findings (max 100 words)\nWrite.\n"
+        (self.folder / "sample.md").write_text(format_text, encoding="utf-8")
+        chosen = choose_template("Make a sample report", self.folder,
+                                 "research_briefing")
+        self.assertEqual(chosen.name, "sample")
+        self.assertEqual(chosen.sections[0].name, "Findings")
 
 
 class TestGuide(unittest.TestCase):
