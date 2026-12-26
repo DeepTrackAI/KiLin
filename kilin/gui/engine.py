@@ -780,6 +780,38 @@ class ChatEngine:
             return self.active_trace.update_conversation
         return None
 
+    def _store_name(
+        self, conversation_id: str, name: str
+    ) -> ConversationInfo:
+        """Save the name of a conversation, also of the open one.
+
+        Parameters
+        ----------
+        conversation_id: str
+            Registered conversation.
+        name: str
+            Its new name.
+
+        Returns
+        -------
+        ConversationInfo
+            Conversation with the name as it was saved.
+
+        """
+
+        renamed = self.conversation_store.rename(
+            conversation_id,
+            name,
+            ownership=self._store_ownership(conversation_id),
+            state_writer=self._store_state_writer(conversation_id),
+        )
+        if (
+            self.active_conversation is not None
+            and conversation_id == self.active_conversation.conversation_id
+        ):
+            self.active_conversation = renamed
+        return renamed
+
     def _send(self, event: str, **data: object) -> None:
         """Pass one named event dictionary to the configured frontend sink.
 
@@ -2522,15 +2554,7 @@ class ChatEngine:
             ),
             **_answer_settings_payload(project.profile),
             active_conversation_id=conversation.conversation_id,
-            conversations=[
-                {
-                    **asdict(item),
-                    "empty": self.conversation_store.is_empty(
-                        item.conversation_id
-                    ),
-                }
-                for item in self.conversation_store.conversations()
-            ],
+            conversations=self._conversation_list(),
         )
 
     def _send_question_suggestions(self, project: QAProject) -> None:
@@ -2686,8 +2710,7 @@ class ChatEngine:
                 type(request_id) is not int or request_id < 1
             ):
                 raise ValueError("Invalid answer-settings request ID.")
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             actual_project = str(self.session.project.root)
             if project is not None and project != actual_project:
                 raise RuntimeError("The active project has changed.")
@@ -2909,8 +2932,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             self._send(
                 "project_behavior",
                 behavior=project_behavior_settings(self.session.project.root),
@@ -3473,8 +3495,7 @@ class ChatEngine:
         recovery_root = None
         previous_content = None
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             root = self.session.project.root
             if not isinstance(project, str) or (
                 Path(project).expanduser().resolve() != root
@@ -3632,8 +3653,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             self._send(
                 "tool_settings",
                 tools=project_tool_settings(self.session.project.root),
@@ -3665,8 +3685,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             if not isinstance(settings, dict):
                 raise ValueError("Tool settings must be an object.")
             root = self.session.project.root
@@ -3797,22 +3816,14 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not check the sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if (
-                not sources
-                or not isinstance(sources, list)
-                or not all(
-                    isinstance(path, str) and path.strip() for path in sources
-                )
-            ):
-                raise ValueError("Choose source files or folders.")
+            _path_list(sources, "source files or folders")
             plan = preview_project_sources(
                 project, sources, _skip_unreadable=True,
             )
@@ -3880,22 +3891,14 @@ class ChatEngine:
         root = None
         conversation_id = None
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not finish adding sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if (
-                not sources
-                or not isinstance(sources, list)
-                or not all(
-                    isinstance(path, str) and path.strip() for path in sources
-                )
-            ):
-                raise ValueError("Choose source files or folders.")
+            _path_list(sources, "source files or folders")
             root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
@@ -3909,14 +3912,7 @@ class ChatEngine:
             self._send(
                 "status", message="Adding sources and updating the index…"
             )
-            if decisions is not None and not (
-                isinstance(decisions, dict)
-                and all(
-                    isinstance(path, str) and isinstance(action, str)
-                    for path, action in decisions.items()
-                )
-            ):
-                raise ValueError("Source decisions must map paths to actions.")
+            _check_decisions(decisions)
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
@@ -3941,14 +3937,7 @@ class ChatEngine:
                     options["selected_files"] = selected_files
                 add_project_sources(root, new, **options)
             if decisions:
-                options = {
-                    "decisions": decisions,
-                    "on_organization": self._organization_observer(
-                        project, "sync"),
-                }
-                if self.project_trace.enabled:
-                    options["trace"] = self.project_trace
-                sync_project_sources(open_project(root), **options)
+                self._apply_decisions(open_project(root), decisions)
             if new or decisions:
                 self._refresh_sources(open_project(root))
             else:
@@ -3981,19 +3970,7 @@ class ChatEngine:
                     # No old index may remain active after failed recovery.
                     self.close()
             if root is not None and self.session is None:
-                try:
-                    self._reopen_project_conversation(
-                        open_project(root), conversation_id
-                    )
-                except Exception:
-                    self.close()
-                    self._send(
-                        "backend_failed",
-                        message=(
-                            "Reopen the project to finish indexing. "
-                            "Your saved conversations are preserved."
-                        ),
-                    )
+                self._recover_project(root, conversation_id)
             self._report_error(
                 "gui.sources.add.failed",
                 error,
@@ -4013,8 +3990,7 @@ class ChatEngine:
         root = None
         conversation_id = None
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not remove sources",
             )
@@ -4048,19 +4024,7 @@ class ChatEngine:
                 except Exception:
                     pass
             if root is not None and self.session is None:
-                try:
-                    self._reopen_project_conversation(
-                        open_project(root), conversation_id
-                    )
-                except Exception:
-                    self.close()
-                    self._send(
-                        "backend_failed",
-                        message=(
-                            "Reopen the project to finish indexing. "
-                            "Your saved conversations are preserved."
-                        ),
-                    )
+                self._recover_project(root, conversation_id)
             self._report_error(
                 "gui.sources.remove.failed",
                 error,
@@ -4088,34 +4052,19 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not update sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if decisions is not None and not (
-                isinstance(decisions, dict)
-                and all(
-                    isinstance(path, str) and isinstance(action, str)
-                    for path, action in decisions.items()
-                )
-            ):
-                raise ValueError("Source decisions must map paths to actions.")
+            _check_decisions(decisions)
             self._send(
                 "status", message="Updating sources and the index…"
             )
             try:
-                options = {
-                    "decisions": decisions,
-                    "on_organization": self._organization_observer(
-                        project, "sync"),
-                }
-                if self.project_trace.enabled:
-                    options["trace"] = self.project_trace
-                sync_project_sources(project, **options)
+                self._apply_decisions(project, decisions)
             finally:
                 self._refresh_sources(open_project(project.root))
         except Exception as error:
@@ -4123,6 +4072,55 @@ class ChatEngine:
                 "gui.sources.sync.failed",
                 error,
                 f"Could not update sources: {error}",
+            )
+
+    def _apply_decisions(self, project: QAProject, decisions: object) -> None:
+        """Let the core carry out what the user chose for changed sources.
+
+        Parameters
+        ----------
+        project: QAProject
+            Project as it is on disk.
+        decisions: object
+            See ``sync_sources``.
+
+        """
+
+        options = {
+            "decisions": decisions,
+            "on_organization": self._organization_observer(project, "sync"),
+        }
+        if self.project_trace.enabled:
+            options["trace"] = self.project_trace
+        sync_project_sources(project, **options)
+
+    def _recover_project(self, root: Path, conversation_id: str) -> None:
+        """Open a project again whose index could not be made.
+
+        If that fails too, no project stays open, and the page asks the user
+        to open it.
+
+        Parameters
+        ----------
+        root: pathlib.Path
+            Folder of the project.
+        conversation_id: str
+            Conversation that was open.
+
+        """
+
+        try:
+            self._reopen_project_conversation(
+                open_project(root), conversation_id
+            )
+        except Exception:
+            self.close()
+            self._send(
+                "backend_failed",
+                message=(
+                    "Reopen the project to finish indexing. "
+                    "Your saved conversations are preserved."
+                ),
             )
 
     def edit_folder(
@@ -4142,8 +4140,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self.session.project
             if operation == "add":
                 changed = add_project_files(
@@ -4335,17 +4332,9 @@ class ChatEngine:
         title = " ".join(title.split()[:6])[:80]
         if not title:
             return
-        renamed = self.conversation_store.rename(
-            self.active_conversation.conversation_id,
-            title,
-            ownership=self._store_ownership(
-                self.active_conversation.conversation_id
-            ),
-            state_writer=self._store_state_writer(
-                self.active_conversation.conversation_id
-            ),
+        renamed = self._store_name(
+            self.active_conversation.conversation_id, title
         )
-        self.active_conversation = renamed
         self.active_trace.emit(
             "conversation.title.generated", component="gui_engine",
             data=asdict(renamed),
@@ -4471,17 +4460,9 @@ class ChatEngine:
         """
 
         request = request if isinstance(request, dict) else {}
-        reply = {key: request.get(key) for key in (
-            "project", "conversation_id", "request_id",
-        )}
+        reply = _chat_reply(request)
         try:
-            if (
-                self.session is None or self.active_conversation is None
-                or reply["project"] != str(self.session.project.root)
-                or reply["conversation_id"]
-                != self.active_conversation.conversation_id
-            ):
-                raise ValueError("The chat is not open.")
+            self._require_chat(reply)
             indexes = _effort_indexes(request.get("effort"))
             model_id, depth = (
                 (None, None) if indexes is None
@@ -4523,23 +4504,37 @@ class ChatEngine:
 
         """
 
-        request = request if isinstance(request, dict) else {}
-        reply = {key: request.get(key) for key in (
-            "project", "conversation_id", "request_id",
-        )}
+        reply = _chat_reply(request if isinstance(request, dict) else {})
         try:
-            if (
-                self.session is None or self.active_conversation is None
-                or reply["project"] != str(self.session.project.root)
-                or reply["conversation_id"]
-                != self.active_conversation.conversation_id
-            ):
-                raise ValueError("The chat is not open.")
+            self._require_chat(reply)
             self._send(
                 "outline", **reply, **outline_data(self.session.outline())
             )
         except Exception as error:
             self._send("outline", **reply, error=str(error))
+
+    def _require_chat(self, request: dict[str, object]) -> None:
+        """Refuse a request about a conversation that is no longer open.
+
+        Parameters
+        ----------
+        request: dict[str, object]
+            ``project`` and ``conversation_id``, as the page knows them.
+
+        Raises
+        ------
+        ValueError
+            If another conversation is open, or none.
+
+        """
+
+        if (
+            self.session is None or self.active_conversation is None
+            or request["project"] != str(self.session.project.root)
+            or request["conversation_id"]
+            != self.active_conversation.conversation_id
+        ):
+            raise ValueError("The chat is not open.")
 
     def _effort_choice(self, indexes: tuple[int, int]) -> tuple[str, int]:
         """Read what an effort level and a search-depth step stand for.
@@ -5018,6 +5013,45 @@ class ChatEngine:
                     seen.add(key)
         return {"chat": chat, "project": project}
 
+    def _wait_for_choice(
+        self, kind: str, message: str
+    ) -> dict[str, object] | None:
+        """Read commands until the page answers what the user was asked.
+
+        Parameters
+        ----------
+        kind: str
+            ``plan`` or ``option``, for the trace.
+        message: str
+            Error for every other command. It is marked ``pending_choice``, so
+            that the page keeps the question.
+
+        Returns
+        -------
+        dict[str, object] | None
+            The ``plan_choice`` command. None if the input has ended.
+
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
+
+        """
+
+        while True:
+            command = self.read_command()
+            if command is None:
+                self.active_trace.emit(
+                    "gui.interaction.input.ended", component="gui_engine",
+                    status="failed", data={"kind": kind},
+                )
+                return None
+            if command.get("action") == "cancel_answer":
+                raise GenerationCancelled("Stopped by the user.")
+            if command.get("action") == "plan_choice":
+                return command
+            self._send("error", message=message, pending_choice=True)
+
     def _confirm_plan(self, plan: ToolPlan) -> PlanChoice:
         """Wait for the user's choice on a tool plan.
 
@@ -5047,31 +5081,19 @@ class ChatEngine:
 
         """
 
-        while True:
-            command = self.read_command()
-            if command is None:
-                self.active_trace.emit(
-                    "gui.interaction.input.ended", component="gui_engine",
-                    status="failed", data={"kind": "plan"},
-                )
-                return PLAN_CHOICE_CANCEL
-            if command.get("action") == "cancel_answer":
-                raise GenerationCancelled("Stopped by the user.")
-            if command.get("action") == "plan_choice":
-                choice = command.get("choice")
-                if choice in PLAN_CHOICE_CHOICES:
-                    return choice
-                self.active_trace.emit(
-                    "gui.interaction.input.invalid", component="gui_engine",
-                    status="failed", data={"kind": "plan", "choice": choice},
-                )
-                return PLAN_CHOICE_CANCEL
-            self._send(
-                "error",
-                message="Choose Continue, Quick, or Cancel for the plan "
-                "first.",
-                pending_choice=True,
-            )
+        command = self._wait_for_choice(
+            "plan", "Choose Continue, Quick, or Cancel for the plan first."
+        )
+        if command is None:
+            return PLAN_CHOICE_CANCEL
+        choice = command.get("choice")
+        if choice in PLAN_CHOICE_CHOICES:
+            return choice
+        self.active_trace.emit(
+            "gui.interaction.input.invalid", component="gui_engine",
+            status="failed", data={"kind": "plan", "choice": choice},
+        )
+        return PLAN_CHOICE_CANCEL
 
     def _choose_option(
         self, question: str, options: tuple[str, ...]
@@ -5104,35 +5126,23 @@ class ChatEngine:
 
         """
 
-        while True:
-            command = self.read_command()
-            if command is None:
-                self.active_trace.emit(
-                    "gui.interaction.input.ended", component="gui_engine",
-                    status="failed", data={"kind": "option"},
-                )
-                return None
-            if command.get("action") == "cancel_answer":
-                raise GenerationCancelled("Stopped by the user.")
-            if command.get("action") == "plan_choice":
-                choice = str(command.get("choice") or "")
-                number = choice.removeprefix("option:")
-                if choice.startswith("option:") and number.isdigit():
-                    index = int(number)
-                    if index < len(options):
-                        return index
-                if choice != PLAN_CHOICE_CANCEL:
-                    self.active_trace.emit(
-                        "gui.interaction.input.invalid",
-                        component="gui_engine", status="failed",
-                        data={"kind": "option", "choice": choice},
-                    )
-                return None
-            self._send(
-                "error",
-                message=f"Answer the question first: {question}",
-                pending_choice=True,
+        command = self._wait_for_choice(
+            "option", f"Answer the question first: {question}"
+        )
+        if command is None:
+            return None
+        choice = str(command.get("choice") or "")
+        number = choice.removeprefix("option:")
+        if choice.startswith("option:") and number.isdigit():
+            index = int(number)
+            if index < len(options):
+                return index
+        if choice != PLAN_CHOICE_CANCEL:
+            self.active_trace.emit(
+                "gui.interaction.input.invalid", component="gui_engine",
+                status="failed", data={"kind": "option", "choice": choice},
             )
+        return None
 
     def create_conversation(
         self, *, branch: bool = False, turn_count: int | None = None
@@ -5159,12 +5169,10 @@ class ChatEngine:
         """
 
         try:
-            if (
-                self.session is None
-                or self.conversation_store is None
-                or self.active_conversation is None
-            ):
-                raise RuntimeError("Open a project first.")
+            _require_project(
+                self.session, self.conversation_store,
+                self.active_conversation,
+            )
             with self.project_trace.span(
                 "gui.conversation.create", component="gui_engine",
                 data={
@@ -5281,8 +5289,7 @@ class ChatEngine:
         """
 
         try:
-            if self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.conversation_store)
             with self.project_trace.span(
                 "gui.conversation.select", component="gui_engine",
                 data={"conversation_id": conversation_id},
@@ -5328,24 +5335,12 @@ class ChatEngine:
         """
 
         try:
-            if self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.conversation_store)
             with self.project_trace.span(
                 "gui.conversation.rename", component="gui_engine",
                 data={"conversation_id": conversation_id, "name": name},
             ):
-                renamed = self.conversation_store.rename(
-                    conversation_id,
-                    name,
-                    ownership=self._store_ownership(conversation_id),
-                    state_writer=self._store_state_writer(conversation_id),
-                )
-                if (
-                    self.active_conversation is not None
-                    and renamed.conversation_id
-                    == self.active_conversation.conversation_id
-                ):
-                    self.active_conversation = renamed
+                renamed = self._store_name(conversation_id, name)
                 self.project_trace.emit(
                     "gui.conversation.renamed", component="gui_engine",
                     data=self._conversation_trace_record(renamed),
@@ -5374,12 +5369,10 @@ class ChatEngine:
         """
 
         try:
-            if (
-                self.session is None
-                or self.conversation_store is None
-                or self.active_conversation is None
-            ):
-                raise RuntimeError("Open a project first.")
+            _require_project(
+                self.session, self.conversation_store,
+                self.active_conversation,
+            )
             with self.project_trace.span(
                 "gui.conversation.delete", component="gui_engine",
                 data={"conversation_id": conversation_id},
@@ -5457,8 +5450,7 @@ class ChatEngine:
         conversation_id = None
         moved = False
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             clean = name.strip()
             if (
                 not clean
@@ -5806,8 +5798,7 @@ class ChatEngine:
 
         """
 
-        if self.session is None or self.conversation_store is None:
-            raise RuntimeError("Open a project first.")
+        _require_project(self.session, self.conversation_store)
         previous_trace = self.conversation_trace
         previous = self.active_conversation
         try:
@@ -5860,6 +5851,26 @@ class ChatEngine:
             usage=self._usage_totals(),
         )
 
+    def _conversation_list(self) -> list[dict[str, object]]:
+        """Describe the conversations of the project for the page.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            What the store knows of each, and whether it is still ``empty``.
+
+        """
+
+        return [
+            {
+                **asdict(item),
+                "empty": self.conversation_store.is_empty(
+                    item.conversation_id
+                ),
+            }
+            for item in self.conversation_store.conversations()
+        ]
+
     def _send_conversations(self, event: str, **data: object) -> None:
         """Send the catalog, active identity and project files together.
 
@@ -5888,15 +5899,7 @@ class ChatEngine:
         self._send(
             event,
             active_conversation_id=(self.active_conversation.conversation_id),
-            conversations=[
-                {
-                    **asdict(item),
-                    "empty": self.conversation_store.is_empty(
-                        item.conversation_id
-                    ),
-                }
-                for item in self.conversation_store.conversations()
-            ],
+            conversations=self._conversation_list(),
             **data,
         )
 
@@ -6117,13 +6120,37 @@ def _turn_payloads(turns: list[ConversationTurn]) -> list[dict]:
     return payloads
 
 
-def _path_list(value: object) -> list[str]:
+def _require_project(*parts: object) -> None:
+    """Refuse a command that needs an open project.
+
+    Parameters
+    ----------
+    *parts: object
+        What the command uses of the engine: its session, its store of
+        conversations or the active conversation. They are None as long as no
+        project is open.
+
+    Raises
+    ------
+    RuntimeError
+        If one of them is None.
+
+    """
+
+    if any(part is None for part in parts):
+        raise RuntimeError("Open a project first.")
+
+
+def _path_list(value: object, kind: str = "files or folders") -> list[str]:
     """Return a non-empty list of path strings, or raise ValueError.
 
     Parameters
     ----------
     value: object
         Value to validate or convert.
+    kind: str, optional
+        What the user has to choose, for the message. Defaults to ``"files or
+        folders"``.
 
     Returns
     -------
@@ -6140,10 +6167,58 @@ def _path_list(value: object) -> list[str]:
     if (
         not isinstance(value, list)
         or not value
-        or not all(isinstance(item, str) and item for item in value)
+        or not all(isinstance(item, str) and item.strip() for item in value)
     ):
-        raise ValueError("Choose files or folders.")
+        raise ValueError(f"Choose {kind}.")
     return value
+
+
+def _chat_reply(request: dict[str, object]) -> dict[str, object]:
+    """Start the reply to a request about one conversation.
+
+    Parameters
+    ----------
+    request: dict[str, object]
+        Request of the page.
+
+    Returns
+    -------
+    dict[str, object]
+        ``project``, ``conversation_id`` and ``request_id`` of the request, by
+        which the page finds out whether it still waits for this reply.
+
+    """
+
+    return {
+        key: request.get(key)
+        for key in ("project", "conversation_id", "request_id")
+    }
+
+
+def _check_decisions(decisions: object) -> None:
+    """Refuse choices for changed sources that the core could not read.
+
+    Parameters
+    ----------
+    decisions: object
+        See ``ChatEngine.sync_sources``. The core checks the paths and the
+        actions themselves.
+
+    Raises
+    ------
+    ValueError
+        If there are choices, but not as a mapping of texts to texts.
+
+    """
+
+    if decisions is not None and not (
+        isinstance(decisions, dict)
+        and all(
+            isinstance(path, str) and isinstance(action, str)
+            for path, action in decisions.items()
+        )
+    ):
+        raise ValueError("Source decisions must map paths to actions.")
 
 
 _LEVEL_KEYS = ("light", "instant", "lagom", "thorough", "deep")
