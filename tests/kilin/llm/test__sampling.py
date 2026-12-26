@@ -51,6 +51,7 @@ class TestNativeValidation(unittest.TestCase):
             {"repetition_penalty": -1}, {"seed": False}, {"seed": -1},
             {"seed": 2**63}, {"presence_context_size": 0},
             {"frequency_penalty": "1"}, {"unknown": 1},
+            {"top_p": 10**400}, [("top_p", 0.5)],
         )
         for values in cases:
             with self.subTest(values=values), self.assertRaises(ValueError):
@@ -160,14 +161,17 @@ class TestModelRecommendations(unittest.TestCase):
         self.assertEqual(runtime.native_sampling, {"top_p": 0.7})
 
     def test_malformed_metadata_produces_diagnostic(self):
-        runtime = MLXBackend("example/model")
-        with TemporaryDirectory() as path:
-            (Path(path) / "generation_config.json").write_text(
-                "{broken", encoding="utf-8"
-            )
-            _inspect_native_sampling(runtime, path, False)
-        self.assertFalse(runtime.native_sampling)
-        self.assertIn("Cannot inspect", runtime.sampling_diagnostics[0])
+        for content in ("{broken", "[]"):
+            with self.subTest(content=content):
+                runtime = MLXBackend("example/model")
+                with TemporaryDirectory() as path:
+                    (Path(path) / "generation_config.json").write_text(
+                        content, encoding="utf-8"
+                    )
+                    _inspect_native_sampling(runtime, path, False)
+                self.assertFalse(runtime.native_sampling)
+                self.assertIn("Cannot inspect",
+                              runtime.sampling_diagnostics[0])
 
 
 class TestSamplingResolution(unittest.TestCase):
@@ -300,6 +304,26 @@ class TestNativeTranslation(unittest.TestCase):
             runtime.generate([1], settings.updated({"temperature": 0}), state)
             sampling.make_sampler.assert_called_once_with(temp=0)
             sampling.make_logits_processors.assert_called_once()
+
+    def test_a_seed_replaces_the_sampler_of_mlx(self):
+        runtime = MLXBackend("example/model")
+        lm, sampling, mx = Mock(), Mock(), Mock()
+        lm.stream_generate.return_value = []
+        modules = {"mlx_lm": lm, "mlx_lm.sample_utils": sampling,
+                   "mlx.core": mx}
+        settings = GenerationSettings(
+            temperature=0.6, max_new_tokens=8,
+        ).updated({"top_p": 0.9, "seed": 42})
+        with patch("kilin.llm._backends.import_module",
+                   side_effect=modules.__getitem__), patch(
+            "kilin.llm._backends.mlx_sampler",
+        ) as sampler:
+            runtime.generate([1], settings, CallState(NullTraceLogger()))
+        sampler.assert_called_once_with(mx, sampling, 0.6,
+                                        {"top_p": 0.9, "seed": 42})
+        sampling.make_sampler.assert_not_called()
+        self.assertIs(lm.stream_generate.call_args.kwargs["sampler"],
+                      sampler.return_value)
 
     def test_torch_managed_kwargs_preserve_native_model_configuration(self):
         runtime = TorchBackend("example/model")

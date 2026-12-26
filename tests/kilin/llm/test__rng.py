@@ -36,6 +36,20 @@ class TestMlxSampler(unittest.TestCase):
         ])
         mx.random.seed.assert_not_called()
 
+    def test_only_active_filters_are_applied(self):
+        for name in ("top_p", "min_p", "top_k", None):
+            with self.subTest(name=name):
+                mx, sampling = Mock(), MagicMock()
+                mx.random.split.return_value = ("next", "one")
+                active = {"seed": 42} if name is None else {
+                    "seed": 42, name: 0.5,
+                }
+                mlx_sampler(mx, sampling, 0.5, active)(MagicMock())
+                self.assertEqual(
+                    [entry[0] for entry in sampling.method_calls],
+                    [] if name is None else [f"apply_{name}"],
+                )
+
 
 class TestTorchRng(unittest.TestCase):
     def test_cpu_seed_reproducibility_and_state_restoration(self):
@@ -67,11 +81,24 @@ class TestTorchRng(unittest.TestCase):
         with torch_rng(torch, "cpu", None):
             pass
 
+    def test_cpu_uses_no_accelerator(self):
+        torch = MagicMock()
+        with torch_rng(torch, "cpu", 42):
+            generator = torch.random.default_generator
+            generator.manual_seed.assert_called_once_with(42)
+            torch.random.set_rng_state.assert_not_called()
+        torch.random.set_rng_state.assert_called_once_with(
+            torch.random.get_rng_state.return_value)
+        self.assertEqual(torch.cuda.mock_calls + torch.mps.mock_calls, [])
+
     def test_accelerator_states_are_restored_after_error(self):
-        for device in ("cuda:1", "mps"):
+        for device in ("cuda:1", "cuda", "mps"):
             with self.subTest(device=device):
                 torch = MagicMock()
-                torch.device.return_value.index = 1
+                torch.device.return_value.index = (
+                    1 if device == "cuda:1" else None
+                )
+                torch.cuda.current_device.return_value = 1
                 torch.random.get_rng_state.return_value = "cpu-state"
                 accelerator = (
                     torch.cuda if device.startswith("cuda") else torch.mps

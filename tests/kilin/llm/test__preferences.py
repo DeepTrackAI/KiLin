@@ -16,6 +16,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from kilin.chat import ChatSession
+from kilin.conversation_ownership import ConversationFileLock
 from kilin.llm import (
     GenericLLM, read_llm_overrides, read_llm_settings, write_llm_overrides,
 )
@@ -149,13 +150,66 @@ class TestProjectOverrides(TestCase):
         write_llm_overrides(*key, {"top_p": 0.8})
         self.assertEqual(read_llm_overrides(*key), {"top_p": 0.8})
 
-    def test_repeated_keys_are_refused(self):
+    def test_malformed_files_are_refused_and_kept(self):
         path = self.root / "llm_settings.json"
-        path.write_text('{"a": {}, "a": {}}', "utf-8")
-        with self.assertRaisesRegex(
-            ValueError, "Repeated keys in llm_settings.json: 'a'"
+        for content, message in (
+            ('{"a": {}, "a": {}}',
+             "Repeated keys in llm_settings.json: 'a'"),
+            ("[]", "must be a JSON object"),
+            ('{"a": []}', "model settings must be an object"),
+            ('{" ": {"mlx": {}}}', "Enter a model identifier"),
+            ('{"a": {"auto": {}}}', "require a selected backend"),
+            ('{"a": {"mlx": []}}', "Invalid LLM settings mode"),
+            ('{"a": {"mlx": {"fast": {}}}}', "Invalid LLM settings mode"),
+            ('{"a": {"mlx": {"thinking": []}}}', "overrides must be an obj"),
         ):
+            with self.subTest(content=content):
+                path.write_text(content, "utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    read_llm_settings(self.root)
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(self.root, "a", "mlx", False, {})
+                self.assertEqual(path.read_text("utf-8"), content)
+
+    def test_settings_need_a_project_a_model_and_a_mapping(self):
+        self.assertEqual(read_llm_settings(None), {})
+        for root, model, backend, values, message in (
+            (self.root.parent, "a", "mlx", {}, "existing project"),
+            (self.root, None, "mlx", {}, "Enter a model identifier"),
+            (self.root, "a", "auto", {}, "require a selected backend"),
+            (self.root, "a", "mlx", [], "must be a mapping"),
+            (self.root, "a", "mlx", {"block_unrequested_cjk": 1}, "block"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(root, model, backend, False, values)
+        self.assertFalse((self.root / "llm_settings.json").exists())
+        write_llm_overrides(self.root, "a", "mlx", False,
+                            {"block_unrequested_cjk": False})
+        self.assertEqual(read_llm_overrides(self.root, "a", "mlx", False),
+                         {"block_unrequested_cjk": False})
+
+    def test_links_and_folders_are_refused(self):
+        path = self.root / "llm_settings.json"
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "Invalid LLM settings file"):
             read_llm_settings(self.root)
+        path.rmdir()
+        elsewhere = self.root / "elsewhere.json"
+        for link, message in (
+            (path, "Invalid LLM settings file"),
+            (ConversationFileLock(path).lock_path, "settings lock path"),
+        ):
+            with self.subTest(link=link.name):
+                try:
+                    link.symlink_to(elsewhere)
+                except (NotImplementedError, OSError) as error:
+                    self.skipTest(f"Symbolic links unavailable: {error}")
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(self.root, "a", "mlx", False,
+                                        {"seed": 1})
+                link.unlink()
+        self.assertFalse(elsewhere.exists())
 
     def test_initial_overrides_cannot_replace_existing_file(self):
         record = {self.model.model_id: {"torch": {"thinking": {"seed": 2}}}}
@@ -164,6 +218,20 @@ class TestProjectOverrides(TestCase):
         with self.assertRaises(FileExistsError):
             initialize_llm_settings(self.root, record)
         self.assertEqual(read_llm_settings(self.root), record)
+
+    def test_initial_overrides_have_to_be_supported(self):
+        path = self.root / "llm_settings.json"
+        initialize_llm_settings(self.root, {"a": {"torch": {"thinking": {}}}})
+        self.assertFalse(path.exists())
+        with self.assertRaisesRegex(ValueError, "presence_penalty"):
+            initialize_llm_settings(self.root, {"a": {"torch": {
+                "thinking": {"presence_penalty": 0.3}}}})
+        self.assertFalse(path.exists())
+        initialize_llm_settings(self.root, {
+            "a": {"mlx": {"thinking": {"seed": 1}, "nonthinking": {}}},
+        })
+        self.assertEqual(read_llm_settings(self.root),
+                         {"a": {"mlx": {"thinking": {"seed": 1}}}})
 
     def test_fixed_mode_selects_correct_temperature_without_edit(self):
         class AlwaysThinking(GenericLLM):

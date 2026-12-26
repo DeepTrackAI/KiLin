@@ -12,11 +12,13 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from kilin.chat import ChatSession
 from kilin.llm import GenericLLM
 from kilin.llm._backends import BackendResult, MLXBackend, TorchBackend
 
-__all__ = ["fake_llm", "fake_chat", "mock_generation"]
+__all__ = ["fake_llm", "fake_chat", "fake_torch", "mock_generation"]
 
 
 def fake_llm(
@@ -98,6 +100,24 @@ def fake_chat(**settings) -> ChatSession:
         fake_llm(**settings),
         system_prompt=prompt,
         trace=trace,
+    )
+
+
+def fake_torch() -> SimpleNamespace:
+    """Create the Torch functions that generation uses, for NumPy arrays.
+
+    Returns
+    -------
+    SimpleNamespace
+        Stand-in for the module, without devices or random states.
+
+    """
+
+    return SimpleNamespace(
+        tensor=lambda value, **kwargs: np.array(value),
+        ones_like=np.ones_like, long="long", inference_mode=nullcontext,
+        full=lambda shape, value, **kwargs: np.full(shape, value),
+        bool=np.bool_,
     )
 
 

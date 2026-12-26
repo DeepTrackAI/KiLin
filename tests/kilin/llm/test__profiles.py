@@ -19,6 +19,7 @@ from kilin.llm import (
     GenericLLM, LLMRegistry, ModelSignature, Qwen3LLM, Qwen38LLM,
     create_llm, describe_llm,
 )
+from kilin.llm._profiles import cached_chat_template, thinking_switch
 from tests.kilin._llm_fakes import fake_llm, mock_generation
 
 _MESSAGES = [{"role": "user", "content": "Question"}]
@@ -72,6 +73,41 @@ class TestMetadataProfiles(TestCase):
                         self.assertNotIn("presence_penalty", dict(
                             info.nonthinking_recommendations
                         ))
+
+    def test_template_shows_whether_thinking_can_be_switched(self):
+        for template, switch in (
+            (_TEMPLATE, True), ("{{ messages[0].content }}", False),
+            (None, None), ("", None), ("{% if", None),
+            ("{{ raise_exception('No system message.') }}", None),
+            ("{{ strftime_now('%Y') }}{{ enable_thinking | tojson }}", True),
+        ):
+            with self.subTest(template=template):
+                self.assertIs(thinking_switch(template), switch)
+
+    def test_template_is_read_as_the_tokenizer_reads_it(self):
+        named = [{"name": "tool_use", "template": "Tools"}, "damaged",
+                 {"name": "default", "template": "Default"}]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(cached_chat_template(root), "")
+            for name, content, template in (
+                ("tokenizer_config.json", "[]", ""),
+                ("tokenizer_config.json", "{", ""),
+                ("tokenizer_config.json", {}, ""),
+                ("tokenizer_config.json", {"chat_template": named[:2]}, ""),
+                ("tokenizer_config.json", {"chat_template": named},
+                 "Default"),
+                ("tokenizer_config.json", {"chat_template": "Text"}, "Text"),
+                ("chat_template.json", {"chat_template": "Own file"},
+                 "Own file"),
+                ("chat_template.jinja", "Jinja", "Jinja"),
+            ):
+                with self.subTest(name=name, content=content):
+                    (root / name).write_text(
+                        content if isinstance(content, str)
+                        else json.dumps(content), "utf-8",
+                    )
+                    self.assertEqual(cached_chat_template(root), template)
 
     def test_missing_metadata_falls_back_without_loading(self):
         with patch(
