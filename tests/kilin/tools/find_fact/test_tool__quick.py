@@ -163,8 +163,8 @@ class TestQuickAnswer(unittest.TestCase):
                          ["exposure time"])
         self.assertEqual(result.summary["passages_read"], 2)
         self.assertIn(
-            "Quick answer from the 2 passages that mention acquisition "
-            "temperature or are closest to “exposure time”;", result.answer)
+            "Quick answer from the 2 passages that mention “acquisition "
+            "temperature” or are closest to “exposure time”;", result.answer)
 
     def test_absent_terms_take_turns(self) -> None:
         """Two absent terms share one page, and each gets its best match."""
@@ -212,7 +212,7 @@ class TestQuickAnswer(unittest.TestCase):
             context.confirm.call_args.args[0].quick_note,
             "1 passage mentions “temperature”; none mentions “humidity”, "
             "so the 1 closest passage is read too")
-        self.assertIn("2 passages that mention temperature or are closest "
+        self.assertIn("2 passages that mention “temperature” or are closest "
                       "to “humidity”;", result.answer)
 
     def test_quick_plan_estimates_optional_extra_page(self) -> None:

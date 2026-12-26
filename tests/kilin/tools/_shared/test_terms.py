@@ -16,6 +16,7 @@ import unittest
 from kilin.tools._shared.terms import (
     MAX_TERMS,
     document_phrase,
+    either,
     quoted_terms,
     term_pattern,
     terms_prompt,
@@ -36,6 +37,10 @@ class TestSharedTerms(unittest.TestCase):
                          ("MRI", "laser traps"))
         terms = " ".join(f'"term{i}"' for i in range(MAX_TERMS + 3))
         self.assertEqual(len(quoted_terms(terms)), MAX_TERMS)
+
+    def test_terms_in_an_answer(self) -> None:
+        self.assertEqual(either(["MRI"]), "“MRI”")
+        self.assertEqual(either(["MRI", "EEG"]), "“MRI” or “EEG”")
 
     def test_term_prompts_include_category_only_when_requested(self) -> None:
         """Construct category extensions without changing basic prompts.

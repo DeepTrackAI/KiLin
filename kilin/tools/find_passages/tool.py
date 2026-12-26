@@ -132,7 +132,7 @@ from kilin.tools._shared.search_sources import (
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools._shared.term_filter import term_hits, term_label
-from kilin.tools._shared.terms import term_pattern
+from kilin.tools._shared.terms import either, term_pattern
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -144,7 +144,6 @@ __all__ = [
     "topic_prompt",
 ]
 
-_COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 
@@ -792,7 +791,7 @@ def _result(
             matching=in_files, files=files)]
 
     if exact_terms:
-        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in exact_terms)
+        quoted = either(exact_terms)
         lines.append(
             _WORDS.EXACT.format(terms=quoted)
         )

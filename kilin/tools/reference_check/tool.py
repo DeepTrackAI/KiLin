@@ -1452,10 +1452,10 @@ def _lookup(
         },
         turn_id=context.trace_turn_id,
     )
-    note = _WORDS.APPROVED.format(number=len(records))
+    note = counted(len(records), _WORDS.APPROVED)
     remaining = len(report.links) - len(chosen)
     if remaining:
-        note += f" {_WORDS.OFFLINE_LEFT.format(number=remaining)}"
+        note += f" {counted(remaining, _WORDS.OFFLINE_LEFT)}"
     return replace(
         report, links={**report.links, **resolved}, lookup_note=note
     )
@@ -1618,7 +1618,7 @@ def _verify(
     if choice == PLAN_CHOICE_CANCEL:
         return replace(
             report,
-            verification=_WORDS.CANCELLED.format(number=len(claims)),
+            verification=counted(len(claims), _WORDS.CANCELLED),
         )
 
     to_check = claims[: quick if choice == PLAN_CHOICE_QUICK else limit]
@@ -1788,10 +1788,10 @@ def _verify(
     unchecked = len(claims) - len(to_check)
     note = ""
     if unchecked:
-        note = (
-            _WORDS.QUICK if choice == PLAN_CHOICE_QUICK
-            else _WORDS.TOO_MANY
-        ).format(unchecked=unchecked, number=len(claims))
+        note = counted(
+            unchecked, _WORDS.QUICK if choice == PLAN_CHOICE_QUICK
+            else _WORDS.TOO_MANY, total=len(claims),
+        )
     counts = {
         kind: calls[kind] for kind in ("focusing", "initial", "second_look")
     }
@@ -1885,7 +1885,7 @@ def _second_look(
             replace(
                 second,
                 comment=f"{second.comment} "
-                + _WORDS.FOUND_LATER.format(number=len(more)),
+                + counted(len(more), _WORDS.FOUND_LATER),
                 passages=first.passages + second.passages,
             ),
             True,
@@ -1894,7 +1894,7 @@ def _second_look(
         replace(
             first,
             comment=f"{first.comment} "
-            + _WORDS.NOT_FOUND_LATER.format(number=len(more)),
+            + counted(len(more), _WORDS.NOT_FOUND_LATER),
             passages=first.passages + more,
         ),
         False,
@@ -1982,8 +1982,8 @@ def _overview(report: ReferenceReport) -> str:
         cited = _WORDS.NO_CITATIONS
     else:
         uncited = set(report.scan.uncited)
-        cited = _WORDS.CITATIONS.format(
-            number=len(report.scan.citations),
+        cited = counted(
+            len(report.scan.citations), _WORDS.CITATIONS,
             style=_WORDS.STYLES[report.scan.style],
             cited=sum(e.number not in uncited for e in report.entries))
     counts = _WORDS.IN_PROJECT.format(
@@ -1995,8 +1995,8 @@ def _overview(report: ReferenceReport) -> str:
             counts=counts, number=report.count(MATCH_UNREADABLE))
     return (
         (f"{report.list_note} " if report.list_note else "")
-        + _WORDS.OVERVIEW.format(
-            number=total, numbering=numbering, counts=counts)
+        + counted(
+            total, _WORDS.OVERVIEW, numbering=numbering, counts=counts)
         + f" {cited}"
     )
 

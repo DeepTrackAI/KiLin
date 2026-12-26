@@ -69,8 +69,7 @@ QUICK: Final[str] = (
     "read, not all {number}."
 )
 INCOMPLETE: Final[str] = (
-    "{read} of {number} sentences were successfully read; coverage is "
-    "incomplete."
+    "Only {read} of {number} sentences could be read; coverage is incomplete."
 )
 # Behind a sentence.
 LINE: Final[str] = "line {number}"

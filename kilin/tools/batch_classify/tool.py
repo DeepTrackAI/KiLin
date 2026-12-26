@@ -81,7 +81,7 @@ from time import perf_counter
 from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse
-from kilin.languages import MESSAGES
+from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
     CONFIRMATION_CHOICES,
@@ -112,6 +112,7 @@ from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields,
 )
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -131,8 +132,6 @@ __all__ = [
     "quick_sample",
     "validated_categories",
 ]
-
-_COMMON: Final = MESSAGES.common_words
 
 # Always offered, so the model never has to force a passage into a group.
 UNCLEAR: Final[str] = "unclear"
@@ -307,7 +306,7 @@ def run(
     batches = plan_batches(texts, settings.batch_tokens)
     to_run = batches[: settings.max_model_calls]
     quick = quick_sample(scan.mentions, texts, settings.batch_tokens)
-    listed = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
+    listed = either(scan.terms)
     details = [
         "Categories: " + ", ".join([*categories, UNCLEAR]),
         f"Model: {context.model_id}",
@@ -342,7 +341,8 @@ def run(
         context.done("Cancelled before classifying", evidence_count=0)
         return ToolResult(
             _WORDS.CANCELLED.format(
-                number=plan.items, terms=listed, calls=plan.batches_to_run,
+                mentions=counted(plan.items, _WORDS.MENTIONS), terms=listed,
+                calls=counted(plan.batches_to_run, _WORDS.CALLS),
                 duration=_duration(plan.estimated_seconds)),
             (),
             summary,
@@ -899,7 +899,7 @@ def classification_report(
 
     """
 
-    quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
+    quoted = either(scan.terms)
     total = len(scan.mentions)
     names = short_names(scan.files_scanned)
     labelled = len(labels)
@@ -954,9 +954,7 @@ def classification_report(
     skipped = total - len(classified)
     coverage = [_WORDS.SCANNED.format(where=where)]
     if skipped and not quick:
-        coverage.append(
-            _WORDS.NOT_SENT.format(number=skipped)
-        )
+        coverage.append(counted(skipped, _WORDS.NOT_SENT))
     lines += ["", " ".join(coverage)]
     return "\n".join(lines)
 

@@ -216,8 +216,9 @@ NOT_ISOLATED: Final[str] = (
 )
 
 # The first lines: the references, and the citations in the text.
-OVERVIEW: Final[str] = (
-    "{number} references ({numbering}). In the project: {counts}."
+OVERVIEW: Final[tuple[str, str]] = (
+    "{number} reference ({numbering}). In the project: {counts}.",
+    "{number} references ({numbering}). In the project: {counts}.",
 )
 NUMBERED: Final[str] = "numbered as printed"
 NOT_NUMBERED: Final[str] = "unnumbered, numbered in list order"
@@ -228,8 +229,9 @@ IN_PROJECT: Final[str] = (
     "{found} found, {probable} probable, {missing} missing"
 )
 AND_TOO_SHORT: Final[str] = "{counts}, {number} too short to identify"
-CITATIONS: Final[str] = (
-    "{number} {style} citations in the text cite {cited} of them."
+CITATIONS: Final[tuple[str, str]] = (
+    "{number} {style} citation in the text cites {cited} of them.",
+    "{number} {style} citations in the text cite {cited} of them.",
 )
 # How the text cites: "[3]", "(3)", "³", "ref. 3" or "(Smith 2020)".
 STYLES: Final[dict[str, str]] = {
@@ -309,14 +311,18 @@ ATTEMPTS: Final[str] = (
     "initial, {second_look} second looks), counting any recovery."
 )
 # When not all claims were checked.
-QUICK: Final[str] = (
-    "{unchecked} of {number} claims were not checked (the quick version)."
+QUICK: Final[tuple[str, str]] = (
+    "{number} of {total} claims was not checked (the quick version).",
+    "{number} of {total} claims were not checked (the quick version).",
 )
-TOO_MANY: Final[str] = (
-    "{unchecked} of {number} claims were not checked (the checked-claims "
-    "limit)."
+TOO_MANY: Final[tuple[str, str]] = (
+    "{number} of {total} claims was not checked (the checked-claims limit).",
+    "{number} of {total} claims were not checked (the checked-claims limit).",
 )
-CANCELLED: Final[str] = "The {number} claims were not checked (cancelled)."
+CANCELLED: Final[tuple[str, str]] = (
+    "The claim was not checked (cancelled).",
+    "The {number} claims were not checked (cancelled).",
+)
 # One claim: the reference, and what the model had to go by.
 REFERENCE_NUMBER: Final[str] = "reference {number}"
 BEFORE: Final[str] = "*Preceding context used:*"
@@ -341,11 +347,13 @@ PAPER_SAYS: Final[str] = "The cited paper says"
 RELATED_SOURCE: Final[str] = "Related source `{path}`"
 RELATED_SAYS: Final[str] = "Related source says"
 # Behind the comment of the model.
-FOUND_LATER: Final[str] = (
-    "(Found in a second, wider reading of {number} more passages.)"
+FOUND_LATER: Final[tuple[str, str]] = (
+    "(Found in a second, wider reading of {number} more passage.)",
+    "(Found in a second, wider reading of {number} more passages.)",
 )
-NOT_FOUND_LATER: Final[str] = (
-    "(A second reading of {number} more passages found no support either.)"
+NOT_FOUND_LATER: Final[tuple[str, str]] = (
+    "(A second reading of {number} more passage found no support either.)",
+    "(A second reading of {number} more passages found no support either.)",
 )
 # "[40]" in a comment, which would read as a link to a passage.
 REFERENCE_SHORT: Final[str] = "ref. {numbers}"
@@ -366,11 +374,16 @@ NOT_ASKED: Final[str] = (
     "unavailable. Search links work offline."
 )
 DECLINED: Final[str] = "Online lookup declined; offline links shown."
-APPROVED: Final[str] = (
+APPROVED: Final[tuple[str, str]] = (
+    "Online lookup approved for {number} reference; links are not proof of "
+    "download permission.",
     "Online lookup approved for {number} references; links are not proof of "
-    "download permission."
+    "download permission.",
 )
-OFFLINE_LEFT: Final[str] = "{number} references retain offline links."
+OFFLINE_LEFT: Final[tuple[str, str]] = (
+    "{number} reference retains an offline link.",
+    "{number} references retain offline links.",
+)
 
 # The answer in the chat.
 NO_REFERENCES: Final[str] = "I found no references in {name}."

@@ -290,7 +290,8 @@ class TestWritingCheckRun(WritingCheckFixture):
                          "rephrase line 1 of draft.docx"):
             with self.subTest(question=question):
                 result, _ = self._run(question, context)
-                self.assertIn("draft.docx", result.answer)
+                self.assertIn("I could not read draft.docx. Please check",
+                              result.answer)
                 self.assertEqual(result.evidence, ())
         context.ask_model.assert_not_called()
 

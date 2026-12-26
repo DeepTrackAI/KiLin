@@ -669,9 +669,7 @@ def chat_answer(
                 evidence, "   ",
             )]
     else:
-        lines.append(
-            _WORDS.NONE.format(checked=len(ordered))
-        )
+        lines.append(counted(len(ordered), _WORDS.NONE))
 
     if background:
         lines += [
@@ -774,7 +772,9 @@ def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
     """
 
     if not to_check:
-        return _WORDS.CONFIRMED.format(confirmed=confirmed, checked=checked)
+        return counted(checked, _WORDS.CONFIRMED, confirmed=confirmed)
+    if checked == 1:
+        return _WORDS.ONE_TO_CHECK
     if not confirmed:
         return counted(to_check, _WORDS.NONE_CONFIRMED, checked=checked)
     return counted(to_check, _WORDS.SOME_CONFIRMED, confirmed=confirmed,
@@ -940,7 +940,7 @@ def run(
     notes = []
     if len(to_check) < len(files):
         notes.append(
-            _WORDS.QUICK.format(checked=len(to_check), number=len(files))
+            counted(len(to_check), _WORDS.QUICK, total=len(files))
         )
     failures = [
         {"item": support.cited.as_posix(), "message": support.comment,

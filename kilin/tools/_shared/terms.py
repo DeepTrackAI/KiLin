@@ -35,6 +35,10 @@ Module Structure
 
     Compile a robust exact-term search pattern.
 
+- ``either``
+
+    Write the terms in an answer.
+
 Examples
 --------
 >>> from kilin.tools._shared.terms import quoted_terms
@@ -45,6 +49,7 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import re
 from typing import Final
 
@@ -56,6 +61,7 @@ __all__ = [
     "MAX_TERMS",
     "TERMS_REPLY_TOKENS",
     "document_phrase",
+    "either",
     "quoted_terms",
     "term_pattern",
     "terms_prompt",
@@ -86,6 +92,24 @@ _CATEGORY_FIELD: Final[str] = """
 "categories": 2 to 6 short labels for the groups the user wants each mention
 sorted into, taken from the message (for example "own code" and "citation
 of other work")."""
+
+
+def either(terms: Iterable[str]) -> str:
+    """Write terms for an answer, in quotation marks and joined by "or".
+
+    Parameters
+    ----------
+    terms: Iterable[str]
+        The terms.
+
+    Returns
+    -------
+    str
+        For example "“MRI” or “EEG”".
+
+    """
+
+    return f" {MESSAGES.common_words.OR} ".join(f"“{term}”" for term in terms)
 
 
 def quoted_terms(text: str) -> tuple[str, ...]:

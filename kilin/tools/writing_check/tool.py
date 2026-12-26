@@ -775,11 +775,12 @@ def _review(
                 })
     if review.too_long:
         review.notes.append(
-            _WORDS.PROMPTS_TOO_LONG.format(number=review.too_long)
+            counted(review.too_long, _WORDS.PROMPTS_TOO_LONG)
         )
     if review.over_budget:
-        message = _WORDS.TOO_MANY_CALLS.format(
-            number=review.over_budget, limit=calls.most)
+        message = counted(
+            review.over_budget, _WORDS.TOO_MANY_CALLS, limit=calls.most
+        )
         review.notes.append(message)
         review.failures.append({
             "item": _WORDS.NOT_CHECKED,
@@ -905,7 +906,7 @@ def _rewrite(
     if source is None:
         context.done("Document not readable", evidence_count=0)
         return ToolResult(
-            _WORDS.NOT_READABLE_NOW.format(name=path.name), (), summary,
+            _WORDS.NOT_READABLE.format(name=path.name), (), summary,
         )
     document = source.document
     target = target_text(document, line, findings, request.question)

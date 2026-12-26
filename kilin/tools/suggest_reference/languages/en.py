@@ -28,9 +28,9 @@ from typing import Final
 
 __all__ = [
     "ABOUT_STARS", "ARTICLE", "CANCELLED", "CONFIRMED", "CONTEXT",
-    "INCONCLUSIVE", "IT_SAYS", "LOOKING_FOR", "NAME_KINDS",
-    "NAME_REQUEST", "NONE", "NONE_CONFIRMED", "NOT_NAMES", "NO_OTHER_PAPERS",
-    "NO_PAPERS", "NO_STATEMENT", "OTHERS", "QUICK", "RELATED_SOURCE",
+    "INCONCLUSIVE", "IT_SAYS", "LOOKING_FOR", "NAME_KINDS", "NAME_REQUEST",
+    "NONE", "NONE_CONFIRMED", "NOT_NAMES", "NO_OTHER_PAPERS", "NO_PAPERS",
+    "NO_STATEMENT", "ONE_TO_CHECK", "OTHERS", "QUICK", "RELATED_SOURCE",
     "SOME_CONFIRMED", "STATEMENT", "TO_CHECK", "WITHOUT_QUOTE",
 ]
 
@@ -80,8 +80,14 @@ CANCELLED: Final[str] = (
 STATEMENT: Final[str] = "**Statement:** “{statement}”"
 LOOKING_FOR: Final[str] = "**Looking for:** the paper that introduces {name}"
 # Above the papers: all with a quote, none, or some.
-CONFIRMED: Final[str] = (
-    "**{confirmed} of the {checked} papers checked could be cited for it:**"
+CONFIRMED: Final[tuple[str, str]] = (
+    "**The paper checked could be cited for it:**",
+    "**{confirmed} of the {number} papers checked could be cited for it:**",
+)
+# The only paper, without a quote.
+ONE_TO_CHECK: Final[str] = (
+    "**The paper checked may support it, but no quotation confirms this. "
+    "Please check it:**"
 )
 NONE_CONFIRMED: Final[tuple[str, str]] = (
     "**No paper checked is confirmed by a quotation, but {number} of the "
@@ -101,11 +107,15 @@ WITHOUT_QUOTE: Final[str] = (
     "judged to support it, but no quote from the paper's passages confirms "
     "it, so the verdict rests on the model alone and is not rated."
 )
-NONE: Final[str] = (
-    "No direct or partial support was established among the {checked} papers "
+NONE: Final[tuple[str, str]] = (
+    "No direct or partial support was established in the paper checked. This "
+    "does not establish that it does not support the statement. Only the "
+    "project's files are searched: add the paper you have in mind to the "
+    "project to check it.",
+    "No direct or partial support was established among the {number} papers "
     "checked. This does not establish that none supports the statement. Only "
     "the project's files are searched: add the paper you have in mind to the "
-    "folder to check it."
+    "project to check it.",
 )
 CONTEXT: Final[str] = (
     "**Contextual or methodological references, not direct claim support:**"
@@ -127,7 +137,8 @@ INCONCLUSIVE: Final[tuple[str, str]] = (
     "no matching passage).*",
 )
 OTHERS: Final[str] = "Also checked: {papers}."
-QUICK: Final[str] = (
-    "Only the {checked} most related of {number} papers were checked (the "
-    "quick version)."
+QUICK: Final[tuple[str, str]] = (
+    "Only the most related of {total} papers was checked (the quick version).",
+    "Only the {number} most related of {total} papers were checked (the quick "
+    "version).",
 )

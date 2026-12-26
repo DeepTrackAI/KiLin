@@ -94,14 +94,20 @@ class TestScan(unittest.TestCase):
         self.assertNotIn("\n1. ", result.answer)
 
     def test_files_that_were_not_scanned(self) -> None:
-        names = [f"scan{number}.pdf" for number in range(8)]
-        bind_sources(self.context, selected=[
-            Path(name) for name in ("a.md", "b.md", *names)
-        ])
-        result = self._run()
-        self.assertEqual(result.summary["unsearchable_files"], names)
-        self.assertIn("scan0.pdf", result.answer)
-        self.assertNotIn("scan7.pdf", result.answer)
+        for count, text in (
+            (8, "8 source files have no searchable text"),
+            (1, "1 source file has no searchable text"),
+        ):
+            with self.subTest(count=count):
+                names = [f"scan{number}.pdf" for number in range(count)]
+                bind_sources(self.context, selected=[
+                    Path(name) for name in ("a.md", "b.md", *names)
+                ])
+                result = self._run()
+                self.assertEqual(result.summary["unsearchable_files"], names)
+                self.assertIn(text, result.answer)
+                self.assertIn("scan0.pdf", result.answer)
+                self.assertNotIn("scan7.pdf", result.answer)
 
     def test_document_that_is_not_there(self) -> None:
         result = self._run('List every "MRI" in missing.md.')

@@ -69,11 +69,13 @@ class TestAnswer(RatingFixture):
 
         answer, evidence = chat_answer(STATEMENT, [unfound])
         self.assertIn(
-            "**No paper checked is confirmed by a quotation, but 1 of the 1 "
-            "may support it, if you check it:**", answer,
+            "**The paper checked may support it, but no quotation confirms "
+            "this. Please check it:**", answer,
         )
         self.assertNotIn("**To check:**", answer)
         self.assertEqual(evidence, ())
+        self.assertIn("**The paper checked could be cited for it:**",
+                      chat_answer(STATEMENT, [found])[0])
 
     def test_background_is_listed_once_as_context(self) -> None:
         # A background paper is context, not a paper to cite: it is not

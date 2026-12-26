@@ -293,8 +293,8 @@ class TestSuggestReferenceRun(unittest.TestCase):
         self.chunks = [chunk("o1", OTHER, path="other.md")]
         result, _ = self._run()
         self.assertIn(
-            "No direct or partial support was established among the 1 "
-            "papers", result.answer,
+            "No direct or partial support was established in the paper "
+            "checked.", result.answer,
         )
         self.assertIn("add the paper you have in mind", result.answer)
         self.assertEqual(result.evidence, ())
@@ -349,7 +349,8 @@ class TestSuggestReferenceRun(unittest.TestCase):
         )
         context.confirm.assert_called_once()
         self.assertEqual(context.ask_model.call_count, 1)
-        self.assertIn("Only the 1 most related of 4 papers", result.answer)
+        self.assertIn("Only the most related of 4 papers was checked",
+                      result.answer)
         result, context = self._run(choice="cancel", confirmation="always")
         context.ask_model.assert_not_called()
         self.assertIn("Not checked (cancelled)", result.answer)

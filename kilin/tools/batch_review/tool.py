@@ -108,6 +108,7 @@ from kilin.tools._shared.search_sources import (
     resolve_tool_documents, record_resolution,
 )
 from kilin.tools._shared.term_filter import term_hits, term_label
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -119,7 +120,6 @@ __all__ = [
     "run",
 ]
 
-_COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 
@@ -445,7 +445,7 @@ def run(
 
     if choice == PLAN_CHOICE_QUICK and terms and not hits:
         # No passage mentions the terms: answered without the model.
-        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in terms)
+        quoted = either(terms)
         context.done(f"No passage mentions {quoted}", evidence_count=0)
         summary.update({"terms": list(terms), "term_hits": 0})
         return ToolResult(
@@ -529,9 +529,8 @@ def run(
     if choice == PLAN_CHOICE_QUICK or len(read) < len(passages):
         which = _WORDS.INCOMPLETE
         if choice == PLAN_CHOICE_QUICK:
-            which = (_WORDS.THOSE_WITH.format(
-                terms=f" {_COMMON.OR} ".join(terms))
-                if terms else _WORDS.MOST_RELEVANT)
+            which = (_WORDS.THOSE_WITH.format(terms=either(terms))
+                     if terms else _WORDS.MOST_RELEVANT)
         text = _WORDS.READ.format(
             read=len(read), number=len(passages), name=name, which=which)
         answer += f"\n\n*{text}*"

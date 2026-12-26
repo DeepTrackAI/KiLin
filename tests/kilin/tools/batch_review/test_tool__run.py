@@ -156,7 +156,7 @@ class TestReview(unittest.TestCase):
         question = "Read paper.md: what is Method 2?"
         result = self._run("quick", question)
         self.assertEqual(self._lines(result), [2])
-        self.assertIn("those that mention Method 2", result.answer)
+        self.assertIn("those that mention “Method 2”", result.answer)
         self.context.chunks[3] = replace(
             self.context.chunks[3], text="Method 2 again. " + "word " * 60
         )

@@ -40,21 +40,20 @@ __all__ = [
     "IN_QUESTION", "ITEM", "JOINING", "KINDS", "LEVELS", "LINE", "LINES",
     "LINES_OF_TEXT", "LONG", "LONG_SENTENCE", "MORE", "NAMED_SECTION",
     "NAMES_ABSTRACT", "NAME_HEADING", "NEGATION", "NEW_WORDS", "NONE_SAFE",
-    "NOT_CHECKED", "NOT_DEFINED", "NOT_READABLE", "NOT_READABLE_NOW",
-    "NOT_SECTIONS", "NO_ABSTRACT", "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS",
-    "NO_PROSE", "NO_PROSE_AT", "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER",
-    "OLD_TEXT", "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS",
-    "OTHERS_LISTED", "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT",
-    "PART_CHECKED", "PART_OF", "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES",
-    "POSITION", "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG",
-    "PROMPT_TOO_LONG", "QUICK", "QUOTED_TEXT", "REASONS", "REPEAT_ALLOWED",
-    "REPORT_OF_FILE", "REPORT_OF_TEXT", "REWRITE", "REWRITING",
-    "REWRITING_TEXT", "ROLE_WORDS", "SAVED", "SECTION", "SECTION_NUMBER",
-    "SECTION_TITLE", "SENTENCE_END", "SEVERAL_SECTIONS", "SHOWN",
-    "SKIPPED_WORDS", "SOME_LINES", "SUBJECT_CHANGED", "SUBJECT_SWAPPED",
-    "TERM_NOT_USED", "TERM_REMOVED", "THE", "THE_DOCUMENT", "THE_PARAGRAPH",
-    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "VERIFY", "VERIFY_REWRITE",
-    "WHICH_SECTION", "WHOLE_DOCUMENT",
+    "NOT_CHECKED", "NOT_DEFINED", "NOT_READABLE", "NOT_SECTIONS",
+    "NO_ABSTRACT", "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE",
+    "NO_PROSE_AT", "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
+    "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
+    "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT", "PART_CHECKED", "PART_OF",
+    "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES", "POSITION",
+    "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG", "PROMPT_TOO_LONG",
+    "QUICK", "QUOTED_TEXT", "REASONS", "REPEAT_ALLOWED", "REPORT_OF_FILE",
+    "REPORT_OF_TEXT", "REWRITE", "REWRITING", "REWRITING_TEXT", "ROLE_WORDS",
+    "SAVED", "SECTION", "SECTION_NUMBER", "SECTION_TITLE", "SENTENCE_END",
+    "SEVERAL_SECTIONS", "SHOWN", "SKIPPED_WORDS", "SOME_LINES",
+    "SUBJECT_CHANGED", "SUBJECT_SWAPPED", "TERM_NOT_USED", "TERM_REMOVED",
+    "THE", "THE_DOCUMENT", "THE_PARAGRAPH", "TOO_FEW", "TOO_MANY_CALLS",
+    "TWICE", "VERIFY", "VERIFY_REWRITE", "WHICH_SECTION", "WHOLE_DOCUMENT",
 ]
 
 
@@ -290,7 +289,8 @@ PART_OF: Final[str] = "{part} of {where}"
 
 # When the message names a part that the document does not have, and what
 # the user can write then.
-TOO_FEW: Final[str] = "{where} has {number} paragraphs."
+TOO_FEW: Final[tuple[str, str]] = (
+    "{where} has {number} paragraph.", "{where} has {number} paragraphs.")
 NO_SECTION_NUMBER: Final[str] = "There is no section {number}."
 NO_SECTION: Final[str] = "There is no section called “{name}”."
 SEVERAL_SECTIONS: Final[str] = "Several sections match “{name}”."
@@ -307,11 +307,8 @@ NAME_HEADING: Final[str] = (
 
 # When there is nothing to check.
 NOT_READABLE: Final[str] = (
-    "I could not read {name} from the project's selected sources. Select it "
-    "and refresh the indexes, then ask again."
-)
-NOT_READABLE_NOW: Final[str] = (
-    "I could not read {name} from the project's selected sources."
+    "I could not read {name}. Please check that the file opens in another "
+    "program, then ask again."
 )
 CHILD_FILES: Final[str] = (
     "{name} contains LaTeX child-file directives but no prose in this "
@@ -416,13 +413,17 @@ NO_DESCRIPTION: Final[str] = (
     "The optional document description was skipped: its prompt exceeded the "
     "size limit."
 )
-PROMPTS_TOO_LONG: Final[str] = (
+PROMPTS_TOO_LONG: Final[tuple[str, str]] = (
+    "{number} model check was skipped because its prompt exceeded the "
+    "configured size limit. No source text was truncated.",
     "{number} model checks were skipped because their prompts exceeded the "
-    "configured size limit. No source text was truncated."
+    "configured size limit. No source text was truncated.",
 )
-TOO_MANY_CALLS: Final[str] = (
-    "{number} model checks were not run because the limit of {limit} calls "
-    "was reached."
+TOO_MANY_CALLS: Final[tuple[str, str]] = (
+    "{number} model check was not run because the limit of model calls "
+    "({limit}) was reached.",
+    "{number} model checks were not run because the limit of model calls "
+    "({limit}) was reached.",
 )
 # What was left out, in the list of incomplete items.
 NOT_CHECKED: Final[str] = "Unreviewed paragraphs or levels"

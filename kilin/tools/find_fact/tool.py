@@ -111,7 +111,7 @@ from typing import Final
 from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
-from kilin.languages import MESSAGES
+from kilin.languages import MESSAGES, counted
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
     CONFIRMATION_CHOICES, PLAN_CHOICE_CANCEL, PLAN_CHOICE_QUICK,
@@ -135,6 +135,7 @@ from kilin.tools._shared.search_sources import (
 from kilin.tools._shared.term_filter import (
     content_terms, matched_terms, term_hits, term_label,
 )
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -146,7 +147,6 @@ __all__ = [
     "source_policies",
 ]
 
-_COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 
@@ -809,15 +809,14 @@ def _quick_note(quick: _Quick, read: int) -> str:
 
     """
 
-    either = f" {_COMMON.OR} "
-    missing = either.join(f"“{term}”" for term in quick.missing)
-    which = (_WORDS.THOSE_WITH.format(terms=either.join(quick.found))
-             if quick.terms else _WORDS.BEST_RANKED)
+    which = (counted(read, _WORDS.THOSE_WITH, terms=either(quick.found))
+             if quick.terms else counted(read, _WORDS.BEST_RANKED))
+    missing = either(quick.missing)
     if quick.nearest:
         which = _WORDS.OR_CLOSEST.format(passages=which, terms=missing)
     elif quick.missing:
         which = _WORDS.NONE_WITH.format(passages=which, terms=missing)
-    return _WORDS.QUICK.format(number=read, passages=which)
+    return _WORDS.QUICK.format(passages=which)
 
 
 @dataclass(frozen=True, slots=True)

@@ -63,9 +63,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
 
-from kilin.languages import MESSAGES, counted
+from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -88,6 +87,7 @@ from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES, scan_fields,
 )
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
 
@@ -97,8 +97,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-_COMMON: Final = MESSAGES.common_words
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +182,7 @@ def run(
         return found
 
     scan, summary = found.scan, found.summary
-    terms = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
+    terms = either(scan.terms)
     saved = offer_export(
         context,
         count=len(scan.mentions),
@@ -264,7 +262,7 @@ def mention_report(
 
     """
 
-    quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
+    quoted = either(scan.terms)
     total = len(scan.mentions)
     counts = scan.counts()
     files = len(scan.files_scanned)
@@ -331,8 +329,9 @@ def mention_report(
         more = len(unsearchable) - _config.UNSEARCHABLE_EXAMPLES
         if more > 0:
             examples = _WORDS.AND_MORE.format(names=examples, number=more)
-        text = _WORDS.NOT_SCANNED.format(
-            number=len(unsearchable), names=examples)
+        text = counted(
+            len(unsearchable), _WORDS.NOT_SCANNED, names=examples
+        )
         coverage += f" {text}"
 
     lines += ["", coverage]

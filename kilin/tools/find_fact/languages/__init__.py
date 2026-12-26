@@ -19,8 +19,8 @@ Module Structure
 Examples
 --------
 >>> from kilin.tools.find_fact.languages import MESSAGES
->>> MESSAGES.BEST_RANKED
-'best-ranked passages'
+>>> MESSAGES.BEST_RANKED[0]
+'the best-ranked passage'
 
 """
 
