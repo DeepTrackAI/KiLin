@@ -129,7 +129,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import re
 from pathlib import Path, PurePosixPath
@@ -2582,11 +2582,8 @@ def _hash_file(path: Path) -> str:
 
     """
 
-    digest = sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def _same_contents(source: Path, copy: Path) -> bool:
