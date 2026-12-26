@@ -95,7 +95,7 @@ class TestSourceCardPersistence(unittest.TestCase):
         return json.loads(file.read_text(encoding="utf-8"))
 
     def _seal(self, data):
-        data["payload_sha256"] = store._checksum({
+        data["payload_sha256"] = store._digest({
             key: value for key, value in data.items()
             if key != "payload_sha256"
         })

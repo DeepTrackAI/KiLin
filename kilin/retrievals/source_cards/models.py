@@ -335,32 +335,53 @@ def validate_source_card(
 
     """
 
-    if not isinstance(card, SourceCard):
-        raise ValueError("Expected a SourceCard.")
-    if not isinstance(source, SourceDescriptor):
-        raise ValueError("Expected a SourceDescriptor.")
-    _check_path(card.path)
-    _check_path(source.path)
+    _check_card(card)
+    _check_descriptor(source)
     if card.path != source.path:
         raise ValueError("Card and descriptor refer to different sources.")
-    _check_identifier(card.kind, "card kind")
-    for name, version in (
-        ("schema_version", card.schema_version),
-        ("validation_version", card.validation_version),
-    ):
-        if type(version) is not int or version < 1:
-            raise ValueError(f"{name} must be a positive integer.")
-    if (
-        not isinstance(card.source_sha256, str)
-        or not _SHA256.fullmatch(card.source_sha256)
-    ):
-        raise ValueError("Source SHA-256 must be a lowercase hex digest.")
-    for value in (card.model_id, card.generation_settings):
-        if value is not None and (
-            not isinstance(value, str) or not value.strip()
+    available: dict[str, Chunk] = {}
+    for chunk in chunks:
+        if not isinstance(chunk, Chunk):
+            raise ValueError("Provenance requires source chunks.")
+        if (
+            not isinstance(chunk.identifier, str)
+            or not chunk.identifier.strip()
+            or chunk.identifier in available
         ):
-            raise ValueError("Generation metadata must be nonempty text.")
-    _check_descriptor(source)
+            raise ValueError("Provenance chunk identifiers must be unique.")
+        available[chunk.identifier] = chunk
+    permitted = set(source.chunk_ids)
+    for statement in card.statements:
+        for identifier in statement.chunk_ids:
+            if identifier not in permitted or identifier not in available:
+                raise ValueError("Statement cites an unavailable chunk.")
+            if available[identifier].path != card.path:
+                raise ValueError("Statement cites a different source.")
+
+
+def _check_card(card: SourceCard) -> None:
+    """Check the fields of a card without its source.
+
+    Parameters
+    ----------
+    card: SourceCard
+        Card from a model or a saved index.
+
+    Raises
+    ------
+    ValueError
+        If a field is malformed, or a metadata key or citation is repeated.
+
+    """
+
+    if not isinstance(card, SourceCard):
+        raise ValueError("Expected a SourceCard.")
+    _check_path(card.path)
+    _check_identifier(card.kind, "card kind")
+    _check_versions(card)
+    _check_hash(card.source_sha256, "Source SHA-256")
+    _check_optional_text(card.model_id)
+    _check_optional_text(card.generation_settings)
     if type(card.metadata) is not tuple:
         raise ValueError("Card metadata must be immutable pairs.")
     metadata_keys: set[str] = set()
@@ -376,39 +397,38 @@ def validate_source_card(
         metadata_keys.add(key)
     if type(card.statements) is not tuple or not card.statements:
         raise ValueError("Cards require substantive statements.")
-    available: dict[str, Chunk] = {}
-    for chunk in chunks:
-        if not isinstance(chunk, Chunk):
-            raise ValueError("Provenance requires source chunks.")
-        if (
-            not isinstance(chunk.identifier, str)
-            or not chunk.identifier.strip()
-            or chunk.identifier in available
-        ):
-            raise ValueError("Provenance chunk identifiers must be unique.")
-        available[chunk.identifier] = chunk
-    permitted = set(source.chunk_ids)
     for statement in card.statements:
         if not isinstance(statement, CardStatement):
             raise ValueError("Expected a CardStatement.")
         _check_identifier(statement.field, "statement field")
         if not isinstance(statement.text, str) or not statement.text.strip():
             raise ValueError("Card statements require nonempty text.")
-        if (
-            type(statement.chunk_ids) is not tuple
-            or not statement.chunk_ids
-            or any(
-                not isinstance(item, str) or not item.strip()
-                for item in statement.chunk_ids
-            )
-            or len(set(statement.chunk_ids)) != len(statement.chunk_ids)
+        if not statement.chunk_ids or not _distinct_texts(
+            statement.chunk_ids
         ):
             raise ValueError("Statement chunk IDs must be unique and set.")
-        for identifier in statement.chunk_ids:
-            if identifier not in permitted or identifier not in available:
-                raise ValueError("Statement cites an unavailable chunk.")
-            if available[identifier].path != card.path:
-                raise ValueError("Statement cites a different source.")
+
+
+def _distinct_texts(values: object) -> bool:
+    """Tell whether values are a tuple of different nonempty texts.
+
+    Parameters
+    ----------
+    values: object
+        Candidate chunk identifiers.
+
+    Returns
+    -------
+    bool
+        True also for an empty tuple.
+
+    """
+
+    return (
+        type(values) is tuple
+        and all(isinstance(item, str) and item.strip() for item in values)
+        and len(set(values)) == len(values)
+    )
 
 
 def _check_path(path: Path) -> None:
@@ -463,8 +483,72 @@ def _check_identifier(value: str, label: str) -> None:
         raise ValueError(f"Invalid {label} identifier.")
 
 
+def _check_versions(item: object) -> None:
+    """Check the two version numbers of a card, a saved record or a kind.
+
+    Parameters
+    ----------
+    item: object
+        Object with ``schema_version`` and ``validation_version``.
+
+    Raises
+    ------
+    ValueError
+        If a version is missing or not a positive whole number.
+
+    """
+
+    for name in ("schema_version", "validation_version"):
+        version = getattr(item, name, None)
+        if type(version) is not int or version < 1:
+            raise ValueError(f"{name} must be a positive integer.")
+
+
+def _check_hash(value: object, label: str) -> None:
+    """Check a SHA-256 digest.
+
+    Parameters
+    ----------
+    value: object
+        Candidate digest.
+    label: str
+        Name of the value in the message.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a text of 64 lowercase hexadecimal digits.
+
+    """
+
+    if not isinstance(value, str) or not _SHA256.fullmatch(value):
+        raise ValueError(f"{label} must be a lowercase hex digest.")
+
+
+def _check_optional_text(value: object) -> None:
+    """Check the identity or settings of the model that made a card.
+
+    Parameters
+    ----------
+    value: object
+        Model identity or fingerprint of its settings; ``None`` without a
+        model.
+
+    Raises
+    ------
+    ValueError
+        If the value is neither ``None`` nor nonempty text.
+
+    """
+
+    if value is not None and (
+        not isinstance(value, str) or not value.strip()
+    ):
+        raise ValueError("Generation metadata must be nonempty text.")
+
+
 def _check_descriptor(source: SourceDescriptor) -> None:
-    """Validate source metadata without inferring its semantic kind.
+    """Validate a source description without inferring its semantic kind.
 
     Parameters
     ----------
@@ -474,18 +558,16 @@ def _check_descriptor(source: SourceDescriptor) -> None:
     Raises
     ------
     ValueError
-        If the title, suffix, or chunk identifier list is malformed.
+        If the path, title, suffix, or chunk identifier list is malformed.
 
     """
 
+    if not isinstance(source, SourceDescriptor):
+        raise ValueError("Expected a SourceDescriptor.")
+    _check_path(source.path)
     if not isinstance(source.title, str) or not source.title.strip():
         raise ValueError("Source titles must be nonempty strings.")
     if source.suffix != source.path.suffix.lower():
         raise ValueError("Source suffix must match its file name.")
-    if type(source.chunk_ids) is not tuple:
-        raise ValueError("Source chunk identifiers must be immutable.")
-    if any(
-        not isinstance(item, str) or not item.strip()
-        for item in source.chunk_ids
-    ) or len(set(source.chunk_ids)) != len(source.chunk_ids):
+    if not _distinct_texts(source.chunk_ids):
         raise ValueError("Source chunk identifiers must be unique strings.")

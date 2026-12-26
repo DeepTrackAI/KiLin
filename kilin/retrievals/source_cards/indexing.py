@@ -43,9 +43,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from typing import ContextManager
 from pathlib import Path
-from typing import Final
+from typing import ContextManager, Final
 
 from kilin.chunking import Chunk
 from kilin.model_settings import read_source_card_generation_settings
@@ -58,6 +57,7 @@ from kilin.retrievals.source_cards.index import (
     SourceCardIndex,
     SourceCardVector,
     SourceCardVectorIndex,
+    _chunks_by_path,
     card_digest,
     plan_source_card_updates,
     plan_source_card_vectors,
@@ -81,6 +81,9 @@ from kilin.retrievals.source_cards.persistence import (
     save_source_cards,
 )
 from kilin.retrievals.source_cards.registry import SOURCE_CARD_KINDS
+from kilin.retrievals.strategies.retrieval_semantic import (
+    _validate_semantic_embeddings,
+)
 from kilin.sources._text_cache import _extraction_hashes
 from kilin.source_card_policy import (
     read_source_card_overrides,
@@ -182,9 +185,7 @@ def reconcile_source_cards(
         if not isinstance(digest, str) or len(digest) != 64:
             raise ValueError("Source-card manifest has no source digest.")
         hashes[Path(name)] = digest
-    by_path: dict[Path, list[Chunk]] = {}
-    for chunk in chunks:
-        by_path.setdefault(chunk.path, []).append(chunk)
+    by_path = _chunks_by_path(chunks)
     extraction_hashes = _extraction_hashes(hashes, by_path)
     sources = describe_sources(tuple(sorted(hashes)), chunks, titles=titles)
     kinds = select_source_card_kinds(
@@ -209,6 +210,27 @@ def reconcile_source_cards(
     )
     records = list(plan.reused)
     pending = plan.pending if policy.automatic or force_regenerate else ()
+
+    def add(result: SourceCardResult) -> None:
+        """Keep one attempt with all that decides whether it is used again.
+
+        Parameters
+        ----------
+        result: SourceCardResult
+            Outcome for the next pending source.
+
+        """
+
+        kind = SOURCE_CARD_KINDS.get(result.kind)
+        records.append(IndexedSourceCard(
+            result, hashes[result.path], kind.schema_version,
+            kind.validation_version, settings.model_id,
+            settings.fingerprint(),
+            extraction_sha256=extraction_hashes.get(result.path),
+        ))
+        if progress is not None:
+            progress(len(records) - len(plan.reused), len(pending))
+
     if pending:
         guard = (
             generation_guard() if generation_guard is not None
@@ -221,8 +243,7 @@ def reconcile_source_cards(
                     allow_download=project.profile.allow_download,
                     trace=trace, seed=project.profile.seed,
                 ) as generator:
-                    for number, (path, kind_id) in enumerate(pending, 1):
-                        kind = SOURCE_CARD_KINDS.get(kind_id)
+                    for path, kind_id in pending:
                         if kind_id != "scientific_paper":
                             raise ValueError(
                                 "Card generation kind is unsupported."
@@ -233,11 +254,6 @@ def reconcile_source_cards(
                                 source_sha256=hashes[path],
                                 generator=generator,
                             )
-                            if result.status == CARD_STATUS_VALID:
-                                SOURCE_CARD_KINDS.validate(
-                                    result.card, sources[path],
-                                    by_path.get(path, ()),
-                                )
                         except Exception as error:
                             _log_error(
                                 trace, "source_cards.generate.failed", error
@@ -249,38 +265,16 @@ def reconcile_source_cards(
                                     f"{type(error).__name__}."
                                 ),
                             )
-                        records.append(IndexedSourceCard(
-                            result, hashes[path], kind.schema_version,
-                            kind.validation_version, settings.model_id,
-                            settings.fingerprint(),
-                            extraction_sha256=extraction_hashes.get(path),
-                        ))
-                        if progress is not None:
-                            progress(number, len(pending))
+                        add(result)
             except Exception as error:
                 # Model load/entry failures do not prevent ordinary
                 # passage retrieval. Only unfinished sources are failed.
                 _log_error(trace, "source_cards.model.failed", error)
-                completed = {record.key for record in records}
-                for number, (path, kind_id) in enumerate(pending, 1):
-                    if (path, kind_id) in completed:
-                        continue
-                    kind = SOURCE_CARD_KINDS.get(kind_id)
-                    records.append(IndexedSourceCard(
-                        SourceCardResult(
-                            path, kind_id, CARD_STATUS_FAILED,
-                            reason=(
-                                "Model unavailable: "
-                                f"{type(error).__name__}."
-                            ),
-                        ),
-                        hashes[path], kind.schema_version,
-                        kind.validation_version, settings.model_id,
-                        settings.fingerprint(),
-                        extraction_sha256=extraction_hashes.get(path),
+                for path, kind_id in pending[len(records) - len(plan.reused):]:
+                    add(SourceCardResult(
+                        path, kind_id, CARD_STATUS_FAILED,
+                        reason=f"Model unavailable: {type(error).__name__}.",
                     ))
-                    if progress is not None:
-                        progress(number, len(pending))
     cards = prepare_source_card_index(
         sorted(records, key=lambda record: (
             record.result.path.as_posix(), record.result.kind
@@ -304,12 +298,14 @@ def reconcile_source_cards(
     except (OSError, ValueError) as error:
         _log_error(trace, "source_card_vectors.load.failed", error)
         old_vectors = None
-    if old_vectors is not None and expected_dimension is not None:
+    if old_vectors is not None and old_vectors.records and (
+        expected_dimension not in (
+            None, len(old_vectors.records[0].embeddings[0])
+        )
+    ):
+        # The vectors of one file all have the same dimension.
         old_vectors = SourceCardVectorIndex(
-            old_vectors.embedding_model_identity,
-            tuple(record for record in old_vectors.records if (
-                len(record.embeddings[0]) == expected_dimension
-            )),
+            old_vectors.embedding_model_identity, ()
         )
     texts = {
         entry.key: card_texts(entry.result.card)
@@ -325,24 +321,17 @@ def reconcile_source_cards(
         flat = [text for key in pending_vectors for text in texts[key]]
         try:
             generated = embedding_session.embed_documents(flat)
-            from kilin.retrievals.strategies.retrieval_semantic import (
-                _validate_semantic_embeddings,
-            )
             _validate_semantic_embeddings(generated, len(flat))
             if expected_dimension is not None and (
                 len(generated[0]) != expected_dimension
             ):
                 raise ValueError("Card and passage vector sizes differ.")
-            offset = 0
+            rows = iter(generated)
             for key in pending_vectors:
-                group = tuple(tuple(vector) for vector in generated[
-                    offset:offset + len(texts[key])
-                ])
-                offset += len(texts[key])
-                owner = cards.get(*key)
                 updated.append(SourceCardVector(
-                    key[0], key[1], card_digest(owner.result.card),
-                    search_text_digest(texts[key]), group,
+                    *key, card_digest(cards.get(*key).result.card),
+                    search_text_digest(texts[key]),
+                    tuple(tuple(next(rows)) for _ in texts[key]),
                 ))
         except (ValueError, TypeError, RuntimeError) as error:
             _log_error(trace, "source_card_vectors.embed.failed", error)

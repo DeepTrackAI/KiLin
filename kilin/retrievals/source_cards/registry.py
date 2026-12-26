@@ -62,7 +62,7 @@ from kilin.retrievals.source_cards.models import (
     SourceDescriptor,
     _check_descriptor,
     _check_identifier,
-    _check_path,
+    _check_versions,
     validate_source_card,
 )
 
@@ -179,10 +179,7 @@ class SourceCardRegistry:
 
         identifier = getattr(kind, "identifier", None)
         _check_identifier(identifier, "card kind")
-        for name in ("schema_version", "validation_version"):
-            version = getattr(kind, name, None)
-            if type(version) is not int or version < 1:
-                raise ValueError(f"{name} must be a positive integer.")
+        _check_versions(kind)
         if not callable(getattr(kind, "precheck", None)) or not callable(
             getattr(kind, "validate", None)
         ):
@@ -250,9 +247,6 @@ class SourceCardRegistry:
 
         """
 
-        if not isinstance(source, SourceDescriptor):
-            raise ValueError("Expected a SourceDescriptor.")
-        _check_path(source.path)
         _check_descriptor(source)
         allowed = self.get(identifier).precheck(source)
         if type(allowed) is not bool:

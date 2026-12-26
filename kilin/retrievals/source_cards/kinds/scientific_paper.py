@@ -81,9 +81,8 @@ from kilin.retrievals.source_cards.models import (
     SourceCard,
     SourceCardResult,
     SourceDescriptor,
-    _SHA256,
     _check_descriptor,
-    _check_path,
+    _check_hash,
     validate_source_card,
 )
 from kilin.source_eligibility import document_candidate
@@ -124,8 +123,9 @@ _METADATA_LIMITS: Final[dict[str, int]] = {
     "venue": 700,
     "identifiers": 700,
 }
-_ABSTRACT_MAX_CHARACTERS: Final[int] = 1_500
-_FIELD_MAX_CHARACTERS: Final[int] = 700
+_FIELD_LIMITS: Final[dict[str, int]] = {
+    field: 1_500 if field == "abstract" else 700 for field in CARD_FIELDS
+}
 _OPENING_PASSAGES: Final[int] = 3
 _PASSAGES_PER_FIELD: Final[int] = 2
 _CITATION: Final[re.Pattern[str]] = re.compile(
@@ -209,12 +209,7 @@ class ScientificPaperKind:
                 raise ValueError("Unknown scientific-paper summary field.")
             if statement.field in seen:
                 raise ValueError("Duplicate scientific-paper summary field.")
-            maximum = (
-                _ABSTRACT_MAX_CHARACTERS
-                if statement.field == "abstract"
-                else _FIELD_MAX_CHARACTERS
-            )
-            if len(statement.text) > maximum:
+            if len(statement.text) > _FIELD_LIMITS[statement.field]:
                 raise ValueError("Scientific-paper summary is too long.")
             seen.add(statement.field)
 
@@ -460,7 +455,8 @@ def parse_card(
 
     """
 
-    _check_source(source, source_sha256)
+    _check_descriptor(source)
+    _check_hash(source_sha256, "Source SHA-256")
     data = _json_object(reply)
     if data is None or type(data.get("applicable")) is not bool:
         return _failed(source, "Missing or invalid eligibility verdict.")
@@ -497,7 +493,9 @@ def parse_card(
         if not statements:
             raise ValueError("No substantive provenance-linked fields.")
         card = SourceCard(
-            source.path, "scientific_paper", 1, 1, source_sha256,
+            source.path, "scientific_paper",
+            ScientificPaperKind.schema_version,
+            ScientificPaperKind.validation_version, source_sha256,
             tuple(metadata), tuple(statements), model_id,
             generation_settings,
         )
@@ -548,7 +546,8 @@ def generate_card(
 
     """
 
-    _check_source(source, source_sha256)
+    _check_descriptor(source)
+    _check_hash(source_sha256, "Source SHA-256")
     if not isinstance(generator.settings, SourceCardGenerationSettings):
         raise ValueError("Expected dedicated source-card model settings.")
     if not ScientificPaperKind().precheck(source):
@@ -630,11 +629,7 @@ def _cited_statement(
     clean = _CITATION.sub("", value)
     if _BRACKETS.search(clean):
         return None
-    maximum = (
-        _ABSTRACT_MAX_CHARACTERS
-        if field == "abstract" else _FIELD_MAX_CHARACTERS
-    )
-    clean = " ".join(clean.split())[:maximum].strip()
+    clean = " ".join(clean.split())[:_FIELD_LIMITS[field]].strip()
     if not clean or not identifiers:
         return None
     return CardStatement(field, clean, tuple(identifiers))
@@ -694,31 +689,6 @@ def _prompt_tokens(name: str, passages: Sequence[Chunk]) -> int:
 
     system, user = card_prompt(name, passages)
     return estimate_tokens(system) + estimate_tokens(user)
-
-
-def _check_source(source: SourceDescriptor, digest: str) -> None:
-    """Validate source identity and digest before generation or parsing.
-
-    Parameters
-    ----------
-    source: SourceDescriptor
-        Source description.
-    digest: str
-        SHA-256 of the original file bytes.
-
-    Raises
-    ------
-    ValueError
-        If source identity or fingerprint is malformed.
-
-    """
-
-    if not isinstance(source, SourceDescriptor):
-        raise ValueError("Expected a source descriptor.")
-    _check_path(source.path)
-    _check_descriptor(source)
-    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-        raise ValueError("Source SHA-256 must be a lowercase hex digest.")
 
 
 def _json_object(reply: str) -> dict | None:
