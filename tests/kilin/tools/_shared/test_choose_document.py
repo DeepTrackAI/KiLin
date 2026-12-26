@@ -88,7 +88,6 @@ class TestRankedChoice(unittest.TestCase):
         self.assertEqual(reading.anchor, BRAPH)
         self.assertEqual(reading.reason,
                          "chosen by you (best match for the question)")
-        self.assertFalse(reading.guessed)
         context.rank.assert_called_once()
 
     def test_earlier_turn_files_come_first(self):
@@ -148,7 +147,7 @@ class TestRankedChoice(unittest.TestCase):
         )
         context.choose.assert_called_once_with(CHOICE, B3_OPTIONS)
         self.assertEqual(chosen, (
-            BRAPH, "chosen by you (best match for the question)", False,
+            BRAPH, "chosen by you (best match for the question)",
         ))
 
 

@@ -88,8 +88,6 @@ class GroupReading:
         Missing or unresolved members reported by the host.
     reason: str
         How the anchor was selected.
-    guessed: bool
-        Whether the selection needs user confirmation where available.
     services: ToolSourceServices | None
         Bound generation; None only for the separate output operand.
     functions: tuple[str, ...]
@@ -102,7 +100,6 @@ class GroupReading:
     members: tuple[Path, ...]
     unavailable: tuple[UnavailableMember, ...]
     reason: str
-    guessed: bool
     services: ToolSourceServices | None = None
     functions: tuple[str, ...] = ()
 
@@ -209,8 +206,7 @@ class GroupReading:
 
 
 def bind_group(
-    context: ToolContext, policy: SourcePolicy, anchor: Path,
-    reason: str, guessed: bool,
+    context: ToolContext, policy: SourcePolicy, anchor: Path, reason: str,
 ) -> GroupReading:
     """Bind a single target and order its original indexed members.
 
@@ -224,8 +220,6 @@ def bind_group(
         Selected physical document identity.
     reason: str
         Description of how the document was selected.
-    guessed: bool
-        Whether selection is a guess requiring confirmation.
 
     """
     service = require_source_services(
@@ -238,7 +232,7 @@ def bind_group(
     chunks = tuple(chunk for path in members for chunk in service.chunks
                    if chunk.path.as_posix() == path.as_posix())
     return GroupReading(anchor, chunks, members, group.unavailable,
-                        reason, guessed, service)
+                        reason, service)
 
 
 def choose_group(
@@ -300,9 +294,9 @@ def choose_group(
                 return _TEXTS.NOT_A_CHOICE
             record_resolution(context, decision)
             return bind_group(context, SourcePolicy(purpose="lookup"),
-                              path, "named physical file", False)
+                              path, "named physical file")
         record_resolution(context, decision)
-        return bind_group(context, policy, path, decision.reason, False)
+        return bind_group(context, policy, path, decision.reason)
     chosen = choose_document(
         request, context, question=question, example=example,
         prefer=prefer, paper_only=paper_only, services=targets,

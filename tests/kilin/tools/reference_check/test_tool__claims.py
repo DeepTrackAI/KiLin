@@ -24,7 +24,7 @@ from tests.kilin.tools.reference_check._support import (
 class TestClaims(ReferenceCheckFixture):
 
     def test_claims_are_checked_after_confirmation(self) -> None:
-        result, context = self._run((Path("paper.md"), "named", False))
+        result, context = self._run((Path("paper.md"), "named"))
         context.confirm.assert_called_once()
         # [2] is cited twice, [3] once: three claims, one call each, and
         # one call splitting the sentence citing [2, 3] between them.
@@ -79,7 +79,7 @@ class TestClaims(ReferenceCheckFixture):
         """The claim cap is distinct from invocation counts and retries."""
 
         result, context = self._run(
-            (Path("paper.md"), "named", False),
+            (Path("paper.md"), "named"),
             max_checked_claims=1, retry_passages=0,
         )
         self.assertEqual(result.summary["claims_checked"], 1)
@@ -121,7 +121,7 @@ class TestClaims(ReferenceCheckFixture):
             return "VERDICT: not supported\nQUOTE: NONE\nCOMMENT: None."
 
         result, context = self._run(
-            (Path("paper.md"), "named", False),
+            (Path("paper.md"), "named"),
             ask=answer, model_attempt_count=lambda: attempts["count"],
             max_checked_claims=1, retry_passages=0,
         )
@@ -159,7 +159,7 @@ class TestClaims(ReferenceCheckFixture):
             return "VERDICT: not supported\nQUOTE: NONE\nCOMMENT: None."
 
         result, _ = self._run(
-            (Path("paper.md"), "named", False),
+            (Path("paper.md"), "named"),
             ask=answer, model_attempt_count=lambda: attempts["count"],
             max_checked_claims=1, retry_passages=0,
         )
@@ -171,7 +171,7 @@ class TestClaims(ReferenceCheckFixture):
         """Choosing quick cannot select beyond the configured claim cap."""
 
         result, _ = self._run(
-            (Path("paper.md"), "named", False), choice="quick",
+            (Path("paper.md"), "named"), choice="quick",
             quick_claims=5, max_checked_claims=1, retry_passages=0,
         )
         self.assertEqual(result.summary["claims_checked"], 1)
@@ -225,7 +225,7 @@ class TestClaims(ReferenceCheckFixture):
         """Repeated citation queries need only one retrieval per string."""
 
         _, context = self._run(
-            (Path("paper.md"), "named", False), max_listed=5,
+            (Path("paper.md"), "named"), max_listed=5,
         )
         queries = [
             call.args[0] for call in context.rank.call_args_list
@@ -239,7 +239,7 @@ class TestClaims(ReferenceCheckFixture):
         """A model verdict cannot hide uncertainty in the source file."""
 
         result, context = self._run(
-            (Path("paper.md"), "named", False), max_listed=5,
+            (Path("paper.md"), "named"), max_listed=5,
         )
         probable = next(
             item for item in result.summary["suitability"]
@@ -331,7 +331,7 @@ class TestClaims(ReferenceCheckFixture):
 
     def test_all_checked_stars_appear_when_chat_limit_allows(self) -> None:
         result, _ = self._run(
-            (Path("paper.md"), "named", False), max_listed=5,
+            (Path("paper.md"), "named"), max_listed=5,
         )
         self.assertIn("★★★☆☆ (50/100)", result.answer)
         self.assertIn("☆☆☆☆☆ (unrated)", result.answer)
@@ -339,7 +339,7 @@ class TestClaims(ReferenceCheckFixture):
 
     def test_displayed_scores_match_summary_and_trace(self) -> None:
         result, context = self._run(
-            (Path("paper.md"), "named", False), max_listed=5,
+            (Path("paper.md"), "named"), max_listed=5,
         )
         report = (self.root / result.summary["report"]).read_text(
             encoding="utf-8"
@@ -364,7 +364,7 @@ class TestClaims(ReferenceCheckFixture):
 
     def test_quoted_passages_are_evidence(self) -> None:
         result, _ = self._run(
-            (Path("paper.md"), "named", False), max_listed=5
+            (Path("paper.md"), "named"), max_listed=5
         )
         self.assertEqual(len(result.evidence), 1)
         self.assertEqual(result.evidence[0]["path"], Path("braph.md"))
@@ -376,12 +376,12 @@ class TestClaims(ReferenceCheckFixture):
 
     def test_cancel_or_disable_verification(self) -> None:
         result, context = self._run(
-            (Path("paper.md"), "named", False), choice="cancel"
+            (Path("paper.md"), "named"), choice="cancel"
         )
         context.ask_model.assert_not_called()
         self.assertIn("were not checked (cancelled)", result.answer)
         result, context = self._run(
-            (Path("paper.md"), "named", False), verify=False
+            (Path("paper.md"), "named"), verify=False
         )
         context.confirm.assert_not_called()
         context.ask_model.assert_not_called()
@@ -389,7 +389,7 @@ class TestClaims(ReferenceCheckFixture):
 
     def test_quick_version_checks_the_first_claims(self) -> None:
         result, context = self._run(
-            (Path("paper.md"), "named", False), choice="quick",
+            (Path("paper.md"), "named"), choice="quick",
             quick_claims=1,
         )
         # The first claim's sentence cites [2, 3]: it is split first.

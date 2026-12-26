@@ -118,7 +118,7 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES, counted
+from kilin.languages import counted
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
@@ -224,7 +224,6 @@ __all__ = [
     "run",
 ]
 
-_TEXTS: Final = MESSAGES.incomplete_answers
 
 # The label of supported or partly supported claims without a found quote.
 _TO_CHECK: Final[str] = "to check"
@@ -1117,7 +1116,7 @@ def run(
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen
+    path, reason = chosen
     view, _, _ = discover_documents(context, citing_policy)
     if path.as_posix() not in {p.as_posix() for p in view.targets}:
         context.done("Paper not eligible", evidence_count=0)
@@ -1126,9 +1125,7 @@ def run(
             _WORDS.NOT_ELIGIBLE, (),
             summary,
         )
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
+    summary.update({"paper": path.as_posix(), "reason": reason})
     citing = require_source_services(
         context, citing_policy, SourceScope("restricted", (path,)),
     )
@@ -1299,8 +1296,6 @@ def run(
         f"Checked {len(report.entries)} references of {path.name}",
         evidence_count=len(quoted),
     )
-    if guessed:
-        answer += f"\n\n*{_TEXTS.GUESSED.format(name=path.name)}*"
     evidence = tuple(
         _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)

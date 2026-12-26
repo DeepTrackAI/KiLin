@@ -252,7 +252,6 @@ class TestSuggestReferenceRun(unittest.TestCase):
         result, context = self._run()
         # A verbatim match alone is not grounds to exclude a source.
         self.assertEqual(context.ask_model.call_count, 4)
-        self.assertEqual(result.summary["left_out"], [])
         # repeat.md gives no quote: its partial support is to check,
         # listed but not counted as confirmed (issue 133).
         self.assertEqual(result.summary["suggested"], 1)
@@ -309,24 +308,12 @@ class TestSuggestReferenceRun(unittest.TestCase):
         self.assertNotIn("(0/100)", result.answer)
         self.assertEqual(context.ask_model.call_count, 4)
 
-    def test_verbatim_independent_paper_is_not_excluded(self) -> None:
+    def test_paper_with_the_exact_statement_is_kept(self) -> None:
         paper = chunk("v1", STATEMENT, path="published.md")
-        selected, excluded = tool.candidate_files(
+        self.assertEqual(tool.candidate_files(
             STATEMENT, {paper.path: [paper]},
             lambda _text: [SimpleNamespace(chunk=paper)], 5,
-        )
-        self.assertEqual(selected, [Path("published.md")])
-        self.assertEqual(excluded, [])
-
-    def test_explicitly_excluded_document(self) -> None:
-        paper = chunk("v1", STATEMENT, path="draft.md")
-        selected, excluded = tool.candidate_files(
-            STATEMENT, {paper.path: [paper]},
-            lambda _text: [SimpleNamespace(chunk=paper)], 5,
-            excluded=(Path("draft.md"),),
-        )
-        self.assertEqual(selected, [])
-        self.assertEqual(excluded, [Path("draft.md")])
+        ), [Path("published.md")])
 
     def test_no_supporting_paper(self) -> None:
         self.chunks = [chunk("o1", OTHER, path="other.md")]

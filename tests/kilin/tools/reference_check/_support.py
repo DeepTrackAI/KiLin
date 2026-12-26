@@ -114,7 +114,7 @@ class ReferenceCheckFixture(unittest.TestCase):
         """Run with a ``choose`` callback for the reference-list choice."""
 
         return self._run(
-            (Path("paper.md"), "named", False), question=question,
+            (Path("paper.md"), "named"), question=question,
             choose=choose, **settings,
         )
 
@@ -124,5 +124,5 @@ class ReferenceCheckFixture(unittest.TestCase):
         """Run on paper.md with another fake answering model."""
 
         return self._run(
-            (Path("paper.md"), "named", False), ask=ask_model, **settings
+            (Path("paper.md"), "named"), ask=ask_model, **settings
         )

@@ -10,8 +10,8 @@ is about one statement and the project's papers. The tool:
    I cite for BRAPH2?", ``named_subject``, or a name the router model
    reports) becomes the statement that the paper introduces it.
 2. Ranks project passages and keeps the papers with the best-ranked
-   passages (``candidate_files``). Only a document explicitly identified
-   as a draft is excluded; verbatim similarity does not prove identity.
+   passages (``candidate_files``). A paper that contains the statement
+   word for word is kept: it need not be the user's own draft.
 3. Judges each paper with the answering model (``_shared.claims``): its
    passages most related to the statement, a verdict, the passage sentence
    it rests on (checked to be in the passages), and a critical comment.
@@ -44,9 +44,9 @@ Key Features
     introduces TrackMate, not for support of a claim, and is judged
     that way.
 
-- **No false draft identification**
+- **No paper left out for its words**
 
-    A paper containing the exact statement can still be verified.
+    A paper that contains the exact statement is judged like any other.
 
 Module Structure
 ----------------
@@ -572,8 +572,7 @@ def candidate_files(
     by_file: dict[Path, list[Chunk]],
     rank: Callable[[str], list],
     count: int,
-    excluded: Sequence[Path] = (),
-) -> tuple[list[Path], list[Path]]:
+) -> list[Path]:
     """Return the papers most related to a statement.
 
     Parameters
@@ -587,27 +586,24 @@ def candidate_files(
         ``chunk``.
     count: int
         Most papers.
-    excluded: Sequence[pathlib.Path], optional
-        Explicitly identified draft paths to leave out. A verbatim
-        sentence match is not a reliable draft-identity check.
 
     Returns
     -------
-    tuple[list[pathlib.Path], list[pathlib.Path]]
-        Ranked papers and explicitly excluded document paths.
+    list[pathlib.Path]
+        The papers, best first. A paper that contains the statement word
+        for word is one of them: it need not be the user's draft.
 
     """
 
-    holding = [path for path in excluded if path in by_file]
     picked: list[Path] = []
     for result in rank(statement):
         path = result.chunk.path
         if (document_candidate(path) and path in by_file
-                and path not in holding and path not in picked):
+                and path not in picked):
             picked.append(path)
             if len(picked) == count:
                 break
-    return picked, holding
+    return picked
 
 
 def chat_answer(
@@ -871,16 +867,12 @@ def run(
         files = [
             path for path in discovery.sources if path in by_file
         ][:settings.files]
-        holding: list[Path] = []
         summary["discovery_coverage"] = discovery.coverage
         # Verification ranks the supporting view using the same query cache.
         summary["discovery_passages"] = len(discovery.passages)
     else:
-        files, holding = candidate_files(
-            statement, by_file, rank, settings.files
-        )
+        files = candidate_files(statement, by_file, rank, settings.files)
     summary["discovery_strategy"] = settings.discovery_strategy
-    summary["left_out"] = [path.as_posix() for path in holding]
     if not files:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
@@ -964,11 +956,6 @@ def run(
     if len(to_check) < len(files):
         notes.append(
             _WORDS.QUICK.format(checked=len(to_check), number=len(files))
-        )
-    if holding:
-        left_out = ", ".join(f"`{path.as_posix()}`" for path in holding)
-        notes.append(
-            _WORDS.LEFT_OUT.format(papers=left_out)
         )
     failures = [
         {"item": support.cited.as_posix(), "message": support.comment,

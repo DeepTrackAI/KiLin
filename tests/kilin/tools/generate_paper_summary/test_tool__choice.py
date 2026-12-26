@@ -50,8 +50,7 @@ class TestChoosePaper(unittest.TestCase):
         )
         chosen = patch(
             "kilin.tools._shared.group_reading.choose_document",
-            return_value=(Path("smith20.pdf"), "named in the question",
-                          False),
+            return_value=(Path("smith20.pdf"), "named in the question"),
         )
         self.choose_document = chosen.start()
         self.addCleanup(chosen.stop)
@@ -93,9 +92,8 @@ class TestChoosePaper(unittest.TestCase):
         self.assertNotIsInstance(reading, str)
         path = reading.anchor
         reason = reading.reason
-        guessed = reading.guessed
         self.assertEqual(path.name, "smith20_reference_check.md")
-        self.assertEqual((reason, guessed), ("named in the question", False))
+        self.assertEqual(reason, "named in the question")
         self.choose_document.assert_not_called()
 
     def test_output_does_not_discard_a_second_explicit_operand(self):
@@ -225,12 +223,9 @@ class TestChoosePaper(unittest.TestCase):
                 self.assertNotIsInstance(reading, str)
                 path = reading.anchor
                 reason = reading.reason
-                guessed = reading.guessed
                 expected = Path("outputs") / name.removeprefix("outputs/")
                 self.assertEqual(path, expected)
-                self.assertEqual(
-                    (reason, guessed), ("named in the question", False)
-                )
+                self.assertEqual(reason, "named in the question")
         self.choose_document.assert_not_called()
 
     def test_qualified_path_disambiguates_root_and_nested_names(self) -> None:
@@ -291,11 +286,9 @@ class TestChoosePaper(unittest.TestCase):
             path = reading.anchor
             passages = reading.chunks
             reason = reading.reason
-            guessed = reading.guessed
         self.assertEqual(path, Path("smith20.pdf"))
         self.assertEqual(len(passages), 1)
-        self.assertEqual((reason, guessed),
-                         ("named in the question", False))
+        self.assertEqual(reason, "named in the question")
 
     def test_this_pdf_without_sources_uses_the_only_saved_pdf(self) -> None:
         """Restore the safe PDF fallback in an outputs-only workspace.
@@ -316,10 +309,9 @@ class TestChoosePaper(unittest.TestCase):
             path = reading.anchor
             passages = reading.chunks
             reason = reading.reason
-            guessed = reading.guessed
         self.assertEqual(path, Path("outputs/paper.pdf"))
         self.assertEqual(passages, ())
-        self.assertEqual((reason, guessed), ("the only outputs PDF", False))
+        self.assertEqual(reason, "the only outputs PDF")
         loader.assert_called_once_with(self.root, Path("paper.pdf"))
         self.choose_document.assert_not_called()
 

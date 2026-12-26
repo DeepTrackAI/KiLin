@@ -122,7 +122,7 @@ class TestBibliographyEligibility(unittest.TestCase):
         )
         self.assertEqual(lookup[0].path, self.bib.path)
         self.assertNotIn("cards", dict(lookup[0].channel_ranks))
-        picked, _ = candidate_files(
+        picked = candidate_files(
             "memory", {item.path: [item] for item in self.chunks},
             lambda _: self.semantic, 1,
         )

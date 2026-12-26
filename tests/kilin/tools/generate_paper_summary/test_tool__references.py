@@ -194,7 +194,7 @@ class TestUnavailableReferences(ReportCompletionFixture):
             Path("paper.md"),
             (chunk("1", "First observation."),
              chunk("2", "Unread observation.", line=10)),
-            (Path("paper.md"),), (), "named", False,
+            (Path("paper.md"),), (), "named",
         )
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=group
@@ -255,7 +255,7 @@ class TestUnavailableReferences(ReportCompletionFixture):
         )
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
-                path, passages, (path,), (), "named", False,
+                path, passages, (path,), (), "named",
             ),
         ))
         self.stack.enter_context(patch.object(

@@ -59,11 +59,10 @@ class TestWordPaperSummary(unittest.TestCase):
         )
         self.assertNotIsInstance(chosen, str)
         path, passages = chosen.anchor, chosen.chunks
-        reason, guessed = chosen.reason, chosen.guessed
         self.assertIsNone(chosen.services)
         self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.docx"))
-        self.assertEqual((reason, guessed), ("named in the question", False))
+        self.assertEqual(chosen.reason, "named in the question")
         self.assertTrue(passages)
         citation = paper_citation(self.root / path, passages)
         self.assertEqual(
@@ -93,12 +92,11 @@ class TestWordPaperSummary(unittest.TestCase):
         )
         self.assertNotIsInstance(chosen, str)
         path, passages = chosen.anchor, chosen.chunks
-        reason, guessed = chosen.reason, chosen.guessed
         self.assertIsNone(chosen.services)
         self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.doc"))
         self.assertTrue(passages)
-        self.assertEqual((reason, guessed), ("named in the question", False))
+        self.assertEqual(chosen.reason, "named in the question")
 
     def test_doc_uses_ole_metadata_when_available(self) -> None:
         """Accept legacy Word metadata through the shared reader."""

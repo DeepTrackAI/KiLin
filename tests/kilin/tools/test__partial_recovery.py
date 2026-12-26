@@ -333,7 +333,7 @@ class TestIndependentRecovery(unittest.TestCase):
             context.project_root = Path(directory)
             bind_sources(context)
             with patch.object(reference_tool, "choose_document",
-                              return_value=(Path("paper.md"), "named", False)):
+                              return_value=(Path("paper.md"), "named")):
                 # Without splitting sentences, so the replies map to the
                 # three claims in order.
                 result = reference_tool.run(

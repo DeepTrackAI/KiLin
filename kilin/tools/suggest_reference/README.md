@@ -32,9 +32,8 @@ cells", the tool:
    project passages and keeps the `FILES` best-related papers, while
    `source_first` ranks sources across semantic, lexical, graph, and
    scientific-paper-card channels within a separate `DISCOVERY_TOKENS`
-   evidence budget. An independent paper is
-   **not** excluded merely because it contains the requested sentence
-   verbatim; only a positively identified draft should be excluded.
+   evidence budget. A paper that contains the requested sentence word
+   for word is kept: it need not be the user's own draft.
 3. Judges each paper with the answering model (`_shared/claims.py`): its
    `PASSAGES` passages most related to the statement, and a verdict
    (supported, partly supported, background, not supported, contradicted,

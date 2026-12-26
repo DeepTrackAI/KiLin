@@ -197,7 +197,7 @@ class TestReportCompletion(ReportCompletionFixture):
                 Path("paper.md"), (chunk("1", "Supported observation."),),
                 (Path("paper.md"),),
                 (UnavailableMember(Path("supplement.md"), "unindexed"),),
-                "named", False,
+                "named",
             ),
         ))
         self.section.return_value = ("The result was 1.2 at the end.", [])
@@ -215,7 +215,7 @@ class TestReportCompletion(ReportCompletionFixture):
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
                 Path("paper.md"), (chunk("1", "It was 1.2 at 37 °C."),),
-                (Path("paper.md"),), (), "named", False,
+                (Path("paper.md"),), (), "named",
             ),
         ))
         self.section.return_value = ("The result was 1.2 at 37 °C [1].", [])

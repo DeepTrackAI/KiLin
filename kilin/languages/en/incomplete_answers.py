@@ -28,7 +28,7 @@ __all__ = [
     "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING", "AMBIGUOUS_NAME",
     "AND_NAMED", "CANCELLED", "CONTENT_LIMITED", "DESCRIBED",
     "DISCUSSED_EARLIER", "FEWER_SOURCES", "FOR_EXAMPLE", "GROUPS_INCOMPLETE",
-    "GUESSED", "INCOMPLETE", "INCOMPLETE_ITEMS", "INVALID_PATH", "MAIN_READ",
+    "INCOMPLETE", "INCOMPLETE_ITEMS", "INVALID_PATH", "MAIN_READ",
     "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
     "NAME_ONE_LIKE", "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE",
     "NOT_COMPLETED", "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE",
@@ -87,10 +87,6 @@ NO_DOCUMENTS: Final[str] = (
 )
 NOT_A_CHOICE: Final[str] = "The named file is not an eligible document."
 NO_PAPER: Final[str] = "A bibliography is not an independent paper."
-# Below an answer about a document that KíLín chose.
-GUESSED: Final[str] = (
-    "This is about {name}; name the paper if you meant another one."
-)
 
 # When a tool finds nothing to read in the documents that the question
 # means, or the user stops it.

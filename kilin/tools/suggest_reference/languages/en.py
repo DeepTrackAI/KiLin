@@ -28,7 +28,7 @@ from typing import Final
 
 __all__ = [
     "ABOUT_STARS", "ARTICLE", "CANCELLED", "CONFIRMED", "CONTEXT",
-    "INCONCLUSIVE", "IT_SAYS", "LEFT_OUT", "LOOKING_FOR", "NAME_KINDS",
+    "INCONCLUSIVE", "IT_SAYS", "LOOKING_FOR", "NAME_KINDS",
     "NAME_REQUEST", "NONE", "NONE_CONFIRMED", "NOT_NAMES", "NO_OTHER_PAPERS",
     "NO_PAPERS", "NO_STATEMENT", "OTHERS", "QUICK", "RELATED_SOURCE",
     "SOME_CONFIRMED", "STATEMENT", "TO_CHECK", "WITHOUT_QUOTE",
@@ -131,4 +131,3 @@ QUICK: Final[str] = (
     "Only the {checked} most related of {number} papers were checked (the "
     "quick version)."
 )
-LEFT_OUT: Final[str] = "Explicitly excluded draft document(s): {papers}."

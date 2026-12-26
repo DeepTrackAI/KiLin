@@ -323,10 +323,8 @@ def run(
     if isinstance(chosen, str):
         context.done("No document chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen
-    summary.update(
-        {"document": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
+    path, reason = chosen
+    summary.update({"document": path.as_posix(), "reason": reason})
 
     documents = _document_context(path, context)
     raw = _raw_source(path, context, documents)
@@ -817,7 +815,7 @@ def _paragraph_evidence(
 
 def _choose_physical(
     request: ToolRequest, context: ToolContext,
-) -> tuple[Path, str, bool] | str:
+) -> tuple[Path, str] | str:
     """Choose one current physical file, never a related-file group.
 
     Parameters
@@ -829,16 +827,16 @@ def _choose_physical(
 
     Returns
     -------
-    tuple[pathlib.Path, str, bool] | str
-        Exact selected path, reason and False (not guessed), or a
-        clarification when no operand can be selected.
+    tuple[pathlib.Path, str] | str
+        Exact selected path and why it was chosen, or a clarification when
+        no operand can be selected.
 
     """
     policy = SourcePolicy(purpose="lookup")
     decision = resolve_tool_documents(request, context, policy)
     if decision.status == "restricted" and len(decision.paths) == 1:
         record_resolution(context, decision)
-        return decision.paths[0], decision.reason, False
+        return decision.paths[0], decision.reason
     if not decision.resolved and decision.status != "ambiguous":
         record_resolution(context, decision)
         return decision.message()

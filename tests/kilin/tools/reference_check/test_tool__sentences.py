@@ -42,7 +42,7 @@ class TestCitingSentences(ReferenceCheckFixture):
         self.chunks[0] = chunk(
             "p1", PAPER.replace(original, replacement), path="paper.md"
         )
-        result, context = self._run((Path("paper.md"), "named", False))
+        result, context = self._run((Path("paper.md"), "named"))
         self.assertGreater(result.summary["claims_checked"], 0)
         prompt = next(
             call.args[1] for call in context.ask_model.call_args_list
@@ -167,7 +167,7 @@ class TestCitingSentences(ReferenceCheckFixture):
             "All teams tracked particles using an established tracking "
             "method [2, 3] and then analysed them.",
         ), path="paper.md")
-        _, context = self._run((Path("paper.md"), "named", False))
+        _, context = self._run((Path("paper.md"), "named"))
         self.assertIn("tracking method", self.chunks[0].text)
         prompt = next(
             call.args[1] for call in context.ask_model.call_args_list

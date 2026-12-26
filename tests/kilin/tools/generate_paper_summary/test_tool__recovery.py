@@ -127,7 +127,7 @@ class TestReportRecovery(unittest.TestCase):
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
                 Path("paper.md"), tuple(passages), (Path("paper.md"),),
-                (), "named", False,
+                (), "named",
             ),
         ))
         self.stack.enter_context(patch.object(
@@ -153,7 +153,7 @@ class TestReportRecovery(unittest.TestCase):
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
             Path("paper.md"), tuple(passages), (Path("paper.md"),),
-            (), "named", False,
+            (), "named",
         )))
         self.stack.enter_context(patch.object(
             GroupReading, "parts", return_value=[[0], [1]]

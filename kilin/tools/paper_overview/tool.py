@@ -271,10 +271,8 @@ def run(
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen.anchor, chosen.reason, chosen.guessed
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
+    path = chosen.anchor
+    summary.update({"paper": path.as_posix(), "reason": chosen.reason})
 
     # Anchor openings first, then rank within the chosen physical members.
     paper = chosen.chunks
@@ -335,8 +333,6 @@ def run(
         summary["invalid_citation_groups"] = list(
             citation_report.invalid_groups
         )
-    if guessed:
-        answer += f"\n\n*{_TEXTS.GUESSED.format(name=path.name)}*"
     evidence = tuple(
         _chunk_evidence(chunk, number)
         for number, chunk in enumerate(chunks, start=1)

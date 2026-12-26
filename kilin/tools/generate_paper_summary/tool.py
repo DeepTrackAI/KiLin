@@ -220,7 +220,6 @@ from kilin.tools._shared.outputs import (
     staged_output_file,
 )
 from kilin.tools import (
-    CONFIRMATION_ALWAYS,
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
@@ -622,7 +621,7 @@ def _choose_paper(
     def from_outputs(
         name: Path, reason: str
     ) -> GroupReading:
-        """Load an ``outputs/`` file; it is never a guess.
+        """Load an ``outputs/`` file.
 
         Parameters
         ----------
@@ -640,7 +639,7 @@ def _choose_paper(
 
         document = load_output(root, name)
         return GroupReading(document.path, document.passages,
-                            (document.path,), (), reason, False)
+                            (document.path,), (), reason)
 
     # Prefer a complete outputs/ path over an unqualified basename.
     # A full path disambiguates reports with the same name in subfolders.
@@ -1632,8 +1631,7 @@ def run(
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
 
-    path, passages = chosen.anchor, chosen.chunks
-    reason, guessed = chosen.reason, chosen.guessed
+    path, passages, reason = chosen.anchor, chosen.chunks, chosen.reason
     if not passages:
         summary["member_coverage"] = chosen.coverage(())
         context.done("No indexed passages", evidence_count=0)
@@ -1674,26 +1672,14 @@ def run(
             _estimate(parts[:1], texts, template), 1
         ),
         details=(
-            *(
-                (
-                    "KíLín chose this paper from your question; name the "
-                    "file if it is not the right one.",
-                )
-                if guessed
-                else ()
-            ),
             f"About {paper_tokens:,} tokens",
             chosen.notice(()),
             f"Saved to {OUTPUTS_FOLDER}/{path.stem}_summary.md",
             f"Model: {context.model_id}",
         ),
     )
-    # A guessed paper is always shown before any work, whatever its size.
     choice, asked = confirm_plan(
-        plan,
-        CONFIRMATION_ALWAYS if guessed else settings.confirmation,
-        settings.large_batches,
-        context,
+        plan, settings.confirmation, settings.large_batches, context
     )
     summary.update(
         {

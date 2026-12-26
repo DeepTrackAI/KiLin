@@ -343,7 +343,7 @@ def run(
         ))
         reading = bind_group(
             context, SourcePolicy(target_roles=policy.target_roles),
-            selection.path, selection.reason, False,
+            selection.path, selection.reason,
         )
         reading = replace(reading, chunks=tuple(selection.chunks),
                           functions=selection.functions)

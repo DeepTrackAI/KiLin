@@ -70,7 +70,7 @@ class ReportCompletionFixture(unittest.TestCase):
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
                 Path("paper.md"), (chunk("1", "Supported observation."),),
-                (Path("paper.md"),), (), "named", False,
+                (Path("paper.md"),), (), "named",
             ),
         ))
         self.stack.enter_context(patch.object(

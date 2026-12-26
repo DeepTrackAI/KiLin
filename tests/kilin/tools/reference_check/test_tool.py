@@ -102,7 +102,7 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
     """Reports and answers of full runs on a small Markdown project."""
 
     def test_report_and_answer(self) -> None:
-        result, context = self._run((Path("paper.md"), "named", False))
+        result, context = self._run((Path("paper.md"), "named"))
         summary = result.summary
         self.assertEqual(summary["references"], 5)
         self.assertEqual(summary["numbers_printed"], 5)
@@ -155,7 +155,7 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
         )
         self.chunks[0] = chunk("p1", paper, path="paper.md")
         result, _ = self._run(
-            (Path("paper.md"), "named", False), verify=False
+            (Path("paper.md"), "named"), verify=False
         )
         self.assertEqual(result.summary["citation_style"], "written")
         self.assertEqual(result.summary["uncited"], [5])
@@ -164,7 +164,7 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
     def test_author_year_citations(self) -> None:
         self.chunks[0] = chunk("p1", AUTHOR_YEAR_PAPER, path="paper.md")
         result, context = self._run(
-            (Path("paper.md"), "named", False), max_listed=5
+            (Path("paper.md"), "named"), max_listed=5
         )
         summary = result.summary
         self.assertEqual(summary["references"], 5)
@@ -201,7 +201,7 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
             path="braph.md",
         )
         result, _ = self._run(
-            (Path("paper.md"), "named", False), max_listed=5
+            (Path("paper.md"), "named"), max_listed=5
         )
         answer = result.answer.replace("[1]", "")
         self.assertNotRegex(answer, r"\[\d")

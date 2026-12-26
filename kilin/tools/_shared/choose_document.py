@@ -78,7 +78,7 @@ def choose_document(
     allow_unindexed: bool = False,
     policy: SourcePolicy | None = None,
     decision: DocumentResolution | None = None,
-) -> tuple[Path, str, bool] | str:
+) -> tuple[Path, str] | str:
     """Choose one indexed source file for a request.
 
     Parameters
@@ -115,9 +115,9 @@ def choose_document(
 
     Returns
     -------
-    tuple[pathlib.Path, str, bool] | str
-        The file, reason and False (selection is never a guess), or a
-        clarification when no precise operand was selected.
+    tuple[pathlib.Path, str] | str
+        The file and why it was chosen, or a clarification when no precise
+        operand was selected.
 
     """
 
@@ -153,7 +153,7 @@ def choose_document(
         return _TEXTS.NO_PAPER
     if resolution.status == "restricted" and len(resolution.paths) == 1:
         record_resolution(context, resolution)
-        return resolution.paths[0], resolution.reason, False
+        return resolution.paths[0], resolution.reason
     ranked = resolution.status == "project"
     if ranked:
         eligible = [path for path in sources if path not in avoid]
@@ -180,7 +180,7 @@ def choose_document(
         record_resolution(context, DocumentResolution(
             "restricted", (path,), "only eligible document",
         ))
-        return path, "only eligible document", False
+        return path, "only eligible document"
     if ranked:
         options = _ranked_options(
             request, context, eligible, prefer,
@@ -201,7 +201,7 @@ def choose_document(
             record_resolution(context, DocumentResolution(
                 "restricted", (path,), reason,
             ))
-            return path, reason, False
+            return path, reason
     negative = DocumentResolution(
         "ambiguous", tuple(path for path, _ in options),
         _TEXTS.NONE_CHOSEN,

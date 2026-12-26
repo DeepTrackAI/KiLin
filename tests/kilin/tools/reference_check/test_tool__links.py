@@ -41,7 +41,7 @@ class TestLinks(ReferenceCheckFixture):
             "kilin.tools.reference_check._resolution._json_request"
         ) as request:
             result, context = self._run(
-                (Path("paper.md"), "named", False),
+                (Path("paper.md"), "named"),
                 question="Get web links for missing references of paper.md",
                 interactive=False, verify=False, max_listed=20,
             )
@@ -71,7 +71,7 @@ class TestLinks(ReferenceCheckFixture):
             "kilin.tools.reference_check._resolution._json_request"
         ) as request:
             result, context = self._run(
-                (Path("paper.md"), "named", False),
+                (Path("paper.md"), "named"),
                 question="Get links for missing references in paper.md",
                 interactive=False, verify=False, max_listed=20,
             )
@@ -96,7 +96,7 @@ class TestLinks(ReferenceCheckFixture):
             path="paper.md",
         )
         result, context = self._run(
-            (Path("paper.md"), "named", False), verify=False,
+            (Path("paper.md"), "named"), verify=False,
             max_listed=20,
         )
         self.assertEqual(result.summary["references"], 5)
@@ -117,7 +117,7 @@ class TestLinks(ReferenceCheckFixture):
             "kilin.tools.reference_check._resolution._json_request"
         ) as network:
             result, context = self._run(
-                (Path("paper.md"), "named", False), verify=False,
+                (Path("paper.md"), "named"), verify=False,
                 max_listed=5,
             )
         network.assert_not_called()
@@ -140,7 +140,7 @@ class TestLinks(ReferenceCheckFixture):
                 for number, entry in entries.items()
             }
             result, context = self._run(
-                (Path("paper.md"), "named", False), question=question,
+                (Path("paper.md"), "named"), question=question,
                 choice="continue", max_listed=5,
             )
         context.confirm.assert_called_once()
@@ -162,7 +162,7 @@ class TestLinks(ReferenceCheckFixture):
                     "kilin.tools.reference_check._resolution._json_request"
                 ) as network:
                     result, context = self._run(
-                        (Path("paper.md"), "named", False),
+                        (Path("paper.md"), "named"),
                         choice=choice, question=question,
                         interactive=interactive,
                     )
@@ -177,7 +177,7 @@ class TestLinks(ReferenceCheckFixture):
             "kilin.tools.reference_check._resolution._json_request"
         ) as network:
             result, context = self._run(
-                (Path("paper.md"), "named", False), choice="cancel",
+                (Path("paper.md"), "named"), choice="cancel",
                 online_lookup=True, verify=False,
             )
         network.assert_not_called()
