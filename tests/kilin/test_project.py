@@ -121,7 +121,7 @@ class ProjectFixture(unittest.TestCase):
         """
 
         path = root / "profile.ini"
-        parser = ConfigParser()
+        parser = ConfigParser(interpolation=None)
         parser.read(path, encoding="utf-8")
         if value is None:
             parser.remove_option(section, option)
@@ -885,6 +885,30 @@ class TestConfigureProject(ProjectFixture):
         )
         logger.settings_changed.assert_not_called()
         self.assertEqual(logger.emit.call_count, 1)
+
+    def test_a_percent_sign_is_ordinary_text(self) -> None:
+        """A local model can be in a folder such as ``100% local``."""
+
+        models = {
+            name: str(self._folder(f"100% local/{name}"))
+            for name in ("chat_mlx", "chat_torch", "embedding_mlx",
+                         "embedding_torch")
+        }
+        root = self._profile()
+        for name, model in models.items():
+            with self.subTest(name=name):
+                configured = project.configure_project(root, {name: model})
+                self.assertEqual(getattr(configured.profile, name), model)
+        # The same text in a new project, and written into the file by hand.
+        created = prepare_sources_workspace(
+            [], "code", self.root / "created", settings=models,
+        )
+        self.assertEqual(created.profile.chat_mlx, models["chat_mlx"])
+        self.assertIn(f"chat_mlx = {models['chat_mlx']}\n",
+                      (created.root / "profile.ini").read_text("utf-8"))
+        self._edit(root, "models", "chat_torch", "/models/%(name)s 5%")
+        self.assertEqual(project.open_project(root).profile.chat_torch,
+                         "/models/%(name)s 5%")
 
 
 class TestProjectSeed(ProjectFixture):

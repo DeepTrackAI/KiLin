@@ -455,7 +455,7 @@ def default_project_profile(type_id: ProjectTypeId) -> ProjectProfile:
 
     _require_project_type(type_id, "type_id")
     extensions = ", ".join(load_project_types()[type_id].extensions)
-    parser = ConfigParser()
+    parser = ConfigParser(interpolation=None)
     parser.read_string(
         _default_profile_text(type_id, extensions)
     )
@@ -518,7 +518,7 @@ def configure_project(
             "before": before,
         },
     )
-    parser = ConfigParser()
+    parser = ConfigParser(interpolation=None)
     parser.read(project.root / "profile.ini", encoding="utf-8")
     for key, value in settings.items():
         section = _EDITABLE_SETTINGS.get(key)
@@ -1070,7 +1070,7 @@ def _prepared_profile(
 
     extensions = ", ".join(load_project_types()[type_id].extensions)
     text = _default_profile_text(type_id, extensions)
-    parser = ConfigParser()
+    parser = ConfigParser(interpolation=None)
     parser.read_string(text)
     if settings:
         for key, value in settings.items():
@@ -1743,7 +1743,7 @@ def _read_project(
     if not profile_path.is_file():
         raise FileNotFoundError(f"Missing project profile: {profile_path}")
 
-    parser = ConfigParser()
+    parser = ConfigParser(interpolation=None)
     parser.read(profile_path, encoding="utf-8")
     profile = _read_profile(
         parser, require_registered_type=require_registered_type,
