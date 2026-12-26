@@ -40,6 +40,7 @@ from threading import Lock
 from time import perf_counter
 from typing import ClassVar
 
+from kilin.languages import MESSAGES
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -77,6 +78,8 @@ from ._types import (
 )
 
 __all__ = ["LLM", "GenericLLM"]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 @dataclass(frozen=True, slots=True)
@@ -1232,7 +1235,7 @@ class LLM:
             if (not isinstance(answer, str) or (not answer.strip() and
                     output.finish_reason != "repetition")):
                 raise IncompleteModelResponse(
-                    "The model returned no text.", reason="empty_answer",
+                    _TEXTS.NO_TEXT, reason="empty_answer",
                     finish_reason=output.finish_reason,
                     raw_text=answer if isinstance(answer, str) else "",
                 )

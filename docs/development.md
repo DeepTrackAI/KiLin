@@ -21,6 +21,7 @@ matrix, how to inspect changes, and what maintainers should verify.
 ```text
 kilin/                # Python core and optional gui/ package
     project_types/     # Validated distribution project type definitions
+    languages/         # Words that are recognized, and texts, by language
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
     tools/             # Distribution tool descriptors and resources
@@ -73,6 +74,8 @@ production timing hooks.
 - Package defaults are validated and read-only. A tool owns its `defaults.json`
   and README; shared tool internals are private and not cross-imported from
   sibling tool packages.
+- Words that KíLín recognizes and texts that it writes without a model stand in
+  [language files](languages.md), not between the code.
 - A source reader returns provenance-bearing records rather than running
   user code. Retrieval indexes must be checked against source/model identity.
 - Conversation-file ownership and atomic writes are explicit; do not bypass

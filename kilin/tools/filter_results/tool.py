@@ -74,6 +74,7 @@ from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -214,8 +215,7 @@ def run(
     if turn is None:
         context.done("No earlier list", evidence_count=0)
         return ToolResult(
-            "I couldn't find an earlier answer with a list to narrow down. "
-            "Ask the list question first, then ask about its items.",
+            _WORDS.NO_LIST,
             (),
             summary,
         )
@@ -239,7 +239,7 @@ def run(
             picked += selected_numbers(reply, numbers)
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Filter batch {index}",
+                "item": _WORDS.BATCH.format(number=index),
                 "items": [number for number, _ in batch], **error.to_dict(),
             })
     summary.update({
@@ -252,8 +252,8 @@ def run(
     )
 
     lines = [
-        f"**{len(picked)} of {len(items)}** items from turn {turn.number} "
-        "match (using the saved items, not a new source search)."
+        _WORDS.MATCHING.format(
+            matching=len(picked), items=len(items), turn=turn.number)
     ]
     evidence = []
     for citation, number in enumerate(picked, start=1):
@@ -296,8 +296,8 @@ def run(
         )
     if not picked:
         lines.append(
-            "No match established; failed batches remain unassessed."
-            if failures else "None of the items matches."
+            _WORDS.NONE_SO_FAR
+            if failures else _WORDS.NONE
         )
     return partial_result(
         ToolResult("\n".join(lines), tuple(evidence), summary), failures,

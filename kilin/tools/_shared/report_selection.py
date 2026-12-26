@@ -39,6 +39,7 @@ import re
 from typing import TYPE_CHECKING, Final, TypeAlias
 from unicodedata import normalize
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import without_source_filenames
 from kilin.tools._contract import ToolRouting
 from kilin.tools._registry import (
@@ -57,12 +58,12 @@ from kilin.tools._shared.report_templates import (
 )
 from kilin.workspace_resources import templates_folder
 
+_WORDS: Final = MESSAGES.reports
+
 if TYPE_CHECKING:
     from kilin.project_type import ProjectType
 
 __all__ = [
-    "CHECK_TEMPLATE",
-    "LIST_TEMPLATES",
     "ReportEntry",
     "ReportSelectionMessages",
     "TEMPLATE_CHOOSE",
@@ -94,26 +95,6 @@ _PATH_END: Final[str] = r"(?=$|[\s,;:!?)\]}]|\.(?![\w./-]))"
 _BARE_MARKDOWN: Final[re.Pattern[str]] = re.compile(
     r"[^/\\\r\n`\"]*?\.md" + _PATH_END,
     re.I,
-)
-_PROJECT_SCOPE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:(?:whole|entire)\s+(?:project|collection)|"
-    r"(?:all|every)\s+(?:of\s+)?(?:the\s+)?"
-    r"(?:papers|documents|articles)|"
-    r"(?:project|collection)\s+(?:report(?:\s+templates?)?|templates?)|"
-    r"summari[sz]e\s+(?:this|the|my|our)\s+(?:project|collection))\b",
-    re.I,
-)
-_DOCUMENT_SCOPE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:(?:one|single|individual)\s+(?:paper|document|article)|"
-    r"(?:paper|document)\s+report)\b", re.I,
-)
-LIST_TEMPLATES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:list|which|what|show|available)\b[^\n]{0,40}\btemplates\b"
-    r"|\btemplates\b[^\n]{0,40}\b(?:do\s+(?:i|we)\s+have|available)\b",
-    re.I,
-)
-CHECK_TEMPLATE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:check|validate|test|verify)\b[^\n]{0,40}\btemplate\b", re.I,
 )
 
 
@@ -319,8 +300,7 @@ def without_report_references(
         # clause. A separately named source with that basename stays.
         name = re.escape(selected_name + ".md")
         question = re.sub(
-            rf"\b(?:use|using|with|template)\s+(?:the\s+)?"
-            rf"(?:template\s+)?[`\"']?{name}[`\"']?"
+            rf"{_WORDS.USES_TEMPLATE}[`\"']?{name}[`\"']?"
             r"(?![\w/-]|\.[\w./-])",
             " ", question, flags=re.I,
         )
@@ -342,8 +322,8 @@ def _scope_owner(question: str) -> str | None:
 
     """
 
-    project = bool(_PROJECT_SCOPE.search(question))
-    document = bool(_DOCUMENT_SCOPE.search(question))
+    project = bool(_WORDS.PROJECT_SCOPE.search(question))
+    document = bool(_WORDS.DOCUMENT_SCOPE.search(question))
     if project == document:
         return None
     return TOOL_PROJECT_SUMMARY if project else TOOL_GENERATE_PAPER_SUMMARY
@@ -767,7 +747,8 @@ def report_intent_override(
         for owner in _OWNERS
     }
     action = without_source_filenames(without_report_references(question))
-    if LIST_TEMPLATES.search(action) or CHECK_TEMPLATE.search(action):
+    if (_WORDS.LIST_TEMPLATES.search(action)
+            or _WORDS.CHECK_TEMPLATE.search(action)):
         # The existing inventory/check operation belongs to the document
         # tool but may describe both namespaces without running a report.
         if qualified or any(key in matched for key, _ in

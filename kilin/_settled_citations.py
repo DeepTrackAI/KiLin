@@ -1,4 +1,4 @@
-"""Remove source numbers behind what the user has settled.
+"""Remove sources behind what the user has settled.
 
 An answer uses what the user asked KíLín to remember, and models like to give
 it the number of a document: "You decided on twelve sites [1]." The number is
@@ -13,12 +13,17 @@ Key Features
   instead: "..., while the plan has ten [1]."
 - Remove words that lead to a removed citation, such as "as noted in".
 - Keep a citation that its sentence needs: "[7] states that ...".
+- Remove what only looks like a source: "[user instruction]".
 
 Module Structure
 ----------------
 - ``remove_settled_citations``
 
     The answer without citations for what comes from the user.
+
+- ``remove_user_marks``
+
+    The answer without the user in square brackets.
 
 Notes
 -----
@@ -49,68 +54,16 @@ from typing import Final, NamedTuple
 from kilin._citation_matching import (
     _Passage, _SENTENCE_END, statement_terms,
 )
-from kilin._citation_text import _citation_spans
-from kilin.tools._shared.report_numbers import _WORD
+from kilin._citation_text import (
+    _PROSE_TOKEN, _citation_spans, _prose_blocks,
+)
+from kilin.languages import MESSAGES
 
-__all__ = ["remove_settled_citations"]
+__all__ = ["remove_settled_citations", "remove_user_marks"]
 
-# Words of the user that tell how something is remembered, not what, in the
-# form of ``statement_terms``.
-_REMEMBERED: Final[frozenset[str]] = frozenset((
-    "agre", "alway", "chat", "decid", "follow", "forward", "future",
-    "going", "keep", "later", "mind", "never", "note", "project", "remember",
-    "settl", "today",
-))
-# The statement itself names the user: "as you told me", "the user decided".
-_USER: Final[re.Pattern[str]] = re.compile(r"\b(?:user|you|your)\b", re.I)
-# Where the part of a sentence begins that a citation behind it supports:
-# "You decided on twelve sites, while the plan names ten [1]."
-_CONTRAST: Final[re.Pattern[str]] = re.compile(
-    r",?\s+(?=(?:while|whereas|but|although|though|however|instead of"
-    r"|rather than|unlike|contrary to|in contrast to|(?:which |that )?"
-    r"(?:contradict|overrid|overrul|replac|supersed)(?:es?|s|ing|e the)"
-    r"|which (?:says?|specif(?:y|ies)|states?))\b)|;\s+", re.I)
-# Between citations that stand together: "[1], [2], and [3]". The first and
-# the last one of a range name others, too.
-_BETWEEN: Final[re.Pattern[str]] = re.compile(
-    r",?[ \t]*(?:and|or|to|&|[-\u2013\u2014])|[ ,;\t]*", re.I)
-_RANGE: Final[re.Pattern[str]] = re.compile(
-    r"\][ \t]*(?:to\b|[-\u2013\u2014])[ \t]*\[", re.I)
-# A citation can be what its sentence is about: "[7] states that ...", "[7]
-# is about ...". What it supports comes behind it.
-_TELLS: Final[re.Pattern[str]] = re.compile(
-    r"[*_]*[ \t]+(?:(?:also|only|specifically)[ \t]+)?(?:confirm|contain"
-    r"|define|describe|explain|give|indicate|list|mention|name|note|outline"
-    r"|provide|refer|reference|report|require|say|show|specif(?:ie|y)|state"
-    r"|suggest)s?\b", re.I)
-_IS: Final[re.Pattern[str]] = re.compile(
-    r"[*_]*[ \t]+(?:also|are|can|did|do|does|had|has|have|is|may|was|were)\b",
-    re.I)
-# Words that go with a removed citation: "..., as noted in evidence [7].",
-# "... according to [7].", '"..." is supported by [7].'
-_GOES_ALONG: Final[re.Pattern[str]] = re.compile(
-    r"(?:,?[ \t]+as(?:[ \t]+(?:[a-z]+ly[ \t]+)?[a-z]+(?:ed|en|wn))?"
-    r"[ \t]+(?:in|by|on)"
-    r"|,?[ \t]+(?:according to|as per|per|see)"
-    r"|(?<=[\"\u201d])[ \t]+(?:is|are|was|were)(?:[ \t]+[a-z]+){0,2}"
-    r"[ \t]+(?:by|from|in|on))"
-    r"(?:[ \t]+(?:the[ \t]+)?(?:citations?|documents?|evidence|passages?"
-    r"|sources?))?[ \t]*$", re.I)
-# Words that lead to a citation, too, but belong to what stands before them.
-# Without the citation the sentence would be broken.
-_LEADS_TO: Final[re.Pattern[str]] = re.compile(
-    r"(?<![^\s(])(?:about|and|are|as|at|be|between|but|by|from|in|into|is"
-    r"|like|of|on|or|per|than|that|the|through|to|under|via|was|were|whereas"
-    r"|while|with)[ \t]*$", re.I)
-# What a removed citation leaves in brackets: "(see )", "(evidence , as you
-# decided)".
-_SOURCE: Final[str] = (
-    r"(?:see|cf\.?|evidence|citations?|sources?|passages?"
-    r"|ref(?:erence)?s?\.?)")
-_EMPTY: Final[re.Pattern[str]] = re.compile(
-    rf"[ \t]*\({_SOURCE}?[\s,;:]*\)", re.I)
-_EMPTY_BEGIN: Final[re.Pattern[str]] = re.compile(
-    rf"\({_SOURCE}?[ \t]*[,;:][ \t]*(?=\w)", re.I)
+_NUMBERS: Final = MESSAGES.number_words
+_WORDS: Final = MESSAGES.citations
+
 
 # Characters in front of a citation in which these are looked for.
 _NEAR: Final[int] = 200
@@ -122,13 +75,18 @@ _BEGINS_LINE: Final[re.Pattern[str]] = re.compile(
 _GOES_ON: Final[re.Pattern[str]] = re.compile(r"[^\w\n]*\w")
 _ENDS: Final[re.Pattern[str]] = re.compile(
     r"[ \t*_\"'\u201d)]*(?:[.,;:!?\n]|$)")
+# What stands between a statement and a mark behind it, and between a mark in
+# front of a statement and its words.
+_DASH: Final[re.Pattern[str]] = re.compile(
+    r"(?<=\S)[ \t]+[\u2013\u2014][ \t]*$")
+_BEFORE_WORDS: Final[re.Pattern[str]] = re.compile(r"[*_]*[ \t]*:?[*_ \t]*")
 # Marks around a citation: "**[7]**".
 _MARKS: Final[re.Pattern[str]] = re.compile(r"[*_]+$")
 # Where a sentence of a passage ends, and its words and numbers.
 _ENDS_SENTENCE: Final[re.Pattern[str]] = re.compile(
     r"[.;:!?](?!\d)|\n{2,}")
-_WORDS: Final[re.Pattern[str]] = re.compile(
-    rf"{_WORD.pattern}|[^\W_]+(?:[.,]\d+)*", re.I)
+_TOKENS: Final[re.Pattern[str]] = re.compile(
+    rf"{_NUMBERS.WORD.pattern}|[^\W_]+(?:[.,]\d+)*", re.I)
 
 # "5" and "night" for "five clear nights": a number, and a word near it.
 _Pairs = frozenset[tuple[str, str]]
@@ -174,7 +132,7 @@ def _said(text: str) -> _Said:
 
     sentences, around, counted = set(), set(), set()
     for sentence in _ENDS_SENTENCE.split(text):
-        words = [terms for match in _WORDS.finditer(sentence)
+        words = [terms for match in _TOKENS.finditer(sentence)
                  if (terms := statement_terms(match[0]))]
         for place, word in enumerate(words):
             for number in _numbers(word):
@@ -354,7 +312,7 @@ def _from_user(
 
     cited = cited or _said("")
     for entry in settled:
-        words = entry.terms - _REMEMBERED
+        words = entry.terms - _WORDS.REMEMBERED
         shared = statement.terms & words
         others = (statement.terms & cited.terms) - words
         if _numbers(others):
@@ -410,10 +368,10 @@ def _cited_statements(
 
     groups: list[list[tuple[int, int]]] = []
     for span in _citation_spans(answer):
-        if (groups and _BETWEEN.fullmatch(
+        if (groups and _WORDS.BETWEEN.fullmatch(
                 answer[groups[-1][-1][1]:span[0]].strip(" \t"))
-                and not _TELLS.match(answer, span[1])
-                and not _IS.match(answer, span[1])):
+                and not _WORDS.TELLS.match(answer, span[1])
+                and not _WORDS.IS.match(answer, span[1])):
             groups[-1].append(span)
         else:
             groups.append([span])
@@ -427,7 +385,7 @@ def _cited_statements(
             text = before[before.rfind("\n") + 1:]
         text = text.rstrip(" .!?*_)\"\u201d")
         ends = [match.end() for match in _SENTENCE_END.finditer(text)]
-        parts = [part for part in _CONTRAST.split(
+        parts = [part for part in _WORDS.CONTRAST.split(
             text[ends[-1]:] if ends else text)
             if len(statement_terms(part)) > 1]
         statement = parts[-1] if parts else text or statement
@@ -458,19 +416,19 @@ def _removable(answer: str, begin: int, end: int) -> tuple[int, int] | None:
 
     before = answer[max(begin - _NEAR, 0):begin]
     # "[7] states ..." and "- [7] The survey has ..." are about what follows.
-    if _TELLS.match(answer, end) or (
+    if _WORDS.TELLS.match(answer, end) or (
             _BEGINS_LINE.search(before) and _GOES_ON.match(answer, end)):
         return None
     marks = _MARKS.search(before)
     if marks and answer.startswith(marks[0], end):
         before = before[:marks.start()]
         begin, end = begin - len(marks[0]), end + len(marks[0])
-    along = _GOES_ALONG.search(before)
+    along = _WORDS.GOES_ALONG.search(before)
     if (along and _ENDS.match(answer, end)
             and not _BEGINS.search(before[:along.start()])):
         return begin - len(along[0]), end
-    if (_LEADS_TO.search(before)
-            or _IS.match(answer, end) and _BEGINS.search(before)):
+    if (_WORDS.LEADS_TO.search(before)
+            or _WORDS.IS.match(answer, end) and _BEGINS.search(before)):
         return None
     return begin, end
 
@@ -536,10 +494,10 @@ def _without(answer: str, begin: int, end: int) -> str:
     answer = front + rest
     opened = front.rfind("(")
     if opened >= 0:
-        empty = _EMPTY.match(answer, len(answer[:opened].rstrip(" \t")))
+        empty = _WORDS.EMPTY.match(answer, len(answer[:opened].rstrip(" \t")))
         if empty:
             return answer[:empty.start()] + answer[empty.end():]
-        if begins := _EMPTY_BEGIN.match(answer, opened):
+        if begins := _WORDS.EMPTY_BEGIN.match(answer, opened):
             return f"{answer[:opened]}({answer[begins.end():]}"
     return answer
 
@@ -580,7 +538,7 @@ def remove_settled_citations(
     for first, text, group in _cited_statements(answer):
         begin, end = group[0][0], group[-1][1]
         around = _removable(answer, begin, end)
-        if around is None or _RANGE.search(answer, begin, end):
+        if around is None or _WORDS.RANGE.search(answer, begin, end):
             continue
         earlier, statement = _said(first), _said(text)
         kept, removed = [], 0
@@ -592,7 +550,7 @@ def remove_settled_citations(
                 number for number in numbers
                 if _holds(passages.get(number), earlier) or not _from_user(
                     statement, passages.get(number), entries,
-                    passages.values(), credited=bool(_USER.search(text)))
+                    passages.values(), credited=bool(_WORDS.USER.search(text)))
             ] if re.fullmatch(r"\[[\d\s,;]+\]", citation) else numbers
             removed += len(numbers) - len(left)
             kept.append(citation if len(left) == len(numbers)
@@ -604,4 +562,98 @@ def remove_settled_citations(
     for begin, end, rest in reversed(changed):
         answer = (answer[:begin] + rest + answer[end:] if rest
                   else _without(answer, begin, end))
+    return answer, count
+
+
+def _user_marks(answer: str) -> Iterator[re.Match[str]]:
+    """Find the user in square brackets, except in code and links.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+
+    Yields
+    ------
+    re.Match[str]
+        Each mark, such as "[user instruction]", with its place in
+        ``answer``.
+
+    """
+
+    kept = [(0, 0)]
+    begin = 0
+    for offset, block in _prose_blocks(answer):
+        kept.append((begin, offset))
+        begin = offset + len(block)
+        kept += [(offset + token.start(), offset + token.end())
+                 for token in _PROSE_TOKEN.finditer(block)
+                 if token.group("citation") is None]
+    kept.append((begin, len(answer)))
+    for mark in _WORDS.USER_AS_SOURCE.finditer(answer):
+        if not any(first < mark.end() and mark.start() < last
+                   for first, last in kept):
+            yield mark
+
+
+def remove_user_marks(answer: str, known: Iterable[str]) -> tuple[str, int]:
+    """Remove the user in square brackets, which looks like a source.
+
+    Models write "The boat is in Vadstena [user instruction]." for what the
+    user asked to remember, because everything else has a citation. It
+    is no source that anybody can open.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+    known: Iterable[str]
+        Texts whose own brackets stay: the question, the passages, and what
+        the user asked to remember.
+
+    Returns
+    -------
+    tuple[str, int]
+        The answer without these marks, and their number. If a sentence
+        needs one ("based on [user instruction]"), only the brackets go.
+
+    Examples
+    --------
+    >>> from kilin._settled_citations import remove_user_marks
+    >>> remove_user_marks("The boat is in Vadstena [user instruction].", ())
+    ('The boat is in Vadstena.', 1)
+
+    """
+
+    marks = list(_user_marks(answer))
+    if not marks:
+        return answer, 0
+    texts = [text.casefold() for text in known]
+    count = 0
+    for mark in reversed(marks):
+        begin, end = mark.span()
+        words = mark[0][1:-1].strip()
+        before = answer[max(begin - _NEAR, 0):begin]
+        ends = _ENDS.match(answer, end)
+        if (any(mark[0].casefold() in text for text in texts)
+                # "Fill in the [user] field", and a cell of a table.
+                or " " not in words and not ends
+                or before.rstrip(" \t*_").endswith("|")):
+            continue
+        count += 1
+        around = _removable(answer, begin, end)
+        if around is not None:
+            begin, end = around
+            dash = _DASH.search(answer, 0, begin) if ends else None
+            answer = _without(answer, dash.start() if dash else begin, end)
+        elif (_BEGINS_LINE.search(before)
+                and not _WORDS.TELLS.match(answer, end)
+                and not _WORDS.IS.match(answer, end)):
+            opened = _MARKS.search(before)
+            if opened and answer.startswith(opened[0], end):
+                begin, end = begin - len(opened[0]), end + len(opened[0])
+            answer = answer[:begin] + answer[
+                _BEFORE_WORDS.match(answer, end).end():]
+        else:
+            answer = answer[:begin] + words + answer[end:]
     return answer, count

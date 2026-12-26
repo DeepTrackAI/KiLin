@@ -159,6 +159,8 @@ from pathlib import Path
 from typing import Final
 
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
+from kilin.languages import MESSAGES, counted
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields as _shared_scan_fields,
@@ -190,6 +192,8 @@ __all__ = [
     "run",
     "scan_fields",
 ]
+
+_COMMON: Final = MESSAGES.common_words
 
 # Settings shared by tools that collect mentions.
 
@@ -310,7 +314,7 @@ def run(
         return found
 
     scan, summary = found.scan, found.summary
-    terms = " or ".join(f"“{term}”" for term in scan.terms)
+    terms = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
     saved = offer_export(
         context,
         count=len(scan.mentions),
@@ -340,10 +344,9 @@ def run(
     )
     if saved:
         summary["saved"] = saved.as_posix()
-        answer += (
-            f"\n\nThe full list of {len(scan.mentions)} mentions is saved "
-            f"as `{saved.as_posix()}`."
-        )
+        text = _WORDS.SAVED.format(
+            number=len(scan.mentions), path=saved.as_posix())
+        answer += f"\n\n{text}"
 
     if found.services is not None:
         found.services.validate()
@@ -398,24 +401,26 @@ def mention_report(
 
     """
 
-    quoted = " or ".join(f"“{term}”" for term in scan.terms)
+    quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
     total = len(scan.mentions)
     counts = scan.counts()
     files = len(scan.files_scanned)
     rules = ", ".join(
         [
-            "case-sensitive" if scan.case_sensitive else "ignoring case",
-            "whole words" if scan.whole_words else "also inside words",
+            _WORDS.CASE_SENSITIVE if scan.case_sensitive
+            else _WORDS.IGNORING_CASE,
+            _WORDS.WHOLE_WORDS if scan.whole_words else _WORDS.INSIDE_WORDS,
         ]
     )
     names = short_names(scan.files_scanned)
-    noun = "mention" if total == 1 else "mentions"
     where = (
-        f"**{names[scan.files_scanned[0]]}**"
+        names[scan.files_scanned[0]]
         if files == 1
-        else f"**{len(counts)} of {files} files**"
+        else _WORDS.SOME_FILES.format(found=len(counts), files=files)
     )
-    lines = [f"Found **{total} {noun}** of {quoted} in {where} ({rules})."]
+    lines = [_WORDS.FOUND.format(
+        mentions=counted(total, _WORDS.MENTIONS), terms=quoted, where=where,
+        rules=rules)]
     if scope_note:
         lines += ["", scope_note]
     if len(scan.terms) > 1:
@@ -428,7 +433,7 @@ def mention_report(
         ]
 
     if counts:
-        lines += ["", "**Mentions per file**", ""]
+        lines += ["", _WORDS.PER_FILE, ""]
         lines += [
             f"- {names[path]}: {count}"
             for path, count in sorted(
@@ -438,7 +443,7 @@ def mention_report(
     # A limit of zero keeps only the counts (the list is in a file).
     if counts and limit > 0:
         listed = scan.mentions[:limit]
-        lines += ["", "**Where**", ""]
+        lines += ["", _WORDS.WHERE, ""]
         for number, mention in enumerate(listed, start=1):
             snippet = mention_snippet(mention)
             lines.append(
@@ -448,25 +453,24 @@ def mention_report(
         if len(listed) < total:
             lines += [
                 "",
-                f"Listed the first {len(listed)} of {total} mentions; the "
-                "counts above include all of them.",
+                _WORDS.LISTED.format(listed=len(listed), total=total),
             ]
 
     coverage = (
-        f"Scanned all indexed text in {names[scan.files_scanned[0]]}."
+        _WORDS.SCANNED_ONE.format(name=names[scan.files_scanned[0]])
         if files == 1
-        else f"Scanned all indexed text in {files} files."
+        else _WORDS.SCANNED_ALL.format(files=files)
     )
     if unsearchable:
         examples = ", ".join(
             path.name for path in unsearchable[:_UNSEARCHABLE_EXAMPLES]
         )
         more = len(unsearchable) - _UNSEARCHABLE_EXAMPLES
-        coverage += (
-            f" {len(unsearchable)} source files have no searchable text "
-            f"(for example scanned PDFs) and were not scanned: {examples}"
-            + (f", and {more} more." if more > 0 else ".")
-        )
+        if more > 0:
+            examples = _WORDS.AND_MORE.format(names=examples, number=more)
+        text = _WORDS.NOT_SCANNED.format(
+            number=len(unsearchable), names=examples)
+        coverage += f" {text}"
 
     lines += ["", coverage]
     return "\n".join(lines)

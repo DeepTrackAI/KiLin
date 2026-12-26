@@ -64,10 +64,12 @@ import re
 from time import perf_counter
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -113,6 +115,8 @@ __all__ = [
     "quick_sample",
     "validated_categories",
 ]
+
+_COMMON: Final = MESSAGES.common_words
 
 # Always offered, so the model never has to force a passage into a group.
 UNCLEAR: Final[str] = "unclear"
@@ -296,9 +300,7 @@ def run(
     if not categories:
         context.done("No categories to sort into", evidence_count=0)
         return ToolResult(
-            "I couldn't tell which groups to sort the mentions into. Name "
-            "them in the question, for example: which mentions of "
-            '"Python" are the authors\' own code and which are citations?',
+            _WORDS.NO_GROUPS,
             (),
             summary,
         )
@@ -311,7 +313,7 @@ def run(
     batches = plan_batches(texts, settings.batch_tokens)
     to_run = batches[: settings.max_model_calls]
     quick = quick_sample(scan.mentions, texts, settings.batch_tokens)
-    listed = " or ".join(f"“{term}”" for term in scan.terms)
+    listed = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
     details = [
         "Categories: " + ", ".join([*categories, UNCLEAR]),
         f"Model: {context.model_id}",
@@ -345,10 +347,9 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before classifying", evidence_count=0)
         return ToolResult(
-            "Cancelled before classifying; no model calls were made. The "
-            f"plan was to classify {plan.items} mentions of {listed} in "
-            f"{plan.batches_to_run} model calls (about "
-            f"{_duration(plan.estimated_seconds)}).",
+            _WORDS.CANCELLED.format(
+                number=plan.items, terms=listed, calls=plan.batches_to_run,
+                duration=_duration(plan.estimated_seconds)),
             (),
             summary,
         )
@@ -376,7 +377,7 @@ def run(
             )
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Classification batch {number}",
+                "item": _WORDS.BATCH.format(number=number),
                 "items": [index + 1 for index in batch], **error.to_dict(),
             })
             failed.extend(batch)
@@ -393,7 +394,7 @@ def run(
                 ))
             except IncompleteModelResponse as error:
                 failures.append({
-                    "item": f"Classification batch {number}, missing labels",
+                    "item": _WORDS.BATCH_LABELS.format(number=number),
                     "items": [index + 1 for index in group], **error.to_dict(),
                 })
         labels.update(found_labels)
@@ -427,12 +428,9 @@ def run(
         scope_note=found.scope_note,
     )
     if found.unsearchable:
-        answer += (
-            "\n\nSelected files without searchable text were not "
-            "classified: " + ", ".join(
-                path.as_posix() for path in found.unsearchable
-            ) + "."
-        )
+        text = _WORDS.NOT_READABLE.format(names=", ".join(
+            path.as_posix() for path in found.unsearchable))
+        answer += f"\n\n{text}"
     counts = {category: 0 for category in [*categories, UNCLEAR]}
     for label in labels.values():
         counts[label.category] += 1
@@ -916,23 +914,22 @@ def classification_report(
 
     """
 
-    quoted = " or ".join(f"“{term}”" for term in scan.terms)
+    quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in scan.terms)
     total = len(scan.mentions)
     names = short_names(scan.files_scanned)
     labelled = len(labels)
     where = (
         names[scan.files_scanned[0]]
         if len(scan.files_scanned) == 1
-        else f"{len(scan.files_scanned)} files"
+        else _WORDS.FILES.format(number=len(scan.files_scanned))
     )
     lines = [
-        f"Classified **{labelled} of {total} mentions** of {quoted} in "
-        f"{where}."
+        _WORDS.CLASSIFIED.format(
+            labelled=labelled, total=total, terms=quoted, where=where)
     ]
     if quick:
         lines.append(
-            f"Quick sample: {len(classified)} mentions spread across the "
-            "files; the counts describe the sample only."
+            _WORDS.QUICK.format(number=len(classified))
         )
     if scope_note:
         lines += ["", scope_note]
@@ -940,12 +937,11 @@ def classification_report(
     counts = {category: 0 for category in order}
     for label in labels.values():
         counts[label.category] += 1
-    lines += ["", "**By category**", ""]
+    lines += ["", _WORDS.BY_GROUP, ""]
     lines += [f"- {category}: {counts[category]}" for category in order]
     if not_classified:
         lines.append(
-            f"- not classified: {len(not_classified)} (no valid label from "
-            "the model, even after a retry)"
+            _WORDS.NOT_CLASSIFIED.format(number=len(not_classified))
         )
     listed = _listed(scan, labels, categories, limit)
     number = 0
@@ -968,15 +964,13 @@ def classification_report(
     if len(listed) < labelled:
         lines += [
             "",
-            f"Listed {len(listed)} of {labelled} classified mentions; the "
-            "counts include all of them.",
+            _WORDS.LISTED.format(listed=len(listed), labelled=labelled),
         ]
     skipped = total - len(classified)
-    coverage = [f"Scanned all indexed text in {where}."]
+    coverage = [_WORDS.SCANNED.format(where=where)]
     if skipped and not quick:
         coverage.append(
-            f"{skipped} mentions were not sent to the model because the "
-            "model-call limit was reached."
+            _WORDS.NOT_SENT.format(number=skipped)
         )
     lines += ["", " ".join(coverage)]
     return "\n".join(lines)

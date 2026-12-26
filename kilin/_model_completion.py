@@ -51,6 +51,8 @@ from __future__ import annotations
 
 import re
 
+from kilin.languages import MESSAGES
+
 __all__ = [
     "GenerationCancelled",
     "IncompleteModelResponse",
@@ -59,6 +61,8 @@ __all__ = [
     "strip_thinking",
     "thinking_is_open",
 ]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 class GenerationCancelled(BaseException):
@@ -278,26 +282,24 @@ def require_complete_reply(
     ):
         text = "<think>" + text
     if finish_reason == "repetition":
-        phase = (" while thinking" if repetition_phase == "thinking" or
-                 thinking_is_open(text) else "")
         raise IncompleteModelResponse(
-            f"The model kept repeating itself{phase} and was stopped before "
-            "it finished.",
+            _TEXTS.REPEATED_THINKING if repetition_phase == "thinking"
+            or thinking_is_open(text) else _TEXTS.REPEATED,
             reason="repetition", finish_reason=finish_reason, raw_text=text,
         )
     if finish_reason == "length":
         raise IncompleteModelResponse(
-            "The model reached its output-token limit before finishing.",
+            _TEXTS.TOO_LONG,
             reason="token_limit", finish_reason=finish_reason, raw_text=text,
         )
     if thinking_is_open(text):
         raise IncompleteModelResponse(
-            "The model did not finish its thinking block.",
+            _TEXTS.STILL_THINKING,
             reason="unfinished_thinking", finish_reason=finish_reason,
             raw_text=text,
         )
     if not strip_thinking(text):
         raise IncompleteModelResponse(
-            "The model returned no final answer text.",
+            _TEXTS.NO_ANSWER,
             reason="empty_answer", finish_reason=finish_reason, raw_text=text,
         )

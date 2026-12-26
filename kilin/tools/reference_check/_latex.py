@@ -63,6 +63,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin._latex_sources import bibliography_names, resolve_companion
 from kilin.chunking import Chunk
 from kilin.tools._shared.latex_text import (
@@ -73,12 +74,16 @@ from kilin.tools._shared.latex_text import (
 )
 from kilin.tools._shared.references import ReferenceEntry
 
+from .languages import MESSAGES as _WORDS
+
 __all__ = [
     "LatexReferences",
     "bib_entry_text",
     "latex_references",
     "parse_bib",
 ]
+
+_SHARED: Final = MESSAGES.incomplete_answers
 
 # Shared with other LaTeX readers (``_shared.latex_text``).
 _CITE: Final[re.Pattern[str]] = LATEX_CITE
@@ -152,25 +157,17 @@ class LatexReferences:
 
         notes = []
         if not self.source:
-            notes.append(
-                "No bibliography found: no thebibliography environment, "
-                "selected .bbl or .bib source file in the workspace."
-            )
+            notes.append(_WORDS.NO_BIBLIOGRAPHY)
         elif self.source.endswith(".bib"):
-            notes.append(
-                f"References from {self.source}, numbered in order of first "
-                "citation; entries never cited are not listed."
-            )
+            notes.append(_WORDS.FROM_DATABASE.format(name=self.source))
         else:
-            notes.append(f"References from {self.source}.")
+            notes.append(_WORDS.FROM_FILE.format(name=self.source))
         if self.unavailable:
-            notes.append(
-                "Bibliography files unavailable or ambiguous among selected "
-                "sources: " + ", ".join(self.unavailable) + "."
-            )
+            notes.append(_WORDS.FILES_MISSING.format(
+                names=", ".join(self.unavailable)))
         if self.undefined:
-            listed = ", ".join(f"`{key}`" for key in self.undefined)
-            notes.append(f"Cited but not in the bibliography: {listed}.")
+            notes.append(_WORDS.KEYS_MISSING.format(
+                keys=", ".join(f"`{key}`" for key in self.undefined)))
         return " ".join(notes)
 
 
@@ -391,7 +388,7 @@ def _bib_database(
     for name in bibliography_names(text):
         path, problem = resolve_companion(name, paper, selected)
         if path is None or path not in available:
-            unavailable.append(problem or f"{name} (not linked)")
+            unavailable.append(problem or _SHARED.NOT_LINKED.format(name=name))
             continue
         if path not in ordered:
             ordered.append(path)

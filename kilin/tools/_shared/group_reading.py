@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
 from kilin.tools import (
@@ -43,6 +44,8 @@ from .choose_document import choose_document
 from .document_notes import plan_parts
 
 __all__ = ["GroupReading", "choose_group", "reading_policy", "bind_group"]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 def reading_policy(
@@ -170,15 +173,13 @@ class GroupReading:
             return ""
         details = []
         for row in rows:
-            label = "anchor" if row["anchor"] else "related source"
             reasons = ", ".join(row["unavailable"])
             suffix = f"; {reasons}" if reasons else ""
-            details.append(
-                f"{row['path']} ({label}): {row['read']}/"
-                f"{row['passages']} indexed passages read{suffix}"
-            )
-        return ("Reading coverage: " + "; ".join(details) + ". "
-                "Unread or unavailable material is not negative evidence.")
+            text = (_TEXTS.MAIN_READ if row["anchor"]
+                    else _TEXTS.RELATED_READ).format(
+                path=row["path"], read=row["read"], passages=row["passages"])
+            details.append(f"{text}{suffix}")
+        return _TEXTS.READING_COVERAGE.format(details="; ".join(details))
 
     def part_sources(
         self, parts: Sequence[Sequence[int]],
@@ -290,12 +291,12 @@ def choose_group(
                 record_resolution(context, DocumentResolution(
                     "unavailable", (path,), "Not an independent paper.",
                 ))
-                return "A bibliography is not an independent paper."
+                return _TEXTS.NO_PAPER
             if policy.target_roles is not None:
                 record_resolution(context, DocumentResolution(
                     "unavailable", (path,), "Not an eligible document.",
                 ))
-                return "The named file is not an eligible document."
+                return _TEXTS.NOT_A_CHOICE
             record_resolution(context, decision)
             return bind_group(context, SourcePolicy(purpose="lookup"),
                               path, "named physical file", False)

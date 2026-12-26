@@ -55,7 +55,12 @@ from dataclasses import dataclass, field
 import re
 from typing import Final
 
+from kilin.languages import DOCUMENTS, MESSAGES
+
 __all__ = ["DocumentNumbers"]
+
+_NUMBERS: Final = DOCUMENTS.number_words
+_CITATIONS: Final = MESSAGES.citations
 
 # "37" in "37 ms", "37ms" and "37-ms", but not in "H37".
 _NUMBER: Final[re.Pattern[str]] = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")
@@ -63,14 +68,12 @@ _NUMBER: Final[re.Pattern[str]] = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*")
 _SPACED: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3})+(?![\d.,]?\d)"
 )
-_PERCENT: Final[re.Pattern[str]] = re.compile(r"\s*(?:%|per ?cent\b)", re.I)
 # Numbers that say where something stands, and exponents: the text of a PDF
 # often has 1021 for ten to the power of 21.
 _NOT_COMPARED: Final[re.Pattern[str]] = re.compile(
     r"\[\s*\d+(?:\s*[,;\u2013\u2014-]\s*\d+)*\s*\]"
     r"|\^\{?\s*[+\u2212-]?\s*\d+\}?|<sup>[^<]*</sup>"
-    r"|\b(?:passages?|citations?|notes?|parts?)\s+\d+"
-    r"(?:\s*(?:,|and|to|[\u2013-])\s*\d+)*"
+    rf"|{_CITATIONS.NAMED_PLACE}"
     r"|^[ \t]*(?:[-*\u2022][ \t]+)?\d+[.)](?=[ \t])",
     re.I | re.M,
 )
@@ -82,23 +85,6 @@ _PLAIN: Final[dict[int, str]] = str.maketrans(
     "\u207a\u207b\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079"
     "\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089",
     "+-01234567890123456789",
-)
-_UNITS: Final[dict[str, int]] = {
-    word: value for value, word in enumerate((
-        "zero one two three four five six seven eight nine ten eleven "
-        "twelve thirteen fourteen fifteen sixteen seventeen eighteen "
-        "nineteen"
-    ).split())
-}
-_TENS: Final[dict[str, int]] = {
-    word: value for value, word in zip(range(20, 100, 10), (
-        "twenty thirty forty fifty sixty seventy eighty ninety"
-    ).split())
-}
-_WORD: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:(?P<tens>{'|'.join(_TENS)})(?:[- ](?P<ones>"
-    rf"{'|'.join(list(_UNITS)[1:10])}))?|(?P<unit>{'|'.join(_UNITS)}))\b",
-    re.I,
 )
 # Whole numbers up to this one often count parts of the text itself.
 _COUNTED: Final[int] = 10
@@ -197,7 +183,7 @@ def _written(text: str) -> Iterator[tuple[str, bool]]:
     """
 
     for match in _NUMBER.finditer(text):
-        yield match[0], bool(_PERCENT.match(text, match.end()))
+        yield match[0], bool(_NUMBERS.PERCENT.match(text, match.end()))
 
 
 @dataclass(slots=True)
@@ -231,11 +217,11 @@ class DocumentNumbers:
             found += [re.sub(r"\s", "", m[0]) for m in _SPACED.finditer(text)]
             self._written.update(found)
             values.update(r.value for n in found for r in _readings(n))
-            for match in _WORD.finditer(text):
+            for match in _NUMBERS.WORD.finditer(text):
                 values.add(float(
-                    _UNITS[match["unit"].lower()] if match["unit"]
-                    else _TENS[match["tens"].lower()]
-                    + _UNITS.get((match["ones"] or "").lower(), 0)
+                    _NUMBERS.UNITS[match["unit"].lower()] if match["unit"]
+                    else _NUMBERS.TENS[match["tens"].lower()]
+                    + _NUMBERS.UNITS.get((match["ones"] or "").lower(), 0)
                 ))
         self.texts = ()
         self._values = sorted(values)

@@ -49,6 +49,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.retrievals.evidence_budget import (
     COVERAGE_BOUNDED, CoverageMode, _EvidenceItem, coverage_report,
 )
@@ -61,98 +62,9 @@ __all__ = [
     "grouped_coverage_report", "group_operation_data",
 ]
 
-# Counts describe a requested subset unless a document quantifier says
-# otherwise. Keep the two expressions independent.
-_NUMBER_WORDS: Final[dict[str, int]] = {
-    word: value for value, word in enumerate(
-        "zero one two three four five six seven eight nine ten eleven "
-        "twelve thirteen fourteen fifteen sixteen seventeen eighteen "
-        "nineteen twenty".split()
-    )
-}
-_NUMBER: Final[str] = rf"(?:{'|'.join(_NUMBER_WORDS)}|[1-9]\d?)"
-_DOCUMENTS: Final[str] = (
-    r"(?:papers?|articles?|stud(?:y|ies)|documents?|"
-    r"sources?(?!\s+of\b)|pdf(?:s|\s+files?)?|works?)"
-)
-_PLURAL_DOCUMENTS: Final[str] = (
-    r"(?:papers|articles|studies|documents|sources(?!\s+of\b)|"
-    r"pdf(?:s|\s+files)|works)"
-)
-# Only recognizable noun modifiers may intervene. Arbitrary words could
-# cross an entity or a preposition ("all functions in the sources").
-_MODIFIER: Final[str] = (
-    r"(?:the|these|those|my|our|your|their|single|individual|current|"
-    r"selected|indexed|available|eligible|relevant|remaining|included|"
-    r"listed|retrieved|uploaded|attached|provided|supplied|cited|"
-    r"referenced|mentioned|specified|original|previous|earlier|recent|"
-    r"latest|new|existing|recently|published|unpublished|peer[- ]reviewed|"
-    r"scientific|research|experimental|theoretical|computational|empirical|"
-    r"academic|review|conference|journal|project|primary|secondary|clinical|"
-    r"independent|related|full[- ]text|accessible|unreadable|readable|"
-    r"different|distinct|other|open[- ]access|important|main|key)"
-)
-_MODIFIERS: Final[str] = rf"(?:{_MODIFIER}\s+){{0,5}}"
-_COUNTED_MODIFIERS: Final[str] = (
-    rf"{_MODIFIERS}(?:{_NUMBER}\s+(?:of\s+)?{_MODIFIERS})?"
-)
-# A document word used as a modifier is not the head of the phrase.
-# For example, "each study participant" and "all source files" quantify
-# participants and files, not studies and documentary sources.
-_HEAD_END: Final[str] = (
-    r"\b(?!\s+(?:files?|codes?|participants?|subjects?|patients?|"
-    r"authors?|groups?|cohorts?|arms?|sites?|samples?|designs?|protocols?|"
-    r"methods?|functions?|classes|results?|titles?|abstracts?|"
-    r"identifiers?|names?|paths?|formats?|types?)\b)"
-)
-_ALL_SOURCES: Final[re.Pattern[str]] = re.compile(
-    rf"\ball\s+(?:of\s+)?{_COUNTED_MODIFIERS}"
-    rf"{_PLURAL_DOCUMENTS}{_HEAD_END}"
-    rf"|\b(?:each|every)(?:\s+(?:single|one))?\s+"
-    rf"(?:of\s+{_COUNTED_MODIFIERS}|{_MODIFIERS})"
-    rf"{_DOCUMENTS}{_HEAD_END}"
-    rf"|\bacross\s+{_MODIFIERS}{_PLURAL_DOCUMENTS}{_HEAD_END}",
-    re.IGNORECASE,
-)
-# Plural entities that may be the antecedent of "them". Many also occur
-# in scientific questions, so a mention anywhere is not a veto.
-_ENTITIES: Final[str] = (
-    r"(?:functions|methods|classes|callers|callees|modules|scripts|"
-    r"variables|parameters|arguments|tests|fields|attributes|commands|"
-    r"objects|cells|notebooks|calls|exceptions|endpoints|components|"
-    r"packages|libraries|dependencies|tools|files|participants|subjects|"
-    r"patients|authors|groups|cohorts|arms|sites|samples|experiments|"
-    r"algorithms|conditions|models|results|datasets|features|errors|"
-    r"approaches|techniques|strategies|implementations|examples|cases|"
-    r"things|designs|protocols|titles|abstracts|identifiers|names|"
-    r"paths|formats|types)"
-)
-# "All of these classes" has a demonstrative determiner, not a pronoun.
-# Explicit document phrases are already handled by ``_ALL_SOURCES``.
-_ALL_OF_THEM: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:all|each(?:\s+one)?|every\s+one)\s+of\s+"
-    rf"(?:them|(?:these|those)(?!\s+{_COUNTED_MODIFIERS}"
-    rf"(?:{_DOCUMENTS}\s+)?{_ENTITIES}\b))\b",
-    re.IGNORECASE,
-)
-_REFERENT: Final[str] = (
-    rf"(?P<documents>{_PLURAL_DOCUMENTS}{_HEAD_END})|{_ENTITIES}\b"
-)
-_FOCUSED_REFERENT: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:which|what|list|identify|find|name|compare|summari[sz]e|"
-    r"review|read|describe|explain|evaluate|analy[sz]e|discuss|"
-    r"consider|show)\s+"
-    rf"{_COUNTED_MODIFIERS}(?:{_REFERENT})",
-    re.IGNORECASE,
-)
-_REFERENTS: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:{_REFERENT})", re.IGNORECASE,
-)
-_COUNT: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![\w.-])(?P<count>{_NUMBER})\s+(?:of\s+)?{_MODIFIERS}"
-    rf"{_PLURAL_DOCUMENTS}{_HEAD_END}",
-    re.IGNORECASE,
-)
+_NUMBERS: Final = MESSAGES.number_words
+_WORDS: Final = MESSAGES.all_documents
+
 _CODE_LITERAL: Final[re.Pattern[str]] = re.compile(r"`[^`\n]*`")
 
 
@@ -200,14 +112,13 @@ def _document_antecedent(prefix: str, allow_implicit: bool) -> bool:
 
     """
 
-    clauses = re.split(r"[.!?;]|,\s+(?:and|then)\s+", prefix,
-                       flags=re.IGNORECASE)
+    clauses = _WORDS.CLAUSES.split(prefix)
     for clause in reversed(clauses):
-        focused = _FOCUSED_REFERENT.search(clause)
+        focused = _WORDS.FOCUSED_REFERENT.search(clause)
         if focused is not None:
             return focused.group("documents") is not None
     kinds = {match.group("documents") is not None
-             for match in _REFERENTS.finditer(prefix)}
+             for match in _WORDS.REFERENTS.finditer(prefix)}
     return kinds == {True} if kinds else allow_implicit
 
 
@@ -242,11 +153,11 @@ def asks_for_all_sources(
     """
 
     wording = _coverage_wording(question)
-    if _ALL_SOURCES.search(wording):
+    if _WORDS.ALL_SOURCES.search(wording):
         return True
     return any(
         _document_antecedent(wording[:match.start()], allow_implicit_documents)
-        for match in _ALL_OF_THEM.finditer(wording)
+        for match in _WORDS.ALL_OF_THEM.finditer(wording)
     )
 
 
@@ -276,10 +187,11 @@ def requested_source_count(question: str) -> int:
     """
 
     counts = []
-    for match in _COUNT.finditer(_coverage_wording(question)):
+    for match in _WORDS.COUNT.finditer(_coverage_wording(question)):
         token = match.group("count").casefold()
         counts.append(
-            _NUMBER_WORDS[token] if token in _NUMBER_WORDS else int(token)
+            _NUMBERS.UP_TO_TWENTY[token] if token in _NUMBERS.UP_TO_TWENTY
+            else int(token)
         )
     return max(counts, default=0)
 

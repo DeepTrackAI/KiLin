@@ -76,6 +76,7 @@ from collections.abc import Collection, Mapping, Sequence
 import re
 from typing import Final
 
+from kilin.languages import counted
 from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
@@ -88,7 +89,6 @@ from ._documents import ProjectDocument
 from ._facts import (
     _FACT_NUMBER,
     _QUANTITY,
-    _UNIT_IGNORED,
     _comparisons,
     _number,
     topic_stems,
@@ -99,6 +99,7 @@ from ._mapping import (
     CHECK_YES,
     DocumentNotes,
 )
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "chosen_numbers",
@@ -160,24 +161,6 @@ _DOCUMENT_NAMES = re.compile(
     r"\[?\d+\]?)*)",
     re.IGNORECASE,
 )
-# Where the clause a citation supports starts, inside its phrase.
-_CLAUSE = re.compile(
-    r"[,;:(—–]|\s-\s|\b(?:such\s+as|including|like|e\.g\.)\s",
-    re.IGNORECASE,
-)
-# Sentences saying documents agree or disagree, which need two documents
-# in each citation.
-_AGREEMENT = re.compile(
-    r"\b(?:agree\w*|disagree\w*|concur\w*|consensus|conflict\w*|"
-    r"contradict\w*)\b",
-    re.IGNORECASE,
-)
-# Words a cut headline must not end with.
-_DANGLING = re.compile(
-    r"\s+(?:and|or|of|in|on|for|with|to|the|a|an|by|from|through|via|"
-    r"as|at)\s*$",
-    re.IGNORECASE,
-)
 # A cited phrase is checked when it has this many distinctive words; it
 # is flagged when another document shares this many of them.
 _SUPPORT_WORDS_MIN: Final[int] = 2
@@ -185,30 +168,6 @@ _NUMBERS = re.compile(r"\d+")
 # Break assertions at paragraph, list-item, sentence and semicolon boundaries.
 _STATEMENT_END = re.compile(r"(?<=[.!?])\s+(?=\S)|;\s*(?=\S)")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
-# Periods in common scientific abbreviations are not sentence boundaries.
-_ABBREVIATION = re.compile(
-    r"\b(?:e\.g|i\.e|et\s+al|vs|fig|dr|prof|etc)\.",
-    re.IGNORECASE,
-)
-# A grouped citation can attribute distinct list items to distinct papers.
-# Commas inside numerical literals are not list boundaries.
-_SHARED_SEPARATOR = re.compile(
-    r",\s+(?:(?:and|but|while|whereas)\s+)?"
-    r"|\s+(?:and|but|while|whereas)\s+",
-    re.IGNORECASE,
-)
-# Reporting verbs do not describe the scientific content of a claim.
-# Predicate words such as "cure" and "guarantee" are deliberately kept.
-_REPORTING_STEMS: Final[frozenset[str]] = frozenset({
-    "cover", "descr", "discu", "demon", "exami", "highl", "indic",
-    "liste", "prese", "repor", "show", "summa",
-})
-# Short labels are lost during word stemming, but distinguish studies
-# with different measurements in a shared citation ("Study A" vs "B").
-_STUDY_LABEL = re.compile(
-    r"\b(?i:Study|Paper|Source|Trial|Experiment|Cohort|Dataset|Group)"
-    r"\s+[A-Z]\b"
-)
 # Unclear documents named in a per-document section's count line.
 _UNCLEAR_NAMED: Final[int] = 10
 
@@ -671,7 +630,7 @@ def _statements(content: str) -> list[str]:
             current.append(line)
     result: list[str] = []
     for paragraph in paragraphs:
-        guarded = _ABBREVIATION.sub(
+        guarded = _PAPER.ABBREVIATION.sub(
             lambda match: match.group(0).replace(".", "\x00"), paragraph
         )
         result.extend(
@@ -814,7 +773,7 @@ def _shared_parts(phrase: str) -> list[str]:
 
     parts = [
         part.strip(" ,;:")
-        for part in _SHARED_SEPARATOR.split(phrase)
+        for part in _PAPER.SHARED_SEPARATOR.split(phrase)
         if part.strip(" ,;:")
     ]
     if len(parts) > 1 and all(_substantive(part) for part in parts):
@@ -845,7 +804,7 @@ def _source_supports_part(
 
     """
 
-    required = topic_stems(part) - _REPORTING_STEMS
+    required = topic_stems(part) - _PAPER.REPORTING_STEMS
     values = {_number(value) for value in _FACT_NUMBER.findall(part)}
     if not required and not values:
         return False
@@ -856,7 +815,7 @@ def _source_supports_part(
             rf"\b(?i:{re.escape(label[:-1])}){label[-1]}\b",
             source,
         ) is None
-        for label in _STUDY_LABEL.findall(part)
+        for label in _PAPER.STUDY_LABEL.findall(part)
     ):
         return False
     if not values:
@@ -869,7 +828,7 @@ def _source_supports_part(
     quantities = {
         (_number(value), unit.casefold())
         for value, unit in _QUANTITY.findall(part)
-        if unit.casefold() not in _UNIT_IGNORED
+        if unit.casefold() not in _PAPER.UNIT_IGNORED
     }
     found = {
         (_number(value), unit.casefold())
@@ -979,7 +938,7 @@ def support_problem(
                         f"“{shown}”. Check original source passages."
                     )
                 continue
-            clause = _CLAUSE.split(phrase)[-1]
+            clause = _PAPER.CITED_CLAUSE.split(phrase)[-1]
             threshold = 1 if strict else _SUPPORT_WORDS_MIN
             if len(topic_stems(clause) - common) >= threshold:
                 phrase = clause
@@ -1095,7 +1054,7 @@ def numeric_support_problem(
                             "passages. Check or remove the claim."
                         )
                 for value, unit in _QUANTITY.findall(clause):
-                    if unit.casefold() in _UNIT_IGNORED:
+                    if unit.casefold() in _PAPER.UNIT_IGNORED:
                         continue
                     normalized = (_number(value), unit.casefold())
                     if normalized not in source_quantities.get(number, set()):
@@ -1131,7 +1090,7 @@ def agreement_problem(
     """
 
     for sentence in re.split(r"(?<=[.!?])\s+", content):
-        if not _AGREEMENT.search(sentence):
+        if not _PAPER.AGREEMENT.search(sentence):
             continue
         for match in _BRACKETS.finditer(sentence):
             cited = re.findall(r"\d+", match.group(1))
@@ -1235,7 +1194,7 @@ def fitted_headline(text: str, limit: int) -> str:
     if not cut:
         return text
     while True:
-        shorter = _DANGLING.sub("", cut)
+        shorter = _PAPER.DANGLING.sub("", cut)
         if shorter == cut:
             break
         cut = shorter
@@ -1369,10 +1328,10 @@ def per_document_markdown(
 
         """
 
+        names = ", ".join(items[:_UNCLEAR_NAMED])
         more = len(items) - _UNCLEAR_NAMED
-        return ", ".join(items[:_UNCLEAR_NAMED]) + (
-            f" and {more} more" if more > 0 else ""
-        )
+        return (_WORDS.AND_MORE.format(names=names, number=more)
+                if more > 0 else names)
 
     matching: list[tuple[ProjectDocument, object]] = []
     unclear: list[str] = []
@@ -1393,24 +1352,21 @@ def per_document_markdown(
                            + (f" ({check.why})" if check.why else ""))
         elif check.answer == CHECK_NOT_FOUND:
             absent.append(label_of(document))
-    total = ("1 document" if len(documents) == 1
-             else f"the {len(documents)} documents")
-    count = (
-        f"{len(matching)} of {len(documents)} documents."
+    number = len(documents)
+    counts = [
+        _WORDS.MATCHING.format(matching=len(matching), number=number)
         if matching else
-        ("No confirmed matches in 1 document." if len(documents) == 1
-         else f"No confirmed matches among {len(documents)} documents.")
-        if unclear or unread else
-        f"None found in the text read of {total}." if absent else
-        f"None of the {len(documents)} documents."
-    )
+        counted(number, _WORDS.NONE_CONFIRMED) if unclear or unread else
+        counted(number, _WORDS.NONE_FOUND) if absent else
+        _WORDS.NONE_MATCHES.format(number=number)
+    ]
     if unclear:
-        count += f" Unclear: {named(unclear)}."
+        counts.append(_WORDS.UNCLEAR.format(names=named(unclear)))
     if absent and (matching or unclear or unread):
-        count += f" Not found in the text read: {named(absent)}."
+        counts.append(_WORDS.NOT_FOUND.format(names=named(absent)))
     if unread:
-        count += f" Not read: {', '.join(unread)}."
-    lines = [count]
+        counts.append(_WORDS.NOT_READ.format(names=", ".join(unread)))
+    lines = [" ".join(counts)]
     if not matching:
         return "\n".join(lines)
     lines.append("")
@@ -1432,7 +1388,8 @@ def per_document_markdown(
 
             return " ".join(text.split()).replace("|", "\\|")
 
-        lines.append("| Document | " + " | ".join(section.columns) + " |")
+        lines.append(f"| {_WORDS.DOCUMENT} | "
+                     + " | ".join(section.columns) + " |")
         lines.append("| --- |" + " --- |" * len(section.columns))
         for document, check in matching:
             if logical:
@@ -1480,11 +1437,9 @@ def documents_line(
 
     count = len(documents)
     if logical:
-        return f"{count} logical documents; see the group and source lists."
-    return (
-        f"{count} document{'s' if count != 1 else ''}, listed at the end of "
-        f"the report [1{f'–{count}' if count > 1 else ''}]."
-    )
+        return _WORDS.GROUPS_COVERED.format(number=count)
+    return counted(count, _WORDS.COVERED,
+                   range=f"[1{f'–{count}' if count > 1 else ''}]")
 
 
 def documents_list(
@@ -1517,7 +1472,7 @@ def documents_list(
     if logical:
         sources = sources or {}
         by_path = {chunk.path.as_posix(): n for n, chunk in sources.items()}
-        lines = ["**Logical documents**", ""]
+        lines = [_WORDS.GROUPS, ""]
         for document in documents:
             members = ", ".join(
                 f"`{path.as_posix()}` "
@@ -1525,15 +1480,15 @@ def documents_list(
                    if path.as_posix() in by_path and (
                        memberships is None or document.number in
                        memberships[by_path[path.as_posix()]]
-                   ) else "(not read)")
+                   ) else f"({_WORDS.FILE_NOT_READ})")
                 for path in document.paths
             )
             lines.append(f"- G{document.number} {document.title}: {members}")
-        lines.extend(["", "**Physical sources**", ""])
+        lines.extend(["", _WORDS.FILES, ""])
         lines.extend(f"[{n}] `{chunk.path.as_posix()}`  "
                      for n, chunk in sorted(sources.items()))
         return "\n".join(lines).rstrip()
-    lines = ["**Documents**", ""]
+    lines = [_WORDS.DOCUMENTS, ""]
     for document in documents:
         path = document.path.as_posix()
         lines.append(

@@ -117,6 +117,7 @@ import re
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin.languages import DOCUMENTS
 from kilin.source_eligibility import document_candidate
 from kilin.chunking import Chunk
 from kilin.retrievals.source_cards.models import SourceCard
@@ -133,6 +134,8 @@ __all__ = [
     "suggestion_words",
     "welcome_prompts",
 ]
+
+_COMMON: Final = DOCUMENTS.common_words
 
 SUGGESTION_WORDS_FILE: Final[str] = "suggestion_words.json"
 _FORMAT: Final[str] = "suggestion-words-v3"
@@ -153,7 +156,8 @@ _MAX_THEMES: Final[int] = 3
 _TOPIC_WORDS: Final[tuple[int, int]] = (1, 6)
 _THEME_WORDS: Final[tuple[int, int]] = (1, 4)
 # A theme names one subject, not two joined together.
-_JOINED: Final[re.Pattern[str]] = re.compile(r"\band\b|&|,|/", re.IGNORECASE)
+_JOINED: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_COMMON.AND}\b|&|,|/", re.IGNORECASE)
 _TERM_CHARACTERS: Final[int] = 40
 # Recognize document files before text-only support files in mixed projects.
 _DOCUMENT_SUFFIXES: Final[frozenset[str]] = frozenset(

@@ -107,6 +107,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import counted
 from kilin.tools import partial_result
 from kilin.source_eligibility import document_candidate
 from kilin._evidence_provenance import _chunk_evidence
@@ -151,6 +152,7 @@ from kilin.tools import (
     confirm_plan,
 )
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools._shared._rating import (
     SuitabilityRating,
     citation_suitability,
@@ -191,32 +193,8 @@ _ORDER: Final[dict[str, int]] = {
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r"[\"“«]([^\"”»]+)[\"”»]"
 )
-# A request for the paper that introduces a named software, method or
-# dataset: "which paper should I cite for BRAPH2?", "the reference for
-# TrackMate in my paper", "the article that introduced U-Net".
-_NAME_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:cite|citation|reference|source)s?\s+(?:for|of)\s+"
-    r"|\bcite\s+"
-    r"|\b(?:paper|article|publication|work|study)\s+(?:that\s+|which\s+)?"
-    r"(?:introduce[sd]?|present(?:s|ed)?|propose[sd]?)\s+)"
-    r"(?P<name>[^:\"“”«»?!]+?)"
-    r"(?:\s+(?:in|for)\s+(?:my|our|the|a|this)\s+\w+)?\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
 # Most words of a name ("the BRAPH 2 software").
 _NAME_WORDS: Final[int] = 4
-# Words a name may contain besides its own: what kind of thing it is.
-_NAME_KINDS: Final[frozenset[str]] = frozenset({
-    "software", "toolbox", "toolkit", "package", "library", "framework",
-    "tool", "method", "model", "algorithm", "dataset", "database",
-    "atlas", "pipeline", "platform", "program", "plugin", "plug-in",
-    "version", "network", "architecture",
-})
-# Words that point back at text rather than name something ("cite this").
-_NOT_NAMES: Final[frozenset[str]] = frozenset({
-    "this", "that", "these", "those", "it", "them", "my", "our", "its",
-    "i", "me",
-})
 # A word, for comparing the statement with texts.
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+")
 # A bracketed number, which the chat would read as a link to evidence.
@@ -483,18 +461,18 @@ def _router_name(reply: str, question: str) -> str:
     """
 
     name = reply.strip(" \t\n\"“”'`‘’.,;?!")
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return ""
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return ""
     # "BRAPH 2" is in "cite braph2": spaces and punctuation are ignored.
     if "".join(_words(name)) not in "".join(_words(question)):
         return ""
     if not any(
         _looks_named(word) or "-" in word for word in words
-    ) and not _NAME_KINDS.intersection(_words(question)):
+    ) and not _WORDS.NAME_KINDS.intersection(_words(question)):
         return ""
     return name
 
@@ -526,19 +504,19 @@ def named_subject(question: str) -> str | None:
 
     """
 
-    match = _NAME_REQUEST.search(question.strip())
+    match = _WORDS.NAME_REQUEST.search(question.strip())
     if match is None:
         return None
     name = match["name"].strip().strip("'`‘’").strip()
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return None
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return None
     named = [_looks_named(word) for word in words]
     if not any(named) or not all(
-        is_name or word.casefold() in _NAME_KINDS
+        is_name or word.casefold() in _WORDS.NAME_KINDS
         for word, is_name in zip(words, named)
     ):
         return None
@@ -682,8 +660,8 @@ def chat_answer(
         if s.verdict not in _SUGGESTED and s.verdict != VERDICT_BACKGROUND
     ]
     lines = [
-        f"**Looking for:** the paper that introduces {_escape(name)}"
-        if name else f"**Statement:** “{_escape(statement)}”",
+        _WORDS.LOOKING_FOR.format(name=_escape(name)) if name
+        else _WORDS.STATEMENT.format(statement=_escape(statement)),
         "",
     ]
     evidence: list[Chunk] = []
@@ -694,13 +672,9 @@ def chat_answer(
         ))
         for index, support in enumerate(suggested, start=1):
             if to_check and support is to_check[0]:
-                why = (
-                    "judged to support it, but no quote from the paper's "
-                    "passages confirms it, so the verdict rests on the "
-                    "model alone and is not rated."
-                )
+                why = _WORDS.WITHOUT_QUOTE
                 lines += [
-                    "", f"**To check:** {why}" if confirmed
+                    "", _WORDS.TO_CHECK.format(why=why) if confirmed
                     else f"*{why.capitalize()}*",
                 ]
             label = verdict_label(support.verdict).capitalize()
@@ -710,17 +684,12 @@ def chat_answer(
             )]
     else:
         lines.append(
-            "No direct or partial support was established among the "
-            f"{len(ordered)} papers checked. This does not establish "
-            "that none supports the statement. Only the project's files "
-            "are searched: add the paper you have in mind to the folder "
-            "to check it."
+            _WORDS.NONE.format(checked=len(ordered))
         )
 
     if background:
         lines += [
-            "", "**Contextual or methodological references, not direct "
-            "claim support:**",
+            "", _WORDS.CONTEXT,
         ]
         for support in background:
             lines += ["", *_paper_lines(
@@ -729,10 +698,7 @@ def chat_answer(
     if suggested or background:
         lines += [
             "",
-            "*Stars and scores in parentheses (out of 100) indicate "
-            "heuristic citation suitability, based on the support "
-            "verdict, confirmed evidence, and textual overlap; "
-            "they are not probabilities or paper-quality ratings.*",
+            _WORDS.ABOUT_STARS,
         ]
     inconclusive = sum(
         s.verdict in (VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
@@ -740,17 +706,13 @@ def chat_answer(
         for s in ordered
     )
     if inconclusive:
-        label = "assessment was" if inconclusive == 1 else "assessments were"
-        lines += [
-            "", f"*{inconclusive} {label} inconclusive "
-            "(unclear, failed, no text, or no matching passage).*",
-        ]
+        lines += ["", counted(inconclusive, _WORDS.INCONCLUSIVE)]
     if others:
         listed = ", ".join(
             f"`{s.cited.as_posix()}` ({verdict_label(s.verdict)})"
             for s in others
         )
-        lines += ["", f"Also checked: {listed}."]
+        lines += ["", _WORDS.OTHERS.format(papers=listed)]
     if note:
         lines += ["", f"*{note}*"]
     return "\n".join(lines), tuple(evidence)
@@ -793,9 +755,10 @@ def _paper_lines(
     ]
     if support.quote and support.quote_chunk is not None:
         evidence.append(support.quote_chunk)
-        label = "It says"
+        label = _WORDS.IT_SAYS
         if support.quote_chunk.path != support.cited:
-            label = f"Related source `{support.quote_chunk.path.as_posix()}`"
+            label = _WORDS.RELATED_SOURCE.format(
+                path=support.quote_chunk.path.as_posix())
         lines.append(
             f"{indent}*{label}:* “{_escape(support.quote)}” "
             f"[{len(evidence)}]"
@@ -824,22 +787,12 @@ def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
 
     """
 
-    pronoun = "it" if to_check == 1 else "them"
     if not to_check:
-        return (
-            f"**{confirmed} of the {checked} papers checked could be cited "
-            "for it:**"
-        )
+        return _WORDS.CONFIRMED.format(confirmed=confirmed, checked=checked)
     if not confirmed:
-        return (
-            "**No paper checked is confirmed by a quotation, but "
-            f"{to_check} of the {checked} may support it, if you check "
-            f"{pronoun}:**"
-        )
-    return (
-        f"**{confirmed} of the {checked} papers checked could be cited "
-        f"for it, and {to_check} more may be, if you check {pronoun}:**"
-    )
+        return counted(to_check, _WORDS.NONE_CONFIRMED, checked=checked)
+    return counted(to_check, _WORDS.SOME_CONFIRMED, confirmed=confirmed,
+                   checked=checked)
 
 
 def run(
@@ -878,7 +831,7 @@ def run(
     if not by_file:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
-            "The project has no eligible indexed paper to check.",
+            _WORDS.NO_PAPERS,
             (), summary,
         )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
@@ -892,9 +845,7 @@ def run(
     if len(_words(statement)) < _config.MIN_WORDS:
         context.done("No statement", evidence_count=0)
         return ToolResult(
-            "Which sentence needs a reference? Write it after a colon, "
-            "for example: suggest a reference for: anomalous diffusion is "
-            "common in living cells.",
+            _WORDS.NO_STATEMENT,
             (), summary,
         )
 
@@ -933,7 +884,7 @@ def run(
     if not files:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
-            "The project has no other paper to check the statement against.",
+            _WORDS.NO_OTHER_PAPERS,
             (), summary,
         )
 
@@ -960,8 +911,7 @@ def run(
         context.done("Cancelled", evidence_count=0)
         listed = ", ".join(f"`{path.as_posix()}`" for path in files)
         return ToolResult(
-            f"Not checked (cancelled). The papers most related to the "
-            f"statement are {listed}.",
+            _WORDS.CANCELLED.format(papers=listed),
             (), summary,
         )
 
@@ -1013,13 +963,12 @@ def run(
     notes = []
     if len(to_check) < len(files):
         notes.append(
-            f"Only the {len(to_check)} most related of {len(files)} papers "
-            "were checked (the quick version)."
+            _WORDS.QUICK.format(checked=len(to_check), number=len(files))
         )
     if holding:
         left_out = ", ".join(f"`{path.as_posix()}`" for path in holding)
         notes.append(
-            f"Explicitly excluded draft document(s): {left_out}."
+            _WORDS.LEFT_OUT.format(papers=left_out)
         )
     failures = [
         {"item": support.cited.as_posix(), "message": support.comment,

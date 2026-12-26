@@ -93,6 +93,7 @@ from kilin.chunking import Chunk
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.source_views import SourcePolicy, SourceScope
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools._shared.earlier_turns import newest_listed
 from kilin.tools import (
     EarlierTurn,
@@ -248,8 +249,7 @@ def run(
     if turn is None:
         context.done("No earlier sources", evidence_count=0)
         return ToolResult(
-            "I couldn't find an earlier answer with sources to show. Ask "
-            "the question first, then ask to see its source.",
+            _WORDS.NO_SOURCES,
             (),
             summary,
         )
@@ -359,7 +359,7 @@ def run(
             if not matched:
                 historical.append(number)
                 prompt_label += " (saved earlier evidence)"
-                label += "; saved earlier evidence, not verified current text"
+                label += f"; {_WORDS.SAVED_EARLIER}"
             windows.append(
                 (number, prompt_label, _join(sentences, focus, ">>", "<<"))
             )
@@ -389,7 +389,7 @@ def run(
         )
     except IncompleteModelResponse as error:
         explanation = ""
-        failures.append({"item": "Source explanation", **error.to_dict()})
+        failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
 
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),

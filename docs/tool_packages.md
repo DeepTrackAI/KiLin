@@ -42,6 +42,7 @@ kilin/tools/example_tool/
     _configuration.py  # Strictly validate defaults on import
     defaults.json      # Tool-owned settings and internal parameters
     settings_info.json # Descriptive metadata for settings
+    languages/         # Words it recognizes and texts it writes, by language
     README.md          # Explanation of every default
     templates/         # Only when this tool ships resources
 ```
@@ -57,6 +58,9 @@ packages are discovered without editing a central implementation list.
 User packages follow the same descriptor contract; see the
 [plugin API](PLUGIN_API.md#user-storage-discovery-and-validation) for their
 storage, validation, trust boundary and restart requirements.
+The words that a tool recognizes in a message or a document, and the texts that it
+writes without a model, stand in `languages/en.py` and not between the code; see
+[Languages](languages.md). A tool without any needs no such folder.
 Use relative imports for package-local modules. The
 [public plugin API](PLUGIN_API.md) defines the descriptor and optional files. Use
 their documented package exports.

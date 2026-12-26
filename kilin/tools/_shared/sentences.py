@@ -35,18 +35,14 @@ import re
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 
-# Abbreviations that end with a period but not a sentence ("see Ref. 50",
-# "in Fig. 3", "Eq. 2", "Smith et al. (2020)", "p. 4"): no split after
-# them.
-_ABBREVIATIONS: Final[tuple[str, ...]] = (
-    "Ref", "ref", "Refs", "refs", "Fig", "fig", "Figs", "figs", "Eq", "eq",
-    "Eqs", "eqs", "Sec", "Secs", "No", "Nos", "Tab", "Vol", "ca", "cf",
-    "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e",
-)
+_COMMON: Final = DOCUMENTS.common_words
+_WORDS: Final = DOCUMENTS.papers
+
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])"
-    + "".join(rf"(?<!\b{word}\.)" for word in _ABBREVIATIONS)
+    + "".join(rf"(?<!\b{word}\.)" for word in _COMMON.ABBREVIATIONS)
     + r"\s+(?=[A-Z0-9\"'(\[])|\n\s*\n"
 )
 _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")
@@ -55,11 +51,6 @@ _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")
 # ("45,46 in cells", "61 in plants").
 _CONTINUES: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\s+)?[a-z]"
-)
-# A page number printed alone between the halves of a sentence that runs
-# onto the next page ("13", "Page 13").
-_PAGE_NUMBER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:page\s*)?\d{1,4}\s*$", re.I
 )
 # Recognizable footer lines, not arbitrary URLs, DOI links or table
 # cells. Running headers and repeated footers are handled separately.
@@ -77,13 +68,6 @@ _STANDALONE_LINK: Final[re.Pattern[str]] = re.compile(
 _RUNNING_REPEATS: Final[int] = 3
 # Most words of a running head or footer.
 _RUNNING_WORDS: Final[int] = 15
-# A figure or table caption printed at the top of a page, between the
-# halves of a sentence that runs onto it ("Fig. 2. Standard ...",
-# "Figure 3:", "Table 1.", "Supplementary Fig. S2 |").
-_CAPTION: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Table|Scheme|Box)\.?\s*"
-    r"[A-Z]?\d+[a-z]?\s*[.:|]"
-)
 # A paragraph of a passage: text up to a blank line.
 _PARAGRAPH: Final[re.Pattern[str]] = re.compile(
     r"\S.*?(?=\n\s*\n|\Z)", re.S
@@ -655,7 +639,8 @@ def _page_top(text: str, running: set[str]) -> tuple[int, int] | None:
     ):
         index += 1
     first = index
-    while index < len(paragraphs) and _CAPTION.match(paragraphs[index][1]):
+    while (index < len(paragraphs)
+           and _WORDS.CAPTION.match(paragraphs[index][1])):
         index += 1
         while (
             index < len(paragraphs)
@@ -775,7 +760,7 @@ def _furniture(text: str, running: set[str], *, blank: bool = False) -> bool:
     if not lines:
         return blank
     return all(
-        _PAGE_NUMBER.fullmatch(line)
+        _WORDS.PAGE_NUMBER.fullmatch(line)
         or _FURNITURE.search(line)
         or _line_key(line) in running
         for line in lines

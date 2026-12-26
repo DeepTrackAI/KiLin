@@ -14,7 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin._settled_citations import remove_settled_citations
+from kilin._settled_citations import (
+    remove_settled_citations, remove_user_marks,
+)
 from kilin.rag import Evidence
 
 
@@ -186,6 +188,60 @@ class TestRemoveSettledCitations(unittest.TestCase):
             "Ines changes the batteries, which comes from [2].",
             "That Ines changes the batteries is in [2].",
         ))
+
+
+class TestRemoveUserMarks(unittest.TestCase):
+
+    def _check(self, answers, known=()) -> None:
+        """Compare answers with what is left of them."""
+
+        for answer, expected in answers:
+            with self.subTest(answer=answer):
+                result, removed = remove_user_marks(answer, known)
+                self.assertEqual(result, expected)
+                self.assertEqual(removed > 0, answer != expected)
+
+    def test_user_is_no_source(self) -> None:
+        for mark in ("user", "User instruction", "user's decision",
+                     "user decided", "as you told me", "You decided",
+                     "you've agreed on", "your request", "based on user input",
+                     "as the user has said", "user preferences"):
+            self._check(((f"The poles are 4 m high [{mark}].",
+                          "The poles are 4 m high."),))
+        self._check((
+            ("- Hall 5 [user].  \n- It is **0.50** **[user memory]**\n- [1]",
+             "- Hall 5.  \n- It is **0.50**\n- [1]"),
+            ("The plan has ten [1] [user memory]. Rain matters [2].",
+             "The plan has ten [1]. Rain matters [2]."),
+            ("Hall 5 [user decision], which is new.", "Hall 5, which is new."),
+            ("Hall 5 \u2013 [you decided].", "Hall 5."),
+            ("Hall 5 ([user input]).", "Hall 5."),
+            ("Hall 5.\n[user instruction]\n\nRain.", "Hall 5.\n\nRain."),
+            ("- [User instruction] It is Hall 5.", "- It is Hall 5."),
+            ("**[You decided]**: It is Hall 5.", "It is Hall 5."),
+        ))
+
+    def test_sentence_keeps_the_words_that_it_needs(self) -> None:
+        self._check((
+            ("This is based on [user instruction].",
+             "This is based on user instruction."),
+            ("[User instruction] states that it is Hall 5.",
+             "User instruction states that it is Hall 5."),
+        ))
+
+    def test_other_brackets_stay(self) -> None:
+        self._check([(text, text) for text in (
+            "Best regards,\n[Your Name]\n[Your Institution]",
+            "Fill in the [user] field.", "The yeast has [PSI+] [1].",
+            "Call `ask([user input])`.", "```\n[user instruction]\n```",
+            "```\n[user instruction]", "See [you decided](https://a.org).",
+            "| Hall 5 | [user decision] |", "[inferred from context]",
+            "\\[user input]", "",
+        )])
+
+    def test_brackets_that_somebody_else_has_written_stay(self) -> None:
+        text = "The form has the field [User input]."
+        self._check(((text, text),), ("Fields: [user input], [date].",))
 
 
 if __name__ == "__main__":

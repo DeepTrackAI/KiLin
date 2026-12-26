@@ -85,6 +85,7 @@ import re
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 from kilin.sources.extensions.sources_tex import latex_title
 
 __all__ = [
@@ -95,6 +96,9 @@ __all__ = [
     "document_info",
     "section_headings",
 ]
+
+_WORDS: Final = DOCUMENTS.papers
+_COMMON: Final = DOCUMENTS.common_words
 
 # Recorded with saved indexes; a change rebuilds them.
 DOCUMENT_HEADER_FORMAT: Final[str] = "document-title-section-page-v1"
@@ -109,19 +113,6 @@ DOCUMENT_KINDS: Final[frozenset[str]] = frozenset(
 _TITLE_MAX_CHARACTERS: Final[int] = 300
 # Lines at the start of a passage where a heading still names that passage.
 _HEADING_LEAD_LINES: Final[int] = 3
-# Section names that stand alone on their line, optionally numbered.
-_NAMED_HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[1-9]\d?\.)+\s*|[1-9]\d?\s+)?"
-    r"(?:abstract|introduction|background|results?(?: and discussion)?"
-    r"|discussion|conclusions?|methods?|materials and methods|methodology"
-    r"|experimental(?: section| procedures)?|related work|references"
-    r"|bibliography|acknowledg(?:e)?ments?"
-    r"|supplementary (?:information|materials?|figures|tables)"
-    r"|data availability|code availability|limitations"
-    r"|future (?:work|developments?)|motivation and significance|impact"
-    r"|summary|keywords)\.?$",
-    re.IGNORECASE,
-)
 # Numbered headings such as "3.1. Software architecture"; numbers start at
 # one, so values like "0.91." or "07.003" are not taken for headings.
 _NUMBERED_HEADING: Final[re.Pattern[str]] = re.compile(
@@ -133,13 +124,8 @@ _PAGE_SECTION: Final[re.Pattern[str]] = re.compile(r"^Page (\d+)$")
 _MARKDOWN_TITLE: Final[re.Pattern[str]] = re.compile(
     r"^#[ \t]+(.+?)[ \t#]*$", re.MULTILINE
 )
-# Metadata titles that name a tool or a file rather than the document.
-_PLACEHOLDER_TITLE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:untitled|title|microsoft word\b.*|.*\.(?:pdf|docx?|tex|dvi|ps))$",
-    re.IGNORECASE,
-)
 _AUTHOR_SEPARATORS: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:;|,|\band\b|&)\s*"
+    rf"\s*(?:;|,|\b{_COMMON.AND}\b|&)\s*"
 )
 
 
@@ -373,7 +359,7 @@ def _clean_title(value: str) -> str | None:
     if (
         len(title) < 4
         or len(title) > _TITLE_MAX_CHARACTERS
-        or _PLACEHOLDER_TITLE.match(title)
+        or _WORDS.PLACEHOLDER_TITLE.match(title)
     ):
         return None
     return title
@@ -474,7 +460,7 @@ def _is_heading(line: str) -> bool:
 
     """
 
-    if _NAMED_HEADING.match(line):
+    if _WORDS.NAMED_HEADING.match(line):
         return True
     return bool(
         _NUMBERED_HEADING.match(line)

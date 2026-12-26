@@ -54,9 +54,14 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
+
 __all__ = [
     "CitationReport", "inspect_citations", "link_worded_citations",
 ]
+
+_WORDS: Final = MESSAGES.citations
+_COMMON: Final = MESSAGES.common_words
 
 # Bound expansion independently of the document size. Long ranges should
 # be stated explicitly, rather than accidentally allocating huge sets.
@@ -69,17 +74,8 @@ _NUMBER: Final[re.Pattern[str]] = re.compile(r"\d+")
 _RANGE: Final[re.Pattern[str]] = re.compile(
     r"(\d+)\s*[-–]\s*(\d+)"
 )
-# Code (group 1), or "citation 4", "Citation: 10", "citation numbers 2 and 3".
-# Reading notes use this word for the location of a passage.
-_WORDED: Final[re.Pattern[str]] = re.compile(
-    r"(`+)[\s\S]*?\1"
-    r"|\b(citations?(?:[ \t]+numbers?)?[*_ \t]*:?[*_ \t]*)"
-    r"(\d+(?:[ \t]*(?:,?[ \t]*(?:and|&)|[,–-])[ \t]*\d+)*)"
-    r"(?![\w%]|[ \t]+%|[.,]\d)",
-    re.IGNORECASE,
-)
 _AND: Final[re.Pattern[str]] = re.compile(
-    r"[ \t]*,?[ \t]*(?:and|&)[ \t]*", re.IGNORECASE
+    rf"[ \t]*,?[ \t]*(?:{_COMMON.AND}|&)[ \t]*", re.IGNORECASE
 )
 
 
@@ -232,7 +228,7 @@ def link_worded_citations(
         linked += 1
         return f"{match[2]}[{group}]"
 
-    text = _WORDED.sub(bracket, text)
+    text = _WORDS.WORDED_NOTE.sub(bracket, text)
     return thinking + tag + text, linked
 
 

@@ -49,6 +49,8 @@ import json
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
+
 __all__ = [
     "CATEGORIES_REPLY_TOKENS",
     "MAX_TERMS",
@@ -61,6 +63,8 @@ __all__ = [
     "validated_terms",
 ]
 
+_WORDS: Final = MESSAGES.document_names
+
 # More terms would make one answer hard to read; ask again for others.
 MAX_TERMS: Final[int] = 5
 
@@ -71,14 +75,6 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
     r'"([^"\n]{1,80})"|“([^”\n]{1,80})”|`([^`\n]{1,80})`'
 )
 
-# "the Smith paper", "the 2020 review", "smith20deep.pdf" style references
-# to one document, used when the model names none.
-_DOCUMENT_PHRASE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:in|from|of|within|inside)\s+(the\s+(?:[\w.-]+\s+){1,4}?"
-    r"(?:paper|article|document|report|review|manuscript|thesis|book|"
-    r"chapter|tutorial|guide|file|readme|notebook|script))\b",
-    flags=re.I,
-)
 
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
@@ -92,7 +88,6 @@ _CATEGORY_FIELD: Final[str] = """
 "categories": 2 to 6 short labels for the groups the user wants each mention
 sorted into, taken from the message (for example "own code" and "citation
 of other work")."""
-
 
 
 def quoted_terms(text: str) -> tuple[str, ...]:
@@ -249,7 +244,7 @@ def document_phrase(text: str) -> str | None:
 
     """
 
-    match = _DOCUMENT_PHRASE.search(text)
+    match = _WORDS.DOCUMENT_PHRASE.search(text)
     return " ".join(match.group(1).split()) if match else None
 
 
@@ -288,7 +283,6 @@ def term_pattern(
             body = rf"{body}(?!\w)"
 
     return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
-
 
 
 def _reply_json(reply: str) -> dict:

@@ -93,6 +93,7 @@ from kilin.defaults import (
     require_default_nonnegative_int,
     require_default_strings,
 )
+from kilin.languages import MESSAGES
 from kilin.retrievals.code_graph import (
     CodeEntity,
     CodeGraph,
@@ -111,6 +112,8 @@ __all__ = [
     "names_code",
     "plan_context_expansion",
 ]
+
+_WORDS: Final = MESSAGES.document_names
 
 
 # Functions, methods and constructors of every built-in code language.
@@ -197,8 +200,6 @@ _DOCUMENTATION_WORDS = require_default_lowercase_words(
 _DOCUMENTATION_KIND_PREFIXES = ("markdown_", "notebook_", "text_", "pdf_")
 _CLASS_KINDS = kinds.CLASS_KINDS
 _WORD = re.compile(r"[A-Za-z0-9]+")
-# Words used in plain prose that introduce a code name ("the reply method").
-_CODE_NOUNS = ("function", "method", "class")
 
 
 @dataclass(frozen=True, slots=True)
@@ -994,7 +995,7 @@ def _mentions_tests(query_text: str) -> bool:
     """
 
     return any(
-        word in {"test", "tests", "tested", "testing"}
+        word in _WORDS.TEST_WORDS
         for word in _identifier_words(query_text)
     )
 
@@ -1244,7 +1245,7 @@ def _marked_as_code(query_text: str, leaf: str) -> bool:
     """
 
     name = re.escape(leaf)
-    nouns = "|".join(_CODE_NOUNS)
+    nouns = "|".join(_WORDS.CODE_NOUNS)
     patterns = (
         rf"`{name}(\(\))?`",
         rf"(?<![A-Za-z0-9_.]){name}\s*\(",

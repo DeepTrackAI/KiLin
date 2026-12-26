@@ -162,6 +162,7 @@ import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
 from kilin._citation_text import remove_history_citations
+from kilin.languages import MESSAGES
 from kilin._model_completion import (
     extract_thinking,
     require_complete_reply,
@@ -213,6 +214,8 @@ __all__ = [
     "turn_representation",
 ]
 
+_WORDS: Final = MESSAGES.routing
+
 # The operational state that decides KíLín's execution flow. Only
 # answering exists; later states (for example agentic workflows) would be
 # added here, and no state transitions exist yet.
@@ -256,80 +259,11 @@ _SHORT_QUESTION_MAX_WORDS: Final[int] = require_default_int(
 _REFERS_BACK: Final[re.Pattern[str]] = require_default_pattern(
     _ANSWERING_DEFAULTS, "REFERS_BACK_PATTERN", "ANSWERING", flags=re.I
 )
-# A sentence that only tells something: "We use the 532 nm laser.", "The laser
-# is broken." One that wants something, or a part of a sentence, is a request.
-_TELLS: Final[re.Pattern[str]] = re.compile(
-    r"(?:(?:ok|okay|yes|no|well|so|also|and|but|now|then|thanks)\b[,.]?\s+)*"
-    r"(?:(?:i|we|he|she|it|they)(?:['\u2019](?:ve|re|m|s|ll))?\s+"
-    r"(?:(?:now|also|always|never|only|just|all|both|have|has|had|will|do"
-    r"|does|did|are|am|is|not)\s+)*+"
-    r"(?!(?:want|need|like|wish|wonder(?:ing)?|hope|expect|ask|require"
-    r"|request|prefer|should|could|would|must|may|might|shall|can(?:not)?"
-    r"|look(?:ing)?|interested|going|curious|(?:un)?sure|forg[eo]t|know"
-    r"|remember|understand|to|(?:an?|one|some|another)\s+(?:questions?"
-    r"|requests?|favou?r))\b|(?:ca|do|did)n['\u2019]t\b)[a-z\d]"
-    r"|(?:the|my|our|their|his|her|its|this|that|these|those|there|all|each"
-    r"|every|both|no|an?)\b"
-    r"(?:(?!\b(?:that|which|who|whose|where|when|if)\b)[^,;:()])*?"
-    r"\s(?:is|are|was|were|has|have|had|does|do|did|will|holds|applies"
-    r"|means|comes|goes|takes|gives|contains|begins|belongs|lasts)\b)",
-    re.I,
-)
 # A tool that works on an earlier answer is not meant by a question that
 # names a file and says nothing about earlier answers ("In Figure 1G of
 # smith20.pdf, what does 79.7 represent?").
 _NAMED_FILE: Final[re.Pattern[str]] = re.compile(
     r"\b[\w.-]+\.(?:pdf|md|txt|docx?|py|ipynb|m|json|js|html?|r)\b", re.I
-)
-_EARLIER_ANSWER: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:you|your|cited|quoted|listed|answer|answers|previous|earlier"
-    r"|above|just|that|this|these|those|them)\b",
-    re.I,
-)
-# Wording that tells whether a request has a text to work on (see
-# ``_without_text``). A statement ("We use the 532 nm laser."), a question
-# and a lasting wish ("In all texts, ...") are no requests: they begin with
-# one of these words, or have an auxiliary verb near their beginning.
-_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"^\W*(?>(?:(?:good\s+(?:morning|afternoon|evening)|hi|hello|please|now"
-    r"|then|next|also|and|ok(?:ay)?|so)\b\W*)*)"
-    r"(?:(?:can|could|would|will)\s+(?:you|we|i)\s+(?:please\s+)?"
-    r"(?:have\s+)?|let(?:'s|\s+us)\s+|(?:i|we)\s+need\s+"
-    r"|i\s+(?:want|would\s+like)\s+|(?:i|we)'d\s+like\s+"
-    r"|what\s+would\s+be\s+)?"
-    r"(?!(?:we|i|you|he|she|it|they|the|our|my|your|his|her|its|their|this"
-    r"|that|these|those|there|here|in|on|at|by|from|to|with|without|for|all"
-    r"|both|each|every|no|not|never|always|do|does|did|don|is|are|was|were"
-    r"|has|have|had|can|could|would|will|should|may|must|which|what|who"
-    r"|whose|when|where|why|how|if|because|since|although|as|but|or|yes"
-    r"|thanks?|only|use|avoid|keep|remember|note)\b)"
-    r"(?!(?:[\w-]+\s+){1,4}(?:am|is|are|was|were|has|have|had|will|should"
-    r"|must)\b)\w",
-    re.I,
-)
-# A quotation, words behind a colon, a further sentence or line, a list
-# that follows, or content given as "say that ...".
-_OWN_TEXT: Final[re.Pattern[str]] = re.compile(
-    r"[\"\u201c\u201d\u201e\u00ab\u00bb]"
-    r"|(?<!\w)['\u2018][^'\u2019\n]+['\u2019](?!\w)"
-    r"|:\s+\S|(?<!\bmax)(?<!\bmin)[.!?\u2026]\s+\S|\n\s*\S|\bfollowing\b"
-    r"|\b(?:say|stat|mention|tell|add|not)(?:e|s|es|ing)?\s+(?:\w+\s+){0,2}"
-    r"that\b",
-    re.I,
-)
-# A part of the text in hand ("the last sentence", "the wording").
-_TEXT_IN_HAND: Final[re.Pattern[str]] = re.compile(
-    r"\bthe\s+(?:(?:last|first|second|third|fourth|fifth|next|previous|final"
-    r"|whole|entire)\s+\w+|text|draft|wording|phrasing|style|tone|language)\b",
-    re.I,
-)
-# What can stand before the name of a text: "the", "our" with some words, or
-# "this", which means a text that is there.
-_DEFINITE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:the|my|our|your|its|their|his|her)\s+((?:[\w-]+\s+){0,4})$", re.I
-)
-_THIS: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:this|these)\s+(?:[\w-]+\s+)?$", re.I
 )
 # Common words are excluded from term matching but keep their configured
 # vocabulary independent of Python source code.
@@ -1586,7 +1520,8 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
     """
 
     new_about_file = bool(
-        _NAMED_FILE.search(question) and not _EARLIER_ANSWER.search(question)
+        _NAMED_FILE.search(question)
+        and not _WORDS.EARLIER_ANSWER.search(question)
     )
     excluded: dict[str, str] = {}
     report_wording = without_source_filenames(question)
@@ -1659,8 +1594,8 @@ def _without_text(
     ]
     if (
         not matches
-        or not _REQUEST.search(question)
-        or _OWN_TEXT.search(question)
+        or not _WORDS.REQUEST.search(question)
+        or _WORDS.OWN_TEXT.search(question)
     ):
         return False
     usable = [
@@ -1668,21 +1603,21 @@ def _without_text(
         if not item["skip"]
     ]
     if usable and (
-        refers_back(question) or _TEXT_IN_HAND.search(question)
+        refers_back(question) or _WORDS.TEXT_IN_HAND.search(question)
     ):
         return False
     named: set[str] = set()
     for match in matches:
-        if _THIS.search(question[:match.start()]):
+        if _WORDS.THIS.search(question[:match.start()]):
             return False
-        before = _DEFINITE.search(question[:match.start()])
+        before = _WORDS.DEFINITE.search(question[:match.start()])
         if before is not None:
             named |= _content_terms(before[1] + match[0])
     writes = {intent.intent_id, project.default_intent}
     return not any(
         named & _content_terms(_representation_text(item))
         for turn, item in usable
-        if _OWN_TEXT.search(str(getattr(turn, "question", "")))
+        if _WORDS.OWN_TEXT.search(str(getattr(turn, "question", "")))
         or (getattr(turn, "parameters", None) or {}).get("intent") in writes
     )
 
@@ -1865,7 +1800,7 @@ def states_something(sentence: str) -> bool:
 
     """
 
-    return "?" not in sentence and _TELLS.match(sentence) is not None
+    return "?" not in sentence and _WORDS.TELLS.match(sentence) is not None
 
 
 def search_text(

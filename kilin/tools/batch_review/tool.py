@@ -57,6 +57,7 @@ Examples
 from __future__ import annotations
 
 from kilin._evidence_provenance import _chunk_evidence
+from kilin.languages import MESSAGES
 from kilin.tools import partial_result
 from kilin.tools._shared.citations import (
     inspect_citations, link_worded_citations,
@@ -89,6 +90,7 @@ from kilin.tools import (
 )
 from kilin.tools._shared.term_filter import term_hits, term_label
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -113,6 +115,9 @@ __all__ = [
     "parse_settings",
     "run",
 ]
+
+_COMMON: Final = MESSAGES.common_words
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # What a part's notes say when it has nothing relevant.
 # Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
@@ -354,7 +359,7 @@ def run(
     if not reading.chunks:
         context.done("No indexed passages", evidence_count=0)
         summary["member_coverage"] = reading.coverage(())
-        return ToolResult("No indexed passages to read. " + reading.notice(()),
+        return ToolResult(_TEXTS.NO_PASSAGES + " " + reading.notice(()),
                           (), summary)
     passages = list(reading.chunks)
     ranked = reading.services.rank(request.text)
@@ -433,22 +438,20 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
-            f"Cancelled before reading {name}; no model calls were made.",
+            _WORDS.CANCELLED.format(name=name),
             (),
             summary,
         )
 
     if choice == PLAN_CHOICE_QUICK and terms and not hits:
         # No passage mentions the terms: answered without the model.
-        quoted = " or ".join(f"“{term}”" for term in terms)
+        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in terms)
         context.done(f"No passage mentions {quoted}", evidence_count=0)
         summary.update({"terms": list(terms), "term_hits": 0})
         return ToolResult(
-            f"No indexed passage selected for {name} mentions {quoted}; "
-            f"all {len(passages)} available "
-            "passages were checked for these words. Ask again and choose "
-            "Continue to read available passages for related wording. "
-            + reading.notice(()),
+            _WORDS.NOT_MENTIONED.format(
+                name=name, terms=quoted, number=len(passages))
+            + " " + reading.notice(()),
             (),
             summary,
         )
@@ -456,7 +459,7 @@ def run(
     if not runs:
         context.done("No fitting indexed passages", evidence_count=0)
         return ToolResult(
-            "No fitting indexed passages to read. " + reading.notice(()),
+            _TEXTS.NO_FITTING_PASSAGES + " " + reading.notice(()),
             (), summary,
         )
     reading.validate()
@@ -490,7 +493,7 @@ def run(
     if failures and not any(lines for _, lines in notes):
         return partial_result(
             ToolResult(
-                "No usable notes are available to answer.", (), summary,
+                _TEXTS.NO_USABLE_NOTES, (), summary,
             ),
             failures, completed=False,
         )
@@ -524,19 +527,14 @@ def run(
         citation_report.valid - {i + 1 for i in read}
     ))
     if choice == PLAN_CHOICE_QUICK or len(read) < len(passages):
-        answer += (
-            f"\n\n*Read {len(read)} of {len(passages)} passages of {name}"
-            + (
-                (
-                    f" (those that mention {' or '.join(terms)})."
-                    if terms
-                    else " (the most relevant ones)."
-                )
-                if choice == PLAN_CHOICE_QUICK
-                else " (reading coverage is incomplete)."
-            )
-            + "*"
-        )
+        which = _WORDS.INCOMPLETE
+        if choice == PLAN_CHOICE_QUICK:
+            which = (_WORDS.THOSE_WITH.format(
+                terms=f" {_COMMON.OR} ".join(terms))
+                if terms else _WORDS.MOST_RELEVANT)
+        text = _WORDS.READ.format(
+            read=len(read), number=len(passages), name=name, which=which)
+        answer += f"\n\n*{text}*"
     if notice:
         answer += "\n\n*" + notice + "*"
     summary.update(

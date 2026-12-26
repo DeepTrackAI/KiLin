@@ -105,6 +105,9 @@ from typing import Final
 import unicodedata
 
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
+
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _TEXTS
 
 __all__ = [
     "MATCH_FOUND",
@@ -120,6 +123,8 @@ __all__ = [
     "paper_identity",
 ]
 
+_WORDS: Final = DOCUMENTS.common_words
+
 MATCH_FOUND: Final[str] = "found"
 MATCH_PROBABLE: Final[str] = "probable"
 MATCH_MISSING: Final[str] = "missing"
@@ -129,15 +134,6 @@ MATCH_UNREADABLE: Final[str] = "unreadable"
 # "doi: 10.1371/journal.pone.0178798", or bare.
 _DOI: Final[re.Pattern[str]] = re.compile(
     r"\b(10\.\d{4,9}/[^\s\"<>]+)", flags=re.I
-)
-# A publisher cover sheet's list of other papers ("You may also like" ...
-# "This content was downloaded from IP address ..."), removed from the
-# first page so those papers do not match it; without the closing line,
-# the rest of the page is removed.
-_COVER_BOX: Final[re.Pattern[str]] = re.compile(
-    r"(?:you may also like|related content|recent citations|related "
-    r"articles)(?:.*?this content was downloaded from[^\n]*|.*)",
-    flags=re.I | re.S,
 )
 # How much text a cover box spans at most, in characters.
 _COVER_CHARACTERS: Final[int] = 3000
@@ -152,7 +148,7 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
 # Where the first author's name ends: a comma, a sentence end ("Smith J.
 # Title"), "&" or "and" before a second author, or an APA year "(2020)".
 _AUTHOR_END: Final[re.Pattern[str]] = re.compile(
-    r",|\.\s|\s&\s|\sand\s|\s\("
+    rf",|\.\s|\s&\s|\s{_WORDS.AND}\s|\s\("
 )
 # Initials after a surname ("M", "MP", "Y.-W.", "J.A.").
 _INITIALS: Final[re.Pattern[str]] = re.compile(r"[A-Z][A-Z.\-]{0,5}")
@@ -301,7 +297,7 @@ def paper_identity(
 
     first_page = "\n".join(chunk.text for chunk in passages)
     start = first_page[: rules.first_characters + _COVER_CHARACTERS]
-    first_page = _COVER_BOX.sub(" ", start, count=1)
+    first_page = _PAPER.COVER_BOX.sub(" ", start, count=1)
     first_page = first_page[: rules.first_characters]
     title, authors = _metadata(file)
 
@@ -389,12 +385,12 @@ def match_reference(
     if not candidates and len(words) < rules.entry_words_min:
         return ReferenceMatch(
             position, entry, MATCH_UNREADABLE, None, 0.0,
-            "too short to identify",
+            _TEXTS.TOO_SHORT,
         )
 
     if not candidates:
         return ReferenceMatch(
-            position, entry, MATCH_MISSING, None, 0.0, "no matching file"
+            position, entry, MATCH_MISSING, None, 0.0, _TEXTS.NO_FILE
         )
 
     candidates.sort(
@@ -449,10 +445,8 @@ def settle_duplicates(
             match = replace(
                 match,
                 status=MATCH_PROBABLE,
-                reason=(
-                    f"{match.reason}; another reference matches this file "
-                    f"better ({kept.position})"
-                ),
+                reason=_TEXTS.BETTER_MATCH.format(
+                    reason=match.reason, number=kept.position),
             )
         settled.append(match)
     return tuple(settled)
@@ -494,7 +488,7 @@ def _candidate(
         author = _flat(surname) in _flat(paper.authors + paper.first_page)
 
     if author and _same_citation(entry, paper.first_page):
-        return MATCH_FOUND, 1.0, "journal citation and first author", (
+        return MATCH_FOUND, 1.0, _TEXTS.BY_CITATION, (
             paper.path
         )
 
@@ -506,7 +500,7 @@ def _candidate(
         title = set(_words(paper.title, rules))
         score = len(title & words) / len(title)
         found, probable, what = (
-            rules.title_found, rules.title_probable, "title"
+            rules.title_found, rules.title_probable, _TEXTS.TITLE
         )
     else:
         if not words:
@@ -515,25 +509,25 @@ def _candidate(
             words
         )
         found, probable, what = (
-            rules.page_found, rules.page_probable, "first page"
+            rules.page_found, rules.page_probable, _TEXTS.FIRST_PAGE
         )
 
     if score >= found and author is not False:
         reason = (
-            f"{what} and first author" if author
-            else f"{what} (first author not identified)"
+            _TEXTS.WITH_AUTHOR.format(what=what) if author
+            else _TEXTS.WITHOUT_AUTHOR.format(what=what)
         )
         return MATCH_FOUND, score, reason, paper.path
 
     if score >= found:
         return (
             MATCH_PROBABLE, score,
-            f"{what}; first author differs (another version?)", paper.path,
+            _TEXTS.OTHER_AUTHOR.format(what=what), paper.path,
         )
 
     if score >= probable and author:
         return (
-            MATCH_PROBABLE, score, f"part of the {what} and first author",
+            MATCH_PROBABLE, score, _TEXTS.IN_PART.format(what=what),
             paper.path,
         )
 

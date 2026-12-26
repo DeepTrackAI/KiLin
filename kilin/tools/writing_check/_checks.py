@@ -69,6 +69,7 @@ from typing import Final
 
 from . import _configuration as _config
 from ._document import Document, Paragraph
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "LEVEL_CONSISTENCY",
@@ -92,10 +93,6 @@ _ACRONYM: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w-])(?P<short>[a-z]?[A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)s?(?![\w-])"
 )
 _PIECES: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][a-z]*|[A-Z]+")
-# Small words a definition's initials may skip ("rate of change (ROC)").
-_SKIPPED_WORDS: Final[frozenset[str]] = frozenset({
-    "of", "and", "the", "for", "in", "to", "a", "an", "with", "on", "by",
-})
 _WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
 # Not words for the terms check: URLs, file names and code names
 # ("example.org/page", "run_model.py", "model2", "loadData").
@@ -104,12 +101,6 @@ _CODE: Final[re.Pattern[str]] = re.compile(
 )
 _REPEATED: Final[re.Pattern[str]] = re.compile(
     r"\b(?P<word>[A-Za-z]+)\s+(?P=word)\b", re.IGNORECASE
-)
-# Repeated words that can be correct ("that that", "had had").
-_REPEAT_ALLOWED: Final[frozenset[str]] = frozenset({"that", "had", "is"})
-_SENTENCE_END: Final[re.Pattern[str]] = re.compile(
-    r"(?<=[.!?])(?<!\bet al\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bFig\.)"
-    r"(?<!\bEq\.)(?<!\bRef\.)(?<!\bvs\.)\s+(?=[A-Z0-9\[(])"
 )
 # A caption is often a list of panels or phrases ("a The model; b The
 # fit"), so the length rule counts each part between ".", ";" and ":".
@@ -253,7 +244,7 @@ def _abstract_paragraphs(document: Document) -> frozenset[int]:
         index for index, paragraph in enumerate(document.paragraphs)
         if paragraph.section is not None
         and document.sections[paragraph.section].title.casefold()
-        == "abstract"
+        == _PAPER.ABSTRACT
     )
 
 
@@ -306,9 +297,9 @@ def _acronyms(
                         findings.append(make_finding(
                             paragraphs, index, LEVEL_CONSISTENCY, "acronym",
                             f"{definition} ({short})", short,
-                            f"{short} is already defined (line "
-                            f"{_line_of(paragraphs, *defined[short], short)}"
-                            "); use the acronym alone.",
+                            _WORDS.DEFINED_AGAIN.format(
+                                short=short, line=_line_of(
+                                    paragraphs, *defined[short], short)),
                             max(0, match.start() - len(definition) - 2),
                         ))
                     else:
@@ -319,15 +310,14 @@ def _acronyms(
             if short not in defined:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", f"{short} is never defined; spell it out at first "
-                    "use.", offset,
+                    "", _WORDS.NOT_DEFINED.format(short=short), offset,
                 ))
             elif (index, offset) < defined[short]:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", f"{short} is used before its definition (line "
-                    f"{_line_of(paragraphs, *defined[short], short)}); "
-                    "define it here.", offset,
+                    "", _WORDS.DEFINED_LATER.format(
+                        short=short, line=_line_of(
+                            paragraphs, *defined[short], short)), offset,
                 ))
     return long_forms, findings
 
@@ -394,7 +384,8 @@ def _initials_match(words: str, short: str) -> bool:
     # "single-particle tracking (SPT)", "non-negative matrix
     # factorization (NMF)".
     initials = [
-        (piece[0].casefold(), part > 0 or piece.casefold() in _SKIPPED_WORDS)
+        (piece[0].casefold(),
+         part > 0 or piece.casefold() in _PAPER.SKIPPED_WORDS)
         for word in words.split()
         for part, text in enumerate(word.split("-"))
         for piece in _PIECES.findall(text)
@@ -530,7 +521,7 @@ def _terms(
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_CONSISTENCY, "term",
                     match.group(0), preferred,
-                    f"the document mostly writes “{preferred}”.",
+                    _WORDS.OTHER_TERM.format(term=preferred),
                     match.start(),
                 ))
     return forms, findings
@@ -573,7 +564,7 @@ def _spelling(
         make_finding(
             paragraphs, index, LEVEL_CONSISTENCY, "spelling",
             found.group(0), _same_case(found.group(0), other),
-            f"the document uses {spelling} spelling.", found.start(),
+            _WORDS.OTHER_SPELLING.format(spelling=spelling), found.start(),
         )
         for variant, index, found, other in hits if variant != spelling
     ]
@@ -658,7 +649,7 @@ def _promotional(paragraphs: Sequence[Paragraph]) -> list[Finding]:
         make_finding(
             paragraphs, index, LEVEL_STYLE, "promotional word",
             match.group(0), "",
-            "promotional; let the results show it, or remove it.",
+            _WORDS.PROMOTIONAL,
             match.start(),
         )
         for index, paragraph in enumerate(paragraphs)
@@ -685,12 +676,12 @@ def _repeated(paragraphs: Sequence[Paragraph]) -> list[Finding]:
     return [
         make_finding(
             paragraphs, index, LEVEL_GRAMMAR, "repeated word",
-            match.group(0), match["word"], "the word is written twice.",
+            match.group(0), match["word"], _WORDS.TWICE,
             match.start(),
         )
         for index, paragraph in enumerate(paragraphs)
         for match in _REPEATED.finditer(paragraph.text)
-        if match["word"].casefold() not in _REPEAT_ALLOWED
+        if match["word"].casefold() not in _PAPER.REPEAT_ALLOWED
     ]
 
 
@@ -713,7 +704,7 @@ def sentences(text: str) -> list[tuple[int, str]]:
 
     found = []
     offset = 0
-    for sentence in _SENTENCE_END.split(text):
+    for sentence in _PAPER.SENTENCE_END.split(text):
         start = text.find(sentence, offset)
         if start < 0:
             start = offset
@@ -750,7 +741,7 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_STYLE, "long sentence",
                     " ".join(words[:_SENTENCE_START_WORDS]), "",
-                    f"{len(words)} words; consider splitting it.",
+                    _WORDS.LONG_SENTENCE.format(count=len(words)),
                     start,
                 ))
     return findings

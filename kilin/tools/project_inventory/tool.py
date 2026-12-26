@@ -68,9 +68,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Final
 
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
+from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -86,64 +87,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-# Words that name file types, mapped to suffixes.
-_TYPE_WORDS: Final[dict[str, tuple[str, ...]]] = {
-    "pdf": (".pdf",),
-    "pdfs": (".pdf",),
-    "markdown": (".md",),
-    "readme": (".md",),
-    "readmes": (".md",),
-    "txt": (".txt",),
-    "doc": (".doc",),
-    "docx": (".docx",),
-    "latex": (".tex",),
-    "tex": (".tex",),
-    "bib": (".bib",),
-    "bibtex": (".bib",),
-    "bbl": (".bbl",),
-    "bibliographies": (".bib", ".bbl"),
-    "notebook": (".ipynb",),
-    "notebooks": (".ipynb",),
-    "python": (".py",),
-    "matlab": (".m",),
-    "script": (".py", ".m", ".js", ".r"),
-    "scripts": (".py", ".m", ".js", ".r"),
-    "javascript": (".js",),
-    "js": (".js",),
-    "json": (".json",),
-    "html": (".html",),
-    "webpage": (".html",),
-    "webpages": (".html",),
-}
-# How the answer names each suffix.
-_TYPE_NAMES: Final[dict[str, str]] = {
-    ".pdf": "PDF",
-    ".md": "Markdown",
-    ".txt": "text",
-    ".doc": "Word",
-    ".docx": "Word",
-    ".tex": "LaTeX",
-    ".bib": "BibTeX",
-    ".bbl": "LaTeX bibliography",
-    ".ipynb": "notebook",
-    ".py": "Python",
-    ".m": "MATLAB",
-    ".js": "JavaScript",
-    ".json": "JSON",
-    ".html": "HTML",
-    ".r": "R",
-}
-# Questions about files that could not be read list only those files.
-_UNREADABLE_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(no (searchable )?text|not (been )?indexed|unindexed|failed|"
-    r"could ?n[o']t be read|unreadable|missing text|empty)\b",
-    flags=re.I,
-)
-# Questions with these words get a file list even when not narrowed.
-_LIST_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(list|which|what files|show|name|names|enumerate)\b", flags=re.I
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,20 +160,17 @@ def file_types_in(question: str) -> tuple[str, ...]:
     found: list[str] = []
     text = question.casefold()
 
-    # "text" alone is too common ("searchable text"); "text files" counts.
-    if re.search(r"\btext files?\b", text):
+    if _WORDS.TEXT_FILES.search(text):
         found.append(".txt")
-    # "word" alone is too common ("the word MRI"); "Word files" counts.
-    if re.search(r"\bword (?:files?|documents?|docs?)\b", text):
+    if _WORDS.WORD_FILES.search(text):
         found.extend((".doc", ".docx"))
-    # "r" alone is too common; "R files" and "R scripts" count.
-    if re.search(r"\br (?:files?|scripts?|code)\b", text):
+    if _WORDS.R_FILES.search(text):
         found.append(".r")
 
     for word in re.findall(r"\.?[a-z]+", text):
-        if word.startswith(".") and word in _TYPE_NAMES:
+        if word.startswith(".") and word in _WORDS.TYPE_NAMES:
             found.append(word)
-        for suffix in _TYPE_WORDS.get(word.lstrip("."), ()):
+        for suffix in _WORDS.TYPE_WORDS.get(word.lstrip("."), ()):
             found.append(suffix)
 
     return tuple(dict.fromkeys(found))
@@ -269,7 +209,8 @@ def run(
 
     types = file_types_in(request.question)
     named_folders = _named_folders(request.question, _folders(files))
-    unreadable_question = bool(_UNREADABLE_WORDS.search(request.question))
+    unreadable_question = bool(
+        _WORDS.UNREADABLE_WORDS.search(request.question))
     if unreadable_question:
         # The "No searchable text" section already lists them.
         selected = unsearchable
@@ -282,7 +223,7 @@ def run(
         ]
 
     lines = [_headline(files, unsearchable)]
-    lines += ["", "**By type**", ""]
+    lines += ["", _WORDS.BY_TYPE, ""]
     lines += [
         f"- {_type_name(suffix)}: {count}"
         for suffix, count in type_counts.most_common()
@@ -291,12 +232,12 @@ def run(
         lines += _folder_lines(files, folder_counts, settings.max_folders)
     if unsearchable:
         names = short_names(files)
-        lines += ["", "**No searchable text**", ""]
+        lines += ["", _WORDS.WITHOUT_TEXT, ""]
         lines += [f"- {names[path]}" for path in unsearchable]
 
     narrowed = bool(types or named_folders)
     if not unreadable_question and (
-        narrowed or _LIST_WORDS.search(request.question)
+        narrowed or _WORDS.LIST_WORDS.search(request.question)
     ):
         names = short_names(files)
         title = _selection_title(types, named_folders)
@@ -304,17 +245,18 @@ def run(
         for path in selected[: settings.max_listed]:
             size = _size(sizes.get(path))
             count = parts.get(path, 0)
-            note = f"{count} parts" if count else "no searchable text"
+            note = (_WORDS.PARTS.format(number=count) if count
+                    else _WORDS.NOT_SEARCHABLE)
             lines.append(f"- {names[path]} ({note}{size})")
         if len(selected) > settings.max_listed:
             lines.append(
-                f"- and {len(selected) - settings.max_listed} more"
+                _WORDS.MORE_FILES.format(
+                    number=len(selected) - settings.max_listed)
             )
 
     lines += [
         "",
-        "Counts are of files KíLín selected for this project; a folder of "
-        "PDFs can hold tutorials as well as papers.",
+        _WORDS.NOTE,
     ]
 
     summary: dict[str, object] = {
@@ -356,16 +298,13 @@ def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
 
     """
 
-    total = len(files)
-    noun = "file" if total == 1 else "files"
-    line = f"This project has **{total} source {noun}**"
+    number = counted(len(files), _WORDS.SOURCE_FILES)
     if unsearchable:
-        return (
-            f"{line}; {total - len(unsearchable)} have searchable text and "
-            f"{len(unsearchable)} do not."
-        )
+        return _WORDS.SOME_SEARCHABLE.format(
+            files=number, searchable=len(files) - len(unsearchable),
+            others=len(unsearchable))
 
-    return f"{line}, all with searchable text."
+    return _WORDS.ALL_SEARCHABLE.format(files=number)
 
 
 def _folder_lines(
@@ -389,7 +328,7 @@ def _folder_lines(
 
     """
 
-    lines = ["", "**By folder**", ""]
+    lines = ["", _WORDS.BY_FOLDER, ""]
     for folder, count in folder_counts.most_common(max_folders):
         kinds = Counter(
             _type_name(path.suffix.lower())
@@ -397,11 +336,11 @@ def _folder_lines(
             if _folder(path) == folder
         )
         detail = ", ".join(f"{n} {kind}" for kind, n in kinds.items())
-        lines.append(f"- {folder or '(top level)'}: {count} ({detail})")
+        lines.append(f"- {folder or _WORDS.TOP_LEVEL}: {count} ({detail})")
 
     if len(folder_counts) > max_folders:
         lines.append(
-            f"- and {len(folder_counts) - max_folders} more folders"
+            _WORDS.MORE_FOLDERS.format(number=len(folder_counts) - max_folders)
         )
 
     return lines
@@ -426,11 +365,14 @@ def _selection_title(
 
     """
 
-    words = [", ".join(_type_name(suffix) for suffix in types), "files"]
+    names = ", ".join(_type_name(suffix) for suffix in types)
+    title = (_WORDS.FILES_OF_TYPE.format(types=names) if names
+             else _WORDS.FILES)
     if named_folders:
-        words.append("in " + ", ".join(named_folders))
+        title = _WORDS.IN_FOLDERS.format(
+            files=title, folders=", ".join(named_folders))
 
-    return " ".join(word for word in words if word)
+    return title
 
 
 def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
@@ -512,7 +454,7 @@ def _type_name(suffix: str) -> str:
 
     """
 
-    return _TYPE_NAMES.get(suffix, suffix or "no extension")
+    return _WORDS.TYPE_NAMES.get(suffix, suffix or _WORDS.NO_ENDING)
 
 
 def _size(size: int | None) -> str:

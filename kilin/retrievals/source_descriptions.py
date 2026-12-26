@@ -54,36 +54,13 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 
 __all__ = ["described_sources"]
 
-# Nouns that end a description of one document.
-_NOUN: Final[str] = (
-    r"(?:paper|article|study|work|publication|preprint|manuscript|version"
-    r"|framework|software|toolbox|toolkit)"
-)
-# An article, preposition or verb after "this" or "that" makes it a
-# pronoun ("identify this as a synthetic study", "is that a study?"),
-# not a determiner.
-_NOT_NOMINAL: Final[str] = (
-    r"(?:a|an|the|as|is|was|are|were|be|to|for|with|from|by|into|than"
-    r"|like)"
-)
-# "the 2017 paper", "the earlier BRAPH framework", "this deep learning
-# article": a determiner, up to four words, and a document noun.
-_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:the|that|this)\s+(?!{_NOT_NOMINAL}(?![\w-]))"
-    rf"(?P<words>(?:[\w-]+\s+){{1,4}}?){_NOUN}\b",
-    re.IGNORECASE,
-)
-# "the paper from 2017", "that study published in 2019"; not "which
-# paper from 2024", a search among the papers.
-_YEAR_AFTER: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:the|that|this)\s+{_NOUN}\s+(?:from|of|in|published\s+in)\s+"
-    r"(?P<year>(?:19|20)\d\d)\b",
-    re.IGNORECASE,
-)
+_WORDS: Final = MESSAGES.document_names
+
 _YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:19|20)\d\d$")
 # Recognize an explicitly mentioned versioned title, with or without
 # a space before the version ("BRAPH 2", "BRAPH2"). Match the start
@@ -95,18 +72,6 @@ _VERSION_NAME: Final[re.Pattern[str]] = re.compile(
 # An author-year file name: "smith2017", "patil25deep".
 _STEM_YEAR: Final[re.Pattern[str]] = re.compile(
     r"^[a-z]+(?P<year>\d{4}|\d{2})(?![0-9])"
-)
-# Words that order sources by year instead of describing one.
-_OLDEST: Final[frozenset[str]] = frozenset(
-    {"earlier", "original", "first", "previous", "older", "old"}
-)
-_NEWEST: Final[frozenset[str]] = frozenset(
-    {"later", "newer", "latest", "new", "recent", "updated"}
-)
-# Words that describe no particular source.
-_IGNORED: Final[frozenset[str]] = frozenset(
-    {"a", "an", "the", "of", "on", "in", "about", "for", "and", "same",
-     "other", "whole", "main", "entire", "one", "two", "both", "each"}
 )
 
 
@@ -164,10 +129,11 @@ def _description_mentions(
     cards = {path: card for path, card in cards.items()
              if document_candidate(path)}
     matches = []
-    for pattern in (_DESCRIPTION, _YEAR_AFTER):
+    for pattern in (_WORDS.DESCRIPTION, _WORDS.YEAR_AFTER):
         for match in pattern.finditer(question):
             words = (_tokens(match.group("words"))
-                     if pattern is _DESCRIPTION else [match.group("year")])
+                     if pattern is _WORDS.DESCRIPTION
+                     else [match.group("year")])
             candidates = _resolve_candidates(words, cards)
             if candidates is not None:
                 matches.append((*match.span(), tuple(candidates)))
@@ -203,13 +169,14 @@ def _resolve_candidates(
     """
 
     order = (
-        "oldest" if _OLDEST & set(words)
-        else "newest" if _NEWEST & set(words) else None
+        "oldest" if _WORDS.OLDEST & set(words)
+        else "newest" if _WORDS.NEWEST & set(words) else None
     )
     years = [word for word in words if _YEAR.match(word)]
     title_words = [
         word for word in words
-        if word not in _OLDEST | _NEWEST | _IGNORED and word not in years
+        if word not in _WORDS.OLDEST | _WORDS.NEWEST | _WORDS.IGNORED
+        and word not in years
     ]
     if not years and not title_words:
         return None

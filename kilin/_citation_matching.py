@@ -68,13 +68,15 @@ import unicodedata
 
 from kilin._citation_text import _citation_spans, _prose_blocks
 from kilin.answering import _content_terms
-from kilin.tools._shared.report_numbers import _TENS, _UNITS, _WORD
-from kilin.tools._shared.sentences import _ABBREVIATIONS
+from kilin.languages import DOCUMENTS
 
 __all__ = [
     "add_missing_citations", "citation_start", "matching_passages",
     "remove_passage_list", "statement_terms",
 ]
+
+_NUMBERS: Final = DOCUMENTS.number_words
+_COMMON: Final = DOCUMENTS.common_words
 
 # Words and numbers that a statement must have to be compared.
 _MIN_TERMS: Final[int] = 3
@@ -92,13 +94,6 @@ _TIE: Final[float] = 0.05
 _LIST_OF_ALL: Final[int] = 5
 # What stands between the numbers of such a list, and before the first one.
 _LIST_SIGNS: Final[str] = " \t\r\n,;.&*+-\u2022"
-# "Every tenth file". "First" and "second" mostly stand for an order.
-_ORDINALS: Final[dict[str, int]] = {
-    word: number for number, word in enumerate((
-        "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
-        "tenth", "eleventh", "twelfth"), 3)}
-_ORDINAL: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:{'|'.join(_ORDINALS)})\b", re.I)
 # A word divided at the end of a line, as in the text of many PDFs.
 _DIVIDED: Final[re.Pattern[str]] = re.compile(r"(\w)-[ \t]*\n\s*(\w)")
 
@@ -123,7 +118,7 @@ _CODE_OR_FORMULA: Final[re.Pattern[str]] = re.compile(
 # What can close a sentence after its punctuation: quotes, brackets, markup.
 _CLOSING: Final[str] = r"[\"'\u201d\u2019)\]*_]*"
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
-    "".join(rf"(?<!\b{word})" for word in _ABBREVIATIONS)
+    "".join(rf"(?<!\b{word})" for word in _COMMON.ABBREVIATIONS)
     + rf"[.!?]+{_CLOSING}(?=\s)"
 )
 _PUNCTUATION: Final[re.Pattern[str]] = re.compile(
@@ -219,18 +214,18 @@ def statement_terms(text: str) -> frozenset[str]:
 
     text = unicodedata.normalize("NFKC", text)
     numbers = _numbers(text)
-    for match in _WORD.finditer(text):
-        if match[0].lower() != "one":
+    for match in _NUMBERS.WORD.finditer(text):
+        if match[0].lower() != _NUMBERS.ONE:
             numbers.add(str(
-                _UNITS[match["unit"].lower()] if match["unit"]
-                else _TENS[match["tens"].lower()]
-                + _UNITS.get((match["ones"] or "").lower(), 0)))
-    numbers.update(str(_ORDINALS[match[0].lower()])
-                   for match in _ORDINAL.finditer(text))
-    words = _content_terms(re.sub(r"[_-]", " ", _ORDINAL.sub(
-        " ", _WORD.sub(" ", text))))
+                _NUMBERS.UNITS[match["unit"].lower()] if match["unit"]
+                else _NUMBERS.TENS[match["tens"].lower()]
+                + _NUMBERS.UNITS.get((match["ones"] or "").lower(), 0)))
+    numbers.update(str(_NUMBERS.ORDINALS[match[0].lower()])
+                   for match in _NUMBERS.ORDINAL.finditer(text))
+    words = _content_terms(re.sub(r"[_-]", " ", _NUMBERS.ORDINAL.sub(
+        " ", _NUMBERS.WORD.sub(" ", text))))
     return frozenset(
-        re.sub(r"(?<=\w\w\w)(?:ing|ed|es|s)$", "", word.lower())
+        _COMMON.ENDINGS.sub("", word.lower())
         for word in words
         if not word[0].isdigit()
     ) | numbers

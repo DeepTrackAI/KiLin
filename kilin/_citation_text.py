@@ -29,18 +29,23 @@ from __future__ import annotations
 from collections.abc import Iterator
 import re
 
+from kilin.languages import MESSAGES
+
 __all__ = ["count_citation_placeholders", "remove_history_citations"]
 
-# Citation numbers are local to the answer that originally used them.
-_WORD = r"(?:sources?|src)"
+_WORDS: Final = MESSAGES.citations
+_COMMON: Final = MESSAGES.common_words
+
 _NUMBERS = r"\d+(?:[ \t]*(?:,|[-\u2013\u2014])[ \t]*\d+)*"
 _WORDED = (
-    rf"{_WORD}[ \t]*:?[ \t]*(?:\d+(?:[ \t]*"
-    rf"(?:,|and|&|[-\u2013\u2014])[ \t]*(?:{_WORD}[ \t]*)?\d+)*)?"
+    rf"{_WORDS.SOURCE_WORD}[ \t]*:?[ \t]*(?:\d+(?:[ \t]*"
+    rf"(?:,|{_COMMON.AND}|&|[-\u2013\u2014])[ \t]*"
+    rf"(?:{_WORDS.SOURCE_WORD}[ \t]*)?\d+)*)?"
 )
 _CITATION_PATTERN = rf"\[[ \t]*(?:{_NUMBERS}|{_WORDED})[ \t]*\]"
 _CITATION = re.compile(_CITATION_PATTERN, re.I)
-_PLACEHOLDER = re.compile(rf"\[[ \t]*{_WORD}[ \t]*:?[ \t]*\]", re.I)
+_PLACEHOLDER = re.compile(
+    rf"\[[ \t]*{_WORDS.SOURCE_WORD}[ \t]*:?[ \t]*\]", re.I)
 _FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.M)
 _LABEL = r"(?:[^\[\]\\\n]|\\[^\n]|\[[^\[\]\n]*\])*"
 _DESTINATION = r"(?:[^()\\\n]|\\[^\n]|\([^()\n]*\))*"

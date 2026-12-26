@@ -52,8 +52,8 @@ import re
 from typing import Final
 
 from kilin.about_chat import (
-    COVERED, DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY,
-    THIS_CHAT, TOPIC, ChatQuestion, about_chat,
+    DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY, THIS_CHAT,
+    TOPIC, ChatQuestion, about_chat,
 )
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
@@ -66,6 +66,7 @@ from kilin.conversation_outline import (
     outline_conversation, remembered_lines,
 )
 from kilin.conversations import ConversationStore
+from kilin.languages import MESSAGES, counted
 from kilin.topic_turns import (
     SavedChat, SavedTurn, choose_turns, is_about, passage_about,
 )
@@ -81,6 +82,9 @@ __all__ = [
     "ABOUT_THE_CHAT", "ChatAnswer", "ChatReference", "answer_from_chats",
 ]
 
+_WORDS: Final = MESSAGES.about_chat
+_TEXTS: Final = MESSAGES.chat_answers
+
 # Intent that is saved with such an answer. No project type has it, so the
 # router never chooses it, and the conversation memory does not keep the turn.
 ABOUT_THE_CHAT: Final[Intent] = Intent(
@@ -95,30 +99,6 @@ ABOUT_THE_CHAT: Final[Intent] = Intent(
 # Lines of one answer. An outline can be much longer, and an answer goes into
 # the history of the next question.
 _MOST_LINES: Final[int] = 60
-_NOT_SEARCHED: Final[str] = "The documents were not searched."
-# "What do you remember about the laser?" does not say anything about it.
-_RECALLS: Final[re.Pattern[str]] = re.compile(
-    r"\byou (?:still )?(?:remember|recall)\b", re.I)
-_TITLES: Final[dict[str, str]] = {
-    COVERED: "Topics in {place}",
-    OPEN: "Not answered in {place}",
-    SUMMARY: "Outline of {place}",
-    DECIDED: "Always remembered in {place}",
-    REMEMBERED: "Always remembered in {place}",
-}
-_ALWAYS: Final[str] = "Always remembered"
-_NOTHING: Final[str] = (
-    "You have not asked me to remember anything in {place} yet.\n\n"
-    "To do so, write it in a message, for example \u201cFrom now on, give "
-    "all lengths in micrometres.\u201d, or click **Remember this** below a "
-    "message or an answer."
-)
-_ASKED: Final[str] = "This is what you asked KíLín to remember."
-_PLACES: Final[dict[str, str]] = {
-    THIS_CHAT: "this chat",
-    OTHER_CHATS: "the other chats",
-    PROJECT: "this project",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,10 +226,10 @@ class ChatAnswer:
 
         quotes = sum(not item.remembered for item in self.references)
         if self.question.kind == TOPIC and quotes:
-            return f"Quoting {_counted(quotes, 'question')}"
+            return f"Quoting {counted(quotes, _TEXTS.QUESTIONS)}"
         if self.question.kind in (TOPIC, DECIDED, REMEMBERED):
             return "Reading what to remember"
-        return f"Reading the outline of {_PLACES[self.where]}"
+        return f"Reading the outline of {_TEXTS.PLACES[self.where]}"
 
     def record(self) -> dict[str, object]:
         """Describe the answer as it is saved with its turn.
@@ -281,26 +261,6 @@ class ChatAnswer:
             "about_chat": self.record(),
             "chat_references": [item.record() for item in self.references],
         }
-
-
-def _counted(number: int, name: str) -> str:
-    """Count things in words.
-
-    Parameters
-    ----------
-    number: int
-        How many there are.
-    name: str
-        Name of one of them.
-
-    Returns
-    -------
-    str
-        Such as ``1 chat`` or ``3 chats``.
-
-    """
-
-    return f"{number} {name}{'' if number == 1 else 's'}"
 
 
 def _saved_chat(
@@ -343,7 +303,7 @@ def _saved_chat(
         *(entry for topic in outline.topics for entry in topic.entries
           if about_chat(entry.question) is None
           and recall_topic(entry.question) is None
-          and not _RECALLS.search(entry.question)),
+          and not _WORDS.RECALLS_IT.search(entry.question)),
         *outline.confirmed,
     ]
     quotable = []
@@ -515,13 +475,14 @@ def _always_remembered(
     if question.remembers and not any(entries for _, entries in groups):
         return ChatAnswer(
             question, question.where,
-            _NOTHING.format(place=_PLACES[question.where]),
+            _TEXTS.NOTHING_YET.format(
+                place=_TEXTS.PLACES[question.where]),
             "KíLín has nothing to remember yet.", (), ())
     if not any(question.kind == REMEMBERED or not is_wish(item.entry.text)
                for _, entries in groups for item in entries):
         return None
     where = question.where
-    title = _TITLES[question.kind].format(place=_PLACES[where])
+    title = _TEXTS.TITLES[question.kind].format(place=_TEXTS.PLACES[where])
     parts, references = [f"**{title}**"], []
     left, not_listed = _MOST_LINES, 0
     for name, entries in groups:
@@ -536,8 +497,8 @@ def _always_remembered(
             shown, project=where == THIS_CHAT)))
         references += _references(shown)
     if not_listed:
-        parts.append(f"{not_listed} more not listed here.")
-    parts.append(f"*{_ASKED} {_NOT_SEARCHED}*")
+        parts.append(_TEXTS.MORE_NOT_LISTED.format(number=not_listed))
+    parts.append(f"*{_TEXTS.ASKED_TO_REMEMBER} {_TEXTS.NOT_SEARCHED}*")
     return ChatAnswer(
         question, where, "\n\n".join(parts),
         f"{title}: listed in the user's words.", tuple(references),
@@ -599,34 +560,31 @@ def _quoted(
              THIS_CHAT if here == len(found) else
              PROJECT if here else OTHER_CHATS)
     topic = f"about \u201c{question.phrase}\u201d"
-    parts = [f"**{_ALWAYS} {topic}**", "\n".join(remembered_lines(
-        entries))] if entries else []
+    parts = [
+        f"**{_TEXTS.REMEMBERED_ABOUT.format(topic=question.phrase)}**",
+        "\n".join(remembered_lines(entries))] if entries else []
     if found:
-        parts.append(f"**What was said {topic}**")
+        parts.append(
+            f"**{_TEXTS.SAID_ABOUT.format(topic=question.phrase)}**")
     for origin, turn in found:
-        place = f"question {turn.number}"
+        place = _TEXTS.QUESTION.format(number=turn.number)
         if where != THIS_CHAT:
-            name = "This chat" if origin is chat else origin.name
+            name = _TEXTS.THIS_CHAT if origin is chat else origin.name
             place = f"{name}, {place}"
         words = passage_about(turn.question, question.topic)
         parts += [
             f"**{place[0].upper()}{place[1:]}**",
             "\n".join(f"> {line}".rstrip() for line in words.splitlines()),
         ]
-        said = turn.result if turn.complete else "No complete answer."
+        said = turn.result if turn.complete else _TEXTS.NOT_COMPLETE
         if said:
             parts.append(said)
-    source = {
-        THIS_CHAT: "These are quotes from this chat.",
-        PROJECT: "These are quotes from the chats of this project.",
-        OTHER_CHATS: "These are quotes from other chats of this project.",
-    }[where]
+    source = _TEXTS.QUOTED_FROM[where]
     if where == OTHER_CHATS and question.where == THIS_CHAT:
-        source = ("This chat does not mention it, so these are quotes from "
-                  "other chats of this project.")
+        source = _TEXTS.QUOTED_INSTEAD
     if not found:
-        source = _ASKED
-    parts.append(f"*{source} {_NOT_SEARCHED}*")
+        source = _TEXTS.ASKED_TO_REMEMBER
+    parts.append(f"*{source} {_TEXTS.NOT_SEARCHED}*")
     listed = _references(entries)
     return ChatAnswer(
         question, where, "\n\n".join(parts),
@@ -674,7 +632,8 @@ def _lines(
             if about_chat(entry.question) is None)
     return tuple(
         (f"- {topic.entries[0].line(title=True)}" + (
-            f" (and {_counted(len(topic.entries) - 1, 'more question')})"
+            " (" + _TEXTS.AND_MORE.format(questions=counted(
+                len(topic.entries) - 1, _TEXTS.MORE_QUESTIONS)) + ")"
             if len(topic.entries) > 1 else ""), topic.entries[0])
         for topic in outline.topics)
 
@@ -705,7 +664,7 @@ def _latest(
     start = next((position for position, (line, _) in enumerate(kept)
                   if line.startswith("- ")), 0)
     kept = kept[start:]
-    return kept, f"This list begins with question {kept[0][1].number}."
+    return kept, _TEXTS.LIST_BEGINS.format(number=kept[0][1].number)
 
 
 def _listed(
@@ -735,12 +694,13 @@ def _listed(
 
     """
 
-    place = _PLACES[where]
-    title = _TITLES[question.kind].format(place=place)
+    place = _TEXTS.PLACES[where]
+    title = _TEXTS.TITLES[question.kind].format(place=place)
     parts, references = [f"**{title}**"], _references(remembered)
     if remembered:
-        parts += [f"**{_ALWAYS}**", "\n".join(remembered_lines(
-            remembered, project=where == THIS_CHAT))]
+        parts += [f"**{_TEXTS.ALWAYS_REMEMBERED}**",
+                  "\n".join(remembered_lines(
+                      remembered, project=where == THIS_CHAT))]
     left, not_listed = _MOST_LINES, 0
     for chat in chats:
         lines = _lines(chat.outline, question.kind)
@@ -755,29 +715,33 @@ def _listed(
         left -= len(lines)
         if where != THIS_CHAT:
             parts.append(f"**{chat.name}**" + (
-                f" (continues *{chat.continues.name}* after question "
-                f"{chat.continues.number})" if chat.continues else ""))
+                " (" + _TEXTS.CONTINUES.format(
+                    chat=chat.continues.name, number=chat.continues.number
+                ) + ")" if chat.continues else ""))
         if own:
-            parts += [f"{_ALWAYS}:", "\n".join(remembered_lines(own))]
+            parts += [f"{_TEXTS.ALWAYS_REMEMBERED}:",
+                      "\n".join(remembered_lines(own))]
             references += _references(own)
         if lines and (own or remembered and where == THIS_CHAT):
-            parts.append("Topics:" if own else "**Topics**")
+            parts.append(f"{_TEXTS.TOPICS}:" if own
+                         else f"**{_TEXTS.TOPICS}**")
         parts += filter(None, (begins, "\n".join(line for line, _ in lines)))
         entries = [entry for _, entry in lines]
         if where == THIS_CHAT and question.kind == SUMMARY:
             missing = chat.outline.with_status(NOT_FOUND)
             if missing and not begins:
-                parts += ["**Not found in the documents**", "\n".join(
+                parts += [f"**{_TEXTS.OUTCOMES[NOT_FOUND]}**", "\n".join(
                     f"- {entry.written()}" for entry in missing)]
                 entries += missing
         references += [ChatReference(
             chat.conversation_id, entry.turn_uuid, entry.number,
         ) for entry in entries]
     if not references:
-        parts.append(f"Every question in {place} was answered.")
+        parts.append(_TEXTS.ALL_ANSWERED.format(place=place))
     if not_listed:
-        parts.append(f"{_counted(not_listed, 'more chat')} not listed here.")
-    parts.append(f"*{source} {_NOT_SEARCHED}*")
+        parts.append(_TEXTS.CHATS_NOT_LISTED.format(
+            chats=counted(not_listed, _TEXTS.MORE_CHATS)))
+    parts.append(f"*{source} {_TEXTS.NOT_SEARCHED}*")
     return ChatAnswer(
         question, where, "\n\n".join(parts),
         f"{title}: listed from the saved questions.", tuple(references),
@@ -856,7 +820,7 @@ def answer_from_chats(
     if where == THIS_CHAT and (here.outline.questions or said):
         return _listed(
             question, where, (here,),
-            "This comes from the outline of this chat.",
+            _TEXTS.FROM_THIS_OUTLINE,
             _entries(where, project_directory, here)[0][1]
             if question.kind == SUMMARY else ())
     overview = outline_project(project_directory)
@@ -866,13 +830,9 @@ def answer_from_chats(
         where != OTHER_CHATS or chat.conversation_id != conversation_id))
     if not chats:
         return None
-    source = ("This chat has no questions yet, so this comes from the "
-              "overview of the project" if where == THIS_CHAT else
-              "This comes from the outlines of the other chats"
-              if where == OTHER_CHATS else
-              "This comes from the overview of the project")
+    source = _TEXTS.FROM_OUTLINES[where]
     if overview.kept_out:
-        kept = _counted(len(overview.kept_out), "chat")
-        source += f", without {kept} that you keep out of it"
+        source += _TEXTS.WITHOUT_CHATS.format(
+            chats=counted(len(overview.kept_out), _TEXTS.CHATS))
     return _listed(question, PROJECT if where == THIS_CHAT else where, chats,
                    source + ".", overview.remembered if summary else ())

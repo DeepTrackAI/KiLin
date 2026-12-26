@@ -80,6 +80,8 @@ import re
 from typing import Final
 import unicodedata
 
+from kilin.languages import DOCUMENTS
+
 __all__ = [
     "AuthorYearMarker",
     "CitedWork",
@@ -90,6 +92,9 @@ __all__ = [
     "normalized_name",
     "resolve",
 ]
+
+_WORDS: Final = DOCUMENTS.papers
+_COMMON: Final = DOCUMENTS.common_words
 
 # A capital letter, including accented and other Latin ones: any letter
 # that is not a lowercase ASCII or Latin-1 letter.
@@ -123,22 +128,19 @@ def _authors(name: str) -> str:
     """
 
     return (
-        rf"{name}(?:\s*,\s*{name})*(?:\s*,?\s+(?:and|&)\s+{name})?"
+        rf"{name}(?:\s*,\s*{name})*"
+        rf"(?:\s*,?\s+(?:{_COMMON.AND}|&)\s+{name})?"
         rf"(?:{_ET_AL})?"
     )
 
 
 _YEAR: Final[str] = (
-    r"(?:(?:1[89]\d{2}|20\d{2})[a-z]?|n\.\s?d\.|in\s+press|forthcoming)"
+    rf"(?:(?:1[89]\d{{2}}|20\d{{2}})[a-z]?|{_WORDS.UNDATED})"
 )
 _YEARS: Final[str] = rf"{_YEAR}(?:\s*,\s*(?:{_YEAR}|[a-z]\b(?!\.)))*"
 _LOCATOR: Final[str] = (
-    r"(?:\s*[,:]\s*(?i:pp?\.|chap\.|ch\.|sec\.|§|fig\.|figs\.|table)\s*"
+    rf"(?:\s*[,:]\s*(?i:{_WORDS.PLACES_IN_A_WORK})\s*"
     r"[\w–\-]+(?:\s*[–\-]\s*\w+)?)"
-)
-_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"(?i:see\s+also|see|e\.\s?g\.|i\.\s?e\.|cf\.|for\s+example|"
-    r"for\s+a?\s*reviews?|reviewed\s+in|but\s+see|as\s+in|after)\s*,?\s+"
 )
 _WORK: Final[re.Pattern[str]] = re.compile(
     rf"(?P<authors>{_authors(_NAME_TWO)})\s*,?\s+(?P<years>{_YEARS})"
@@ -151,13 +153,14 @@ _GROUP_WORK: Final[re.Pattern[str]] = re.compile(
 # lowercase connectors ("National Institutes of Health"). These forms
 # are considered before ordinary personal-author citation markers.
 _ORGANIZATION: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![\w(])(?P<authors>(?:The\s+)?{_UPPER}[\w-]*"
+    rf"(?<![\w(])(?P<authors>(?:{_WORDS.THE}\s+)?{_UPPER}[\w-]*"
     rf"(?:\s+[\w-]+){{1,8}}),?\s+(?P<years>{_YEARS})"
 )
 _ORGANIZATION_NARRATIVE: Final[re.Pattern[str]] = re.compile(
     rf"(?<![\w(])(?P<authors>"
-    rf"The\s+[\w-]+(?:\s+[\w-]+){{1,8}}"
-    rf"|{_WORD}(?:\s+(?:{_WORD}|(?i:of|for|and|the))){{1,8}})\s+"
+    rf"{_WORDS.THE}\s+[\w-]+(?:\s+[\w-]+){{1,8}}"
+    rf"|{_WORD}(?:\s+(?:{_WORD}"
+    rf"|(?i:{_WORDS.ORGANIZATION_SMALL_WORDS}))){{1,8}})\s+"
     rf"\((?P<years>{_YEARS})(?:{_LOCATOR})?\)"
 )
 _PARENTHESES: Final[re.Pattern[str]] = re.compile(
@@ -168,27 +171,13 @@ _NARRATIVE: Final[re.Pattern[str]] = re.compile(
     rf"\((?P<years>{_YEARS})(?:{_LOCATOR})?\)"
 )
 _NAME_SPLIT: Final[re.Pattern[str]] = re.compile(
-    r"\s*,\s*(?:(?:and|&)\s+)?|\s*,?\s+(?:and|&)\s+"
+    rf"\s*,\s*(?:(?:{_COMMON.AND}|&)\s+)?"
+    rf"|\s*,?\s+(?:{_COMMON.AND}|&)\s+"
 )
 _YEAR_ITEM: Final[re.Pattern[str]] = re.compile(
-    r"(?P<year>1[89]\d{2}|20\d{2}|n\.\s?d\.|in\s+press|forthcoming)?"
+    rf"(?P<year>1[89]\d{{2}}|20\d{{2}}|{_WORDS.UNDATED})?"
     r"(?P<suffix>[a-z])?$"
 )
-# Words that start a sentence or a parenthesis without being a surname.
-_NOT_NAMES: Final[frozenset[str]] = frozenset({
-    "and", "or", "in", "on", "the", "a", "an", "since", "from", "until",
-    "by", "for", "after", "before", "during", "between", "phase", "figure",
-    "fig", "table", "section", "chapter", "step", "version", "eq", "ref",
-    "january", "february", "march", "april", "may", "june", "july",
-    "august", "september", "october", "november", "december", "spring",
-    "summer", "autumn", "fall", "winter", "covid", "sars", "who",
-    "however", "moreover", "furthermore", "thus", "therefore", "hence",
-    "indeed", "here", "there", "then", "also", "yet", "still", "later",
-    "first", "second", "third", "finally", "instead", "conversely",
-    "similarly", "likewise", "notably", "previously", "recently", "this",
-    "these", "that", "those", "as", "but", "while", "whereas", "although",
-    "when", "where", "if", "unlike", "like", "following", "according",
-})
 
 # Entries: the year (preferably in parentheses), and the author styles.
 _ENTRY_YEAR: Final[tuple[re.Pattern[str], ...]] = (
@@ -197,16 +186,17 @@ _ENTRY_YEAR: Final[tuple[re.Pattern[str], ...]] = (
         r"(?:^|[\s.,;])(?P<year>1[89]\d{2}|20\d{2})(?P<suffix>[a-z]?)"
         r"(?=[.;:,)]|\s|$)"
     ),
-    re.compile(r"\((?P<year>n\.\s?d\.|in\s+press|forthcoming)\)", re.I),
+    re.compile(rf"\((?P<year>{_WORDS.UNDATED})\)", re.I),
 )
 _INITIALS: Final[str] = r"(?:[A-Z][a-z]?\.(?:\s*-?\s*[A-Z][a-z]?\.)*)"
 # "Smith, J. A., Lee, B., & Wu, C." (APA, Harvard, Nature).
 _COMMA_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?P<name>{_NAME_TWO}),\s+{_INITIALS}"
+    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO}),"
+    rf"\s+{_INITIALS}"
 )
 # "Smith JA, Lee B, Wu C." (Vancouver).
 _SPACE_AUTHOR: Final[re.Pattern[str]] = re.compile(
-    rf"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?P<name>{_NAME_TWO})\s+"
+    rf"\s*(?:,\s*)?(?:(?:{_COMMON.AND}|&)\s+)?(?P<name>{_NAME_TWO})\s+"
     r"[A-Z]{1,3}(?:-[A-Z]{1,2})?(?=[,.\s])"
 )
 # An organisation before the year: "The pandas development team. 2020.".
@@ -359,17 +349,6 @@ def _normalized_organization(name: str) -> str:
     return " ".join(normalized_name(word) for word in name.split())
 
 
-# A distinctive institutional word also identifies two-word organizations.
-# A generic capitalized pair can instead be a compound personal surname.
-_ORGANIZATION_WORDS: Final[frozenset[str]] = frozenset({
-    "academy", "agency", "association", "authority", "bank", "board",
-    "bureau", "center", "centre", "collaboration", "commission",
-    "committee", "consortium", "council", "department", "foundation",
-    "government", "institute", "institutes", "laboratory", "ministry",
-    "nations", "office", "organisation", "organization", "research",
-    "service", "services", "society", "statistics", "team", "union",
-    "university",
-})
 _PERSONAL_PARTICLES: Final[frozenset[str]] = frozenset({
     "van", "von", "de", "del", "den", "der", "di", "da", "du", "la", "le",
 })
@@ -398,13 +377,13 @@ def _organization_name(name: str) -> bool:
     if len(words) < 2 or lower[0] in _PERSONAL_PARTICLES:
         return False
     return (
-        lower[0] == "the"
-        or bool(_ORGANIZATION_WORDS.intersection(lower))
-        or any(word in {"of", "for"} for word in lower[1:-1])
+        lower[0] == _WORDS.THE.casefold()
+        or bool(_WORDS.ORGANIZATION_WORDS.intersection(lower))
+        or any(word in _WORDS.ORGANIZATION_LINKS for word in lower[1:-1])
         or (
             len(words) >= 3
             and all(word[0].isupper() for word in words)
-            and "and" not in lower
+            and _COMMON.AND not in lower
         )
     )
 
@@ -425,8 +404,8 @@ def _organization_author(name: str) -> str:
     """
 
     words = name.split()
-    while len(words) > 2 and words[0].casefold() in _NOT_NAMES:
-        if words[0].casefold() == "the":
+    while len(words) > 2 and words[0].casefold() in _WORDS.NOT_NAMES:
+        if words[0].casefold() == _WORDS.THE.casefold():
             break
         words.pop(0)
     candidate = " ".join(words)
@@ -472,8 +451,8 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
         authors = match["authors"]
         # "However, Smith and Lee (2020)": the opener is not an author.
         while (opener := re.match(r"(\S+?)\s*,\s+", authors)) and (
-            opener.group(1).casefold() in _NOT_NAMES
-            or opener.group(1).casefold().endswith("ly")
+            opener.group(1).casefold() in _WORDS.NOT_NAMES
+            or opener.group(1).casefold().endswith(_WORDS.ADVERB_END)
         ):
             authors = authors[opener.end():]
         works = _works(authors, match["years"])
@@ -577,11 +556,12 @@ def _works(
             ) if name.strip()
         ]
         if names and len(names[0].split()) > 1 and (
-            names[0].split()[0].casefold() in _NOT_NAMES
+            names[0].split()[0].casefold() in _WORDS.NOT_NAMES
         ):
             names[0] = names[0].split(maxsplit=1)[1]
-        if not names or names[0].split()[0].casefold() in _NOT_NAMES or any(
-            name.split()[-1].casefold() in _NOT_NAMES for name in names
+        if not names or names[0].split()[
+                0].casefold() in _WORDS.NOT_NAMES or any(
+            name.split()[-1].casefold() in _WORDS.NOT_NAMES for name in names
         ):
             return ()
         count = _AUTHORS_MANY if et_al else min(len(names), _AUTHORS_MANY)

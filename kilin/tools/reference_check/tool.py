@@ -118,6 +118,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES, counted
 from kilin.tools._shared.model_results import (
     incomplete_notice,
     partial_result,
@@ -173,11 +174,7 @@ from ._resolution import (
     resolve_links,
 )
 from ._citations import (
-    STYLE_AUTHOR_YEAR,
-    STYLE_BRACKETS,
     STYLE_NONE,
-    STYLE_PARENTHESES,
-    STYLE_WRITTEN,
     Citation,
     CitationScan,
     find_citations,
@@ -195,6 +192,7 @@ from ._matching import (
     paper_identity,
     settle_duplicates,
 )
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
     VERDICT_CONTRADICTED,
@@ -225,6 +223,8 @@ __all__ = [
     "report_markdown",
     "run",
 ]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 # The label of supported or partly supported claims without a found quote.
 _TO_CHECK: Final[str] = "to check"
@@ -259,22 +259,6 @@ _COUNTED: Final[tuple[str, ...]] = tuple(
 _SUPERSCRIPT: Final[dict[int, str]] = str.maketrans(
     "0123456789–-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻"
 )
-# Words after which the phrase a reference is cited for starts ("using a
-# previously established tracking method⁴⁰").
-_CITED_FOR_START: Final[re.Pattern[str]] = re.compile(
-    r".*\b(?:using|with|by|via|such as|like|including|from|see|e\.g\.|"
-    r"i\.e\.|than|as in|following)\s+",
-    flags=re.I | re.S,
-)
-# A phrase that only attributes the sentence to the reference ("already
-# observed in the 1st AnDi Challenge", "as reported in"): the reference is
-# cited for the whole sentence.
-_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:already|previously|first|as)\s+)*(?:observed|reported|"
-    r"shown|described|found|discussed|demonstrated|noted|seen|proposed|"
-    r"suggested|done|introduced)\b",
-    flags=re.I,
-)
 # Most words of the phrase a reference is cited for.
 _CITED_FOR_WORDS: Final[int] = 15
 # Surrounding context is bounded, and never crosses an explicit paragraph
@@ -282,22 +266,6 @@ _CITED_FOR_WORDS: Final[int] = 15
 _CONTEXT_BEFORE: Final[int] = 2
 _CONTEXT_AFTER: Final[int] = 1
 _CONTEXT_WORDS: Final[int] = 140
-# Anaphoric claims need the antecedent to retrieve relevant passages.
-_ANAPHORA: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:this|these|those|such|its|their|it|they)\b",
-    flags=re.I,
-)
-# Source-attribution sentences must be matched to the actual study, not
-# to a passage containing the otherwise uninformative word "published".
-_PUBLICATION_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
-    r"^(?:the\s+)?(?:"
-    r"(?:results|findings)\s+of\s+(?:this|the)\s+"
-    r"(?:study|analysis|work)\s+(?:were|was|have been|has been)|"
-    r"(?:this|the)\s+(?:study|analysis|work)\s+"
-    r"(?:was|were|has been|have been)"
-    r")\s+published\b",
-    flags=re.I,
-)
 # Longest citing sentence shown whole; longer ones (often a table read as
 # one sentence) are shown around the marker, in characters.
 _SHOWN_CHARACTERS: Final[int] = 320
@@ -306,11 +274,6 @@ _UNMARKED: Final[re.Pattern[str]] = re.compile(r"\s?\[[\d,–\- ]+\]")
 # Bracketed numbers, which the chat reads as links to evidence.
 _NUMBERED: Final[re.Pattern[str]] = re.compile(
     r"\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]"
-)
-# A request for bibliographic links must not run the expensive claim audit.
-_LINK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:links?|urls?|dois?|online|web)\b",
-    flags=re.I,
 )
 # A link-search request only consults the missing bibliography entries.
 _QUICK_LOOKUPS: Final[int] = 5
@@ -756,10 +719,7 @@ def check_references(
 
     source_note = latex.note if latex is not None else ""
     if latex is None and entries and not body:
-        source_note = (
-            "No reliably isolated indexed citing text for this list; "
-            "citations and claims were not assessed."
-        )
+        source_note = _WORDS.NOT_ISOLATED
         scan = replace(scan, uncited=())
 
     cited_by: dict[int, list[Sentence]] = defaultdict(list)
@@ -982,13 +942,8 @@ def report_markdown(report: ReferenceReport) -> str:
     """
 
     name = report.paper.name
-    lines = [f"# Reference check: {name}", "", _overview(report), ""]
-    for status, heading in (
-        (MATCH_FOUND, "In the project"),
-        (MATCH_PROBABLE, "Probably in the project"),
-        (MATCH_MISSING, "Missing from the project"),
-        (MATCH_UNREADABLE, "Entries too short for reliable matching"),
-    ):
+    lines = [_WORDS.REPORT_OF.format(name=name), "", _overview(report), ""]
+    for status, heading in _WORDS.REPORT_LISTS.items():
         listed = _listed(report, status, None)
         if listed:
             lines += [f"## {heading}", "", *listed, ""]
@@ -999,10 +954,10 @@ def report_markdown(report: ReferenceReport) -> str:
         lines += [f"*{report.lookup_note}*", ""]
     problems = _problems(report)
     if problems:
-        lines += ["## Citation problems", "", *problems, ""]
+        lines += [f"## {_WORDS.PROBLEMS}", "", *problems, ""]
 
     if report.verdicts or report.verification:
-        lines += ["## Claims checked against the cited papers", ""]
+        lines += [f"## {_WORDS.CLAIMS}", ""]
         if report.model_calls:
             lines += [_model_call_line(report), ""]
         lines += [*_verdict_table(report), ""]
@@ -1016,23 +971,24 @@ def report_markdown(report: ReferenceReport) -> str:
         (verdict.claim.number, verdict.claim.sentence): verdict
         for verdict in report.verdicts
     }
-    lines += ["## Every reference", ""]
+    lines += [f"## {_WORDS.EVERY_REFERENCE}", ""]
     for entry, match in zip(report.entries, report.matches):
-        number = "" if entry.printed else " (number inferred)"
+        number = "" if entry.printed else f" ({_WORDS.INFERRED})"
         lines += [f"### {entry.number}.{number} {_escape(entry.text)}", ""]
         link = report.links.get(entry.number)
         if link is not None:
-            lines.append(f"**Link:** {_link_markdown(link)}")
+            lines.append(f"**{_WORDS.LINK}:** {_link_markdown(link)}")
         if match.path is not None:
             lines.append(
-                f"**File:** `{match.path.as_posix()}` ({match.status}: "
-                f"{match.reason})"
+                f"**{_WORDS.FILE}:** `{match.path.as_posix()}` "
+                f"({_WORDS.STATUSES[match.status]}: {match.reason})"
             )
         else:
-            lines.append(f"**File:** none ({match.reason})")
+            lines.append(
+                f"**{_WORDS.FILE}:** {_WORDS.NO_MATCH} ({match.reason})")
         sentences = report.cited_by.get(entry.number, ())
         if not sentences and report.scan.style != STYLE_NONE:
-            lines += ["", "**Cited:** not found in the text"]
+            lines += ["", _WORDS.NOT_IN_TEXT]
         for sentence in sentences:
             lines += [
                 "",
@@ -1074,34 +1030,29 @@ def chat_answer(
 
     name = report.paper.name
     if not report.entries and report.source_note:
-        return f"I found no references in {name}. {report.source_note}", ()
+        text = _WORDS.NO_REFERENCES.format(name=name)
+        return f"{text} {report.source_note}", ()
     if not report.entries:
         return (
-            f"I found no reference list in {name} that could be reliably "
-            "identified in the indexed text.",
+            _WORDS.NO_LISTS.format(name=name),
             (),
         )
 
-    lines = [f"**Reference check of {name}**", "", _overview(report)]
+    lines = [_WORDS.CHECK_OF.format(name=name), "", _overview(report)]
     if report.source_note:
         lines += ["", f"*{report.source_note}*"]
-    for status, heading in (
-        (MATCH_FOUND, "In the project"),
-        (MATCH_PROBABLE, "Probably in the project, please check"),
-        (MATCH_MISSING, "Missing from the project"),
-        (MATCH_UNREADABLE, "Too short for local matching; search possible"),
-    ):
+    for status, heading in _WORDS.CHAT_LISTS.items():
         listed = _listed(report, status, max_listed)
         if listed:
             lines += ["", f"**{heading}:**", "", *listed]
 
     problems = _problems(report)
     if problems:
-        lines += ["", "**Citation problems:**", "", *problems]
+        lines += ["", f"**{_WORDS.PROBLEMS}:**", "", *problems]
 
     evidence: list[Chunk] = []
     if report.verdicts or report.verification:
-        lines += ["", "**Claims checked against the cited papers**", ""]
+        lines += ["", f"**{_WORDS.CLAIMS}**", ""]
         if report.model_calls:
             lines += [_model_call_line(report), ""]
         lines += _verdict_table(report)
@@ -1115,16 +1066,14 @@ def chat_answer(
             lines += ["", *_claim_block(report, index, verdict, citation)]
         hidden = len(_attention(report, None)) - len(attention)
         if hidden > 0:
-            claims = "claim" if hidden == 1 else "claims"
-            lines += ["", f"*… and {hidden} more {claims} in the report.*"]
+            lines += ["", f"*{counted(hidden, _WORDS.MORE_CLAIMS)}*"]
 
     if report.lookup_note:
         lines += ["", f"*{report.lookup_note}*"]
     if saved is not None:
         lines += [
             "",
-            f"The full report, with every reference, the sentences citing "
-            f"it and their verdicts, is in `{saved.as_posix()}`.",
+            _WORDS.SAVED.format(path=saved.as_posix()),
         ]
     return "\n".join(lines), tuple(evidence)
 
@@ -1174,7 +1123,7 @@ def run(
         context.done("Paper not eligible", evidence_count=0)
         summary["status"] = "incomplete"
         return ToolResult(
-            "That paper is no longer an eligible selected source.", (),
+            _WORDS.NOT_ELIGIBLE, (),
             summary,
         )
     summary.update(
@@ -1253,7 +1202,7 @@ def run(
     if list_note:
         report = replace(report, list_note=list_note)
         summary["reference_list"] = list_note
-    link_request = bool(_LINK_REQUEST.search(request.question))
+    link_request = bool(_WORDS.LINK_REQUEST.search(request.question))
     if settings.online_lookup or link_request:
         report = _lookup(report, settings, context)
     if settings.verify and not link_request:
@@ -1261,10 +1210,8 @@ def run(
 
     failures = [
         {
-            "item": (
-                f"Reference {v.claim.number}, "
-                f"line {v.claim.sentence.line}"
-            ),
+            "item": _WORDS.ITEM.format(
+                number=v.claim.number, line=v.claim.sentence.line),
             "message": v.comment,
             "reason": "model_result",
         }
@@ -1353,10 +1300,7 @@ def run(
         evidence_count=len(quoted),
     )
     if guessed:
-        answer += (
-            f"\n\n*This is about {path.name}; name the paper if you "
-            "meant another one.*"
-        )
+        answer += f"\n\n*{_TEXTS.GUESSED.format(name=path.name)}*"
     evidence = tuple(
         _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
@@ -1366,23 +1310,6 @@ def run(
         failures,
         completed=bool(report.entries),
     )
-
-
-# Words of a reference-list heading that do not tell lists apart.
-_LIST_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "references",
-        "reference",
-        "and",
-        "notes",
-        "bibliography",
-        "literature",
-        "cited",
-        "works",
-    }
-)
-# Words that mean the paper's first, main list.
-_MAIN_LIST_WORDS: Final[frozenset[str]] = frozenset({"main", "primary"})
 
 
 def _choose_list(
@@ -1426,26 +1353,22 @@ def _choose_list(
     named = [
         found
         for found in lists
-        if set(re.findall(r"[a-z]+", found.heading.casefold())) - _LIST_WORDS
+        if set(re.findall(r"[a-z]+", found.heading.casefold()))
+        - _WORDS.LIST_WORDS
         & words
     ]
     if len(named) == 1:
         picked = lists.index(named[0])
-    elif words & _MAIN_LIST_WORDS:
+    elif words & _WORDS.MAIN_LIST_WORDS:
         picked = 0
     else:
         picked = None
     if picked is not None:
-        return lists[picked].index, (
-            f"{path.name} has {len(lists)} reference lists; the question "
-            f"names {labels[picked]}."
-        )
+        return lists[picked].index, _WORDS.LIST_NAMED.format(
+            name=path.name, number=len(lists), chosen=labels[picked])
     if context.choose is None:
-        return lists[0].index, (
-            f"{path.name} has {len(lists)} reference lists; the first, "
-            f"{labels[0]}, was checked. Name the list in the question "
-            '("the supplementary references") to check another.'
-        )
+        return lists[0].index, _WORDS.LIST_FIRST.format(
+            name=path.name, number=len(lists), chosen=labels[0])
     picked = ask_choice(
         f"{path.name} has {len(lists)} reference lists. Which one should I "
         "check?",
@@ -1453,14 +1376,10 @@ def _choose_list(
         context,
     )
     if picked is None:
-        return (
-            f"No reference list was chosen, so I stopped. {path.name} has "
-            f"{len(lists)}: " + "; ".join(labels) + "."
-        )
-    return lists[picked].index, (
-        f"{path.name} has {len(lists)} reference lists; you chose "
-        f"{labels[picked]}."
-    )
+        return _WORDS.NO_LIST.format(
+            name=path.name, number=len(lists), lists="; ".join(labels))
+    return lists[picked].index, _WORDS.LIST_CHOSEN.format(
+        name=path.name, number=len(lists), chosen=labels[picked])
 
 
 def _lookup(
@@ -1494,10 +1413,7 @@ def _lookup(
     if context.confirm is None:
         return replace(
             report,
-            lookup_note=(
-                "Online lookup was not performed: explicit interactive "
-                "approval was unavailable. Search links work offline."
-            ),
+            lookup_note=_WORDS.NOT_ASKED,
         )
 
     quick = min(_QUICK_LOOKUPS, len(missing))
@@ -1527,7 +1443,7 @@ def _lookup(
     choice, asked = confirm_plan(plan, CONFIRMATION_ALWAYS, 0, context)
     if not asked or choice == PLAN_CHOICE_CANCEL:
         return replace(
-            report, lookup_note="Online lookup declined; offline links shown."
+            report, lookup_note=_WORDS.DECLINED
         )
     chosen = missing[:quick] if choice == PLAN_CHOICE_QUICK else missing
     records = {entry.number: entry.text for entry in chosen}
@@ -1547,13 +1463,10 @@ def _lookup(
         },
         turn_id=context.trace_turn_id,
     )
-    note = (
-        f"Online lookup approved for {len(records)} references; "
-        "links are not proof of download permission."
-    )
+    note = _WORDS.APPROVED.format(number=len(records))
     remaining = len(report.links) - len(chosen)
     if remaining:
-        note += f" {remaining} references retain offline links."
+        note += f" {_WORDS.OFFLINE_LEFT.format(number=remaining)}"
     return replace(
         report, links={**report.links, **resolved}, lookup_note=note
     )
@@ -1574,11 +1487,7 @@ def _link_markdown(link: ReferenceLink) -> str:
 
     """
 
-    label = {
-        "search": "Search Google Scholar",
-        "printed_doi": "DOI (as printed; unverified)",
-        "verified_doi": "Crossref-matched publication",
-    }.get(link.kind, "Search publication")
+    label = _WORDS.LINKS.get(link.kind, _WORDS.OTHER_LINK)
     return f"[{label}]({link.url})"
 
 
@@ -1598,22 +1507,10 @@ def _model_call_line(report: ReferenceReport) -> str:
     """
 
     requests = report.model_calls
-    line = (
-        f"**Model requests:** {requests['total']} "
-        f"({requests['focusing']} focusing, "
-        f"{requests['initial']} initial, "
-        f"{requests['second_look']} second looks)."
-    )
+    line = _WORDS.REQUESTS.format_map(requests)
     if report.model_attempts is None:
         return line
-    attempts = report.model_attempts
-    return (
-        line + "\n\n"
-        f"**Generation attempts:** {attempts['total']} "
-        f"({attempts['focusing']} focusing, "
-        f"{attempts['initial']} initial, "
-        f"{attempts['second_look']} second looks), counting any recovery."
-    )
+    return f"{line}\n\n{_WORDS.ATTEMPTS.format_map(report.model_attempts)}"
 
 
 def _verify(
@@ -1734,9 +1631,7 @@ def _verify(
     if choice == PLAN_CHOICE_CANCEL:
         return replace(
             report,
-            verification=(
-                f"The {len(claims)} claims were not checked (cancelled)."
-            ),
+            verification=_WORDS.CANCELLED.format(number=len(claims)),
         )
 
     to_check = claims[: quick if choice == PLAN_CHOICE_QUICK else limit]
@@ -1906,12 +1801,10 @@ def _verify(
     unchecked = len(claims) - len(to_check)
     note = ""
     if unchecked:
-        why = (
-            "the quick version"
-            if choice == PLAN_CHOICE_QUICK
-            else "the checked-claims limit"
-        )
-        note = f"{unchecked} of {len(claims)} claims were not checked ({why})."
+        note = (
+            _WORDS.QUICK if choice == PLAN_CHOICE_QUICK
+            else _WORDS.TOO_MANY
+        ).format(unchecked=unchecked, number=len(claims))
     counts = {
         kind: calls[kind] for kind in ("focusing", "initial", "second_look")
     }
@@ -2004,10 +1897,8 @@ def _second_look(
         return (
             replace(
                 second,
-                comment=(
-                    f"{second.comment} (Found in a second, wider reading of "
-                    f"{len(more)} more passages.)"
-                ),
+                comment=f"{second.comment} "
+                + _WORDS.FOUND_LATER.format(number=len(more)),
                 passages=first.passages + second.passages,
             ),
             True,
@@ -2015,10 +1906,8 @@ def _second_look(
     return (
         replace(
             first,
-            comment=(
-                f"{first.comment} (A second reading of {len(more)} more "
-                "passages found no support either.)"
-            ),
+            comment=f"{first.comment} "
+            + _WORDS.NOT_FOUND_LATER.format(number=len(more)),
             passages=first.passages + more,
         ),
         False,
@@ -2045,11 +1934,11 @@ def _claim_queries(claim: Claim) -> tuple[str, ...]:
     """
 
     sentence = _UNMARKED.sub("", claim.marked or claim.sentence.text)
-    if claim.before and _PUBLICATION_ATTRIBUTION.match(sentence.strip()):
+    if claim.before and _PAPER.PUBLICATION_ATTRIBUTION.match(sentence.strip()):
         # Cited-for text such as "the study was published" contains no
         # distinctive evidence; it must not dilute the antecedent rank.
         return (_UNMARKED.sub("", claim.before),)
-    if claim.before and _ANAPHORA.search(sentence):
+    if claim.before and _PAPER.ANAPHORA.search(sentence):
         query = f"{_UNMARKED.sub('', claim.before)} {sentence}"
     else:
         query = sentence
@@ -2100,42 +1989,32 @@ def _overview(report: ReferenceReport) -> str:
     total = len(report.entries)
     printed = sum(entry.printed for entry in report.entries)
     numbering = (
-        "numbered as printed"
+        _WORDS.NUMBERED
         if printed == total
-        else "unnumbered, numbered in list order"
+        else _WORDS.NOT_NUMBERED
         if not printed
-        else f"{printed} numbered as printed, the others inferred"
+        else _WORDS.NUMBERED_IN_PART.format(number=printed)
     )
     if report.scan.style == STYLE_NONE:
-        cited = (
-            "In-text citations were not recognised (only numbered and "
-            "author-year citations are, and superscripts only in PDFs)."
-        )
+        cited = _WORDS.NO_CITATIONS
     else:
-        style = {
-            STYLE_BRACKETS: "bracketed",
-            STYLE_PARENTHESES: "parenthesized",
-            STYLE_WRITTEN: "written-out",
-            STYLE_AUTHOR_YEAR: "author-year",
-        }.get(report.scan.style, "superscript")
         uncited = set(report.scan.uncited)
-        cited = (
-            f"{len(report.scan.citations)} {style} citations in the text "
-            f"cite {sum(e.number not in uncited for e in report.entries)} "
-            "of them."
-        )
+        cited = _WORDS.CITATIONS.format(
+            number=len(report.scan.citations),
+            style=_WORDS.STYLES[report.scan.style],
+            cited=sum(e.number not in uncited for e in report.entries))
+    counts = _WORDS.IN_PROJECT.format(
+        found=report.count(MATCH_FOUND),
+        probable=report.count(MATCH_PROBABLE),
+        missing=report.count(MATCH_MISSING))
+    if report.count(MATCH_UNREADABLE):
+        counts = _WORDS.AND_TOO_SHORT.format(
+            counts=counts, number=report.count(MATCH_UNREADABLE))
     return (
         (f"{report.list_note} " if report.list_note else "")
-        + f"{total} references ({numbering}). In the project: "
-        f"{report.count(MATCH_FOUND)} found, "
-        f"{report.count(MATCH_PROBABLE)} probable, "
-        f"{report.count(MATCH_MISSING)} missing"
-        + (
-            f", {report.count(MATCH_UNREADABLE)} too short to identify"
-            if report.count(MATCH_UNREADABLE)
-            else ""
-        )
-        + f". {cited}"
+        + _WORDS.OVERVIEW.format(
+            number=total, numbering=numbering, counts=counts)
+        + f" {cited}"
     )
 
 
@@ -2184,7 +2063,8 @@ def _listed(
             line += f" — {_link_markdown(report.links[entry.number])}"
         lines.append(line)
     if len(items) > len(shown):
-        lines.append(f"- … and {len(items) - len(shown)} more")
+        more = _WORDS.MORE.format(number=len(items) - len(shown))
+        lines.append(f"- {more}")
     return lines
 
 
@@ -2213,28 +2093,19 @@ def _problems(report: ReferenceReport) -> list[str]:
     uncited = [number for number in report.scan.uncited if number in numbers]
     problems = []
     if uncited:
-        problems.append(
-            "- Never cited in the text: "
-            + ", ".join(str(number) for number in uncited)
-        )
+        problems.append(_WORDS.NEVER_CITED.format(
+            numbers=", ".join(str(number) for number in uncited)))
     if report.scan.beyond_list:
-        problems.append(
-            "- Cited but not in the reference list: "
-            + ", ".join(str(number) for number in report.scan.beyond_list)
-            + " (the list may have been split wrongly)"
-        )
+        problems.append(_WORDS.BEYOND_LIST.format(numbers=", ".join(
+            str(number) for number in report.scan.beyond_list)))
     if report.scan.unresolved:
-        problems.append(
-            "- Cited but not in the reference list: "
-            + "; ".join(_escape(work) for work in report.scan.unresolved)
-        )
+        problems.append(_WORDS.NOT_IN_LIST.format(works="; ".join(
+            _escape(work) for work in report.scan.unresolved)))
     for work, numbers in report.scan.ambiguous:
-        problems.append(
-            f"- Ambiguous citation “{_escape(work)}”: it matches references "
-            + ", ".join(str(number) for number in numbers)
-            + " (a year suffix such as 2020a would tell them apart)"
-        )
-    return problems
+        problems.append(_WORDS.AMBIGUOUS.format(
+            work=_escape(work),
+            numbers=", ".join(str(number) for number in numbers)))
+    return [f"- {problem}" for problem in problems]
 
 
 def _display_verdict(verdict: Verdict) -> str:
@@ -2299,27 +2170,20 @@ def _verdict_table(report: ReferenceReport) -> list[str]:
     if report.verdicts:
         listed = " · ".join(
             f"{counts[verdict]} "
-            + (verdict if verdict == _TO_CHECK else verdict_label(verdict))
+            + verdict_label(verdict)
             for verdict in _COUNTED
             if verdict in counts
         )
-        claims = "claim" if len(report.verdicts) == 1 else "claims"
-        lines.append(f"**{len(report.verdicts)} {claims} checked:** {listed}")
+        lines.append(counted(
+            len(report.verdicts), _WORDS.CHECKED, verdicts=listed))
         lines += [
             "",
-            "*Stars and scores in parentheses (out of 100) indicate "
-            "heuristic citation suitability, not a probability or "
-            "journal-quality score. Unfilled stars "
-            "marked 'unrated' mean the verdict does not justify a "
-            "suitability rating; they do not prove that the cited paper "
-            "offers no support.*",
+            _WORDS.ABOUT_STARS,
         ]
         if counts.get(_TO_CHECK):
             lines += [
                 "",
-                "*To check: judged supported or partly supported, but no "
-                "quote from the cited paper's passages confirms it, so the "
-                "verdict rests on the model alone and is not rated.*",
+                _WORDS.ABOUT_TO_CHECK,
             ]
     if report.verification:
         lines += (
@@ -2411,10 +2275,10 @@ def _claim_block(
     check = quote_check(verdict)
     lines = [
         f"**{index}. {verdict_label(verdict.verdict).capitalize()}** · "
-        "reference "
-        f"{claim.number} → `{claim.cited.name}` · "
+        + _WORDS.REFERENCE_NUMBER.format(number=claim.number)
+        + f" → `{claim.cited.name}` · "
         + (f"{check} · " if check else "") + stars
-        + (f" · {_TO_CHECK}" if unconfirmed(verdict) else ""),
+        + (f" · {verdict_label(_TO_CHECK)}" if unconfirmed(verdict) else ""),
         f"> {_display(report, claim.sentence, claim.number)}",
         f"> — {report.paper.name}, {_where(claim.sentence)}",
     ]
@@ -2422,47 +2286,46 @@ def _claim_block(
         if claim.before:
             lines += [
                 "",
-                "*Preceding context used:*",
+                _WORDS.BEFORE,
                 f"> {_escape(claim.before)}",
             ]
         if claim.after:
             lines += [
                 "",
-                "*Following context used:*",
+                _WORDS.AFTER,
                 f"> {_escape(claim.after)}",
             ]
         queries = tuple(query for query in _claim_queries(claim) if query)
         if queries:
             lines += [
                 "",
-                "*Evidence retrieval queries:*",
+                _WORDS.QUERIES,
                 *[f"> {_escape(query)}" for query in queries],
             ]
     if claim.match_status == MATCH_PROBABLE:
         lines += [
             "",
-            "*Provisional: the cited file is only a probable "
-            "bibliography match; confirm its identity.*",
+            _WORDS.PROVISIONAL,
         ]
     if unconfirmed(verdict):
         lines += [
             "",
-            "*To check: no quote from the cited paper's passages confirms "
-            "this verdict, so it rests on the model alone.*",
+            _WORDS.NOT_CONFIRMED,
         ]
     elif verdict.evidence_status == "approximate":
         lines += [
             "",
-            "*Quote close: approximate text match; check source wording.*",
+            _WORDS.QUOTE_CLOSE,
         ]
     if verdict.comment:
-        lines += ["", f"*Why:* {_comment(verdict.comment)}"]
+        lines += ["", f"*{_WORDS.WHY}:* {_comment(verdict.comment)}"]
     if verdict.quote:
         cited = f" [{citation}]" if citation is not None else ""
-        label = "The cited paper says"
+        label = _WORDS.PAPER_SAYS
         if (verdict.quote_chunk is not None
                 and verdict.quote_chunk.path != claim.cited):
-            label = f"Related source `{verdict.quote_chunk.path.as_posix()}`"
+            label = _WORDS.RELATED_SOURCE.format(
+                path=verdict.quote_chunk.path.as_posix())
         lines += [
             "",
             f"*{label}:* “{_escape(verdict.quote)}”{cited}",
@@ -2489,13 +2352,13 @@ def _judgement(verdict: Verdict) -> list[str]:
     stars = suitability_stars(citation_suitability(verdict))
     check = quote_check(verdict)
     line = (
-        f"**Verdict:** {verdict_label(verdict.verdict)} · "
+        f"**{_WORDS.VERDICT}:** {verdict_label(verdict.verdict)} · "
         + (f"{check} · " if check else "") + stars
     )
     if unconfirmed(verdict):
-        line += f" · {_TO_CHECK}"
+        line += f" · {verdict_label(_TO_CHECK)}"
     if verdict.claim.match_status == MATCH_PROBABLE:
-        line += " · provisional bibliography match"
+        line += f" · {_WORDS.PROVISIONAL_MATCH}"
     if verdict.comment:
         line += f" — {_comment(verdict.comment)}"
     lines = [line]
@@ -2503,14 +2366,12 @@ def _judgement(verdict: Verdict) -> list[str]:
         chunk = verdict.quote_chunk
         line_range = quote_line_range(verdict.quote, chunk)
         first, last = line_range or (chunk.start_line, chunk.end_line)
-        place = (
-            f"{chunk.section}, lines {first}-{last}"
-            if chunk.section
-            else f"lines {first}-{last}"
-        )
-        label = "The cited paper says"
+        place = _WORDS.SOME_LINES.format(first=first, last=last)
+        if chunk.section:
+            place = f"{chunk.section}, {place}"
+        label = _WORDS.PAPER_SAYS
         if chunk.path != verdict.claim.cited:
-            label = "Related source says"
+            label = _WORDS.RELATED_SAYS
         lines += [
             "",
             f"*{label}:* “{_escape(verdict.quote)}” "
@@ -2602,12 +2463,12 @@ def _cited_for(
     phrase = sentence.text[start : marker.start]
     shared = len(marker.numbers) > 1
     clause = re.split(r"[;:(]" if shared else r"[,;:(]", phrase)[-1]
-    if _ATTRIBUTION.match(clause.strip()):
+    if _PAPER.ATTRIBUTION.match(clause.strip()):
         return ""
     if len(clause.split()) >= 2:
         phrase = clause
-    phrase = _CITED_FOR_START.sub("", phrase) or phrase
-    phrase = re.sub(r"^\s*(?:and|or|but)\s+", "", phrase, flags=re.I)
+    phrase = _PAPER.CITED_FOR_START.sub("", phrase) or phrase
+    phrase = _PAPER.JOINS.sub("", phrase)
     words = _BROKEN_WORD.sub("", phrase).split()
     if shared and len(words) > _CITED_FOR_WORDS:
         return ""
@@ -2749,7 +2610,8 @@ def _reference_words(match: re.Match[str]) -> str:
 
     numbers = match.group(1).replace(" ", "")
     plural = "," in numbers or "–" in numbers or "-" in numbers
-    return f"ref{'s' if plural else ''}. {numbers}"
+    return (_WORDS.REFERENCES_SHORT if plural
+            else _WORDS.REFERENCE_SHORT).format(numbers=numbers)
 
 
 def _where(sentence: Sentence) -> str:
@@ -2769,8 +2631,5 @@ def _where(sentence: Sentence) -> str:
     """
 
     section = sentence.chunk.section
-    return (
-        f"{section}, line {sentence.line}"
-        if section
-        else (f"line {sentence.line}")
-    )
+    line = _WORDS.ONE_LINE.format(number=sentence.line)
+    return f"{section}, {line}" if section else line

@@ -78,6 +78,7 @@ from time import perf_counter
 from typing import Final
 
 from kilin._citation_matching import matching_passages
+from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
     _has_structural_location, _located_text, _page_number,
@@ -99,6 +100,9 @@ __all__ = [
     "take_notes",
 ]
 
+_WORDS: Final = MESSAGES.citations
+_TEXTS: Final = MESSAGES.incomplete_answers
+
 NOTHING: Final[str] = "NOTHING"
 # A citation group such as [3], [3, 5], or [3-5].
 _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
@@ -107,7 +111,8 @@ _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
 # A group of numbers, of pages, or of both: [3], [2, 5-7], [Page 3], [p. 3],
 # [Pages 3, 4], or [2, Page 3].
 _NUMBERS_OR_PAGES: Final[re.Pattern[str]] = re.compile(
-    r"\[ *(\d[\d ,–-]*)?(?:(?:pages?|p\.) *(\d[\d ,–-]*))?\]", re.IGNORECASE
+    rf"\[ *(\d[\d ,–-]*)?(?:(?:{_WORDS.PAGES}) *(\d[\d ,–-]*))?\]",
+    re.IGNORECASE,
 )
 # A phrase in straight or curly double quotes.
 _QUOTE: Final[re.Pattern[str]] = re.compile(r'["“]([^"“”]+)["”]')
@@ -549,7 +554,7 @@ def _read_part(
         lines = clean_notes(notes, numbers)
         if not lines and not _found_nothing(reply):
             raise IncompleteModelResponse(
-                "The model returned neither cited notes nor NOTHING.",
+                _TEXTS.NO_NOTES,
                 reason="invalid_output", raw_text=reply,
             )
         return lines, [reply], changed
@@ -674,7 +679,7 @@ def take_notes(
             if failures is None:
                 raise
             failure = {
-                "item": f"{member}, reading part {number}",
+                "item": _TEXTS.READING_PART.format(name=member, number=number),
                 "part": number, "passages": len(part),
                 "passage_numbers": [index + 1 for index in part],
                 **error.to_dict(),
@@ -692,7 +697,7 @@ def take_notes(
                 turn_id=context.trace_turn_id,
             )
             raise IncompleteModelResponse(
-                f"Document reading failed in part {number}: {error}",
+                _TEXTS.READING_FAILED.format(number=number, error=error),
                 reason="model_error",
             ) from error
         lines, moved = place_notes(

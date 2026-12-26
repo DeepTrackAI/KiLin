@@ -120,6 +120,23 @@ class TestIsolation(unittest.TestCase):
                 "Restart the kernel"), strict=True):
             self.assertIn(text, error)
 
+    def test_no_file_is_open_when_the_folder_goes(self):
+        # Windows would keep the folder, other systems do not mind.
+        opened, exists = self._run("""
+            from kilin.plugins import _lifecycle
+            from kilin.system_testing import isolation
+
+            configure_environment(root / "suite" / "workspaces")
+            runtime_inventory(root / "suite")
+            opened = [_lifecycle._LEASE_FD is not None]
+            isolation._remove_folder()
+            opened.append(_lifecycle._LEASE_FD is not None)
+            print(json.dumps([opened, Path(
+                os.environ["KILIN_PLUGINS_DIR"]).parent.exists()]))
+        """)
+        self.assertEqual(opened, [True, False])
+        self.assertFalse(exists)
+
     def test_plugins_of_the_suite_are_installed(self):
         folder = self._tool()
         (folder / ".DS_Store").write_text("Finder", encoding="utf-8")

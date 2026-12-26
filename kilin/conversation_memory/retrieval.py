@@ -59,17 +59,14 @@ from typing import Final
 from kilin._citation_text import remove_history_citations
 from kilin.chat import ASSISTANT_ROLE
 from kilin.conversation_memory.index import MemoryIndex, MemoryRecord
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 
 __all__ = ["MemoryHit", "render_memory_hits", "search_memory"]
 
+_COMMON: Final = MESSAGES.common_words
+
 _TERMS: Final[re.Pattern[str]] = re.compile(r"\w+", re.UNICODE)
-_STOP: Final[frozenset[str]] = frozenset((
-    "the", "and", "that", "with", "this", "from", "have", "what",
-    "which", "please", "about", "could", "would", "into", "were",
-    "then", "your", "their", "also", "when", "does", "there", "are",
-    "for", "you", "how", "can", "our", "was", "has", "its", "not",
-))
 # Weak semantic similarity alone is especially noisy for small local models.
 # An exact historical lookup instead requires distinctive lexical overlap.
 _MIN_SEMANTIC: Final[float] = 0.48
@@ -133,7 +130,7 @@ def _terms(text: str) -> set[str]:
 
     return {
         word.lower() for word in _TERMS.findall(text)
-        if len(word) >= 3 and word.lower() not in _STOP
+        if len(word) >= 3 and word.lower() not in _COMMON.IGNORED_IN_MESSAGES
     }
 
 

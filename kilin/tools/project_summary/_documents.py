@@ -60,6 +60,8 @@ from kilin.source_views import UnavailableMember
 from kilin.tools import ToolSourceServices
 from kilin.retrievals.document_reading import estimate_tokens
 
+from .languages import DOCUMENTS as _PAPER
+
 __all__ = [
     "ProjectDocument",
     "DocumentExcerpt",
@@ -78,13 +80,6 @@ _OPENING_PASSAGES: Final[int] = 2
 # PDF extractor coordinates restart on each numbered page.
 _PDF_PAGE = re.compile(r"Page (\d+)", re.IGNORECASE)
 _WORD = re.compile(r"[^\W\d_]{4,}")
-# Words of a template's instructions that say nothing about a topic.
-_COMMON: Final[frozenset[str]] = frozenset({
-    "this", "that", "with", "from", "their", "they", "what", "which",
-    "when", "where", "each", "every", "document", "documents", "paper",
-    "papers", "write", "name", "about", "into", "than", "them", "there",
-    "these", "those", "have", "does", "only", "also", "more", "most",
-})
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,7 +251,7 @@ def query_words(texts: Sequence[str]) -> set[str]:
         word.casefold()
         for text in texts
         for word in _WORD.findall(text)
-        if word.casefold() not in _COMMON
+        if word.casefold() not in _PAPER.IGNORED_IN_TEMPLATES
     }
 
 

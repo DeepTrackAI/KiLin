@@ -171,6 +171,7 @@ from typing import Final, Literal, TypeAlias
 from kilin._citation_text import count_citation_placeholders
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin._instructions import InstructionContext, history_provenance
+from kilin.languages import MESSAGES
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -258,7 +259,9 @@ from kilin.conversation_ownership import (
     conversation_write_ownership,
 )
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
-from kilin._settled_citations import remove_settled_citations
+from kilin._settled_citations import (
+    remove_settled_citations, remove_user_marks,
+)
 from kilin.project import QAProject, open_project
 from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,
@@ -450,9 +453,6 @@ from kilin.tools import (
 from kilin.tools._registry import _tool_identity, registered_tools
 from kilin.tools._shared.model_results import incomplete_notice
 from kilin.tools._shared.planning import _record_choice
-from kilin.tools._shared.choose_document import (
-    _COMPARISON, _MULTIPLE_TARGETS,
-)
 from kilin.tools._shared.enough_evidence import passages_answer
 from kilin.to_remember import ToRemember, only_points, to_remember
 from kilin.tool_settings import with_project_settings
@@ -488,6 +488,11 @@ __all__ = [
     "RAGSession",
     "SourceMetadataRefresh",
 ]
+
+_ROUTING: Final = MESSAGES.routing
+_CHOICE: Final = MESSAGES.document_choice
+_CITATIONS: Final = MESSAGES.citations
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 AnswerPhase: TypeAlias = Literal[
     "routing",
@@ -597,26 +602,6 @@ _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
 )
 # The separator between numbers inside one citation group.
 _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
-# A citation written with a word, such as "[source 3]", "[Citation 1]" or
-# "[Sources 3 and 6]". Normalize these only when a number is supplied.
-_WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
-    r"\[\s*(?:sources?|src|citations?)\s*:?\s*"
-    r"(\d+(?:\s*(?:,|and|&)\s*(?:(?:sources?|citations?)\s*)?\d+)*)\s*\]",
-    re.IGNORECASE,
-)
-
-# A question that wants the pages of what it asks for: "citing each physical
-# page", "on which page", "with page numbers". Not "from the scanned page" or
-# "how many pages".
-_ASKS_FOR_PAGES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:which|what|with|by|cit\w+|giv\w+|nam\w+|includ\w+|stat\w+|"
-    r"add\w*|specif\w+|indicat\w+|mention\w*)\s+"
-    r"(?:(?:the|its|their|all|each|every|exact|physical|pdf|corresponding|"
-    r"relevant)\s+){0,3}"
-    r"pages?\b(?!\s+(?:\d|size|limit|count|length|layout))"
-    r"|\bpage\s+(?:numbers?|references?|citations?)\b",
-    re.IGNORECASE,
-)
 
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
@@ -639,30 +624,15 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
 
     if error.reason == "repetition":
         if thinking_is_open(error.raw_text):
-            kept = (
-                "Its thinking so far is under **Thinking from incomplete "
-                "generation**. " if extract_thinking(error.raw_text) else ""
-            )
-            return (
-                f"{error} {kept}Ask again with thinking off, ask for less at "
-                "once, or choose a higher effort level."
-            )
-        kept = (
-            "The text written so far is under **Partial answer from "
-            "incomplete generation**. It is an unchecked draft, and later "
-            "answers do not use it. " if strip_thinking(error.raw_text)
-            else ""
-        )
-        return (
-            f"{error} {kept}For a complete answer, ask for less at once or "
-            "choose a higher effort level."
-        )
-    return (
-        f"This operation could not be completed. {error} "
-        "No reliable result was produced; this is not a finding that "
-        "no matches or supporting evidence exist. Check the tool's "
-        "output-token limit and thinking setting before retrying."
-    )
+            return " ".join(filter(None, (
+                str(error), _TEXTS.THINKING_KEPT
+                if extract_thinking(error.raw_text) else "",
+                _TEXTS.AFTER_THINKING)))
+        return " ".join(filter(None, (
+            str(error), _TEXTS.TEXT_KEPT
+            if strip_thinking(error.raw_text) else "",
+            _TEXTS.AFTER_REPETITION)))
+    return _TEXTS.NO_RESULT.format(error=error)
 
 
 def _model_summary(
@@ -822,7 +792,7 @@ class _CitationNormalizer:
                 self._pending_citation += char
                 if char == "]":
                     group = self._pending_citation
-                    match = _WORDED_CITATION.fullmatch(group)
+                    match = _CITATIONS.WORDED_CITATION.fullmatch(group)
                     if match is not None:
                         numbers = re.findall(r"\d+", match.group(1))
                         group = f"[{', '.join(numbers)}]"
@@ -2699,7 +2669,7 @@ class RAGSession:
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
             live_workspace = isinstance(self.project, QAProject)
             stop_answer = (
-                "There is no earlier answer to revise."
+                _TEXTS.NOTHING_TO_REVISE
                 if revision_only and not history_ids
                 else told.text if told is not None else None
             )
@@ -2787,10 +2757,7 @@ class RAGSession:
                     [turn.evidence for turn in previous_turns]
                 )
                 if operation_view is not None and not evidence:
-                    coverage_notice = (
-                        "No previous references match the current source "
-                        "view and indexed content. Search again for evidence."
-                    )
+                    coverage_notice = _TEXTS.NO_REFERENCES
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
                 report_phase(
@@ -2826,8 +2793,8 @@ class RAGSession:
                         )
                 comparison = bool(
                     intent.intent_id == "compare_sources"
-                    or _COMPARISON.search(question)
-                    or _MULTIPLE_TARGETS.search(question)
+                    or _CHOICE.COMPARES.search(question)
+                    or _CHOICE.SEVERAL_DOCUMENTS.search(question)
                 )
                 scope = resolution_scope.paths
                 scope_mode = resolution_scope.mode
@@ -3087,58 +3054,35 @@ class RAGSession:
                         source_limits.coverage == COVERAGE_EXHAUSTIVE
                         and not coverage["complete"]
                     )):
-                        coverage_notice = (
-                            "Coverage incomplete: original anchor evidence "
-                            f"represents {represented} of "
-                            f"{coverage['requested_groups']} requested "
-                            "logical documents. Supporting passages do not "
-                            "establish "
-                            "that an unrepresented anchor was read."
-                        )
+                        coverage_notice = _TEXTS.GROUPS_INCOMPLETE.format(
+                            represented=represented,
+                            requested=coverage["requested_groups"])
                         if not coverage["physical_complete"]:
-                            coverage_notice += (
-                                " Some physical evidence members were omitted "
-                                "or unavailable."
-                            )
+                            coverage_notice += f" {_TEXTS.PARTS_OMITTED}"
                     elif (
                         source_limits.coverage == COVERAGE_EXHAUSTIVE
                         and not coverage["complete"]
                     ):
-                        coverage_notice = (
-                            "Coverage incomplete: evidence was included "
-                            f"from {coverage['represented_sources']} of "
-                            f"{coverage['requested_sources']} requested "
-                            "sources. The remaining sources were not "
-                            "represented in this answer."
-                        )
+                        coverage_notice = _TEXTS.SOURCES_INCOMPLETE.format(
+                            represented=coverage["represented_sources"],
+                            requested=coverage["requested_sources"])
                         if coverage["unindexed_sources"]:
-                            coverage_notice += (
-                                " Some sources had no searchable text."
-                            )
+                            coverage_notice += f" {_TEXTS.WITHOUT_TEXT}"
                     if specified and not coverage["specified_count_met"]:
-                        shortfall = (
-                            f"The question requested {specified} sources; "
-                            f"evidence represents only {represented}. "
-                            "Unrepresented sources have not been assessed."
-                        )
+                        shortfall = _TEXTS.FEWER_SOURCES.format(
+                            specified=specified, represented=represented)
                         if coverage_notice:
                             coverage_notice += " " + shortfall
                         else:
-                            coverage_notice = "Coverage incomplete: " + (
-                                shortfall[0].lower() + shortfall[1:]
-                            )
+                            coverage_notice = _TEXTS.INCOMPLETE.format(
+                                what=shortfall[0].lower() + shortfall[1:])
                     # A file-level coverage count does not establish an
                     # exhaustive inventory of the entities inside it.
                     if (intent.intent_id == "report_generation"
                             and {"passages", "tokens"}.intersection(
                                 coverage["limits_hit"]
                             )):
-                        content_note = (
-                            "Content coverage limited: the evidence budget "
-                            "excluded passages. Represented sources do not "
-                            "establish a complete inventory of people or "
-                            "items within those files."
-                        )
+                        content_note = _TEXTS.CONTENT_LIMITED
                         coverage_notice = " ".join(filter(None, (
                             coverage_notice, content_note,
                         )))
@@ -3219,11 +3163,7 @@ class RAGSession:
                          ),
                      ))
             ):
-                stop_answer = (
-                    "The requested documents have no current searchable "
-                    "evidence for this operation. Their contents cannot "
-                    "be assessed. Refresh or re-select the sources."
-                )
+                stop_answer = _TEXTS.NO_EVIDENCE
                 previous_record = effective.get("source_resolution", {})
                 effective["source_resolution"] = DocumentResolution(
                     "unavailable", resolution_scope.paths,
@@ -3458,7 +3398,7 @@ class RAGSession:
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
                 answer = self._without_settled_citations(
-                    answer, evidence, remembered, uses)
+                    answer, question, evidence, remembered, uses)
             else:
                 # Citation IDs belong only to the material actually sent,
                 # after source authorization, selection and renumbering.
@@ -3827,7 +3767,7 @@ class RAGSession:
                 # can switch the citation instruction off: both are left
                 # alone.
                 answer = self._without_settled_citations(
-                    answer, evidence, remembered, uses)
+                    answer, question, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
@@ -9262,8 +9202,9 @@ class RAGSession:
         return confirmation
 
     def _without_settled_citations(
-        self: RAGSession, answer: str, evidence: tuple[Evidence, ...],
-        remembered: PromptList, uses: dict[str, object],
+        self: RAGSession, answer: str, question: str,
+        evidence: tuple[Evidence, ...], remembered: PromptList,
+        uses: dict[str, object],
     ) -> str:
         """Remove citations behind what comes from the user.
 
@@ -9271,13 +9212,16 @@ class RAGSession:
         ----------
         answer: str
             Complete answer, possibly with thinking.
+        question: str
+            Message that is answered.
         evidence: tuple[Evidence, ...]
             Evidence shown for this answer.
         remembered: PromptList
             What the answer was given.
         uses: dict[str, object]
             Record that gets the number of removed citations as
-            ``uncited``, if there are any.
+            ``uncited``, if there are any. The user in square brackets
+            counts as one.
 
         Returns
         -------
@@ -9286,15 +9230,18 @@ class RAGSession:
 
         """
 
-        if not remembered.settled:
+        if not remembered.given:
             return answer
         thinking, tag, text = _numbered_citations(answer).rpartition(
             "</think>")
+        text, marks = remove_user_marks(
+            text, (question, *remembered.given,
+                   *(item.text for item in evidence)))
         text, removed = remove_settled_citations(
             text, evidence, remembered.settled)
-        if not removed:
+        if not marks + removed:
             return answer
-        uses["uncited"] = removed
+        uses["uncited"] = marks + removed
         return thinking + tag + text
 
     def _remember(
@@ -11080,7 +11027,7 @@ def _page_instruction(question: str, evidence: Sequence[Evidence]) -> str:
 
     """
 
-    if not _ASKS_FOR_PAGES.search(question) or all(
+    if not _ROUTING.ASKS_FOR_PAGES.search(question) or all(
         item.page is None for item in evidence
     ):
         return ""

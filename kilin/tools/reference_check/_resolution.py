@@ -62,6 +62,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from ._matching import first_author
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "LookupPermission",
@@ -80,10 +81,6 @@ _DOI: Final[re.Pattern[str]] = re.compile(
 )
 _YEAR: Final[re.Pattern[str]] = re.compile(r"\b(?:19|20)\d{2}\b")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
-_COMMON: Final[frozenset[str]] = frozenset(
-    {"journal", "volume", "press", "article", "research", "issue",
-     "pages", "et al", "https", "doi", "the", "with", "from"}
-)
 _RESPONSE_LIMIT: Final[int] = 512 * 1024
 _TIMEOUT: Final[float] = 5.0
 _MAX_QUERY_LENGTH: Final[int] = 350
@@ -551,7 +548,7 @@ def _words(text: str) -> set[str]:
     ascii_text = unicodedata.normalize("NFKD", text).encode(
         "ascii", "ignore"
     ).decode("ascii").lower()
-    return set(_WORD.findall(ascii_text)) - _COMMON
+    return set(_WORD.findall(ascii_text)) - _PAPER.IGNORED_IN_ENTRIES
 
 
 def _normalized_name(text: str) -> str:
