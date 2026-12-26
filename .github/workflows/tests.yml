@@ -132,6 +132,9 @@ jobs:
           uv run --no-sync python -m pytest -q
           tests/kilin/gui/test__outline.py
           tests/kilin/gui/test_window__bridge.py
+          tests/kilin/gui/test_window__commands.py
+          tests/kilin/gui/test_window__drops.py
+          tests/kilin/gui/test_window__engine.py
           tests/kilin/gui/test_window__reference_preview.py
           tests/kilin/gui/test_window__saved_turns.py
           tests/kilin/gui/test_window__shutdown.py

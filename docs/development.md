@@ -208,8 +208,10 @@ is covered by `test__matching.py`. Prefer private, non-discovered support
 modules for shared fixtures rather than importing another test module.
 For example, `tests/kilin/_project_type_support.py` supplies independent
 project-type definitions to the loader and cross-module contract tests,
-`tests/kilin/_conversation_support.py` writes saved chats, and
-`tests/kilin/_llm_fakes.py` has models without weights.
+`tests/kilin/_conversation_support.py` writes saved chats,
+`tests/kilin/_llm_fakes.py` has models without weights, and
+`tests/kilin/gui/_window_support.py` has the desktop window without a Qt
+application.
 
 Shared test adapters belong in private, non-discovered support modules.
 `tests/kilin/gui/_frontend_support.py` owns the existing top-level
