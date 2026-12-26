@@ -10,6 +10,19 @@ memory, the exclusion of messages, and the update of the index; the core
 provides the same operations without the app. In the prompts, retrieved
 messages always stay apart from the evidence of the sources.
 
+![Chats, feedback and remembered entries reach a direct answer as earlier turns, memory quotes and a list, none of them evidence; the documents take their own way and give the passages that can be cited.](figures/earlier-messages.svg)
+
+*Figure: What was said earlier reaches a direct answer in three ways, and none of them is evidence.*
+
+| Way | What it brings | When |
+| --- | --- | --- |
+| Chat history | Recent and related turns of this chat, without disliked answers unless the project keeps them | Whenever the intent uses the history |
+| [Conversation memory](#independent-indexing-and-provenance) | Messages of all chats that fit the question: by default questions, and answers that the user liked | If the project and the intent allow it (off in new Code and Literature projects); never for a tool |
+| [Remembered entries](#what-the-user-asked-to-remember) | All sentences that hold in this chat, without a search | As long as there are any |
+
+Only passages of the documents, which come from the
+[document search](retrieval_pipeline.md), are evidence and can be cited.
+
 ## Persistent turn identity
 
 Every newly constructed completed `kilin.rag.ConversationTurn` receives a
@@ -149,7 +162,23 @@ out of the overview:
 An entry belongs to a message, like the feedback: to the question or the answer (`role`)
 of a turn. `number` counts the entries of one message. It holds in every chat that has
 the turn, so a branch keeps it if it keeps the turn; with `project` it holds in all chats,
-also after its own chat is deleted. **The order of the entries is the one in which they
+also after its own chat is deleted:
+
+```text
+Chat A                turn 1 ─── turn 2 ─── turn 3a
+                                   │
+Chat B, a branch                   └─────── turn 3b
+of A after turn 2
+
+An entry said in      holds in
+  turn 1 or 2         A and B, because both have the turn
+  turn 3a             A
+  turn 3b             B
+  any turn, for       every chat, also a new one, and also
+  the whole project   after A and B are deleted
+```
+
+**The order of the entries is the one in which they
 count:** if two contradict each other, the later one is valid. Without entries, the key
 is left out.
 
