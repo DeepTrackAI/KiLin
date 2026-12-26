@@ -93,7 +93,14 @@ class Comparison:
         return self.data["alignment"]["status"] == "complete"
 
     def markdown(self) -> str:
-        """Return a human-readable report; JSON retains the detailed data."""
+        """Return a human-readable report; JSON retains the detailed data.
+
+        Returns
+        -------
+        str
+            The report of ``save``, as text.
+
+        """
         return markdown_report(self.data)
 
     def display(self) -> None:
@@ -143,6 +150,12 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
     -------
     pathlib.Path
         Replay directory; no directories are created.
+
+    Raises
+    ------
+    ValueError
+        If the destination is empty, a link, a file, or no sibling of the
+        reference.
 
     """
     if destination is None:
@@ -908,6 +921,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
     -------
     Comparison
         Portable report snapshot. Both workspaces remain unchanged.
+
+    Raises
+    ------
+    ValueError
+        If an argument for the evaluation is wrong, or if the replay is no
+        sibling of the reference.
 
     Notes
     -----

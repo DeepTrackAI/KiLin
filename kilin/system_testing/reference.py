@@ -8,8 +8,9 @@ Key Features
 
 Module Structure
 ----------------
-- Publication receipt creation and verification.
-- Publication receipt integrity and trace-prefix fingerprints.
+- ``receipt_path`` names the file of the receipt.
+- ``publish_receipt`` writes it once, after a successful validation.
+- ``inspect_receipt`` compares the reference with it.
 
 Examples
 --------
@@ -50,6 +51,16 @@ def receipt_path(original: Path) -> Path:
     original: pathlib.Path
         Reference directory named with the ``_original`` suffix.
 
+    Returns
+    -------
+    pathlib.Path
+        ``<name>_reference.json`` beside ``<name>_original``.
+
+    Raises
+    ------
+    ValueError
+        If the folder does not end in ``_original``.
+
     """
     original = Path(original)
     if not original.name.endswith("_original"):
@@ -67,6 +78,16 @@ def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
         Decoded chronological trace events.
     count: int
         Number of initial events to fingerprint.
+
+    Returns
+    -------
+    str
+        SHA-256 of the events up to this number.
+
+    Raises
+    ------
+    ValueError
+        If an event of the prefix is missing.
 
     """
     prefix = [e for e in events if e.sequence <= count]
@@ -91,6 +112,17 @@ def _artifacts(original: Path) -> dict[str, str]:
     ----------
     original: pathlib.Path
         Closed reference workspace, with regular managed directories.
+
+    Returns
+    -------
+    dict[str, str]
+        SHA-256 of each file by its path in the workspace.
+
+    Raises
+    ------
+    ValueError
+        If a folder is missing, or if something in it is a link or no regular
+        file.
 
     """
     files = {}
@@ -121,7 +153,7 @@ def _artifacts(original: Path) -> dict[str, str]:
                     continue
                 if not path.is_file():
                     raise ValueError(f"Nonregular artifact: {path}")
-                # Preserve the format-1 receipt metadata exclusion.
+                # The files of the macOS Finder are no part of a reference.
                 if is_incidental_metadata(path, relative):
                     continue
                 digest = sha256()
@@ -145,6 +177,21 @@ def publish_receipt(original: Path, report: ValidationReport,
         intervening writes or concurrent GUI access.
     coverage: list[str]
         Generator observations, including explicit missing coverage.
+
+    Returns
+    -------
+    pathlib.Path
+        The new receipt.
+
+    Raises
+    ------
+    InvalidRecordingError
+        If the reference is not valid.
+    ValueError
+        If the reference is a link, if the report describes another one, or if
+        the coverage is no list of texts.
+    FileExistsError
+        If there is a receipt already.
 
     Notes
     -----
@@ -197,9 +244,17 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
     report: ValidationReport
         Fresh validation of this same workspace.
 
+    Returns
+    -------
+    dict
+        ``status``: ``unchanged``, ``inspection_only`` or ``extended`` if the
+        published part is as it was; ``changed``; ``unavailable`` without a
+        receipt; ``not_validated`` for an invalid reference; or ``error``. With
+        it come the counts, the notes of the recipe and a ``message``.
+
     Notes
     -----
-    Missing receipts are normal for manual and older references. A changed
+    A reference that was not made by a recipe has no receipt. A changed
     prefix or artifact is a review finding, not a replacement for validation.
     The original can intentionally be extended through recorded commands.
 

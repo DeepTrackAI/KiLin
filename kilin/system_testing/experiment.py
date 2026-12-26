@@ -117,8 +117,9 @@ class Experiment:
             Called before each operation with index, total, and the
             original TimelineOperation. Defaults to None.
         interaction_policy: str, optional
-            Strict or diagnostic local-model interaction policy. Use
-            run_replay for a durable diagnostic execution receipt.
+            Strict or diagnostic local-model interaction policy. Use run_replay
+            for a durable diagnostic execution receipt. Defaults to
+            ``"strict"``.
 
         Returns
         -------
@@ -146,16 +147,16 @@ class Experiment:
 
         Parameters
         ----------
-        destination: str or pathlib.Path or None, optional
+        destination: str | pathlib.Path | None, optional
             Separate sibling replay workspace; defaults to the usual name.
         existing_replay: str, optional
             Retain (default), archive, or reject an existing replay using
             the corresponding lowercase policy string.
-        archive_directory: str or pathlib.Path or None, optional
+        archive_directory: str | pathlib.Path | None, optional
             Separate archive root outside workspace discovery. Defaults to
             ``_replay_archive`` beside the discovery directory.
-        progress: ProgressCallback or None, optional
-            Progress callback for a new replay.
+        progress: ProgressCallback | None, optional
+            Progress callback for a new replay. Defaults to None.
         interaction_policy: str, optional
             Strict (default), or diagnostic local-model plan continuation
             and renamed-option matching. Diagnostic runs are not strict

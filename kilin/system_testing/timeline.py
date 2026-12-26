@@ -10,6 +10,8 @@ Module Structure
 ----------------
 - ``TimelineOperation`` describes one command and its recorded diagnostics.
 - ``build_timeline`` groups supported command boundaries in allocation order.
+- ``QUESTION_KINDS`` names the operations that save an answer.
+- ``one`` finds the only event of a type.
 
 Examples
 --------
@@ -102,7 +104,7 @@ def one(events: tuple[TraceEvent, ...] | list[TraceEvent],
 
     Parameters
     ----------
-    events: sequence of TraceEvent
+    events: tuple[TraceEvent, ...] | list[TraceEvent]
         Candidate events in an operation or recording.
     *types: str
         Alternative exact event types.
@@ -111,6 +113,11 @@ def one(events: tuple[TraceEvent, ...] | list[TraceEvent],
     -------
     TraceEvent
         The sole matching event.
+
+    Raises
+    ------
+    ValueError
+        If there is none, or more than one.
 
     """
     found = [event for event in events if event.event_type in types]
@@ -129,7 +136,7 @@ def _batch_end(recording: Recording, start: TraceEvent,
         Issue collector.
     start: TraceEvent
         Batch start.
-    ends: dict
+    ends: dict[str, list[TraceEvent]]
         Candidate terminal events by event type.
 
     Returns
@@ -162,6 +169,11 @@ def _historical_directory(value: object) -> PurePath:
     pathlib.PurePath
         Absolute, lexical path in its recorded platform's path syntax.
 
+    Raises
+    ------
+    ValueError
+        If this is no absolute path of a folder.
+
     """
     if not isinstance(value, str) or not value or "\x00" in value:
         raise ValueError("Missing historical project directory.")
@@ -184,6 +196,11 @@ def _opening_directory(op: TimelineOperation) -> PurePath:
     -------
     pathlib.PurePath
         Historical directory, independent of the inspection machine.
+
+    Raises
+    ------
+    ValueError
+        If the configuration or its path is missing.
 
     """
     config = one(op.events, "gui.project.configuration.effective").details
@@ -356,7 +373,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         request: dict
             Original command data.
         status: str, optional
-            Recorded outcome.
+            Recorded outcome. Defaults to ``"completed"``.
 
         """
         last = end.sequence if end is not None else start.sequence

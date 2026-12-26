@@ -171,6 +171,11 @@ def _require(condition: bool, message: str) -> None:
     message: str
         Explanation on divergence.
 
+    Raises
+    ------
+    ValueError
+        If the condition is false.
+
     """
     if not condition:
         raise ValueError(message)
@@ -190,6 +195,13 @@ def _destination(reference: Path, destination: str | Path | None) -> Path:
     -------
     pathlib.Path
         New sibling path. The ordinary importer reserves it exclusively.
+
+    Raises
+    ------
+    ValueError
+        If the destination is empty, a link, or no sibling of the reference.
+    FileExistsError
+        If something is there already.
 
     """
     if destination is None:
@@ -228,6 +240,11 @@ def _current_request(defaults: dict, requested: dict,
     -------
     dict
         Current values for the submitted fields and recorded overrides.
+
+    Raises
+    ------
+    ValueError
+        If KíLín has no such setting any more.
 
     Notes
     -----
@@ -386,14 +403,14 @@ def _semantic_differences(
 
     Parameters
     ----------
-    original: tuple of TimelineOperation
+    original: tuple[TimelineOperation, ...]
         Reference operations.
-    reproduced: tuple of TimelineOperation
+    reproduced: tuple[TimelineOperation, ...]
         Complete or partial replay history.
 
     Returns
     -------
-    list of ReplayDifference
+    list[ReplayDifference]
         Comparable differences in the common chronological prefix.
 
     """
@@ -432,6 +449,7 @@ class _Runner:
             exists already and only one question is repeated.
         interaction_policy: str, optional
             Strict or explicitly enabled diagnostic interaction handling.
+            Defaults to ``"strict"``.
 
         """
         # Import the engine only for execution, not reference inspection.
@@ -497,6 +515,12 @@ class _Runner:
         **kwargs: object
             Keyword command arguments.
 
+        Raises
+        ------
+        ValueError
+            If the engine reported an error, or if the expected event is
+            missing.
+
         """
         self.events.clear()
         self.error = None
@@ -507,21 +531,52 @@ class _Runner:
                  f"Missing success acknowledgement: {expected}")
 
     def _active(self) -> str:
-        """Return the live replay conversation identity."""
+        """Return the live replay conversation identity.
+
+        Returns
+        -------
+        str
+            Identity of the active conversation of the replay.
+
+        Raises
+        ------
+        ValueError
+            If no conversation is open.
+
+        """
         item = self.engine.active_conversation
         _require(item is not None and self.engine.session is not None,
                  "Replay has no active conversation.")
         return item.conversation_id
 
     def _catalog(self) -> dict:
-        """Read the active replay store, including unused empty chats."""
+        """Read the active replay store, including unused empty chats.
+
+        Returns
+        -------
+        dict
+            Saved conversations of the replay by identity.
+
+        Raises
+        ------
+        ValueError
+            If no project is open.
+
+        """
         _require(self.engine.conversation_store is not None,
                  "Replay has no conversation store.")
         return {item.conversation_id: item for item in
                 self.engine.conversation_store.conversations()}
 
     def _ids(self) -> list[str]:
-        """Return the currently loaded committed turn identities."""
+        """Return the currently loaded committed turn identities.
+
+        Returns
+        -------
+        list[str]
+            Identities of the turns of the active conversation, in their order.
+
+        """
         self._active()
         return [turn.conversation_turn_uuid for turn in
                 self.engine.session.turns]
@@ -536,6 +591,11 @@ class _Runner:
         actual: str
             Independently allocated replay conversation ID.
 
+        Raises
+        ------
+        ValueError
+            If one of the two identities is mapped already.
+
         """
         _require(original not in self.conversations and
                  actual not in self.conversations.values(),
@@ -549,6 +609,11 @@ class _Runner:
         ----------
         original: str
             Original active conversation ID.
+
+        Raises
+        ------
+        ValueError
+            If another conversation is active.
 
         """
         _require(self._active() == self.conversations[original],
@@ -913,6 +978,12 @@ class _Runner:
         op: TimelineOperation
             Next chronological reference command.
 
+        Raises
+        ------
+        ValueError
+            If the command is not supported, or if its outcome differs from the
+            recorded one.
+
         """
         kind, request = op.kind, op.request
         if kind in ("create_project", "open_project", "close_project",
@@ -998,6 +1069,11 @@ class _Runner:
         str
             Identity of the new turn.
 
+        Raises
+        ------
+        ValueError
+            If the question fails, or is not saved as one new turn.
+
         """
         chat = op.request["conversation_id"]
         self.conversations[chat] = chat
@@ -1028,6 +1104,11 @@ class _Runner:
         progress: ProgressCallback | None
             Optional callback before each command (one-based index, total,
             original operation). No callback when None.
+
+        Raises
+        ------
+        BaseException
+            The error of the first command that fails. The engine is closed.
 
         """
         total = len(self.operations)

@@ -10,7 +10,8 @@ Module Structure
 ----------------
 - ``ManagedReplay`` reports the requested action and any resulting error.
 - ``run_replay`` applies the lifecycle policy around ordinary replay.
-- ``execution_provenance`` reads the optional historical execution receipt.
+- ``execution_provenance`` reads the receipt that a managed replay leaves.
+- ``reference_execution_match`` compares it with the reference as it is now.
 
 Examples
 --------
@@ -66,17 +67,17 @@ class ManagedReplay:
         Designated sibling replay workspace.
     status: str
         ``completed``, ``retained`` or ``error``.
-    archived_workspace: pathlib.Path or None
+    archived_workspace: pathlib.Path | None
         Preserved previous replay, if moved.
-    result: ReplayResult or None
+    result: ReplayResult | None
         Successful new replay, never fabricated for a retained recording.
-    error: str or None
+    error: str | None
         Actual failed action, if any.
     provenance: dict
         Execution receipt or explicit unavailable/error information.
-    completed_operations: int or None
+    completed_operations: int | None
         Reproduced commands, if established by the actual execution.
-    sequence: int or None
+    sequence: int | None
         Original command at a replay failure, if known.
 
     """
@@ -92,7 +93,15 @@ class ManagedReplay:
 
 
 def _environment() -> dict:
-    """Identify the executing code and runtime, without guessing a revision."""
+    """Identify the executing code and runtime, without guessing a revision.
+
+    Returns
+    -------
+    dict
+        Versions, platform, hash of the package's files, and, for a checkout,
+        its commit and whether the package was changed.
+
+    """
     source = Path(kilin.__file__).resolve().parent
     digest = sha256()
     # Include package resources as well as Python modules. A checkout hash
@@ -133,6 +142,16 @@ def _fingerprint(report: ValidationReport) -> dict:
     report: ValidationReport
         Closed recording snapshot.
 
+    Returns
+    -------
+    dict
+        Number of events and operations, and the hash of the events.
+
+    Raises
+    ------
+    InvalidRecordingError
+        If the recording is not valid.
+
     """
     report.raise_for_errors()
     return {"event_count": report.event_count,
@@ -150,6 +169,19 @@ def _archive(destination: Path, directory: Path) -> Path:
         Existing regular workspace with a ``_replay`` suffix.
     directory: pathlib.Path
         Archive root outside the workspace discovery directory.
+
+    Returns
+    -------
+    pathlib.Path
+        New place of the replay.
+
+    Raises
+    ------
+    ValueError
+        If this is no replay, or if the archive is a link or not apart from the
+        workspaces.
+    OSError
+        If the replay cannot be moved. It stays where it is.
 
     """
     if (not destination.name.endswith("_replay") or is_linked(destination)
@@ -182,6 +214,13 @@ def _write_receipt(workspace: Path, data: dict) -> None:
     data: dict
         Execution provenance bound to its validated event prefix.
 
+    Raises
+    ------
+    FileExistsError
+        If there is a receipt already.
+    OSError
+        If the receipt cannot be written.
+
     """
     target = safe_path(workspace, _RECEIPT)
     temporary = None
@@ -211,9 +250,10 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
     Returns
     -------
     dict
-        Recorded execution with verified prefix, or explicit unavailable,
-        unverified, changed or error status. Missing older receipts are
-        never replaced with information about the inspection environment.
+        ``status``: ``recorded`` if the replay is as it was; ``changed``;
+        ``unavailable`` without a receipt; ``not_validated`` for an invalid
+        replay; or ``error``. ``recorded`` also names the receipt itself. A
+        missing one is never replaced by facts about the present KíLín.
 
     """
     workspace = Path(workspace)
@@ -276,6 +316,13 @@ def reference_execution_match(provenance: dict,
     report: ValidationReport
         Current reference recording, which may have been extended.
 
+    Returns
+    -------
+    str
+        ``exact`` if the reference is still the replayed one, ``prefix`` if it
+        was continued since, ``changed``, ``error``, or ``unavailable`` if one
+        of the two cannot be used.
+
     """
     if provenance.get("status") != "recorded" or not report.valid:
         return "unavailable"
@@ -312,16 +359,17 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
     ----------
     experiment: Experiment
         Closed original workspace; validated before any archive or replay.
-    destination: str or pathlib.Path or None, optional
+    destination: str | pathlib.Path | None, optional
         Separate sibling replay directory. Defaults to the usual suffix.
     existing_replay: str, optional
         ``retain`` (default), ``archive`` or ``error``. Archiving preserves
         the old workspace even if execution of the new replay fails.
-    archive_directory: str or pathlib.Path or None, optional
+    archive_directory: str | pathlib.Path | None, optional
         Archive root separate from workspace discovery. Defaults to
         ``_replay_archive`` beside the workspace discovery directory.
-    progress: ProgressCallback or None, optional
+    progress: ProgressCallback | None, optional
         Forwarded to ordinary replay when a fresh execution is requested.
+        Defaults to None.
     interaction_policy: str, optional
         Strict (default) or diagnostic local-model plan continuation and
         renamed-option matching. The mode and every intervention are
@@ -333,6 +381,12 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
         Action outcome, optional archived path, replay result and provenance.
         Operational failures are represented explicitly; invalid policy or
         destination arguments raise ValueError.
+
+    Raises
+    ------
+    ValueError
+        If the policies or the destination are invalid. Every other failure is
+        in the result.
 
     Notes
     -----

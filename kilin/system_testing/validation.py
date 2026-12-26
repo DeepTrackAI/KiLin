@@ -89,7 +89,7 @@ class ValidationReport:
     operations: tuple[TimelineOperation, ...]
         Candidate command intervals, including unsuccessful commands. These
         are for inspection only when validation fails.
-    source_paths: tuple of str
+    source_paths: tuple[str, ...]
         Workspace-relative paths owned by recorded source imports.
 
     """
@@ -108,7 +108,14 @@ class ValidationReport:
         return not self.issues
 
     def raise_for_errors(self) -> None:
-        """Reject invalid recordings before further processing."""
+        """Reject invalid recordings before further processing.
+
+        Raises
+        ------
+        InvalidRecordingError
+            If there is a blocking issue.
+
+        """
         if not self.valid:
             raise InvalidRecordingError(self)
 
@@ -148,6 +155,11 @@ def _require(condition: bool, message: str) -> None:
     message: str
         Explanation if the check fails.
 
+    Raises
+    ------
+    ValueError
+        If the condition is false.
+
     """
     if not condition:
         raise ValueError(message)
@@ -165,6 +177,11 @@ def _text(value: object) -> str:
     -------
     str
         Nonempty identity.
+
+    Raises
+    ------
+    ValueError
+        If this is no text, or an empty one.
 
     """
     if not isinstance(value, str) or not value:
@@ -184,6 +201,11 @@ def _strings(value: object) -> list[str]:
     -------
     list[str]
         Checked inventory in its original order.
+
+    Raises
+    ------
+    ValueError
+        If this is no list of texts, or if one is there twice.
 
     """
     if not isinstance(value, list):
@@ -289,7 +311,26 @@ def _sequence_checks(recording: Recording) -> None:
 
 @dataclass(slots=True)
 class _SourceHistory:
-    """Accumulate actual imported copies and historical content identities."""
+    """Accumulate actual imported copies and historical content identities.
+
+    Attributes
+    ----------
+    root: pathlib.Path
+        The recorded workspace.
+    files: dict[str, tuple[str, str, str]]
+        Source, kind and path in the source of each managed file.
+    origins: dict[str, tuple[str, str]]
+        Managed place and kind of each imported source.
+    hashes: dict[str, dict]
+        Recorded size and hash of each managed file.
+    batches: dict[str, TraceEvent]
+        First event of each import or synchronization.
+    completed: set[str]
+        Batches that have ended.
+    copied: dict[str, set[str]]
+        What each batch has copied.
+
+    """
 
     root: Path
     files: dict[str, tuple[str, str, str]] = field(default_factory=dict)
@@ -306,6 +347,12 @@ class _SourceHistory:
         ----------
         event: TraceEvent
             Original event whose payload may describe a source change.
+
+        Raises
+        ------
+        ValueError
+            If the event contradicts the events before it, or replaces or
+            removes a source.
 
         """
         kind, data = event.event_type, event.details
@@ -386,6 +433,11 @@ class _SourceHistory:
         batch: str
             Active preparation batch identity.
 
+        Raises
+        ------
+        ValueError
+            If the copy contradicts its batch or an earlier copy.
+
         """
         source = _text(data.get("source"))
         destination = _text(data.get("workspace_path"))
@@ -443,6 +495,11 @@ class _SourceHistory:
             Actual synchronization event payload.
         batch: str
             Active synchronization batch identity.
+
+        Raises
+        ------
+        ValueError
+            If the file does not belong to an imported folder, or exists.
 
         """
         _require(data.get("action") == "import", "Nonadditive source sync.")
@@ -558,13 +615,41 @@ def _raise_os(error: OSError) -> None:
     error: OSError
         Directory scan error.
 
+    Raises
+    ------
+    OSError
+        Always the given error.
+
     """
     raise error
 
 
 @dataclass(slots=True)
 class _Conversation:
-    """Reconstructed conversation identity and committed history."""
+    """Reconstructed conversation identity and committed history.
+
+    Attributes
+    ----------
+    path: str
+        Trace file, in the archive after a deletion.
+    name: str
+        Present name.
+    parent: str | None
+        Conversation that it was branched from. Defaults to None.
+    origin_count: int | None
+        Number of turns that the branch began with. Defaults to None.
+    origin_checkpoint: str | None
+        Checkpoint of the parent at the branch. Defaults to None.
+    number: int | None
+        Number in the project. Defaults to None.
+    turns: list[str]
+        Identities of its turns, in their order.
+    checkpoint: str | None
+        Last committed checkpoint. Defaults to None.
+    deleted: bool
+        Whether it was archived. Defaults to False.
+
+    """
 
     path: str
     name: str
@@ -579,7 +664,30 @@ class _Conversation:
 
 @dataclass(slots=True)
 class _ConversationHistory:
-    """Check conversation and feedback history against durable final state."""
+    """Check conversation and feedback history against durable final state.
+
+    Attributes
+    ----------
+    recording: Recording
+        The recording. Issues of the final state are collected there.
+    conversations: dict[str, _Conversation]
+        What is known of each conversation.
+    questions: dict[str, str]
+        Question of each turn.
+    checkpoints: set[str]
+        All committed checkpoints.
+    ratings: dict[tuple[str, str], MessageFeedback]
+        Marks of each message, by turn and role.
+    feedback_revision: str
+        Revision of the marks after the last change.
+    remembered: RememberedHistory
+        What KíLín remembers after the last change.
+    active: str | None
+        Active conversation, None without an open project.
+    created: bool
+        Whether the project was created. Defaults to False.
+
+    """
 
     recording: Recording
     conversations: dict[str, _Conversation] = field(default_factory=dict)
@@ -603,12 +711,17 @@ class _ConversationHistory:
         data: dict
             Recorded conversation identity and lineage.
         parent: str | None, optional
-            Expected parent of a branch.
+            Conversation that it is branched from. Defaults to None.
 
         Returns
         -------
         str
             Newly registered conversation identifier.
+
+        Raises
+        ------
+        ValueError
+            If its identity, file, number or origin is not possible.
 
         """
         identifier = _text(data.get("conversation_id"))
@@ -659,6 +772,11 @@ class _ConversationHistory:
         _Conversation
             Live reconstructed conversation.
 
+        Raises
+        ------
+        ValueError
+            If there is no such conversation, or if it was archived.
+
         """
         item = self.conversations.get(_text(identifier))
         _require(item is not None and not item.deleted,
@@ -690,6 +808,11 @@ class _ConversationHistory:
         ----------
         op: TimelineOperation
             Candidate recorded command, never executed by this validator.
+
+        Raises
+        ------
+        ValueError
+            If the outcome contradicts the history.
 
         """
         kind, request = op.kind, op.request
@@ -1104,6 +1227,12 @@ class _ConversationHistory:
         event: TraceEvent
             Generated title diagnostic.
 
+        Raises
+        ------
+        ValueError
+            If the name belongs to another conversation, or to one without
+            turns.
+
         """
         identifier = event.details.get("conversation_id")
         item = self._known(identifier)
@@ -1208,6 +1337,11 @@ def _question_completion(op: TimelineOperation, core: TraceEvent,
     parameters: dict
         Parameters retained in the committed conversation state.
 
+    Raises
+    ------
+    ValueError
+        If the saved completion does not agree with the events.
+
     Notes
     -----
     An incomplete model result is not a failed command. Tool-level partial
@@ -1252,6 +1386,11 @@ def _interactions(op: TimelineOperation, core: TraceEvent) -> None:
         Question with all recorded interaction events.
     core: TraceEvent
         Owning core turn start.
+
+    Raises
+    ------
+    ValueError
+        If a proposal has no decision, or if the decision does not fit.
 
     """
     pending = {}
@@ -1345,6 +1484,11 @@ def _creation_checks(op: TimelineOperation) -> None:
     op: TimelineOperation
         Recorded creation command.
 
+    Raises
+    ------
+    ValueError
+        If the recorded settings contradict each other.
+
     """
     settings = one(op.events, "gui.project.creation.settings").details
     _require(type(settings.get("operation_recording_version")) is int and
@@ -1378,6 +1522,11 @@ def _operation_checks(op: TimelineOperation) -> None:
     ----------
     op: TimelineOperation
         Supported command with its correlated diagnostics.
+
+    Raises
+    ------
+    ValueError
+        If an event that belongs to the command is missing, or does not fit.
 
     """
     kind = op.kind
@@ -1462,6 +1611,12 @@ def _llm_change(settings: dict, event: TraceEvent) -> dict:
     -------
     dict
         Independent settings snapshot after the recorded replacement.
+
+    Raises
+    ------
+    ValueError
+        If the change does not follow from the settings before it, or is not
+        supported.
 
     """
     data = event.details
@@ -1681,6 +1836,11 @@ def _saved_settings_match(parser: ConfigParser, configuration: dict) -> None:
         Saved project profile, read without interpolation.
     configuration: dict
         Last recorded effective settings apart from the core profile.
+
+    Raises
+    ------
+    ValueError
+        If the saved profile differs from the recorded settings.
 
     """
     for backend in ("mlx", "torch"):

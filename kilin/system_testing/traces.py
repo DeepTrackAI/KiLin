@@ -154,9 +154,9 @@ class Recording:
         message: str
             Human-readable explanation.
         path: str | None, optional
-            Workspace-relative file location.
+            Workspace-relative file location. Defaults to None.
         sequence: int | None, optional
-            Event number if known.
+            Event number if known. Defaults to None.
 
         """
         self.issues.append(ValidationIssue(code, message, path, sequence))
@@ -177,6 +177,12 @@ def safe_path(root: Path, relative: str) -> Path:
     pathlib.Path
         Safe child path, which need not exist.
 
+    Raises
+    ------
+    ValueError
+        If the path leaves the workspace, is not normalized, or goes through a
+        link.
+
     """
     return workspace_child_path(root, relative)
 
@@ -188,6 +194,11 @@ def _invalid_constant(value: str) -> None:
     ----------
     value: str
         Invalid numeric constant.
+
+    Raises
+    ------
+    ValueError
+        Always, because ``NaN`` and ``Infinity`` are not part of JSON.
 
     """
     raise ValueError(f"Nonfinite JSON constant: {value}")
@@ -207,6 +218,14 @@ def read_json(root: Path, relative: str) -> dict:
     -------
     dict
         Decoded object.
+
+    Raises
+    ------
+    ValueError
+        If the file is missing, linked, not regular, or no JSON object, or if
+        it repeats a key.
+    OSError
+        If the file cannot be read.
 
     """
     path = safe_path(root, relative)
@@ -232,6 +251,11 @@ def _object(value: object) -> dict:
     -------
     dict
         Checked object.
+
+    Raises
+    ------
+    ValueError
+        If the value is no object.
 
     """
     if not isinstance(value, dict):
@@ -309,7 +333,7 @@ def _operations(recording: Recording, path: str, location: str,
     operations: object
         Operation mapping.
     turn_id: str | None, optional
-        Enclosing turn identity, when in a turn stage.
+        Enclosing turn identity, when in a turn stage. Defaults to None.
 
     """
     for key, value in _object(operations).items():
@@ -425,6 +449,11 @@ def _trace_paths(recording: Recording) -> list[str]:
     -------
     list[str]
         Sorted relative trace paths, excluding the sequence counter.
+
+    Raises
+    ------
+    ValueError
+        If the folder of the traces is missing.
 
     """
     root = recording.root

@@ -10,8 +10,11 @@ Key Features
 
 Module Structure
 ----------------
-- Snapshot and notebook generation helpers.
-- Batch orchestration and issue collection.
+- ``discover_originals`` finds the references of a folder.
+- ``run_batch`` replays and compares them, and renders their notebooks.
+- ``collect_issues`` and ``group_issues`` classify what differs.
+- ``save_batch_summary`` writes the results of a run.
+- ``load_snapshot`` gives a notebook the comparison that it shows.
 
 Examples
 --------
@@ -72,6 +75,11 @@ def discover_originals(directory: Path) -> list[Path]:
     list[pathlib.Path]
         Direct original workspaces, sorted by path.
 
+    Raises
+    ------
+    ValueError
+        If the directory is missing or a link.
+
     """
     directory = Path(directory)
     if directory.is_symlink() or not directory.is_dir():
@@ -91,6 +99,13 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
         Text to publish or render.
     overwrite: bool
         Explicitly permit replacing an existing regular artifact.
+
+    Raises
+    ------
+    ValueError
+        If the destination is a link or no regular file.
+    FileExistsError
+        If it exists and ``overwrite`` is False.
 
     """
     if path.is_symlink() or (path.exists() and not path.is_file()):
@@ -125,6 +140,13 @@ def _notebook(template: str, original: Path) -> "NotebookNode":
     -------
     NotebookNode
         Fresh validated notebook with its reference marker replaced.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the template is not in the package.
+    ValueError
+        If the template does not have exactly one place for the reference.
 
     """
     import nbformat
@@ -165,6 +187,16 @@ def _canonical_json(data: dict) -> str:
     data: dict
         Saved comparison snapshot; never modified.
 
+    Returns
+    -------
+    str
+        JSON with sorted keys and without spaces.
+
+    Raises
+    ------
+    ValueError
+        If a number is not finite.
+
     """
     return json.dumps(data, ensure_ascii=False, sort_keys=True,
                       separators=(",", ":"), allow_nan=False)
@@ -183,6 +215,12 @@ def load_snapshot(reference: Path) -> tuple[dict, str, str]:
     tuple[dict, str, str]
         Comparison data, provenance, and SHA-256 of canonical JSON.
         A temporary batch snapshot is never stored as a notebook parameter.
+
+    Raises
+    ------
+    ValueError
+        If the notebook was not generated for a reference, or if the report
+        cannot be used.
 
     """
     reference = Path(reference)
@@ -218,6 +256,11 @@ def _execute(nb, directory: Path, snapshot: Path, source: str,
         Human-readable snapshot provenance.
     timeout: int
         Per-cell execution timeout in seconds.
+
+    Raises
+    ------
+    nbclient.exceptions.CellExecutionError
+        If a cell fails.
 
     """
     from jupyter_client import AsyncKernelManager
@@ -263,6 +306,11 @@ def _prepare_notebooks(original, row, overwrite):
     -------
     dict
         Fresh notebook instances ready for execution.
+
+    Raises
+    ------
+    ValueError
+        If the reference has no name before ``_original``.
 
     """
     stem = original.name.removesuffix("_original")
@@ -472,7 +520,7 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
 
     Parameters
     ----------
-    data: dict or None
+    data: dict | None
         Current comparison snapshot, if available.
     row: dict
         Current record or batch action row.
@@ -496,9 +544,9 @@ def collect_issues(data: dict | None, row: dict) -> list[dict]:
             Diagnostic category identifier.
         message: object
             Finding detail, converted to text.
-        sequence: int or None
+        sequence: int | None
             Recorded sequence associated with the finding.
-        side: str or None, optional
+        side: str | None, optional
             Recording side for an independently observed sequence.
 
         """
@@ -785,7 +833,7 @@ def group_issues(issues, data):
     ----------
     issues: list[dict]
         Individual classified diagnostic findings.
-    data: dict or None
+    data: dict | None
         Comparison providing alignment and workspace context.
 
     Returns
@@ -858,7 +906,7 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
         Explicitly permit replacing an existing regular artifact.
     analysis: bool
         Whether to write the visual Markdown companion.
-    evaluation: dict or None
+    evaluation: dict | None
         Optional comparison embedding-evaluation settings.
     existing_replay: str
         Existing-replay policy: retain, archive, or error.
@@ -869,7 +917,7 @@ def _compare(original, row, replay, compare, save, overwrite, analysis,
 
     Returns
     -------
-    dict or None
+    dict | None
         Current comparison data, if requested and available.
 
     """
@@ -974,16 +1022,18 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
     save_visual_analysis: bool
         Write visual Markdown companions when native reports are
         saved.
-    run_notebooks: bool
-        Generate and execute report-only notebooks.
-    refresh_notebooks: bool
-        Refresh existing generated notebooks from packaged templates.
-    notebook_timeout: int
-        Maximum seconds allowed for one notebook cell.
-    evaluation: dict or None
-        Optional comparison embedding-evaluation settings.
-    existing_replay: str
-        Existing-replay policy: retain, archive, or error.
+    run_notebooks: bool, optional
+        Generate and execute report-only notebooks. Defaults to True.
+    refresh_notebooks: bool, optional
+        Refresh existing generated notebooks from packaged templates. Defaults
+        to True.
+    notebook_timeout: int, optional
+        Maximum seconds allowed for one notebook cell. Defaults to 180.
+    evaluation: dict | None, optional
+        Optional comparison embedding-evaluation settings. Defaults to None.
+    existing_replay: str, optional
+        Existing-replay policy: retain, archive, or error. Defaults to
+        ``"retain"``.
     interaction_policy: str, optional
         Strict by default, or diagnostic local-model plan continuation.
 
@@ -992,6 +1042,12 @@ def run_batch(originals: list[Path], root: Path, *, run_replay: bool,
     tuple[dict, list[dict]]
         Comparison snapshots keyed by stem and per-experiment action
         rows.
+
+    Raises
+    ------
+    ValueError
+        If a policy is unknown. What goes wrong with one experiment stands in
+        its row.
 
     """
     validate_interaction_policy(interaction_policy)
@@ -1157,6 +1213,13 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
     -------
     tuple[pathlib.Path, pathlib.Path]
         JSON and Markdown summary paths.
+
+    Raises
+    ------
+    ValueError
+        If the directory or a destination is a link or not regular.
+    FileExistsError
+        If a summary exists and ``overwrite`` is False.
 
     """
     from .analysis import _md, _md_table

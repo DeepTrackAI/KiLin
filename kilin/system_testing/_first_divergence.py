@@ -45,7 +45,7 @@ def _sequence(operation, event_type, occurrence=1):
 
     Returns
     -------
-    int or None
+    int | None
         Recorded event sequence, or None when the occurrence is absent.
 
     """
@@ -60,7 +60,7 @@ def operation_divergence(row, original, replayed):
 
     Parameters
     ----------
-    row : dict
+    row: dict
         Existing operation comparison, including plugin identities, model calls
         and context.
     original: TimelineOperation
@@ -84,17 +84,17 @@ def operation_divergence(row, original, replayed):
 
         Parameters
         ----------
-        equal: bool or None
+        equal: bool | None
             Comparison result; None indicates an unavailable observation.
         category: str
             Diagnostic classification of an observed difference.
         stage: str
             Recorded event or model-call stage associated with the result.
-        a: int or None
+        a: int | None
             Sequence in the original recording, if known.
-        b: int or None
+        b: int | None
             Corresponding sequence in the replayed recording, if known.
-        detail: str or int or None, optional
+        detail: str | int | None, optional
             Comparison field, occurrence number, or explanatory detail.
 
         """
@@ -113,7 +113,7 @@ def operation_divergence(row, original, replayed):
 
         Parameters
         ----------
-        equal: bool or None
+        equal: bool | None
             Comparison result; None indicates an unavailable observation.
         category: str
             Diagnostic classification of an observed difference.
@@ -121,7 +121,7 @@ def operation_divergence(row, original, replayed):
             Event type used to locate the observation in both recordings.
         occurrence: int, optional
             One-based occurrence among matching events. Defaults to one.
-        detail: str or int or None, optional
+        detail: str | int | None, optional
             Comparison field, occurrence number, or explanatory detail.
 
         """
@@ -250,7 +250,7 @@ def first_divergence(operations, alignment):
     ----------
     operations : list of dict
         Aligned operation comparisons in original command order.
-    alignment : str
+    alignment: str
         Workspace alignment status.
 
     Returns

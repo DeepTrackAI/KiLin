@@ -101,6 +101,11 @@ class InteractionReplay:
         policy: str, optional
             Interaction policy. Defaults to strict matching.
 
+        Raises
+        ------
+        ValueError
+            If the policy is neither strict nor diagnostic.
+
         """
         validate_interaction_policy(policy)
         self.policy = policy
@@ -143,6 +148,11 @@ class InteractionReplay:
         event: dict
             Ordinary headless engine event.
 
+        Raises
+        ------
+        _InteractionMismatch
+            If a prompt is still waiting for its answer.
+
         """
         if event.get("event") != "answer_phase":
             return
@@ -160,6 +170,11 @@ class InteractionReplay:
         message: str
             Precise mismatch explanation.
 
+        Raises
+        ------
+        _InteractionMismatch
+            Always.
+
         """
         self.failure = message
         raise _InteractionMismatch(message)
@@ -171,6 +186,12 @@ class InteractionReplay:
         -------
         dict
             Ordinary GUI protocol choice command with the live index.
+
+        Raises
+        ------
+        _InteractionMismatch
+            If no recorded response fits, and the policy does not allow to go
+            on.
 
         """
         if self.failure:
@@ -229,9 +250,9 @@ class InteractionReplay:
             Why strict matching failed.
         kind: str
             Live prompt kind, or unconsumed for absent recorded prompts.
-        prompt: dict or None
+        prompt: dict | None
             Actual live proposal, if any.
-        response: dict or None
+        response: dict | None
             Explicit synthetic command, if any.
 
         """
@@ -263,6 +284,11 @@ class InteractionReplay:
         -------
         dict
             GUI protocol command for the matching recorded response.
+
+        Raises
+        ------
+        _InteractionMismatch
+            If the prompt is not the recorded one.
 
         """
         if not self._expected:
@@ -371,7 +397,15 @@ class InteractionReplay:
         return index
 
     def finish(self) -> None:
-        """Reject a question that did not consume its exact user responses."""
+        """Reject a question that did not consume its exact user responses.
+
+        Raises
+        ------
+        _InteractionMismatch
+            If a prompt or a recorded response is left. In diagnostic replay, a
+            response that is left is recorded as an intervention.
+
+        """
         if self.failure:
             self._fail(self.failure)
         if self._prompt is not None:

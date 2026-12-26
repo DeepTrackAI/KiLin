@@ -44,7 +44,7 @@ def is_incidental_metadata(
         Physical file encountered during a managed inventory scan.
     relative: str
         Relative path in the same namespace as the recorded paths.
-    recorded: collection of str, optional
+    recorded: Collection[str], optional
         Authoritative expected paths. Recorded files are never excluded.
         Defaults to an empty collection.
 

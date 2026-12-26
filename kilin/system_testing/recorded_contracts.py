@@ -344,7 +344,7 @@ def check_replays(
     -------
     list[dict]
         A result of ``check_recorded_contracts`` for each experiment with
-        rules.
+        rules. An error stands in its result.
 
     """
 

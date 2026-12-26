@@ -10,9 +10,13 @@ Key Features
 
 Module Structure
 ----------------
-- Report loading and presentation helpers.
-- Overview, operation and question renderers.
-- Restricted local trace lookup and Markdown export.
+- ``load_report``, ``discover_reports``: read saved comparisons.
+- ``overview``, ``question_explorer``, ``operation_explorer``: HTML views of
+  one comparison.
+- ``batch_overview``: one HTML view of several comparisons.
+- ``event_inventory``, ``event_inventory_html``: recorded events by their type.
+- ``analysis_markdown``, ``save_analysis``: the overview as Markdown.
+- Private functions format values, build tables, and look up local traces.
 
 Examples
 --------
@@ -183,7 +187,7 @@ def _number(value):
 
     Returns
     -------
-    int or float or None
+    int | float | None
         Finite number, or None.
 
     """
@@ -202,7 +206,8 @@ def _format(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Text of the value, ``n/a`` for None and for numbers that are not
+        finite.
 
     """
     if value is None:
@@ -227,7 +232,7 @@ def _seconds(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Seconds with three decimals, or ``n/a``.
 
     """
     value = _number(value)
@@ -245,7 +250,7 @@ def _e(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Text that is safe in HTML, also inside of an attribute.
 
     """
     return escape(_format(value), quote=True)
@@ -264,7 +269,7 @@ def _table(headers, rows):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML table that can be scrolled sideways.
 
     """
     head = "".join(f"<th>{_e(x)}</th>" for x in headers)
@@ -289,7 +294,7 @@ def _section(title, body, *, expanded=False):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML ``details`` element.
 
     """
     state = " open" if expanded else ""
@@ -308,7 +313,7 @@ def _wrap(body):
     Returns
     -------
     str
-        Rendered or formatted text.
+        The styles and the fragment, as one block.
 
     """
     return STYLE + f'<div class="ks-review">{body}</div>'
@@ -325,7 +330,7 @@ def _raw(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML ``pre`` element with indented JSON.
 
     """
     return "<pre>" + _e(json.dumps(value, indent=2, ensure_ascii=False)) + (
@@ -346,7 +351,7 @@ def _pair(left, right):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with both fragments side by side.
 
     """
     return ('<div class="ks-pair">'
@@ -372,7 +377,7 @@ def _card(label, value, detail="", tone="muted"):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML of one tile.
 
     """
     return (f'<div class="ks-card"><div class="ks-caption">{_e(label)}'
@@ -395,7 +400,7 @@ def _bar(value, maximum=1, *, original=False):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML bar, or an empty text without a usable value.
 
     """
     value = _number(value)
@@ -418,7 +423,7 @@ def _metric_value(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Number with four decimals, or ``n/a``.
 
     """
     value = _number(value)
@@ -585,7 +590,7 @@ def load_report(path: str | Path) -> dict:
 
     Parameters
     ----------
-    path : str or pathlib.Path
+    path: str | pathlib.Path
         Local regular JSON comparison report. Symlinks are rejected.
 
     Returns
@@ -632,7 +637,7 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
 
     Parameters
     ----------
-    directory : str or pathlib.Path
+    directory: str | pathlib.Path
         Real workspace parent directory.
 
     Returns
@@ -640,6 +645,11 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
     tuple[dict, dict]
         Snapshots and error messages keyed by experiment stem. Discovery
         does not use absolute paths embedded in the recorded reports.
+
+    Raises
+    ------
+    ValueError
+        If the directory is missing or a link.
 
     """
     directory = Path(directory)
@@ -666,7 +676,7 @@ def _diagnostics(data):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML of both sides, of the alignment, and of the receipts.
 
     """
     blocks = []
@@ -714,7 +724,7 @@ def _timings(data):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with two bars for each operation.
 
     """
     ops = data["operations"]
@@ -749,7 +759,7 @@ def _state(data):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML tables, and panels with the complete records.
 
     """
     rows = []
@@ -819,7 +829,7 @@ def overview(data: dict) -> str:
 
     Parameters
     ----------
-    data : dict
+    data: dict
         Native version-1 comparison report.
 
     Returns
@@ -950,7 +960,7 @@ def _local_trace_data(root):
 
     Parameters
     ----------
-    root: pathlib.Path or None
+    root: pathlib.Path | None
         Explicit local workspace directory.
 
     Returns
@@ -998,7 +1008,7 @@ def _local_events(root, kinds):
 
     Returns
     -------
-    dict or None
+    dict | None
         Local events and decoding issues, or None for an omitted root.
         Failed payloads remain labelled as unverified details. Other decoder
         passes may have expanded independent fields, so these are not
@@ -1036,18 +1046,18 @@ def event_inventory_html(data: dict, *, original=None, replayed=None,
     ----------
     data: dict
         Saved comparison snapshot; never modified.
-    original: str or pathlib.Path or None
+    original: str | pathlib.Path | None
         Explicit local reference directory, if available.
-    replayed: str or pathlib.Path or None
+    replayed: str | pathlib.Path | None
         Explicit local replay directory, if available.
-    include_details: bool
-        Include locally read event details, not verified against the
-        report.
+    include_details: bool, optional
+        Include locally read event details, not verified against the report.
+        Defaults to False.
 
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML, also if the counts of a side are incomplete.
 
     """
     result = event_inventory(data)
@@ -1189,10 +1199,15 @@ def _coverage_text(numerator, denominator):
 
     Parameters
     ----------
-    numerator: int or None
+    numerator: int | None
         Measured or equal count.
-    denominator: int or None
+    denominator: int | None
         Relevant recorded population.
+
+    Returns
+    -------
+    str
+        ``<numerator>/<denominator>``, or ``n/a`` if one of them is missing.
 
     """
     if type(numerator) is not int or type(denominator) is not int:
@@ -1289,8 +1304,7 @@ def _release_agreement_rows(rows, *, include_saved=False):
     -------
     list[tuple]
         Metric label, equal count, available count, population and snapshot
-        coverage.
-        A metric absent from an old snapshot is not imputed.
+        coverage. A metric that a snapshot does not have is not imputed.
 
     """
     sums = {}
@@ -1432,11 +1446,11 @@ def batch_overview(reports: dict, errors: dict | None = None,
 
     Parameters
     ----------
-    reports : dict
+    reports: dict
         Comparison snapshots keyed by experiment stem.
-    errors : dict, optional
+    errors: dict | None, optional
         Report discovery errors keyed by stem.
-    runs : list, optional
+    runs: list | None, optional
         Current batch execution rows. These remain separate from saved
         report measurements so an old report cannot imply a new run passed.
 
@@ -1587,7 +1601,8 @@ def _answer_html(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML. Links and images appear as text. Without ``mistune``, the text as
+        it is.
 
     """
     if not isinstance(value, str):
@@ -1609,13 +1624,13 @@ def _answer_html(value):
                 Already rendered link label.
             url: str
                 Recorded URL; displayed as text, never fetched.
-            title: str or None
+            title: str | None
                 Optional link title.
 
             Returns
             -------
             str
-                Rendered or formatted text.
+                Label and address, both as text.
 
             """
             return f"{text} <code>{escape(url)}</code>"
@@ -1629,13 +1644,13 @@ def _answer_html(value):
                 Image description to display as text.
             url: str
                 Recorded URL; displayed as text, never fetched.
-            title: str or None
+            title: str | None
                 Optional image title.
 
             Returns
             -------
             str
-                Rendered or formatted text.
+                Description and address, both as text.
 
             """
             return f"[Image: {escape(text)} — {escape(url)}]"
@@ -1658,7 +1673,7 @@ def _diff(left, right):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with the changed lines, or a sentence in place of them.
 
     """
     if not isinstance(left, str) or not isinstance(right, str):
@@ -1690,7 +1705,7 @@ def _paired_fields(q):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML table with both sides.
 
     """
     rows = []
@@ -1719,7 +1734,7 @@ def _passages(items):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML table, or a sentence if there is none.
 
     """
     if items is None:
@@ -1746,7 +1761,7 @@ def _evidence(q):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with the passages of both sides and their overlap.
 
     """
     evidence = q.get("evidence")
@@ -1785,7 +1800,7 @@ def _rankings(op):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with one panel for each search.
 
     """
     body = ""
@@ -1819,7 +1834,7 @@ def _stages(op):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML table with one row for each kind of event.
 
     """
     return _table(("Component", "Event", "Original count", "Original time",
@@ -1938,7 +1953,7 @@ def _model_calls(op, roots, cache, include_text):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML with one panel for each call.
 
     """
     q = _dict(op.get("question"))
@@ -2002,7 +2017,7 @@ def _question_panel(op, ordinal, roots, cache, include_text, expanded):
     Returns
     -------
     str
-        Rendered or formatted text.
+        HTML panel, closed or open.
 
     """
     q = op["question"]
@@ -2066,18 +2081,20 @@ def question_explorer(data: dict, *, question: int | None = None,
 
     Parameters
     ----------
-    data : dict
+    data: dict
         Native version-1 comparison report.
-    question : int or None, optional
+    question: int | None, optional
         One-based aligned question index; None shows all pairs.
-    differences_only : bool, optional
+    differences_only: bool, optional
         Include pairs with differing answers, routing, retrieval, tools,
         recorded settings, or reported issues. Not a quality filter.
-    original: str, pathlib.Path or None, optional
+    original: str | pathlib.Path | None, optional
         Explicit local original path, never a path taken from the report.
-    replayed: str, pathlib.Path or None, optional
+        Defaults to None.
+    replayed: str | pathlib.Path | None, optional
         Explicit local replay path, never a path taken from the report.
-    include_model_text : bool, optional
+        Defaults to None.
+    include_model_text: bool, optional
         Inspect inline local prompt/response artifacts only when their
         sequences, event types and SHA-256 digests match the report.
 
@@ -2085,6 +2102,11 @@ def question_explorer(data: dict, *, question: int | None = None,
     -------
     str
         Standalone HTML with collapsible cases; no widgets or model calls.
+
+    Raises
+    ------
+    ValueError
+        If there is no question with this number.
 
     """
     questions = _questions(data)
@@ -2182,7 +2204,7 @@ def operation_explorer(data: dict) -> str:
 
     Parameters
     ----------
-    data : dict
+    data: dict
         Native version-1 comparison snapshot.
 
     Returns
@@ -2218,7 +2240,7 @@ def _md(value):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Text for one cell of a Markdown table.
 
     """
     value = _format(value).replace("\n", " ").replace("\r", " ")
@@ -2263,7 +2285,8 @@ def _md_bar(value, maximum=1, width=12):
     Returns
     -------
     str
-        Rendered or formatted text.
+        Bar of ``width`` characters, ``n/a`` without a value, or the number if
+        no bar can show it.
 
     """
     value = _number(value)
@@ -2280,9 +2303,9 @@ def analysis_markdown(data: dict, name: str = "Workspace") -> str:
 
     Parameters
     ----------
-    data : dict
+    data: dict
         Native version-1 comparison snapshot.
-    name : str, optional
+    name: str, optional
         Experiment stem used in the heading.
 
     Returns
@@ -2482,9 +2505,9 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
 
     Parameters
     ----------
-    report_path : str or pathlib.Path
+    report_path: str | pathlib.Path
         Saved native ``*_comparison.json`` report, not an in-memory result.
-    overwrite : bool, optional
+    overwrite: bool, optional
         Replace an existing regular companion only when explicitly enabled.
         The native Markdown and JSON files are never modified.
 
@@ -2492,6 +2515,14 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
     -------
     pathlib.Path
         Path of the ``*_analysis.md`` companion.
+
+    Raises
+    ------
+    ValueError
+        If this is no comparison report, if the folder is a link, or if the
+        destination is no regular file.
+    FileExistsError
+        If the file exists and ``overwrite`` is False.
 
     """
     report_path = Path(report_path)

@@ -12,9 +12,10 @@ Key Features
 
 Module Structure
 ----------------
-``run_generation_sweep`` records a new experiment in an exclusive directory.
-``summarize_generation_sweep`` reads its plan and completed records offline.
-Private helpers validate the plan, serialize one result and aggregate metrics.
+- ``run_generation_sweep`` records a new experiment in an exclusive directory.
+- ``summarize_generation_sweep`` reads its plan and completed records offline.
+- Private helpers validate the plan, serialize one result and aggregate
+  metrics.
 
 Examples
 --------
@@ -59,7 +60,7 @@ def _named(values: Mapping, name: str) -> dict:
 
     Parameters
     ----------
-    values: mapping
+    values: Mapping
         User-supplied labeled collection.
     name: str
         Collection name for validation errors.
@@ -68,6 +69,11 @@ def _named(values: Mapping, name: str) -> dict:
     -------
     dict
         Input entries in declared execution order.
+
+    Raises
+    ------
+    ValueError
+        If this is no mapping with at least one entry and named keys.
 
     """
     if (not isinstance(values, Mapping) or not values or
@@ -90,7 +96,7 @@ def _plan(models, questions, configurations, seeds, system_prompt,
         Named settings with explicit native temperature, thinking and limit.
     seeds: sequence
         Unique optional seeds, supplied independently of the configurations.
-    system_prompt: str or None
+    system_prompt: str | None
         Optional constant system instruction.
     allow_download: bool
         Explicit permission for missing model files.
@@ -99,6 +105,12 @@ def _plan(models, questions, configurations, seeds, system_prompt,
     -------
     dict
         JSON-compatible immutable-by-convention experiment plan.
+
+    Raises
+    ------
+    ValueError
+        If a model, question, configuration, seed or the system message is not
+        usable.
 
     """
     models = _named(models, "models")
@@ -178,6 +190,11 @@ def _write_json(path: Path, value: dict) -> None:
         New experiment document.
     value: dict
         JSON-compatible content.
+
+    Raises
+    ------
+    FileExistsError
+        If the file exists.
 
     """
     with path.open("x", encoding="utf-8") as stream:
@@ -295,9 +312,9 @@ def _attempt(llm, directory, row, messages, settings, evaluator,
         Fresh messages, with no inherited conversation history.
     settings: dict
         Explicit settings and seed for this case.
-    evaluator: callable or None
+    evaluator: Callable | None
         Optional trusted local evaluator, called only on complete answers.
-    stop_requested: callable or None
+    stop_requested: Callable | None
         Explicit cancellation predicate for this run.
 
     Returns
@@ -384,32 +401,42 @@ def run_generation_sweep(
 
     Parameters
     ----------
-    directory: str or pathlib.Path
+    directory: str | pathlib.Path
         New experiment directory; an existing destination is never reused.
-    models: mapping
+    models: Mapping
         Labels to model_id, explicit mlx/torch backend and optional revision.
-    questions: mapping
+    questions: Mapping
         Labels to fixed nonempty user questions.
-    configurations: mapping
+    configurations: Mapping
         Labels to explicit native temperature, thinking and max_new_tokens
         plus optional supported advanced settings. Seed is a separate axis.
-    seeds: sequence[int or None], optional
+    seeds: Sequence[int | None], optional
         Unique per-call seeds. Defaults to a single unseeded run.
-    system_prompt: str or None, optional
-        Constant system instruction for all questions.
+    system_prompt: str | None, optional
+        Constant system instruction for all questions. Defaults to None.
     allow_download: bool, optional
         Explicit permission to download missing model files. Defaults to False.
-    evaluator: callable or None, optional
+    evaluator: Callable[[str, str, str], float | bool | None] | None, optional
         Trusted local function (question label, question, complete final text)
         returning a score in [0, 1], or None for manual assessment. An
-        evaluator is not a model judge supplied by this module.
-    stop_requested: callable or None, optional
-        Predicate to stop between cases or during backend generation.
+        evaluator is not a model judge supplied by this module. Defaults to
+        None.
+    stop_requested: Callable[[], bool] | None, optional
+        Predicate to stop between cases or during backend generation. Defaults
+        to None.
 
     Returns
     -------
     dict
         Offline summary of the saved records, also written to summary.json.
+
+    Raises
+    ------
+    ValueError
+        If the plan is not usable. No model is loaded and nothing is written
+        then.
+    FileExistsError
+        If the directory exists.
 
     Notes
     -----
@@ -518,6 +545,11 @@ def _read_rows(path: Path) -> list[dict]:
     list[dict]
         Recorded rows in execution order.
 
+    Raises
+    ------
+    ValueError
+        If a line is no complete record.
+
     """
     if not path.exists():
         return []
@@ -584,18 +616,23 @@ def summarize_generation_sweep(
 
     Parameters
     ----------
-    directory: str or pathlib.Path
+    directory: str | pathlib.Path
         Directory containing the saved sweep plan and optional journals.
-    manual_scores: mapping, optional
-        Explicit human scores keyed by completed attempt number, in [0, 1]
-        or None. Reported separately from evaluator scores, without altering
-        recorded attempts or writing any files.
+    manual_scores: Mapping[int, float | bool | None] | None, optional
+        Explicit human scores keyed by completed attempt number, in [0, 1] or
+        None. Reported separately from evaluator scores, without altering
+        recorded attempts or writing any files. Defaults to None.
 
     Returns
     -------
     dict
         Per-model/configuration and per-question/seed-group observations.
         Missing attempts are not silently treated as completed or scored.
+
+    Raises
+    ------
+    ValueError
+        If the plan, a record or a manual score is not usable.
 
     """
     directory = Path(directory)

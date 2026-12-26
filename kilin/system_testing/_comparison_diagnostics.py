@@ -55,6 +55,11 @@ def _key(value: object) -> str:
     value: object
         JSON-compatible recorded observation.
 
+    Returns
+    -------
+    str
+        JSON text with sorted keys.
+
     """
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -68,6 +73,16 @@ def _mapped(value: str, identities: dict[str, str]) -> str:
         Recorded identity.
     identities: dict[str, str]
         Known identities mapped into the reference namespace.
+
+    Returns
+    -------
+    str
+        Corresponding identity.
+
+    Raises
+    ------
+    ValueError
+        If the identity is not in the map.
 
     """
     if value not in identities:
@@ -87,6 +102,11 @@ def _memory_record(record: dict, turns: dict[str, str],
         Turn identity map into the reference namespace.
     conversations: dict[str, str]
         Conversation identity map into the reference namespace.
+
+    Returns
+    -------
+    dict
+        Mapped turn, role, and origins in a stable order.
 
     """
     origins = [{"conversation_id": _mapped(o["conversation_id"],
@@ -114,6 +134,18 @@ def _context_payload(event: TraceEvent, op: TimelineOperation,
         Map into the reference turn namespace.
     conversations: dict[str, str]
         Map into the reference conversation namespace.
+
+    Returns
+    -------
+    dict
+        Mapped ``identity`` of what was selected, and what the event tells
+        besides: scores, fingerprints, priorities or the kind of lookup.
+
+    Raises
+    ------
+    ValueError
+        If the history cannot be bounded to its question, if a selection is
+        outside of it, or if an inventory or an identity is missing.
 
     """
     data = event.details
@@ -240,6 +272,16 @@ def _header(record: dict, line: str, turns: dict[str, str],
     local_turn: str
         Expected prompt-local label for the selected turn UUID.
 
+    Returns
+    -------
+    str
+        Label and mapped identity of the message, in place of the line.
+
+    Raises
+    ------
+    ValueError
+        If the line is no memory header, or names another message.
+
     """
     match = _HEADER.fullmatch(line)
     if not match:
@@ -260,7 +302,7 @@ def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
 
     Parameters
     ----------
-    event: TraceEvent or None
+    event: TraceEvent | None
         LLM input event, or unavailable.
     op: TimelineOperation
         Enclosing operation with selected memory observations.
@@ -271,7 +313,7 @@ def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
 
     Returns
     -------
-    dict or None
+    dict | None
         Exact and normalized JSON strings, plus changed header count. Only
         the final user message's explicitly recorded memory block is eligible.
         Unknown or ambiguous blocks yield unavailable normalization.
@@ -332,6 +374,12 @@ def _functional_tool(value: object) -> tuple[object, dict]:
     value: object
         Raw saved tool summary or absent value.
 
+    Returns
+    -------
+    tuple[object, dict]
+        The summary without its times, and the times by name. A value that is
+        no summary comes back as it is.
+
     """
     if not isinstance(value, dict):
         return value, {}
@@ -359,8 +407,15 @@ def _completion(tool: object, completion: object, *,
         Saved completion metadata, if recorded.
     execution_count: int | None, optional
         Number of recorded tool starts. None means execution is unknown.
+        Defaults to None.
     finish_reason: object, optional
-        Saved final model termination reason, if recorded.
+        Saved final model termination reason, if recorded. Defaults to None.
+
+    Returns
+    -------
+    dict
+        ``status`` (``complete``, ``incomplete``, ``unknown`` or
+        ``not_applicable``) and the recorded fields that it follows from.
 
     """
     a = tool if isinstance(tool, dict) else {}
@@ -404,9 +459,15 @@ def tool_comparison(tool: dict, completion: dict, *,
     completion: dict
         Original and replayed saved completion metadata.
     executions: dict | None, optional
-        Recorded tool-start counts by side.
+        Recorded tool-start counts by side. Defaults to None.
     finish_reasons: dict | None, optional
-        Saved termination reasons by side.
+        Saved termination reasons by side. Defaults to None.
+
+    Returns
+    -------
+    dict
+        Results without times (``functional``) and whether they are equal, the
+        times, the outcome of each side, and the ``transition`` between them.
 
     """
     functional, timings, outcomes = {}, {}, {}

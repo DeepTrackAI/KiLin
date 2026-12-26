@@ -20,7 +20,9 @@ Module Structure
 - ``QuestionRepeat``: outcome of one question that was asked again.
 - ``Comparison``: structured observations and saved reports.
 - ``ManagedReplay``: retained or fresh replay outcome and provenance.
-- Reference receipt publication and inspection functions.
+- ``receipt_path``, ``publish_receipt``, ``inspect_receipt``: the receipt that
+  tells whether a reference is as it was published.
+- ``execution_provenance``: the receipt that a managed replay leaves.
 - ``generation``, ``batch``, ``analysis``, ``sweep``: optional system-testing
   workflows, imported explicitly when needed.
 - ``transcripts``, ``transcript_comments``, ``source_identity``,

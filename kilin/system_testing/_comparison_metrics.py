@@ -250,6 +250,11 @@ def passage_identity(record: dict) -> dict:
         of the exact text. Missing metadata is retained as None. Generated
         chunk identifiers and scores are excluded.
 
+    Raises
+    ------
+    ValueError
+        If the path, the lines, or the hash of the text is missing or invalid.
+
     """
     path = record["path"]
     if not isinstance(path, str) or not path:
@@ -271,7 +276,9 @@ def passage_identity(record: dict) -> dict:
 
 
 def _key(item: dict) -> tuple:
-    """Build the legacy passage identity used by existing rank metrics.
+    """Build the identity of a passage by which ranks are compared.
+
+    Page and kind do not count here.
 
     Parameters
     ----------
@@ -281,7 +288,7 @@ def _key(item: dict) -> tuple:
     Returns
     -------
     tuple
-        Stable ordered identity fields.
+        Path, lines, symbol, cell, section and hash of the text.
 
     """
     return tuple(item.get(key) for key in ("path", "start_line", "end_line",
@@ -307,7 +314,7 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
 
     Returns
     -------
-    float or None
+    float | None
         Set Jaccard similarity, unavailable for empty unions or source-only
         records. Missing structural fields are not inferred or wildcarded.
 
@@ -353,9 +360,9 @@ def overlap(original: list[dict], replayed: list[dict]) -> dict:
     Returns
     -------
     dict
-        Legacy overlap and rank displacement, plus structural, content,
-        and source-level Jaccard similarities. Empty unions and no common
-        ranks have no measured similarity or displacement.
+        Overlap and rank displacement, plus structural, content, and
+        source-level Jaccard similarities. Empty unions and no common ranks
+        have no measured similarity or displacement.
 
     """
     ranks = []
@@ -405,9 +412,14 @@ def _evidence(turn: dict) -> tuple[list[dict], list[dict], list[str]]:
 
     Returns
     -------
-    tuple
+    tuple[list[dict], list[dict], list[str]]
         Evidence identities, cited identities in first-use order, and
         unmatched citation numbers. This is syntactic, not a support check.
+
+    Raises
+    ------
+    ValueError
+        If the number of a saved citation is invalid or used twice.
 
     """
     passages = []
@@ -472,6 +484,11 @@ def _ranked(event: TraceEvent) -> list[dict]:
     -------
     list[dict]
         Exact passage identities in rank order.
+
+    Raises
+    ------
+    ValueError
+        If the event does not hold a complete ranking.
 
     """
     if event.event_type == "retrieval.sources.ranked":
@@ -738,8 +755,8 @@ def inference_comparison(original: dict | None, replayed: dict | None,
         b = {**b, "generation": {k: v for k, v in b["generation"].items()
                                  if k != "seed"}}
     settings = a == b if a is not None and b is not None else None
-    # F1 traces do not identify the actual inherited native filters or
-    # penalties. Do not infer equality from an absent record across schemas.
+    # Without ``resolved_generation``, a trace does not tell which filters and
+    # penalties came from the model. Its absence is no sign of equality.
     if settings is not None and (
         isinstance(left.get("resolved_generation"), dict)
         != isinstance(right.get("resolved_generation"), dict)
@@ -1004,6 +1021,12 @@ def cosine(first: list[float], second: list[float]) -> float:
     float
         Cosine in [-1, 1], with only floating-point rounding clamped.
 
+    Raises
+    ------
+    ValueError
+        If the vectors are empty, of different length, or not finite, or if one
+        of them has no length.
+
     """
     if (not first or len(first) != len(second) or
             not all(type(value) in (int, float) and math.isfinite(value)
@@ -1111,8 +1134,8 @@ def inventory(root: Path, directory: str, *,
         Resolved stable workspace root.
     directory: str
         Workspace-relative inventory folder.
-    recorded: collection of str, optional
-        Expected workspace-relative source paths, if available.
+    recorded: Collection[str], optional
+        Expected workspace-relative source paths, if available. Defaults to ().
 
     Returns
     -------

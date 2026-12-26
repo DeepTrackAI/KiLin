@@ -524,6 +524,14 @@ def save_reports(reference: Path, data: dict, markdown: str, *,
     tuple[pathlib.Path, pathlib.Path]
         Saved JSON and Markdown paths.
 
+    Raises
+    ------
+    ValueError
+        If ``overwrite`` is no Boolean, or if a destination is a link or no
+        regular file.
+    FileExistsError
+        If a report exists and ``overwrite`` is False.
+
     Notes
     -----
     Each file is published atomically. Both files are staged before either is

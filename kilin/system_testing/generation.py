@@ -82,6 +82,11 @@ class Recorder:
         event: dict
             Synchronous engine notification.
 
+        Raises
+        ------
+        RuntimeError
+            If a prompt comes before the last one was answered.
+
         """
         kind = event["event"]
         if kind == "answer_delta":
@@ -104,6 +109,12 @@ class Recorder:
         -------
         dict
             Explicit approved engine response.
+
+        Raises
+        ------
+        RuntimeError
+            If the recipe did not name an answer for this prompt, or if the
+            plan leaves the computer.
 
         """
         try:
@@ -147,10 +158,16 @@ class Recorder:
             Ordinary synchronous engine command.
         *args: object
             Positional arguments forwarded to the command.
-        expected: str or None
+        expected: str | None
             Required acknowledgement event type, if any.
         **kwargs: object
             Keyword arguments forwarded to the command.
+
+        Raises
+        ------
+        RuntimeError
+            If the engine reported an error, if a prompt was not answered, or
+            if the expected event is missing.
 
         """
         self.events.clear()
@@ -186,8 +203,16 @@ class Recorder:
         ----------
         sources: sequence[pathlib.Path]
             Local sources to copy into the new workspace.
-        selected_files: list[str] or None
+        selected_files: list[str] | None
             Explicit file selection within imported source paths.
+
+        Raises
+        ------
+        FileNotFoundError
+            If a source does not exist.
+        RuntimeError
+            If the engine opened another folder, or did not take over the
+            settings.
 
         """
         paths = [str(path.resolve(strict=True)) for path in sources]
@@ -223,6 +248,13 @@ class Recorder:
             Actual validated saved record. An unchanged save does not add
             a command to the recording.
 
+        Raises
+        ------
+        RuntimeError
+            If the project of the recording is not open.
+        ValueError
+            If a setting is not supported.
+
         """
         session = self.engine.session
         if session is None or session.project.root != self.directory:
@@ -250,19 +282,19 @@ class Recorder:
             Case-insensitive answer-content hints.
         source_names: sequence[str]
             Expected evidence basenames, used only as review hints.
-        intent: str or None
+        intent: str | None
             Optional expected intent, recorded as a review hint.
-        plans: dict or None
+        plans: dict | None
             Approved local tool-plan choices keyed by tool name.
-        options: dict or None
+        options: dict | None
             Approved option-label prefixes keyed by prompt question.
         require: sequence[str]
             Interaction kinds expected as coverage observations.
-        expected_completion: str or None, optional
+        expected_completion: str | None, optional
             Require a committed incomplete or partial outcome, or
             ``"complete"`` (no reported incompletion). Defaults to None,
             which records the observed outcome without an assertion.
-        replaces: str or None, optional
+        replaces: str | None, optional
             Identity of the last answer, if this one takes its place; see
             ``regenerate``. Defaults to None.
         **kwargs: object
@@ -272,6 +304,14 @@ class Recorder:
         -------
         object
             Newly committed conversation turn.
+
+        Raises
+        ------
+        ValueError
+            If ``expected_completion`` is no known state.
+        RuntimeError
+            If the question fails, is not saved as one new turn, or is saved
+            with another temperature or completion than expected.
 
         """
         if expected_completion not in (None, "complete", "incomplete",
@@ -348,13 +388,25 @@ class Recorder:
         object
             Newly committed conversation turn.
 
+        Raises
+        ------
+        RuntimeError
+            As for ``ask``.
+
         """
         last = self.engine.session.turns[-1]
         return self.ask(label, last.question,
                         replaces=last.conversation_turn_uuid, **options)
 
     def rename(self):
-        """Exercise the recorded project-folder relocation command."""
+        """Exercise the recorded project-folder relocation command.
+
+        Raises
+        ------
+        RuntimeError
+            If the renamed project does not come back with the same chat.
+
+        """
         active = self.active_id()
         before = [turn.conversation_turn_uuid
                   for turn in self.engine.session.turns]
@@ -374,6 +426,11 @@ class Recorder:
         ----------
         conversation_id: str
             Existing conversation to restore.
+
+        Raises
+        ------
+        RuntimeError
+            If another chat is opened.
 
         """
         self.call(self.engine.resume_project, str(self.directory),
@@ -414,6 +471,17 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     -------
     tuple[Recorder, ValidationReport]
         Recorder and validated published reference report.
+
+    Raises
+    ------
+    ValueError
+        If the name is no single stem, or a folder is missing or a link.
+    FileExistsError
+        If a recording, a reference, a replay or a receipt is there.
+    RuntimeError
+        If the commands or the questions are not those of the recipe.
+    InvalidRecordingError
+        If the recording cannot be validated. It stays in ``_recordings``.
 
     """
     root = Path(root).resolve()
@@ -498,7 +566,7 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
     ----------
     directory: pathlib.Path
         Explicit directory to inspect or write artifacts in.
-    summary: dict or None
+    summary: dict | None
         Tool summary from the particular committed question.
     label: str
         Human-readable label.
@@ -508,10 +576,10 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
         Tool-summary field containing the saved filename.
     expected: str
         Expected workspace-relative saved output filename.
-    template: str or None
-        Expected report template identifier, if specified.
-    require_valid: bool
-        Require an explicit successful validation result.
+    template: str | None, optional
+        Expected report template identifier, if specified. Defaults to None.
+    require_valid: bool, optional
+        Require an explicit successful validation result. Defaults to False.
 
     Returns
     -------
@@ -578,6 +646,11 @@ def reference_overview(recorder: Recorder, report) -> str:
         Completed reference recording adapter.
     report: ValidationReport
         Validation result for the published reference.
+
+    Returns
+    -------
+    str
+        HTML with counts, notes, and one panel for each question.
 
     """
     # Read the actual recorded answers; these are review hints, not pass/fail

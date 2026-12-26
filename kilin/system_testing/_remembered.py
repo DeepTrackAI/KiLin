@@ -202,6 +202,12 @@ class RememberedHistory:
         result: Mapping[str, object]
             Its recorded ``entries`` afterwards.
 
+        Raises
+        ------
+        ValueError
+            If the operation is unknown, if it changes nothing, or if the
+            engine recorded other entries.
+
         """
 
         operation, number = request.get("operation"), request.get("number")

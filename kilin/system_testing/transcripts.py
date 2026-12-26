@@ -1676,7 +1676,8 @@ def _compare_turn(reference: dict, replay: dict | None, title: str,
     findings: Sequence[str], optional
         Review findings for this question. Defaults to ().
     comments: str, optional
-        Formatted reviewer annotations for the original turn.
+        Formatted reviewer annotations for the original turn. Defaults to
+        ``"—"``.
     note: str, optional
         Sentence below the status, from ``_replacement_note``. Defaults
         to "".

@@ -31,7 +31,20 @@ __all__ = []
 
 @dataclass(slots=True)
 class Alignment:
-    """Unambiguous operation prefix and independently reconstructed IDs."""
+    """Unambiguous operation prefix and independently reconstructed IDs.
+
+    Attributes
+    ----------
+    pairs: list[tuple[TimelineOperation, TimelineOperation]]
+        Matched operations, original and replayed, in their order.
+    conversations: dict[str, str]
+        Replayed identity of each original conversation.
+    turns: dict[str, str]
+        Replayed identity of each original turn.
+    reason: str | None
+        Why the matching stopped. None if everything matched.
+
+    """
 
     pairs: list[tuple[TimelineOperation, TimelineOperation]] = field(
         default_factory=list
@@ -50,6 +63,11 @@ def _check(condition: bool, message: str) -> None:
         Required correspondence.
     message: str
         Explanation if the correspondence fails.
+
+    Raises
+    ------
+    ValueError
+        If the condition is false.
 
     """
     if not condition:
@@ -71,6 +89,11 @@ def _mapped(mapping: dict[str, str], value: str | None) -> str | None:
     str | None
         Corresponding replay identity.
 
+    Raises
+    ------
+    KeyError
+        If the object was not identified before.
+
     """
     return None if value is None else mapping[value]
 
@@ -86,6 +109,11 @@ def _register(mapping: dict[str, str], original: str, replayed: str) -> None:
         Newly allocated original identity.
     replayed: str
         Newly allocated replay identity.
+
+    Raises
+    ------
+    ValueError
+        If one of the two identities is mapped already.
 
     """
     _check(original not in mapping and replayed not in mapping.values(),
@@ -277,6 +305,12 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         Established turn map.
     diagnostic_interaction: bool, optional
         Allow a documented change to this question's semantic responses.
+        Defaults to False.
+
+    Raises
+    ------
+    ValueError
+        If the two commands do not ask for the same.
 
     """
     kind = before.kind
@@ -367,6 +401,11 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
     turns: dict[str, str]
         Candidate turn map, updated only within this pair.
 
+    Raises
+    ------
+    ValueError
+        If the two commands had different durable outcomes.
+
     """
     kind = before.kind
     if kind == "create_project":
@@ -430,7 +469,8 @@ def align(original: tuple[TimelineOperation, ...],
         Independently validated replay timeline.
     diagnostic_sequences: frozenset[int], optional
         Original question sequences authorized by a verified diagnostic
-        execution receipt. Only semantic response equality is relaxed.
+        execution receipt. Only semantic response equality is relaxed. Defaults
+        to frozenset().
 
     Returns
     -------

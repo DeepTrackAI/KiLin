@@ -36,7 +36,22 @@ __all__ = []
 
 @dataclass(slots=True)
 class SourceCommand:
-    """Prepared arguments for an ordinary creation, addition or sync."""
+    """Prepared arguments for an ordinary creation, addition or sync.
+
+    Attributes
+    ----------
+    sources: list[str]
+        Managed files and folders to hand over, in their order.
+    selections: dict[str, list[str]]
+        Files to take from each of them.
+    decisions: dict[str, str] | None
+        Actions of a synchronization by path. None without one.
+    manifest: dict[str, dict]
+        Size and hash of every managed file afterwards.
+    omitted: tuple[str, ...]
+        What was asked for, but is not in the workspace.
+
+    """
 
     sources: list[str] = field(default_factory=list)
     selections: dict[str, list[str]] = field(default_factory=dict)
@@ -52,6 +67,11 @@ def _scan_error(error: OSError) -> None:
     ----------
     error: OSError
         Directory traversal failure.
+
+    Raises
+    ------
+    OSError
+        Always the given error.
 
     """
     raise error
@@ -93,6 +113,11 @@ class SourceReplay:
         operations: tuple[TimelineOperation, ...]
             Chronologically ordered reference operations.
 
+        Raises
+        ------
+        ValueError
+            If a command cannot be repeated with the files of the workspace.
+
         """
         self.root = root
         self.commands: dict[int, SourceCommand] = {}
@@ -119,6 +144,12 @@ class SourceReplay:
         -------
         SourceCommand
             Arguments and expected post-operation source inventory.
+
+        Raises
+        ------
+        ValueError
+            If the recorded copies are ambiguous, are missing in the workspace,
+            or replace or remove something.
 
         """
         command = SourceCommand()
@@ -240,6 +271,11 @@ class SourceReplay:
             Newly created replay workspace.
         op: TimelineOperation
             Original command that has just been executed.
+
+        Raises
+        ------
+        ValueError
+            If a managed file is missing, additional, linked, or different.
 
         """
         if op.start_sequence not in self.commands:
