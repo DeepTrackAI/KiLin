@@ -162,7 +162,7 @@ class TestLexicalSearch(unittest.TestCase):
     """Ensure sparse search scoring, determinism, and safe validation."""
 
     def setUp(self) -> None:
-        """Prepare an index containing a deliberate zero-score candidate.
+        """Prepare an index in which two of three chunks share a word.
 
         """
         self.chunks = [
@@ -173,25 +173,33 @@ class TestLexicalSearch(unittest.TestCase):
         self.index = rl.build_lexical_index(self.chunks)
 
     def test_relevant_terms_rank_first(self) -> None:
-        """Return higher lexical cosine scores before unrelated chunks.
+        """Return higher lexical cosine scores first.
+
+        """
+        results = rl.lexical_search(self.index, "particle tracking", count=3)
+        self.assertEqual(
+            [result.chunk.identifier for result in results], ["z", "m"],
+        )
+        self.assertGreater(results[0].score, results[1].score)
+        self.assertGreater(results[1].score, 0.0)
+
+    def test_equal_scores_are_sorted_by_identifier(self) -> None:
+        """Keep the order the same however the chunks were indexed.
 
         """
         results = rl.lexical_search(self.index, "particle", count=3)
-        self.assertEqual(len(results), 3)
-        self.assertEqual(results[-1].chunk.identifier, "a")
-        self.assertEqual(results[-1].score, 0.0)
-        self.assertGreater(results[0].score, 0)
+        self.assertEqual(
+            [result.chunk.identifier for result in results], ["m", "z"],
+        )
+        self.assertEqual(results[0].score, results[1].score)
 
-    def test_zero_scores_sorted_by_identifier(self) -> None:
-        """Unknown queries still return stable deterministic hits.
+    def test_chunks_without_a_word_of_the_query_are_left_out(self) -> None:
+        """Return nothing rather than chunks that do not match.
 
         """
-        results = rl.lexical_search(self.index, "unknown", count=8)
         self.assertEqual(
-            [result.chunk.identifier for result in results],
-            ["a", "m", "z"],
+            rl.lexical_search(self.index, "unknown", count=8), [],
         )
-        self.assertTrue(all(result.score == 0 for result in results))
 
     def test_count_respected_and_result_immutable(self) -> None:
         """Never return more than count and freeze result fields.

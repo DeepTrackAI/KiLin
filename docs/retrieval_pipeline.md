@@ -63,10 +63,11 @@ recorded in the index settings (`document_headers`).
 `retrieval_lexical.py` tokenizes text into lowercase words, source-oriented
 identifier components and adjacent bigrams. It builds a normalized sparse
 TF-IDF representation using term counts and inverse document frequency.
-`lexical_search()` computes its channel-specific rank. The tokenizer is
-ASCII-oriented and does **not** perform stemming or general multilingual
-linguistic analysis. A lexical score should never be compared directly to a
-semantic score as though they represented the same scale.
+`lexical_search()` ranks the passages that share a term with the question.
+The others are left out, so they get no points when the rankings are combined.
+The tokenizer is ASCII-oriented and does **not** perform stemming or general
+multilingual linguistic analysis. A lexical score should never be compared
+directly to a semantic score as though they represented the same scale.
 
 ## Code-aware channel
 

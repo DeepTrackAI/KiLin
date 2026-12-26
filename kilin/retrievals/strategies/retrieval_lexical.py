@@ -5,9 +5,9 @@ camel-case and underscore components and adjacent compound terms. Document
 vectors use logarithmic term frequency, smoothed inverse document frequency,
 and L2 normalization. Query vectors use the same vocabulary and weighting.
 
-Search sorts every indexed chunk by score and identifier, including zero-score
-matches when needed to fill the requested result count. This implementation
-is not a multilingual tokenizer, BM25 index, or stop-word-filtering pipeline.
+Search sorts the chunks that share a term with the query by score and
+identifier. This implementation is not a multilingual tokenizer, BM25 index,
+or stop-word-filtering pipeline.
 
 Key Features
 ------------
@@ -269,7 +269,8 @@ def lexical_search(
     Returns
     -------
     list[LexicalResult]
-        Highest-scoring chunks first.
+        Highest-scoring chunks first. Chunks that share no term with the query
+        are left out, so the list can be shorter than ``count``, or empty.
 
     Raises
     ------
@@ -278,9 +279,7 @@ def lexical_search(
 
     Notes
     -----
-    A query with no vocabulary overlap still produces zero-score results up to
-    count. Equal scores are ordered by chunk identifier; the function does not
-    impose a positive-score threshold.
+    Equal scores are ordered by chunk identifier.
 
     """
 
@@ -301,16 +300,14 @@ def lexical_search(
         query_counts,
         index.inverse_document_frequency,
     )
+    scores = (
+        _sparse_cosine_similarity(query_vector, vector)
+        for vector in index.vectors
+    )
     ranked = [
-        LexicalResult(
-            score=_sparse_cosine_similarity(query_vector, vector),
-            chunk=chunk,
-        )
-        for chunk, vector in zip(
-            index.chunks,
-            index.vectors,
-            strict=True,
-        )
+        LexicalResult(score=score, chunk=chunk)
+        for score, chunk in zip(scores, index.chunks, strict=True)
+        if score > 0.0
     ]
     ranked.sort(
         key=lambda result: (
