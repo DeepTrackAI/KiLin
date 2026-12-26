@@ -58,22 +58,22 @@ from typing import Final
 
 from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 from kilin.tools._shared.references import ReferenceLayout
 from kilin.tools._shared.report_templates import (
     TemplateRules, check_template_name,
 )
 
 __all__ = [
-    "BEGINNING_CHARACTERS", "BEGINNING_PASSAGES", "CALL_SECONDS",
-    "COMMON_WORDS", "DEFAULT_CONFIRMATION", "DEFAULT_EVIDENCE_ROLES",
-    "DEFAULT_LARGE_BATCHES", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_PART_TOKENS",
+    "BEGINNING_CHARACTERS", "BEGINNING_PASSAGES", "COMMON_WORDS",
+    "DEFAULT_CONFIRMATION", "DEFAULT_EVIDENCE_ROLES", "DEFAULT_LARGE_BATCHES",
+    "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_PART_TOKENS",
     "DEFAULT_REFERENCE_ITEMS", "DEFAULT_RELATED_EVIDENCE",
     "DEFAULT_REPAIR_ATTEMPTS", "DEFAULT_TARGET_ROLES", "DEFAULT_TEMPLATE",
     "EARLIER_SECTION_WORDS", "HEADLINE_TOKENS", "NOTE_REPLY_TOKENS",
-    "ORGANISATION_WORDS", "PART_PROMPT_TOKENS", "PROMPT_TOKENS_PER_SECOND",
-    "REFERENCES_REPLY_TOKENS", "REFERENCES_TOKENS", "REFERENCE_LAYOUT",
-    "REPLY_SHARE", "REPLY_TOKENS_PER_SECOND", "SECTION_PROMPT_TOKENS",
-    "SECTION_REPLY_TOKENS", "TEMPLATE_RULES",
+    "ORGANISATION_WORDS", "PART_PROMPT_TOKENS", "REFERENCES_REPLY_TOKENS",
+    "REFERENCES_TOKENS", "REFERENCE_LAYOUT", "REPLY_SHARE",
+    "SECTION_PROMPT_TOKENS", "SECTION_REPLY_TOKENS", "SPEED", "TEMPLATE_RULES",
 ]
 
 (
@@ -114,12 +114,17 @@ REFERENCE_LAYOUT: Final = ReferenceLayout(
     running_line_words=_references.integer("RUNNING_LINE_WORDS", 1, 1000),
     entry_min_words=_references.integer("ENTRY_MIN_WORDS", 1, 1000),
 )
+# Items of a section on references that has no limit of its own.
 DEFAULT_REFERENCE_ITEMS: Final = _references.bounds("DEFAULT_REFERENCE_ITEMS")
+# Words that do not tell one reference from another.
 COMMON_WORDS: Final = _references.words("COMMON_WORDS")
 
+# Words of each earlier section that the model sees, so that it does not
+# repeat them.
 EARLIER_SECTION_WORDS: Final = _writing.integer(
     "EARLIER_SECTION_WORDS", 1, 100000
 )
+# Longest replies: a headline of one line, and a few reference numbers.
 HEADLINE_TOKENS: Final = _writing.integer("HEADLINE_TOKENS", 1, 100000)
 REFERENCES_TOKENS: Final = _writing.integer("REFERENCES_TOKENS", 1, 100000)
 
@@ -128,24 +133,21 @@ TEMPLATE_RULES: Final = TemplateRules(
     min_total_words=_validation.integer("MIN_TOTAL_WORDS", 1, 1000000),
 )
 
+SPEED: Final = read_speed(_estimates)
 NOTE_REPLY_TOKENS: Final = _estimates.integer("NOTE_REPLY_TOKENS", 1, 131072)
 SECTION_REPLY_TOKENS: Final = _estimates.integer(
     "SECTION_REPLY_TOKENS", 1, 131072
 )
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
-CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
+# Instructions around one part that is read, and around one section.
 PART_PROMPT_TOKENS: Final = _estimates.integer(
     "PART_PROMPT_TOKENS", 0, 1000000
 )
 SECTION_PROMPT_TOKENS: Final = _estimates.integer(
     "SECTION_PROMPT_TOKENS", 0, 1000000
 )
+# Share of its room that a reply uses on average.
 REPLY_SHARE: Final = _estimates.number("REPLY_SHARE", 0, 1)
+# A reply that chooses references, such as "4, 17".
 REFERENCES_REPLY_TOKENS: Final = _estimates.integer(
     "REFERENCES_REPLY_TOKENS", 0, 1000000
 )

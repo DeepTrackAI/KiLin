@@ -195,10 +195,6 @@ __all__ = [
 
 _COMMON: Final = MESSAGES.common_words
 
-# Settings shared by tools that collect mentions.
-
-# Files without searchable text named in the coverage line.
-_UNSEARCHABLE_EXAMPLES: Final[int] = _config.UNSEARCHABLE_EXAMPLES
 
 @dataclass(frozen=True, slots=True)
 class ScanSettings:
@@ -463,9 +459,9 @@ def mention_report(
     )
     if unsearchable:
         examples = ", ".join(
-            path.name for path in unsearchable[:_UNSEARCHABLE_EXAMPLES]
+            path.name for path in unsearchable[:_config.UNSEARCHABLE_EXAMPLES]
         )
-        more = len(unsearchable) - _UNSEARCHABLE_EXAMPLES
+        more = len(unsearchable) - _config.UNSEARCHABLE_EXAMPLES
         if more > 0:
             examples = _WORDS.AND_MORE.format(names=examples, number=more)
         text = _WORDS.NOT_SCANNED.format(

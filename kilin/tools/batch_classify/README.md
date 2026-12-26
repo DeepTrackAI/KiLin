@@ -26,6 +26,7 @@ reported separately and never classified as negative matches.
 
 - `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
 - `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated model generation throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
+- `CALL_SECONDS` (default `1.0`): Fixed per-call overhead, seconds, for planning estimates. Allowed range: 0–1000000000.0.
 - `REPLY_TOKENS_PER_ITEM` (default `25`): Reply tokens per item used by this tool during execution. Allowed range: 0–100000.
 - `PROMPT_OVERHEAD_TOKENS` (default `350`): Prompt overhead tokens used by this tool during execution. Allowed range: 0–100000.
 - `RETRY_GROUP` (default `8`): Maximum number of missing labels included in a classification retry. Allowed range: 1–10000.

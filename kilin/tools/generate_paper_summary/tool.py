@@ -233,32 +233,7 @@ from kilin.workspace_resources import (
     templates_folder,
 )
 from . import _configuration as _config
-from ._configuration import (
-    BEGINNING_CHARACTERS,
-    BEGINNING_PASSAGES,
-    CALL_SECONDS,
-    COMMON_WORDS,
-    DEFAULT_CONFIRMATION,
-    DEFAULT_LARGE_BATCHES,
-    DEFAULT_MAX_MODEL_CALLS,
-    DEFAULT_PART_TOKENS,
-    DEFAULT_REFERENCE_ITEMS,
-    DEFAULT_REPAIR_ATTEMPTS,
-    DEFAULT_TEMPLATE,
-    EARLIER_SECTION_WORDS,
-    HEADLINE_TOKENS,
-    NOTE_REPLY_TOKENS,
-    SECTION_REPLY_TOKENS,
-    ORGANISATION_WORDS,
-    PART_PROMPT_TOKENS,
-    PROMPT_TOKENS_PER_SECOND,
-    REFERENCES_REPLY_TOKENS,
-    REFERENCES_TOKENS,
-    REFERENCE_LAYOUT,
-    REPLY_SHARE,
-    REPLY_TOKENS_PER_SECOND,
-    SECTION_PROMPT_TOKENS,
-)
+from ._configuration import REFERENCE_LAYOUT
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_SUMMARY,
@@ -334,44 +309,15 @@ _SUFFIXES: Final[tuple[str, ...]] = (".pdf", ".doc", ".docx", ".md", ".txt")
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
 
-# Numeric and vocabulary heuristics come from this tool's defaults.json.
-_BEGINNING_PASSAGES: Final[int] = BEGINNING_PASSAGES
-_BEGINNING_CHARACTERS: Final[int] = BEGINNING_CHARACTERS
-_ORGANISATION_WORDS: Final[frozenset[str]] = ORGANISATION_WORDS
-
-# Item range of a references section that has no item limit of its own.
-_DEFAULT_REFERENCE_ITEMS: Final[tuple[int, int]] = DEFAULT_REFERENCE_ITEMS
-# Vocabulary used to identify distinctive reference terms.
-_COMMON_WORDS: Final[tuple[str, ...]] = COMMON_WORDS
-
-# Prompt rule shared by the writing and the fixing prompts.
 # Unknown numbers named in one problem; the rest are only counted.
 _NUMBERS_SHOWN: Final[int] = 8
 
+# Prompt rule shared by the writing and the fixing prompts.
 _NO_PLACEHOLDERS: Final[str] = (
     "Never write placeholders such as 'Author, A.', 'Title', 'Journal', "
     "'volume', 'pages', or '(year)'; leave out any detail the notes do not "
     "give."
 )
-# Words of each earlier section shown to the model, so it does not repeat
-# them.
-_EARLIER_SECTION_WORDS: Final[int] = EARLIER_SECTION_WORDS
-# Longest replies: a one-line headline, and a few reference numbers.
-_HEADLINE_TOKENS: Final[int] = HEADLINE_TOKENS
-_REFERENCES_TOKENS: Final[int] = REFERENCES_TOKENS
-
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = REPLY_TOKENS_PER_SECOND
-# Fixed time of one model call, in seconds, for estimates only.
-_CALL_SECONDS: Final[float] = CALL_SECONDS
-# Instruction tokens around one reading part, and around one section.
-_PART_PROMPT_TOKENS: Final[int] = PART_PROMPT_TOKENS
-_SECTION_PROMPT_TOKENS: Final[int] = SECTION_PROMPT_TOKENS
-# Share of its reply room a reply uses on average, for estimates only.
-_REPLY_SHARE: Final[float] = REPLY_SHARE
-# Estimated reply of a reference choice ("4, 17").
-_REFERENCES_REPLY_TOKENS: Final[int] = REFERENCES_REPLY_TOKENS
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,12 +350,12 @@ class SummarySettings:
 
     """
 
-    template: str = DEFAULT_TEMPLATE
-    part_tokens: int = DEFAULT_PART_TOKENS
-    repair_attempts: int = DEFAULT_REPAIR_ATTEMPTS
-    max_model_calls: int = DEFAULT_MAX_MODEL_CALLS
-    confirmation: ConfirmationPolicy = DEFAULT_CONFIRMATION
-    large_batches: int = DEFAULT_LARGE_BATCHES
+    template: str = _config.DEFAULT_TEMPLATE
+    part_tokens: int = _config.DEFAULT_PART_TOKENS
+    repair_attempts: int = _config.DEFAULT_REPAIR_ATTEMPTS
+    max_model_calls: int = _config.DEFAULT_MAX_MODEL_CALLS
+    confirmation: ConfirmationPolicy = _config.DEFAULT_CONFIRMATION
+    large_batches: int = _config.DEFAULT_LARGE_BATCHES
     target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
     evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
     related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
@@ -1062,7 +1008,7 @@ def _author(name: str) -> tuple[str, str]:
 
     words = name.split()
     if len(words) == 1 or len(words) > 4 or any(
-        word.isdigit() or word.casefold() in _ORGANISATION_WORDS
+        word.isdigit() or word.casefold() in _config.ORGANISATION_WORDS
         for word in words
     ):
         return " ".join(words), ""
@@ -1089,8 +1035,9 @@ def paper_beginning(passages: tuple[Chunk, ...]) -> str:
 
     """
 
-    return "\n".join(chunk.text for chunk in passages[:_BEGINNING_PASSAGES])[
-        :_BEGINNING_CHARACTERS
+    opening = passages[:_config.BEGINNING_PASSAGES]
+    return "\n".join(chunk.text for chunk in opening)[
+        :_config.BEGINNING_CHARACTERS
     ]
 
 
@@ -1106,14 +1053,14 @@ def _distinctive(text: str) -> list[str]:
     -------
     list[str]
         Lowercase words of at least four letters, in order, without the
-        common words in ``_COMMON_WORDS``.
+        common words in ``COMMON_WORDS``.
 
     """
 
     return [
         word
         for word in re.findall(r"[a-z]{4,}", text.casefold())
-        if word not in _COMMON_WORDS
+        if word not in _config.COMMON_WORDS
     ]
 
 
@@ -1214,7 +1161,7 @@ def section_prompt(
     )
     earlier = "\n".join(
         f"- {heading}: "
-        + " ".join(content.split()[:_EARLIER_SECTION_WORDS])
+        + " ".join(content.split()[:_config.EARLIER_SECTION_WORDS])
         + " ..."
         for heading, content in written
     )
@@ -1274,7 +1221,7 @@ def references_prompt(
 
     """
 
-    low, high = section.items or _DEFAULT_REFERENCE_ITEMS
+    low, high = section.items or _config.DEFAULT_REFERENCE_ITEMS
     system = (
         "You choose references for KíLín. You reply with entry numbers "
         "only, separated by commas, and nothing else."
@@ -2063,7 +2010,7 @@ def _write_headline(
     notes: list[tuple[int, list[str]]],
     context: ToolContext,
     *,
-    repair_attempts: int = DEFAULT_REPAIR_ATTEMPTS,
+    repair_attempts: int = _config.DEFAULT_REPAIR_ATTEMPTS,
 ) -> tuple[str, list[str]]:
     """Write a headline and perform bounded repairs of its length or form.
 
@@ -2096,7 +2043,7 @@ def _write_headline(
     return generate_headline(
         context.instruct(system), prompt, template.headline_characters,
         repair_attempts, context.ask_model, context.progress,
-        max_tokens=_HEADLINE_TOKENS,
+        max_tokens=_config.HEADLINE_TOKENS,
     )
 
 
@@ -2257,7 +2204,7 @@ def _fill_references(
 
     """
 
-    low, high = section.items or _DEFAULT_REFERENCE_ITEMS
+    low, high = section.items or _config.DEFAULT_REFERENCE_ITEMS
     if not entries:
         return (
             f"*{_WORDS.NO_REFERENCES}*",
@@ -2267,7 +2214,7 @@ def _fill_references(
     system, prompt = references_prompt(
         template, section, name, notes, entries
     )
-    reply = context.ask_model(system, prompt, _REFERENCES_TOKENS)
+    reply = context.ask_model(system, prompt, _config.REFERENCES_TOKENS)
     chosen: list[int] = []
     for number in re.findall(r"\d+", reply):
         index = int(number) - 1
@@ -2515,7 +2462,7 @@ def _section_reply_estimate(section: TemplateSection) -> int:
     if section.items:
         return 90 * section.items[1] + 40
 
-    return SECTION_REPLY_TOKENS
+    return _config.SECTION_REPLY_TOKENS
 
 
 def _estimate(
@@ -2543,31 +2490,29 @@ def _estimate(
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _PART_PROMPT_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        # Planning estimates are independent of generation limits.
-        total += NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-
-    notes = len(parts) * NOTE_REPLY_TOKENS * _REPLY_SHARE
+    # Planning estimates are independent of generation limits.
+    reading = _config.SPEED.seconds(
+        len(parts) * _config.PART_PROMPT_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS,
+        calls=len(parts),
+    )
+    notes = len(parts) * _config.NOTE_REPLY_TOKENS * _config.REPLY_SHARE
     written = [
         section
         for section in template.sections
         if section.source != SECTION_SOURCE_CITATION
     ]
-    calls = len(written) + (1 if template.headline_characters else 0)
-    for section in written:
-        reply = (
-            _REFERENCES_REPLY_TOKENS
+    # The headline is written from the notes, too; its reply is short.
+    prompts = len(written) + (1 if template.headline_characters else 0)
+    return reading + _config.SPEED.seconds(
+        prompts * (notes + _config.SECTION_PROMPT_TOKENS),
+        sum(
+            _config.REFERENCES_REPLY_TOKENS
             if section.source == SECTION_SOURCE_REFERENCES
-            else _section_reply_estimate(section) * _REPLY_SHARE
-        )
-        total += _CALL_SECONDS + reply / _REPLY_TOKENS_PER_SECOND
-    total += (
-        calls * (notes + _SECTION_PROMPT_TOKENS) / _PROMPT_TOKENS_PER_SECOND
+            else _section_reply_estimate(section) * _config.REPLY_SHARE
+            for section in written
+        ),
+        calls=len(written),
     )
-
-    return total

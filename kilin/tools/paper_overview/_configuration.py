@@ -57,6 +57,8 @@ DEFAULT_RELATED_EVIDENCE: Final = _settings.checked(
     "RELATED_EVIDENCE", check_source_ids
 )
 
+# Passages at the beginning (title, abstract, introduction) that are read
+# first. Like the ranked ones, they are left out when they do not fit.
 OPENING_PASSAGES: Final = _heuristics.integer("OPENING_PASSAGES", 1, 100)
 
 refuse_unread(_settings, _heuristics)

@@ -46,14 +46,14 @@ from kilin.tools import CONFIRMATION_CHOICES
 from kilin.tools._defaults import (
     DefaultValues, read_sections, refuse_unread,
 )
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "CALL_SECONDS", "DEFAULT_CHAT_FINDINGS", "DEFAULT_CONFIRMATION",
-    "DEFAULT_LARGE_BATCHES", "DEFAULT_LEVEL", "DEFAULT_MAX_MODEL_CALLS",
+    "DEFAULT_CHAT_FINDINGS", "DEFAULT_CONFIRMATION", "DEFAULT_LARGE_BATCHES",
+    "DEFAULT_LEVEL", "DEFAULT_MAX_MODEL_CALLS",
     "DEFAULT_MAX_PROMPT_CHARACTERS", "DEFAULT_QUICK_PARAGRAPHS",
     "KNOWN_ACRONYMS", "LEVELS", "LONG_SENTENCE_WORDS", "PROMOTIONAL_WORDS",
-    "PROMPT_OVERHEAD_TOKENS", "PROMPT_TOKENS_PER_SECOND", "REPLY_TOKENS",
-    "REPLY_TOKENS_PER_SECOND", "SPELLING_PAIRS",
+    "PROMPT_OVERHEAD_TOKENS", "REPLY_TOKENS", "SPEED", "SPELLING_PAIRS",
 ]
 
 
@@ -121,13 +121,7 @@ PROMOTIONAL_WORDS: Final = _checks.words("PROMOTIONAL_WORDS")
 KNOWN_ACRONYMS: Final = frozenset(_checks.words("KNOWN_ACRONYMS"))
 SPELLING_PAIRS: Final = _checks.checked("SPELLING_PAIRS", _spelling_pairs)
 
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
-CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
+SPEED: Final = read_speed(_estimates)
 PROMPT_OVERHEAD_TOKENS: Final = _estimates.integer(
     "PROMPT_OVERHEAD_TOKENS", 0, 100000
 )

@@ -34,6 +34,11 @@ Key Features
 
     Ask the user to pick one of a few options, shown as buttons.
 
+- **Parts and time**
+
+    Divide the items into parts that fit one model call, and estimate how
+    long the calls take.
+
 Module Structure
 ----------------
 
@@ -79,6 +84,14 @@ Module Structure
 
     Ask the user to pick one option, tracing the question and answer.
 
+- ``pack``
+
+    Divide items into parts of about a number of tokens.
+
+- ``ModelSpeed`` and ``read_speed``
+
+    The expected time of model calls, from the estimates of a tool.
+
 Examples
 --------
 >>> from kilin.tools._shared.planning import (
@@ -102,12 +115,13 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Final, Literal, TypeAlias
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias, TypeVar
 from uuid import uuid4
 
 if TYPE_CHECKING:
+    from kilin.tools._defaults import DefaultValues
     from kilin.tools._contract import ToolContext
     from kilin.trace_logging import TraceSink
 
@@ -121,12 +135,17 @@ __all__ = [
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "ConfirmationPolicy",
+    "ModelSpeed",
     "PlanChoice",
     "ToolPlan",
     "ask_choice",
     "confirm_plan",
     "needs_confirmation",
+    "pack",
+    "read_speed",
 ]
+
+_Item = TypeVar("_Item")
 
 # When a tool that calls the model asks the user before running: always,
 # only when its plan has more batches than the tool's ``large_batches``,
@@ -457,3 +476,111 @@ def _record_choice(
         turn_id=turn_id,
     )
     return index
+
+
+def pack(
+    items: Iterable[_Item], tokens: Callable[[_Item], int], limit: int,
+) -> list[list[_Item]]:
+    """Divide items into parts of about a number of tokens.
+
+    Parameters
+    ----------
+    items: Iterable[object]
+        The items, which stay in their order.
+    tokens: Callable[[object], int]
+        Estimated tokens of an item.
+    limit: int
+        Most tokens of a part. An item that is larger gets a part of its
+        own.
+
+    Returns
+    -------
+    list[list[object]]
+        The parts, none of them empty.
+
+    """
+
+    parts: list[list[_Item]] = []
+    used = 0
+    for item in items:
+        size = tokens(item)
+        if parts and used + size <= limit:
+            parts[-1].append(item)
+            used += size
+        else:
+            parts.append([item])
+            used = size
+    return parts
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSpeed:
+    """How fast a model works, for the time that a plan expects.
+
+    The packaged values are those of an 8B model in 4 bits on Apple silicon.
+    A larger model is slower, so a plan says "about".
+
+    Attributes
+    ----------
+    call_seconds: float
+        Time that every call takes, whatever its size.
+    prompt_tokens: float
+        Tokens of a prompt that are read in a second.
+    reply_tokens: float
+        Tokens of a reply that are written in a second.
+
+    """
+
+    call_seconds: float
+    prompt_tokens: float
+    reply_tokens: float
+
+    def seconds(
+        self, prompt: float, reply: float = 0, *, calls: int = 1,
+    ) -> float:
+        """Return the expected time of model calls.
+
+        Parameters
+        ----------
+        prompt: float
+            Tokens of their prompts together.
+        reply: float, optional
+            Tokens of their replies together. Defaults to 0.
+        calls: int, optional
+            Number of calls. Defaults to 1.
+
+        Returns
+        -------
+        float
+            Seconds, for a plan and never as a limit.
+
+        """
+
+        return (
+            calls * self.call_seconds
+            + prompt / self.prompt_tokens
+            + reply / self.reply_tokens
+        )
+
+
+def read_speed(estimates: DefaultValues) -> ModelSpeed:
+    """Read the speed from the section ``ESTIMATES`` of a tool's defaults.
+
+    Parameters
+    ----------
+    estimates: DefaultValues
+        The section, with ``CALL_SECONDS``, ``PROMPT_TOKENS_PER_SECOND`` and
+        ``REPLY_TOKENS_PER_SECOND``.
+
+    Returns
+    -------
+    ModelSpeed
+        The speed.
+
+    """
+
+    return ModelSpeed(
+        estimates.number("CALL_SECONDS", 0, 1e9),
+        estimates.number("PROMPT_TOKENS_PER_SECOND", 0.001, 1e9),
+        estimates.number("REPLY_TOKENS_PER_SECOND", 0.001, 1e9),
+    )

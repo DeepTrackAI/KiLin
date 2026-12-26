@@ -50,6 +50,7 @@ DEFAULT_WHOLE_WORDS: Final = _settings.flag("WHOLE_WORDS")
 DEFAULT_CONTEXT_LINES: Final = _settings.integer("CONTEXT_LINES", 0, 5)
 DEFAULT_MAX_LISTED: Final = _settings.integer("MAX_LISTED", 1, 1000)
 
+# Files without searchable text that the answer names.
 UNSEARCHABLE_EXAMPLES: Final = _heuristics.integer(
     "UNSEARCHABLE_EXAMPLES", 0, 100
 )

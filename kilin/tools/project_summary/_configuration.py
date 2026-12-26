@@ -48,18 +48,18 @@ from typing import Final
 
 from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 from kilin.tools._shared.report_templates import (
     TemplateRules, check_template_name,
 )
 
 __all__ = [
-    "CALL_SECONDS", "DEFAULT_CONFIRMATION", "DEFAULT_DOCUMENT_TOKENS",
+    "DEFAULT_CONFIRMATION", "DEFAULT_DOCUMENT_TOKENS",
     "DEFAULT_EVIDENCE_ROLES", "DEFAULT_LARGE_BATCHES", "DEFAULT_MAX_DOCUMENTS",
     "DEFAULT_RELATED_EVIDENCE", "DEFAULT_REPAIR_ATTEMPTS",
     "DEFAULT_TARGET_ROLES", "DEFAULT_TEMPLATE", "GROUP_TOKENS",
-    "MAP_PROMPT_TOKENS", "MAP_REPLY_TOKENS", "PROMPT_TOKENS_PER_SECOND",
-    "QUICK_DOCUMENT_TOKENS", "REPLY_TOKENS_PER_SECOND",
-    "SECTION_PROMPT_TOKENS", "SECTION_REPLY_TOKENS", "TEMPLATE_RULES",
+    "MAP_PROMPT_TOKENS", "MAP_REPLY_TOKENS", "QUICK_DOCUMENT_TOKENS",
+    "SECTION_PROMPT_TOKENS", "SECTION_REPLY_TOKENS", "SPEED", "TEMPLATE_RULES",
 ]
 
 _settings, _reading, _validation, _estimates = read_sections(
@@ -96,13 +96,7 @@ TEMPLATE_RULES: Final = TemplateRules(
     min_total_words=_validation.integer("MIN_TOTAL_WORDS", 1, 100000),
 )
 
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
-CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
+SPEED: Final = read_speed(_estimates)
 MAP_PROMPT_TOKENS: Final = _estimates.integer("MAP_PROMPT_TOKENS", 0, 100000)
 MAP_REPLY_TOKENS: Final = _estimates.integer("MAP_REPLY_TOKENS", 1, 131072)
 SECTION_PROMPT_TOKENS: Final = _estimates.integer(

@@ -468,30 +468,6 @@ def routing(
     )
 
 
-def _seconds(prompt_tokens: int, reply_tokens: int) -> float:
-    """Return the estimated duration of one model call.
-
-    Parameters
-    ----------
-    prompt_tokens: int
-        Tokens sent.
-    reply_tokens: int
-        Tokens written.
-
-    Returns
-    -------
-    float
-        Seconds, from the tool's estimates.
-
-    """
-
-    return (
-        _config.CALL_SECONDS
-        + prompt_tokens / _config.PROMPT_TOKENS_PER_SECOND
-        + reply_tokens / _config.REPLY_TOKENS_PER_SECOND
-    )
-
-
 def _plan(
     template: ReportTemplate,
     documents: Sequence[ProjectDocument],
@@ -533,15 +509,15 @@ def _plan(
     writing = len(topics(template)) + sum(
         s.source == SECTION_SOURCE_KEY_DOCUMENTS for s in template.sections
     ) + (1 if template.headline_characters else 0)
-    write_seconds = writing * _seconds(
+    write_seconds = writing * _config.SPEED.seconds(
         _config.SECTION_PROMPT_TOKENS + _config.GROUP_TOKENS // 2,
         _config.SECTION_REPLY_TOKENS,
     )
-    read = sum(_seconds(
+    read = sum(_config.SPEED.seconds(
         _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
         _config.MAP_REPLY_TOKENS,
     ) for excerpt in full_excerpts.values() if excerpt.passages)
-    quick = sum(_seconds(
+    quick = sum(_config.SPEED.seconds(
         _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
         _config.MAP_REPLY_TOKENS,
     ) for excerpt in quick_excerpts.values() if excerpt.passages)

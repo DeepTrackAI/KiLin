@@ -94,6 +94,7 @@ from kilin.tools._shared.mentions import (
     mention_snippet,
 )
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import pack
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields,
@@ -120,14 +121,6 @@ _COMMON: Final = MESSAGES.common_words
 
 # Always offered, so the model never has to force a passage into a group.
 UNCLEAR: Final[str] = "unclear"
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_ITEM: Final[int] = _config.REPLY_TOKENS_PER_ITEM
-_PROMPT_OVERHEAD_TOKENS: Final[int] = _config.PROMPT_OVERHEAD_TOKENS
-# Room for one label object per item; reasons are asked to stay short.
-# Missing labels are retried in groups of at most this many items.
-_RETRY_GROUP: Final[int] = _config.RETRY_GROUP
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,8 +363,8 @@ def run(
             continue
         missing = [index for index in batch if index not in found_labels]
         # Existing schema-repair retries apply only to completed model replies.
-        for start in range(0, len(missing), _RETRY_GROUP):
-            group = missing[start : start + _RETRY_GROUP]
+        for start in range(0, len(missing), _config.RETRY_GROUP):
+            group = missing[start : start + _config.RETRY_GROUP]
             calls += 1
             try:
                 found_labels.update(_label_batch(
@@ -632,17 +625,10 @@ def plan_batches(
 
     """
 
-    batches: list[list[int]] = []
-    used = 0
-    for index, text in enumerate(texts):
-        size = estimate_tokens(text)
-        if batches and used + size <= batch_tokens:
-            batches[-1].append(index)
-            used += size
-        else:
-            batches.append([index])
-            used = size
-    return batches
+    return pack(
+        range(len(texts)), lambda index: estimate_tokens(texts[index]),
+        batch_tokens,
+    )
 
 
 def quick_sample(
@@ -706,15 +692,13 @@ def estimate_seconds(
 
     """
 
-    total = 0.0
-    for batch in batches:
-        prompt = _PROMPT_OVERHEAD_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in batch
-        )
-        reply = _REPLY_TOKENS_PER_ITEM * len(batch)
-        total += 1.0 + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += reply / _REPLY_TOKENS_PER_SECOND
-    return total
+    items = [index for batch in batches for index in batch]
+    return _config.SPEED.seconds(
+        len(batches) * _config.PROMPT_OVERHEAD_TOKENS
+        + sum(estimate_tokens(texts[index]) for index in items),
+        len(items) * _config.REPLY_TOKENS_PER_ITEM,
+        calls=len(batches),
+    )
 
 
 def classify_prompt(

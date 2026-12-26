@@ -119,12 +119,6 @@ __all__ = [
 _COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
 
-# What a part's notes say when it has nothing relevant.
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-_PROMPT_OVERHEAD_TOKENS: Final[int] = _config.PROMPT_OVERHEAD_TOKENS
-
 
 @dataclass(frozen=True, slots=True)
 class ReviewSettings:
@@ -631,14 +625,13 @@ def _estimate(
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _PROMPT_OVERHEAD_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += 1.0 + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _config.NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(parts) * _config.PROMPT_OVERHEAD_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS,
+        calls=len(parts),
+    )
 
 
 def _answer_seconds() -> float:
@@ -651,4 +644,5 @@ def _answer_seconds() -> float:
 
     """
 
-    return 2.0 + _config.ANSWER_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
+    # One second more, for the notes that the call reads.
+    return 1.0 + _config.SPEED.seconds(0, _config.ANSWER_REPLY_TOKENS)

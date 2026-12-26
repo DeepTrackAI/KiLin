@@ -164,15 +164,6 @@ __all__ = [
 _COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
 
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-# For estimates only: a notes prompt without its passages, the fixed cost
-# of one notes call, and the fixed cost of a quick answer.
-_NOTES_PROMPT_TOKENS: Final[int] = _config.NOTES_PROMPT_TOKENS
-_CALL_SECONDS: Final[float] = _config.CALL_SECONDS
-_QUICK_ANSWER_SECONDS: Final[float] = _config.QUICK_ANSWER_SECONDS
-
 
 @dataclass(frozen=True, slots=True)
 class FactSettings:
@@ -553,16 +544,13 @@ def run(
         potential = ranking[:quick_limit]
         if settings.extra_searches and len(ranking) > len(ranked):
             note += f"; may inspect up to {len(potential)} passages"
-        quick_seconds = (
-            _QUICK_ANSWER_SECONDS
-            + sum(estimate_tokens(texts[index]) for index in potential)
-            / _PROMPT_TOKENS_PER_SECOND
+        quick_seconds = _config.QUICK_ANSWER_SECONDS + _config.SPEED.seconds(
+            sum(estimate_tokens(texts[index]) for index in potential),
+            calls=0,
         )
         if settings.extra_searches and len(ranking) > len(ranked):
-            quick_seconds += (
-                _CALL_SECONDS
-                + settings.max_check_characters
-                / 4 / _PROMPT_TOKENS_PER_SECOND
+            quick_seconds += _config.SPEED.seconds(
+                settings.max_check_characters / 4
             )
 
     plan = ToolPlan(
@@ -932,12 +920,10 @@ def _estimate(
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _NOTES_PROMPT_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _config.NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    total += _config.ANSWER_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(parts) * _config.NOTES_PROMPT_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS + _config.ANSWER_REPLY_TOKENS,
+        calls=len(parts),
+    )

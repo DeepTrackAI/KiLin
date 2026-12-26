@@ -101,10 +101,6 @@ __all__ = [
 
 _TEXTS: Final = MESSAGES.incomplete_answers
 
-# Opening passages offered first (title, abstract, introduction); like
-# the ranked ones, they are left out when they do not fit the budget.
-_OPENING_PASSAGES: Final[int] = _config.OPENING_PASSAGES
-
 
 @dataclass(frozen=True, slots=True)
 class OverviewSettings:
@@ -286,7 +282,7 @@ def run(
     picked: list[int] = []
     used = 0
     opening = [i for i, chunk in enumerate(paper) if chunk.path == path]
-    for index in opening[:_OPENING_PASSAGES] + ranked + list(
+    for index in opening[:_config.OPENING_PASSAGES] + ranked + list(
         range(len(paper))
     ):
         if index >= len(paper) or index in picked:

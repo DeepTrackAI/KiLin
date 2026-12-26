@@ -80,6 +80,7 @@ from kilin.languages import counted
 from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
+from kilin.tools._shared.planning import pack
 from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
@@ -219,16 +220,8 @@ def note_groups(
 
     """
 
-    groups: list[list[tuple[int, str]]] = [[]]
-    used = 0
-    for number, note in notes:
-        cost = estimate_tokens(note) + 4
-        if groups[-1] and used + cost > tokens:
-            groups.append([])
-            used = 0
-        groups[-1].append((number, note))
-        used += cost
-    return [group for group in groups if group]
+    # Four tokens more, for the number and the line break of a note.
+    return pack(notes, lambda note: estimate_tokens(note[1]) + 4, tokens)
 
 
 def _notes_text(

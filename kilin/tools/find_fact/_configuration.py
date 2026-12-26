@@ -38,14 +38,14 @@ from typing import Final
 
 from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "ANSWER_REPLY_TOKENS", "CALL_SECONDS", "DEFAULT_CONFIRMATION",
-    "DEFAULT_EXTRA_SEARCHES", "DEFAULT_LARGE_BATCHES",
-    "DEFAULT_MAX_CHECK_CHARACTERS", "DEFAULT_MAX_MODEL_CALLS",
-    "DEFAULT_PART_TOKENS", "DEFAULT_RELATED_EVIDENCE", "NOTES_PROMPT_TOKENS",
-    "NOTE_REPLY_TOKENS", "PROMPT_TOKENS_PER_SECOND", "QUICK_ANSWER_SECONDS",
-    "REPLY_TOKENS_PER_SECOND",
+    "ANSWER_REPLY_TOKENS", "DEFAULT_CONFIRMATION", "DEFAULT_EXTRA_SEARCHES",
+    "DEFAULT_LARGE_BATCHES", "DEFAULT_MAX_CHECK_CHARACTERS",
+    "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_PART_TOKENS",
+    "DEFAULT_RELATED_EVIDENCE", "NOTES_PROMPT_TOKENS", "NOTE_REPLY_TOKENS",
+    "QUICK_ANSWER_SECONDS", "SPEED",
 ]
 
 _settings, _estimates = read_sections(__file__, "SETTINGS", "ESTIMATES")
@@ -64,20 +64,16 @@ DEFAULT_RELATED_EVIDENCE: Final = _settings.checked(
     "RELATED_EVIDENCE", check_source_ids
 )
 
+SPEED: Final = read_speed(_estimates)
 NOTE_REPLY_TOKENS: Final = _estimates.integer("NOTE_REPLY_TOKENS", 1, 131072)
 ANSWER_REPLY_TOKENS: Final = _estimates.integer(
     "ANSWER_REPLY_TOKENS", 1, 131072
 )
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
+# A notes prompt without its passages.
 NOTES_PROMPT_TOKENS: Final = _estimates.integer(
     "NOTES_PROMPT_TOKENS", 0, 100000
 )
-CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
+# Fixed time of a quick answer.
 QUICK_ANSWER_SECONDS: Final = _estimates.number("QUICK_ANSWER_SECONDS", 0, 1e9)
 
 refuse_unread(_settings, _estimates)

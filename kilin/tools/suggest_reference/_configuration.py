@@ -42,15 +42,16 @@ from typing import Final
 
 from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
 from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "CALL_SECONDS", "DEFAULT_CANDIDATE_ROLES", "DEFAULT_CONFIRMATION",
+    "DEFAULT_CANDIDATE_ROLES", "DEFAULT_CONFIRMATION",
     "DEFAULT_DISCOVERY_STRATEGY", "DEFAULT_DISCOVERY_TOKENS",
     "DEFAULT_EVIDENCE_ROLES", "DEFAULT_FILES", "DEFAULT_LARGE_BATCHES",
     "DEFAULT_PASSAGES", "DEFAULT_PASSAGE_TOKENS", "DEFAULT_QUICK_FILES",
     "DEFAULT_RELATED_EVIDENCE", "JUDGE_REPLY_TOKENS", "MIN_WORDS",
-    "PROMPT_OVERHEAD_TOKENS", "PROMPT_TOKENS_PER_SECOND", "REPLY_SHARE",
-    "REPLY_TOKENS_PER_SECOND", "ROUTER_TOKENS", "ROUTER_WORD_SHARE",
+    "PROMPT_OVERHEAD_TOKENS", "REPLY_SHARE", "ROUTER_TOKENS",
+    "ROUTER_WORD_SHARE", "SPEED",
 ]
 
 _settings, _statement, _estimates = read_sections(
@@ -85,14 +86,8 @@ MIN_WORDS: Final = _statement.integer("MIN_WORDS", 1, 100)
 ROUTER_TOKENS: Final = _statement.integer("ROUTER_TOKENS", 20, 2000)
 ROUTER_WORD_SHARE: Final = _statement.number("ROUTER_WORD_SHARE", 0, 1)
 
+SPEED: Final = read_speed(_estimates)
 JUDGE_REPLY_TOKENS: Final = _estimates.integer("JUDGE_REPLY_TOKENS", 1, 131072)
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
-CALL_SECONDS: Final = _estimates.number("CALL_SECONDS", 0, 1e9)
 PROMPT_OVERHEAD_TOKENS: Final = _estimates.integer(
     "PROMPT_OVERHEAD_TOKENS", 0, 100000
 )

@@ -88,6 +88,7 @@ from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.planning import pack
 
 __all__ = [
     "NOTHING",
@@ -142,17 +143,11 @@ def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
 
     """
 
-    parts: list[list[int]] = []
-    used = 0
-    for index, chunk in enumerate(chunks):
-        size = estimate_tokens(_located_text(chunk))
-        if parts and used + size <= part_tokens:
-            parts[-1].append(index)
-            used += size
-        else:
-            parts.append([index])
-            used = size
-    return parts
+    return pack(
+        range(len(chunks)),
+        lambda index: estimate_tokens(_located_text(chunks[index])),
+        part_tokens,
+    )
 
 
 def notes_prompt(

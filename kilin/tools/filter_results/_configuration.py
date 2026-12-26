@@ -49,6 +49,7 @@ DEFAULT_ITEM_CHARACTERS: Final = _settings.integer(
     "ITEM_CHARACTERS", 100, 2000
 )
 
+# Tokens that the number and the blank line of an item add to a batch.
 ITEM_NUMBER_TOKENS: Final = _estimates.integer("ITEM_NUMBER_TOKENS", 0, 100000)
 
 refuse_unread(_settings, _estimates)

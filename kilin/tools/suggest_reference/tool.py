@@ -1022,11 +1022,7 @@ def _paper_seconds(settings: SuggestReferenceSettings) -> float:
     prompt = _config.PROMPT_OVERHEAD_TOKENS + settings.passage_tokens
     # Expected output is a planning estimate, never a generation cap.
     reply = _config.JUDGE_REPLY_TOKENS * _config.REPLY_SHARE
-    return (
-        _config.CALL_SECONDS
-        + prompt / _config.PROMPT_TOKENS_PER_SECOND
-        + reply / _config.REPLY_TOKENS_PER_SECOND
-    )
+    return _config.SPEED.seconds(prompt, reply)
 
 
 def _words(text: str) -> list[str]:

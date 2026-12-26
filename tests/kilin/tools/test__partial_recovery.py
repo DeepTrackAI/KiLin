@@ -94,7 +94,7 @@ class TestIndependentRecovery(unittest.TestCase):
                         ("First evidence", "Second evidence",
                          "Third evidence")),
         ))
-        with patch.object(filtering, "_batches", return_value=[
+        with patch.object(filtering, "pack", return_value=[
             [(1, "First evidence")], [(2, "Second evidence")],
             [(3, "Third evidence")],
         ]):
@@ -247,7 +247,7 @@ class TestIndependentRecovery(unittest.TestCase):
                 patch.object(
                     passages_tool, "term_hits", return_value=([], [])
                 ),
-                patch.object(passages_tool, "_batches", side_effect=[
+                patch.object(passages_tool, "pack", side_effect=[
                     [[sentences[0]], [sentences[1]]], [],
                 ]),
                 patch.object(passages_tool, "confirm_plan",

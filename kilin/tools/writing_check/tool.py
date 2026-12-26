@@ -1144,10 +1144,8 @@ def _call_seconds() -> float:
 
     """
 
-    return (
-        _config.CALL_SECONDS
-        + _config.PROMPT_OVERHEAD_TOKENS / _config.PROMPT_TOKENS_PER_SECOND
-        + _config.REPLY_TOKENS / _config.REPLY_TOKENS_PER_SECOND
+    return _config.SPEED.seconds(
+        _config.PROMPT_OVERHEAD_TOKENS, _config.REPLY_TOKENS
     )
 
 

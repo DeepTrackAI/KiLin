@@ -45,13 +45,13 @@ from typing import Final
 
 from kilin.tools import CONFIRMATION_CHOICES
 from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
     "DEFAULT_BATCH_TOKENS", "DEFAULT_CASE_SENSITIVE", "DEFAULT_CATEGORIES",
     "DEFAULT_CONFIRMATION", "DEFAULT_CONTEXT_LINES", "DEFAULT_LARGE_BATCHES",
     "DEFAULT_MAX_LISTED", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_WHOLE_WORDS",
-    "PROMPT_OVERHEAD_TOKENS", "PROMPT_TOKENS_PER_SECOND",
-    "REPLY_TOKENS_PER_ITEM", "REPLY_TOKENS_PER_SECOND", "RETRY_GROUP",
+    "PROMPT_OVERHEAD_TOKENS", "REPLY_TOKENS_PER_ITEM", "RETRY_GROUP", "SPEED",
     "check_categories",
 ]
 
@@ -121,12 +121,7 @@ DEFAULT_CONFIRMATION: Final = _settings.choice(
 )
 DEFAULT_LARGE_BATCHES: Final = _settings.integer("LARGE_BATCHES", 0, 100)
 
-PROMPT_TOKENS_PER_SECOND: Final = _estimates.number(
-    "PROMPT_TOKENS_PER_SECOND", 0.001, 1e9
-)
-REPLY_TOKENS_PER_SECOND: Final = _estimates.number(
-    "REPLY_TOKENS_PER_SECOND", 0.001, 1e9
-)
+SPEED: Final = read_speed(_estimates)
 REPLY_TOKENS_PER_ITEM: Final = _estimates.integer(
     "REPLY_TOKENS_PER_ITEM", 0, 100000
 )

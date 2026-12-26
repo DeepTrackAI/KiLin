@@ -146,6 +146,7 @@ from kilin.tools import (
     confirm_plan,
 )
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import pack
 from kilin.tools._shared.terms import term_pattern
 from kilin.tools._shared.term_filter import term_hits, term_label
 
@@ -161,25 +162,6 @@ __all__ = [
 
 _COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
-
-# A sentence ends at ".", "!", or "?" followed by space and a capital,
-# digit, quote, or bracket, or at a blank line.
-
-# A passage that starts with a lowercase letter starts inside a sentence.
-
-# Shorter pieces, such as headings and labels, are not sentences.
-# Longest replies: the router's line of JSON and a batch's numbers.
-_TOPIC_REPLY_TOKENS: Final[int] = _config.TOPIC_REPLY_TOKENS
-# Estimated tokens that a sentence's number and line break add to a batch.
-_SENTENCE_NUMBER_TOKENS: Final[int] = _config.SENTENCE_NUMBER_TOKENS
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-# For estimates only: a judge prompt without its sentences, a typical judge
-# reply, and the fixed cost of one model call.
-_JUDGE_PROMPT_TOKENS: Final[int] = _config.JUDGE_PROMPT_TOKENS
-_JUDGE_REPLY_ESTIMATE_TOKENS: Final[int] = _config.JUDGE_REPLY_ESTIMATE_TOKENS
-_CALL_SECONDS: Final[float] = _config.CALL_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,7 +408,7 @@ def run(
         ),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
-    batches = _batches(sentences, settings.batch_tokens)
+    batches = pack(sentences, _tokens, settings.batch_tokens)
     to_run = batches[: settings.max_model_calls]
 
     # Quick: with exact terms in the question, every sentence that contains
@@ -448,7 +430,7 @@ def run(
     quick_sentences = split_sentences(
         quick_chunks, min_words=_config.MIN_WORDS, join_across_chunks=False,
     )
-    quick = _batches(quick_sentences, settings.batch_tokens)
+    quick = pack(quick_sentences, _tokens, settings.batch_tokens)
     patterns = [term_pattern(term, False, True) for term in terms]
     exact = [
         sentence
@@ -597,7 +579,9 @@ def _topic(
     system, prompt = topic_prompt(question)
     topic, document, by_file = "", None, False
     try:
-        reply = context.ask_router(system, prompt, _TOPIC_REPLY_TOKENS)
+        reply = context.ask_router(
+            system, prompt, _config.TOPIC_REPLY_TOKENS
+        )
         match = re.search(r"\{.*\}", reply, flags=re.S)
         data = json.loads(match.group(0)) if match else {}
         topic = str(data.get("topic") or "").strip()
@@ -614,36 +598,22 @@ def _topic(
     return topic, document, by_file
 
 
-def _batches(sentences: list[Sentence], tokens: int) -> list[list[Sentence]]:
-    """Pack consecutive sentences into batches of about ``tokens`` tokens.
-
-    A sentence larger than ``tokens`` gets a batch of its own.
+def _tokens(sentence: Sentence) -> int:
+    """Return the estimated tokens that a sentence adds to a batch.
 
     Parameters
     ----------
-    sentences: list[Sentence]
-        Sentences to arrange or render.
-    tokens: int
-        Approximate token budget or limit.
+    sentence: Sentence
+        The sentence.
 
     Returns
     -------
-    list[list[Sentence]]
-        Consecutive sentence batches respecting the token budget.
+    int
+        Its own tokens, and those of its number and line break.
 
     """
 
-    batches: list[list[Sentence]] = []
-    used = 0
-    for sentence in sentences:
-        size = estimate_tokens(sentence.text) + _SENTENCE_NUMBER_TOKENS
-        if batches and used + size <= tokens:
-            batches[-1].append(sentence)
-            used += size
-        else:
-            batches.append([sentence])
-            used = size
-    return batches
+    return estimate_tokens(sentence.text) + _config.SENTENCE_NUMBER_TOKENS
 
 
 def _estimate(batches: list[list[Sentence]]) -> float:
@@ -661,15 +631,12 @@ def _estimate(batches: list[list[Sentence]]) -> float:
 
     """
 
-    total = 0.0
-    for batch in batches:
-        prompt = _JUDGE_PROMPT_TOKENS + sum(
-            estimate_tokens(sentence.text) + _SENTENCE_NUMBER_TOKENS
-            for sentence in batch
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _JUDGE_REPLY_ESTIMATE_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(batches) * _config.JUDGE_PROMPT_TOKENS
+        + sum(_tokens(sentence) for batch in batches for sentence in batch),
+        len(batches) * _config.JUDGE_REPLY_ESTIMATE_TOKENS,
+        calls=len(batches),
+    )
 
 
 def _judge(

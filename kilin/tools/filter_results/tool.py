@@ -67,7 +67,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
 
 from kilin._evidence_provenance import _format_location
 from kilin.tools import partial_result
@@ -84,6 +83,7 @@ from kilin.tools import (
 )
 from kilin.tools._shared.earlier_turns import newest_listed
 from kilin.tools._shared.model_results import selected_numbers
+from kilin.tools._shared.planning import pack
 
 __all__ = [
     "FilterSettings",
@@ -91,10 +91,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-# Estimated tokens that an item's number and blank line add to a batch.
-_ITEM_NUMBER_TOKENS: Final[int] = _config.ITEM_NUMBER_TOKENS
-# Longest reply of one batch: its matching item numbers.
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,7 +220,11 @@ def run(
         (number, " ".join(text.split())[: settings.item_characters])
         for number, text in enumerate(turn.texts, start=1)
     ]
-    batches = _batches(items, settings.batch_tokens)
+    batches = pack(
+        items,
+        lambda item: estimate_tokens(item[1]) + _config.ITEM_NUMBER_TOKENS,
+        settings.batch_tokens,
+    )
     picked: list[int] = []
     failures: list[dict[str, object]] = []
     for index, batch in enumerate(batches, start=1):
@@ -303,37 +303,3 @@ def run(
         ToolResult("\n".join(lines), tuple(evidence), summary), failures,
         completed=len(batches) > len(failures),
     )
-
-
-def _batches(
-    items: Sequence[tuple[int, str]], tokens: int
-) -> list[list[tuple[int, str]]]:
-    """Pack consecutive items into batches of about ``tokens`` tokens.
-
-    An item larger than ``tokens`` gets a batch of its own.
-
-    Parameters
-    ----------
-    items: Sequence[tuple[int, str]]
-        Numbered item texts to pack into batches.
-    tokens: int
-        Approximate token budget or limit.
-
-    Returns
-    -------
-    list[list[tuple[int, str]]]
-        Consecutive item batches within the approximate token budget.
-
-    """
-
-    batches: list[list[tuple[int, str]]] = []
-    used = 0
-    for item in items:
-        size = estimate_tokens(item[1]) + _ITEM_NUMBER_TOKENS
-        if batches and used + size <= tokens:
-            batches[-1].append(item)
-            used += size
-        else:
-            batches.append([item])
-            used = size
-    return batches
