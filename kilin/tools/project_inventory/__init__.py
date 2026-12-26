@@ -61,6 +61,6 @@ PLUGIN = Tool(
     "which have searchable text.",
     parse_settings=parse_settings,
     run=run,
-    version="0.1.0",
+    version="0.2.0",
     api_version=1,
 )

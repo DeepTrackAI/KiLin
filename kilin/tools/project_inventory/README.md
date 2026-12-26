@@ -10,12 +10,18 @@ no model.
 
 - The answer has the number of files by type and by folder, and names the
   selected files without searchable text.
+- In the list by folder, a file counts for the first folder inside the one that
+  the user added, or for the added folder itself. Files that were added one by
+  one are at the "(top level)".
 - The question can narrow it to types ("PDFs", "markdown", "notebooks", ".py")
   and folders ("in papers"). The files are then listed by name, with their
   number of parts and their size; so are all files when the question asks for a
   list.
-- A folder is one inside the folder that the user added. The other files of the
-  added folder, and files added one by one, count as "(top level)".
+- Any folder can be named, with all files below it: "in Data", "the Data
+  folder", "Data/raw". If several have the name, the files of all of them are
+  listed. The first folders inside an added one are also recognized without
+  such words ("list the tutorials"), unless their name means a type of file
+  ("notebooks").
 
 ## Limits
 

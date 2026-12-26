@@ -9,9 +9,8 @@ text, and in how many parts), and Python writes the answer. No model is
 called.
 
 The question can narrow the listing: file types it names ("PDFs",
-"markdown", "notebooks", ".py") and folders it names ("in papers"). The
-folders are those inside a folder that the user added; its other files, and
-files added one by one, count as "(top level)". Counts are of files; the
+"markdown", "notebooks", ".py") and folders it names ("in papers"), which can
+be a folder that the user added or any folder in it. Counts are of files; the
 answer says so, because a folder of PDFs may hold tutorials as well as
 papers. Type and folder words are matched literally; the tool does not
 understand other descriptions of files ("the long ones", "last year's").
@@ -21,7 +20,9 @@ Key Features
 
 - **Counts**
 
-    Files by type and by folder.
+    Files by type and by folder. A file counts for the first folder inside
+    the one that the user added, or for the added folder itself. Files that
+    were added one by one are at the "(top level)".
 
 - **Coverage**
 
@@ -62,7 +63,7 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -201,12 +202,18 @@ def run(
     sizes = context.source_files()
     parts = Counter(chunk.path for chunk in context.chunks)
     files = sorted(set(sizes) | set(parts), key=str)
+    names = short_names(files)
     unsearchable = [path for path in files if not parts.get(path)]
     type_counts = Counter(path.suffix.lower() for path in files)
     folder_counts = Counter(_folder(path) for path in files)
 
+    folder_names = short_names(sorted(
+        {folder for path in files for folder in path.parents} - {Path()}
+    ))
+
     types = file_types_in(request.question)
-    named_folders = _named_folders(request.question, _folders(files))
+    named = _named_folders(request.question, folder_names)
+    named_folders = [folder_names[folder] for folder in sorted(named)]
     unreadable_question = bool(
         _WORDS.UNREADABLE_WORDS.search(request.question))
     if unreadable_question:
@@ -217,7 +224,7 @@ def run(
             path
             for path in files
             if (not types or path.suffix.lower() in types)
-            and (not named_folders or _folder(path) in named_folders)
+            and (not named or not named.isdisjoint(path.parents))
         ]
 
     lines = [_headline(files, unsearchable)]
@@ -227,9 +234,10 @@ def run(
         for suffix, count in type_counts.most_common()
     ]
     if len(folder_counts) > 1:
-        lines += _folder_lines(files, folder_counts, settings.max_folders)
+        lines += _folder_lines(
+            files, folder_counts, folder_names, settings.max_folders
+        )
     if unsearchable:
-        names = short_names(files)
         lines += ["", _WORDS.WITHOUT_TEXT, ""]
         lines += [f"- {names[path]}" for path in unsearchable]
 
@@ -237,13 +245,12 @@ def run(
     if not unreadable_question and (
         narrowed or _WORDS.LIST_WORDS.search(request.question)
     ):
-        names = short_names(files)
-        title = _selection_title(types, named_folders)
-        lines += ["", f"**{len(selected)} {title}**", ""]
+        title = _selection_title(len(selected), types, named_folders)
+        lines += ["", f"**{title}**", ""]
         for path in selected[: settings.max_listed]:
             size = _size(sizes.get(path))
             count = parts.get(path, 0)
-            note = (_WORDS.PARTS.format(number=count) if count
+            note = (counted(count, _WORDS.PARTS) if count
                     else _WORDS.NOT_SEARCHABLE)
             lines.append(f"- {names[path]} ({note}{size})")
         if len(selected) > settings.max_listed:
@@ -263,7 +270,8 @@ def run(
         "searchable_files": len(files) - len(unsearchable),
         "unsearchable_files": [path.as_posix() for path in unsearchable],
         "types": dict(type_counts),
-        "folders": dict(folder_counts),
+        "folders": {folder_names.get(folder, ""): count
+                    for folder, count in folder_counts.items()},
         "filter_types": list(types),
         "filter_folders": named_folders,
         "selected": len(selected),
@@ -276,7 +284,8 @@ def run(
         turn_id=context.trace_turn_id,
     )
     context.done(f"Counted {len(files)} files", evidence_count=0)
-    return ToolResult("\n".join(lines), (), summary)
+    answer = "\n".join(lines) if files else _WORDS.NO_FILES
+    return ToolResult(answer, (), summary)
 
 
 def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
@@ -296,17 +305,18 @@ def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
 
     """
 
-    number = counted(len(files), _WORDS.SOURCE_FILES)
     if unsearchable:
-        return _WORDS.SOME_SEARCHABLE.format(
-            files=number, searchable=len(files) - len(unsearchable),
-            others=len(unsearchable))
+        return counted(
+            len(files), _WORDS.SOME_SEARCHABLE, others=len(unsearchable),
+            searchable=len(files) - len(unsearchable),
+        )
 
-    return _WORDS.ALL_SEARCHABLE.format(files=number)
+    return counted(len(files), _WORDS.ALL_SEARCHABLE)
 
 
 def _folder_lines(
-    files: Sequence[Path], folder_counts: Counter[str], max_folders: int
+    files: Sequence[Path], folder_counts: Counter[Path],
+    names: Mapping[Path, str], max_folders: int,
 ) -> list[str]:
     """Write the "By folder" section: the largest folders and their types.
 
@@ -314,8 +324,10 @@ def _folder_lines(
     ----------
     files: Sequence[pathlib.Path]
         Every project file.
-    folder_counts: Counter[str]
-        Files per folder; ``""`` for those in none.
+    folder_counts: Counter[pathlib.Path]
+        Files per folder (see ``_folder``).
+    names: Mapping[pathlib.Path, str]
+        How to name each folder.
     max_folders: int
         Folders shown; the rest are counted in one closing line.
 
@@ -334,23 +346,26 @@ def _folder_lines(
             if _folder(path) == folder
         )
         detail = ", ".join(f"{n} {kind}" for kind, n in kinds.items())
-        lines.append(f"- {folder or _WORDS.TOP_LEVEL}: {count} ({detail})")
+        name = names.get(folder, _WORDS.TOP_LEVEL)
+        lines.append(f"- {name}: {count} ({detail})")
 
     if len(folder_counts) > max_folders:
         lines.append(
-            _WORDS.MORE_FOLDERS.format(number=len(folder_counts) - max_folders)
+            counted(len(folder_counts) - max_folders, _WORDS.MORE_FOLDERS)
         )
 
     return lines
 
 
 def _selection_title(
-    types: Sequence[str], named_folders: Sequence[str]
+    number: int, types: Sequence[str], named_folders: Sequence[str]
 ) -> str:
-    """Name the listed files, such as "PDF files in papers".
+    """Name the listed files, such as "3 PDF files in papers".
 
     Parameters
     ----------
+    number: int
+        How many there are.
     types: Sequence[str]
         Suffixes that the question names.
     named_folders: Sequence[str]
@@ -359,13 +374,13 @@ def _selection_title(
     Returns
     -------
     str
-        The title, without the number of files.
+        The title.
 
     """
 
     names = ", ".join(_type_name(suffix) for suffix in types)
-    title = (_WORDS.FILES_OF_TYPE.format(types=names) if names
-             else _WORDS.FILES)
+    title = (counted(number, _WORDS.FILES_OF_TYPE, types=names) if names
+             else counted(number, _WORDS.FILES))
     if named_folders:
         title = _WORDS.IN_FOLDERS.format(
             files=title, folders=", ".join(named_folders))
@@ -373,34 +388,54 @@ def _selection_title(
     return title
 
 
-def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
-    """Return the folders whose names the question uses as whole words.
+def _named_folders(
+    question: str, folders: Collection[Path]
+) -> set[Path]:
+    """Return the folders that a question names.
 
     Parameters
     ----------
     question: str
         The question.
-    folders: Sequence[str]
-        Folders of the project.
+    folders: Collection[pathlib.Path]
+        All folders of the project.
 
     Returns
     -------
-    list[str]
-        The named ones, ignoring case.
+    set[pathlib.Path]
+        The folders whose name or end of the path ("Data/raw") is in the
+        question, ignoring case, without those inside another one of them.
+        A name must stand there as that of a folder ("in Data", "the Data
+        folder"). Only for the first folders inside an added one, it can
+        stand anywhere ("list the tutorials"), unless it also means a type
+        of file or the project.
 
     """
 
     text = question.casefold()
-    return [
-        folder
-        for folder in folders
-        if re.search(
-            rf"(?<![\w/]){re.escape(folder.casefold())}(?![\w])", text
+    named: set[Path] = set()
+    for folder in sorted(folders):
+        parts = folder.as_posix().casefold().split("/")
+        anywhere = len(parts) == 2 and not (
+            parts[-1] in _WORDS.NO_FOLDERS or parts[-1] in _WORDS.TYPE_WORDS
         )
-    ]
+        for size in range(1, len(parts) + 1):
+            name = "/".join(parts[-size:])
+            if name not in text:
+                break
+            name = re.escape(name)
+            pattern = (rf"(?<![\w/]){name}(?!\w|/\w)"
+                       if anywhere or size > 1
+                       else _WORDS.AS_FOLDER.format(name=name))
+            if re.search(pattern, text):
+                if named.isdisjoint(folder.parents):
+                    named.add(folder)
+                break
+
+    return named
 
 
-def _folder(path: Path) -> str:
+def _folder(path: Path) -> Path:
     """Return the folder that counts for a file.
 
     Parameters
@@ -411,32 +446,14 @@ def _folder(path: Path) -> str:
 
     Returns
     -------
-    str
-        First folder inside the added folder; ``""`` for a file that is in
-        none.
+    Path
+        First folder inside the added folder, or the added folder for a file
+        that is directly in it; ``Path()`` for a file that was added on its
+        own.
 
     """
 
-    parts = path.parts
-    return parts[1] if len(parts) > 2 else ""
-
-
-def _folders(files: Sequence[Path]) -> list[str]:
-    """Return the folders that count for any of the files.
-
-    Parameters
-    ----------
-    files: Sequence[Path]
-        The files.
-
-    Returns
-    -------
-    list[str]
-        The folders in alphabetical order, without ``""``.
-
-    """
-
-    return sorted({_folder(path) for path in files} - {""})
+    return Path(*path.parts[:-1][:2])
 
 
 def _type_name(suffix: str) -> str:
