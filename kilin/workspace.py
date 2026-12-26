@@ -159,6 +159,7 @@ from kilin.project import (
     _preparing_project,
     open_project,
 )
+from kilin.project_files import _delete_path, _require_separate
 from kilin.project_layout import validate_project_sources
 from kilin.repository import _source_access_error, scan_repository
 from kilin.source_manifest import (
@@ -1888,7 +1889,6 @@ def remove_workspace_sources(
         raise ValueError("Choose source files or folders to delete.")
 
     targets: list[Path] = []
-    identities: list[PurePosixPath] = []
     for value in paths:
         if not isinstance(value, str) or not value:
             raise ValueError("Choose a workspace-relative source path.")
@@ -1907,19 +1907,12 @@ def remove_workspace_sources(
         resolved = target.resolve(strict=True)
         if resolved == managed or not resolved.is_relative_to(managed):
             raise ValueError(f"Source path escaped its root: {value}")
-        identity = portable_path_identity(resolved)
-        if identity == portable_path_identity(managed / _VERSION_DIRECTORY):
+        if portable_path_identity(resolved) == portable_path_identity(
+            managed / _VERSION_DIRECTORY
+        ):
             raise ValueError("Remove retained versions individually.")
         targets.append(target)
-        identities.append(identity)
-    if len(set(identities)) != len(identities):
-        raise ValueError("Duplicate source paths.")
-    for index, target in enumerate(identities):
-        if any(
-            target.is_relative_to(other)
-            for j, other in enumerate(identities) if index != j
-        ):
-            raise ValueError("Cannot remove a folder and its child together.")
+    _require_separate([target.resolve(strict=True) for target in targets])
 
     manifest = root / "sources.json"
     records = _source_records(root, allow_mirror=True)
@@ -1928,10 +1921,7 @@ def remove_workspace_sources(
             lambda: _prune_removed_records(manifest, managed, records)
         ):
             for target in targets:
-                if target.is_dir():
-                    shutil.rmtree(target)
-                else:
-                    target.unlink()
+                _delete_path(target)
     return [target.relative_to(root).as_posix() for target in targets]
 
 

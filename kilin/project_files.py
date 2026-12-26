@@ -520,6 +520,31 @@ def replace_project_file(
     return destination.relative_to(root).as_posix()
 
 
+def _require_separate(paths: Sequence[Path]) -> None:
+    """Refuse a selection for deletion that names something twice.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        Existing files and folders without links, as resolved paths.
+
+    Raises
+    ------
+    ValueError
+        If two paths are the same, or differ only in capital letters or in
+        the form of accented letters, or if one lies inside another.
+
+    """
+
+    identities = {portable_path_identity(path) for path in paths}
+    if len(identities) != len(paths):
+        raise ValueError("Duplicate paths in removal request.")
+    if any(
+        parent in identities for path in identities for parent in path.parents
+    ):
+        raise ValueError("Cannot remove a folder and its child together.")
+
+
 def _delete_path(path: Path) -> None:
     """Remove one validated ordinary project file or directory.
 
@@ -575,19 +600,7 @@ def remove_project_files(
     targets = [_target(root, item) for item in paths]
     if any(not target.exists() for target in targets):
         raise ValueError("A selected project file does not exist.")
-    identities = [
-        portable_path_identity(target.resolve(strict=True))
-        for target in targets
-    ]
-    if len(set(identities)) != len(identities):
-        raise ValueError("Duplicate paths in removal request.")
-    for index, target in enumerate(identities):
-        if any(
-            target.is_relative_to(other)
-            for j, other in enumerate(identities)
-            if index != j
-        ):
-            raise ValueError("Cannot remove a folder and its child together.")
+    _require_separate([target.resolve(strict=True) for target in targets])
     for target in targets:
         _delete_path(target)
     return [target.relative_to(root).as_posix() for target in targets]
