@@ -47,6 +47,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final, TYPE_CHECKING
 
+from kilin._paths import is_linked
+
 from .traces import read_recording
 
 if TYPE_CHECKING:
@@ -815,7 +817,7 @@ def check_replay_sources(
             continue
         try:
             path = workspaces / f"{stem}_replay"
-            if path.is_symlink() or not path.is_dir():
+            if is_linked(path) or not path.is_dir():
                 raise RuntimeError(f"Invalid replay directory: {path}")
             notes = check_source_recording(rules[stem],
                                            Experiment(path).validate())

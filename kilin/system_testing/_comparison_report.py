@@ -24,6 +24,8 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from kilin._paths import is_linked
+
 __all__ = []
 
 
@@ -548,7 +550,7 @@ def save_reports(reference: Path, data: dict, markdown: str, *,
     contents = (json.dumps(data, indent=2, ensure_ascii=False,
                            sort_keys=True, allow_nan=False) + "\n", markdown)
     for path in paths:
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        if is_linked(path) or (path.exists() and not path.is_file()):
             raise ValueError(f"Not a regular report destination: {path}")
         if not overwrite and path.exists():
             raise FileExistsError(f"Comparison report already exists: {path}")
@@ -566,7 +568,7 @@ def save_reports(reference: Path, data: dict, markdown: str, *,
             if overwrite:
                 # Replace the directory entry rather than following a link.
                 # A concurrent change to a directory still fails normally.
-                if path.is_symlink():
+                if is_linked(path):
                     raise ValueError(f"Linked report destination: {path}")
                 os.replace(source, path)
             else:

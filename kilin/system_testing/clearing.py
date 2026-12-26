@@ -48,6 +48,8 @@ import re
 import shutil
 from typing import Final
 
+from kilin._paths import is_linked
+
 from .suite import Suite
 
 __all__ = ["clear_originals", "clear_replays", "clear_transcripts"]
@@ -264,8 +266,7 @@ def _exists(root: Path, path: Path, folder: bool) -> bool:
     current = root
     for part in path.relative_to(root).parts:
         current = current / part
-        if (current.is_symlink()
-                or getattr(current, "is_junction", lambda: False)()):
+        if is_linked(current):
             raise ValueError(f"A link is not removed: {current}")
         if current != path and current.exists() and not current.is_dir():
             raise ValueError(f"No folder: {current}")

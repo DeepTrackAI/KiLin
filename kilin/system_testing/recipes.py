@@ -43,6 +43,8 @@ import sys
 from tempfile import TemporaryDirectory
 from typing import Final, TYPE_CHECKING
 
+from kilin._paths import is_linked
+
 from .baseline import recipe_identity, verify_reference, verify_runtime
 from .experiment import Experiment
 from .reference import inspect_receipt
@@ -155,7 +157,7 @@ def reference_coverage(
 
     original = workspaces / f"{stem}_original"
     path = workspaces / f"{stem}_reference.json"
-    if path.is_symlink():
+    if is_linked(path):
         return "invalid", []
     if not path.exists():
         return "missing", []
@@ -233,7 +235,7 @@ def _record(
 
     workspaces = suite.workspaces
     original = workspaces / f"{stem}_original"
-    if original.is_symlink():
+    if is_linked(original):
         raise ValueError(f"Linked original: {original}")
     if original.exists():
         if not original.is_dir():
@@ -252,13 +254,13 @@ def _record(
         execute_recipe(recipe, timeout, backend=backend)
     else:
         certificate = workspaces / f"{stem}_baseline.json"
-        if certificate.exists() or certificate.is_symlink():
+        if certificate.exists() or is_linked(certificate):
             raise FileExistsError(certificate)
         execute_recipe(recipe, timeout, backend=backend, runtime=runtime,
                        inputs=recipe_identity(workspaces, stem))
     receipt = workspaces / f"{stem}_reference.json"
-    if (not original.is_dir() or original.is_symlink()
-            or not receipt.is_file() or receipt.is_symlink()):
+    if (not original.is_dir() or is_linked(original)
+            or not receipt.is_file() or is_linked(receipt)):
         raise RuntimeError("Generator did not publish a reference.")
     row["status"] = "completed"
 
@@ -404,7 +406,7 @@ def run_recipes(
         try:
             _record(suite, stem, row, enabled=enabled, existing=existing,
                     timeout=timeout, backend=backend, runtime=runtime)
-            if original.is_dir() and not original.is_symlink():
+            if original.is_dir() and not is_linked(original):
                 _check(suite, stem, row, backend=backend, runtime=runtime)
                 eligible.append(original)
         except Exception as error:

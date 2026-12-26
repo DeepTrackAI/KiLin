@@ -61,6 +61,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from kilin._paths import is_linked
+
 if TYPE_CHECKING:
     from kilin.llm import LLM
 
@@ -314,7 +316,7 @@ def _output_file(directory: Path, relative: Any) -> Path | None:
     location = Path(directory)
     for part in path.parts:
         location = location / part
-        if location.is_symlink():
+        if is_linked(location):
             return None
     return location if location.is_file() else None
 

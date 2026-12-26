@@ -607,7 +607,7 @@ def load_report(path: str | Path) -> dict:
 
     """
     path = Path(path)
-    if path.is_symlink() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         raise ValueError(f"Expected a regular comparison report: {path}")
     data = json.loads(path.read_text(encoding="utf-8"))
     if type(_at(data, "format_version")) is not int or (
@@ -2533,7 +2533,7 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
     data = load_report(report_path)
     stem = report_path.name.removesuffix(SUFFIX)
     path = report_path.with_name(stem + "_analysis.md")
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if is_linked(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Nonregular analysis destination: {path}")
     text = analysis_markdown(data, stem)
     if not overwrite:

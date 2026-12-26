@@ -42,6 +42,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from nbformat import NotebookNode
 
+from kilin._paths import is_linked
+
 from ._replay_interactions import validate_interaction_policy
 from .analysis import (
     load_report, save_analysis, event_inventory, _release_measurements,
@@ -82,10 +84,10 @@ def discover_originals(directory: Path) -> list[Path]:
 
     """
     directory = Path(directory)
-    if directory.is_symlink() or not directory.is_dir():
+    if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a real workspace directory: {directory}")
     return sorted(p for p in directory.glob("*_original")
-                  if p.is_dir() and not p.is_symlink())
+                  if p.is_dir() and not is_linked(p))
 
 
 def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
@@ -108,7 +110,7 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
         If it exists and ``overwrite`` is False.
 
     """
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if is_linked(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Nonregular artifact destination: {path}")
     temp = None
     try:
@@ -325,7 +327,7 @@ def _prepare_notebooks(original, row, overwrite):
         try:
             import nbformat
 
-            if destination.is_symlink() or (destination.exists() and
+            if is_linked(destination) or (destination.exists() and
                                             not destination.is_file()):
                 raise ValueError(f"Nonregular notebook: {destination}")
             existed = destination.exists()
@@ -1225,12 +1227,12 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
     from .analysis import _md, _md_table
 
     directory = Path(directory)
-    if directory.is_symlink() or not directory.is_dir():
+    if is_linked(directory) or not directory.is_dir():
         raise ValueError("Expected a real summary directory.")
     path = directory / "_batch_summary.json"
     markdown = directory / "_batch_summary.md"
     for target in (path, markdown):
-        if target.is_symlink() or (target.exists() and not target.is_file()):
+        if is_linked(target) or (target.exists() and not target.is_file()):
             raise ValueError(f"Nonregular summary destination: {target}")
         if target.exists() and not overwrite:
             raise FileExistsError(str(target))

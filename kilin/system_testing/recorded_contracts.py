@@ -42,6 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kilin._paths import is_linked
+
 from .recipe_support import _check_warning_report, _output_file
 from .traces import read_recording
 
@@ -361,7 +363,7 @@ def check_replays(
             continue
         path = workspaces / f"{stem}_replay"
         try:
-            if path.is_symlink() or not path.is_dir():
+            if is_linked(path) or not path.is_dir():
                 raise RuntimeError("Missing or linked replay directory.")
             rows.append(check_recorded_contracts(
                 stem, rules[stem], Experiment(path).validate(), path,

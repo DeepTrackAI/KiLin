@@ -56,6 +56,7 @@ import json
 from pathlib import Path
 
 import kilin
+from kilin._paths import is_linked
 from kilin.tools import PLUGIN_API_VERSION
 
 from .replay_management import _environment
@@ -214,7 +215,7 @@ def _digest(path: Path) -> str:
 
     """
 
-    if path.is_symlink() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         raise ValueError(f"Expected regular file: {path}")
     return sha256(path.read_bytes()).hexdigest()
 
@@ -245,10 +246,10 @@ def recipe_identity(workspaces: Path, stem: str) -> dict[str, str]:
     root = workspaces.parent
     inputs = [workspaces / f"{stem}_generator.ipynb"]
     fixtures = workspaces / f"{stem}_fixtures"
-    if fixtures.is_symlink():
+    if is_linked(fixtures):
         raise ValueError(f"Linked fixtures: {fixtures}")
     for path in fixtures.rglob("*"):
-        if path.is_symlink():
+        if is_linked(path):
             raise ValueError(f"Linked fixture: {path}")
         if (path.is_file() and "__pycache__" not in path.parts
                 and path.suffix not in (".pyc", ".pyo")
@@ -412,7 +413,7 @@ def verify_reference(
     """
 
     path = workspaces / f"{stem}_baseline.json"
-    if path.is_symlink() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         raise RuntimeError("Historical/unproven reference; preserve it "
                            "separately before generating a new baseline.")
     expected = _certificate(workspaces, stem, runtime, backend,
