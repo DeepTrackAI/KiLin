@@ -177,6 +177,11 @@ It does **not execute source files or notebook cells**.
 | `sources_bbl.py` | Compiled LaTeX `\bibitem` references with original line and key provenance |
 | `sources_txt.py` | Nonblank paragraph text units |
 
+Web pages may leave out end tags. In the page text, a paragraph, list item,
+cell or row ends where the next one begins, and headings, preformatted text
+and tables inside a cell stand on their own lines between the parts of the
+row.
+
 Footnotes and endnotes of Word files stand below the paragraph or table that
 has their mark, with the number that Word shows: `Footnote 2: Smith (2020),
 p. 5.` There is no number if the author chose the mark, or if the count begins

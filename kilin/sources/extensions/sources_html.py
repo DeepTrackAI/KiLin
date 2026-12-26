@@ -97,6 +97,12 @@ _HIDDEN: Final[frozenset[str]] = frozenset(
         "head",
     }
 )
+# Elements that belong to <head>. Any other one ends it, because the tags
+# </head> and <body> may be left out.
+_HEAD: Final[frozenset[str]] = frozenset(
+    {"base", "link", "meta", "noscript", "script", "style", "template",
+     "title"}
+)
 # Elements that start a new block of text.
 _BLOCKS: Final[frozenset[str]] = frozenset(
     {
@@ -104,9 +110,12 @@ _BLOCKS: Final[frozenset[str]] = frozenset(
         "article",
         "aside",
         "blockquote",
+        "caption",
+        "center",
         "dd",
         "details",
         "dialog",
+        "dir",
         "div",
         "dl",
         "dt",
@@ -116,17 +125,26 @@ _BLOCKS: Final[frozenset[str]] = frozenset(
         "footer",
         "form",
         "header",
+        "hgroup",
         "hr",
+        "legend",
         "main",
+        "menu",
         "nav",
         "ol",
+        "optgroup",
+        "option",
         "p",
+        "search",
         "section",
         "summary",
-        "table",
         "ul",
     }
 )
+# Parts of a table. Their end tags may be left out: each part ends where the
+# next one begins.
+_CELLS: Final[frozenset[str]] = frozenset({"td", "th"})
+_ROWS: Final[frozenset[str]] = frozenset({"tr", "thead", "tbody", "tfoot"})
 _HEADINGS: Final[dict[str, int]] = {
     f"h{level}": level for level in range(1, 7)
 }
@@ -150,7 +168,15 @@ _ATTRIBUTE: Final[str] = r"\b{}\s*=\s*[\"']([^\"']+)[\"']"
 
 
 class _PageText(HTMLParser):
-    """Collect the visible text of an HTML document as Markdown lines."""
+    """Collect the visible text of an HTML document as Markdown lines.
+
+    Notes
+    -----
+    Pages may leave out the end tags of rows, cells, list items and
+    paragraphs, and many leave out others by mistake. So a block, a cell or a
+    row ends where the next one begins, and nothing waits for its end tag.
+
+    """
 
     def __init__(self) -> None:
         """Start with no text."""
@@ -164,7 +190,10 @@ class _PageText(HTMLParser):
         self.hidden: list[str] = []
         self.in_title = False
         self.preformatted = 0
+        # Cells of the open row, or None between rows and outside tables.
         self.cells: list[str] | None = None
+        # The same for the tables around the innermost one.
+        self.outer_cells: list[list[str] | None] = []
 
     def handle_starttag(
         self, tag: str, attrs: list[tuple[str, str | None]]
@@ -185,30 +214,36 @@ class _PageText(HTMLParser):
         ):
             # SVG and other hidden elements can have their own <title>.
             self.in_title = True
-        if tag == "body" and "head" in self.hidden:
-            # The end of <head> may be left out.
+        if tag == "body" or self.hidden == ["head"] and tag not in _HEAD:
             self.hidden = [name for name in self.hidden if name != "head"]
         if tag in _HIDDEN:
             self.hidden.append(tag)
         if self.hidden:
             return
         if tag in _HEADINGS:
-            self._end_block()
+            self._start_lines()
             self.prefix = "#" * _HEADINGS[tag] + " "
         elif tag == "li":
             self._end_block()
-            self.prefix = "- "
-        elif tag == "tr":
-            self._end_block()
-            self.cells = []
-        elif tag in ("td", "th"):
+            if self.cells is None:
+                self.prefix = "- "
+        elif tag == "table":
+            self._start_lines()
+            self.outer_cells.append(self.cells)
+            self.cells = None
+        elif tag in _ROWS and self.outer_cells:
+            self._end_row()
+        elif tag in _CELLS and self.outer_cells:
+            if self.cells is None:
+                self._end_block()
+                self.cells = []
             self._end_cell()
         elif tag == "pre":
-            self._end_block()
+            self._start_lines()
             self.preformatted += 1
         elif tag == "br":
             self._end_line()
-        elif tag in _BLOCKS:
+        elif tag in _BLOCKS or tag in _ROWS or tag in _CELLS:
             self._end_block()
 
     def handle_endtag(self, tag: str) -> None:
@@ -231,21 +266,21 @@ class _PageText(HTMLParser):
             return
         if self.hidden:
             return
-        if tag in ("td", "th"):
+        if tag in _CELLS and self.cells is not None:
             self._end_cell()
-        elif tag == "tr":
-            self._end_cell()
-            if self.cells:
-                self.blocks.append(_CELL_SEPARATOR.join(self.cells))
-            self.cells = None
+        elif tag in _ROWS:
+            self._end_row()
+        elif tag == "table":
+            self._end_table()
         elif tag == "pre" and self.preformatted:
             self.preformatted -= 1
-            text = "".join(self.words).strip("\n")
-            self.words = []
-            if text.strip():
-                self.blocks.append(f"```\n{text}\n```")
+            self._end_code()
         elif tag in _HEADINGS or tag == "li" or tag in _BLOCKS:
             self._end_block()
+            # A heading or list item without text, such as one with a picture,
+            # must not make a heading or item of the next block.
+            if tag in _HEADINGS or tag in ("li", "ol", "ul"):
+                self.prefix = ""
 
     def handle_data(self, data: str) -> None:
         """Keep visible text.
@@ -259,6 +294,9 @@ class _PageText(HTMLParser):
 
         if self.in_title:
             self.title.append(data)
+        elif self.hidden == ["head"] and data.strip():
+            self.hidden = []
+            self._end_block()
         if not self.hidden:
             self.words.append(data)
 
@@ -273,8 +311,11 @@ class _PageText(HTMLParser):
 
         """
 
-        self._end_cell()
-        self._end_block()
+        if self.preformatted:
+            self._end_code()
+        while self.outer_cells:
+            self._end_table()
+        self._end_row()
         title = " ".join("".join(self.title).split())
         blocks = list(self.blocks)
         if title and not any(block.startswith("# ") for block in blocks):
@@ -282,27 +323,70 @@ class _PageText(HTMLParser):
         return "\n\n".join(blocks) + "\n" if blocks else ""
 
     def _end_cell(self) -> None:
-        """Finish the current table cell, if any."""
+        """Finish the current cell of the open row."""
 
-        if self.cells is None:
-            return
+        if self.prefix:
+            # A heading in the cell, without its end tag.
+            self._end_block()
         cell = " ".join("".join(self.words).split())
         self.words = []
         if cell:
             self.cells.append(cell)
+
+    def _end_row(self) -> None:
+        """Finish the open table row, or the text between rows."""
+
+        if self.cells is None:
+            self._end_block()
+            return
+        self._end_cell()
+        if self.cells:
+            self.blocks.append(_escape(_CELL_SEPARATOR.join(self.cells)))
+        self.cells = None
+
+    def _end_table(self) -> None:
+        """Finish the innermost table, and go on in the row around it."""
+
+        self._end_row()
+        self.cells = self.outer_cells.pop() if self.outer_cells else None
+
+    def _start_lines(self) -> None:
+        """Write all text so far, before a block that needs its own lines.
+
+        In a table cell, the row goes on after the block.
+
+        """
+
+        inside = self.cells is not None
+        self._end_row()
+        if inside:
+            self.cells = []
+
+    def _end_code(self) -> None:
+        """Finish a block of preformatted text."""
+
+        text = "".join(self.words).strip("\n")
+        self.words = []
+        if text.strip():
+            self.blocks.append(f"```\n{text}\n```")
 
     def _end_line(self) -> None:
         """Finish a line inside the current block (for ``<br>``)."""
 
         if self.preformatted:
             self.words.append("\n")
-        elif self.cells is None:
-            self.words.append(_LINE_BREAK)
+        else:
+            self.words.append(_LINE_BREAK if self.cells is None else " ")
 
     def _end_block(self) -> None:
-        """Finish the current block of text."""
+        """Finish the current block of text; in a table cell, only a word."""
 
-        if self.preformatted or self.cells is not None:
+        if self.preformatted:
+            if self.words and not self.words[-1].endswith("\n"):
+                self.words.append("\n")
+            return
+        if self.cells is not None and not self.prefix:
+            self.words.append(" ")
             return
         lines = [
             " ".join(line.split())
@@ -314,6 +398,8 @@ class _PageText(HTMLParser):
         # prefix until that text arrives.
         if not lines:
             return
+        if self.prefix.startswith("#"):
+            lines = [" ".join(lines)]
         # A heading keeps its "#"; any other block is escaped, prefix included
         # ("- # 1" cannot read as a heading, so escaping it is harmless).
         first = (
