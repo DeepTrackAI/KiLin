@@ -56,11 +56,7 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
-from kilin.sources.sources import (
-    SourceFile,
-    SourceUnit,
-    _source_unit,
-)
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = [
     "LatexHeading",
@@ -465,34 +461,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    path = source_file.path
     lines = source_file.text.splitlines(keepends=True)
     first, last = _document_lines(lines)
-    headings = _headings(lines, first, last)
-
-    units: list[SourceUnit] = []
-    first_heading = headings[0][0] if headings else last + 1
-    front = _source_unit(
-        path, lines, first, first_heading - 1, kind="latex_front"
-    )
-    if front is not None:
-        units.append(front)
-
-    for index, (start_line, _, _, title) in enumerate(headings):
-        end_line = (
-            headings[index + 1][0] - 1
-            if index + 1 < len(headings)
-            else last
-        )
-        section = _source_unit(
-            path,
-            lines,
-            start_line,
-            end_line,
-            kind="latex_section",
-            section=title or None,
-        )
-        if section is not None:
-            units.append(section)
-
-    return units
+    return _marked_units(source_file.path, lines, [
+        (line, {"kind": "latex_section", "section": title or None})
+        for line, _, _, title in _headings(lines, first, last)
+    ], {"kind": "latex_front"}, first=first, last=last)

@@ -45,6 +45,7 @@ from typing import Final
 from kilin.sources.sources import (
     SourceFile,
     SourceUnit,
+    _marked_units,
     _source_unit,
 )
 
@@ -136,20 +137,10 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     for line, key in _top_level_keys(source_file.text, lines):
         if not starts or starts[-1][0] != line:
             starts.append((line, key))
-    children: list[SourceUnit] = []
-    first = starts[0][0] if starts else len(lines) + 1
-    context = _source_unit(path, lines, 1, first - 1, kind="json_context")
-    if context is not None:
-        children.append(context)
-    for index, (start, key) in enumerate(starts):
-        end = (
-            starts[index + 1][0] - 1 if index + 1 < len(starts) else len(lines)
-        )
-        part = _source_unit(
-            path, lines, start, end, kind="json_key", section=f'"{key}"'
-        )
-        if part is not None:
-            children.append(part)
+    children = _marked_units(path, lines, [
+        (line, {"kind": "json_key", "section": f'"{key}"'})
+        for line, key in starts
+    ], {"kind": "json_context"})
     whole = _source_unit(
         path,
         lines,

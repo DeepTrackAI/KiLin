@@ -773,3 +773,48 @@ def _source_unit(
         children=children,
         pdf_extraction=pdf_extraction,
     )
+
+
+def _marked_units(
+    path: Path,
+    lines: list[str],
+    marks: list[tuple[int, dict[str, str | None]]],
+    before: dict[str, str | None],
+    *,
+    first: int = 1,
+    last: int | None = None,
+) -> list[SourceUnit]:
+    """Build one unit from each marked line to the line before the next mark.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Repository-relative source path.
+    lines: list[str]
+        Source lines with their endings.
+    marks: list[tuple[int, dict[str, str | None]]]
+        For each line that begins a part, such as a heading: its one-based
+        number, and the ``kind``, ``symbol`` or ``section`` of the unit.
+    before: dict[str, str | None]
+        The same for the text before the first mark.
+    first: int, optional
+        First line to divide. Defaults to ``1``.
+    last: int | None, optional
+        Last line to divide. Defaults to ``None``, the last line of all.
+
+    Returns
+    -------
+    list[SourceUnit]
+        The units in source order, without blank ones.
+
+    """
+
+    ends = [line - 1 for line, _ in marks]
+    ends.append(len(lines) if last is None else last)
+    units = [
+        _source_unit(path, lines, start, end, **labels)
+        for (start, labels), end in zip(
+            [(first, before), *marks], ends, strict=True,
+        )
+    ]
+    return [unit for unit in units if unit is not None]

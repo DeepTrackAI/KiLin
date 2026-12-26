@@ -111,12 +111,15 @@ def _node_start(node: ast.AST) -> int:
     return min(lines)
 
 
-def _python_class_unit(
+def _divide(
     path: Path,
     lines: list[str],
-    node: ast.ClassDef,
-) -> SourceUnit | None:
-    """Build one class unit with complete, non-overlapping child units.
+    nodes: list[ast.stmt],
+    first: int,
+    last: int,
+    class_name: str | None = None,
+) -> list[SourceUnit]:
+    """Build a unit for each definition, and for the code between them.
 
     Parameters
     ----------
@@ -124,162 +127,57 @@ def _python_class_unit(
         Relative source path.
     lines: list[str]
         Source lines with their endings.
-    node: ast.ClassDef
-        Parsed class definition.
-
-    Returns
-    -------
-    SourceUnit | None
-        Complete class unit.
-
-    """
-
-    start_line = _node_start(node)
-    end_line = node.end_lineno
-    methods = sorted(
-        (
-            child
-            for child in node.body
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ),
-        key=_node_start,
-    )
-
-    children: list[SourceUnit] = []
-    cursor = start_line
-    for method in methods:
-        method_start = _node_start(method)
-        context = _source_unit(
-            path,
-            lines,
-            cursor,
-            method_start - 1,
-            kind=kinds.PYTHON_CLASS_CONTEXT,
-            symbol=node.name,
-        )
-        if context is not None:
-            children.append(context)
-
-        method_unit = _source_unit(
-            path,
-            lines,
-            method_start,
-            method.end_lineno,
-            kind=kinds.PYTHON_METHOD,
-            symbol=f"{node.name}.{method.name}",
-        )
-        if method_unit is not None:
-            children.append(method_unit)
-
-        cursor = method.end_lineno + 1
-
-    tail = _source_unit(
-        path,
-        lines,
-        cursor,
-        end_line,
-        kind=kinds.PYTHON_CLASS_CONTEXT,
-        symbol=node.name,
-    )
-    if tail is not None:
-        children.append(tail)
-
-    return _source_unit(
-        path,
-        lines,
-        start_line,
-        end_line,
-        kind=kinds.PYTHON_CLASS,
-        symbol=node.name,
-        children=tuple(children),
-    )
-
-
-def _python_units(path: Path, lines: list[str]) -> list[SourceUnit]:
-    """Identify top-level Python definitions and surrounding context.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative source path.
-    lines: list[str]
-        Source lines with their endings.
+    nodes: list[ast.stmt]
+        Statements of a module or a class, in source order. Only classes and
+        functions get units of their own; in a class, only functions.
+    first: int
+        First line of the module or the class.
+    last: int
+        Its last line.
+    class_name: str | None, optional
+        Name of the class. Defaults to ``None`` for a module.
 
     Returns
     -------
     list[SourceUnit]
-        Python units. Invalid Python remains one safe file unit.
+        The units in source order. They do not overlap and hold every line
+        that is not blank. A class has the units of its methods as children.
 
     """
 
-    source = "".join(lines)
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        fallback = _source_unit(
-            path,
-            lines,
-            1,
-            len(lines),
-            kind=kinds.PYTHON_FILE,
-        )
-        return [fallback] if fallback is not None else []
-
-    _renumber_lines(tree, lines)
-    definitions = sorted(
-        (
-            node
-            for node in tree.body
-            if isinstance(
-                node,
-                (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
-            )
-        ),
-        key=_node_start,
-    )
-
-    units: list[SourceUnit] = []
-    cursor = 1
-    for node in definitions:
-        start_line = _node_start(node)
-        context = _source_unit(
-            path,
-            lines,
-            cursor,
-            start_line - 1,
-            kind=kinds.PYTHON_MODULE_CONTEXT,
-            symbol=path.stem,
-        )
-        if context is not None:
-            units.append(context)
-
-        if isinstance(node, ast.ClassDef):
-            unit = _python_class_unit(path, lines, node)
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    if class_name is None:
+        context = {"kind": kinds.PYTHON_MODULE_CONTEXT, "symbol": path.stem}
+    else:
+        context = {"kind": kinds.PYTHON_CLASS_CONTEXT, "symbol": class_name}
+    units = []
+    for node in nodes:
+        is_class = class_name is None and isinstance(node, ast.ClassDef)
+        if not is_class and not isinstance(node, functions):
+            continue
+        start, end = _node_start(node), node.end_lineno
+        units.append(_source_unit(path, lines, first, start - 1, **context))
+        first = end + 1
+        if is_class:
+            units.append(_source_unit(
+                path, lines, start, end,
+                kind=kinds.PYTHON_CLASS, symbol=node.name,
+                children=tuple(
+                    _divide(path, lines, node.body, start, end, node.name)
+                ),
+            ))
+        elif class_name is None:
+            units.append(_source_unit(
+                path, lines, start, end,
+                kind=kinds.PYTHON_FUNCTION, symbol=node.name,
+            ))
         else:
-            unit = _source_unit(
-                path,
-                lines,
-                start_line,
-                node.end_lineno,
-                kind=kinds.PYTHON_FUNCTION,
-                symbol=node.name,
-            )
-        if unit is not None:
-            units.append(unit)
-        cursor = node.end_lineno + 1
-
-    tail = _source_unit(
-        path,
-        lines,
-        cursor,
-        len(lines),
-        kind=kinds.PYTHON_MODULE_CONTEXT,
-        symbol=path.stem,
-    )
-    if tail is not None:
-        units.append(tail)
-
-    return units
+            units.append(_source_unit(
+                path, lines, start, end,
+                kind=kinds.PYTHON_METHOD, symbol=f"{class_name}.{node.name}",
+            ))
+    units.append(_source_unit(path, lines, first, last, **context))
+    return [unit for unit in units if unit is not None]
 
 
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
@@ -293,12 +191,19 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Natural units in source order.
+        Natural units in source order. Invalid Python is one unit.
 
     """
 
+    path = source_file.path
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
+    try:
+        tree = ast.parse(source_file.text)
+    except SyntaxError:
+        unit = _source_unit(
+            path, lines, 1, len(lines), kind=kinds.PYTHON_FILE,
+        )
+        return [] if unit is None else [unit]
 
-    return _python_units(source_file.path, lines)
+    _renumber_lines(tree, lines)
+    return _divide(path, lines, tree.body, 1, len(lines))

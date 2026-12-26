@@ -40,15 +40,10 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 from typing import Final
 
-from kilin.sources.sources import (
-    SourceFile,
-    SourceUnit,
-    _source_unit,
-)
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = [
     "extract_source_units",
@@ -160,57 +155,6 @@ def markdown_headings(lines: list[str]) -> list[tuple[int, int, str]]:
     ]
 
 
-def _markdown_units(path: Path, lines: list[str]) -> list[SourceUnit]:
-    """Identify Markdown preamble and heading sections.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative source path.
-    lines: list[str]
-        Source lines with their endings.
-
-    Returns
-    -------
-    list[SourceUnit]
-        Markdown units.
-
-    """
-
-    headings = _markdown_headings(lines)
-
-    units: list[SourceUnit] = []
-    first_heading = headings[0][0] if headings else len(lines) + 1
-    preamble = _source_unit(
-        path,
-        lines,
-        1,
-        first_heading - 1,
-        kind="markdown_preamble",
-    )
-    if preamble is not None:
-        units.append(preamble)
-
-    for index, (start_line, title) in enumerate(headings):
-        end_line = (
-            headings[index + 1][0] - 1
-            if index + 1 < len(headings)
-            else len(lines)
-        )
-        section = _source_unit(
-            path,
-            lines,
-            start_line,
-            end_line,
-            kind="markdown_section",
-            section=title,
-        )
-        if section is not None:
-            units.append(section)
-
-    return units
-
-
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """Return natural units from one Markdown source file.
 
@@ -227,7 +171,7 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """
 
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
-
-    return _markdown_units(source_file.path, lines)
+    return _marked_units(source_file.path, lines, [
+        (line, {"kind": "markdown_section", "section": title})
+        for line, title in _markdown_headings(lines)
+    ], {"kind": "markdown_preamble"})

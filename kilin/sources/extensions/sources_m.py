@@ -38,13 +38,13 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Iterator
-from pathlib import Path
 import re
 
 from kilin.sources import source_kinds as kinds
 from kilin.sources.sources import (
     SourceFile,
     SourceUnit,
+    _marked_units,
     _source_unit,
 )
 
@@ -101,13 +101,10 @@ def _code_lines(lines: list[str]) -> Iterator[tuple[int, str]]:
             yield line_number, line
 
 
-def _matlab_markers(
-    lines: list[str],
-    *,
-    class_name: str | None,
-    first_line: int,
-) -> list[tuple[int, str, str | None]]:
-    """Find visible MATLAB blocks and function declarations.
+def _matlab_marks(
+    lines: list[str], class_name: str | None, first_line: int = 1,
+) -> list[tuple[int, dict[str, str | None]]]:
+    """Find the lines that begin a function, a method or a block of a class.
 
     Parameters
     ----------
@@ -115,17 +112,17 @@ def _matlab_markers(
         Source lines with their endings.
     class_name: str | None
         Enclosing class name, when the file defines a class.
-    first_line: int
-        First one-based line to inspect.
+    first_line: int, optional
+        First one-based line to inspect. Defaults to ``1``.
 
     Returns
     -------
-    list[tuple[int, str, str | None]]
-        Line, source-unit kind, and optional symbol for each marker.
+    list[tuple[int, dict[str, str | None]]]
+        Line, and the kind and symbol of the unit that begins there.
 
     """
 
-    markers: list[tuple[int, str, str | None]] = []
+    marks = []
     for line_number, line in _code_lines(lines):
         if line_number < first_line:
             continue
@@ -137,199 +134,27 @@ def _matlab_markers(
             declaration = MATLAB_DECLARATION.match(
                 "".join(lines[line_number - 1:end])
             )
-            name = None if declaration is None else declaration.group(1)
-            if class_name is None:
-                kind = kinds.MATLAB_FUNCTION
-                symbol = name
-            else:
+            symbol = None if declaration is None else declaration.group(1)
+            kind = kinds.MATLAB_FUNCTION
+            if class_name is not None:
                 kind = (
                     kinds.MATLAB_CONSTRUCTOR
-                    if name == class_name
+                    if symbol == class_name
                     else kinds.MATLAB_METHOD
                 )
                 symbol = (
-                    f"{class_name}.{name}" if name is not None else class_name
+                    class_name if symbol is None else f"{class_name}.{symbol}"
                 )
-            markers.append((line_number, kind, symbol))
+            marks.append((line_number, {"kind": kind, "symbol": symbol}))
             continue
 
         # Outside a class, such a word is a variable or a function.
         block = MATLAB_BLOCK.match(line) if class_name else None
         if block is not None:
-            name = block.group(1).lower()
-            markers.append(
-                (
-                    line_number,
-                    f"matlab_{name}_block",
-                    class_name,
-                )
-            )
+            kind = f"matlab_{block.group(1).lower()}_block"
+            marks.append((line_number, {"kind": kind, "symbol": class_name}))
 
-    return markers
-
-
-def _partition_matlab(
-    path: Path,
-    lines: list[str],
-    *,
-    start_line: int,
-    end_line: int,
-    markers: list[tuple[int, str, str | None]],
-    context_kind: str,
-    context_symbol: str | None,
-) -> tuple[SourceUnit, ...]:
-    """Partition a MATLAB range at visible structural markers.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative source path.
-    lines: list[str]
-        Source lines with their endings.
-    start_line: int
-        First one-based line in the range.
-    end_line: int
-        Last one-based line in the range.
-    markers: list[tuple[int, str, str | None]]
-        Structural markers inside the range.
-    context_kind: str
-        Kind used for text outside a marked declaration.
-    context_symbol: str | None
-        Symbol used for surrounding context.
-
-    Returns
-    -------
-    tuple[SourceUnit, ...]
-        Complete, non-overlapping source units.
-
-    """
-
-    if not markers:
-        context = _source_unit(
-            path,
-            lines,
-            start_line,
-            end_line,
-            kind=context_kind,
-            symbol=context_symbol,
-        )
-        return (context,) if context is not None else ()
-
-    units: list[SourceUnit] = []
-    cursor = start_line
-    for index, (marker_line, kind, symbol) in enumerate(markers):
-        context = _source_unit(
-            path,
-            lines,
-            cursor,
-            marker_line - 1,
-            kind=context_kind,
-            symbol=context_symbol,
-        )
-        if context is not None:
-            units.append(context)
-
-        next_line = (
-            markers[index + 1][0] - 1 if index + 1 < len(markers) else end_line
-        )
-        marked = _source_unit(
-            path,
-            lines,
-            marker_line,
-            next_line,
-            kind=kind,
-            symbol=symbol,
-        )
-        if marked is not None:
-            units.append(marked)
-        cursor = next_line + 1
-
-    return tuple(units)
-
-
-def _matlab_units(path: Path, lines: list[str]) -> list[SourceUnit]:
-    """Identify MATLAB classes, blocks, methods, functions, and scripts.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative .m source path.
-    lines: list[str]
-        Source lines with their endings.
-
-    Returns
-    -------
-    list[SourceUnit]
-        MATLAB units. The source is inspected as text and never executed.
-
-    """
-
-    class_line: int | None = None
-    class_name: str | None = None
-    for line_number, line in _code_lines(lines):
-        match = MATLAB_CLASS.match(line)
-        if match is not None:
-            class_line = line_number
-            class_name = match.group(1)
-            break
-
-    if class_line is None or class_name is None:
-        markers = _matlab_markers(
-            lines,
-            class_name=None,
-            first_line=1,
-        )
-        return list(
-            _partition_matlab(
-                path,
-                lines,
-                start_line=1,
-                end_line=len(lines),
-                markers=markers,
-                context_kind=kinds.MATLAB_SCRIPT,
-                context_symbol=path.stem,
-            )
-        )
-
-    units: list[SourceUnit] = []
-    preamble = _source_unit(
-        path,
-        lines,
-        1,
-        class_line - 1,
-        kind=kinds.MATLAB_FILE_CONTEXT,
-        symbol=path.stem,
-    )
-    if preamble is not None:
-        units.append(preamble)
-
-    markers = _matlab_markers(
-        lines,
-        class_name=class_name,
-        first_line=class_line + 1,
-    )
-    children = _partition_matlab(
-        path,
-        lines,
-        start_line=class_line,
-        end_line=len(lines),
-        markers=markers,
-        context_kind=kinds.MATLAB_CLASS_CONTEXT,
-        context_symbol=class_name,
-    )
-    class_unit = _source_unit(
-        path,
-        lines,
-        class_line,
-        len(lines),
-        kind=kinds.MATLAB_CLASS,
-        symbol=class_name,
-        children=children,
-    )
-    if class_unit is not None:
-        units.append(class_unit)
-
-    return units
+    return marks
 
 
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
@@ -343,12 +168,38 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Natural units in source order.
+        Natural units in source order: the class with its blocks and methods
+        as children, or the functions, and the code before them. The source
+        is inspected as text and never executed.
 
     """
 
+    path = source_file.path
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
+    class_line, class_name = next((
+        (number, match.group(1)) for number, line in _code_lines(lines)
+        if (match := MATLAB_CLASS.match(line)) is not None
+    ), (1, None))
+    if class_name is None:
+        return _marked_units(
+            path, lines, _matlab_marks(lines, None),
+            {"kind": kinds.MATLAB_SCRIPT, "symbol": path.stem},
+        )
 
-    return _matlab_units(source_file.path, lines)
+    children = _marked_units(
+        path, lines, _matlab_marks(lines, class_name, class_line + 1),
+        {"kind": kinds.MATLAB_CLASS_CONTEXT, "symbol": class_name},
+        first=class_line,
+    )
+    units = [
+        _source_unit(
+            path, lines, 1, class_line - 1,
+            kind=kinds.MATLAB_FILE_CONTEXT, symbol=path.stem,
+        ),
+        _source_unit(
+            path, lines, class_line, len(lines),
+            kind=kinds.MATLAB_CLASS, symbol=class_name,
+            children=tuple(children),
+        ),
+    ]
+    return [unit for unit in units if unit is not None]
