@@ -67,6 +67,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         intent = replace(_intent(), retrieval_strategy="source_first")
         real_scope = rag.resolve_documents
         with _answer_patches(session, intent) as mocks:
+            mocks.retrieve.return_value = (_evidence(path="new.pdf"),)
             with (
                 patch.object(rag, "resolve_documents", side_effect=real_scope),
                 patch.object(session, "_card_metadata", return_value=cards),

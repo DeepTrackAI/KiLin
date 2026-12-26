@@ -1,6 +1,7 @@
 """Reusable RAG session, evidence, and orchestration test fixtures.
 
-These helpers intentionally avoid model downloads and disk writes.
+These helpers intentionally avoid model downloads and disk writes. A session
+from ``_session()`` takes the same way through answering as a real one.
 
 """
 
@@ -10,6 +11,7 @@ These helpers intentionally avoid model downloads and disk writes.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -18,6 +20,10 @@ from unittest.mock import (
     DEFAULT, MagicMock, Mock, PropertyMock, patch, sentinel,
 )
 from kilin import rag
+from kilin._source_manifest import (
+    AcceptedOrganization, OrganizationIdentity, SourceManifest, SourceRole,
+    SourceRoot,
+)
 from kilin.answering import RouteDecision
 from kilin.project import (
     QAProject, ProjectProfile, _creation_provenance, default_project_profile,
@@ -28,13 +34,20 @@ from kilin.project_type import (
     Intent,
     ConversationMemorySettings,
     RETRIEVAL_MODE_SEARCH,
+    project_type,
 )
 from kilin.retrievals import ContextExpansionPlan, build_lexical_index
+from kilin.retrievals._scope import rank_members
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.source_cards.index import (
     SourceCardVector, SourceCardVectorIndex,
 )
 from kilin.runtime import BACKEND_MLX
+from kilin.source_eligibility import document_candidate
+from kilin.source_manifest import (
+    SourceManifestInspection, SourceManifestSnapshot,
+)
+from kilin.source_views import SourceFileState, SourceInventory
 from kilin.tools import ToolResult, ToolUse
 from kilin.trace_logging import NullTraceLogger
 from tests.kilin._answering_support import _FakeChat
@@ -109,16 +122,103 @@ def _source_project(root: Path) -> QAProject:
     )
 
 
+class _Project(QAProject):
+    """A project whose fields a test can replace."""
+
+    __setattr__ = object.__setattr__
+
+
+def _accepted_sources(
+    files: Mapping[Path, bool],
+) -> tuple[SourceManifestInspection, SourceInventory]:
+    """Describe files as accepted sources, without reading them.
+
+    Parameters
+    ----------
+    files: Mapping[Path, bool]
+        For each file whether it has passages. All are independent documents,
+        except for bibliographies.
+
+    Returns
+    -------
+    tuple[SourceManifestInspection, SourceInventory]
+        What ``RAGSession._source_operation_state()`` returns for them.
+
+    """
+
+    paths = tuple(sorted(files, key=Path.as_posix))
+    declaration = project_type("literature").source_organization
+    folder = SourceRoot("project", "sources")
+    roles = tuple(SourceRole(
+        path.as_posix(), declaration.default_role
+        if document_candidate(path) else "bibliography", "user",
+    ) for path in paths)
+    manifest = SourceManifest(0, folder, AcceptedOrganization(
+        OrganizationIdentity(
+            "literature", "0.1.0", 1, "distribution", "c" * 64),
+        declaration, (),
+    ), roles, ())
+    return SourceManifestInspection(
+        SourceManifestSnapshot(manifest, "d" * 64), folder,
+        tuple(path.as_posix() for path in paths), roles, (), (), (), (),
+    ), SourceInventory(tuple(
+        SourceFileState(path, "a" * 64, files[path]) for path in paths
+    ), "b" * 64)
+
+
+class _Session(rag.RAGSession):
+    """A session whose passages are its sources, which never change.
+
+    With a real project folder it is an ordinary session.
+
+    """
+
+    def _has_folder(self) -> bool:
+        """Tell whether the project exists on the disk."""
+        return (self.project.root / "profile.ini").is_file()
+
+    def _source_operation_state(self):
+        """Describe the files of the index, or those of all passages."""
+        if self._has_folder():
+            return super()._source_operation_state()
+        indexed = {item.path for item in self.chunks}
+        state = getattr(self, "_current_index_source_state", None)
+        if state is not None:
+            return _accepted_sources({
+                path: path in indexed for path in map(Path, state["files"])})
+        indexed.update(
+            item.path for turn in self.turns for item in turn.evidence)
+        # A stand-in of the search finds passages that the index has not.
+        search = self._retrieve
+        if isinstance(search, Mock) and not callable(search.side_effect):
+            indexed.update(item.path for item in search.return_value)
+        return _accepted_sources(dict.fromkeys(indexed, True))
+
+    def _index_generation(self):
+        """Return the generation of ``_accepted_sources()``."""
+        return super()._index_generation() if self._has_folder() else "b" * 64
+
+    def _current_evidence_turns(self, turns, view):
+        """Keep the evidence of all files that the answer may use."""
+        if self._has_folder():
+            return super()._current_evidence_turns(turns, view)
+        allowed = set(rank_members(view))
+        return [replace(turn, evidence=tuple(
+            item for item in turn.evidence if item.path in allowed
+        )) for turn in turns]
+
+
 def _session(root: Path | None = None) -> rag.RAGSession:
     """Create a coordinator without initializing or downloading models."""
     directory = root or Path("/unused-kilin-test-project")
-    session = rag.RAGSession.__new__(rag.RAGSession)
-    session.project = SimpleNamespace(
+    session = _Session.__new__(_Session)
+    session.project = _Project(
         root=directory,
         source=directory / "sources",
         indexes=directory / "indexes",
         logs=directory / "logs",
         profile=_profile(),
+        creation_provenance=_creation_provenance("code"),
     )
     session.backend = BACKEND_MLX
     session.trace = NullTraceLogger()

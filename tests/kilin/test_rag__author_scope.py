@@ -135,45 +135,39 @@ class TestRAGAuthorScope(unittest.TestCase):
         self.assertIn(self.hub, view.evidence)
         self.session.embedding_session.embed_query.assert_not_called()
 
-    def test_live_and_fallback_search_pass_the_same_policy(self):
+    def test_code_intent_does_not_look_for_authors(self):
         question = "Explain how the downloaded model files are stored."
         real_scope = rag.resolve_documents
-        for live in (True, False):
-            for prefer_code in (True, False):
-                with self.subTest(live=live, prefer_code=prefer_code):
-                    session = self.session if live else _session()
-                    session.chunks = self.session.chunks
-                    session.turns = []
-                    intent = replace(self.intent,
-                                     prefer_source_code=prefer_code)
-                    path = self.hub if prefer_code else self.model_doc
-                    with _answer_patches(session, intent) as mocks:
-                        mocks.retrieve.return_value = (
-                            _evidence(path=path.as_posix()),
-                        )
-                        with (
-                            patch.object(rag, "resolve_documents",
-                                         wraps=real_scope) as scope,
-                            patch.object(session, "_behavior_config",
-                                         return_value=_type_config(intent)),
-                        ):
-                            session.ask(question, use_router=False)
-                    scope.assert_called_once()
-                    self.assertIs(scope.call_args.kwargs["authors"],
-                                  not prefer_code)
-                    options = mocks.retrieve.call_args.kwargs
-                    self.assertEqual(
-                        options["scope_mode"],
-                        "project" if prefer_code else "restricted",
+        for prefer_code in (True, False):
+            with self.subTest(prefer_code=prefer_code):
+                session = self.session
+                session.turns = []
+                intent = replace(self.intent, prefer_source_code=prefer_code)
+                path = self.hub if prefer_code else self.model_doc
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.return_value = (
+                        _evidence(path=path.as_posix()),
                     )
-                    self.assertEqual(tuple(options["scope"]),
-                                     () if prefer_code else (self.model_doc,))
-                    if live:
-                        self.assertIn(path, options["view"].evidence)
-                    else:
-                        self.assertNotIn("view", options)
-                    self.assertEqual(session.turns[-1].evidence[0].path, path)
-                    mocks.retrieve.assert_called_once()
+                    with (
+                        patch.object(rag, "resolve_documents",
+                                     wraps=real_scope) as scope,
+                        patch.object(session, "_behavior_config",
+                                     return_value=_type_config(intent)),
+                    ):
+                        session.ask(question, use_router=False)
+                scope.assert_called_once()
+                self.assertIs(scope.call_args.kwargs["authors"],
+                              not prefer_code)
+                options = mocks.retrieve.call_args.kwargs
+                self.assertEqual(
+                    options["scope_mode"],
+                    "project" if prefer_code else "restricted",
+                )
+                self.assertEqual(tuple(options["scope"]),
+                                 () if prefer_code else (self.model_doc,))
+                self.assertIn(path, options["view"].evidence)
+                self.assertEqual(session.turns[-1].evidence[0].path, path)
+                mocks.retrieve.assert_called_once()
 
     def test_fallback_followup_uses_recorded_evidence(self):
         session = _session()

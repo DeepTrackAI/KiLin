@@ -679,9 +679,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     "restricted", (Path("one.py"),), "explicit",
                 ),
             ) as scope:
+                mocks.retrieve.return_value = ()
                 session.ask("Question", use_router=False)
         self.assertEqual(scope.call_args.args[2],
-                         [Path("one.py"), Path("two.py")])
+                         (Path("one.py"), Path("two.py")))
         self.assertEqual(mocks.retrieve.call_args.kwargs["scope"],
                          (Path("one.py"),))
         self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
@@ -698,6 +699,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             session, _intent(RETRIEVAL_MODE_DOCUMENT)
         ) as mocks:
             mocks.read.return_value = selection
+            session.chunks = [sample]
             session.ask("Read paper", use_router=False)
         turn = session.turns[-1]
         self.assertEqual(turn.evidence[0].path, Path("paper.md"))

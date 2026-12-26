@@ -181,11 +181,11 @@ class TestBibliographyEligibility(unittest.TestCase):
                 ))
                 self.assertEqual(result.sources, (bibliography.path,))
                 self.assertEqual(result.passages, (bibliography,))
-        forced = session._retrieve_for_tool(RetrievalRequest(
-            "Key2020 in refs.BIB", EvidenceLimits(1, 1, 1, 1000),
-            scope=(self.bib.path,), include_bibliographies=False,
-        ))
-        self.assertEqual(forced.passages, ())
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "Key2020 in refs.BIB", EvidenceLimits(1, 1, 1, 1000),
+                scope=(self.bib.path,), include_bibliographies=False,
+            ))
 
     def test_only_bibliographies_skip_discovery_and_model_calls(self):
         """An empty eligible collection must never widen to bibliography."""
