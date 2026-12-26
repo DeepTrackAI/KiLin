@@ -67,6 +67,8 @@ A part whose notes reach the output limit is read again
 before it counts as failed. A note that cites a PDF page instead of a passage
 number is credited to
 [the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
+A note that cites the passage next to the right one is
+[corrected](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one).
 
 ### Source organization settings
 
@@ -100,3 +102,5 @@ Only final prose opts into conditional instructions, counting physical
 sources represented by validated cited notes from completed reads. Indexed excerpts
 and notes cannot establish exhaustive coverage of the originals.
 Technical citation instructions and validation remain unchanged.
+If the answer has no citation but names one, such as "Citation: 10", the number
+is [put in brackets](../../../docs/answering_pipeline.md#citations-written-as-words).

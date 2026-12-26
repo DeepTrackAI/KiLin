@@ -64,7 +64,8 @@ Its sections can be:
 
   With `(per document, table)` and `Do: | Dataset | Size | Licence |`,
   each matching logical group is a table row. The condition and each
-  nonmissing cell must be supported by original text supplied to the map.
+  nonmissing cell must be supported by the original text of the files that
+  were read. A cell without support says *not confirmed*.
   A supporting file has its own physical citation even when the row names
   the anchor. Unread material is not negative evidence.
 

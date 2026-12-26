@@ -121,6 +121,7 @@ from kilin.tools._shared.report_templates import (
     check_report,
     load_template,
     section_problem,
+    without_request,
 )
 from . import _configuration as _config
 from ._documents import (
@@ -131,6 +132,7 @@ from ._documents import (
     prepare_excerpt,
     query_words,
 )
+from ._facts import confirm, source_passage
 from ._mapping import (
     CHECK_NO,
     CHECK_UNCLEAR,
@@ -615,19 +617,22 @@ def _clean(content: str, section: TemplateSection) -> str:
     Returns
     -------
     str
-        Without thinking, a leading heading or label naming the section,
-        and surrounding blank lines; a labelled line is its first line.
+        Without thinking, copied lines of the request, a leading heading or
+        label naming the section, and surrounding blank lines; a labelled
+        line is its first line.
 
     """
 
-    lines = strip_thinking(content).strip().splitlines()
+    lines = without_request(strip_thinking(content)).splitlines()
     name = re.escape(section.name)
     while lines and (
         re.match(r"^\s*#+\s", lines[0])
         or re.match(rf"^\**\s*{name}\s*:?\**\s*:?\s*$", lines[0], re.I)
     ):
         lines.pop(0)
-    text = "\n".join(lines).strip()
+    # The request can also follow a repeated heading.
+    text = without_request("\n".join(lines)).strip()
+    lines = text.splitlines()
     if section.inline:
         first = next((line.strip() for line in lines if line.strip()), "")
         text = re.sub(rf"^\**\s*{name}\s*:?\**\s*:?\s*", "", first,
@@ -832,13 +837,25 @@ def _evidence_passage(
     notes: Sequence[DocumentNotes]
         Checked mapping results from groups which read the file.
 
+    Returns
+    -------
+    Chunk
+        The first passage with a quoted text, else the one that supports a
+        summary, else the first passage.
+
     """
+    texts: list[str] = []
     for found in notes:
         if found.failure:
             continue
         for check in found.checks.values():
             if check.answer not in (CHECK_YES, CHECK_NO):
                 continue
+            texts.extend(text for text, cited in (
+                (check.quote, check.quote_citations),
+                (check.entry, check.entry_citations),
+                *zip(check.cells, check.cell_citations),
+            ) if number in cited)
             if number in check.quote_citations:
                 for passage in passages:
                     if quote_found(check.quote, passage.text):
@@ -857,7 +874,10 @@ def _evidence_passage(
                     for passage in passages:
                         if quote_found(value, passage.text):
                             return passage
-    return passages[0]
+    supplied = [source_passage(place, passage.text)
+                for place, passage in enumerate(passages)]
+    places = (place for text in texts for place in confirm(text, supplied)[1])
+    return passages[next(places, 0)]
 
 
 def _member_coverage(
@@ -1060,11 +1080,15 @@ def run(
             reply = ask(*map_prompt(template, document, excerpt.text), None)
             if not strip_thinking(reply).strip():
                 raise ValueError("Empty map response")
+            # The source card in the excerpt also covers passages that did
+            # not fit. Their files were read, so they can confirm it.
+            opened = {c.path for c in excerpt.passages}
+            originals = [c for c in document.passages if c.path in opened]
             notes[document.number] = parse_notes(
                 reply, template, document.number, excerpt.text,
-                tuple(c.text for c in excerpt.passages),
+                tuple(c.text for c in originals),
                 source_ids=tuple(citations[c.path.as_posix()]
-                                 for c in excerpt.passages),
+                                 for c in originals),
                 grouped=len(document.paths) > 1,
                 incomplete_members=incomplete,
             )
@@ -1086,6 +1110,7 @@ def run(
         for number, found in sorted(notes.items()) if not found.failure
         for section, check in found.checks.items()
         if check.answer == CHECK_UNCLEAR
+        or check.answer == CHECK_YES and check.why
     ]
     summary["failed"] = failed
     summary["uncertain_checks"] = uncertain

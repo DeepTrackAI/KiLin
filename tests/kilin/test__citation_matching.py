@@ -1,4 +1,4 @@
-"""Test the citations that KíLín adds to an answer without any.
+"""Test the citations that KíLín adds to an answer or corrects in a note.
 
 The answers and passages are those of the system tests. No model is called.
 
@@ -14,7 +14,9 @@ from pathlib import Path
 import re
 import unittest
 
-from kilin._citation_matching import add_missing_citations, citation_start
+from kilin._citation_matching import (
+    add_missing_citations, citation_start, matching_passages,
+)
 from kilin._citation_text import remove_history_citations
 from kilin.rag import Evidence
 
@@ -381,6 +383,124 @@ class TestAddMissingCitations(unittest.TestCase):
                 self.assertEqual(add_missing_citations(
                     answer, CEDAR_EVIDENCE[2:], min_match=minimum
                 )[1], expected)
+
+
+class TestMatchingPassages(unittest.TestCase):
+    """Find the passage of a note that may cite the one next to it."""
+
+    # Passages 2, 3, 7 and 8 that 110 Q8 reads, shortened.
+    TEMPLATE = {
+        2: (
+            "It is mandatory to publicly share the code / software referred "
+            "to in your software article. You will find information on our "
+            "software sharing criteria in the Guide for Authors.\n"
+            "We only accept GitHub repositories within Metadata Tables."
+        ),
+        3: (
+            "We only accept GitHub repositories within Metadata Tables.\n"
+            "GitHub repositories must have a well-documented README.md file, "
+            "and a Licence.txt file.\n"
+            "Our word limit is 4,000 words.\n"
+            "Limit figures to a maximum of six (6).\n"
+            "We require the five (5) main templated sections outlined below."
+        ),
+        7: (
+            "Software architecture: Give a short overview of the overall "
+            "software architecture.\n"
+            "Sample code snippets analysis (optional).\n"
+            "Provide at least one illustrative example to demonstrate the "
+            "major functions of your software/code."
+        ),
+        8: (
+            "Provide at least one illustrative example to demonstrate the "
+            "major functions of your software/code.\n"
+            "OPTIONAL: You may submit an explanatory video or screencast.\n"
+            "Conclusions\nThis is a mandatory section summarising your "
+            "software based on the sections above."
+        ),
+    }
+
+    def test_notes_of_the_template_get_the_right_passage(self) -> None:
+        """Correct the notes of 110 Q8, and keep those that are right."""
+
+        for note, cited, expected in (
+            ("GitHub repositories must have a well-documented README.md file "
+             "and a Licence.txt file", 2, 3),
+            ("The word limit is 4,000 words", 2, 3),
+            ("Figures are limited to a maximum of six (6)", 2, 3),
+            ("The five (5) main sections are mandatory", 2, 3),
+            ("The conclusions section is mandatory", 7, 8),
+            ("The software must be publicly shared on GitHub", 2, 2),
+            ("The software must be available on GitHub within Metadata "
+             "Tables", 3, 3),
+            ("At least one illustrative example must be provided, optionally "
+             "with a video", 7, 7),
+        ):
+            with self.subTest(note=note):
+                self.assertEqual(
+                    matching_passages([(note, cited)], self.TEMPLATE),
+                    [expected],
+                )
+
+    def test_nearest_of_equal_passages(self) -> None:
+        """Choose the nearer of two figure captions with the same words."""
+
+        captions = {
+            77: "Light stress. b, The five most significant peaks for each "
+                "state are identified.",
+            80: "Control HT2d HT4d HT6d , (cm-1) 21oC 29oC",
+            # Text of a PDF: ligatures, and a word divided at the line end.
+            81: "High-temperature stress. b, The \ufb01ve most sig-\n"
+                "ni\ufb01cant peaks for each state are identi\ufb01ed.",
+        }
+        note = "The five most significant peaks for each state are identified"
+        self.assertEqual(matching_passages([(note, 80)], captions), [81])
+        # The cited passage has it: another one with the same words is no
+        # reason to change anything.
+        self.assertEqual(matching_passages([(note, 77)], captions), [77])
+
+    def test_every_number_must_be_in_the_passage(self) -> None:
+        """Follow the number if two passages share the words."""
+
+        passages = {
+            1: "Choy Sum plants were grown in the control condition.",
+            2: "Kai Lan plants were grown in the control condition at 24 "
+               "degrees. Choy Sum plants were grown in the same way.",
+        }
+        for note, expected in (
+            ("Choy Sum plants were grown in the control condition", 1),
+            ("Choy Sum plants were grown in the control condition at 24 "
+             "degrees", 2),
+            ("Choy Sum plants were grown in the control condition at 29 "
+             "degrees", 1),
+        ):
+            with self.subTest(note=note):
+                self.assertEqual(
+                    matching_passages([(note, 1)], passages), [expected]
+                )
+
+    def test_unclear_statements_keep_their_passage(self) -> None:
+        """Change nothing without clearly more words in another passage."""
+
+        for note, cited, passages in (
+            # A paraphrase, or a note in another language.
+            ("Le code doit \u00eatre partag\u00e9 publiquement", 2,
+             self.TEMPLATE),
+            # Too few words to compare.
+            ("Conclusions", 7, self.TEMPLATE),
+            # The other passage has only a little more.
+            ("Exposure, wavelength and frame count are reported", 1,
+             {1: "The exposure is reported.",
+              2: "The exposure and the wavelength are given."}),
+            # No other passage was read, or the cited one is unknown.
+            ("The word limit is 4,000 words", 2, {2: self.TEMPLATE[2]}),
+            ("The word limit is 4,000 words", 9, self.TEMPLATE),
+        ):
+            with self.subTest(note=note, cited=cited):
+                self.assertEqual(
+                    matching_passages([(note, cited)], passages), [cited]
+                )
+        self.assertEqual(matching_passages([], self.TEMPLATE), [])
 
 
 if __name__ == "__main__":

@@ -695,6 +695,28 @@ is still rejected. `tool.part.notes` gives the number of changed citations as
 If all numbers of a reply can be both, they count as passages. In a part with
 passages 2 and 3 on pages 3 and 4, `[3]` alone is passage 3.
 
+### Notes that cite the passage next to the right one
+
+A model that reads many passages often cites the one before the right one. In
+the recorded readings of several passages, every fifth note does so, and in those
+of a long PDF four of ten. The number of a note is therefore corrected by
+comparing its words, as for [missing citations](#missing-citations):
+
+- The cited passage lacks the note if it does not contain at least half of its
+  distinctive words and all of its numbers. Otherwise nothing changes.
+- The note then gets another passage of the same part that does contain them,
+  and at least a quarter more of the words than the cited one. Among equally good
+  passages, the nearest one is chosen.
+
+Notes that cite several passages, and notes that match no passage, stay as they
+are. `tool.part.notes` gives the number of corrected notes as `moved_citations`,
+only if there are any; its `raw` reply stays as the model wrote it.
+
+The comparison sees words, not meaning. If a note rewrites its passage in other
+words and another passage about the same thing uses the words of the note, the
+number can move although it was right. Of 81 corrections checked by hand, this
+happened once.
+
 ### Independent work and partial results
 
 Tool loops catch typed incomplete-result failures at independent item
@@ -801,6 +823,11 @@ For PDFs, evidence stores the one-based physical page supplied by the index,
 when known. This is the page position in the file, not a printed page label
 or the citation number. The same saved location is rendered in the answer
 prompt, accounted for in evidence budgeting, and delivered to the GUI.
+If a direct answer has evidence from known pages and its question asks for
+pages ("citing each physical page", "on which page"), the prompt also asks to
+name them in the text (`_page_instruction`). It does so after the earlier
+turns, because the model tends to continue in the style of answers without
+pages. The prompt of every other question is unchanged.
 Notebook cell identifiers are likewise rendered with cell-local line ranges.
 Evidence also retains the original source-unit `kind` and `section` when
 known. The same core location formatter supplies answer headers, evidence
@@ -865,6 +892,27 @@ a statement that turns a finding around still repeats its words. Paraphrases
 and answers in another language than their evidence stay uncited. Citations are
 added after the answer has been streamed, so a client must show the returned
 or saved answer at the end.
+
+### Citations written as words
+
+Reading notes give the location of a passage as `(source coordinates: citation
+10: notes.md | Section: Methods | Lines 4-8)`. A model can copy this, or only
+its words, instead of writing `[10]`. The answer would then have no link to its
+evidence, and an answer of `find_fact` would show no evidence at all, because
+that tool returns the passages that its answer cites. `find_fact` and
+`batch_review` therefore put brackets around the number after the word
+"citation": `Citation: 10` becomes `Citation: [10]`. All words stay.
+
+This is done only if
+
+- the answer has no number in brackets. If it has one, "citation 12" can be a
+  reference of the paper; and
+- the model was given a passage with that number.
+
+Other words are not read: "passage 5" can be the age of a cell culture, and
+"source 2" a lamp. The tool summary gives the number of changed places as
+`linked_citations`, only if there are any. As with missing citations, the
+answer changes after it has been streamed.
 
 ## Persistence and exactly one committed turn
 

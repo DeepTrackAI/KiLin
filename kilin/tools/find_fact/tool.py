@@ -114,7 +114,9 @@ from kilin.tools import partial_result
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.citations import (
+    inspect_citations, link_worded_citations,
+)
 from kilin.tools._shared.enough_evidence import rank_until_answered
 from kilin.tools._shared.document_notes import (
     plan_parts,
@@ -700,6 +702,7 @@ def run(
         system, source_count=len(paths), incomplete_coverage=True,
     ), prompt, None)
     sources.validate()
+    answer, linked = link_worded_citations(answer, cited)
     number_of = {index: number for number, index in numbering.items()}
     answer, quotes = quote_citations(
         answer, {number_of[index]: texts[index] for index in given}
@@ -744,6 +747,8 @@ def run(
         }
     )
 
+    if linked:
+        summary["linked_citations"] = linked
     if citation_report.invalid_groups:
         summary["invalid_citation_groups"] = list(
             citation_report.invalid_groups

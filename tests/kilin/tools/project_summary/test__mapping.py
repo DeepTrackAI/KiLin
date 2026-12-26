@@ -19,7 +19,7 @@ from kilin.chunking import Chunk
 from kilin.source_views import SourceScope
 from kilin.tools._contract import require_source_services
 from kilin.tools.project_summary.tool import (
-    ProjectSummarySettings, source_policies,
+    ProjectSummarySettings, SHIPPED_TEMPLATES_DIR, source_policies,
 )
 
 from kilin.tools._shared.report_templates import (
@@ -27,19 +27,23 @@ from kilin.tools._shared.report_templates import (
     parse_template,
 )
 from kilin.tools.project_summary._documents import (
+    ProjectDocument,
     prepare_excerpt,
     group_documents,
     query_words,
 )
 from kilin.tools.project_summary._mapping import (
     CHECK_NO,
+    CHECK_NOT_FOUND,
     CHECK_UNCLEAR,
     CHECK_YES,
     map_prompt,
     parse_notes,
+    per_document_sections,
     quote_found,
     template_texts,
 )
+from kilin.tools.project_summary._reduce import per_document_markdown
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 TEMPLATE = parse_template("""---
@@ -252,11 +256,8 @@ class TestMapping(unittest.TestCase):
         check = parse_notes("NOTE 1: NONE\nCHECK A: NO\nQUOTE A: x",
                             TEMPLATE, 1, EXCERPT)
         self.assertEqual(check.notes, {})
-        self.assertEqual(check.checks["Models"].answer, CHECK_UNCLEAR)
-        self.assertEqual(
-            check.checks["Models"].why,
-            "no explicit source-backed negative evidence",
-        )
+        self.assertEqual(check.checks["Models"].answer, CHECK_NOT_FOUND)
+        self.assertEqual(check.checks["Models"].why, "")
         self.assertEqual(check.checks["Datasets"].answer, CHECK_UNCLEAR)
 
     def test_quote_found(self) -> None:
@@ -391,8 +392,12 @@ class TestEvidenceValidation(unittest.TestCase):
             result = parse_notes(
                 f"CHECK A: NO\nQUOTE A: {quote}", TEMPLATE, 1, source
             )
-            self.assertEqual(result.checks["Models"].answer, CHECK_UNCLEAR)
-
+            self.assertEqual(result.checks["Models"].answer, CHECK_NOT_FOUND)
+            unread = parse_notes(
+                f"CHECK A: NO\nQUOTE A: {quote}", TEMPLATE, 1, source,
+                incomplete_members=True,
+            )
+            self.assertEqual(unread.checks["Models"].answer, CHECK_UNCLEAR)
 
     def test_equivocal_negation_cannot_prove_absence(self) -> None:
         for quote in (
@@ -501,6 +506,137 @@ Do: name what was reported.
             compound, 1, quote, source_passages=(quote,),
         ).checks["Research"]
         self.assertEqual(check.answer, CHECK_UNCLEAR)
+
+
+class TestRecordedTables(unittest.TestCase):
+    """Replies of Qwen3-8B to the literature table, 120 Q6 and 150 Q12.
+
+    Many values were copied from the source card, which is part of the excerpt
+    but was written by the model itself. The table stayed empty.
+
+    """
+
+    PAPER_B = """# Study B: BIRCH imaging calibration
+Synthetic scientific fixture; all data are fictional.
+## Methods
+BIRCH uses a 52 ms exposure and 635 nm illumination. Each acquisition
+contains 180 frames. CALIBRATION used ten independent sessions with a
+fixed reference target. Mean drift was 2.4 micrometers with feedback.
+"""
+    BACKGROUND = """# Background on calibration terminology
+Synthetic background fixture; it is not a research paper.
+CALIBRATION means comparing an instrument to a reference under stated
+conditions. An association with a study does not make this file part of
+that study's experimental dataset. It contains no measured temperature.
+"""
+    CARD = (
+        "Aim: The study aims to calibrate the BIRCH imaging system using a "
+        "fixed reference target and assess the system's performance under "
+        "controlled conditions.\n"
+        "Findings: The calibration process showed a mean drift of 2.4 "
+        "micrometers, indicating the system's stability under controlled "
+        "conditions."
+    )
+    REPLY_B = """CHECK A: YES
+QUOTE A: The study aims to calibrate the BIRCH imaging system using a fixed \
+reference target and assess the system's performance under controlled \
+conditions.
+VALUE A1 Aim: The study aims to calibrate the BIRCH imaging system using a \
+fixed reference target and assess the system's performance under controlled \
+conditions.
+QUOTE A: BIRCH uses a 52 ms exposure and 635 nm illumination.
+VALUE A2 Methods: BIRCH uses a 52 ms exposure and 635 nm illumination.
+VALUE A3 Data: not reported
+VALUE A4 Main finding: The calibration process showed a mean drift of 2.4 \
+micrometers, indicating the system's stability under controlled conditions.
+
+CHECK B: NO
+QUOTE B: NONE
+ENTRY B: NONE"""
+    REPLY_BACKGROUND = """CHECK A: NO
+QUOTE A: It contains no measured temperature.
+VALUE A1 Aim: NONE
+CHECK B: YES
+QUOTE B: Synthetic background fixture; it is not a research paper.
+ENTRY B: Background document on calibration terminology, not reporting \
+original research."""
+
+    def setUp(self) -> None:
+        self.template = parse_template(
+            (SHIPPED_TEMPLATES_DIR / "literature_table.md").read_text(
+                encoding="utf-8"
+            ), "literature_table", TemplateRules(0.1, 50),
+        )
+        self.notes = {
+            1: parse_notes(self.REPLY_BACKGROUND, self.template, 1,
+                           self.BACKGROUND, (self.BACKGROUND,)),
+            2: parse_notes(self.REPLY_B, self.template, 2,
+                           f"{self.CARD}\n\n{self.PAPER_B}",
+                           (self.PAPER_B,)),
+        }
+
+    def test_each_value_is_judged_by_the_paper(self) -> None:
+        check = self.notes[2].checks["Studies"]
+        self.assertEqual(check.answer, CHECK_YES)
+        self.assertEqual(check.cells, (
+            "*not confirmed*",
+            "BIRCH uses a 52 ms exposure and 635 nm illumination.",
+            "not reported",
+            "The calibration process showed a mean drift of 2.4 "
+            "micrometers\u2026",
+        ))
+        self.assertEqual(check.cell_citations, ((), (2,), (), (2,)))
+        # The first quotation is the card's, the second one the paper's.
+        self.assertEqual(
+            check.quote,
+            "BIRCH uses a 52 ms exposure and 635 nm illumination.",
+        )
+        self.assertEqual(check.why, "not confirmed by the document: Aim")
+
+    def test_wrong_number_from_the_card_is_not_shown(self) -> None:
+        reply = self.REPLY_B.replace("drift of 2.4", "drift of 4.2")
+        check = parse_notes(
+            reply, self.template, 2,
+            f"{self.CARD.replace('2.4', '4.2')}\n\n{self.PAPER_B}",
+            (self.PAPER_B,),
+        ).checks["Studies"]
+        self.assertEqual(check.cells[3], "*not confirmed*")
+        self.assertEqual(
+            check.why, "not confirmed by the document: Aim, Main finding"
+        )
+
+    def test_row_needs_a_confirmed_value(self) -> None:
+        reply = "\n".join(
+            line for line in self.REPLY_B.splitlines()
+            if not line.startswith(("VALUE A2", "VALUE A4"))
+        )
+        check = parse_notes(reply, self.template, 2, self.PAPER_B,
+                            (self.PAPER_B,)).checks["Studies"]
+        self.assertEqual(check.answer, CHECK_UNCLEAR)
+        self.assertEqual(check.why, "unverified table value(s): Aim")
+
+    def test_report(self) -> None:
+        documents = [ProjectDocument(1, Path("background.md"),
+                                     "background.md", (), None),
+                     ProjectDocument(2, Path("paper_b.md"), "Study B", (),
+                                     None)]
+        studies, others = (
+            per_document_markdown(section, documents, self.notes)
+            for section in per_document_sections(self.template)
+        )
+        self.assertEqual(studies, (
+            "1 of 2 documents. Not found in the text read: [1].\n\n"
+            "| Document | Aim | Methods | Data | Main finding |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| Study B [2] | *not confirmed* | BIRCH uses a 52 ms exposure "
+            "and 635 nm illumination. | not reported | The calibration "
+            "process showed a mean drift of 2.4 micrometers\u2026 |"
+        ))
+        self.assertEqual(others, (
+            "1 of 2 documents. Not found in the text read: [2].\n\n"
+            "- **background.md**: Background document on calibration "
+            "terminology, not reporting original research. [1]"
+        ))
 
 
 if __name__ == "__main__":

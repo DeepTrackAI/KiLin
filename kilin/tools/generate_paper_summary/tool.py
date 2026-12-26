@@ -258,7 +258,9 @@ from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY,
     TOOL_PROJECT_SUMMARY,
 )
-from kilin.tools._shared.report_templates import SCOPE_DOCUMENT
+from kilin.tools._shared.report_templates import (
+    SCOPE_DOCUMENT, without_request,
+)
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
     CHECK_TEMPLATE,
@@ -1450,20 +1452,23 @@ def _content(reply: str, section: TemplateSection) -> str:
     Returns
     -------
     str
-        The reply without leading blank lines, lines repeating the
-        section's name (as a heading, in bold, or with a colon), or the
-        name and a colon in front of the text. For a labelled line, only
-        the first remaining line, without a repeated label.
+        The reply without leading blank lines, copied lines of the request
+        (``without_request``), lines repeating the section's name (as a
+        heading, in bold, or with a colon), or the name and a colon in front
+        of the text. For a labelled line, only the first remaining line,
+        without a repeated label.
 
     """
 
-    lines = reply.strip().splitlines()
+    lines = without_request(reply).splitlines()
     while lines and (
         lines[0].lstrip("#* ").strip().rstrip(":").casefold()
         == section.name.casefold()
         or not lines[0].strip()
     ):
         lines.pop(0)
+    # The request can also follow a repeated heading.
+    lines = without_request("\n".join(lines)).splitlines()
 
     if section.inline:
         # One line, without a repeated label ("This is a summary of ...").

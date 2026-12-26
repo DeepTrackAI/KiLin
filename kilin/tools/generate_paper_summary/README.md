@@ -284,7 +284,9 @@ Existing files remain untouched.
 The template supplies each heading. A reply that repeats the section's name
 loses the repetition, whether it is a heading, a line of its own or a label
 in front of the text ("Controls and Quality Checks: Negative controls
-included ..."). A sentence that starts with the name is kept.
+included ..."). A sentence that starts with the name is kept. Lines of the
+request that a reply copies in front of the text ("What it contains: ...",
+"Length: about 110 words (90-130)") are removed too, also in project reports.
 
 A section outside its word limits is rewritten, at most `REPAIR_ATTEMPTS`
 times; one that is too short also gets the reading notes. A rewrite above the
@@ -351,6 +353,8 @@ reach the output limit is read again
 [in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
 A note that cites a PDF page instead of a passage number is credited to
 [the passages on that page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes).
+A note that cites the passage next to the right one is
+[corrected](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one).
 Reading parts and report sections that still fail are explicitly recorded;
 independent work continues.
 Failed notes and section placeholders are never supplied as evidence to later

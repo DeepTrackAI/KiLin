@@ -24,7 +24,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | --- | --- | --- | --- |
 | [`kilin/__init__.py`](../kilin/__init__.py) | Expose the package-level KíLín API. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/_chat_context.py`](../kilin/_chat_context.py) | Select and render deterministic bounded same-chat excerpts without inference or persistence. | [Answering pipeline](answering_pipeline.md) | [Compact context tests](../tests/kilin/test__chat_context.py), [Direct answering tests](../tests/kilin/test_rag__compact_context.py) |
-| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Add missing citations to a finished answer by matching its words with the evidence. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
+| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Add missing citations to a finished answer by matching its words with the evidence, and correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
@@ -179,7 +179,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_shared/report_headlines.py`](../kilin/tools/_shared/report_headlines.py) | Generate and repair report headlines with a bounded model-call budget. | [Tool extension contracts](extension_interfaces.md) | [Headline tests](../tests/kilin/tools/_shared/test_report_headlines.py) |
 | [`kilin/tools/_shared/report_selection.py`](../kilin/tools/_shared/report_selection.py) | Discover tool-owned report templates, resolve qualified requests, select templates and build dynamic routing cues using owner-specific policies. | [Tool extension contracts](extension_interfaces.md) | [Template namespace tests](../tests/kilin/test_project_layout__template_namespaces.py), [Report selection tests](../tests/kilin/tools/_shared/test_report_selection.py) |
 | [`kilin/tools/_shared/report_templates.py`](../kilin/tools/_shared/report_templates.py) | Read Markdown report templates and check reports against them. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
-| [`kilin/tools/_shared/citations.py`](../kilin/tools/_shared/citations.py) | Validate bounded passage citations for document tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_citations.py) |
+| [`kilin/tools/_shared/citations.py`](../kilin/tools/_shared/citations.py) | Validate bounded passage citations for document tools, and link those written as words. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_citations.py) |
 | [`kilin/tools/_shared/claims.py`](../kilin/tools/_shared/claims.py) | Judge whether a cited work supports the sentence that cites it. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/_rating.py`](../kilin/tools/_shared/_rating.py) | Rate citation suitability from checked evidence, not search rank. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/) |
 | [`kilin/tools/_shared/choose_document.py`](../kilin/tools/_shared/choose_document.py) | Choose the source document a request is about, or ask the user. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -230,6 +230,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/project_summary/__init__.py`](../kilin/tools/project_summary/__init__.py) | Expose the registered ``project_summary`` tool. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_configuration.py`](../kilin/tools/project_summary/_configuration.py) | Validate the defaults owned by the project_summary tool. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_documents.py`](../kilin/tools/project_summary/_documents.py) | Choose a project's documents and the excerpt read from each. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/project_summary/_facts.py`](../kilin/tools/project_summary/_facts.py) | Check what a project report states against the original passages. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_mapping.py`](../kilin/tools/project_summary/_mapping.py) | Take one document's notes for a project report, and check them. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/_reduce.py`](../kilin/tools/project_summary/_reduce.py) | Write a project report from every document's notes and checks. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/project_summary/tool.py`](../kilin/tools/project_summary/tool.py) | Tool ``project_summary``: one report on all the documents of a project. | [Per-tool README](../kilin/tools/project_summary/README.md) | [Tool tests](../tests/kilin/tools/) |
@@ -305,7 +306,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation memory | 8 |
 | GUI architecture | 14 |
 | Model management | 20 |
-| Per-tool README | 59 |
+| Per-tool README | 60 |
 | Plugin API | 9 |
 | Project workspaces | 7 |
 | Project-type schema | 1 |
@@ -319,7 +320,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 271.**
+**Total production Python modules: 272.**
 
 ## Non-Python resources and UI assets
 

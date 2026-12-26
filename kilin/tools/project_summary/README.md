@@ -169,51 +169,60 @@ One model call per logical group with fitting passages (`_mapping.py`) asks for:
    it, and for a yes the entry its `Do:` asks for; for a table, one
    `VALUE` line per column, each asked for by its column's name.
 
-Code checks the model's output against **original indexed passages**,
-separately from source cards and model-generated notes:
+Code checks the reply against the **original indexed passages** of the files
+that were read (`_facts.py`). The source card in the excerpt was written by a
+model, so that it proves nothing. What the reply copies from there is checked
+like everything else:
 
-- Every segment of a quoted phrase must occur **in full and in order** in
-  the supplied excerpt and original source. An ellipsis may separate
-  segments from different passages of the same physical file, but a quote
-  may not splice different files or join passage boundaries continuously. A four-word prefix is no
-  longer sufficient. Numerical signs, decimal values, percentages and
-  mathematical inequalities are retained.
-- A proposed `ENTRY` must be found verbatim in an original passage and
-  the excerpt, before its word-limit trimming. Unsupported prose or
-  invented model names become unclear rather than appearing as verified
-  entries. The model is asked to use source wording; legitimate paraphrases
-  may be flagged as unverified.
-- Nonmissing `VALUE` cells must occur verbatim (after whitespace and
-  punctuation normalization) in an original source passage as well as in
-  the excerpt. If any cell is not found, the entire proposed row becomes
-  **unclear** rather than publishing the unsupported values. `not
-  reported` may represent a missing cell; a repeated column heading does
-  not count as a value. Paraphrased but legitimate values may therefore
-  also remain unclear.
-- `CHECK ...: NO` is **not** established by silence or by a general quote.
-  A negative result requires an exact quotation with explicit negation
-  and a topic term overlapping the template's `When:` clause in the
-  *negated clause*. The negation must apply to the condition's main
+- **Quotes.** Words that stand in one passage in the same order are always
+  accepted. Case, punctuation and line breaks do not matter; numerical signs,
+  decimal values, percentages and mathematical inequalities do. An ellipsis
+  in a `QUOTE` may join passages of the same physical file, but not of
+  different files. If a reply has several `QUOTE` lines for one condition, the
+  first one found in the document is used.
+- **Summaries.** An `ENTRY`, a `VALUE` or a `QUOTE` in other words is accepted
+  sentence by sentence. One passage must have all numbers of the sentence with
+  their units, all its names, at least two thirds of its topic words, and at
+  least half of those of each clause. Another spelling of a unit is the same
+  unit ("1.8 micrometres", "1.8 µm"). Words of the template's own question
+  (`When:`, `Do:` and the columns) do not count.
+- **Opposites.** A summary is not accepted if only one of the two has a "not",
+  or if it says "increased" and the passage "reduced".
+- **Additions.** An ending that the passage does not support is replaced by
+  "…": "The mean drift was 2.4 micrometers, indicating a stable system" becomes
+  "The mean drift was 2.4 micrometers…". An ending that restricts the statement
+  ("but only in fixed samples") is never left out: the sentence is then not
+  accepted at all.
+- **Table rows.** A value without support is shown as *not confirmed*, and the
+  **Check** section names its column. If no value of a row is confirmed, the
+  document is **unclear**. `not reported` may stand for a missing value; a
+  repeated column heading is no value.
+- **Negative answers.** `CHECK ...: NO` is **not** established by silence or
+  by a general quote. A document says so itself only in an exact quotation
+  with an explicit negation and a topic term of the template's `When:` clause
+  in the *negated clause*. The negation must apply to the condition's main
   action, not a related activity or a restricted subset. Double negatives
   ("did not fail to train"), partial quantifiers ("not all"), and limited
-  conditions ("not trained on labeled data") remain **unclear**. For
-  compound ``When:`` conditions, negating one alternative is not enough.
-  This conservative lexical check cannot prove document-wide absence;
-  unfamiliar grammar also remains **unclear**. An unread group member
-  prevents a confirmed negative classification.
-- Missing or invalid answers remain unclear. The model is instructed to
-  copy quotations, entries and table values without inventing or silently
-  normalizing them. Source validation is deterministic. It may trigger
-  the existing bounded section-repair calls, but adds no checking model.
+  conditions ("not trained on labeled data") are not enough, nor is negating
+  one alternative of a compound `When:` condition. Without such a quotation,
+  the document is **not found in the text read**: this is what the model
+  answered, not a statement about the whole document. It is **unclear** if the
+  quotation speaks of the condition, or if a group member was not read.
+- Missing or invalid answers are **unclear**. The checks call no model.
 
-The report identifies unclear documents and their reasons in each
-per-document section. When no matches are verified but some documents are
-unresolved or unread, the section says "No confirmed matches" rather than
-claiming none exist. Every unresolved check also makes the saved result
-`status: partial`, `valid: false`, with details in the result metadata
-and its **Check** section. Unverified table values are never published
-as confirmed cells. A document whose call fails is reported as not read;
-other documents continue.
+These checks compare words, not meaning. They notice common ways to turn a
+finding around, but not a value that was given to the wrong one of two
+conditions in the same passage. Read the cited document before you rely on a
+value.
+
+The count line of each per-document section names the documents that are
+unclear, with the reason, those in which nothing was found, and those that were
+not read. When no matches are verified but some documents are unresolved or
+unread, the section says "No confirmed matches" rather than claiming none
+exist. Every unclear document and every value that is not confirmed also makes
+the saved result `status: partial`, `valid: false`, with details in the result
+metadata and its **Check** section. A document whose call fails is reported as
+not read; other documents continue.
 
 ## Writing the report (the reduce step)
 
@@ -292,9 +301,9 @@ other documents continue.
 - **`{documents}`** and **`{key_documents}`**: the count, and the chosen
   documents' titles, written by code.
 - **Citation evidence**: the tool's `[n]` citation identifies the entire
-  physical file. The displayed evidence excerpt is selected from an original
-  successfully mapped passage containing a checked positive or negative quotation,
-  where possible, rather than automatically taking only the first page.
+  physical file. The displayed evidence excerpt is an original passage that
+  was read. It contains a checked positive or negative quotation, or supports a
+  checked summary, where possible, rather than always being the first page.
   One excerpt cannot establish every claim about a long document; the
   report's physical source list retains the complete path.
   `physical_locations` records its representative page/section, line range

@@ -304,15 +304,14 @@ class TestRun(_Project):
             report,
         )
         self.assertIn(
-            "## Models\n\n1 of 3 documents. Unclear: [2] (no explicit "
-            "source-backed negative evidence), [3] (the quoted words "
-            "are not in the document).\n\n- **Study A**: U-Net [1]",
+            "## Models\n\n1 of 3 documents. Unclear: [3] (the quoted words "
+            "are not in the document). Not found in the text read: [2].\n\n"
+            "- **Study A**: U-Net [1]",
             report,
         )
         self.assertIn(
-            "## Datasets\n\n1 of 3 documents. Unclear: [2] (no explicit "
-            "source-backed negative evidence), [3] (no explicit "
-            "source-backed negative evidence).\n\n"
+            "## Datasets\n\n1 of 3 documents. Not found in the text read: "
+            "[2], [3].\n\n"
             "| Document | Dataset | "
             "Size |\n| --- | --- | --- |\n| Study A [1] | BBBC | 40 images |",
             report,
@@ -323,7 +322,7 @@ class TestRun(_Project):
         ))
         self.assertFalse(result.summary["valid"])
         self.assertEqual(result.summary["status"], "partial")
-        self.assertEqual(len(result.summary["uncertain_checks"]), 4)
+        self.assertEqual(len(result.summary["uncertain_checks"]), 1)
         self.assertIn("**Check**", report)
         self.assertIn("unresolved evidence check(s)", report)
         self.assertEqual([e["citation"] for e in result.evidence],
@@ -800,6 +799,50 @@ Compare the documents, with citations.
         self.assertEqual(len(result.evidence), 1)
         self.assertEqual(result.evidence[0]["start_line"], 20)
         self.assertIn("public BBBC dataset", result.evidence[0]["text"])
+
+    def test_summary_is_confirmed_by_the_whole_file(self) -> None:
+        """Check what was copied from the source card with the document.
+
+        The card covers passages that did not fit the excerpt. Its summary is
+        cited to the passage that supports it.
+
+        """
+
+        def model(system, prompt, tokens):
+            if "Document [1]" in prompt:
+                self.assertNotIn("Paper A.", prompt)
+                return (
+                    "NOTE 1: NONE\nCHECK A: UNCLEAR\nCHECK B: YES\n"
+                    "QUOTE B: The study trained a U-Net on 40 public images\n"
+                    "VALUE B1 Dataset: 40 public images of the BBBC dataset, "
+                    "covering diverse patient populations\n"
+                    "VALUE B2 Size: 999 million images\n"
+                )
+            return _model(system, prompt, tokens)
+
+        self.chunks = [
+            chunk("first", "Introduction with no details.", path="a.md",
+                  line=1),
+            chunk("second", PAPERS["a.md"], path="a.md", line=20),
+        ]
+        result, _ = self._run(model=model, document_tokens=25)
+        report = (
+            self.root / result.summary["report"]
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "| Study A [1] | 40 public images of the BBBC dataset\u2026 | "
+            "*not confirmed* |", report,
+        )
+        self.assertIn(
+            "[1] Datasets (not confirmed by the document: Size)", report
+        )
+        self.assertFalse(result.summary["valid"])
+        # This passage was not supplied, so that it is no evidence.
+        self.assertEqual([e["start_line"] for e in result.evidence], [1])
+        result, _ = self._run(model=lambda *args: model(
+            args[0], args[1].replace("Paper A.", ""), args[2]
+        ))
+        self.assertEqual([e["start_line"] for e in result.evidence], [20])
 
     def test_fabricated_table_values_are_never_published_as_valid(
         self,

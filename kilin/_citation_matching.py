@@ -1,9 +1,10 @@
-"""Add missing citations to a finished answer by matching its words.
+"""Find the passage of a statement by matching its words.
 
 An answer can use the evidence it was given and cite none of it. Each of its
 statements is then compared with the passages, and gets the number of the
 passage that contains its words and numbers. No model is asked, and the words
-of the answer stay as they are.
+of the answer stay as they are. The same comparison finds the right passage of
+a reading note that cites the one next to it.
 
 Key Features
 ------------
@@ -11,6 +12,7 @@ Key Features
 - Cite a passage only if it contains most of a statement, all its numbers
   included, and no other file fits almost as well.
 - Leave code, tables, headings, questions and unmatched statements alone.
+- Correct a cited passage only if it lacks the statement and another has it.
 
 Module Structure
 ----------------
@@ -21,6 +23,10 @@ Module Structure
 - ``add_missing_citations``
 
     The answer with citations, and which passages were cited.
+
+- ``matching_passages``
+
+    The passages of statements that already cite one.
 
 Notes
 -----
@@ -42,7 +48,7 @@ True
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 import math
 from pathlib import Path
 import re
@@ -53,13 +59,21 @@ from kilin._citation_text import _citation_spans, _prose_blocks
 from kilin.answering import _content_terms
 from kilin.tools._shared.sentences import _ABBREVIATIONS
 
-__all__ = ["add_missing_citations", "citation_start"]
+__all__ = ["add_missing_citations", "citation_start", "matching_passages"]
 
 # Words and numbers that a statement must have to be compared.
 _MIN_TERMS: Final[int] = 3
 # A passage of another file that matches almost as well, by up to this share,
 # leaves open which file is meant.
 _MARGIN: Final[float] = 0.2
+# A passage holds a statement with at least this share of its words, and with
+# all its numbers. Another passage must hold clearly more than the cited one.
+_HOLDS: Final[float] = 0.5
+_GAIN: Final[float] = 0.25
+# Passages this close to the best one are equally good. Passages overlap.
+_TIE: Final[float] = 0.05
+# A word divided at the end of a line, as in the text of many PDFs.
+_DIVIDED: Final[re.Pattern[str]] = re.compile(r"(\w)-[ \t]*\n\s*(\w)")
 
 # The section that holds the citations of a manuscript draft. Writing intents
 # ask for it, because the draft itself has to stay free of numbers.
@@ -216,6 +230,66 @@ def add_missing_citations(
     for place, *_, citation, _ in reversed(places):
         answer = f"{answer[:place]} [{citation}]{answer[place:]}"
     return answer, tuple((item[3], item[4]) for item in places)
+
+
+def matching_passages(
+    statements: Sequence[tuple[str, int]], passages: Mapping[int, str],
+) -> list[int]:
+    """Find the passages that cited statements come from.
+
+    Parameters
+    ----------
+    statements: Sequence[tuple[str, int]]
+        Statements without their citations, each with the number of the
+        passage it cites.
+    passages: Mapping[int, str]
+        Text of every passage that could be cited, by its number.
+
+    Returns
+    -------
+    list[int]
+        For each statement, the number of its passage. This is the cited
+        one, unless that passage lacks a number of the statement or half of
+        its distinctive words, and another passage has them.
+
+    Notes
+    -----
+    Among passages that match equally well, the one nearest to the cited
+    passage is chosen. A paraphrase has few words in common with its
+    passage; another passage about the same thing can then match better.
+
+    """
+
+    terms = {
+        number: _terms(text) | _terms(_DIVIDED.sub(r"\1\2", text))
+        for number, text in passages.items()
+    }
+    found = Counter(term for own in terms.values() for term in own)
+    result = []
+    for statement, cited in statements:
+        words, numbers = _terms(statement), _numbers(statement)
+        result.append(cited)
+        if len(words) < _MIN_TERMS or cited not in terms:
+            continue
+        total = _weight(words, found, len(terms))
+        match = {
+            number: _weight(words & own, found, len(terms)) / total
+            for number, own in terms.items()
+        }
+        if numbers <= terms[cited] and match[cited] >= _HOLDS:
+            continue
+        better = [
+            number for number, share in match.items()
+            if share >= max(_HOLDS, match[cited] + _GAIN)
+            and numbers <= terms[number]
+        ]
+        if better:
+            best = max(match[number] for number in better)
+            result[-1] = min(
+                (n for n in better if match[n] >= best - _TIE),
+                key=lambda n, cited=cited: (abs(n - cited), n < cited),
+            )
+    return result
 
 
 def _weight(terms: set[str], found: Counter[str], passages: int) -> float:
