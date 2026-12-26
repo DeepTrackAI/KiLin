@@ -690,7 +690,7 @@ def preview_project_sources(
 def _prepare_sources_workspace(
     source_paths: Sequence[str | Path],
     type_id: ProjectTypeId,
-    workspace_directory: str | Path,
+    workspace: Path,
     *,
     selected_files: Mapping[str, Sequence[str]] | None = None,
     replace_existing: bool = False,
@@ -708,8 +708,9 @@ def _prepare_sources_workspace(
         Original source inputs.
     type_id: ProjectTypeId
         Registered project type, derived from the saved profile for imports.
-    workspace_directory: str | pathlib.Path
-        Explicit project destination or preferred allocation path.
+    workspace: pathlib.Path
+        Root of ``existing``, checked destination of a new project, or, with
+        ``allocate``, the path that is tried first.
     selected_files: Mapping[str, Sequence[str]] | None, optional
         Per-source selections. Defaults to None.
     replace_existing: bool, optional
@@ -748,23 +749,11 @@ def _prepare_sources_workspace(
         raise ValueError("Choose source files or folders.")
     if type(replace_existing) is not bool:
         raise ValueError("replace_existing must be true or false.")
-    if not str(workspace_directory).strip():
-        raise ValueError("Choose a workspace folder.")
-
-    workspace = (
-        Path(workspace_directory).expanduser().resolve()
-        if existing is not None
-        else destination_path(
-            workspace_directory, allow_occupied_link=allocate
-        )
-    )
-    if workspace in {Path.home().resolve(), Path(workspace.anchor)}:
-        raise ValueError(
-            "Choose a project workspace, not a home or drive root."
-        )
-    if not allocate and workspace.exists() and not workspace.is_dir():
-        raise NotADirectoryError(f"Choose a workspace folder: {workspace}")
     if existing is not None:
+        if workspace in {Path.home().resolve(), Path(workspace.anchor)}:
+            raise ValueError(
+                "Choose a project workspace, not a home or drive root."
+            )
         # Reject invalid ownership before even borrowed trace failure events.
         _source_records(workspace)
     chosen: list[Path] = []
@@ -812,9 +801,6 @@ def _prepare_sources_workspace(
                 f"missing: {missing}; unexpected: {unexpected}."
             )
 
-    source_root = workspace / PROJECT_SOURCES_DIRECTORY
-    if not allocate and is_linked(source_root):
-        raise ValueError("The workspace sources folder must not be a link.")
     preparation = (
         nullcontext((existing, None))
         if existing is not None
@@ -852,20 +838,6 @@ def _prepare_sources_workspace(
         with preparation as (project, journal):
             workspace = project.root
             source_root = project.source
-            # A suggested path can be occupied; only the claimed root defines
-            # the creation boundary. Never inspect a skipped project's sources.
-            if allocate and any(
-                source == workspace or source.is_relative_to(workspace)
-                for source in chosen
-            ):
-                raise ValueError("Do not add the workspace as its own source.")
-            managed = (workspace / PROJECT_SOURCES_DIRECTORY).resolve(
-                strict=True
-            )
-            if project.source != managed:
-                raise ValueError(
-                    "project.source must use the managed sources/ folder."
-                )
             manifest_path = workspace / "sources.json"
             records = _source_records(workspace)
             by_original = {item["original"]: item for item in records}
@@ -2011,21 +1983,12 @@ def _prune_removed_records(
             destination = managed / record["name"]
             if is_linked(destination):
                 record["files"] = []
-            elif record["kind"] == "file" and destination.is_file():
-                record["files"] = [
-                    Path(record["original"]).name
-                    if Path(record["original"]).name in
-                    record["files"] else ""
-                ]
-                record["files"] = [
-                    value for value in record["files"] if value
-                ]
-            elif record["kind"] == "folder" and destination.is_dir():
+            elif record["kind"] == "folder":
                 record["files"] = [
                     item for item in record["files"]
                     if _is_regular_snapshot(destination, item)
                 ]
-            else:
+            elif not destination.is_file():
                 record["files"] = []
             if "versions" in record:
                 record["versions"] = [
