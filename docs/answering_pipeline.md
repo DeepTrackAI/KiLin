@@ -990,7 +990,16 @@ related turns, evidence reuse, compact context, tools and
 same way as a rejected one (see
 [History and follow-up semantics](#history-and-follow-up-semantics)), whatever
 the project's policy for disliked answers is. A branch that ends with the
-earlier answer has it as an ordinary answer again; this is the way back.
+earlier answer has it as an ordinary answer again; this is the way back:
+
+```text
+The chat            1 ---- 2 ---- 3 "Three titles?" -> answer A
+regenerate()        1 ---- 2 ---- 3 (A, replaced) ---- 4 "Three titles?" -> B
+  a model reads     1      2                           4
+
+Branch after 3      1 ---- 2 ---- 3 "Three titles?" -> answer A
+  a model reads     1      2      3
+```
 
 - **The same prompt.** The replaced answer is already left out for its own
   replacement. If nothing else has changed, the model reads exactly what it
@@ -1058,7 +1067,17 @@ that was saved with the answer for the router.
   the 532 nm laser.") is never open: it stands there without a result.
 
 The numbers are positions in the saved conversation, so a branch has the same
-numbers and identities for the turns that it shares.
+numbers and identities for the turns that it shares. An example with two topics:
+
+```text
+Turn  Question                  Goes on from   Outline
+1     How deep is the lake?     -              How deep is the lake?
+2     And at the harbour?       1, its words     1  21 m at its deepest place.
+3     Which boat do we take?    -                2  Not found in the documents
+4     Thanks!                   small talk       5  Yes, down to 18 m.
+5     Can we dive there?        1, the router  Which boat do we take?
+                                                 3  The plan names the Vega.
+```
 
 `entry.outcome` is what a page shows for a question: its result, "Not found in the
 documents" or "No complete answer". The text is without Markdown, which only the
@@ -1081,7 +1100,16 @@ for chat in overview.chats:
   chats.
 - **Branches:** turns that several chats share count once. They belong to the oldest of
   these chats, which is the original. A branch has only its own questions, and `continues`
-  names the chat and the question that they go on from.
+  names the chat and the question that they go on from:
+
+  ```text
+  Chat A, the original       1 --- 2 --- 3 --- 4
+  Chat B, a branch after 2   1 --- 2 --- 3b -- 4b
+
+  Overview                   A: 1  2  3  4      B: 3b 4b, continues A after 2
+  With A deleted or left out                    B: 1  2  3b 4b
+  ```
+
 - **Kept out:** the user can keep a chat out of the overview
   ([where this is saved](conversation_memory.md#chats-kept-out-of-the-overview)). It is
   then only named in `kept_out`. If a branch shares turns with it, or with a deleted
