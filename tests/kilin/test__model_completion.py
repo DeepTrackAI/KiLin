@@ -1,4 +1,4 @@
-"""Regressions for completed, truncated and thinking-only model replies.
+"""Test completed, truncated and thinking-only model replies.
 
 Validate termination independently of either inference backend. These tests
 never load models and deliberately include parseable but truncated outputs.

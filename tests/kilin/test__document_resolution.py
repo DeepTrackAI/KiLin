@@ -1,4 +1,4 @@
-"""Regression tests for documentary operands, not retrieval ranking."""
+"""Test which documents a question means, before anything is searched."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
@@ -208,7 +208,7 @@ class TestDocumentResolution(unittest.TestCase):
                 self.assertEqual(decision.status, "project")
         self.router.assert_not_called()
 
-    def test_legacy_partial_comparison_is_not_a_single_antecedent(self):
+    def test_comparison_with_one_known_document_is_no_single_antecedent(self):
         prior = (EarlierTurn(
             1, "Compare A.pdf with the 2017 paper", (self.a,),
         ),)

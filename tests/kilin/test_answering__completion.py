@@ -64,7 +64,7 @@ class TestSideReplyCompletion(unittest.TestCase):
         )
 
     def test_router_default_does_not_acquire_tool_failure_policy(self) -> None:
-        """Retain existing router fallback behavior without stricter flags."""
+        """Return what is left of an unfinished reply, which is nothing."""
 
         chat = _FakeChat(response="<think>unfinished")
         chat.last_finish_reason = "length"
@@ -72,7 +72,7 @@ class TestSideReplyCompletion(unittest.TestCase):
             answering.side_reply(chat, "s", "q", max_new_tokens=64), ""
         )
 
-    def test_history_omits_legacy_and_marked_incomplete_pairs(self) -> None:
+    def test_history_omits_marked_and_unmarked_incomplete_pairs(self) -> None:
         """Keep stored numbering but never restore an empty assistant."""
 
         turns = [

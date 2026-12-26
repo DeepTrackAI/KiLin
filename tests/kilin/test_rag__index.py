@@ -737,7 +737,7 @@ class TestRAGIndexSettings(unittest.TestCase):
                 )
 
     def test_json_source_format_reindexes_only_json_profiles(self) -> None:
-        """Distinguish legacy JSON chunks without changing other indexes."""
+        """Record the format of JSON chunks only if the project reads JSON."""
 
         session = _session()
         self.assertNotIn("json_source_units", session._index_metadata())
@@ -747,11 +747,11 @@ class TestRAGIndexSettings(unittest.TestCase):
             metadata["json_source_units"], rag.JSON_SOURCE_UNITS_FORMAT
         )
         self.assertEqual(metadata["json_source_units"], "top-level-keys-v2")
-        # Pre-fix indexes still have the earlier format version.
+        # An index with another format.
         prior = dict(metadata)
         prior["json_source_units"] = "top-level-keys-v1"
         self.assertNotEqual(prior, metadata)
-        # Older indexes have the same configured options, but no version.
+        # An index without one.
         legacy = dict(metadata)
         legacy.pop("json_source_units")
         self.assertNotEqual(legacy, metadata)

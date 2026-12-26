@@ -1,8 +1,8 @@
 """Test deterministic compact context independently of model generation.
 
-The tests use saved-turn fixtures and the existing history selector.
-They verify the new channel's eligibility, boundaries, rendering and
-aggregate estimate without changing source or conversation state.
+The tests use saved-turn fixtures and the history selector. They verify
+the eligibility, boundaries, rendering and aggregate estimate, and that
+neither sources nor the conversation change.
 
 """
 

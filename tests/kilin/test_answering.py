@@ -267,7 +267,7 @@ class TestSideReply(unittest.TestCase):
         self.assertTrue(observation["thinking"])
         self.assertEqual(observation["temperature"], 0.6)
         self.assertEqual(observation["max_new_tokens"], 64)
-        # Router calls retain their existing deterministic behavior.
+        # Router calls stay deterministic.
         answering.side_reply(
             chat, "Router", "Choose", max_new_tokens=30,
         )

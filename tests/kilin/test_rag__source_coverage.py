@@ -1,7 +1,7 @@
 """Verify source-coverage decisions at the ordinary RAG answer boundary.
 
-Use the actual coordinator and prompt builder with existing offline
-session fixtures. Source resolution, evidence limits and saved coverage
+Use the actual coordinator and prompt builder with the offline session
+fixtures. Source resolution, evidence limits and saved coverage
 remain production operations; models and retrieval results are mocked.
 
 """

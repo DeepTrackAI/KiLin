@@ -332,7 +332,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         )
         self.assertEqual(empty["source_manifest"], self.manifest)
 
-    def test_legacy_graph_format_forces_reindex(self) -> None:
+    def test_missing_graph_format_forces_reindex(self) -> None:
         """A graph format change rejects otherwise reusable saved data."""
 
         settings = {
@@ -343,7 +343,7 @@ class TestRAGIndexProvenance(unittest.TestCase):
         first._index_metadata.return_value = settings
         self._prepare(first, self._embedding())
 
-        # An old index with identical sources and model lacks the new marker.
+        # The same sources and model, but no format of the graph.
         metadata_path = self.index_directory / "settings.json"
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         metadata.pop("code_graph_format")

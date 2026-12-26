@@ -1,7 +1,7 @@
 """Verify direct compact context at the real chat and LLM call boundary.
 
 Offline tokenizers and backend generation doubles capture complete inputs.
-They exercise both existing runtime context policies without model loading.
+They exercise both runtime context policies without model loading.
 
 """
 

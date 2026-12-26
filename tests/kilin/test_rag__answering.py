@@ -138,7 +138,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(session.turns[-1].answer, answer)
 
     def test_citations_are_requested_only_with_evidence(self) -> None:
-        """A turn that retrieves nothing is not asked for "[1]" (#190).
+        """A turn that retrieves nothing is not asked for "[1]".
 
         The system instruction asks for claim-local citations only when
         citable evidence reaches this answer. Technical numbering remains
@@ -412,7 +412,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 session.chat_session.reply.assert_called_once()
 
     def test_bundled_instructions_print_no_citation_numbers(self) -> None:
-        """No type or answering-intent instruction shows "[1]" (#190)."""
+        """No type or answering-intent instruction shows "[1]"."""
 
         for type_id in BUNDLED_TYPES:
             config = project_type(type_id)

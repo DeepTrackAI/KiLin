@@ -138,7 +138,7 @@ class TestStructuralLocations(unittest.TestCase):
 
 class TestStructuralPersistence(unittest.TestCase):
 
-    def test_legacy_and_new_records_round_trip_without_rewriting(self):
+    def test_records_with_and_without_structure_round_trip(self):
         item = rag.Evidence(**_chunk_evidence(_chunk(), 1))
         old = replace(item, citation=2, kind=None, section=None)
         data = rag._turn_to_data(_turn(evidence=(item, old)))

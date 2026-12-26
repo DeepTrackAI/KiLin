@@ -1,4 +1,4 @@
-"""Enforce a live semantic view throughout the existing retrieval modes.
+"""Enforce a live semantic view in every retrieval mode.
 
 Use real workspaces and accepted metadata with deterministic in-memory
 physical indexes. Models are replaced, not ranking or source resolution.

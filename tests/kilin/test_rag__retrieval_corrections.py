@@ -1,4 +1,4 @@
-"""Regression tests for broad retrieval with accurate scoring and provenance.
+"""Test broad retrieval with accurate scoring and provenance.
 
 Search, expansion, prompt rendering, and persistence helpers are real;
 only query embeddings are deterministic substitutes for local model calls.

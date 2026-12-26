@@ -1,6 +1,6 @@
 """Preserve the resolved author policy throughout ordinary RAG retrieval.
 
-Use a real accepted workspace and the existing model-free RAG fixtures.
+Use a real accepted workspace and the model-free RAG fixtures.
 Check the final source view and the arguments passed to retrieval, not
 only the filename recognizer in isolation.
 
