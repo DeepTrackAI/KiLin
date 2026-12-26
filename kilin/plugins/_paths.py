@@ -8,8 +8,7 @@ Key Features
 
 Module Structure
 ----------------
-- ``plugin_directory`` resolves the configured location.
-- ``_runtime_directory`` captures it on first use by either API.
+- ``plugin_directory`` resolves the configured location on its first use.
 
 Examples
 --------
@@ -27,18 +26,24 @@ import sys
 __all__ = ["plugin_directory"]
 
 
-def _resolve_directory() -> Path:
-    """Resolve the user plugin directory without reading any plugin code.
+@lru_cache(maxsize=1)
+def plugin_directory() -> Path:
+    """Return the configured directory captured for this process.
 
     Returns
     -------
     pathlib.Path
-        Absolute user-level directory; it need not exist.
+        Absolute user-level directory, not created by this query.
 
     Raises
     ------
     ValueError
         If the explicit KILIN_PLUGINS_DIR override is relative.
+
+    Notes
+    -----
+    Set the override before first use of this function, the catalogs or
+    the management API. Changing it afterwards requires a restart.
 
     """
 
@@ -60,28 +65,3 @@ def _resolve_directory() -> Path:
         if not base.is_absolute():
             base = home / ".local" / "share"
     return (base / "kilin" / "plugins").resolve()
-
-
-@lru_cache(maxsize=1)
-def _runtime_directory() -> Path:
-    """Capture the directory for the lifetime of this process."""
-
-    return _resolve_directory()
-
-
-def plugin_directory() -> Path:
-    """Return the configured directory captured for this process.
-
-    Returns
-    -------
-    pathlib.Path
-        Absolute user-level directory, not created by this query.
-
-    Notes
-    -----
-    Set the override before first use of this function, the catalogs or
-    the management API. Changing it afterwards requires a restart.
-
-    """
-
-    return _runtime_directory()

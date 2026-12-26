@@ -38,7 +38,7 @@ from typing import Iterator
 from uuid import uuid4
 
 from kilin._paths import is_linked
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._paths import plugin_directory
 
 if os.name == "nt":
     import msvcrt
@@ -221,7 +221,7 @@ def _ensure_runtime() -> Path:
     """
 
     global _LEASE_FD, _LEASE_PATH, _LEASE_ROOT
-    root = _runtime_directory()
+    root = plugin_directory()
     with _MUTEX:
         if _LEASE_FD is not None:
             if root != _LEASE_ROOT:

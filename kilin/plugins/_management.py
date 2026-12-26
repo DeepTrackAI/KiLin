@@ -47,7 +47,7 @@ from kilin.plugins._discovery import (
 from kilin.plugins._lifecycle import (
     PluginManagementError, _directory, _gate, _try_lock,
 )
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._paths import plugin_directory
 from kilin.plugins._versioning import _is_semver
 
 __all__ = [
@@ -316,7 +316,6 @@ def _validate_payload(change: PendingPluginChange,
     """
 
     from kilin.plugins import validate_project_type, validate_tool
-    from kilin.project_type import PROJECT_TYPE_SCHEMA_VERSION
     from kilin.tools import PLUGIN_API_VERSION
 
     if change.kind == "tool":
@@ -328,7 +327,7 @@ def _validate_payload(change: PendingPluginChange,
         version = info.version if runtime else change.version
         api = info.api_version if runtime else change.api_version
         schema = None
-        if type(api) is not int or api != PLUGIN_API_VERSION:
+        if api != PLUGIN_API_VERSION:
             raise ValueError("Staged tool API is no longer compatible.")
     else:
         info = validate_project_type(payload, bind_tools=False)
@@ -337,13 +336,6 @@ def _validate_payload(change: PendingPluginChange,
         version = info.version
         api = None
         schema = info.schema_version
-        if type(schema) is not int or schema != PROJECT_TYPE_SCHEMA_VERSION:
-            raise ValueError("Staged project-type schema is incompatible.")
-    if not _is_semver(version):
-        raise ValueError("Invalid staged implementation version.")
-    if (not isinstance(info.sha256, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", info.sha256)):
-        raise ValueError("Invalid staged replacement digest.")
     if change.sha256 is not None:
         if info.sha256 != change.sha256:
             raise ValueError("Staged plugin changed after validation.")
@@ -378,7 +370,7 @@ def _stage(kind: str, name: str, action: str,
 
     _check_name(kind, name)
     change = PendingPluginChange(kind, name, action)
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root) as state:
         _check_operation(root, state, change)
         staging = _directory(state / "staging")
@@ -394,12 +386,7 @@ def _stage(kind: str, name: str, action: str,
                 f"A change is being prepared for {kind} {name!r}."
             )
         try:
-            if _present(operation):
-                if is_linked(operation) or not operation.is_dir():
-                    raise PluginManagementError(
-                        f"Invalid staging directory: {operation}"
-                    )
-                _retire(state, operation)
+            _retire(state, operation)
             operation.mkdir()
         except BaseException:
             os.close(fd)
@@ -431,8 +418,7 @@ def _stage(kind: str, name: str, action: str,
             with _gate(root) as state:
                 os.close(fd)
                 fd = None
-                if operation.exists():
-                    _retire(state, operation)
+                _retire(state, operation)
                 lock.unlink(missing_ok=True)
         finally:
             if fd is not None:
@@ -532,14 +518,20 @@ def _queued(state: Path) -> list[tuple[Path, PendingPluginChange]]:
 
 
 def _retire(state: Path, operation: Path) -> None:
-    """Atomically remove a completed operation from the visible queue.
+    """Atomically remove an operation from the queue or from staging.
 
     Parameters
     ----------
     state: pathlib.Path
         Verified management root.
     operation: pathlib.Path
-        Completed or safely canceled operation directory.
+        Directory of a completed, canceled or abandoned operation. Nothing
+        happens if it does not exist.
+
+    Raises
+    ------
+    PluginManagementError
+        If it is a link or not a directory.
 
     Notes
     -----
@@ -548,6 +540,10 @@ def _retire(state: Path, operation: Path) -> None:
 
     """
 
+    if not _present(operation):
+        return
+    if is_linked(operation) or not operation.is_dir():
+        raise PluginManagementError(f"Invalid staging directory: {operation}")
     destination = _directory(state / "retired") / uuid4().hex
     operation.rename(destination)
     shutil.rmtree(destination, ignore_errors=True)
@@ -692,12 +688,7 @@ def _collect_staging(state: Path) -> None:
         if fd is None:
             continue
         try:
-            if _present(operation):
-                if is_linked(operation) or not operation.is_dir():
-                    raise PluginManagementError(
-                        f"Invalid staging directory: {operation}"
-                    )
-                _retire(state, operation)
+            _retire(state, operation)
         finally:
             os.close(fd)
         lock.unlink(missing_ok=True)
@@ -860,7 +851,7 @@ def list_installed_plugins() -> tuple[InstalledPlugin, ...]:
 
     """
 
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root):
         result = []
         for kind, folder in _FOLDERS.items():
@@ -894,7 +885,7 @@ def pending_changes() -> tuple[PendingPluginChange, ...]:
 
     """
 
-    with _gate(_runtime_directory()) as state:
+    with _gate(plugin_directory()) as state:
         return tuple(change for _, change in _queued(state))
 
 
@@ -916,7 +907,7 @@ def cancel_pending_change(kind: str, name: str) -> None:
     """
 
     _check_name(kind, name)
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root) as state:
         operation = _pending_folder(state, kind) / name
         change = _read_change(operation, kind)

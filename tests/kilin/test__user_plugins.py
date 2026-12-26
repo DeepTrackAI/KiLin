@@ -317,13 +317,15 @@ assert Evidence(**result.evidence[0]).path == Path("source.txt")
 ''')
 
     def test_path_policy(self):
-        from kilin.plugins._paths import _resolve_directory
+        from kilin.plugins import plugin_directory
 
+        # This process has captured its directory, so call it uncached.
+        resolve = plugin_directory.__wrapped__
         with patch.dict(os.environ, {"KILIN_PLUGINS_DIR": "relative"}):
             with self.assertRaisesRegex(ValueError, "absolute"):
-                _resolve_directory()
+                resolve()
         with patch.dict(os.environ, {"KILIN_PLUGINS_DIR": str(self.root)}):
-            self.assertEqual(_resolve_directory(), self.root)
+            self.assertEqual(resolve(), self.root)
 
     def test_documented_minimal_tool(self):
         text = (_ROOT / "docs/PLUGIN_API.md").read_text(encoding="utf-8")
