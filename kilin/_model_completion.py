@@ -278,11 +278,11 @@ def require_complete_reply(
     ):
         text = "<think>" + text
     if finish_reason == "repetition":
-        phase = ("thinking" if repetition_phase == "thinking" or
-                 thinking_is_open(text) else "output")
+        phase = (" while thinking" if repetition_phase == "thinking" or
+                 thinking_is_open(text) else "")
         raise IncompleteModelResponse(
-            f"Generation stopped because repetitive {phase} was detected. "
-            "The partial output has been preserved.",
+            f"The model kept repeating itself{phase} and was stopped before "
+            "it finished.",
             reason="repetition", finish_reason=finish_reason, raw_text=text,
         )
     if finish_reason == "length":

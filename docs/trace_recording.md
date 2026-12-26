@@ -259,6 +259,15 @@ No transcript or checkpoint format changes are required. Direct generation also 
 The editable wording is available from the project-type configuration and
 is not duplicated in this event.
 
+### Missing citations
+
+`answer.citations.added` lists the
+[citations added](answering_pipeline.md#missing-citations) to an answer that
+had none: for each one the `citation` number and the `match`, the share of the
+statement's distinctive words found in the passage. The event is not written
+if nothing was added; the turn parameter `added_citations` is then `0`, or
+absent if the answer was not compared.
+
 ### Compact context
 
 The existing direct-answer `generation.input.prepared` event contains an
@@ -515,11 +524,15 @@ visibility guarantees.
 
 The model output event may carry a `repetition` record with detector policy,
 phase, availability, generated-token observations, window counts and density.
+The policy gives the evidence of both phases: `patterns` and `density` while
+thinking, `answer_patterns` and `answer_density` elsewhere.
 A finish reason of `repetition` denotes an incomplete generation. Saved
 ordinary answers retain the corresponding `generation_repetition` metadata;
 individual tool-call observations remain in the full execution trace.
 Resolved detection flags are distinct from native sampling penalties. The
 observations refer to the recorded call, not the current model preferences.
+In a tool's own call, where answer detection is off by default, the input
+event gives `side_call_policy` as the origin of that setting.
 
 ## Related
 

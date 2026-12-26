@@ -226,6 +226,7 @@ from kilin.chat import (
     ChatSession,
 )
 from kilin.chunking import Chunk, chunk_source_units
+from kilin._citation_matching import add_missing_citations, citation_start
 from kilin._evidence_provenance import (
     _chunk_evidence, _coordinate_identity, _exact_evidence_identity,
     _html_as_code, _located_text,
@@ -553,17 +554,24 @@ _MAX_EVIDENCE_CHECK_CHARACTERS: Final[int] = require_default_int(
 _MAX_EXPANDED_RESULTS: Final[int] = require_default_int(
     _RAG_DEFAULTS, "MAX_EXPANDED_RESULTS", "RAG"
 )
+# Share of a statement's distinctive words that a passage must contain to be
+# cited in an answer without citations; 0 adds none.
+_CITATION_MIN_MATCH: Final[float] = require_default_number(
+    _RAG_DEFAULTS, "CITATION_MIN_MATCH", "RAG", allow_zero=True
+)
+if _CITATION_MIN_MATCH > 1:
+    raise ValueError("RAG.CITATION_MIN_MATCH cannot exceed 1.")
 # A citation group in an answer, such as "[2]" or "[1, 3]".
 _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
     r"\[(\d+(?:\s*,\s*\d+)*)\]"
 )
 # The separator between numbers inside one citation group.
 _CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
-# A citation written with a word, such as "[source 3]" or
+# A citation written with a word, such as "[source 3]", "[Citation 1]" or
 # "[Sources 3 and 6]". Normalize these only when a number is supplied.
 _WORDED_CITATION: Final[re.Pattern[str]] = re.compile(
-    r"\[\s*(?:sources?|src)\s*:?\s*"
-    r"(\d+(?:\s*(?:,|and|&)\s*(?:sources?\s*)?\d+)*)\s*\]",
+    r"\[\s*(?:sources?|src|citations?)\s*:?\s*"
+    r"(\d+(?:\s*(?:,|and|&)\s*(?:(?:sources?|citations?)\s*)?\d+)*)\s*\]",
     re.IGNORECASE,
 )
 
@@ -579,13 +587,33 @@ def _incomplete_answer(error: IncompleteModelResponse) -> str:
     Returns
     -------
     str
-        A nonempty answer suitable for display and a saved checkpoint.
+        A nonempty answer suitable for display and a saved checkpoint. After
+        a repetition stop, it names the section of the app that shows the
+        retained text, and what can be changed: the same question with the
+        same settings would mostly repeat itself again.
 
     """
 
     if error.reason == "repetition":
-        return (f"{error} No reliable result was produced. "
-                "You can change the generation settings or retry manually.")
+        if thinking_is_open(error.raw_text):
+            kept = (
+                "Its thinking so far is under **Thinking from incomplete "
+                "generation**. " if extract_thinking(error.raw_text) else ""
+            )
+            return (
+                f"{error} {kept}Ask again with thinking off, ask for less at "
+                "once, or choose a higher effort level."
+            )
+        kept = (
+            "The text written so far is under **Partial answer from "
+            "incomplete generation**. It is an unchecked draft, and later "
+            "answers do not use it. " if strip_thinking(error.raw_text)
+            else ""
+        )
+        return (
+            f"{error} {kept}For a complete answer, ask for less at once or "
+            "choose a higher effort level."
+        )
     return (
         f"This operation could not be completed. {error} "
         "No reliable result was produced; this is not a finding that "
@@ -1900,7 +1928,8 @@ class RAGSession:
             The resolved instruction is saved with the turn.
         token_callback: Callable[[str], None] | None, optional
             Receives answer text pieces as they are generated, for live
-            display; see ``ChatSession.reply``. Defaults to ``None``.
+            display; see ``ChatSession.reply``. Show the returned answer at
+            the end: citations can be added to it. Defaults to ``None``.
         retrieval_query: str | None, optional
             Text to search with instead of the question, such as a follow-up
             rewritten to stand alone. The question itself is still answered.
@@ -1970,8 +1999,10 @@ class RAGSession:
         can still propagate after commit.
         Citation identifiers are checked once after generation against
         this turn's evidence. Invalid identifiers are recorded without
-        changing the answer or retrying generation. The content of claims
-        is not checked. History and evidence have no aggregate token guard.
+        changing the answer or retrying generation. A direct answer that has
+        evidence but no citation gets the numbers of the passages whose words
+        it repeats. The content of claims is not checked. History and
+        evidence have no aggregate token guard.
 
         """
 
@@ -3613,6 +3644,23 @@ class RAGSession:
                     effective["temperature_effective"] = (
                         result.resolved_settings.temperature
                     )
+                # An incomplete answer keeps no evidence, and a project type
+                # can switch the citation instruction off: both are left
+                # alone.
+                conditions = dict((*active, *active_guidance))
+                if "evidence_available" in conditions or (
+                    "evidence_available" not in dict(instructions.conditional)
+                ):
+                    answer, added = self._add_missing_citations(
+                        answer, evidence,
+                        instructions="\n".join(filter(None, (
+                            system_prompt, resolved_guidance,
+                            *(text for _, text in active_guidance),
+                        ))),
+                        trace_turn_id=turn_id,
+                    )
+                    if added is not None:
+                        effective["added_citations"] = added
 
             # The coverage notice is deterministic, not an assertion made
             # by the model. Stream it after the model's answer when needed.
@@ -3627,8 +3675,8 @@ class RAGSession:
                 remainder = citation_stream.finish()
                 if remainder:
                     token_callback(remainder)
-            # Only citation formatting is corrected; never modify or retry
-            # the answer when the model cites unavailable evidence.
+            # Only citation formatting is corrected here; never modify or
+            # retry the answer when the model cites unavailable evidence.
             answer = _numbered_citations(answer)
             invalid = _invalid_citations(answer, evidence)
             if invalid:
@@ -8788,6 +8836,57 @@ class RAGSession:
         return side_reply(
             self.chat_session, system, prompt, max_new_tokens=max_new_tokens
         )
+
+    def _add_missing_citations(
+        self: RAGSession,
+        answer: str,
+        evidence: tuple[Evidence, ...],
+        *,
+        instructions: str,
+        trace_turn_id: str | None,
+    ) -> tuple[str, int | None]:
+        """Cite the passages that an answer without citations repeats.
+
+        Parameters
+        ----------
+        answer: str
+            Complete answer, possibly with thinking.
+        evidence: tuple[Evidence, ...]
+            Evidence shown for this answer.
+        instructions: str
+            Instructions of the answer, which can ask for its citations in
+            separate evidence notes.
+        trace_turn_id: str | None
+            Turn identifier for the trace event.
+
+        Returns
+        -------
+        tuple[str, int | None]
+            The answer, changed only by added citations, and how many were
+            added. None if the answer was left alone, because it has a
+            citation or no place for one.
+
+        """
+
+        answer = _numbered_citations(answer)
+        thinking, tag, text = answer.rpartition("</think>")
+        start = citation_start(text, instructions)
+        if start is None or not evidence or not _CITATION_MIN_MATCH:
+            return answer, None
+        text, added = add_missing_citations(
+            text, evidence, start=start, min_match=_CITATION_MIN_MATCH,
+        )
+        if added:
+            getattr(self, "trace", NullTraceLogger()).emit(
+                "answer.citations.added",
+                component="rag",
+                data={"citations": [
+                    {"citation": citation, "match": round(match, 2)}
+                    for citation, match in added
+                ]},
+                turn_id=trace_turn_id,
+            )
+        return thinking + tag + text, len(added)
 
     def _new_chat_session(
         self: RAGSession, model_id: str, *, trace: TraceSink | None = None,
