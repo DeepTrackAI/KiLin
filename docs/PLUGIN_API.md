@@ -214,11 +214,10 @@ about the answers, such as their language. It is empty if there are none.
 Compact chat context is a direct-answer feature, not a tool callback
 capability. Enabling `history.compact_context` does not add excerpts to
 `ToolRequest`, `instruct()`, `ask_model()`, `write()`, `ask_router()` or
-`ask_check()`. The existing `ToolRequest.text` and `earlier` lineage
-remain unchanged. Do not copy the direct-answer section into tool prompts,
-including final synthesis; tool-specific conditional final guidance also
-remains unchanged. This keeps parser inputs, evidence authorization and
-tool-owned prompt budgets independent of optional prior-chat context.
+`ask_check()`, nor to `ToolRequest.text` and `earlier`. Do not copy the
+direct-answer section into tool prompts, including final synthesis. This keeps
+parser inputs, evidence authorization and tool-owned prompt budgets independent
+of optional prior-chat context.
 
 Optional callbacks may be `None` in notebooks or headless tests. A tool must
 handle their absence according to the documented operation rather than assume
@@ -262,7 +261,7 @@ The immutable source-view records and these functions are exported from
 | `capture_source_inventory(inspection, index_state, indexed, index_generation)` | Capture the host's coherent physical selection and index identities. |
 | `resolve_source_view(inspection, inventory, policy, scope)` | Validate against accepted project vocabulary and selected membership; resolve one-hop views without I/O. |
 | `validate_source_view(view, inspection, inventory, policy, scope)` | Compare with current supplied state; raise `SourceViewConflict` on incompatible or stale views. |
-| `read_source_bytes(project_root, source_root, view, path)` | Read a permitted selected file and verify its captured digest, preserving the existing workspace raw-read boundary. |
+| `read_source_bytes(project_root, source_root, view, path)` | Read a permitted selected file and verify its captured digest, within the workspace's boundary for raw reads. |
 | `group_coverage(group, passages)` | Derive physical group representation from original returned chunks. |
 
 See [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
@@ -288,7 +287,7 @@ original passages consume the hard global passage and estimated-token
 budgets only once. `groups` reports represented physical members, lookup
 membership, unavailable members and actual anchor representation; coverage
 counts evidence-bearing groups and anchors separately.
-The result carries its resolved view. New scoped tools obtain services
+The result carries its resolved view. Scoped tools obtain services
 through `require_source_services(context, policy, scope)`. The host captures
 one generation lazily and resolves all subsequent views for that tool run
 against it. For example:
@@ -304,25 +303,25 @@ for path in citing.view.lookup:
     data = citing.read_bytes(path)
 ```
 
-This example assumes the project accepts `bibliography_for` and `manuscript`
-is an eligible relative `Path`. The returned `ToolSourceServices` exposes
-`view`, immutable `chunks`, `files` (including unindexed members), scoped
-`rank(text)`, `retrieve(request)`, `card(path)`, `read_bytes(path)` and
-`validate()`. Construct bounded requests with `view=services.view` to
-inherit the exact scope; the host rejects scope changes. Query embeddings
-are reused across views within one run. Raw views cannot rank or retrieve
-passages. Cards are available only for eligible independent anchors, and
-lookup-only members are not document ranking evidence. `read_bytes` verifies the captured
-content digest and existing workspace containment. The optional
-`read_pdf_text(path)` service exposes the verified cached text and page
-records for an OCR-aware PDF generation, or None for native-only indexes.
-It never initiates recognition; incompatible cached text requires a source
-refresh. Hosts without the optional callback remain supported. Validate
-before saving derived output. Changed operation identities cause an explicit conflict.
-When the host supplies `context.validate_publication`, invoke it after
-staging file contents and immediately before making the file visible.
-This augments view validation with a fresh content check on systems with
-unreliable change timestamps. The callback is independent of the GUI.
+This example assumes the project accepts `bibliography_for` and `manuscript` is
+an eligible relative `Path`. The returned `ToolSourceServices` exposes `view`,
+immutable `chunks`, `files` (including unindexed members), scoped `rank(text)`,
+`retrieve(request)`, `card(path)`, `read_bytes(path)` and `validate()`.
+Construct bounded requests with `view=services.view` to inherit the exact
+scope; the host rejects scope changes. Query embeddings are reused across views
+within one run. Raw views cannot rank or retrieve passages. Cards are available
+only for eligible independent anchors, and lookup-only members are not document
+ranking evidence. `read_bytes` verifies the captured content digest and that
+the file is in the workspace. The optional `read_pdf_text(path)` service
+exposes the verified cached text and page records for an OCR-aware PDF
+generation, or None for native-only indexes. It never initiates recognition;
+incompatible cached text requires a source refresh. A host can lack this
+callback. Validate before saving derived output. Changed operation identities
+cause an explicit conflict. When the host supplies
+`context.validate_publication`, invoke it after staging file contents and
+immediately before making the file visible. This augments view validation with
+a fresh content check on systems with unreliable change timestamps. The
+callback is independent of the GUI.
 
 Tool evidence may include the source-owned `pdf_extraction` record for a
 physical PDF page. Supply its original `page`, `kind="pdf_page"`, and
@@ -347,8 +346,8 @@ so their JSON settings do not have the same empty-role semantics as direct
 `SourcePolicy` construction. Empty relation tuples disable expansion.
 Missing scoped services are errors, not permission to fall back to
 `context.rank()`.
-The original `chunks`, `rank`, `source_files` and related inventory services
-remain available for tools intentionally working on physical inventory.
+`chunks`, `rank`, `source_files` and the related inventory services are for
+tools that intentionally work on the physical inventory.
 Do not scan the project or open metadata independently from a tool to
 invent an operation snapshot.
 These APIs preserve correctness of selection and provenance, not security
@@ -442,7 +441,6 @@ Do not scan another tool's namespace or fall back to packaged files when a
 user-owned template is missing. Tool-specific formats are not restricted to
 Markdown. Other workspace resource categories follow their own documented
 contracts.
-
 
 ## Catalog access and initialization
 
@@ -694,14 +692,13 @@ modified by installation, updates or removal.
 
 Open **Settings > Plugins**, above the project-specific settings tabs. This
 application-level section is available before creating a workspace or loading
-models. The existing project Tools tab continues to edit the settings of tools
-used by that project, not the installed plugins. The Plugins section displays
-bundled and user entries separately, including unavailable definitions,
-implementation versions, API or schema generations, captured digests,
-required tools and diagnostics. Bundled
-entries are read-only; a conflicting user copy is shown separately and can be
-removed. Refresh reads the current catalog and durable operation queue, not a
-hot-reloaded catalog.
+models. The **Tools** tab of a project edits the settings of tools used by that
+project, not the installed plugins. The Plugins section displays bundled and
+user entries separately, including unavailable definitions, implementation
+versions, API or schema generations, captured digests, required tools and
+diagnostics. Bundled entries are read-only; a conflicting user copy is shown
+separately and can be removed. Refresh reads the current catalog and durable
+operation queue, not a hot-reloaded catalog.
 
 Choose a tool package folder or project-type JSON file. Selection alone does
 not import the candidate or change installed files. **Check structure** checks
@@ -748,11 +745,10 @@ of the behavior of arbitrary code or external dependencies.
 Every `gui.project.configuration.effective` observation also records
 `plugins`, with the captured `project_type` identity and a mapping `tools`
 from configured tool IDs to their identities. This includes tools that have
-not yet executed. The existing compact configuration-reference digest covers
-this field; equal snapshots can be referenced, while changed plugin bytes
-produce a new full observation. No new trace format or workspace manifest is
-required. The tool execution span and saved turn parameters still record the
-selected implementation, not just the set of available plugins.
+not yet executed. The compact configuration-reference digest covers this
+field; equal snapshots can be referenced, while changed plugin bytes produce a
+new full observation. The tool execution span and saved turn parameters record
+the selected implementation, not just the set of available plugins.
 
 [System testing](system_testing.md) separates historical inspection from
 fresh execution. Validation, comparison, and retained-replay receipt reading
@@ -789,7 +785,6 @@ system-testing restrictions on persistent configuration changes remain in
 force. See the [plugin provenance tests](../tests/kilin/system_testing/test__plugin_provenance.py)
 for deterministic external-plugin execution, replay and offline inspection.
 
-
 ## Verification
 
 The authoring boundary has fresh-interpreter tests in
@@ -799,16 +794,10 @@ failed and recursive initialization, identifier validation, and descriptor
 execution using the public interface. The
 [registration tests](../tests/kilin/tools/test__registration.py) additionally
 check bundled descriptors, optional resources, discovery and relocation.
-The [management tests](../tests/kilin/plugins/test__management.py) exercise
-trusted staging, pending operations, multiple processes, lazy resources,
-crash recovery and declarative type installation.
-
-For a stacked feature branch, run both complete repository test runners
-(`python -m pytest` and `python -m tests`) against the exact head. Run the
-existing Python tests and Distribution package workflows on that branch via
-their manual dispatch if normal pull-request triggers do not cover the stack
-base; verify the reported head SHA. Native and model-dependent checks remain
-subject to their documented environments.
+The [tests of `kilin.plugins`](../tests/kilin/plugins/) exercise discovery,
+validation, trusted staging, pending operations, multiple processes, lazy
+resources, crash recovery, declarative type installation, versions and the
+[example pack](../examples/plugins/README.md).
 
 ## Related
 
