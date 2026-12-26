@@ -2,8 +2,8 @@
 
 "From now on, all lengths are in micrometres." and "Remember that the boat is
 in Vadstena." are meant for more than one answer. This module finds such
-sentences in a message. Like the other wordings that KíLín recognizes, these
-are English ones. Nothing is read but the message, and no model is called.
+sentences in a message, with the wordings of the language in
+``kilin.languages``. Nothing is read but the message, and no model is called.
 
 A sentence is something to remember if it says so rather explicitly:
 

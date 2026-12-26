@@ -4,7 +4,7 @@
 the laser?" ask for what was said, not for what the documents say. The saved
 turns answer them without a model. This module tells which kind of question a
 message is, whether it means this chat or the whole project, and which topic it
-names. Like the other wordings that KíLín recognizes, these are English ones.
+names. The wordings are those of the language in ``kilin.languages``.
 
 A question needs one of these signs:
 

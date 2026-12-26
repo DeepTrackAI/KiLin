@@ -14,9 +14,12 @@ Key Features
 
 Module Structure
 ----------------
+- ``has_document_antecedent``: whether a request points back to a document.
+- ``is_output_revision``: whether a request only revises the last answer.
 - ``DocumentResolution``: typed outcome of a documentary request.
-- ``resolve_documents``: shared deterministic selection and router fallback.
+- ``DocumentResolutionError``: a request that gives no source scope.
 - ``recorded_operands``: validate saved antecedent metadata.
+- ``resolve_documents``: shared deterministic selection and router fallback.
 
 Examples
 --------
@@ -161,13 +164,32 @@ class DocumentResolution:
         return self.status in ("project", "restricted", "preferred")
 
     def scope(self) -> SourceScope:
-        """Return a positive scope; never widen a negative decision."""
+        """Return a positive scope; never widen a negative decision.
+
+        Returns
+        -------
+        SourceScope
+            The whole project, or the documents of the decision.
+
+        Raises
+        ------
+        DocumentResolutionError
+            If the decision is negative.
+
+        """
         if not self.resolved:
             raise DocumentResolutionError(self)
         return SourceScope(self.status, self.paths)
 
     def message(self) -> str:
-        """Return a deterministic request for clarification or recovery."""
+        """Return a deterministic request for clarification or recovery.
+
+        Returns
+        -------
+        str
+            What is unclear or missing, and what the user can do about it.
+
+        """
         names = ", ".join(path.as_posix() for path in self.paths)
         if self.status == "unavailable":
             return f"{self.reason} {_TEXTS.SELECT_SOURCE}"
@@ -259,7 +281,7 @@ def _unique(paths: Sequence[Path]) -> tuple[Path, ...]:
 
     Parameters
     ----------
-    paths: sequence of pathlib.Path
+    paths: Sequence[pathlib.Path]
         Operand identities, potentially repeated across mentions.
 
     Returns
@@ -298,18 +320,19 @@ def _mentions(
     ----------
     question: str
         Actual request, not the expanded retrieval text.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         Current and known inactive source identities.
-    cards: mapping
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
         Accepted source-identifying metadata.
     authors: bool
         Permit author-prefix inference for documentary requests.
 
     Returns
     -------
-    tuple
-        Normalized wording and ordered spans with alternative paths and
-        mention kind. An unmatched explicit operand has no alternatives.
+    tuple[str, list[tuple[int, int, tuple[pathlib.Path, ...], str]]]
+        Normalized wording and ordered spans, each with its start, its end,
+        the alternative paths, and ``named`` or ``described``. An unmatched
+        explicit operand has no alternatives.
 
     """
     text = _normalize(question)
@@ -402,22 +425,23 @@ def _antecedent(
     ----------
     request: ToolRequest
         Request including its eligible earlier turns.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         Current and known inactive source identities.
-    cards: mapping
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
         Accepted document-identifying metadata.
     authors: bool
         Whether author-prefix inference is enabled.
     allow_set: bool, optional
-        Accept a previously resolved set of exact operands. Without a
-        successful saved resolution, multiple paths might be alternatives
-        or incidental evidence, not an established set.
+        Accept several documents, if the earlier turn saved them as its
+        operands. Otherwise they can be alternatives or incidental evidence.
+        Defaults to ``False``.
     comparison: bool, optional
         The request refers to an earlier comparison. Turns that asked for
         a comparison precede nearer turns about one of its documents.
+        Defaults to ``False``.
     first: bool, optional
         With ``comparison``, take the earliest such turn ("our first
-        comparison") instead of the nearest.
+        comparison") instead of the nearest. Defaults to ``False``.
 
     Returns
     -------
@@ -491,24 +515,27 @@ def resolve_documents(
     ----------
     request: ToolRequest
         Original wording and eligible earlier turns.
-    ask_router: callable
-        Existing router fallback for unanchored topical follow-ups. SAME
+    ask_router: Callable[[str, str, int], str]
+        Asks the router model about a follow-up that names no document. SAME
         keeps the earlier document; ALL, or DIFFERENT (another, unnamed
         document), searches the project; any other reply asks.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         All known spellings, including inactive sources.
-    selected: sequence of pathlib.Path, optional
-        Current source selection, excluding inactive identities.
-    eligible: sequence of pathlib.Path, optional
-        Policy-eligible operands within the current selection.
-    cards: mapping, optional
-        Accepted identifying metadata, not content passages.
+    selected: Sequence[pathlib.Path] | None, optional
+        Current source selection, excluding inactive identities. Defaults to
+        ``None``, for all known ones.
+    eligible: Sequence[pathlib.Path] | None, optional
+        Policy-eligible operands within the current selection. Defaults to
+        ``None``, for all selected ones.
+    cards: Mapping[pathlib.Path, Mapping[str, str]] | None, optional
+        Accepted identifying metadata, not content passages. Defaults to
+        ``None``, for none.
     authors: bool, optional
-        Enable author-prefix inference.
+        Enable author-prefix inference. Defaults to ``True``.
     route: bool, optional
-        Enable the topical follow-up router fallback.
+        Whether the router model may be asked. Defaults to ``True``.
     allow_revision: bool, optional
-        Recognize standalone answer revisions.
+        Recognize standalone answer revisions. Defaults to ``True``.
 
     Returns
     -------
@@ -637,9 +664,9 @@ def resolve_documents(
             request, known, cards, authors, allow_set=set_back,
             comparison=result_back, first=first,
         )
-        # A generic plural can still mean the project. Without an
-        # established set, preserve that existing interpretation, but
-        # never widen an explicit reference to a prior comparison.
+        # A generic plural ("these papers") means the project, unless an
+        # earlier turn has a set of documents. An explicit reference to an
+        # earlier comparison is never widened.
         if set_back and plural_back and not result_back and (
             not earlier.resolved or len(earlier.paths) < 2
         ):
