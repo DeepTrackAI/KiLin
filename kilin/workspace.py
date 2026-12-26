@@ -994,14 +994,15 @@ def _prepare_sources_workspace(
             with reconciliation:
                 for source, record, files, selection in imports:
                     destination = source_root / record["name"]
-                    copied, preserved = [], []
+                    copied: list[str] = []
+                    preserved: list[str] = []
                     try:
-                        copied, preserved = _copy_source(
+                        _copy_source(
                             source, destination, files, kind=record["kind"],
                             replace_existing=replace_existing,
                             on_create=(journal.note if journal is not None
                                        else None),
-                            progress=(copied, preserved),
+                            copied=copied, preserved=preserved,
                         )
                     except BaseException as error:
                         if journal is None and (copied or preserved):
@@ -1092,6 +1093,8 @@ def _record_import(
             relative for relative in inventory
             if _is_regular_snapshot(destination, relative)
         )
+    if record not in records:
+        records.append(record)
     try:
         _stamp_copies(record, destination, copied)
     except OSError as error:
@@ -1101,15 +1104,11 @@ def _record_import(
         record["stamps"] = {name: stamp for name, stamp in
                             record["stamps"].items()
                             if name in unchanged}
-        if record not in records:
-            records.append(record)
         try:
             _write_records(manifest, records)
         except OSError as failure:
             error.add_note(f"Partial import provenance failed: {failure!r}")
         raise
-    if record not in records:
-        records.append(record)
     _write_records(manifest, records)
 
 
@@ -1326,10 +1325,11 @@ def _copy_source(
     selected_files: Sequence[str],
     *,
     kind: Literal["file", "folder"],
-    replace_existing: bool = False,
-    on_create: Callable[[Path], None] | None = None,
-    progress: tuple[list[str], list[str]] | None = None,
-) -> tuple[list[str], list[str]]:
+    replace_existing: bool,
+    on_create: Callable[[Path], None] | None,
+    copied: list[str],
+    preserved: list[str],
+) -> None:
     """Copy a validated selection while protecting existing snapshots.
 
     Parameters
@@ -1342,18 +1342,15 @@ def _copy_source(
         Preflighted filenames relative to the original source.
     kind: {"file", "folder"}
         Explicit source kind validated before the batch begins.
-    replace_existing: bool, optional
-        Replace existing regular snapshot files when True. Defaults to False.
-    on_create: Callable[[pathlib.Path], None] | None, optional
+    replace_existing: bool
+        Whether to replace existing regular snapshot files.
+    on_create: Callable[[pathlib.Path], None] | None
         Record newly created snapshot paths for first-creation rollback.
-    progress: tuple[list[str], list[str]] | None, optional
-        Caller-owned copied and preserved lists, recording actual successes
-        even if a later file copy fails.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        Original-relative filenames copied and preserved, respectively.
+    copied: list[str]
+        Receives the names of the copied files, one by one, so that the
+        caller knows them even if a later one fails.
+    preserved: list[str]
+        Receives in the same way the names of copies that stay as they are.
 
     Notes
     -----
@@ -1363,7 +1360,6 @@ def _copy_source(
 
     """
 
-    copied, preserved = progress if progress is not None else ([], [])
     if kind == "folder":
         if on_create is not None:
             on_create(destination)
@@ -1378,7 +1374,6 @@ def _copy_source(
             copied.append(relative)
         else:
             preserved.append(relative)
-    return copied, preserved
 
 
 def _copy_file(
