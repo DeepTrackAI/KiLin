@@ -19,7 +19,11 @@ from types import SimpleNamespace
 
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.sources import extract_source_units
-from tests.kilin.retrievals._support import source_file, source_unit
+from tests.kilin.retrievals._support import (
+    known_names,
+    source_file,
+    source_unit,
+)
 
 
 class TestCodeGraphNames(unittest.TestCase):
@@ -60,7 +64,7 @@ class TestCodeGraphNames(unittest.TestCase):
         """Resolve unique names, leave ambiguous names unchanged.
 
         """
-        known: dict[str, set[str]] = {}
+        known = known_names()
         cg._remember_name(known, "pkg.alpha")
         self.assertEqual(cg._resolve_name("alpha", known), "pkg.alpha")
         self.assertEqual(cg._resolve_name("missing", known), "missing")
@@ -73,7 +77,7 @@ class TestCodeGraphNames(unittest.TestCase):
         """Qualified suffixes and Python's scope lookup break ties.
 
         """
-        known: dict[str, set[str]] = {}
+        known = known_names()
         for name in (
             "pkg.py_ext.extract", "pkg.pdf_ext.extract",
             "pkg.match._candidate", "pkg.store._candidate",
@@ -117,7 +121,7 @@ class TestCodeGraphNames(unittest.TestCase):
     def test_a_module_does_not_hide_the_function_of_its_name(self) -> None:
         """Take the only candidate that is not the name as written."""
 
-        known: dict[str, set[str]] = {}
+        known = known_names()
         cg._remember_name(known, "helper")
         cg._remember_name(known, "pkg.helper")
         self.assertEqual(cg._resolve_name("helper", known), "pkg.helper")
@@ -127,7 +131,7 @@ class TestCodeGraphNames(unittest.TestCase):
     def test_an_attribute_of_another_class_is_not_guessed(self) -> None:
         """Leave ``self.close`` alone if its own class does not define it."""
 
-        known: dict[str, set[str]] = {}
+        known = known_names()
         for name in ("pkg.other.close", "pkg.other.Writer.close",
                      "pkg.store.Store.close"):
             cg._remember_name(known, name)
@@ -394,7 +398,11 @@ class TestCodeGraphLanguages(unittest.TestCase):
             },
             ".m": {},
         }
-        reachable = cg._reachable_names(known, ".m", {"py": ".py"})
+        reachable = cg._reachable_names(
+            known, ".m", {"py": ".py"}, qualified_targets={},
+            file_targets={"run.m": "run"}, caller=Path("run.m"),
+            entity_names=frozenset(),
+        )
         self.assertEqual(
             cg._resolve_name("py.pkg.real.smooth", reachable),
             "pkg.real.smooth",
@@ -438,9 +446,34 @@ class TestCodeGraphLanguages(unittest.TestCase):
         )
         self.assertIn(("lib.main.main", "lib.helper.helper"), calls)
 
+    def test_a_call_into_python_means_one_function_or_none(self) -> None:
+        """Prefer a function to the file of its name, and guess nothing."""
+
+        for names, expected in (
+            ({"smooth"}, "smooth"),
+            ({"lib.smooth"}, "lib.smooth"),
+            # "smooth.py" at the top holds its own function, or none.
+            ({"smooth", "smooth.smooth"}, "smooth.smooth"),
+            ({"smooth", "lib.smooth"}, "lib.smooth"),
+            ({"smooth", "smooth.smooth", "lib.smooth"}, "py.smooth"),
+            ({"lib.smooth", "pkg.smooth"}, "py.smooth"),
+            (set(), "py.smooth"),
+        ):
+            known = known_names()
+            known.prefixed["py"] = {"smooth": names}
+            known.prefixed_targets["py"] = {}
+            with self.subTest(names=names):
+                self.assertEqual(
+                    cg._resolve_name("py.smooth", known), expected,
+                )
+
     def test_resolution_never_changes_the_known_names(self) -> None:
         known = {".py": {"f": {"a.f"}}, ".m": {"f": {"b.f"}}}
-        names = cg._reachable_names(known, ".m", {"py": ".py"})
+        names = cg._reachable_names(
+            known, ".m", {"py": ".py"}, qualified_targets={},
+            file_targets={"run.m": "run"}, caller=Path("run.m"),
+            entity_names=frozenset(),
+        )
         names["f"].add("changed")
         self.assertEqual(known[".m"]["f"], {"b.f"})
         self.assertEqual(cg._resolve_name("py.a.f", names), "a.f")
@@ -1023,20 +1056,19 @@ class TestDistinctModuleNames(unittest.TestCase):
         relations_of = {
             py: {
                 cg.CodeRelation("pkg.utils.f", "calls", "helper"),
-                cg.CodeRelation("elsewhere.g", "calls", "pkg.utils.f"),
+                cg.CodeRelation("elsewhere.g", "calls", "pkg.utils:py.f"),
             },
             js: set(),
         }
         renamed, relations = cg._distinct_names(
-            files, entities, relations_of, {}
+            entities, relations_of, {}, cg._qualified_modules(files),
         )
         self.assertEqual({(e.name, e.path) for e in renamed}, {
             ("pkg.utils:py.f", py), ("helper", py), ("pkg.utils:js.f", js),
         })
         self.assertEqual(relations, {
             cg.CodeRelation("pkg.utils:py.f", "calls", "helper"),
-            # A source the file does not define stays as written; the
-            # target the file defines is qualified.
+            # A source the file does not define stays as written.
             cg.CodeRelation("elsewhere.g", "calls", "pkg.utils:py.f"),
         })
 

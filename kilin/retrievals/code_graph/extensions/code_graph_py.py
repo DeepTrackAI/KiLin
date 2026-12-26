@@ -56,6 +56,7 @@ import re
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources.sources import SourceFile
@@ -71,7 +72,7 @@ _CONSTANT_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return code relationships found in one Python source file.
 
@@ -79,7 +80,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         Python source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve short names.
 
     Returns
@@ -190,7 +191,7 @@ class _Visitor(ast.NodeVisitor):
     ----------
     module: str
         Qualified module name derived from the repository-relative source path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known-name mapping used to resolve unambiguous local entity references.
 
     Methods
@@ -221,7 +222,7 @@ class _Visitor(ast.NodeVisitor):
     def __init__(
         self: "_Visitor",
         module: str,
-        known: dict[str, set[str]],
+        known: _ReachableNames,
     ) -> None:
         """Initialize the module scope and relation accumulator.
 
@@ -230,7 +231,7 @@ class _Visitor(ast.NodeVisitor):
         module: str
             Qualified module name derived from the repository-relative source
             path.
-        known: dict[str, set[str]]
+        known: _ReachableNames
             Known-name mapping used to resolve unambiguous local entity
             references.
 

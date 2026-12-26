@@ -54,6 +54,7 @@ from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
     _file_reference,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources.sources import SourceFile
@@ -138,7 +139,7 @@ class _MarkupLinks(HTMLParser):
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return the scripts one HTML page loads and the functions it calls.
 
@@ -146,7 +147,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         HTML source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve function names.
 
     Returns

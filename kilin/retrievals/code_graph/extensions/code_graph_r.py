@@ -54,6 +54,7 @@ from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
     _file_reference,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources import source_kinds as kinds
@@ -160,7 +161,7 @@ def _source_masks(text: str) -> tuple[str, str]:
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return code relationships found in one R source file.
 
@@ -168,7 +169,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         R source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve short names.
 
     Returns
@@ -244,7 +245,7 @@ def extract_code_relations(
 
 
 def _sourced_module(
-    path: object, location: str, known: dict[str, set[str]]
+    path: object, location: str, known: _ReachableNames
 ) -> str | None:
     """Return the graph name of a file run with ``source``.
 
@@ -254,7 +255,7 @@ def _sourced_module(
         Repository path of the file that runs it.
     location: str
         Path written in ``source("...")``.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities, used to tell which reading names a file.
 
     Returns
@@ -271,14 +272,7 @@ def _sourced_module(
         normalized = posixpath.normpath((base / location).as_posix())
         if not normalized.startswith(".."):
             readings.append(PurePosixPath(normalized))
-    targets = getattr(known, "file_targets", None)
-    if targets is not None:
-        for reading in readings:
-            if reading.as_posix() in targets:
-                return _file_reference(reading, known)
-    else:
-        for reading in readings:
-            module = _module_name(reading)
-            if module in known.get(module.rsplit(".", 1)[-1], set()):
-                return module
+    for reading in readings:
+        if reading.as_posix() in known.file_targets:
+            return _file_reference(reading, known)
     return _file_reference(readings[0], known) if readings else None

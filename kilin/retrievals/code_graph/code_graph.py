@@ -118,8 +118,8 @@ class _ReachableNames(dict[str, set[str]]):
         self.prefixed: dict[str, dict[str, set[str]]] = {}
         self.prefixed_targets: dict[str, dict[str, set[str]]] = {}
         self.plain_targets: dict[str, set[str]] = {}
-        self.file_targets: dict[str, str] | None = None
-        self.caller_module: str | None = None
+        self.file_targets: dict[str, str] = {}
+        self.caller_module = ""
         self.entity_names: frozenset[str] = frozenset()
 
 
@@ -147,10 +147,10 @@ def _reachable_names(
     language: str,
     calls_into: dict[str, str],
     *,
-    qualified_targets: dict[str, dict[str, set[str]]] | None = None,
-    file_targets: dict[str, str] | None = None,
-    caller: Path | None = None,
-    entity_names: frozenset[str] = frozenset(),
+    qualified_targets: dict[str, dict[str, set[str]]],
+    file_targets: dict[str, str],
+    caller: Path,
+    entity_names: frozenset[str],
 ) -> _ReachableNames:
     """Return the names a file of one language can call.
 
@@ -164,15 +164,14 @@ def _reachable_names(
         The extension's ``CALLS_INTO``: for each prefix written before a
         call into another language, that language's file type; an empty
         prefix means plain calls.
-    qualified_targets: dict[str, dict[str, set[str]]] | None, optional
+    qualified_targets: dict[str, dict[str, set[str]]]
         Per-language final identities of names in colliding files, keyed
-        by plain name. None when only spelling resolution is required.
-    file_targets: dict[str, str] | None, optional
-        Exact source paths mapped to final module names. None for callers
-        supplying only a name map.
-    caller: pathlib.Path | None, optional
+        by plain name.
+    file_targets: dict[str, str]
+        Exact source paths mapped to final module names.
+    caller: pathlib.Path
         File producing the relations, for lexical local-call resolution.
-    entity_names: frozenset[str], optional
+    entity_names: frozenset[str]
         Final graph entity names, to keep unresolved references distinct.
 
     Returns
@@ -185,24 +184,19 @@ def _reachable_names(
     names = _ReachableNames()
     names.file_targets = file_targets
     names.entity_names = entity_names
-    if caller is not None and file_targets is not None:
-        names.caller_module = file_targets.get(caller.as_posix())
+    names.caller_module = file_targets[caller.as_posix()]
     plain = [language] + [
         other for prefix, other in calls_into.items() if not prefix
     ]
     for other in plain:
         for short_name, qualified in known.get(other, {}).items():
             names.setdefault(short_name, set()).update(qualified)
-        if qualified_targets is not None:
-            for name, targets in qualified_targets.get(other, {}).items():
-                names.plain_targets.setdefault(name, set()).update(targets)
+        for name, targets in qualified_targets.get(other, {}).items():
+            names.plain_targets.setdefault(name, set()).update(targets)
     for prefix, other in calls_into.items():
         if prefix:
             names.prefixed[prefix] = known.get(other, {})
-            if qualified_targets is not None:
-                names.prefixed_targets[prefix] = qualified_targets.get(
-                    other, {}
-                )
+            names.prefixed_targets[prefix] = qualified_targets.get(other, {})
     return names
 
 
@@ -433,8 +427,7 @@ def build_code_graph(
         relations_of.setdefault(source_file.path, set()).update(extracted)
 
     entities, relations = _distinct_names(
-        files, entities, relations_of, extensions, modules=modules,
-        resolved_calls=True,
+        entities, relations_of, extensions, modules,
     )
     # All identity fields participate in sorting to keep graph fingerprints
     # reproducible.
@@ -577,32 +570,24 @@ def _qualified_name(
 
 
 def _distinct_names(
-    files: list[SourceFile],
     entities: set[CodeEntity],
     relations_of: dict[Path, set[CodeRelation]],
     extensions: dict[Path, object],
-    *,
-    modules: dict[Path, str] | None = None,
-    resolved_calls: bool = False,
+    modules: dict[Path, str],
 ) -> tuple[set[CodeEntity], set[CodeRelation]]:
     """Qualify the names of files that would share a module name.
 
     Parameters
     ----------
-    files: list[SourceFile]
-        Source files of the graph.
     entities: set[CodeEntity]
         Entities with plain names.
     relations_of: dict[pathlib.Path, set[CodeRelation]]
-        Relations with plain names, by the file that produced them.
+        Relations with plain sources, by the file that produced them. The
+        targets of calls and inheritance have their final names already.
     extensions: dict[pathlib.Path, object]
         Language hook of each file that has one.
-    modules: dict[pathlib.Path, str] | None, optional
-        Precomputed qualified module identities.
-    resolved_calls: bool, optional
-        Calls and inheritance from language hooks already carry their
-        final target identities; do not reinterpret unresolved spellings.
-        False for a collection of plain relation records.
+    modules: dict[pathlib.Path, str]
+        Qualified module names of the colliding files.
 
     Returns
     -------
@@ -613,20 +598,17 @@ def _distinct_names(
 
     """
 
-    if modules is None:
-        modules = _qualified_modules(files)
-    colliding = set(modules)
     relations: set[CodeRelation] = set().union(*relations_of.values())
-    if not colliding:
+    if not modules:
         return entities, relations
 
-    defined: dict[Path, set[str]] = {path: set() for path in colliding}
+    defined: dict[Path, set[str]] = {path: set() for path in modules}
     for entity in entities:
         if entity.path in defined:
             defined[entity.path].add(entity.name)
 
     def target(relation: CodeRelation, path: Path) -> str:
-        """Qualify remaining plain targets only within plain reachability.
+        """Qualify the target of a relation unless it is final already.
 
         Parameters
         ----------
@@ -643,13 +625,13 @@ def _distinct_names(
         """
 
         name = relation.target
-        if resolved_calls and relation.relation in {"calls", "inherits"}:
+        if relation.relation in {"calls", "inherits"}:
             return name
-        calls_into = getattr(extensions.get(path), "CALLS_INTO", {})
-        if (relation.relation in {"contains", "calls", "inherits"}
-                and path in defined and name in defined[path]
-                and name != _module_name(path)):
+        if relation.relation == "contains":
             return _qualified_name(name, path, modules)
+        # What is imported or referenced can be in any file that the
+        # language reaches.
+        calls_into = getattr(extensions.get(path), "CALLS_INTO", {})
         reachable = {_language(path)} | {
             other for prefix, other in calls_into.items() if not prefix
         }
@@ -772,30 +754,26 @@ def _module_name(path: Path) -> str:
     return ".".join(path.with_suffix("").parts)
 
 
-def _file_reference(path: Path, known: dict[str, set[str]]) -> str:
+def _file_reference(path: Path, known: _ReachableNames) -> str:
     """Resolve a literal file reference against the exact selected path.
 
     Parameters
     ----------
     path: pathlib.Path
         Normalized repository-relative path written in the source.
-    known: dict[str, set[str]]
-        Reachable names, optionally with accepted physical file identities.
+    known: _ReachableNames
+        Names that the file can call, with the selected files.
 
     Returns
     -------
     str
-        The final module name, the literal path when it is not selected,
-        or the plain module name for a spelling-only extension caller.
+        The final module name, or the literal path when it is not selected.
 
     """
 
-    targets = getattr(known, "file_targets", None)
-    if targets is None:
-        return _module_name(path)
     spelling = path.as_posix()
-    if spelling in targets:
-        return targets[spelling]
+    if spelling in known.file_targets:
+        return known.file_targets[spelling]
     return _unresolved_reference(spelling, known)
 
 
@@ -814,17 +792,15 @@ def _remember_name(known: dict[str, set[str]], name: str) -> None:
     known.setdefault(name.split(".")[-1], set()).add(name)
 
 
-def _unresolved_reference(
-    name: str, known: dict[str, set[str]],
-) -> str:
+def _unresolved_reference(name: str, known: _ReachableNames) -> str:
     """Keep an unresolved spelling from becoming an accidental edge.
 
     Parameters
     ----------
     name: str
         Original reference with no uniquely resolved physical target.
-    known: dict[str, set[str]]
-        Reachable names and, for graph construction, final entity names.
+    known: _ReachableNames
+        Names that the file can call, with the final entity names.
 
     Returns
     -------
@@ -834,14 +810,74 @@ def _unresolved_reference(
 
     """
 
-    names = getattr(known, "entity_names", frozenset())
-    while name in names:
+    while name in known.entity_names:
         name = f"unresolved:{name}"
     return name
 
 
+def _candidates(name: str, known: dict[str, set[str]]) -> set[str]:
+    """Return the known names that end like a reference.
+
+    Parameters
+    ----------
+    name: str
+        Reference as it is written.
+    known: dict[str, set[str]]
+        Qualified names of one language, by their last part.
+
+    Returns
+    -------
+    set[str]
+        Names with the same last part. A file named after the function that
+        it defines (MATLAB's helper.m) is left out, since a call means the
+        function.
+
+    """
+
+    leaf = name.rsplit(".", 1)[-1]
+    names = known.get(leaf, set())
+    return {found for found in names if f"{found}.{leaf}" not in names}
+
+
+def _prefixed_target(
+    prefix: str, name: str, known: _ReachableNames,
+) -> str | None:
+    """Return the entity of another language that a call means.
+
+    Parameters
+    ----------
+    prefix: str
+        What the caller's language writes before such a call (``py``).
+    name: str
+        Rest of the call.
+    known: _ReachableNames
+        Names that the file can call.
+
+    Returns
+    -------
+    str | None
+        Final name of the entity, or None unless there is exactly one. A
+        name with a module must be the end of the entity's name: the same
+        function in an unrelated module is not enough.
+
+    """
+
+    found = {
+        candidate for candidate in _candidates(name, known.prefixed[prefix])
+        if candidate == name or candidate.endswith(f".{name}")
+    }
+    if "." not in name and len(found) > 1:
+        # A file of this name at the top is not what is called.
+        found.discard(name)
+    if len(found) != 1:
+        return None
+    resolved, = found
+    targets = known.prefixed_targets[prefix].get(resolved, {resolved})
+    return next(iter(targets)) if len(targets) == 1 else None
+
+
 def _plain_target(
-    reference: str, candidate: str, known: dict[str, set[str]],
+    reference: str, candidate: str, known: _ReachableNames,
     scope: str | None, module: str | None,
 ) -> str:
     """Preserve the physical identity of a resolved plain-language name.
@@ -852,8 +888,8 @@ def _plain_target(
         Original reference before plain-name lookup.
     candidate: str
         Name selected by the spelling resolver.
-    known: dict[str, set[str]]
-        Reachable names and optional final target identities.
+    known: _ReachableNames
+        Names that the file can call, with their final names.
     scope: str | None
         Enclosing lexical scope of the reference.
     module: str | None
@@ -867,15 +903,14 @@ def _plain_target(
 
     """
 
-    targets = getattr(known, "plain_targets", {}).get(candidate)
+    targets = known.plain_targets.get(candidate)
     if targets is None:
         return candidate
     if len(targets) == 1:
         return next(iter(targets))
     # A direct lexical call can resolve to its own file; an explicitly
     # dotted module reference cannot select a physical file by spelling.
-    local_module = getattr(known, "caller_module", None)
-    if local_module is not None and module and scope:
+    if module and scope:
         parent = candidate.rsplit(".", 1)[0]
         local = (
             "." not in reference and parent == module
@@ -884,7 +919,7 @@ def _plain_target(
             and scope.startswith(f"{parent}.")
         )
         if local and candidate.startswith(f"{module}."):
-            qualified = local_module + candidate[len(module):]
+            qualified = known.caller_module + candidate[len(module):]
             if qualified in targets:
                 return qualified
     return _unresolved_reference(reference, known)
@@ -892,7 +927,7 @@ def _plain_target(
 
 def _resolve_name(
     name: str,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
     scope: str | None = None,
     module: str | None = None,
 ) -> str:
@@ -902,8 +937,8 @@ def _resolve_name(
     ----------
     name: str
         Name to register or resolve using the known-entity map.
-    known: dict[str, set[str]]
-        Mapping from recognized names to candidate qualified entity names.
+    known: _ReachableNames
+        Names that the file can call.
     scope: str | None, optional
         Qualified name of the entity containing the reference, such as
         ``pkg.module.Class.method``. Defaults to ``None`` (no scope rule).
@@ -941,45 +976,11 @@ def _resolve_name(
     """
 
     first, _, rest = name.partition(".")
-    other = getattr(known, "prefixed", {}).get(first) if rest else None
-    if other is not None:
-        if "." in rest:
-            # A qualified cross-language call must not fall back to the
-            # only function with the same leaf in an unrelated module.
-            leaf = rest.rsplit(".", 1)[-1]
-            candidates = {
-                candidate
-                for candidate in other.get(leaf, set())
-                if f"{candidate}.{leaf}" not in other.get(leaf, set())
-            }
-            qualified = {
-                candidate for candidate in candidates
-                if candidate == rest or candidate.endswith(f".{rest}")
-            }
-            if len(qualified) != 1:
-                return _unresolved_reference(name, known)
-            resolved = next(iter(qualified))
-        else:
-            resolved = _resolve_name(rest, other)
-            if resolved not in other.get(resolved.split(".")[-1], set()):
-                return _unresolved_reference(name, known)
-        # Resolve the language-specific physical identity before emitting
-        # the relation. Plain-name sets alone collapse same-language files.
-        targets = known.prefixed_targets.get(first, {}).get(resolved)
-        if targets is None:
-            return resolved
-        if len(targets) == 1:
-            return next(iter(targets))
-        return _unresolved_reference(name, known)
+    if rest and first in known.prefixed:
+        return (_prefixed_target(first, rest, known)
+                or _unresolved_reference(name, known))
 
-    leaf = name.split(".")[-1]
-    # A file named after the function it defines (MATLAB's helper.m): the
-    # call means the function, not the file.
-    candidates = {
-        candidate
-        for candidate in known.get(leaf, set())
-        if f"{candidate}.{leaf}" not in known.get(leaf, set())
-    }
+    candidates = _candidates(name, known)
     if len(candidates) == 1:
         return _plain_target(
             name, next(iter(candidates)), known, scope, module,

@@ -13,7 +13,7 @@ import unittest
 
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.retrievals.code_graph.extensions import code_graph_py as py
-from tests.kilin.retrievals._support import source_file
+from tests.kilin.retrievals._support import known_names, source_file
 
 
 class TestPythonCodeGraphExtension(unittest.TestCase):
@@ -24,7 +24,7 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
 
         """
         f = source_file("bad.py", "def invalid(: pass")
-        self.assertEqual(py.extract_code_relations(f, {}), set())
+        self.assertEqual(py.extract_code_relations(f, known_names()), set())
         self.assertEqual(py.extract_module_constants(f), {})
 
     def test_simple_uppercase_module_constants(self) -> None:
@@ -53,8 +53,8 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
             "    def run(self):\n        return helper(sqrt(4))\n"
             "async def perform():\n    return helper()\n",
         )
-        known = {"Base": {"pkg.base.Base"},
-                 "helper": {"pkg.helper"}}
+        known = known_names({"Base": {"pkg.base.Base"},
+                             "helper": {"pkg.helper"}})
         result = py.extract_code_relations(f, known)
         self.assertIn(cg.CodeRelation("pkg.module", "imports", "os"),
                       result)
@@ -75,8 +75,8 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
             "pkg/use.py",
             "def run():\n    return MODEL_CHOICES + UNRESOLVED\n",
         )
-        known = {"MODEL_CHOICES": {"pkg.options"},
-                 "UNRESOLVED": {"pkg.first", "pkg.second"}}
+        known = known_names({"MODEL_CHOICES": {"pkg.options"},
+                             "UNRESOLVED": {"pkg.first", "pkg.second"}})
         relations = py.extract_code_relations(f, known)
         self.assertIn(cg.CodeRelation("pkg.use.run", "references",
                                       "pkg.options"), relations)
@@ -108,7 +108,7 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
             "def run():\n    callback()()\n"
             "class Plain:\n    pass\n",
         )
-        relations = py.extract_code_relations(f, {})
+        relations = py.extract_code_relations(f, known_names())
         self.assertFalse(any(r.relation == "inherits" for r in relations))
         self.assertIn(cg.CodeRelation("example.run", "calls", "callback"),
                       relations)
@@ -118,5 +118,7 @@ class TestPythonCodeGraphExtension(unittest.TestCase):
 
         """
         f = source_file("config.py", "VALUE = 1\nprint(VALUE)\n")
-        relations = py.extract_code_relations(f, {"VALUE": {"config"}})
+        relations = py.extract_code_relations(
+            f, known_names({"VALUE": {"config"}}),
+        )
         self.assertFalse(any(r.relation == "references" for r in relations))

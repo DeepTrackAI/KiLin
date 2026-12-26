@@ -10,7 +10,7 @@ import unittest
 
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.retrievals.code_graph.extensions import code_graph_html as html
-from tests.kilin.retrievals._support import source_file
+from tests.kilin.retrievals._support import known_names, source_file
 
 
 class TestHtmlCodeGraphExtension(unittest.TestCase):
@@ -27,7 +27,9 @@ class TestHtmlCodeGraphExtension(unittest.TestCase):
             '<button onclick="save()">Save</button>\n'
             '<form onsubmit="return check(this)"></form>\n',
         )
-        known = {"save": {"web.app.save"}}
+        known = known_names({"save": {"web.app.save"}}, files=(
+            "web/app.js", "lib/util.js", "static/main.js",
+        ))
         self.assertEqual(
             html.extract_code_relations(page, known),
             {
@@ -54,7 +56,9 @@ class TestHtmlCodeGraphExtension(unittest.TestCase):
             '<button onclick="return save()">Save</button>\n',
         )
         self.assertEqual(
-            html.extract_code_relations(page, {"save": {"web.save"}}),
+            html.extract_code_relations(
+                page, known_names({"save": {"web.save"}}),
+            ),
             {cg.CodeRelation("web.index", "calls", "web.save")},
         )
 
@@ -65,7 +69,9 @@ class TestHtmlCodeGraphExtension(unittest.TestCase):
             '<button onclick="save&#40;1&#41;">Save</button>',
         )
         self.assertEqual(
-            html.extract_code_relations(page, {}),
+            html.extract_code_relations(
+                page, known_names(files=("web/app.js",)),
+            ),
             {
                 cg.CodeRelation("web.index", "imports", "web.app"),
                 cg.CodeRelation("web.index", "calls", "save"),
@@ -81,11 +87,15 @@ class TestHtmlCodeGraphExtension(unittest.TestCase):
             '<button disabled onclick>Save</button>\n'
             '<button onclick="this.value = 1">Save</button>\n',
         )
-        self.assertEqual(html.extract_code_relations(page, {}), set())
+        self.assertEqual(
+            html.extract_code_relations(page, known_names()), set(),
+        )
 
     def test_page_text_has_no_relations(self) -> None:
         page = source_file("notes.html", "# Notes\n\nSave the file.\n")
-        self.assertEqual(html.extract_code_relations(page, {}), set())
+        self.assertEqual(
+            html.extract_code_relations(page, known_names()), set(),
+        )
 
 
 if __name__ == "__main__":

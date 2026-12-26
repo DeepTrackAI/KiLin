@@ -12,7 +12,7 @@ import unittest
 
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.retrievals.code_graph.extensions import code_graph_m as matlab
-from tests.kilin.retrievals._support import source_file
+from tests.kilin.retrievals._support import known_names, source_file
 
 
 class TestMatlabCodeGraphExtension(unittest.TestCase):
@@ -30,8 +30,8 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
             "function out = other(obj)\n"
             "for(i)\n    transform(obj);\nend\n",
         )
-        known = {"Base": {"pkg.Base"},
-                 "transform": {"pkg.Matrix.transform"}}
+        known = known_names({"Base": {"pkg.Base"},
+                             "transform": {"pkg.Matrix.transform"}})
         relations = matlab.extract_code_relations(f, known)
         self.assertIn(cg.CodeRelation("pkg.Matrix.Matrix", "inherits",
                                       "pkg.Base"), relations)
@@ -47,7 +47,7 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
 
         """
         f = source_file("fit.m", "function out = fit(x)\nhelper(x);\n")
-        result = matlab.extract_code_relations(f, {})
+        result = matlab.extract_code_relations(f, known_names())
         self.assertIn(cg.CodeRelation("fit.fit", "calls", "helper"), result)
 
     def test_every_form_of_declaration_has_its_calls(self) -> None:
@@ -64,7 +64,7 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
             f = source_file("fit.m", f"{declaration}\nhelper(1);\nend\n")
             with self.subTest(declaration=declaration):
                 self.assertEqual(
-                    matlab.extract_code_relations(f, {}),
+                    matlab.extract_code_relations(f, known_names()),
                     {cg.CodeRelation(f"fit.{name}", "calls", "helper")},
                 )
 
@@ -73,7 +73,9 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
 
         """
         f = source_file("notes.m", "x = 1;\n")
-        self.assertEqual(matlab.extract_code_relations(f, {}), set())
+        self.assertEqual(
+            matlab.extract_code_relations(f, known_names()), set(),
+        )
 
     def test_matlab_class_without_inheritance(self) -> None:
         """A MATLAB class without a superclass yields no inherits edge.
@@ -83,7 +85,7 @@ class TestMatlabCodeGraphExtension(unittest.TestCase):
             "Sample.m", "classdef Sample\nfunction x = run(obj)\n"
             "helper(obj);\n",
         )
-        relations = matlab.extract_code_relations(f, {})
+        relations = matlab.extract_code_relations(f, known_names())
         self.assertIn(
             cg.CodeRelation("Sample.Sample.run", "calls", "helper"),
             relations,
@@ -107,7 +109,7 @@ class TestMatlabCommentsAndStrings(unittest.TestCase):
             "end\n"
         )
         relations = matlab.extract_code_relations(
-            source_file("run.m", text), {}
+            source_file("run.m", text), known_names()
         )
         self.assertEqual(
             {relation.target for relation in relations},

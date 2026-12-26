@@ -11,6 +11,10 @@ from pathlib import Path
 
 from kilin.chunking import Chunk
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
+from kilin.retrievals.code_graph.code_graph import (
+    _module_name,
+    _ReachableNames,
+)
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.sources.sources import SourceFile, SourceUnit
 
@@ -156,6 +160,31 @@ def graph(
         ),
         relations=tuple(CodeRelation(*edge) for edge in relations),
     )
+
+
+def known_names(
+    names: dict[str, set[str]] | None = None, *, files: tuple[str, ...] = (),
+) -> _ReachableNames:
+    """Return the names that a file can call, as the graph gives them.
+
+    Parameters
+    ----------
+    names: dict[str, set[str]] | None, optional
+        Qualified names by their last part. Defaults to none.
+    files: tuple[str, ...], optional
+        Paths of the other files of the project.
+
+    Returns
+    -------
+    _ReachableNames
+        What a language gets to look up its references.
+
+    """
+
+    known = _ReachableNames()
+    known.update(names or {})
+    known.file_targets = {path: _module_name(Path(path)) for path in files}
+    return known
 
 
 def ranked(value: Chunk, score: float = 1.0) -> HybridResult:

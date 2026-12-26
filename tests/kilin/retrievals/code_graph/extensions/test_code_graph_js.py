@@ -11,7 +11,7 @@ import unittest
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.retrievals.code_graph.extensions import code_graph_js as js
 from kilin.sources import extract_source_units
-from tests.kilin.retrievals._support import source_file
+from tests.kilin.retrievals._support import known_names, source_file
 
 SCRIPT = """// helper("x") in a comment is not a call
 function helper(a) {
@@ -68,7 +68,7 @@ class TestJavaScriptCodeGraphExtension(unittest.TestCase):
 
     def test_extension_alone(self) -> None:
         relations = js.extract_code_relations(
-            source_file("a.js", "function a() {\n  b();\n}\n"), {}
+            source_file("a.js", "function a() {\n  b();\n}\n"), known_names()
         )
         self.assertEqual(relations, {cg.CodeRelation("a.a", "calls", "b")})
 
