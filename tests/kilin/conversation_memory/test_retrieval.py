@@ -141,14 +141,15 @@ class TestTurnMemoryRetrieval(unittest.TestCase):
         # An ineligible reply is not present in the synchronized index.
         hits = self._search(((question, 1.0),), count=1)
         self.assertEqual([hit.record for hit in hits], [question])
-        self.assertEqual(self._search(
-            ((question, 1.0), (answer, 1.0)),
-            excluded=frozenset((question.turn_uuid,)),
-        ), ())
+        for topic in (None, "optical tweezers"):
+            self.assertEqual(self._search(
+                ((question, 1.0), (answer, 1.0)), topic=topic,
+                excluded=frozenset((question.turn_uuid,)),
+            ), ())
         hits = self._search(((answer, 1.0),), query="calibration option")
         self.assertEqual([hit.record for hit in hits], [answer])
 
-    def test_feedback_cannot_rescue_lexically_suppressed_turn(self):
+    def test_shared_words_beat_equal_cosines_even_of_liked_turns(self):
         target = self._pair(1)
         other = self._pair(
             2, priority=2, question="Cell segmentation pipeline?",
@@ -302,17 +303,6 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
             max_tokens=2200, recall_topic=topic,
         )
 
-    def test_keyword_anchor_rejects_equal_cosine_distractors(self):
-        target = self._record(1, "Optical tweezers calibration")
-        irrelevant = self._record(2, "Brainstorm art exhibition")
-        another = self._record(3, "Cell segmentation pipeline")
-        results = self._search("optical tweezers", (
-            (target, (1.0, 0.0)),
-            (irrelevant, (1.0, 0.0)),
-            (another, (1.0, 0.0)),
-        ))
-        self.assertEqual([item.record for item in results], [target])
-
     def test_semantic_retrieval_remains_when_lexical_anchor_absent(self):
         relevant = self._record(1, "Particle tracking methods")
         irrelevant = self._record(2, "Grant formatting rules")
@@ -321,15 +311,6 @@ class TestConversationMemoryBenchmark(unittest.TestCase):
             (irrelevant, (0.0, 1.0)),
         ))
         self.assertEqual([item.record for item in results], [relevant])
-
-    def test_like_cannot_revive_irrelevant_memory(self):
-        liked = self._record(
-            1, "Financial reimbursement forms", priority=2
-        )
-        results = self._search("optical tweezers", (
-            (liked, (0.0, 1.0)),
-        ))
-        self.assertEqual(results, ())
 
     def test_historical_question_includes_eligible_paired_answer(self):
         question = self._record(

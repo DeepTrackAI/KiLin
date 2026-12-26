@@ -257,7 +257,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertEqual(path.read_bytes(), saved_bytes)
         self.assertEqual(len(self.embedding.embedded), 1)
 
-    def test_content_policy_change_does_not_reuse_excluded_answers(self):
+    def test_answers_none_removes_even_a_liked_answer(self):
         feedback = FeedbackStore(self.root)
         feedback.update(
             self.main.conversation_id,
@@ -273,7 +273,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
             ),
         )
         changed = self._sync()
-        self.assertEqual(len(changed.records), 1)
+        self.assertEqual([entry.role for entry in changed.records], ["user"])
         self.assertTrue(changed.changed)
         self.assertEqual(changed.embedded_count, 0)
 
@@ -326,22 +326,6 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertFalse(result.changed)
         self.assertFalse(memory_index_path(self.root).exists())
         self.assertEqual(self.embedding.embedded, [])
-
-    def test_answer_none_forbids_explicit_like(self):
-        feedback = FeedbackStore(self.root)
-        feedback.update(
-            self.main.conversation_id,
-            self.turns[0].conversation_turn_uuid,
-            "assistant", saved=True, reaction="liked",
-        )
-        self.config = replace(
-            self.config,
-            conversation_memory=replace(
-                self.config.conversation_memory, answers="none",
-            ),
-        )
-        result = self._sync()
-        self.assertEqual([entry.role for entry in result.records], ["user"])
 
 
 class TestMemoryLifecycle(unittest.TestCase):

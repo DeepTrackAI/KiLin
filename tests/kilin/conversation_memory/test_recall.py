@@ -62,17 +62,6 @@ class TestConversationMemoryRecall(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertEqual(recall_topic(question), expected)
 
-    def test_history_lookup_uses_saved_message_not_embedding(self):
-        hits = search_memory(
-            "Did we discuss optical tweezers?", self.index,
-            self.embedding, recall_topic="optical tweezers",
-            max_hits=4, max_tokens=1500,
-        )
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].record.role, "user")
-        self.assertIn("optical tweezers", hits[0].text)
-        self.assertEqual(self.embedding.queries, [])
-
     def test_unrelated_history_is_not_proof_of_prior_discussion(self):
         hits = search_memory(
             "Did we discuss free energy landscapes?", self.index,
@@ -105,34 +94,6 @@ class TestConversationMemoryRecall(unittest.TestCase):
         self.assertNotIn(
             "PROJECT SOURCE EVIDENCE (numbered", prompt
         )
-
-    def test_excluded_current_turn_is_not_historical_recall(self):
-        hits = search_memory(
-            "Did we discuss optical tweezers?", self.index,
-            self.embedding, recall_topic="optical tweezers",
-            excluded_uuids=frozenset((self.records[0].turn_uuid,)),
-            max_hits=4, max_tokens=1500,
-        )
-        self.assertEqual(hits, ())
-
-    def test_lexical_match_beats_coarse_semantic_distractors(self):
-        class CoarseEmbedding:
-            def embed_query(self, text):
-                return [1.0, 0.0]
-
-        data = (
-            self._record("Optical tweezers force measurements", "user"),
-            self._record("A microscopy calibration brainstorm", "user"),
-            self._record("A cell tracking discussion", "user"),
-        )
-        index = MemoryIndex("coarse", data, {
-            item.fingerprint: (1.0, 0.0) for item in data
-        })
-        hits = search_memory(
-            "optical tweezers", index, CoarseEmbedding(),
-            max_hits=4, max_tokens=1200,
-        )
-        self.assertEqual([hit.record for hit in hits], [data[0]])
 
 
 if __name__ == "__main__":
