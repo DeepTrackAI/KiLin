@@ -40,21 +40,13 @@ them as well. Document-only tools retain their stricter policies.
 | `project_behavior.json` | Ordinary-intent policies and other behavior overrides. |
 
 All new-project creation paths initialize the manifest at revision zero
-inside the existing exclusive creation transaction, after copying sources
+inside the exclusive creation transaction, after copying sources
 and before publishing `profile.ini`. A failure rolls back the journaled
 manifest with the other newly created resources. Each selected file receives
 the accepted default role with origin `default`, including explicitly imported
 UTF-8 text with unusual extensions and eligible tracked retained versions.
 Literal bibliography declarations are discovered under the accepted rules,
 without model calls or full-document extraction.
-
-Opening a project never initializes or reconciles metadata. For an existing
-workspace missing the semantic manifest, call
-`kilin.initialize_source_manifest(project)` explicitly. This establishes
-revision one in the supported format. A valid existing manifest is not
-replaced. Malformed or unsupported metadata raises a diagnostic and remains
-intact. Back it up and resolve the problem deliberately; never recover by
-overwriting it with an empty graph.
 
 Accepted settings contain the captured project-type identifier, implementation
 SemVer, schema generation, definition origin and SHA-256 of its exact JSON
@@ -67,22 +59,20 @@ adoption previews the new behavior.
 
 ### Initializing missing organization metadata
 
-A canonical workspace without `source_manifest.json` can be inspected without
-creating metadata. In the GUI, **Organize sources** offers explicit
-initialization; the Python equivalent is `initialize_source_manifest(project)`.
-Initialization uses the current project type's defaults and does not infer
-scientific roles from filenames, import files, or change the source layout.
-Assign roles and relationships through preview/apply, then refresh semantic
-metadata for an active session. Physical index reuse is independent of this
-initialization.
+`open_project()` and `inspect_source_manifest()` never create or change
+metadata; a session
+[reconciles it](source_pipeline.md#automatic-synchronization-of-managed-sources)
+when it opens. If `source_manifest.json` is missing, **Organize sources** in
+the GUI offers to create it; in Python, call
+`kilin.initialize_source_manifest(project)`. This establishes revision one with
+the defaults of the current project type. It infers no roles from file names,
+imports nothing and does not change the source layout or the index. Then assign
+roles and relationships through preview and apply, and refresh the semantic
+metadata of an active session.
 
-An existing malformed or unsupported manifest is rejected and preserved.
-The contract requires the project's real `sources/` directory and supports
-moving the entire workspace without changing its relative binding.
-
-[Tutorial 170](../tutorials/170_project_types.ipynb) demonstrates accepted
-roles, automatic bibliography links, shared supplements, restricted views
-and stale-view rejection using fictional sources and no model inference.
+A valid manifest is never replaced. A malformed or unsupported one raises a
+diagnostic and stays as it is. Back it up and resolve the problem
+deliberately; never recover by overwriting it with an empty graph.
 
 ## Format and graph rules
 
@@ -135,27 +125,29 @@ following fields. A complete example (with an illustrative digest):
 }
 ```
 
-`revision` is a nonnegative integer (not a boolean). A saved organization
-must explicitly contain both generic relations and every detector identity.
-The [project-type declaration schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
+`revision` is a nonnegative integer (not a boolean). A saved organization must
+explicitly contain both generic relations and every detector identity. The
+[project-type declaration schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations)
 owns vocabulary validation. A file role origin is `default` or `user`;
-materialized defaults need not equal a later adopted default. A relation
-has origin `user` with `rule: null`, or `rule` with a syntactically valid rule
+materialized defaults need not equal a later adopted default. A relation has
+origin `user` with `rule: null`, or `rule` with a syntactically valid rule
 identifier. A suppression records an exact edge independently of rule version.
 
 File identities are exact POSIX-style paths relative to the project's
 `sources/` directory. Reject absolute file paths, traversal, noncanonical
-separators, Windows device names (including with extensions), forbidden
-Windows characters, control characters, trailing dots/spaces and portable
-case/Unicode aliases, including aliased directory components. Live selection
-uses the same scanner and recorded explicit imports/versions as RAG. Linked or escaping descendants
-are not permitted. An incomplete scan cannot serve as a deletion list.
+separators, Windows device names (including with extensions), forbidden Windows
+characters, control characters, trailing dots/spaces and portable case/Unicode
+aliases, including aliased directory components. Live selection uses the same
+scanner and recorded explicit imports/versions as RAG. Linked or escaping
+descendants are not permitted. An incomplete scan cannot serve as a deletion
+list.
 
-The saved root binding must be exactly `{"base": "project", "path": "sources"}`.
-Other roots and alternative spellings are rejected. The core validates the
-physical source directory independently; the saved binding is identity evidence
-and does not authorize file reads. Moving the whole current workspace keeps
-this relative binding and the accepted source identities.
+The saved root binding must be exactly
+`{"base": "project", "path": "sources"}`. Other roots and alternative spellings
+are rejected. The core validates the physical source directory independently;
+the saved binding is identity evidence and does not authorize file reads.
+Moving the whole current workspace keeps this relative binding and the accepted
+source identities.
 
 Dependencies point from dependent to parent and may have multiple parents.
 Self-links and directed cycles among active declared dependencies are rejected.
@@ -168,12 +160,12 @@ which is rejected. A previously missing endpoint cannot become active simply
 because a file appears with that name.
 
 The writer serializes UTF-8 JSON with sorted object keys and canonical ordering
-of file records, edges, suppressions and unresolved records. The v2 bounds
+of file records, edges, suppressions and unresolved records. The bounds
 are 16 MiB encoded metadata, 10,000 assignments, 10,000 unresolved records,
 40,000 links, 40,000 suppressions, 256 items in each declaration collection,
 4,096 UTF-8 bytes per path, 128 bytes per detector identity and revisions up
-to 2^63 - 1. The complete source scan also retains its existing entry and
-file-size limits. Unreadable or excessive metadata is never silently reset.
+to 2^63 - 1. The scan of the sources has limits of its own for entries and
+file sizes. Unreadable or excessive metadata is never silently reset.
 
 ## Python operations
 
@@ -235,9 +227,9 @@ reason `removed`. Reappearing paths remain inactive until explicit restoration
 or reset. A dangling link with a formerly unassigned endpoint uses reason
 `missing_assignment` when that endpoint becomes selected. In-place content
 replacement at an active selected path retains its role and manual links;
-rule-owned links are reconciled against the current declarations. A
-read-only inspection does not persist an observed removal: commit reconciliation
-when recording removal matters. Deletion and recreation between reconciliations
+rule-owned links are reconciled against the current declarations. A read-only
+inspection does not persist an observed removal: commit reconciliation when
+recording removal matters. Deletion and recreation between reconciliations
 cannot reliably be distinguished from ordinary replacement.
 
 There is no source-root rebind operation. Preview and apply validate the
@@ -263,29 +255,30 @@ the preview fails until the user supplies explicit `role_mapping` or
 An identity relation mapping explicitly accepts a changed behavior under the
 same identifier. Existing role origins and suppressions are retained through
 mappings. Canonicalization must not merge existing links or suppressions;
-resolve collisions first. A change to an existing automatic edge's rule declaration is rejected until
-the edge is pinned or disconnected. Detector implementation versions alone
-can be adopted explicitly without changing the accepted vocabulary.
+resolve collisions first. A change to an existing automatic edge's rule
+declaration is rejected until the edge is pinned or disconnected. Detector
+implementation versions alone can be adopted explicitly without changing the
+accepted vocabulary.
 
 ## Deterministic bibliography discovery
 
-An explicit manifest preview runs the accepted `latex_bibliography` rule,
-when the saved detector identity matches the installed implementation. It
-reads only active, selected `.tex` files within the workspace, using the same
-raw-read boundary as the reference tools. It neither opens bibliography
-entries nor runs LaTeX. It recognizes literal `\bibliography{...}` and
-`\addbibresource{...}` arguments at the top brace level, ignoring comments and verbatim examples.
-No macro expansion, input/include traversal or TeX conditional evaluation is
+An explicit manifest preview runs the accepted `latex_bibliography` rule, when
+the saved detector identity matches the installed implementation. It reads only
+active, selected `.tex` files within the workspace, using the same raw-read
+boundary as the reference tools. It neither opens bibliography entries nor runs
+LaTeX. It recognizes literal `\bibliography{...}` and `\addbibresource{...}`
+arguments at the top brace level, ignoring comments and verbatim examples. No
+macro expansion, input/include traversal or TeX conditional evaluation is
 performed. This is lexical discovery, not a TeX interpreter.
 
-An explicit name resolves relative to the referring document's directory;
-a unique bare basename can resolve elsewhere in the selected collection.
-An explicit relative path (including `./`) must match its normalized location
+An explicit name resolves relative to the referring document's directory; a
+unique bare basename can resolve elsewhere in the selected collection. An
+explicit relative path (including `./`) must match its normalized location
 inside the source root; absolute paths, traversal outside the source root,
 macro paths, remote URLs, unselected names and ambiguous basenames do not
-produce links. Selected inactive matches cannot be substituted by another
-file with the same basename. An implicit compiled companion must be a selected `.bbl`
-with the same stem in the same directory. Both the declared database and
+produce links. Selected inactive matches cannot be substituted by another file
+with the same basename. An implicit compiled companion must be a selected
+`.bbl` with the same stem in the same directory. Both the declared database and
 compiled companion can be linked. A shared bibliography can have several
 parents. No role is inferred, and no supplement or primary manuscript is
 guessed from its name. Missing or unreadable text is reported; an unreadable
@@ -347,9 +340,10 @@ a reappearing path needs an explicit `ResolveSourceEdit`.
 An unobserved deletion and recreation between refreshes is indistinguishable
 from replacement at the same path.
 
-The physical APIs retain their original return types. Pass an optional
-`on_organization` observer to receive one immutable `SourceLifecycleResult`
-after publication, including on a partially completed update. The observer
+The functions that create, import, synchronize and remove do not return this
+outcome. Pass an optional `on_organization` observer to receive one immutable
+`SourceLifecycleResult` after publication, including on a partially completed
+update. The observer
 runs outside semantic writer ownership. For example:
 
 ```python
@@ -371,8 +365,8 @@ else:
 prompt or assign scientific roles. `pending_roles` includes current
 `unassigned` roles and selected unresolved paths. `selected` includes all
 selected physical files; `current_files` excludes tracked historical copies
-listed in `retained_versions`. Retained versions remain individually editable
-and physically indexed under the existing policy. They do not become new
+listed in `retained_versions`. Retained versions can be edited one by one and
+are indexed like other files. They do not become new
 current-primary candidates or automatic bibliography parents merely because
 `keep_both` saved them. Untracked contents of the reserved version directory
 are excluded from scans of managed sources.
@@ -401,16 +395,16 @@ independently of role-aware retrieval views.
 
 ## Write safety, tracing and replay
 
-A stable `.source_manifest.json.lock` sidecar uses the existing cross-process
-advisory ownership protocol. It is created on explicit editing, initialization
-or lifecycle refresh of an existing manifest, not on read, and remains on disk after releasing the lease. Do not remove a
+A stable `.source_manifest.json.lock` sidecar uses the same advisory locks
+between processes as [saved chats](conversation_ownership.md). It is created on
+explicit editing, initialization or lifecycle refresh of an existing manifest,
+not on read, and remains on disk after releasing the lease. Do not remove a
 sidecar that could be in use. A competing writer or a stale revision,
 exact-content digest, root, source selection, or changed discovery outcome
-raises `SourceManifestConflict`.
-Create a fresh preview rather than overwriting another editor's work. A no-op
-does not advance revision or rewrite the manifest. Atomic replacement preserves
-the previous file on a failed write; it is not a cross-file transaction or a
-power-loss durability guarantee.
+raises `SourceManifestConflict`. Create a fresh preview rather than overwriting
+another editor's work. A no-op does not advance revision or rewrite the
+manifest. Atomic replacement preserves the previous file on a failed write; it
+is not a cross-file transaction or a power-loss durability guarantee.
 
 If supplied with a caller-owned trace logger, a successful mutation emits
 `source_organization.committed` with previous/current revision and SHA-256,
@@ -418,15 +412,18 @@ and the committed state under `source_organization`. No event is emitted for
 a no-op. Trace failures after publication are reported by `result.trace_error`;
 the returned snapshot is still committed and must not be retried as if it
 had rolled back. Lifecycle refresh emits `source_organization.reconciled`
-with the same state and identity fields when it changes the manifest. Initial
-creation is part of the existing creation operation, not a separate mutation.
+with the same state and identity fields when it changes the manifest. The
+manifest of a new project belongs to its creation and is no change of its own.
+
 System-test validation requires the current semantic command protocol and
 the complete chronological history, including for default-only assignments.
 Recorded creation and lifecycle observations, accepted revision/digest, and
 question-start identities must form a consistent history ending at the saved
 semantic state. Explicit edits, declarations and automatic-discovery outcomes
 are supported. Direct core mutations without corresponding replayable engine
-commands are not replayable. See
+commands are not replayable. Replay runs the accepted editor commands again at
+their place, instead of installing the final manifest before earlier
+questions. See
 [semantic source organization in system testing](system_testing.md#semantic-source-organization).
 
 The [headless engine protocol](gui_protocol.md#semantic-source-commands)
@@ -438,22 +435,22 @@ changes retain their normal indexing lifecycle. The command recording
 contract is described in [Trace architecture](trace_architecture.md).
 
 In the desktop GUI, **Organize sources** in Workspace (or the source
-organization entry in Settings > General) opens the same editor. Workspace
-rows display accepted roles and active links, with subdued styling only for
-active dependency sources. Right-click role, link and disconnect shortcuts
-use the same preview/apply transaction; no file is moved or hidden. Newly
-pending assignments prompt once when the physical operation completes.
-Select one or more source-relative paths to stage role assignments or
-explicit default resets, or select one to inspect and edit relationships.
-Inactive records, retained versions and pending roles are visible but not
-automatically restored. Unresolved selected files can be restored or reset
-explicitly. Ordinary settings provide role and discovery-mode controls;
-advanced settings retain explicit vocabulary mappings, rule declarations,
-installed defaults and detector adoption.
-Every staged batch is previewed through the core before Apply; closing the
-editor without applying leaves the manifest unchanged.
+organization entry in Settings > General) opens the same editor. Workspace rows
+display accepted roles and active links, with subdued styling only for active
+dependency sources. Right-click role, link and disconnect shortcuts use the
+same preview/apply transaction; no file is moved or hidden. Newly pending
+assignments prompt once when the physical operation completes. Select one or
+more source-relative paths to stage role assignments or explicit default
+resets, or select one to inspect and edit relationships. Inactive records,
+retained versions and pending roles are visible but not automatically restored.
+Unresolved selected files can be restored or reset explicitly. Ordinary
+settings provide role and discovery-mode controls; advanced settings retain
+explicit vocabulary mappings, rule declarations, installed defaults and
+detector adoption. Every staged batch is previewed through the core before
+Apply; closing the editor without applying leaves the manifest unchanged.
 Missing metadata can be initialized after confirmation, while malformed
-metadata remains an inspection error. See the [GUI guide](../kilin/gui/README.md#source-organization).
+metadata remains an inspection error. See the
+[GUI guide](../kilin/gui/README.md#source-organization).
 
 Organization is not authorization. A link may refer to a selected SVG or
 other file with no reader; it does not make the contents searchable or widen
@@ -463,7 +460,12 @@ Locks coordinate cooperating KíLín writers; they do not prevent external
 programs from bypassing them, nor guarantee race-free protection against
 hostile filesystem or profile changes. See [Security](security.md).
 
-Semantic recording validation and replay are described in
-[system testing](system_testing.md#semantic-source-organization). Replay
-re-executes accepted editor commands instead of installing the final manifest
-before earlier questions.
+## Related
+
+[Source pipeline](source_pipeline.md),
+[Retrieval pipeline](retrieval_pipeline.md),
+[Project type schema](PROJECT_TYPE_SCHEMA.md),
+[System testing](system_testing.md), [Security](security.md), and
+[Tutorial 170](../tutorials/170_project_types.ipynb), which shows accepted
+roles, automatic bibliography links, shared supplements, restricted views and
+the rejection of stale views with fictional sources and without a model.
