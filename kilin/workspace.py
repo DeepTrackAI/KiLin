@@ -144,6 +144,7 @@ from typing import (
 )
 import unicodedata
 
+from kilin._json import unique_keys
 from kilin._paths import (
     portable_path_identity, relative_posix_path, workspace_child_path,
 )
@@ -1679,34 +1680,6 @@ def _source_records(
     return _read_records(root / "sources.json")
 
 
-def _unique_source_fields(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    """Reject duplicate fields before interpreting source ownership JSON.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        JSON object fields in their original order.
-
-    Returns
-    -------
-    dict[str, object]
-        Object containing every distinct field.
-
-    Raises
-    ------
-    ValueError
-        If an object repeats a field with an ambiguous recorded value.
-
-    """
-
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate workspace source fields.")
-    return result
-
-
 def _read_records(path: Path) -> list[_SourceRecord]:
     """Validate persisted source ownership before using destination names.
 
@@ -1740,7 +1713,7 @@ def _read_records(path: Path) -> list[_SourceRecord]:
         return []
     payload = json.loads(
         path.read_text(encoding="utf-8"),
-        object_pairs_hook=_unique_source_fields,
+        object_pairs_hook=unique_keys(path.name),
     )
     if (not isinstance(payload, dict)
             or type(payload.get("version")) is not int

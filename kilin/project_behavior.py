@@ -58,6 +58,7 @@ from kilin._instructions import (
     CONDITIONAL_PROMPTS, parse_conditional_answer_guidance,
     parse_conditional_prompts,
 )
+from kilin._json import unique_keys
 from kilin.atomic_writes import atomic_write_text
 from kilin.project import open_project
 from kilin.project_type import (
@@ -65,7 +66,6 @@ from kilin.project_type import (
     ProjectType,
     _parse_compact_context,
     _parse_project_type,
-    _unique_keys,
     project_type,
     project_type_raw,
 )
@@ -482,7 +482,8 @@ def _state(root: Path, type_id: str) -> tuple[dict, str]:
     if len(raw) > _MAX_BYTES:
         raise ValueError("Project behavior file is too large.")
     try:
-        saved = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys)
+        saved = json.loads(raw.decode("utf-8"),
+                           object_pairs_hook=unique_keys(path.name))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("Project behavior file is not valid UTF-8 JSON.") \
             from error

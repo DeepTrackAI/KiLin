@@ -38,9 +38,10 @@ import shutil
 from typing import Final
 from uuid import uuid4
 
+from kilin._json import unique_keys
 from kilin.atomic_writes import atomic_write_text
 from kilin.plugins._discovery import (
-    _check_package, _package_digest, _unique_pairs,
+    _check_package, _package_digest,
 )
 from kilin.plugins._lifecycle import (
     PluginManagementError, _directory, _gate, _linked, _try_lock,
@@ -462,7 +463,7 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
         if _linked(manifest) or not manifest.is_file():
             raise ValueError("Missing regular operation manifest.")
         data = json.loads(manifest.read_text(encoding="utf-8"),
-                          object_pairs_hook=_unique_pairs)
+                          object_pairs_hook=unique_keys(manifest.name))
         version = data.pop("format")
         if (type(version) is not int
                 or version != PENDING_OPERATION_FORMAT_VERSION):

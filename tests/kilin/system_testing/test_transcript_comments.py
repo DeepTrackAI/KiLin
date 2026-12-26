@@ -166,7 +166,7 @@ class TestFiles(unittest.TestCase):
 
         for text, message in (
             ("{", "Expecting property name"),
-            ('{"username": "anna", "username": "b"}', "Duplicate JSON key"),
+            ('{"username": "anna", "username": "b"}', "Repeated keys in"),
             ('{"username": "anna"}', "Expected experiment, username"),
             (content({}, user="other"), "does not match reviewer"),
             (content([]), "Expected a comments object"),

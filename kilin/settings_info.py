@@ -59,6 +59,8 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
+from kilin._json import unique_keys
+
 __all__ = [
     "get_setting_info",
     "get_settings_info",
@@ -68,34 +70,6 @@ __all__ = [
 _FORMAT = "settings-info-v1"
 _FIELDS = frozenset(("title", "summary", "description"))
 _MAX_BYTES = 262_144
-
-
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate keys in a packaged metadata document.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Keys and values supplied by the JSON parser.
-
-    Returns
-    -------
-    dict[str, object]
-        The parsed mapping with each key occurring exactly once.
-
-    Raises
-    ------
-    ValueError
-        If a JSON object repeats a key.
-
-    """
-
-    parsed: dict[str, object] = {}
-    for key, value in pairs:
-        if key in parsed:
-            raise ValueError(f"Duplicate settings metadata key: {key}.")
-        parsed[key] = value
-    return parsed
 
 
 def _load_resource(package: str | Path, filename: str) -> dict[str, object]:
@@ -128,8 +102,10 @@ def _load_resource(package: str | Path, filename: str) -> dict[str, object]:
     if len(raw) > _MAX_BYTES:
         raise ValueError(f"Settings metadata in {package} is too large.")
     try:
-        data = json.loads(raw.decode("utf-8"),
-                          object_pairs_hook=_unique_pairs)
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_keys(f"{filename} of {package}"),
+        )
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Invalid settings metadata in {package}.") \
             from error
@@ -192,7 +168,7 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     if not path.exists():
         return settings
     defaults = json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs
+        path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys(path)
     )
     if not isinstance(defaults, dict):
         raise ValueError(f"Invalid defaults for tool {name}.")

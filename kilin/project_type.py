@@ -217,6 +217,7 @@ from kilin._instructions import (
     ConditionalPrompts, parse_conditional_answer_guidance,
     parse_conditional_prompts,
 )
+from kilin._json import unique_keys
 from kilin.defaults import (
     load_defaults_section,
     require_default_bool,
@@ -1699,37 +1700,6 @@ def _parse_project_type(
     )
 
 
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Build a JSON object, rejecting keys that appear twice.
-
-    ``json`` keeps only the last of duplicate keys, which would silently
-    drop an intent or setting.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Object key/value pairs from the JSON decoder.
-
-    Returns
-    -------
-    dict[str, object]
-        Dictionary constructed from the unique JSON key/value pairs.
-
-    Raises
-    ------
-    ValueError
-        If a key appears more than once in the same object.
-
-    """
-
-    keys = [key for key, _ in pairs]
-    duplicates = sorted({key for key in keys if keys.count(key) > 1})
-    if duplicates:
-        raise ValueError(f"Duplicate IDs: {', '.join(duplicates)}.")
-
-    return dict(pairs)
-
-
 @dataclass(frozen=True, slots=True)
 class ProjectTypeInfo:
     """Describe a discovered project type without exposing mutable settings.
@@ -1819,7 +1789,7 @@ def _read_type_json(path: Path, content: bytes | None = None) -> dict:
         value = json.loads(
             (path.read_bytes() if content is None else content).decode(
                 "utf-8"
-            ), object_pairs_hook=_unique_keys,
+            ), object_pairs_hook=unique_keys(path),
         )
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"{path} is not valid JSON: {error}") from error

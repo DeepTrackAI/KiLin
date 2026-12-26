@@ -29,6 +29,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
 | [`kilin/_instructions.py`](../kilin/_instructions.py) | Compose immutable request-local behavioral instructions for answering and selected tool operations. | [Answering pipeline](answering_pipeline.md) | [Instruction tests](../tests/kilin/test__instructions.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
+| [`kilin/_json.py`](../kilin/_json.py) | Refuse JSON files that repeat a key. | [Conversation ownership](conversation_ownership.md) | [JSON tests](../tests/kilin/test__json.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
 | [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
@@ -377,7 +378,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Answering pipeline | 19 |
 | Architecture | 2 |
 | Configuration | 7 |
-| Conversation ownership | 4 |
+| Conversation ownership | 5 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
 | Languages | 19 |
@@ -396,7 +397,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 350.**
+**Total production Python modules: 351.**
 
 ## Non-Python resources and UI assets
 

@@ -123,7 +123,9 @@ class TestMirrorOwnership(unittest.TestCase):
             '{"files": {}, "files": {}, "format_version": 1, '
             '"source_directory": ' + json.dumps(str(self.original)) + '}',
         )
-        self.assert_rejected_unchanged("Duplicate mirror provenance")
+        self.assert_rejected_unchanged(
+            "Repeated keys in source_snapshot.json: 'files'"
+        )
 
     def test_untracked_collision_rejects_before_any_copy_or_deletion(self):
         (self.original / "old.py").unlink()

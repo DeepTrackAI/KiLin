@@ -1653,7 +1653,7 @@ class TestStoreStrictState(ConversationStoreFixture):
         self.assertNotEqual(text, original)
         path.write_text(text, encoding="utf-8")
         before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "duplicate"):
+        with self.assertRaisesRegex(ValueError, "Repeated keys"):
             self.store.touch(item.conversation_id)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.store.active(), item)

@@ -59,6 +59,7 @@ import json
 from pathlib import Path
 from typing import Final
 
+from kilin._json import unique_keys
 from kilin.atomic_writes import atomic_write_text
 from kilin.source_eligibility import document_candidate
 from kilin.project_type import ProjectType
@@ -262,7 +263,7 @@ def read_source_card_overrides(
     try:
         data = json.loads(
             file.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_keys,
+            object_pairs_hook=unique_keys(_OVERRIDES),
         )
     except (json.JSONDecodeError, UnicodeError) as error:
         raise ValueError(
@@ -388,26 +389,3 @@ def _check_kind(kind: str | None) -> None:
         if not isinstance(kind, str):
             raise ValueError("Source-card kind must be a string.")
         SOURCE_CARD_KINDS.get(kind)
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON keys before they can hide source choices.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Members of a JSON object in source order.
-
-    Returns
-    -------
-    dict
-        Object whose keys are unique.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate source-card settings key.")
-        result[key] = value
-    return result

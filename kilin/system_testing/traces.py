@@ -30,6 +30,7 @@ import math
 import os
 from pathlib import Path
 
+from kilin._json import unique_keys
 from kilin._paths import workspace_child_path
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
@@ -180,28 +181,6 @@ def safe_path(root: Path, relative: str) -> Path:
     return workspace_child_path(root, relative)
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict:
-    """Reject ambiguous JSON objects instead of using the last value.
-
-    Parameters
-    ----------
-    pairs: list of tuple
-        Ordered decoded JSON object members.
-
-    Returns
-    -------
-    dict
-        Unambiguous object.
-
-    """
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON member: {key}")
-        result[key] = value
-    return result
-
-
 def _invalid_constant(value: str) -> None:
     """Reject non-JSON numeric constants.
 
@@ -234,7 +213,7 @@ def read_json(root: Path, relative: str) -> dict:
     if not path.is_file():
         raise ValueError(f"Missing or nonregular file: {relative}")
     with path.open(encoding="utf-8") as stream:
-        result = json.load(stream, object_pairs_hook=_unique_object,
+        result = json.load(stream, object_pairs_hook=unique_keys(relative),
                            parse_constant=_invalid_constant)
     if not isinstance(result, dict):
         raise ValueError("Expected a JSON object.")

@@ -53,6 +53,8 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
+from kilin._json import unique_keys
+
 __all__ = [
     "Target", "review_targets", "load_reviews", "save_review",
     "update_comments", "usernames",
@@ -232,34 +234,6 @@ def _validate_comments(comments: dict) -> None:
             raise ValueError(f"Inconsistent question identity: {key!r}.")
 
 
-def _unique_object(items: list[tuple]) -> dict:
-    """Reject duplicate JSON keys instead of silently losing comments.
-
-    Parameters
-    ----------
-    items: list[tuple]
-        Key and value pairs of one JSON object.
-
-    Returns
-    -------
-    dict
-        The same pairs as a mapping.
-
-    Raises
-    ------
-    ValueError
-        If a key occurs twice.
-
-    """
-
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key: {key!r}.")
-        result[key] = value
-    return result
-
-
 def _read(path: Path) -> dict:
     """Read and validate one reviewer's file.
 
@@ -285,7 +259,7 @@ def _read(path: Path) -> dict:
         if path.is_symlink() or path.is_junction() or not path.is_file():
             raise ValueError("Expected a regular JSON file.")
         data = json.loads(path.read_text(encoding="utf-8"),
-                          object_pairs_hook=_unique_object)
+                          object_pairs_hook=unique_keys("the comments"))
         if (not isinstance(data, dict)
                 or set(data) != {"experiment", "username", "comments"}):
             raise ValueError("Expected experiment, username and comments.")

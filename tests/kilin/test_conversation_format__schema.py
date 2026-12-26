@@ -381,7 +381,7 @@ class TestStrictConversationJson(unittest.TestCase):
         ),) + cases[2:]
         for encoded in cases:
             with self.subTest(encoded=encoded):
-                with self.assertRaisesRegex(ValueError, "duplicate"):
+                with self.assertRaisesRegex(ValueError, "Repeated keys"):
                     fmt.read_conversation_json(encoded)
 
     def test_nonfinite_parameters_and_number_overflow_are_rejected(self):

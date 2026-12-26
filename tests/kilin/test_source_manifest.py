@@ -426,13 +426,16 @@ class TestSourceManifest(unittest.TestCase):
         self.assertTrue(initialized.changed)
         self.assertEqual(initialized.snapshot.manifest.revision, 1)
         self.assertFalse(initialize_source_manifest(self.project).changed)
-        for text in ('{"format":"old"}', '{"format":1,"format":2}',
-                     '{"a":{"b":1,"b":2}}', '[]', '{', 'null'):
+        valid = self.path.read_text(encoding="utf-8").rstrip()
+        for text, message in (
+            ('{"format":"old"}', ""), ("[]", ""), ("{", ""), ("null", ""),
+            (valid[:-1] + ', "files": {}}', "Repeated keys in .*: 'files'"),
+        ):
             with self.subTest(text=text):
                 self.path.write_text(text, encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, message):
                     initialize_source_manifest(self.project)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, message):
                     preview_source_manifest(self.project)
                 self.assertEqual(self.path.read_text(encoding="utf-8"), text)
         with patch("kilin.source_manifest._MAX_BYTES", 8):

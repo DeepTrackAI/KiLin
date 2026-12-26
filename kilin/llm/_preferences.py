@@ -33,6 +33,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from kilin._json import unique_keys
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.trace_logging import NullTraceLogger, TraceSink
@@ -43,24 +44,6 @@ from ._sampling import DETECTION_DEFAULTS, defaults, normalize
 __all__ = ["read_llm_settings", "read_llm_overrides", "write_llm_overrides"]
 
 LLM_SETTINGS_FILE = "llm_settings.json"
-
-
-def _object(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON object keys to avoid silent override loss.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered pairs supplied by the JSON decoder.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate LLM settings key: {key}")
-        result[key] = value
-    return result
 
 
 def _path(root: str | Path, *, writing: bool = False) -> Path:
@@ -144,7 +127,7 @@ def read_llm_settings(root: str | Path | None) -> dict:
     path = _path(root)
     try:
         data = json.loads(path.read_text(encoding="utf-8"),
-                          object_pairs_hook=_object)
+                          object_pairs_hook=unique_keys(path.name))
     except FileNotFoundError:
         return {}
     return _validate_document(data)

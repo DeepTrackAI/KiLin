@@ -33,6 +33,8 @@ import re
 import sys
 from types import CodeType, ModuleType
 
+from kilin._json import unique_keys
+
 __all__ = ["ToolPluginInfo"]
 
 _PREFIX = "kilin.plugins._user_"
@@ -181,29 +183,6 @@ def _check_package(directory: Path) -> Path:
     return directory
 
 
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate keys in user-owned execution defaults.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        JSON object members before conversion to a dictionary.
-
-    Returns
-    -------
-    dict[str, object]
-        Object without duplicate keys.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate plugin default key: {key!r}.")
-        result[key] = value
-    return result
-
-
 def _check_defaults(directory: Path) -> None:
     """Check optional user defaults without invoking plugin code.
 
@@ -217,7 +196,7 @@ def _check_defaults(directory: Path) -> None:
     path = directory / "defaults.json"
     if path.exists():
         value = json.loads(path.read_text(encoding="utf-8"),
-                           object_pairs_hook=_unique_pairs)
+                           object_pairs_hook=unique_keys(path))
         if not isinstance(value, dict):
             raise ValueError(f"{path} must contain a JSON object.")
         # JSON's nonstandard NaN and infinity extensions are not accepted.

@@ -261,6 +261,14 @@ class TestProjectOverrides(TestCase):
         write_llm_overrides(*key, {"top_p": 0.8})
         self.assertEqual(read_llm_overrides(*key), {"top_p": 0.8})
 
+    def test_repeated_keys_are_refused(self):
+        path = self.root / "llm_settings.json"
+        path.write_text('{"a": {}, "a": {}}', "utf-8")
+        with self.assertRaisesRegex(
+            ValueError, "Repeated keys in llm_settings.json: 'a'"
+        ):
+            read_llm_settings(self.root)
+
     def test_initial_overrides_cannot_replace_existing_file(self):
         record = {self.model.model_id: {"torch": {"thinking": {"seed": 2}}}}
         initialize_llm_settings(self.root, record)
