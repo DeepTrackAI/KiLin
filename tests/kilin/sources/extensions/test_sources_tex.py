@@ -177,14 +177,22 @@ class TestLatexExtraction(unittest.TestCase):
         self.assertIsNone(sources_tex.latex_title("% \\title{Old}\nText"))
         self.assertIsNone(sources_tex.latex_title("\\title{}"))
         # A brace after a line break ends the title; "\\}" is a sign in it.
-        self.assertEqual(
-            sources_tex.latex_title("\\title{One \\\\ of {two}\\\\}"),
-            "One of two",
-        )
-        self.assertTrue(
-            sources_tex.latex_title("\\title{Set \\{a\\} here}")
-            .endswith(" here"),
-        )
+        for source, title in (
+            (r"One \\ of {two}\\", "One of two"),
+            (r"One \\[2mm] of two", "One of two"),
+            (r"Set \{a\} here", "Set {a} here"),
+            (r"Materials \& Methods: 5\% of a\_b",
+             "Materials & Methods: 5% of a_b"),
+            (r"15\,nm at Fig.\ 2", "15 nm at Fig. 2"),
+            (r'Schr{\"o}dinger, na\"{\i}ve, Fran\c{c}ois, \v Sm\'{\i}d',
+             "Schrödinger, naïve, François, Šmíd"),
+            (r"S\o ren, Stra{\ss}e, \AA ngstr\"om, \L{}\'od\'z",
+             "Søren, Straße, Ångström, Łódź"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    sources_tex.latex_title(f"\\title{{{source}}}"), title
+                )
         self.assertEqual(
             sources_tex.latex_title(
                 "Text % \\title{Wrong}\n\\title{Actual title}\n"

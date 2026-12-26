@@ -19,8 +19,9 @@ Key Features
 
 - **Readable section names**
 
-    A section's name is its title with simple formatting commands
-    removed (``\\emph{BRAPH}`` becomes ``BRAPH``).
+    A section's name is its title as it is printed: without formatting
+    commands (``\\emph{BRAPH}`` becomes ``BRAPH``), and with signs and
+    accents (``\\&`` becomes ``&``).
 
 Module Structure
 ----------------
@@ -55,6 +56,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 import re
 from typing import Final
+from unicodedata import normalize
 
 from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
@@ -94,6 +96,30 @@ _VERBATIM: Final[re.Pattern[str]] = re.compile(
 )
 # A character after a backslash, or a brace that groups.
 _BRACE: Final[re.Pattern[str]] = re.compile(r"\\.|[{}]", re.DOTALL)
+_LINE_BREAK: Final[re.Pattern[str]] = re.compile(
+    r"\\\\\*?(?:\s*\[[^\]]*\])?"
+)
+# Accents by their command, before a letter: "\"o", "\'{e}", "\c c", "\'\i".
+_ACCENTS: Final[dict[str, str]] = {
+    "`": "\u0300", "'": "\u0301", "^": "\u0302", "~": "\u0303",
+    "=": "\u0304", "u": "\u0306", ".": "\u0307", '"': "\u0308",
+    "r": "\u030a", "H": "\u030b", "v": "\u030c", "d": "\u0323",
+    "c": "\u0327", "k": "\u0328", "b": "\u0331",
+}
+_ACCENT: Final[re.Pattern[str]] = re.compile(
+    r"\\([`'^~=.\"]|[urHvdckb](?![A-Za-z]))\s*"
+    r"(?:\\([ij])(?![A-Za-z])|([A-Za-z])|\{\s*\\?([A-Za-z])\s*\})"
+)
+_LETTERS: Final[dict[str, str]] = {
+    "ss": "ß", "o": "ø", "O": "Ø", "aa": "å", "AA": "Å", "ae": "æ",
+    "AE": "Æ", "oe": "œ", "OE": "Œ", "l": "ł", "L": "Ł", "i": "ı",
+}
+_LETTER: Final[re.Pattern[str]] = re.compile(
+    rf"\\({'|'.join(sorted(_LETTERS, key=len, reverse=True))})(?![A-Za-z])\s*"
+)
+# Signs that need a backslash ("\&"), and small spaces ("\,").
+_SIGN: Final[re.Pattern[str]] = re.compile(r"\\([&%$#_{} ])")
+_SMALL_SPACE: Final[re.Pattern[str]] = re.compile(r"\\[,;:]")
 # A formatting command around a word ("\emph{word}"): the word is kept.
 _WRAPPED: Final[re.Pattern[str]] = re.compile(
     r"\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{([^{}]*)\}"
@@ -148,17 +174,22 @@ def _plain(title: str) -> str:
     -------
     str
         The title without labels, citations or formatting commands, with
-        ``~`` as a space and whitespace collapsed ("The BRAPH tool").
+        accents and signs as they are printed, ``~`` as a space and
+        whitespace collapsed ("The BRAPH tool").
 
     """
 
-    text = _DROPPED.sub("", title)
+    text = _DROPPED.sub("", _LINE_BREAK.sub(" ", title))
+    text = _ACCENT.sub(
+        lambda match: match[match.lastindex] + _ACCENTS[match[1]], text
+    )
+    text = _LETTER.sub(lambda match: _LETTERS[match[1]], text)
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
-    text = _COMMAND.sub("", text).replace("~", " ")
-    text = text.replace("{", "").replace("}", "").replace("\\\\", " ")
-    return " ".join(text.split())
+    text = _SMALL_SPACE.sub(" ", _COMMAND.sub("", text)).replace("~", " ")
+    text = _SIGN.sub(r"\1", re.sub(r"(?<!\\)[{}]", "", text))
+    return normalize("NFC", " ".join(text.split()))
 
 
 def _document_lines(lines: list[str]) -> tuple[int, int]:

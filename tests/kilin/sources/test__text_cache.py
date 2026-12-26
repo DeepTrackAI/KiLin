@@ -289,7 +289,7 @@ class TestNewReaders(unittest.TestCase):
 
     def test_every_format_with_a_version_needs_a_current_text(self):
         indexes = self.session.project.indexes
-        for suffix in (*cache._READER_VERSIONS, ".HTML", ".txt", ".tex"):
+        for suffix in (*cache._READER_VERSIONS, ".HTML", ".txt", ".bib"):
             name = "file" + suffix
             manifest = {"files": {name: {"sha256": "h"}}}
             entry = cache._source_text_cache_entry(
@@ -297,7 +297,7 @@ class TestNewReaders(unittest.TestCase):
             )
             versioned = "reader" in entry
             with self.subTest(suffix=suffix):
-                self.assertEqual(versioned, suffix not in (".txt", ".tex"))
+                self.assertEqual(versioned, suffix not in (".txt", ".bib"))
                 for saved, current in (
                     ({name: entry}, True),
                     ({name: {"sha256": "h", "text": "Text."}}, not versioned),
