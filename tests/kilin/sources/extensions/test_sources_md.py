@@ -134,6 +134,15 @@ class TestMarkdownExtraction(unittest.TestCase):
                          ["Start", "End"])
         self.assertEqual("".join(unit.text for unit in units), text)
 
+    def test_code_inside_a_line_does_not_open_a_fence(self) -> None:
+        for line, sections in (("```code``` in a line", [None, "Real"]),
+                               ("~~~ a`b", [None])):
+            with self.subTest(line=line):
+                units = sources_md.extract_source_units(SourceFile(
+                    Path("notes.md"), f"{line}\n# Real\nText\n",
+                ))
+                self.assertEqual([unit.section for unit in units], sections)
+
     def test_unclosed_fence_hides_all_later_headings(self) -> None:
         """Do not end an open backtick fence at a shorter delimiter."""
 

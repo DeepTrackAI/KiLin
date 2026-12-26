@@ -128,6 +128,25 @@ class TestRExtraction(unittest.TestCase):
         self.assertIn('# Why the body begins below.', units[0].text)
         self.assertIn('x + 1', units[0].text)
 
+    def test_a_function_inside_another_one_is_no_unit(self) -> None:
+        text = (
+            "run <- function() {\n"
+            "helper <- function(x) x\n"
+            "  helper(1)\n"
+            "}\n"
+            "after <- function() 2\n"
+        )
+        self.assertEqual(
+            [(unit.symbol, unit.start_line, unit.end_line)
+             for unit in _units(text)],
+            [("run", 1, 4), ("after", 5, 5)],
+        )
+
+    def test_an_unfinished_function_reaches_to_the_end(self) -> None:
+        text = "run <- function(x) {\n  x + 1\n"
+        (unit,) = _units(text)
+        self.assertEqual((unit.symbol, unit.text), ("run", text))
+
     def test_reference_class_methods_are_children(self) -> None:
         store = next(unit for unit in _units() if unit.symbol == "Store")
         self.assertEqual(

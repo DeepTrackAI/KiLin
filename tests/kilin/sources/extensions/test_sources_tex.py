@@ -69,6 +69,14 @@ class TestLatexExtraction(unittest.TestCase):
         )
         self.assertEqual("".join(unit.text for unit in units), text)
 
+    def test_document_marks_in_comments_do_not_count(self) -> None:
+        text = ("% \\begin{document}\n\\section{One}\n"
+                "% \\end{document}\n\\section{Two}\nText.\n")
+        units = _units(text, "chapter3.tex")
+        self.assertEqual([unit.section for unit in units],
+                         [None, "One", "Two"])
+        self.assertEqual("".join(unit.text for unit in units), text)
+
     def test_commented_and_verbatim_commands_are_not_sections(self) -> None:
         text = (
             "% \\section{Commented}\n"
@@ -82,6 +90,17 @@ class TestLatexExtraction(unittest.TestCase):
             [unit.section for unit in units], [None, "Real"]
         )
         self.assertEqual(units[1].start_line, 6)
+
+    def test_an_example_on_one_line_hides_only_itself(self) -> None:
+        text = (
+            "\\begin{verbatim}\\section{No}\\end{verbatim}\n"
+            "\\section{Yes}\nText.\n"
+        )
+        self.assertEqual([unit.section for unit in _units(text)],
+                         [None, "Yes"])
+        _, _, headings = sources_tex.latex_headings(text)
+        self.assertEqual([(heading.title, heading.number)
+                          for heading in headings], [("Yes", "1")])
 
     def test_section_names_are_plain_words(self) -> None:
         for source, name in (

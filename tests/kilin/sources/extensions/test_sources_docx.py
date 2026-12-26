@@ -30,6 +30,7 @@ from kilin.sources.sources import (
 
 try:
     from docx import Document
+    from docx.enum.style import WD_STYLE_TYPE
     from kilin.sources.extensions import sources_docx
 except ModuleNotFoundError as error:
     if error.name not in {"docx", "lxml"}:
@@ -145,6 +146,27 @@ class TestDocxReading(unittest.TestCase):
         numbering.get_or_add_numId().val = 0
         self.assertEqual(self._read(document), "Plain\n")
 
+    def test_list_styles_of_the_author_keep_their_level(self) -> None:
+        """Take the level from the style, or from the one it is based on."""
+
+        document = Document()
+        for name, base, level in (("Own level", None, 2),
+                                  ("From Word", "List Number 3", None),
+                                  ("No level", None, None)):
+            style = document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+            if base is None:
+                numbering = style.element.get_or_add_pPr().get_or_add_numPr()
+                numbering.get_or_add_numId().val = 1
+                if level is not None:
+                    numbering.get_or_add_ilvl().val = level
+            else:
+                style.base_style = document.styles[base]
+            document.add_paragraph(name, style=name)
+        self.assertEqual(
+            self._read(document),
+            "    - Own level\n\n    - From Word\n\n- No level\n",
+        )
+
     def test_word_fixture_reads_without_olefile(self) -> None:
         """Read the converted sample even when olefile is unavailable."""
 
@@ -197,6 +219,20 @@ class TestDocxReading(unittest.TestCase):
                 "After the table.\n"
             ),
         )
+
+    def test_nested_tables_stay_in_their_cell(self) -> None:
+        """Keep a table inside a cell on its line, and drop empty rows."""
+
+        document = Document()
+        table = document.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "Doses"
+        inner = table.cell(0, 1).add_table(rows=2, cols=2)
+        for (row, column), text in {
+            (0, 0): "low", (0, 1): "5 mg", (1, 0): "high", (1, 1): "9 mg",
+        }.items():
+            inner.cell(row, column).text = text
+        self.assertEqual(self._read(document),
+                         "Doses | low | 5 mg high | 9 mg\n")
 
     def test_body_text_cannot_start_a_false_section(self) -> None:
         """Escape body lines that Markdown would read as a heading."""

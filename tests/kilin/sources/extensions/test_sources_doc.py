@@ -17,6 +17,7 @@ from __future__ import annotations
 from importlib import import_module
 from pathlib import Path
 import shutil
+import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -147,6 +148,40 @@ class TestDocReading(unittest.TestCase):
             ["one", "two", "three non-breaking optional"],
         )
 
+    def test_marks_without_a_field_do_not_hide_text(self) -> None:
+        """Ignore the end or the middle of a field that never began."""
+
+        self.assertEqual(sources_doc._blocks("one\x14 two\x15 three\r"),
+                         ["one two three"])
+
+    def test_text_with_one_byte_for_a_letter(self) -> None:
+        """Read the short form that Word uses for most Western text.
+
+        The table of the pieces comes after records about the format, and
+        each piece has its own form.
+
+        """
+
+        short, long = "Café – ", "αβγ\r"
+        word = b"\0" * 8 + short.encode("cp1252") + long.encode("utf-16-le")
+        after = 8 + len(short)
+        pieces = struct.pack(
+            "<3I", 0, len(short), len(short) + len(long),
+        ) + struct.pack("<HIH", 0, 0x40000000 | 8 * 2, 0) + struct.pack(
+            "<HIH", 0, after, 0,
+        )
+        table = b"\x02" + struct.pack("<I", len(pieces)) + pieces
+        formats = b"".join(b"\x01" + struct.pack("<H", len(record)) + record
+                           for record in (b"\x02bold", b"\x02"))
+        for records in (table, formats + table):
+            with self.subTest(size=len(records)):
+                self.assertEqual(sources_doc._piece_text(word, records),
+                                 short + long)
+        for records in (b"", formats, b"\x03" + table):
+            with self.subTest(records=records), \
+                    self.assertRaisesRegex(ValueError, "No piece table"):
+                sources_doc._piece_text(word, records)
+
     def test_damaged_file_is_rejected_clearly(self) -> None:
         """Report a file that is not a Word document by its name."""
 
@@ -156,6 +191,12 @@ class TestDocReading(unittest.TestCase):
             ValueError, "Cannot read Word file.*broken.doc"
         ):
             sources_doc.read_source_file(path, Path("broken.doc"))
+        # An Office container whose text does not begin as Word writes it.
+        path = self._changed_copy(0x00, 0x00)
+        with self.assertRaisesRegex(
+            ValueError, "Cannot read Word file.*changed.doc"
+        ):
+            sources_doc.read_source_file(path, Path("changed.doc"))
 
     def test_protected_file_is_named(self) -> None:
         """Say that a file is password-protected instead of misreading it."""
