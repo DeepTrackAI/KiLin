@@ -127,10 +127,14 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q
           tests/kilin/gui/test__report_pdf.py
-      - name: Test GUI protocol separately
+      - name: Test the window and its bridge separately
         run: >-
           uv run --no-sync python -m pytest -q
-          tests/kilin/gui/test__protocol.py
+          tests/kilin/gui/test__outline.py
+          tests/kilin/gui/test_window__bridge.py
+          tests/kilin/gui/test_window__reference_preview.py
+          tests/kilin/gui/test_window__saved_turns.py
+          tests/kilin/gui/test_window__shutdown.py
 
   ocr:
     name: PDF OCR / Python 3.12 / ${{ matrix.os }}

@@ -410,10 +410,13 @@ may require a bridge slot, dispatcher action, event consumer and protocol
 documentation, but must not move project policy into Qt. Inspect all three
 transport participants before changing operation order or recovery.
 
-Run the [protocol](../tests/kilin/gui/test__protocol.py),
+Run the [command](../tests/kilin/gui/test_engine__protocol.py),
+[event](../tests/kilin/gui/test_engine__events.py),
+[bridge](../tests/kilin/gui/test_window__bridge.py),
+[shutdown](../tests/kilin/gui/test_window__shutdown.py),
 [creation](../tests/kilin/gui/test_engine__creation.py),
 [resume](../tests/kilin/gui/test_engine__resume.py),
-[read-while-answering](../tests/kilin/gui/test__read_while_answering.py) and
+[read-while-answering](../tests/kilin/gui/test__read_while_answering_frontend.py) and
 [frontend recovery](../tests/kilin/gui/test__answer_recovery_frontend.py)
 suites, plus the relevant source/model/reference tests. Native dialogs,
 rendering and PDF behavior still require isolated supported-host checks,

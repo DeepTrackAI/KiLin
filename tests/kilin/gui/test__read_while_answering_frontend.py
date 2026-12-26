@@ -1,9 +1,6 @@
-"""Read other chats while an answer is generated.
+"""Check that other chats can be read while an answer is generated.
 
-Qt reads a saved chat's file without the busy engine; the page shows it
-read-only, keeps the running answer in its own chat, and marks that chat
-unread when the answer finishes meanwhile. The page logic runs in Node with
-stub elements; rendering is covered only by manual checks.
+The tests run the functions of the page with Node.
 
 """
 
@@ -11,23 +8,13 @@ stub elements; rendering is covered only by manual checks.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-import importlib
-import json
 from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
 import unittest
 
 from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
-)
-
-from kilin.conversation_format import new_conversation_session
-from tests.kilin._conversation_support import (
-    conversation_metadata,
-    resumable_state,
-    saved_turn,
 )
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
@@ -38,72 +25,6 @@ def _branch(source: str, event: str) -> str:
 
     start = source.index(f'data.event === "{event}"')
     return source[start : source.index("data.event ===", start + 1)]
-
-
-class TestSavedConversationTurns(unittest.TestCase):
-    """Qt reads a saved chat from its file, never from the engine."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        try:
-            cls.read = staticmethod(importlib.import_module(
-                "kilin.gui.window"
-            ).saved_conversation_turns)
-        except ModuleNotFoundError as error:
-            if error.name and error.name.startswith("PySide6"):
-                raise unittest.SkipTest("PySide6 is not installed") from error
-            raise
-
-    def _save(self, root: Path, name: str, state: dict) -> None:
-        """Write one conversation file in the canonical format."""
-
-        traces = root / "logs" / "traces"
-        traces.mkdir(parents=True, exist_ok=True)
-        payload = {"sessions": {
-            "05_conversations": new_conversation_session(state)
-        }}
-        (traces / name).write_text(json.dumps(payload), encoding="utf-8")
-
-    def test_turns_of_the_requested_chat_with_their_timing(self):
-        """Keep each timeline stored within the matching saved turn."""
-
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            timing = {"elapsed_ms": 1200, "steps": [{
-                "phase": "generating", "label": "Generating answer",
-                "ms": 1200,
-            }]}
-            first = saved_turn("Q1", "A1", timestamp="t1", timeline=timing)
-            second = saved_turn("Q2", "A2", timestamp="t2")
-            self._save(root, "conversation_1.json", {
-                **conversation_metadata("other"),
-                **resumable_state([second]),
-            })
-            self._save(root, "conversation_2.json", {
-                **conversation_metadata("wanted"),
-                **resumable_state([first]),
-            })
-            turns = self.read(root, "wanted")
-            self.assertFalse(
-                (root / "logs" / "answer_timelines.json").exists()
-            )
-        self.assertEqual(turns, [first])
-
-    def test_missing_or_unreadable_chats_give_none(self):
-        """An unknown ID or a broken file is not shown as an empty chat."""
-
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            self.assertIsNone(self.read(root, "wanted"))
-            traces = root / "logs" / "traces"
-            traces.mkdir(parents=True)
-            (traces / "conversation_bad.json").write_text("{", "utf-8")
-            self.assertIsNone(self.read(root, "wanted"))
-            self._save(root, "conversation_3.json", {
-                **conversation_metadata("wanted"),
-                **resumable_state(), "turns": "not a list",
-            })
-            self.assertIsNone(self.read(root, "wanted"))
 
 
 class TestReadWhileAnsweringFrontend(unittest.TestCase):

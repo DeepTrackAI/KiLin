@@ -1,7 +1,7 @@
 """Check the browser's reporting of safely preserved project files.
 
 Run the production stop-event handler with lightweight Node page substitutes.
-Python tests also exercise window handlers when PySide6 is available.
+``test_window__bridge.py`` has the tests of the window.
 
 """
 

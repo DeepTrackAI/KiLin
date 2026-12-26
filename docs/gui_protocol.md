@@ -1033,8 +1033,11 @@ input thread, interactive wait and frontend agree about when it is usable.
 
 Review `kilin/gui/window.py`, `kilin/gui/engine.py`, `kilin/gui/web/app.js`
 and the core phase definitions in `kilin/rag.py` together. Update the command
-or event inventory in this page, the affected lifecycle description and
-[protocol tests](../tests/kilin/gui/test__protocol.py). Exercise
+or event inventory in this page, the affected lifecycle description and the
+tests of the [commands](../tests/kilin/gui/test_engine__protocol.py), the
+[events](../tests/kilin/gui/test_engine__events.py), the
+[bridge](../tests/kilin/gui/test_window__bridge.py) and the
+[shared names](../tests/kilin/gui/test__protocol.py). Exercise
 [exact resume](../tests/kilin/gui/test_engine__resume.py) and relevant
 frontend recovery/confirmation tests. The
 [source-backed inventory check](../tests/setup/test__documentation_assets.py)

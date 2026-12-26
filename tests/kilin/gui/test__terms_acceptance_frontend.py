@@ -2,7 +2,7 @@
 
 The production JavaScript handlers run in Node with a minimal DOM and bridge.
 The tests cover saving, retry, outdated terms, and out-of-order readiness.
-The Qt bridge's own signal contract is verified by ``test__protocol.py``.
+The signals of the Qt bridge are tested in ``test_window__bridge.py``.
 
 """
 

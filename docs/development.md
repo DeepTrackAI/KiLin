@@ -366,8 +366,10 @@ lock file for the new range. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
 The Qt job installs the `gui` extra together with the locked test group
-on Python 3.12 and executes the PDF adapter and GUI protocol tests in
-distinct processes. The optional native
+on Python 3.12 and executes the tests of the PDF adapter, and those of the
+window and its bridge, in distinct processes. In the other jobs these tests
+are skipped, so a new test that needs PySide6 has to be named in the Qt job.
+The optional native
 WebEngine smoke test stays opt-in; CI does not create a browser session or
 download language-model weights. `HF_HUB_OFFLINE=1` prevents unintended
 Hub access during core and GUI tests.
