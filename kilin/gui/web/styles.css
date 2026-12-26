@@ -605,7 +605,7 @@ button:disabled { opacity: .62; cursor: default; }
 .message-action.feedback-active { color: var(--citation); background: var(--highlight); }
 .message-feedback.feedback-active svg { fill: currentColor; }
 .message-remember.feedback-active svg { fill: currentColor; }
-.message-action.feedback-disliked { color: var(--danger, #ad4242); background: var(--highlight); }
+.message-action.feedback-disliked { color: var(--error-text); background: var(--highlight); }
 .message-action:disabled, .message-action[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .message-action[aria-disabled="true"]:hover { color: var(--muted); background: transparent; }
 /* An answer that a newer one replaced: one line that opens on demand. */
