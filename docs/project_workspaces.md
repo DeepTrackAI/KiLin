@@ -10,7 +10,7 @@ without adding tool-specific conditions to project creation.
 
 ## Workspace structure
 
-![Read-only packaged defaults, writable user preferences and per-project files have separate owners.](figures/workspace-ownership.svg)
+![Packaged defaults are only read, preferences and plugins belong to a user, and the projects folder holds projects of eight parts: settings, changed behavior, order of the sources, memory, sources, indexes, chats, and results.](figures/workspace-ownership.svg)
 
 *Figure: Defaults, preferences, default workspace locations and persisted project state are intentionally different ownership layers.*
 

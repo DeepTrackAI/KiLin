@@ -26,9 +26,9 @@ current model presets see [GUI README](../kilin/gui/README.md),
 `gui/defaults.json` and `gui/preferences.py`. For each tool's parameters
 use its README and `_configuration.py`.
 
-![Packaged defaults and validated project types initialize a new saved profile, while GUI preferences are separate and an existing profile remains authoritative.](figures/configuration-precedence.svg)
+![On creation, packaged defaults, project type and the user's choices override each other in this order and are saved as profile.ini. An answer uses profile.ini, and the project type as it is now with the changes of project_behavior.json.](figures/configuration-precedence.svg)
 
-*Figure: Packaged creation defaults do not overwrite saved project profiles; application-wide GUI preferences and tool-owned defaults have separate roles.*
+*Figure: Defaults and preferences count when a project is created. Later, its saved settings count, and the project type for everything that is not a setting.*
 
 ## Settings information: explanations, not configuration
 
