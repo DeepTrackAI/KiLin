@@ -144,7 +144,7 @@ Do: name the model.
                     )
                     self.assertIn("Unclear: [1]", saved)
                     self.assertIn(
-                        "no explicit source-backed negative evidence", saved,
+                        "the quoted text does not clearly say no", saved,
                     )
                     self.assertNotIn("None of the 1 documents", saved)
 
@@ -265,12 +265,11 @@ Compare the documents, with citations.
         # "Document 1" is written as a citation; the bad bracket removed.
         self.assertIn("## Themes\n\n[1] studies networks and plants [2].",
                       report)
-        self.assertIn("Themes: 1 citation(s) of no document removed.",
-                      result.answer)
+        self.assertIn("Themes: 1 citation was removed, because it belongs to "
+                      "no document.", result.answer)
         # The check is saved with the report, before the documents.
         self.assertIn(
-            "---\n\n**Check**\n\n- Themes: 1 citation(s) of no document "
-            "removed.", report,
+            "---\n\n**Check**\n\n- Themes: 1 citation was removed,", report,
         )
         self.assertIn("source passages", report)
         self.assertNotIn("names documents in the text", result.answer)
@@ -373,7 +372,8 @@ Compare the documents, with citations.
         self.assertEqual(result.summary["status"], "partial")
         self.assertNotIn("FraudData", report)
         self.assertNotIn("999 million", report)
-        self.assertIn("unverified table value(s): Dataset, Size", report)
+        self.assertIn("no value is confirmed by the document: Dataset, Size",
+                      report)
         self.assertTrue(any(
             item["document"] == 1 and item["section"] == "Datasets"
             for item in result.summary["uncertain_checks"]
@@ -397,7 +397,8 @@ Compare the documents, with citations.
         ).read_text(encoding="utf-8")
         self.assertFalse(result.summary["valid"])
         self.assertNotIn("FraudNet", report)
-        self.assertIn("entry's wording is not in the original source", report)
+        self.assertIn("the wording of the entry is not in the document",
+                      report)
 
     def test_unverified_numeric_citation_is_visible_and_partial(self) -> None:
         def model(system, prompt, tokens):

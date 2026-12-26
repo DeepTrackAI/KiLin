@@ -18,6 +18,7 @@ Module Structure
 - ``choose_group`` and ``bind_group``: choose a document with the linked
   files that belong to it, or read them for a document already chosen.
 - ``group_passages``: the passages of every document with its linked files.
+- ``why_unavailable``: words for the reason that a file cannot be read.
 - ``role_fields`` and ``reading_policy``: check the settings that name roles
   and relations of files, and build the policy for reading from them.
 
@@ -32,7 +33,7 @@ Examples
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -53,7 +54,7 @@ from .search_sources import discover_documents, record_resolution
 
 __all__ = [
     "GroupReading", "bind_group", "choose_group", "group_passages",
-    "reading_policy", "role_fields",
+    "reading_policy", "role_fields", "why_unavailable",
 ]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
@@ -248,7 +249,7 @@ class GroupReading:
                 path = _TEXTS.LINKED_FILE.format(path=path)
             if row["unavailable"]:
                 details.append(_TEXTS.FILE_UNAVAILABLE.format(
-                    path=path, why=_reasons(row)))
+                    path=path, why=why_unavailable(row["unavailable"])))
             else:
                 details.append(_TEXTS.PASSAGES_READ.format(
                     path=path, read=row["read"], passages=row["passages"]))
@@ -301,9 +302,10 @@ class GroupReading:
         if len(rows) == 1:
             return ""
         return "Files: " + ", ".join(
-            f"{row['path']} "
-            f"({_reasons(row) or number_of(row['passages'], 'passage')})"
-            for row in rows
+            row["path"] + " (" + (
+                why_unavailable(row["unavailable"])
+                or number_of(row["passages"], "passage")
+            ) + ")" for row in rows
         )
 
     def part_sources(
@@ -339,24 +341,22 @@ class GroupReading:
             self.services.validate()
 
 
-def _reasons(row: Mapping[str, object]) -> str:
+def why_unavailable(reasons: Iterable[str]) -> str:
     """Say why nothing of a file could be read.
 
     Parameters
     ----------
-    row: Mapping[str, object]
-        The file, as ``GroupReading.coverage`` describes it.
+    reasons: Iterable[str]
+        The reasons that ``UnavailableMember`` knows.
 
     Returns
     -------
     str
-        The reasons, such as "no searchable text"; empty for a file with
-        text.
+        For example "no searchable text"; empty without any reason.
 
     """
 
-    return ", ".join(_TEXTS.WHY_UNAVAILABLE[reason]
-                     for reason in row["unavailable"])
+    return ", ".join(_TEXTS.WHY_UNAVAILABLE[reason] for reason in reasons)
 
 
 def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:

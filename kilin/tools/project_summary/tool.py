@@ -86,6 +86,7 @@ from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _chunk_evidence
 from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
+from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
     CONFIRMATION_CHOICES,
@@ -105,7 +106,10 @@ from kilin.tools import (
     save_output_file,
 )
 from kilin.tools._registry import TOOL_PROJECT_SUMMARY
-from kilin.tools._shared.group_reading import reading_policy, role_fields
+from kilin.tools._shared.group_reading import (
+    reading_policy, role_fields, why_unavailable,
+)
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
     TEMPLATE_CHOOSE, ReportEntry, ReportSelectionMessages,
@@ -525,12 +529,14 @@ def _plan(
         for excerpts in (full_excerpts, quick_excerpts)
     )
     cards = sum(document.card is not None for document in documents)
-    scope = f"{count} documents of the project, {cards} with a card"
+    scope = (f"{number_of(count, 'document')} of the project, {cards} with a "
+             "source card")
     physical = {path.as_posix() for doc in documents for path in doc.paths}
     if any(len(doc.paths) > 1 or doc.unavailable for doc in documents):
-        scope += f"; {len(physical)} distinct physical evidence files"
+        scope += f"; {number_of(len(physical), 'file')} with the linked ones"
     if readable != count:
-        scope += f"; {count - readable} without a fitting excerpt"
+        scope += (f"; {count - readable} without text that fits the reading "
+                  "limit")
     if left_out:
         scope += f"; {left_out} more are left out (the limit is {count})"
     summary = f"Write a {template.title} from every document."
@@ -550,13 +556,12 @@ def _plan(
         quick_items=count,
         quick_seconds=quick + (write_seconds if quick_readable else 0),
         details=(
-            f"Reads about {settings.document_tokens} tokens of each "
-            "logical document, then writes each section from their notes. "
-            "Shared evidence may occur in multiple map prompts.",
+            f"Reads about {settings.document_tokens} tokens of each document "
+            "with its linked files, then writes each section from the notes.",
         ),
         quick_label="Shorter reading",
-        quick_note=(f"Smaller aggregate excerpts; {quick_readable} "
-                    f"of {count} groups with fitting passages"),
+        quick_note=(f"Shorter excerpts; {quick_readable} of "
+                    f"{number_of(count, 'document')} with text that fits"),
     )
 
 
@@ -759,8 +764,8 @@ def _write_section(
         content, _ = cite_document_names(content, len(documents))
     content, removed = clean_citations(content, allowed)
     if removed:
-        failures.append(_WORDS.CITATIONS_REMOVED.format(
-            section=section.name, number=removed))
+        failures.append(counted(
+            removed, _WORDS.CITATIONS_REMOVED, section=section.name))
     # The check of the whole report names what is missing or too long.
     left = problem_of(content, limits=False)
     if left:
@@ -1352,14 +1357,14 @@ def _problems(
         if remainder:
             details = _WORDS.MORE_CHECKS.format(
                 checks=details, number=remainder)
-        problems.append(_WORDS.UNRESOLVED.format(
-            number=len(reading.uncertain), checks=details))
+        problems.append(counted(
+            len(reading.uncertain), _WORDS.UNRESOLVED, checks=details))
     return problems
 
 
 def _coverage(
     documents: Sequence[ProjectDocument], omitted: Sequence[ProjectDocument],
-    reading: _Reading, *, logical: bool, indexed: bool,
+    reading: _Reading, *, logical: bool,
 ) -> str:
     """Write the section saying which documents and files were read.
 
@@ -1376,8 +1381,6 @@ def _coverage(
         What was read of each file.
     logical: bool
         Whether a document has several files.
-    indexed: bool
-        Whether the main file of every document is indexed.
 
     Returns
     -------
@@ -1393,24 +1396,30 @@ def _coverage(
         names = ", ".join(f"`{doc.path.as_posix()}`" for doc in shown)
         remaining = len(omitted) - len(shown)
         if remaining:
-            names = _WORDS.MORE_FILES.format(names=names, number=remaining)
-        texts.append((_WORDS.GROUPS_LEFT_OUT if logical or not indexed
-                      else _WORDS.LEFT_OUT).format(
+            names = _WORDS.AND_MORE.format(names=names, number=remaining)
+        texts.append(_WORDS.LEFT_OUT.format(
             selected=len(documents), number=len(documents) + len(omitted),
-            limit=len(documents), omitted=len(omitted), names=names))
+            names=names))
     if reading.incomplete or logical:
-        texts.append(_WORDS.GROUPS_READ.format(
-            read=len(documents) - len(reading.failed), number=len(documents),
-            files=len(reading.representatives)))
+        text = counted(
+            len(reading.representatives), _WORDS.GROUPS_READ,
+            read=len(documents) - len(reading.failed), total=len(documents))
+        if any(row["status"] == "unavailable"
+               or row["read_passages"] < row["indexed_passages"]
+               for rows in reading.coverage.values() for row in rows):
+            text += f" {_WORDS.PARTS_UNREAD}"
+        texts.append(text)
         lines = []
         for n, rows in reading.coverage.items():
             members = "; ".join(
+                _WORDS.FILE_UNAVAILABLE.format(
+                    path=row["path"],
+                    why=why_unavailable(row["unavailable"] or ["unindexed"]),
+                ) if row["status"] == "unavailable" else
                 _WORDS.FILE_READ.format(
                     path=row["path"], status=_WORDS.STATUSES[row["status"]],
                     read=row["read_passages"],
                     passages=row["indexed_passages"])
-                + (" " + ", ".join(row["unavailable"])
-                   if row["unavailable"] else "")
                 for row in rows
             )
             lines.append(f"- G{n}: {members}")
@@ -1550,8 +1559,7 @@ def run(
     )
     final = (
         "\n\n".join(parts) + "\n\n---\n\n" + checked
-        + _coverage(documents, omitted, reading, logical=logical,
-                    indexed=indexed == len(eligible))
+        + _coverage(documents, omitted, reading, logical=logical)
         + documents_list(
             documents, sources=representatives, logical=labels,
             memberships=reading.memberships,

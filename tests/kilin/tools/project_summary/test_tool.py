@@ -121,7 +121,7 @@ class TestRun(ProjectReportFixture):
                          "outputs/lab_overview_project_report.md")
         self.assertTrue(report.startswith(
             "# Deep learning dominates our microscopy papers\n\n"
-            "> **Partial report:** Evidence, validation, or document "
+            "> **Partial report:** Not everything could be read or "
         ))
         self.assertIn(
             "**Documents:** 3 documents, listed at the end of the report "
@@ -150,7 +150,7 @@ class TestRun(ProjectReportFixture):
         self.assertEqual(result.summary["status"], "partial")
         self.assertEqual(len(result.summary["uncertain_checks"]), 1)
         self.assertIn("**Check**", report)
-        self.assertIn("unresolved evidence check(s)", report)
+        self.assertIn("open point", report)
         self.assertEqual([e["citation"] for e in result.evidence],
                          [1, 2, 3])
         self.assertEqual(result.evidence[0]["path"], Path("a.md"))
@@ -198,7 +198,7 @@ class TestRun(ProjectReportFixture):
                       result.answer)
         for problem in ("- Themes: model stopped",
                         "- Start Here: model stopped",
-                        "- headline: model stopped"):
+                        "- Headline: model stopped"):
             self.assertIn(problem, result.answer)
         self.assertIn("**Study A (G1)**: U-Net [1]", result.answer)
 
@@ -217,7 +217,8 @@ class TestRun(ProjectReportFixture):
         )
         prompts = [c.args[1] for c in context.ask_model.call_args_list]
         self.assertIn("Extra images.", prompts[0])
-        self.assertIn("3 of 3 selected logical groups", result.answer)
+        # Everything was read, so nothing can be missing.
+        self.assertIn("Documents read: 3 of 3, from 4 files.\n", result.answer)
         self.assertRegex(result.answer, r"- G1: `a\.md`: .*; `extra\.md`: ")
         self.assertEqual(
             result.summary["member_coverage"][0]["members"][1]["path"],
@@ -229,7 +230,7 @@ class TestRun(ProjectReportFixture):
                        for n in range(1, 13)]
         result, _ = self._run(model=lambda *_: "nothing to say")
         self.assertEqual(len(result.summary["uncertain_checks"]), 24)
-        self.assertIn("24 unresolved evidence check(s)", result.answer)
+        self.assertIn("24 open points", result.answer)
         self.assertIn("14 more", result.answer)
 
     def test_document_that_is_not_there(self) -> None:
@@ -406,7 +407,7 @@ class TestRun(ProjectReportFixture):
         context.ask_model.assert_not_called()
         plan = context.confirm.call_args.args[0]
         self.assertEqual((plan.items, plan.batches), (3, 6))
-        self.assertIn("3 documents of the project, 1 with a card",
+        self.assertIn("3 documents of the project, 1 with a source card",
                       plan.scope)
         result, _ = self._run(confirm=Mock(return_value="quick"),
                               confirmation="always")
@@ -425,8 +426,8 @@ class TestRun(ProjectReportFixture):
             "omitted": ["b.md", "c.md"], "failed": [],
         })
         self.assertIn("**Coverage**", report)
-        self.assertIn("1 of 3 indexed documents", report)
-        self.assertIn("`max_documents=1`", report)
+        self.assertIn("it covers only 1 of 3 documents", report)
+        self.assertIn("`max_documents` is 1", report)
         self.assertIn("`b.md`, `c.md`", report)
         self.assertIn("**Documents**\n\n[1] Study A", report)
         self.assertEqual([e["citation"] for e in result.evidence], [1])
@@ -443,7 +444,7 @@ class TestRun(ProjectReportFixture):
         ).read_text(encoding="utf-8")
         self.assertEqual(result.summary["left_out"], 15)
         self.assertEqual(len(result.summary["coverage"]["omitted"]), 15)
-        self.assertIn("and 5 more (all paths in result metadata)", report)
+        self.assertIn("and 5 more.", report)
         self.assertNotIn("`extra_12.md`", report)
         self.assertFalse(result.summary["valid"])
 

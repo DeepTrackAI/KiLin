@@ -197,7 +197,7 @@ class TestEvidenceValidation(unittest.TestCase):
         )
         check = result.checks["Models"]
         self.assertEqual(check.answer, CHECK_UNCLEAR)
-        self.assertIn("entry's wording", check.why)
+        self.assertIn("the wording of the entry", check.why)
         self.assertEqual(check.entry, "")
 
     def test_table_fabrication_is_not_accepted(self) -> None:
@@ -311,7 +311,7 @@ class TestEvidenceValidation(unittest.TestCase):
                     result.checks["Models"].answer, CHECK_UNCLEAR
                 )
                 self.assertIn(
-                    "no explicit source-backed negative evidence",
+                    "the quoted text does not clearly say no",
                     result.checks["Models"].why,
                 )
         explicit = "We did not train a deep-learning model."
@@ -348,7 +348,7 @@ class TestEvidenceValidation(unittest.TestCase):
                 check = result.checks["Models"]
                 self.assertEqual(check.answer, CHECK_UNCLEAR)
                 self.assertEqual(
-                    check.why, "no explicit source-backed negative evidence"
+                    check.why, "the quoted text does not clearly say no"
                 )
 
     def test_unqualified_negative_actions_remain_supported(self) -> None:
@@ -507,7 +507,8 @@ original research."""
         check = parse_notes(reply, self.template, 2, self.PAPER_B,
                             (self.PAPER_B,)).checks["Studies"]
         self.assertEqual(check.answer, CHECK_UNCLEAR)
-        self.assertEqual(check.why, "unverified table value(s): Aim")
+        self.assertEqual(check.why,
+                         "no value is confirmed by the document: Aim")
 
     def test_report(self) -> None:
         documents = [ProjectDocument(1, Path("background.md"),

@@ -1447,9 +1447,10 @@ def documents_line(
 
     count = len(documents)
     if logical:
-        return _WORDS.GROUPS_COVERED.format(number=count)
-    return counted(count, _WORDS.COVERED,
-                   range=f"[1{f'–{count}' if count > 1 else ''}]")
+        numbers = f"(G1{f'–G{count}' if count > 1 else ''})"
+    else:
+        numbers = f"[1{f'–{count}' if count > 1 else ''}]"
+    return counted(count, _WORDS.COVERED, range=numbers)
 
 
 def documents_list(

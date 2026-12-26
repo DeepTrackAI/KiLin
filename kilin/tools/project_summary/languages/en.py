@@ -34,16 +34,16 @@ __all__ = [
     "CLAUSE", "CLAUSES", "CONDITION_VERB", "COUNT", "COUNTS", "COVERAGE",
     "COVERED", "DANGLING", "DOCUMENT", "DOCUMENTS", "DOCUMENT_TEMPLATE",
     "ENTRY_NOT_FOUND", "EQUIVOCAL_NEGATION", "FILES", "FILE_NOT_READ",
-    "FILE_READ", "FOR_WORDS", "GROUPS", "GROUPS_COVERED", "GROUPS_LEFT_OUT",
-    "GROUPS_READ", "IGNORED_IN_TEMPLATES", "INFLECTIONS", "LEFT_OUT",
-    "MATCHING", "MORE_CHECKS", "MORE_FILES", "NEGATED_ACTION",
-    "NONE_CONFIRMED", "NONE_FOUND", "NONE_MATCHES", "NOTE_WITHOUT_SOURCE",
-    "NOTHING_FITS", "NOTHING_READ", "NOT_ALL_READ", "NOT_CONFIRMED",
-    "NOT_ESTABLISHED", "NOT_FOUND", "NOT_READ", "NOT_TRACED", "NOT_USABLE",
-    "NOT_WRITTEN", "NO_ACTIONS", "NO_CLEAR_NO", "NO_DOCUMENTS", "NO_ENTRY",
-    "NO_HEADLINE", "NO_MAIN_FILE_READ", "NO_NOTE", "NO_REPLY", "NO_TEMPLATE",
-    "NO_TEMPLATES", "NO_UNIT", "NO_VALUES", "NO_VALUES_CONFIRMED", "ONLY_SOME",
-    "ORDINAL", "PARTIAL", "PERCENT", "PLAIN_WORDS", "QUOTE_NOT_FOUND",
+    "FILE_READ", "FILE_UNAVAILABLE", "FOR_WORDS", "GROUPS", "GROUPS_READ",
+    "IGNORED_IN_TEMPLATES", "INFLECTIONS", "LEFT_OUT", "MATCHING",
+    "MORE_CHECKS", "NEGATED_ACTION", "NONE_CONFIRMED", "NONE_FOUND",
+    "NONE_MATCHES", "NOTE_WITHOUT_SOURCE", "NOTHING_FITS", "NOTHING_READ",
+    "NOT_ALL_READ", "NOT_CONFIRMED", "NOT_ESTABLISHED", "NOT_FOUND",
+    "NOT_READ", "NOT_TRACED", "NOT_USABLE", "NOT_WRITTEN", "NO_ACTIONS",
+    "NO_CLEAR_NO", "NO_DOCUMENTS", "NO_ENTRY", "NO_HEADLINE",
+    "NO_MAIN_FILE_READ", "NO_NOTE", "NO_REPLY", "NO_TEMPLATE", "NO_TEMPLATES",
+    "NO_UNIT", "NO_VALUES", "NO_VALUES_CONFIRMED", "ONLY_SOME", "ORDINAL",
+    "PARTIAL", "PARTS_UNREAD", "PERCENT", "PLAIN_WORDS", "QUOTE_NOT_FOUND",
     "REPORTING_STEMS", "RESTRICTED_NEGATIVE", "RESTRICTION", "SAVED", "SCALES",
     "SEVERAL_ACTIONS", "SEVERAL_TEMPLATES", "SHARED_SEPARATOR", "STATUSES",
     "STUDY_LABEL", "TEMPERATURE", "TOPIC_IGNORED", "TURNS", "UNCLEAR",
@@ -299,11 +299,16 @@ NO_DOCUMENTS: Final[str] = "The project has no indexed documents to report on."
 CANCELLED: Final[str] = "The {report} was not written (cancelled)."
 
 # In place of a section.
-NOTHING_READ: Final[str] = "No original evidence was read."
+NOTHING_READ: Final[str] = "No text of the documents could be read."
 # The section names the most important documents.
-NO_MAIN_FILE_READ: Final[str] = "No anchor was read."
+NO_MAIN_FILE_READ: Final[str] = (
+    "None of the main files could be read, so no document can be named here."
+)
 NOT_WRITTEN: Final[str] = "(This section could not be written.)"
-NOT_TRACED: Final[str] = "(This section has unresolved source attribution.)"
+NOT_TRACED: Final[str] = (
+    "(This section is left out, because its statements could not be traced to "
+    "the documents.)"
+)
 
 # How many documents a section is about, and which ones are not clear.
 MATCHING: Final[str] = "{matching} of {number} documents."
@@ -327,82 +332,76 @@ COVERED: Final[tuple[str, str]] = (
     "{number} document, listed at the end of the report {range}.",
     "{number} documents, listed at the end of the report {range}.",
 )
-GROUPS_COVERED: Final[str] = (
-    "{number} logical documents; see the group and source lists."
-)
 
 # Why it is not clear whether a document belongs to a section.
-NOT_ALL_READ: Final[str] = "not all group members read"
-NO_CLEAR_NO: Final[str] = "no explicit source-backed negative evidence"
+NOT_ALL_READ: Final[str] = "not all of its files were read"
+NO_CLEAR_NO: Final[str] = "the quoted text does not clearly say no"
 NO_REPLY: Final[str] = "no answer"
 QUOTE_NOT_FOUND: Final[str] = "the quoted words are not in the document"
 NO_VALUES: Final[str] = "no values were written"
-NO_VALUES_CONFIRMED: Final[str] = "unverified table value(s): {columns}"
+NO_VALUES_CONFIRMED: Final[str] = (
+    "no value is confirmed by the document: {columns}"
+)
 VALUES_NOT_CONFIRMED: Final[str] = "not confirmed by the document: {columns}"
 NO_ENTRY: Final[str] = "no entry was written"
-ENTRY_NOT_FOUND: Final[str] = (
-    "the entry's wording is not in the original source"
-)
-NOT_ESTABLISHED: Final[str] = "the evidence does not establish the condition"
+ENTRY_NOT_FOUND: Final[str] = "the wording of the entry is not in the document"
+NOT_ESTABLISHED: Final[str] = "not clear from the text that was read"
 # In place of a value in a table.
 NOT_CONFIRMED: Final[str] = "*not confirmed*"
 
 # The lists of documents at the end.
 DOCUMENTS: Final[str] = "**Documents**"
-# A document with its supplements, and the files that were read.
-GROUPS: Final[str] = "**Logical documents**"
-FILES: Final[str] = "**Physical sources**"
+# The same if documents have supplements, and the files that were read.
+GROUPS: Final[str] = "**Documents and their files**"
+FILES: Final[str] = "**Files**"
 FILE_NOT_READ: Final[str] = "not read"
 
-# Below the headline, if something is missing. It names the two titles
-# below.
+# Below the headline, if something is missing.
 PARTIAL: Final[str] = (
-    "**Partial report:** Evidence, validation, or document coverage remains "
-    "unresolved. Review the **Check** and **Coverage** sections below where "
-    "present."
+    "**Partial report:** Not everything could be read or confirmed. The end "
+    "of the report says what is missing."
 )
 
 # What the checks found.
 CHECK: Final[str] = "**Check**"
-NO_NOTE: Final[str] = "{section}: no map note or explicit NONE"
+NO_NOTE: Final[str] = "{section}: the note is missing"
 NOTE_WITHOUT_SOURCE: Final[str] = (
-    "{section}: note lacks valid physical source citations"
+    "{section}: the note does not say which file it is from"
 )
-CITATIONS_REMOVED: Final[str] = (
-    "{section}: {number} citation(s) of no document removed."
+CITATIONS_REMOVED: Final[tuple[str, str]] = (
+    "{section}: {number} citation was removed, because it belongs to no "
+    "document.",
+    "{section}: {number} citations were removed, because they belong to no "
+    "document.",
 )
-NO_HEADLINE: Final[str] = "headline: {error}"
-UNRESOLVED: Final[str] = "{number} unresolved evidence check(s): {checks}."
-MORE_CHECKS: Final[str] = "{checks}; and {number} more (see result metadata)"
-NOTHING_FITS: Final[str] = "No original passage fits the read"
+NO_HEADLINE: Final[str] = "Headline: {error}"
+UNRESOLVED: Final[tuple[str, str]] = (
+    "{number} open point: {checks}.", "{number} open points: {checks}.")
+MORE_CHECKS: Final[str] = "{checks}; and {number} more"
+NOTHING_FITS: Final[str] = "No text that fits the reading limit"
 
 # Which documents were read.
 COVERAGE: Final[str] = "**Coverage**"
-# Without and with supplements.
 LEFT_OUT: Final[str] = (
-    "Partial report: {selected} of {number} indexed documents were selected "
-    "(`max_documents={limit}`). The following {omitted} were not analyzed: "
-    "{names}."
+    "Partial report: it covers only {selected} of {number} documents, because "
+    "`max_documents` is {selected}. Left out: {names}."
 )
-GROUPS_LEFT_OUT: Final[str] = (
-    "Partial report: {selected} of {number} eligible logical documents were "
-    "selected (`max_documents={limit}`). The following {omitted} were not "
-    "analyzed: {names}."
+# With supplements, or if not all files could be read.
+GROUPS_READ: Final[tuple[str, str]] = (
+    "Documents read: {read} of {total}, from {number} file.",
+    "Documents read: {read} of {total}, from {number} files.",
 )
-MORE_FILES: Final[str] = (
-    "{names}, and {number} more (all paths in result metadata)"
+# Behind it, if something was not read.
+PARTS_UNREAD: Final[str] = (
+    "What is missing in this report can still be in a part that was not read."
 )
-GROUPS_READ: Final[str] = (
-    "{read} of {number} selected logical groups mapped; {files} distinct "
-    "physical evidence files read. Unread material is not negative evidence."
-)
-FILE_READ: Final[str] = "`{path}`: {status} ({read}/{passages} passages)"
-# What happened to a file.
+FILE_READ: Final[str] = "`{path}`: {status} ({read} of {passages} passages)"
+FILE_UNAVAILABLE: Final[str] = "`{path}`: {why}"
+# What happened to a file with text.
 STATUSES: Final[dict[str, str]] = {
     "read": "read",
-    "omitted": "omitted",
-    "failed": "failed",
-    "unavailable": "unavailable",
+    "omitted": "left out",
+    "failed": "reading failed",
 }
 # The last line of the answer.
 SAVED: Final[str] = "Saved to `{path}`."

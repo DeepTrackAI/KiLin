@@ -620,7 +620,7 @@ class TestLiveSourceScope(unittest.TestCase):
                          [self.b.as_posix()])
         self.assertEqual([e["path"] for e in result.evidence],
                          [self.a, self.si])
-        self.assertIn("1 of 2 eligible logical documents", result.answer)
+        self.assertIn("it covers only 1 of 2 documents", result.answer)
         self.assertFalse(result.summary["valid"])
         self.assertNotIn("private distractor",
                          context.ask_model.call_args.args[1])
@@ -638,7 +638,9 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual([row["status"] for row in rows],
                          ["read", "omitted"])
         self.assertEqual([e["path"] for e in result.evidence], [self.a])
-        self.assertIn("not all group members read", result.answer)
+        self.assertIn("not all of its files were read", result.answer)
+        self.assertIn("can still be in a part that was not read",
+                      result.answer)
         self.assertFalse(result.summary["valid"])
 
     def test_project_report_unindexed_related_member_is_disclosed(self):
@@ -714,7 +716,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 if repair:
                     self.assertIn("robust response [2].", result.answer)
                 else:
-                    self.assertIn("unresolved source attribution",
+                    self.assertIn("could not be traced to",
                                   result.answer)
                 self.assertNotIn("robust response [1].", result.answer)
 

@@ -231,7 +231,9 @@ check failed. It is saved all the same:
 - A **Check** list before the documents names sections outside their limits or
   with doubtful citations, sections that could not be written, documents that
   could not be read, and up to ten unclear answers.
-- A **Coverage** section names up to ten documents that were left out.
+- A **Coverage** section names up to ten documents that were left out. If a
+  document has several files, or one could not be read, it also says how much
+  was read of each file.
 - The result has `status: partial` and `valid: false`, and all details:
   `uncertain_checks` with document and reason, all paths that were left out,
   and `member_coverage`, which tells for each file whether it was `read`,
