@@ -165,6 +165,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from functools import partial
 from hashlib import sha256
+from itertools import chain
 import json
 from math import isfinite
 from pathlib import Path
@@ -176,7 +177,7 @@ from threading import RLock
 from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
-from kilin._citation_text import count_citation_placeholders
+from kilin._citation_text import cited_numbers, count_citation_placeholders
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin._instructions import InstructionContext, history_provenance
 from kilin.languages import MESSAGES
@@ -602,12 +603,6 @@ _CITATION_MIN_MATCH: Final[float] = require_default_number(
 )
 if _CITATION_MIN_MATCH > 1:
     raise ValueError("RAG.CITATION_MIN_MATCH cannot exceed 1.")
-# A citation group in an answer, such as "[2]" or "[1, 3]".
-_CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
-    r"\[(\d+(?:\s*,\s*\d+)*)\]"
-)
-# The separator between numbers inside one citation group.
-_CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
 
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
@@ -864,9 +859,7 @@ def _invalid_citations(
     Returns
     -------
     tuple[int | str, ...]
-        Invalid identifiers, in first-occurrence order without duplicates.
-        Extremely long identifiers stay strings to avoid conversion limits.
-        An answer without citation groups produces an empty tuple.
+        Invalid numbers of ``cited_numbers()``, in the order of the answer.
 
     Notes
     -----
@@ -875,22 +868,9 @@ def _invalid_citations(
 
     """
 
-    answer = strip_thinking(answer)
-    if "[" not in answer:
-        return ()
     available = {item.citation for item in evidence}
-    invalid: dict[int | str, None] = {}
-    for group in _CITATION_GROUP.findall(answer):
-        for text in _CITATION_SEPARATOR.split(group):
-            # Python limits integer conversion of enormous digit strings.
-            # Such groups cannot refer to the small evidence identifiers.
-            normalized = text.lstrip("0") or "0"
-            number: int | str = (
-                normalized if len(normalized) > 15 else int(normalized)
-            )
-            if number not in available:
-                invalid[number] = None
-    return tuple(invalid)
+    return tuple(number for number in cited_numbers(strip_thinking(answer))
+                 if number not in available)
 
 
 @dataclass(frozen=True, slots=True)
@@ -10130,11 +10110,7 @@ def _add_related_evidence(
     seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
     for turn in reversed(turns):
-        cited = {
-            int(number)
-            for group in _CITATION_GROUP.findall(strip_thinking(turn.answer))
-            for number in _CITATION_SEPARATOR.split(group)
-        }
+        cited = cited_numbers(strip_thinking(turn.answer))
         chosen = [item for item in turn.evidence if item.citation in cited]
         if not cited:
             chosen = list(turn.evidence[:_UNCITED_RELATED_EVIDENCE])
@@ -10143,8 +10119,30 @@ def _add_related_evidence(
             if key not in seen and len(extra) < _MAX_RELATED_EVIDENCE:
                 seen.add(key)
                 extra.append(item)
-    start = len(fresh) + 1
-    return fresh + tuple(
+    return fresh + _earlier_evidence(extra, len(fresh) + 1)
+
+
+def _earlier_evidence(
+    items: Sequence[Evidence], first: int,
+) -> tuple[Evidence, ...]:
+    """Number passages of earlier answers for a new one.
+
+    Parameters
+    ----------
+    items: Sequence[Evidence]
+        Passages in the order of the new answer.
+    first: int
+        Number of the first one.
+
+    Returns
+    -------
+    tuple[Evidence, ...]
+        The passages with their new numbers. What was direct evidence for
+        an earlier question is related evidence for this one.
+
+    """
+
+    return tuple(
         replace(
             item,
             citation=number,
@@ -10154,7 +10152,7 @@ def _add_related_evidence(
                 else item.context_role
             ),
         )
-        for number, item in enumerate(extra, start)
+        for number, item in enumerate(items, first)
     )
 
 
@@ -10181,27 +10179,11 @@ def _merge_evidence(
 
     """
 
-    seen: set[tuple] = set()
-    ordered: list[Evidence] = []
-    for group in groups:
-        for item in group:
-            key = _coordinate_identity(item)
-            if key not in seen:
-                seen.add(key)
-                ordered.append(item)
-    kept = ordered[-_MAX_REUSED_EVIDENCE:]
-    return tuple(
-        replace(
-            item,
-            citation=number,
-            context_role=(
-                "related"
-                if item.context_role == "direct"
-                else item.context_role
-            ),
-        )
-        for number, item in enumerate(kept, 1)
-    )
+    first: dict[tuple, Evidence] = {}
+    for item in chain.from_iterable(groups):
+        first.setdefault(_coordinate_identity(item), item)
+    return _earlier_evidence(
+        list(first.values())[-_MAX_REUSED_EVIDENCE:], 1)
 
 
 _MEMORY_SYSTEM_POLICY: Final[str] = (

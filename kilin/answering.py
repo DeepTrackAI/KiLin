@@ -161,7 +161,7 @@ import re
 import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
-from kilin._citation_text import remove_history_citations
+from kilin._citation_text import cited_numbers, remove_history_citations
 from kilin.languages import MESSAGES
 from kilin._model_completion import (
     extract_thinking,
@@ -404,13 +404,7 @@ def turn_representation(
     first = given or _answer_sentences(clean)[0]
 
     # Only cited evidence is listed; an answer without citations lists all.
-    cited = {
-        int(citation)
-        for group in re.findall(
-            r"\[(\d+(?:\s*,\s*\d+)*)\]", clean
-        )
-        for citation in re.split(r"\s*,\s*", group)
-    }
+    cited = cited_numbers(clean)
     sources: list[str] = []
     for item in getattr(turn, "evidence", ()) or ():
         if cited and getattr(item, "citation", None) not in cited:

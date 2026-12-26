@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 
 from kilin._citation_text import (
+    cited_numbers,
     count_citation_placeholders,
     remove_history_citations,
 )
@@ -37,6 +38,18 @@ class TestCitationText(unittest.TestCase):
             with self.subTest(original=original):
                 self.assertEqual(remove_history_citations(original), expected)
                 self.assertEqual(remove_history_citations(expected), expected)
+
+    def test_numbers_that_an_answer_cites(self) -> None:
+        for text, numbers in (
+            ("Both hold [2]. One does not [1, 3][2].", (2, 1, 3)),
+            ("Spaces [ 1 ] and [4 ,\n5], zeros [007].", (4, 5, 7)),
+            ("No numbers [source], [a1], (3), 4 or [1-3].", ()),
+            ("", ()),
+            # Too long to be converted, and no passage has such a number.
+            (f"Value [{'1' * 5000}].", ("1" * 5000,)),
+        ):
+            with self.subTest(text=text[:60]):
+                self.assertEqual(cited_numbers(text), numbers)
 
     def test_keep_non_citation_brackets_and_links(self) -> None:
         text = (
