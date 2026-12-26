@@ -9080,7 +9080,7 @@ class RAGSession:
     ) -> str:
         """Ask the router model a side question, in the tools' call form.
 
-        Tools and ``document_scope`` call ``ask(system, prompt, tokens)``
+        Tools and ``resolve_documents`` call ``ask(system, prompt, tokens)``
         with the token limit as a positional argument. The router is
         looked up on each call, so it is loaded only when a tool asks.
 
@@ -10407,7 +10407,8 @@ def _answer_prompt(
     memory_recall_checked: bool, optional
         Whether the project memory was searched because the question asks
         about an earlier discussion. The prompt then says how to read the
-        result, also if nothing was found. Defaults to ``False``.
+        result, also if nothing was found. Such a question has no evidence.
+        Defaults to ``False``.
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
         Defaults to ``()``.
@@ -10452,7 +10453,7 @@ def _answer_prompt(
         guidance = "\n\n".join(filter(None, (
             guidance, _group_answer_instruction(groups, evidence),
         )))
-    if memory_recall_checked and not memory_hits and not evidence:
+    if memory_recall_checked and not memory_hits:
         sections = [
             f"CURRENT REQUEST:\n{question}",
             _NOTHING_REMEMBERED,
@@ -10553,10 +10554,6 @@ def _answer_prompt(
                 _MEMORY_ANSWER_RULES,
             )
         )
-    if memory_recall_checked:
-        if not memory_hits:
-            sections.append(_NOTHING_REMEMBERED)
-        sections.append(_MEMORY_RECALL_RULES)
     if compact_context:
         sections.append(compact_context)
     sections.extend(final_guidance)
