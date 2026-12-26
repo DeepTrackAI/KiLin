@@ -236,7 +236,8 @@ from kilin.source_organization import (
     parse_source_organization,
 )
 from kilin.tools._contract import (
-    ToolUse, reject_unknown, _validate_tool_policies,
+    ToolUse, check_bool, check_choice, check_int, reject_unknown,
+    _validate_tool_policies,
 )
 from kilin.tools._registry import parse_tool, registered_tools
 
@@ -445,16 +446,11 @@ def _parse_compact_context(
     if not isinstance(value, dict):
         raise ValueError(f"{where} must be an object.")
     reject_unknown(where, value, ("enabled", "max_tokens"))
-    enabled = value.get("enabled", _DEFAULT_COMPACT_ENABLED)
-    budget = value.get("max_tokens", _DEFAULT_COMPACT_TOKENS)
-    if type(enabled) is not bool:
-        raise ValueError(f"{where}.enabled must be boolean.")
-    if type(budget) is not int or not 0 <= budget <= _MAX_COMPACT_TOKENS:
-        raise ValueError(
-            f"{where}.max_tokens must be a whole number from "
-            f"0 to {_MAX_COMPACT_TOKENS}."
-        )
-    return CompactContextSettings(enabled, budget)
+    return CompactContextSettings(
+        check_bool(where, value, "enabled", _DEFAULT_COMPACT_ENABLED),
+        check_int(where, value, "max_tokens", _DEFAULT_COMPACT_TOKENS,
+                  0, _MAX_COMPACT_TOKENS),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1158,18 +1154,15 @@ def _parse_intent(
     reject_unknown(f"{where}.history", history, ("policy",))
     memory = _object(where, data, "memory")
     reject_unknown(f"{where}.memory", memory, ("indexing", "read"))
-    memory_indexing = memory.get("indexing", "automatic")
-    if memory_indexing not in MEMORY_INDEXING_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} memory.indexing must be one of: "
-            f"{', '.join(MEMORY_INDEXING_CHOICES)}."
-        )
-    memory_read = memory.get("read", True)
-    if type(memory_read) is not bool:
-        raise ValueError(f"Intent {where!r} memory.read must be boolean.")
+    memory_indexing = check_choice(
+        f"{where}.memory", memory, "indexing", "automatic",
+        MEMORY_INDEXING_CHOICES,
+    )
+    memory_read = check_bool(f"{where}.memory", memory, "read", True)
     retrieval = _object(where, data, "retrieval")
+    retrieval_where = f"{where}.retrieval"
     reject_unknown(
-        f"{where}.retrieval",
+        retrieval_where,
         retrieval,
         (
             "mode",
@@ -1188,12 +1181,10 @@ def _parse_intent(
         ),
     )
 
-    policy = history.get("policy", HISTORY_POLICY_RELEVANT)
-    if policy not in HISTORY_POLICY_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} history policy must be one of: "
-            f"{', '.join(HISTORY_POLICY_CHOICES)}."
-        )
+    policy = check_choice(
+        f"{where}.history", history, "policy", HISTORY_POLICY_RELEVANT,
+        HISTORY_POLICY_CHOICES,
+    )
 
     # A tool replaces retrieval, so its intent defaults to no retrieval.
     tool = None
@@ -1215,8 +1206,9 @@ def _parse_intent(
             "intents; tool-backed intents use tool-owned policies."
         )
     related_evidence, related_lookup = (
-        _relation_policy(f"{where}.retrieval.{key}", retrieval.get(key, []),
-                         organization)
+        _relation_policy(
+            f"{retrieval_where}.{key}", retrieval.get(key, []), organization,
+        )
         for key in relation_fields
     )
     thinking = data.get("thinking")
@@ -1229,33 +1221,23 @@ def _parse_intent(
             f"Intent {where!r} thinking must be null or omitted when "
             "a tool writes the answer."
         )
-    mode = retrieval.get(
-        "mode",
+    mode = check_choice(
+        retrieval_where, retrieval, "mode",
         RETRIEVAL_MODE_NONE if tool is not None else RETRIEVAL_MODE_SEARCH,
+        RETRIEVAL_MODE_CHOICES,
     )
     if tool is not None and mode != RETRIEVAL_MODE_NONE:
         raise ValueError(
             f"Intent {where!r} has a tool, which replaces retrieval; its "
             'retrieval mode must be "none".'
         )
-    if mode not in RETRIEVAL_MODE_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} retrieval mode must be one of: "
-            f"{', '.join(RETRIEVAL_MODE_CHOICES)}."
-        )
 
-    strategy = retrieval.get("strategy", RETRIEVAL_STRATEGY_HYBRID)
-    if strategy not in RETRIEVAL_STRATEGY_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} retrieval strategy must be one of: "
-            f"{', '.join(RETRIEVAL_STRATEGY_CHOICES)}."
-        )
+    strategy = check_choice(
+        retrieval_where, retrieval, "strategy", RETRIEVAL_STRATEGY_HYBRID,
+        RETRIEVAL_STRATEGY_CHOICES,
+    )
 
-    grouped = retrieval.get("grouped", False)
-    if type(grouped) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.grouped must be boolean."
-        )
+    grouped = check_bool(retrieval_where, retrieval, "grouped", False)
     if grouped and (mode != RETRIEVAL_MODE_SEARCH
                     or strategy != RETRIEVAL_STRATEGY_SOURCE_FIRST):
         raise ValueError(
@@ -1270,13 +1252,9 @@ def _parse_intent(
         ("evidence_tokens", 1000, _MAX_DOCUMENT_TOKENS),
     )
     for key, minimum, maximum in numeric_limits:
-        if key not in retrieval:
-            continue
-        value = retrieval[key]
-        if type(value) is not int or not minimum <= value <= maximum:
-            raise ValueError(
-                f"Intent {where!r} retrieval.{key} must be a whole "
-                f"number from {minimum} to {maximum}."
+        if key in retrieval:
+            check_int(
+                retrieval_where, retrieval, key, minimum, minimum, maximum,
             )
     source_only = (
         "max_sources", "passages_per_source", "max_passages",
@@ -1291,36 +1269,19 @@ def _parse_intent(
             f"Intent {where!r} source-first evidence limits require "
             'retrieval.mode="search" and strategy="source_first".'
         )
-    coverage = retrieval.get("coverage", "bounded")
-    if coverage not in COVERAGE_MODES:
-        raise ValueError(
-            f"Intent {where!r} retrieval.coverage must be bounded "
-            "or exhaustive."
-        )
-
-    related = retrieval.get("include_related_evidence", False)
-    if type(related) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.include_related_evidence must be "
-            "true or false."
-        )
-
-    prefer_source = retrieval.get("prefer_source_code", False)
-    if type(prefer_source) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.prefer_source_code must be "
-            "true or false."
-        )
-
-    max_tokens = retrieval.get("max_tokens", DOCUMENT_MAX_TOKENS)
-    if (
-        type(max_tokens) is not int
-        or not _MIN_DOCUMENT_TOKENS <= max_tokens <= _MAX_DOCUMENT_TOKENS
-    ):
-        raise ValueError(
-            f"Intent {where!r} retrieval.max_tokens must be a whole number "
-            f"from {_MIN_DOCUMENT_TOKENS} to {_MAX_DOCUMENT_TOKENS}."
-        )
+    coverage = check_choice(
+        retrieval_where, retrieval, "coverage", "bounded", COVERAGE_MODES,
+    )
+    related = check_bool(
+        retrieval_where, retrieval, "include_related_evidence", False,
+    )
+    prefer_source = check_bool(
+        retrieval_where, retrieval, "prefer_source_code", False,
+    )
+    max_tokens = check_int(
+        retrieval_where, retrieval, "max_tokens", DOCUMENT_MAX_TOKENS,
+        _MIN_DOCUMENT_TOKENS, _MAX_DOCUMENT_TOKENS,
+    )
 
     guidance = data.get("answer_guidance")
     if guidance is not None and not isinstance(guidance, str):
@@ -1473,26 +1434,19 @@ def _parse_project_type(
             'false, or "auto".'
         )
 
-    document_headers = capabilities.get("document_headers", False)
-    if type(document_headers) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r}: capabilities.document_headers "
-            "must be true "
-            "or false."
-        )
+    document_headers = check_bool(
+        f"{type_id}.capabilities", capabilities, "document_headers", False,
+    )
 
     source_cards = _object(type_id, capabilities, "source_cards")
-    reject_unknown(
-        f"{type_id}.capabilities.source_cards", source_cards,
-        ("enabled", "kind", "automatic"),
+    cards_where = f"{type_id}.capabilities.source_cards"
+    reject_unknown(cards_where, source_cards, ("enabled", "kind", "automatic"))
+    source_cards_enabled = check_bool(
+        cards_where, source_cards, "enabled", False,
     )
-    source_cards_enabled = source_cards.get("enabled", False)
-    source_cards_automatic = source_cards.get(
-        "automatic", source_cards_enabled
+    source_cards_automatic = check_bool(
+        cards_where, source_cards, "automatic", source_cards_enabled,
     )
-    for setting in (source_cards_enabled, source_cards_automatic):
-        if type(setting) is not bool:
-            raise ValueError("Source-card project capability must be boolean.")
     source_card_kind = source_cards.get("kind")
     if source_card_kind is not None and (
         not isinstance(source_card_kind, str)
@@ -1501,8 +1455,9 @@ def _parse_project_type(
         raise ValueError("Source-card kind must be a snake-case identifier.")
 
     history = _object(type_id, data, "history")
+    history_where = f"{type_id}.history"
     reject_unknown(
-        f"{type_id}.history", history,
+        history_where, history,
         ("recent_turns", "exclude_disliked_answers", "compact_context"),
     )
     if "exclude_disliked_answers" not in history:
@@ -1510,25 +1465,16 @@ def _parse_project_type(
             f"Project type {type_id!r} requires "
             "history.exclude_disliked_answers."
         )
-    exclude_disliked = history["exclude_disliked_answers"]
-    if type(exclude_disliked) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} "
-            "history.exclude_disliked_answers must be boolean."
-        )
-    recent_turns = history.get("recent_turns", _DEFAULT_RECENT_TURNS)
-    if (
-        type(recent_turns) is not int
-        or not 0 <= recent_turns <= _MAX_RECENT_TURNS
-    ):
-        raise ValueError(
-            f"Project type {type_id!r} history.recent_turns must be a whole "
-            f"number from 0 to {_MAX_RECENT_TURNS}."
-        )
+    exclude_disliked = check_bool(
+        history_where, history, "exclude_disliked_answers", False,
+    )
+    recent_turns = check_int(
+        history_where, history, "recent_turns", _DEFAULT_RECENT_TURNS,
+        0, _MAX_RECENT_TURNS,
+    )
 
     compact_context = _parse_compact_context(
-        history.get("compact_context", {}),
-        f"{type_id}.history.compact_context",
+        history.get("compact_context", {}), f"{history_where}.compact_context",
     )
 
     if "conversation_memory" not in data:
@@ -1536,47 +1482,32 @@ def _parse_project_type(
             f"Project type {type_id!r} requires conversation_memory."
         )
     memory = _object(type_id, data, "conversation_memory")
+    memory_where = f"{type_id}.conversation_memory"
     memory_fields = frozenset((
         "enabled", "questions", "answers", "max_hits", "max_tokens",
     ))
-    reject_unknown(f"{type_id}.conversation_memory", memory,
-                   memory_fields)
+    reject_unknown(memory_where, memory, memory_fields)
     if set(memory) != memory_fields:
         raise ValueError(
             f"Project type {type_id!r} conversation_memory requires "
             "enabled, questions, answers, max_hits, and max_tokens."
         )
-    if type(memory["enabled"]) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} "
-            "conversation_memory.enabled must be boolean."
-        )
-    if memory["questions"] not in MEMORY_QUESTION_CHOICES:
-        raise ValueError(
-            f"Project type {type_id!r} conversation_memory.questions "
-            f"must be one of: {', '.join(MEMORY_QUESTION_CHOICES)}."
-        )
-    if memory["answers"] not in MEMORY_ANSWER_CHOICES:
-        raise ValueError(
-            f"Project type {type_id!r} conversation_memory.answers "
-            f"must be one of: {', '.join(MEMORY_ANSWER_CHOICES)}."
-        )
-    for key, minimum, maximum in (
-        ("max_hits", 1, _MEMORY_MAX_HITS_LIMIT),
-        ("max_tokens", _MEMORY_MIN_TOKENS, _MEMORY_MAX_TOKENS),
-    ):
-        value = memory[key]
-        if type(value) is not int or not minimum <= value <= maximum:
-            raise ValueError(
-                f"Project type {type_id!r} conversation_memory.{key} "
-                f"must be a whole number from {minimum} to {maximum}."
-            )
+    # Every field is there, so the defaults of these checks are not used.
     memory_settings = ConversationMemorySettings(
-        enabled=memory["enabled"],
-        questions=memory["questions"],
-        answers=memory["answers"],
-        max_hits=memory["max_hits"],
-        max_tokens=memory["max_tokens"],
+        enabled=check_bool(memory_where, memory, "enabled", False),
+        questions=check_choice(
+            memory_where, memory, "questions", "", MEMORY_QUESTION_CHOICES,
+        ),
+        answers=check_choice(
+            memory_where, memory, "answers", "", MEMORY_ANSWER_CHOICES,
+        ),
+        max_hits=check_int(
+            memory_where, memory, "max_hits", 1, 1, _MEMORY_MAX_HITS_LIMIT,
+        ),
+        max_tokens=check_int(
+            memory_where, memory, "max_tokens", _MEMORY_MIN_TOKENS,
+            _MEMORY_MIN_TOKENS, _MEMORY_MAX_TOKENS,
+        ),
     )
 
     generation = _object(type_id, data, "generation")
@@ -1584,12 +1515,10 @@ def _parse_project_type(
         f"{type_id}.generation", generation,
         ("thinking", "temperature", "thinking_temperature", "max_new_tokens"),
     )
-    thinking = generation.get("thinking")
-    if "thinking" in generation and type(thinking) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} generation.thinking must be "
-            "true or false."
-        )
+    thinking = (
+        check_bool(f"{type_id}.generation", generation, "thinking", False)
+        if "thinking" in generation else None
+    )
     temperatures = {}
     for name in ("temperature", "thinking_temperature"):
         if name not in generation:

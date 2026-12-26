@@ -147,9 +147,9 @@ class TestProjectGenerationDefaults(ProjectTypeFixture):
             (None, "object"),
             ([], "object"),
             ({"unexpected": True}, "unknown settings"),
-            ({"thinking": None}, "generation.thinking"),
-            ({"thinking": 1}, "generation.thinking"),
-            ({"thinking": "false"}, "generation.thinking"),
+            ({"thinking": None}, "generation' thinking must be true"),
+            ({"thinking": 1}, "generation' thinking must be true"),
+            ({"thinking": "false"}, "generation' thinking must be true"),
             ({"temperature": None}, "generation.temperature"),
             ({"temperature": True}, "generation.temperature"),
             ({"temperature": "0.9"}, "generation.temperature"),
@@ -1221,7 +1221,7 @@ class TestProjectTypeFields(ProjectTypeFixture):
                     "mode": "search", "strategy": "papers",
                 }
                 with self.assertRaisesRegex(
-                    ValueError, "retrieval strategy"
+                    ValueError, "retrieval' strategy"
                 ):
                     self._load(f"retiredpapers{enabled}", data)
 
@@ -1503,7 +1503,7 @@ class TestIntentFields(ProjectTypeFixture):
         for index, bad in enumerate(("all", 1, True, [], None)):
             with self.subTest(bad=bad):
                 data = self._with_intent(history={"policy": bad})
-                with self.assertRaisesRegex(ValueError, "history policy"):
+                with self.assertRaisesRegex(ValueError, "history' policy"):
                     self._load(f"policybad{index}", data)
         with self.assertRaisesRegex(ValueError, "history"):
             self._load("historyarray", self._with_intent(history=[]))
@@ -1519,8 +1519,8 @@ class TestIntentFields(ProjectTypeFixture):
             self.assertEqual(item.retrieval_mode, mode)
             self.assertEqual(item.retrieval_strategy, "hybrid")
         for field, invalid, error in (
-            ("mode", "unknown", "retrieval mode"),
-            ("strategy", "semantic", "retrieval strategy"),
+            ("mode", "unknown", "retrieval' mode must be one of"),
+            ("strategy", "semantic", "retrieval' strategy must be"),
         ):
             data = self._with_intent(retrieval={field: invalid})
             with self.assertRaisesRegex(ValueError, error):
