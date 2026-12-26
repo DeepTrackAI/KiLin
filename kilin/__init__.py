@@ -271,6 +271,7 @@ from .rag import (
     RAGSession,
     SourceMetadataRefresh,
 )
+from .regeneration import Regeneration, RegenerationRefused
 from .repository import (
     build_repository_manifest,
     compare_repository_manifests,
@@ -450,6 +451,8 @@ __all__ = [
     "ProgressEvent",
     "QAProject",
     "RAGSession",
+    "Regeneration",
+    "RegenerationRefused",
     "SourceMetadataRefresh",
     "ContextExpansionPlan",
     "SYSTEM_ROLE",

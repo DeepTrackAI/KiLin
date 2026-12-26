@@ -177,6 +177,7 @@ from kilin.project_type import (
     RETRIEVAL_MODE_NONE,
     RETRIEVAL_MODE_REUSE,
     HistoryPolicy,
+    Intent,
     ProjectType,
 )
 from kilin.source_eligibility import without_source_filenames
@@ -260,6 +261,51 @@ _EARLIER_ANSWER: Final[re.Pattern[str]] = re.compile(
     r"\b(?:you|your|cited|quoted|listed|answer|answers|previous|earlier"
     r"|above|just|that|this|these|those|them)\b",
     re.I,
+)
+# Wording that tells whether a request has a text to work on (see
+# ``_without_text``). A statement ("We use the 532 nm laser."), a question
+# and a lasting wish ("In all texts, ...") are no requests: they begin with
+# one of these words, or have an auxiliary verb near their beginning.
+_REQUEST: Final[re.Pattern[str]] = re.compile(
+    r"^\W*(?>(?:(?:good\s+(?:morning|afternoon|evening)|hi|hello|please|now"
+    r"|then|next|also|and|ok(?:ay)?|so)\b\W*)*)"
+    r"(?:(?:can|could|would|will)\s+(?:you|we|i)\s+(?:please\s+)?"
+    r"(?:have\s+)?|let(?:'s|\s+us)\s+|(?:i|we)\s+need\s+"
+    r"|i\s+(?:want|would\s+like)\s+|(?:i|we)'d\s+like\s+"
+    r"|what\s+would\s+be\s+)?"
+    r"(?!(?:we|i|you|he|she|it|they|the|our|my|your|his|her|its|their|this"
+    r"|that|these|those|there|here|in|on|at|by|from|to|with|without|for|all"
+    r"|both|each|every|no|not|never|always|do|does|did|don|is|are|was|were"
+    r"|has|have|had|can|could|would|will|should|may|must|which|what|who"
+    r"|whose|when|where|why|how|if|because|since|although|as|but|or|yes"
+    r"|thanks?|only|use|avoid|keep|remember|note)\b)"
+    r"(?!(?:[\w-]+\s+){1,4}(?:am|is|are|was|were|has|have|had|will|should"
+    r"|must)\b)\w",
+    re.I,
+)
+# A quotation, words behind a colon, a further sentence or line, a list
+# that follows, or content given as "say that ...".
+_OWN_TEXT: Final[re.Pattern[str]] = re.compile(
+    r"[\"\u201c\u201d\u201e\u00ab\u00bb]"
+    r"|(?<!\w)['\u2018][^'\u2019\n]+['\u2019](?!\w)"
+    r"|:\s+\S|(?<!\bmax)(?<!\bmin)[.!?\u2026]\s+\S|\n\s*\S|\bfollowing\b"
+    r"|\b(?:say|stat|mention|tell|add|not)(?:e|s|es|ing)?\s+(?:\w+\s+){0,2}"
+    r"that\b",
+    re.I,
+)
+# A part of the text in hand ("the last sentence", "the wording").
+_TEXT_IN_HAND: Final[re.Pattern[str]] = re.compile(
+    r"\bthe\s+(?:(?:last|first|second|third|fourth|fifth|next|previous|final"
+    r"|whole|entire)\s+\w+|text|draft|wording|phrasing|style|tone|language)\b",
+    re.I,
+)
+# What can stand before the name of a text: "the", "our" with some words, or
+# "this", which means a text that is there.
+_DEFINITE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:the|my|our|your|its|their|his|her)\s+((?:[\w-]+\s+){0,4})$", re.I
+)
+_THIS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:this|these)\s+(?:[\w-]+\s+)?$", re.I
 )
 # Common words are excluded from term matching but keep their configured
 # vocabulary independent of Python source code.
@@ -953,7 +999,9 @@ def route_question(
     of them to match, and a tool that works on an earlier answer
     (``follows_up``) is not meant when the question names a file and says
     nothing of earlier answers ("In Figure 1G of smith20.pdf, what does
-    79.7 represent?").
+    79.7 represent?"). An intent with ``needs_text`` patterns gives way to
+    the default intent, without another model call, when a matching request
+    has no text to work on (``_without_text``).
 
     """
 
@@ -1076,6 +1124,21 @@ def route_question(
                 + excluded[replaced]
             )
             fallback = f"{fallback}; {reason}" if fallback else reason
+    default = project.default_intent
+    if (
+        intent is not None
+        and decision.intent != default
+        and default not in unavailable
+        and default not in _unmeant_intents(project, question)
+        and _without_text(project, intent, question, turns, representations)
+    ):
+        reason = (
+            f"intent {decision.intent} replaced by {default}: the request "
+            "has no text to work on"
+        )
+        fallback = f"{fallback}; {reason}" if fallback else reason
+        decision = RouteDecision(**{**_fields(decision), "intent": default})
+        intent = project.intents[default]
     if (
         not kept
         and intent is not None
@@ -1477,6 +1540,81 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
                 "the question names a file and no earlier answer"
             )
     return excluded
+
+
+def _without_text(
+    project: ProjectType,
+    intent: Intent,
+    question: str,
+    turns: list[object],
+    representations: list[dict[str, object]],
+) -> bool:
+    """Tell whether a request asks an intent to work on a missing text.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type with its default intent.
+    intent: Intent
+        Selected intent. Its ``needs_text`` patterns name the texts it works
+        on and the requests for one; without them the answer is False.
+    question: str
+        The new question.
+    turns: list
+        Earlier conversation turns.
+    representations: list[dict[str, object]]
+        One representation per earlier turn, with turns that are not used
+        marked ``skip``.
+
+    Returns
+    -------
+    bool
+        True when a matching request has no text: neither does the message
+        bring one, nor does it point back to an earlier turn, nor is an
+        earlier text about the part that it names ("the introduction").
+
+    Notes
+    -----
+    An earlier turn has a text when its message brought one, or when this
+    intent or the default intent answered it. A new text ("three titles")
+    has no name to look for, so only a request that points back can mean an
+    earlier one. In doubt a text is assumed, and the choice stands: "this
+    abstract" without one is a text that the user forgot to paste.
+
+    """
+
+    matches = [
+        match for pattern in intent.needs_text
+        for match in pattern.finditer(question)
+    ]
+    if (
+        not matches
+        or not _REQUEST.search(question)
+        or _OWN_TEXT.search(question)
+    ):
+        return False
+    usable = [
+        (turn, item) for turn, item in zip(turns, representations)
+        if not item["skip"]
+    ]
+    if usable and (
+        refers_back(question) or _TEXT_IN_HAND.search(question)
+    ):
+        return False
+    named: set[str] = set()
+    for match in matches:
+        if _THIS.search(question[:match.start()]):
+            return False
+        before = _DEFINITE.search(question[:match.start()])
+        if before is not None:
+            named |= _content_terms(before[1] + match[0])
+    writes = {intent.intent_id, project.default_intent}
+    return not any(
+        named & _content_terms(_representation_text(item))
+        for turn, item in usable
+        if _OWN_TEXT.search(str(getattr(turn, "question", "")))
+        or (getattr(turn, "parameters", None) or {}).get("intent") in writes
+    )
 
 
 def _alternative_intent(

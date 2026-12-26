@@ -107,7 +107,7 @@ console.log("question lifecycle passed");
         start = failed.index("if (pendingTurn) {")
         self.assertIn(
             "restoreUnansweredQuestion();",
-            failed[start : failed.index("}", start)],
+            failed[start : failed.index("\n  }\n", start)],
         )
         for event in ("stopped", "backend_restarted"):
             with self.subTest(event=event):

@@ -1616,17 +1616,19 @@ class TestIntentFields(ProjectTypeFixture):
         with self.assertRaisesRegex(ValueError, "regular expression"):
             self._load("regexbad", self._with_intent(shortcuts=["("]))
 
-    def test_cues_and_requires_are_compiled_patterns(self) -> None:
-        """Compile wording cues and required words case-insensitively."""
+    def test_wording_fields_are_compiled_patterns(self) -> None:
+        """Compile cues, required words and texts case-insensitively."""
 
-        data = self._with_intent(cues=[r"\boverview of\b"], requires=["cite"])
+        data = self._with_intent(cues=[r"\boverview of\b"], requires=["cite"],
+                                 needs_text=[r"\babstracts?\b"])
         intent = self._load("cuesok", data).intents["explain"]
         self.assertTrue(intent.cues[0].search("An OVERVIEW of it"))
         self.assertTrue(intent.requires[0].search("does it CITE x?"))
+        self.assertTrue(intent.needs_text[0].search("Shorten the Abstract"))
         plain = self._load("cuesnone", self._with_intent())
-        self.assertEqual(plain.intents["explain"].cues, ())
-        self.assertEqual(plain.intents["explain"].requires, ())
-        for index, field in enumerate(("cues", "requires")):
+        for field in ("cues", "requires", "needs_text"):
+            self.assertEqual(getattr(plain.intents["explain"], field), ())
+        for index, field in enumerate(("cues", "requires", "needs_text")):
             with self.assertRaisesRegex(ValueError, field):
                 self._load(
                     f"cuesbad{index}", self._with_intent(**{field: ["("]})

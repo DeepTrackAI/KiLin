@@ -52,7 +52,7 @@ from .reference import inspect_receipt
 from .replay_management import (
     execution_provenance, reference_execution_match,
 )
-from .timeline import TimelineOperation, one
+from .timeline import QUESTION_KINDS, TimelineOperation, one
 from .traces import Recording, read_recording
 from .validation import ValidationReport, validate_recording
 
@@ -553,6 +553,41 @@ def _question(original: TimelineOperation, replayed: TimelineOperation,
     }
 
 
+def _regeneration(original: TimelineOperation,
+                  replayed: TimelineOperation) -> dict:
+    """Compare why an answer could be regenerated, and what was kept.
+
+    Parameters
+    ----------
+    original: TimelineOperation
+        Original regenerate command.
+    replayed: TimelineOperation
+        Matched replay command.
+
+    Returns
+    -------
+    dict
+        For each side, whether chance or the user had a part in the replaced
+        answer, the settings that differed, and the copied marks of the
+        question; and whether both agree. Identities of the index and of the
+        project's instructions name a content, so only their change counts.
+
+    """
+    sides = {}
+    for side, op in (("original", original), ("replayed", replayed)):
+        started = one(op.events, "turn.regeneration.started").details
+        completed = one(op.events, "turn.regeneration.completed").details
+        sides[side] = {
+            "random": started["random"], "asked_user": started["asked_user"],
+            "changed_settings": [
+                {"setting": change["setting"]} if change["setting"] in (
+                    "project_behavior_revision", "source_index_generation",
+                ) else change for change in started["changed_settings"]],
+            "question_marks": completed["question_marks"],
+        }
+    return {**sides, "equal": sides["original"] == sides["replayed"]}
+
+
 def _operation(original: TimelineOperation, replayed: TimelineOperation,
                old_turns: dict[str, dict], new_turns: dict[str, dict],
                evaluator: EmbeddingEvaluator, catalogs: tuple,
@@ -620,7 +655,9 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
             side: op.request["settings"] for side, op in (
                 ("original", original), ("replayed", replayed))
         }
-    if original.kind == "ask":
+    if original.kind == "regenerate":
+        row["regeneration"] = _regeneration(original, replayed)
+    if original.kind in QUESTION_KINDS:
         row["settings_provenance"] = {
             side: {k: op.request[k] for k in (
                 "generation_settings", "generation_provenance",
@@ -853,7 +890,7 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
                      if diagnostic else [])
     sequences = frozenset(item["sequence"] for item in interventions)
     if not sequences <= {op.start_sequence for op in before.operations
-                         if op.kind == "ask"}:
+                         if op.kind in QUESTION_KINDS}:
         diagnostic = False
         execution = {"status": "error", "recorded": recorded,
                      "message": "Invalid diagnostic question sequence."}

@@ -311,6 +311,11 @@
       "summary": "Regular-expression patterns constraining intent applicability.",
       "description": "Requirements help reject unsuitable intent selections when essential question features are absent."
     },
+    "project_behavior.intents.needs_text": {
+      "title": "Texts to work on",
+      "summary": "Regular-expression patterns naming the texts that this intent works on.",
+      "description": "A matching request without such a text in the message or the conversation is answered by the default intent of the project type. No model is called for this."
+    },
     "project_behavior.intents.thinking": {
       "title": "Thinking policy",
       "summary": "Inherits or overrides the chat-model thinking request for this intent.",

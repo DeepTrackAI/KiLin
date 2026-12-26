@@ -39,7 +39,9 @@ from ._replay_interactions import (
 )
 from ._replay_sources import SourceReplay
 from ._semantic_replay import compare_semantics
-from .timeline import TimelineOperation, build_timeline, one
+from .timeline import (
+    QUESTION_KINDS, TimelineOperation, build_timeline, one,
+)
 from .traces import read_recording
 from .validation import ValidationReport
 
@@ -412,7 +414,7 @@ class _Runner:
 
     def __init__(self, workspace: Path,
                  operations: tuple[TimelineOperation, ...],
-                 sources: SourceReplay,
+                 sources: SourceReplay | None,
                  interaction_policy: str = "strict") -> None:
         """Create an idle headless command coordinator.
 
@@ -422,8 +424,9 @@ class _Runner:
             New sibling replay destination.
         operations: tuple[TimelineOperation, ...]
             Validated operation history.
-        sources: SourceReplay
-            Preflighted additive source input plans.
+        sources: SourceReplay | None
+            Preflighted additive source input plans. None if the workspace
+            exists already and only one question is repeated.
         interaction_policy: str, optional
             Strict or explicitly enabled diagnostic interaction handling.
 
@@ -624,6 +627,8 @@ class _Runner:
         those changes without requiring the same stochastic termination.
         The question gets the seed that was saved with the original answer,
         whatever chose it then. A reference from before seeds has none.
+        A regenerated answer replaces the mapped one, also if a changed KíLín
+        finds that it could not differ: the replay repeats what was done.
 
         Parameters
         ----------
@@ -656,9 +661,15 @@ class _Runner:
             settings["_title_question"] = request["title_question"]
         else:
             settings = deepcopy(explicit)
+        command = (self.engine.ask, request["question"])
+        extra = {}
+        if op.kind == "regenerate":
+            command = (self.engine.regenerate,
+                       self.turns[request["replaces_turn_uuid"]])
+            extra = {"check": False}
         self.interactions.begin(op)
         try:
-            self._call(self.engine.ask, request["question"],
+            self._call(*command, **extra,
                        retrieval_count=request["retrieval_count"],
                        generation_settings=settings,
                        effort=deepcopy(request["effort"]), seed=seed,
@@ -877,7 +888,7 @@ class _Runner:
             self._check_active(request["conversation_id"])
             self._call(self.engine.close)
             _require(self.engine.session is None, "Project did not close.")
-        elif kind == "ask":
+        elif kind in QUESTION_KINDS:
             self._ask(op)
         elif kind == "save_llm_settings":
             self._save_llm_settings(op)
@@ -930,6 +941,42 @@ class _Runner:
                         restored.details["turn_uuids"]]
             _require(self._ids() == expected,
                      "Restored replay history differs from mapped turns.")
+
+    def repeat(self, op: TimelineOperation) -> str:
+        """Repeat one question in a workspace that was prepared for it.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Original question. The workspace holds its conversation, with
+            the original identities and the turns before the question.
+
+        Returns
+        -------
+        str
+            Identity of the new turn.
+
+        """
+        chat = op.request["conversation_id"]
+        self.conversations[chat] = chat
+        if op.kind == "regenerate":
+            replaced = op.request["replaces_turn_uuid"]
+            self.turns[replaced] = replaced
+        try:
+            self._call(self.engine.resume_project, str(self.workspace), chat,
+                       expected="opened")
+            session = self.engine.session
+            model = one(op.events, "gui.question.settings.resolved").details[
+                "chat_model"]
+            if (op.request["effort"] is None
+                    and model != session.chat_session.model_id):
+                # Without a level, a question uses the model that is loaded.
+                session.use_chat_model(model)
+            self._ask(op)
+        finally:
+            self.engine.close()
+        return self.turns[one(op.events, "gui.question.saved").details[
+            "conversation_turn_uuid"]]
 
     def run(self, progress: ProgressCallback | None) -> None:
         """Execute the chronological operations, stopping at first failure.

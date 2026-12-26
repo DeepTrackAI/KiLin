@@ -100,6 +100,30 @@ class TestGeneration(unittest.TestCase):
         self.assertIn("incomplete: token_limit",
                       reference_overview(recorder, report))
 
+    def test_recipe_regenerates_an_answer(self):
+        fixture = replay_fixtures.ReplayFixture()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+
+        def record(recorder):
+            recorder.open()
+            recorder.ask("Q01", "What is saved?")
+            turn = recorder.regenerate(
+                "Q02", generation_settings={"temperature": 0.7}, seed=5,
+                terms=("unseen-term",))
+            self.assertEqual((turn.parameters["temperature"],
+                              turn.parameters["seed"]), (0.7, 5))
+
+        with fixture._model():
+            recorder, report = self.generate(record, operations=[
+                "create_project", "ask", "regenerate", "close_project"])
+        self.assertTrue(report.valid, report.issues)
+        first, second = recorder.results
+        self.assertEqual((first["id"], second["id"]), ("Q01", "Q02"))
+        self.assertEqual(second["question"], first["question"])
+        self.assertEqual(second["hints"], ["Expected text: unseen-term"])
+
     def test_existing_paths_refuse_before_engine_construction(self):
         for path in (self.original, self.workspaces / "recipe_replay",
                      self.staged,

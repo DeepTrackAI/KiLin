@@ -77,6 +77,7 @@ from kilin.conversation_memory.models import (
     require_saved_turn_ids,
     require_turn_uuid,
 )
+from kilin.regeneration import check_replacements
 
 __all__ = [
     "CONVERSATION_SESSION_KEY",
@@ -632,7 +633,9 @@ def validate_conversation_state(value: object) -> dict[str, object]:
     Empty, metadata-only, and core-only states are valid. A state with saved
     history may omit checkpoint fields, as a truncated branch does. Present
     checkpoint fields must form a complete consistent pair. Diagnostics are
-    independent and cannot supply missing persisted fields.
+    independent and cannot supply missing persisted fields. A turn that
+    replaces another one names the turn before it, which has the same
+    question.
 
     """
 
@@ -653,6 +656,7 @@ def validate_conversation_state(value: object) -> dict[str, object]:
         require_saved_turn_ids(value["turns"])
         for turn in value["turns"]:
             validate_conversation_turn(turn)
+        check_replacements(value["turns"])
     checkpoints = {"checkpoint", "checkpoint_id"} & value.keys()
     if checkpoints:
         if not has_resume or len(checkpoints) != 2:

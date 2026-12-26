@@ -232,6 +232,20 @@ sampled call, `generation.seed` is the seed of that call and the source of
 the turn started from the seed that is set for the model. `gui.question.saved`
 contains the seed as well, so that a replay can hand it over.
 
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) adds:
+
+| Event | When and what |
+| --- | --- |
+| `turn.regeneration.refused` | Nothing was asked: `reason` is `no_answer`, `not_last` or `same_answer` |
+| `turn.regeneration.started` | After routing: `replaced_turn_uuid` and `replaced_turn_number`, both seeds (`replaced_seed`, `seed`), whether chance or the user had a part in the earlier answer (`random`, `asked_user`), and `changed_settings` with the value before and after |
+| `turn.regeneration.completed` | After the new turn was saved: both turn identities, the `question_marks` that were copied, and the `feedback_revision` after that |
+| `turn.regeneration.marks_failed` | The answer was saved, but the marks of the question could not be copied |
+
+`turn.started` has `replaces_turn_uuid`, which is null for an ordinary question.
+A stopped or failed attempt ends with `turn.failed`, as for any question, and
+without `turn.regeneration.completed`. The saved parameters of every turn tell
+with `asked_user` whether a plan or a choice was shown to the user.
+
 Completed-turn parameters also include a core-formatted `model_summary`
 with the active chat model ID, recorded temperature, thinking request
 (resolved per-intent value for direct answers), observed thinking-text

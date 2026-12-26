@@ -29,6 +29,7 @@ from kilin.conversation_memory.inspection import (
 )
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
+from kilin.regeneration import REPLACES_FIELD
 from tests.kilin._rag_support import _turn
 
 
@@ -89,6 +90,31 @@ class TestMemoryInspection(unittest.TestCase):
                 },
             }},
         }}
+
+    def test_replaced_answers_are_not_listed(self):
+        """There is nothing to include or exclude about them."""
+
+        new = _turn(self.turn.question, "Another answer.", parameters={
+            "intent": "writing",
+            REPLACES_FIELD: self.turn.conversation_turn_uuid})
+        branch = self.store.create(
+            branch_from=self.conversation.conversation_id)
+        path = self.store.state_path(self.conversation)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        conversation_state(data)["turns"].append(rag._turn_to_data(new))
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        def listed():
+            return {(item["conversation_id"], item["turn_number"],
+                     item["turn_uuid"]) for item in self._inspect().messages}
+
+        here = (self.conversation.conversation_id, 2,
+                new.conversation_turn_uuid)
+        self.assertEqual(listed(), {here, (
+            branch.conversation_id, 1, self.turn.conversation_turn_uuid)})
+        self.store.archive(branch.conversation_id)
+        self.assertEqual(listed(), {here})
+        self.assertEqual(self._inspect().total, 2)
 
     def test_dynamic_trace_summary_is_complete_and_refreshes(self):
         """Use an edited full trace summary without rewriting the file."""

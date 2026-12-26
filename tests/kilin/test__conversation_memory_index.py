@@ -20,11 +20,12 @@ from kilin import rag
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
-    memory_fingerprint, synchronize_memory,
+    MemoryOrigin, memory_fingerprint, synchronize_memory,
 )
 from kilin.conversation_memory.persistence import memory_index_path
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
+from kilin.regeneration import REPLACES_FIELD
 from tests.kilin._rag_support import _turn
 from tests.kilin._conversation_support import FakeEmbedding
 
@@ -84,6 +85,33 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertFalse(second.changed)
         self.assertEqual(second.embedded_count, 0)
         self.assertEqual(len(self.embedding.embedded), 1)
+
+    def test_replaced_answer_stays_only_where_it_is_in_use(self):
+        self.config = replace(self.config, conversation_memory=replace(
+            self.config.conversation_memory, answers="all"))
+        old = self.turns[0]
+        new = _turn(old.question, "A foldon folds as one unit.", parameters={
+            "intent": "code_explanation",
+            REPLACES_FIELD: old.conversation_turn_uuid})
+        branch = self.store.create(
+            branch_from=self.main.conversation_id, turn_count=1)
+        self._write(self.main, [old, new])
+        found = {(entry.role, entry.text): [
+            (origin.conversation_id, origin.turn_number)
+            for origin in entry.origins] for entry in self._sync().records
+            if entry.turn_uuid == new.conversation_turn_uuid}
+        here = [(self.main.conversation_id, 2)]
+        self.assertEqual(found, {("user", old.question): here,
+                                 ("assistant", new.answer): here})
+        replaced = [entry for entry in self._sync().records
+                    if entry.turn_uuid == old.conversation_turn_uuid]
+        self.assertEqual({entry.role for entry in replaced},
+                         {"user", "assistant"})
+        self.assertEqual({entry.origins for entry in replaced}, {
+            (MemoryOrigin(branch.conversation_id, 1),)})
+        self.store.archive(branch.conversation_id)
+        self.assertEqual({entry.turn_uuid for entry in self._sync().records},
+                         {new.conversation_turn_uuid})
 
     def test_explicit_intent_and_hard_never(self):
         feedback = FeedbackStore(self.root)

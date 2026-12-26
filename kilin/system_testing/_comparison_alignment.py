@@ -24,7 +24,7 @@ from kilin.llm._preferences import override_revision
 from kilin.repository import _manifest_files
 
 from ._semantic_replay import semantic_request
-from .timeline import TimelineOperation, one
+from .timeline import QUESTION_KINDS, TimelineOperation, one
 
 __all__ = []
 
@@ -305,7 +305,7 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
             _check(semantic_request(old_preview) == semantic_request(
                 new_preview), "Applied semantic preview differs.")
         return
-    if kind == "ask":
+    if kind in QUESTION_KINDS:
         keys = ("question", "title_question", "retrieval_count", "effort")
         _check(all(first.get(k) == second.get(k) for k in keys),
                "Question or effort settings differ.")
@@ -315,6 +315,10 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         if not diagnostic_interaction:
             _check(_user_choices(before) == _user_choices(after),
                    "Semantic user responses differ.")
+        if kind == "regenerate":
+            _check(_mapped(turns, first["replaces_turn_uuid"]) ==
+                   second["replaces_turn_uuid"],
+                   "Another answer was regenerated.")
     elif kind == "create_conversation":
         _check(all(first.get(k) == second.get(k) for k in (
             "branch", "turn_count")), "Requested branch prefix differs.")
@@ -389,7 +393,7 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
             _register(conversations, old, new)
         else:
             _check(conversations[old] == new, "Replacement chat differs.")
-    elif kind == "ask":
+    elif kind in QUESTION_KINDS:
         first = one(before.events, "gui.question.saved").details
         second = one(after.events, "gui.question.saved").details
         _check(first["turn_count"] == second["turn_count"],

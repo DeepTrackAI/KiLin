@@ -101,7 +101,7 @@ _INTENT_MEMORY_FIELDS: Final[frozenset[str]] = frozenset((
 _INTENT_FIELDS: Final[frozenset[str]] = frozenset((
     "description", "system_prompt", "answer_guidance",
     "conditional_prompts", "conditional_answer_guidance", "history",
-    "retrieval", "shortcuts", "cues", "requires", "thinking",
+    "retrieval", "shortcuts", "cues", "requires", "needs_text", "thinking",
 ))
 _RETRIEVAL_FIELDS: Final[frozenset[str]] = frozenset((
     "mode", "strategy", "include_related_evidence", "prefer_source_code",
@@ -270,6 +270,7 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         "shortcuts": [item.pattern for item in intent.shortcuts],
         "cues": [item.pattern for item in intent.cues],
         "requires": [item.pattern for item in intent.requires],
+        "needs_text": [item.pattern for item in intent.needs_text],
         "thinking": intent.thinking,
     }
 

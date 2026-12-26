@@ -220,6 +220,10 @@
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:draft|outline|write)\\s+(?:an?|the|this|my|our)\\s+(?:abstract|introduction|paragraph|section|conclusion|outline|draft)\\b",
         "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:improve|make)\\s+(?:this|the|my|our)\\s+(?:abstract|introduction|paragraph|section|text|draft)\\b"
       ],
+      "needs_text": [
+        "\\b(?:titles?|abstracts?|introductions?|backgrounds?|methods?|results?|discussions?|conclusions?|outlooks?|summar(?:y|ies)|captions?|legends?|keywords?|highlights?|acknowledge?ments?|statements?|letters?|outlines?|overviews?|paragraphs?|sections?|sentences?)\\b",
+        "\\b(?:draft|write|compose|outline|sketch|prepare|create|produce|formulate|suggest|propose|describe|come\\s+up\\s+with)\\b"
+      ],
       "system_prompt": "Work from the user's supplied text and relevant recent conversation without retrieving project sources. Do not introduce new factual claims or add numbered evidence labels. Explain edits only when requested.",
       "history": {
         "policy": "recent"

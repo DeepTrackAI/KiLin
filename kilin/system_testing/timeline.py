@@ -26,11 +26,15 @@ from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 from .traces import Recording, TraceEvent
 
-__all__ = ["TimelineOperation", "build_timeline"]
+__all__ = ["QUESTION_KINDS", "TimelineOperation", "build_timeline"]
+
+# Both ask a question and save its answer as a new turn.
+QUESTION_KINDS = ("ask", "regenerate")
 
 _SPANS = {
     "gui.project.open": "open_project",
     "gui.question.request": "ask",
+    "gui.answer.regenerate": "regenerate",
     "gui.conversation.create": "create_conversation",
     "gui.conversation.select": "select_conversation",
     "gui.conversation.rename": "rename_conversation",
@@ -361,7 +365,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
             status = "incomplete"
         elif end.event_type.endswith(".failed"):
             status = "failed"
-            if kind == "ask" and any(
+            if kind in QUESTION_KINDS and any(
                 e.event_type == "state.checkpoint.committed" for e in subset
             ):
                 status = "committed_with_error"
@@ -383,8 +387,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
                         (start.span_id, prefix + suffix), [])
                     if e.path == start.path and e.sequence > start.sequence]
             end = ends[0] if len(ends) == 1 else None
-            if ((kind == "ask" and start.path == _PROJECT)
-                    or (kind != "ask" and start.path != _PROJECT)):
+            if (kind in QUESTION_KINDS) == (start.path == _PROJECT):
                 recording.issue("command.scope", "Command in wrong trace.",
                                 start.path, start.sequence)
             if kind == "open_project":
@@ -533,16 +536,19 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         "gui.project.creation.settings": ("create_project",),
         "gui.project.open.started": ("create_project", "open_project"),
         "gui.conversation.catalog.opened": ("create_project", "open_project"),
-        "turn.started": ("ask",),
-        "state.checkpoint.committed": ("ask",),
-        "gui.question.saved": ("ask",),
+        "turn.started": QUESTION_KINDS,
+        "state.checkpoint.committed": QUESTION_KINDS,
+        "gui.question.saved": QUESTION_KINDS,
         "project.llm_settings.changed": ("save_llm_settings",),
-        "generation.incomplete": ("ask",),
+        "generation.incomplete": QUESTION_KINDS,
+        "turn.regeneration.started": ("regenerate",),
+        "turn.regeneration.completed": ("regenerate",),
     }
     # Some GUI failures precede the core span, or occur during notification
     # after it. They still make the reference unsuitable for exact replay.
     failures = {
         "gui.question.failed", "gui.answer.cancelled",
+        "turn.regeneration.refused", "turn.regeneration.marks_failed",
         "gui.project.prepare.failed", "gui.project.resume.failed",
         "gui.project.rename.failed", "gui.indexing.change.failed",
         "gui.sources.sync.failed", "gui.source_cards.regenerate.failed",
@@ -563,7 +569,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
                             event.path, event.sequence)
         if event.event_type.startswith(("tool.choice.", "tool.plan.",
                                         "routing.choice.")) and (
-                op is None or op.kind != "ask"):
+                op is None or op.kind not in QUESTION_KINDS):
             recording.issue("command.orphan", "Interaction outside question.",
                             event.path, event.sequence)
         if event.event_type in failures:

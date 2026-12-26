@@ -262,6 +262,7 @@ let messageAttachments = [];
 let selectedModelLevel = 2;
 let selectedDepthStep = 3;
 """
+        script += extract_function(self.source, "questionSettings")
         script += self.source[start:end]
         script += r"""
 const submit = () => questionSubmit({ preventDefault: () => {} });

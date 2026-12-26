@@ -200,7 +200,8 @@ class EngineRecordingFixture(unittest.TestCase):
             key=lambda node: node["event"]["sequence"],
         ) if node["event"]["event_type"] == event]
 
-    def _ask(self, question, *, interactive=False, tool=False, **options):
+    def _ask(self, question, *, interactive=False, tool=False, replaces=None,
+             **options):
         """Use the real question and save boundaries with fake inference."""
         session = self.engine.session
         use = ToolUse("project_inventory", object()) if tool else None
@@ -239,10 +240,19 @@ class EngineRecordingFixture(unittest.TestCase):
             with patch.object(
                 rag, "run_tool", side_effect=run
             ), patch.object(rag, "summarize_answer", return_value="Summary"):
-                self.engine.ask(question, **options)
+                if replaces is None:
+                    self.engine.ask(question, **options)
+                else:
+                    self.engine.regenerate(replaces, **options)
         self.assertFalse(any(event["event"] == "error"
                              for event in self.events), self.events)
         return session.turns[-1]
+
+    def _regenerate(self, **options):
+        """Regenerate the last answer like the page does."""
+        turn = self.engine.session.turns[-1]
+        return self._ask(turn.question, replaces=turn.conversation_turn_uuid,
+                         **options)
 
     def _record_complete_lifecycle(self):
         """Preserve identity, selections, and feedback across an archive."""

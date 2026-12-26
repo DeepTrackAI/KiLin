@@ -7,6 +7,7 @@ Key Features
 - Never modify, repair, or migrate the reference workspace.
 - Reproduce its validated operations in a separate new workspace.
 - Independently compare the original and reproduced recordings.
+- Ask single recorded questions again, each with the state it had then.
 
 Module Structure
 ----------------
@@ -23,9 +24,11 @@ Examples
 
 """
 
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from .comparison import Comparison, compare
+from .questions import QuestionRepeat, repeat_question, repeat_questions
 from .replay import ProgressCallback, ReplayResult, replay
 from .replay_management import ManagedReplay, run_replay
 from .timeline import TimelineOperation
@@ -168,6 +171,64 @@ class Experiment:
                           archive_directory=archive_directory,
                           progress=progress,
                           interaction_policy=interaction_policy)
+
+    def repeat_question(
+        self, number: int, *, interaction_policy: str = "diagnostic",
+    ) -> QuestionRepeat:
+        """Ask one recorded question again, with the state it had then.
+
+        Parameters
+        ----------
+        number: int
+            Chronological number of the question, from 1.
+        interaction_policy: str, optional
+            Diagnostic by default, so that a changed plan of a tool is
+            reported as a difference. See ``replay``.
+
+        Returns
+        -------
+        QuestionRepeat
+            Both answers and the first difference, or why the question
+            cannot be asked by itself.
+
+        """
+        return repeat_question(self, number,
+                               interaction_policy=interaction_policy)
+
+    def repeat_questions(
+        self, numbers: Iterable[int] | None = None, *,
+        interaction_policy: str = "diagnostic",
+        progress: Callable[[QuestionRepeat], None] | None = None,
+    ) -> tuple[QuestionRepeat, ...]:
+        """Ask some or all recorded questions again, each by itself.
+
+        Parameters
+        ----------
+        numbers: Iterable[int] | None, optional
+            Chronological numbers of the questions, from 1. Defaults to
+            None, for all of them.
+        interaction_policy: str, optional
+            Diagnostic by default. See ``repeat_question``.
+        progress: Callable[[QuestionRepeat], None] | None, optional
+            Called with each outcome as soon as it is known. Defaults to
+            None.
+
+        Returns
+        -------
+        tuple[QuestionRepeat, ...]
+            One outcome for each question.
+
+        Notes
+        -----
+        Runs ordinary KíLín operations and models in temporary copies. A
+        question whose sources changed later is refused. The complete
+        replay remains the test that decides, because only it shows what
+        a changed answer does to the questions after it.
+
+        """
+        return repeat_questions(self, numbers,
+                                interaction_policy=interaction_policy,
+                                progress=progress)
 
     def compare(
         self, destination: str | Path | None = None, *,

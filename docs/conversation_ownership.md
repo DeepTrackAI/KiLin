@@ -98,6 +98,12 @@ sum to elapsed time, and phase and label are nonblank strings. The existing
 timeline parser owns those duration rules. Missing timing and explicit
 `null` timing have different meanings: only the latter is an untimed turn.
 
+A turn whose parameters contain `replaces_turn_uuid` is a
+[regenerated answer](answering_pipeline.md#regenerating-the-last-answer). It
+names the turn directly before it, which has the same question; any other value
+is invalid. The replaced turn itself is not changed. It keeps its position, so
+the numbers and the seeds of all turns stay the same.
+
 ### Checkpoint consistency
 
 The outer `checkpoint_id` and `checkpoint` object are optional together.

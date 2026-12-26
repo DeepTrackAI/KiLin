@@ -148,6 +148,10 @@ reaction. Reopening a conversation and changing answering models also restore
 filtered chat context. Resetting Dislike, or changing the saved project setting
 to `exclude_disliked_answers: false`, restores normal history behavior.
 
+A turn that was replaced by a
+[regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is left
+out in all these places too, independently of this setting and of its feedback.
+
 Malformed feedback fails explicitly instead of silently including rejected
 answers. A missing feedback file means no exclusions and does not create a
 file or call an LLM. The history filter does not affect source indexes or
@@ -182,6 +186,12 @@ A disliked **assistant** response does not forbid independently indexing its
 paired user question. `answers = none` forbids assistant entries even when
 explicitly selected. Source/document and tool indexes are unaffected by these
 decisions.
+
+A turn that was replaced by a regenerated answer is not indexed, neither its
+question nor its answer. In a branch where it is still in use, it is. While the
+new answer is written, the search leaves the earlier one out as well. The
+feedback on the question is copied to the new turn, so a question that was
+excluded stays excluded.
 
 Assistant answers with a saved completion marker, including `incomplete` or
 `partial` results, are excluded. Hidden model thinking is removed from

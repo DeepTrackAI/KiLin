@@ -185,7 +185,8 @@ request to answer:
 
 1. Validates the selected project, chat settings and current operation.
 2. Chooses the required effort-model behavior and search-depth step.
-3. Calls `RAGSession.ask()` with phase/token/progress callbacks and optional
+3. Calls `RAGSession.ask()`, or `RAGSession.regenerate()` for the last
+   question again, with phase/token/progress callbacks and optional
    callbacks for tool plans, document choices and PDF output.
 4. Sends `answer_phase`, progress, usage and answer-text events to the page.
 5. Relays the committed turn, evidence, and core-owned timeline in
@@ -224,6 +225,28 @@ question it keeps the turns before it and puts the question back in the
 message box. Unused empty chats are hidden, but the chat generating its
 first answer remains visible. New chat, or branching from the first question,
 can reopen an unused empty chat instead of adding another file.
+
+**Regenerate**, under the last answer of a chat, asks its question again and
+puts the new answer in its place. The
+[core](answering_pipeline.md#regenerating-the-last-answer) owns this operation;
+the page only starts and shows it:
+
+- It uses the current settings of the question box (level, search depth,
+  thinking, temperature, answer length), and a seed typed there for this answer
+  only. The page checks and saves them by the same function as for a question.
+- Whenever these settings or the last answer change, the page asks the engine
+  with `regeneration` whether the answer can differ. If not, the button is
+  inactive and its tooltip says so. It has `aria-disabled` instead of
+  `disabled`, so that it can still be focused and read.
+- The question is shown once. Each earlier answer is one folded line above the
+  new one. Opened, it can be read, copied and branched from, but not saved,
+  liked or disliked, because no later answer uses it. **Branch from here** on it
+  is the way back; on the question, it leaves out all answers to it.
+- The page takes from the saved turns which answers were replaced
+  (`replaces_turn_uuid`). The number of turns counts the answers in use, while
+  positions, such as in references, are those of the saved chat.
+- After Stop or an error, the earlier answer is shown as before.
+
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running

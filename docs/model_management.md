@@ -359,6 +359,10 @@ questions of `assistant_guide`. It draws from `ToolContext.rng`, a generator
 that starts from the turn's seed, and `parameters.random_choices` tells whether
 it did. An empty chat shows other suggestions each time, without a seed.
 
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
+new turn with the next number, so it gets another calculated seed. A seed that
+is set for the model is left out then, because it would repeat the answer.
+
 A stopped or failed question saves no turn. Asked again, it is still the same
 turn of the chat and gets the same seed. In the app, a seed that was typed for
 it returns to its field together with the question.

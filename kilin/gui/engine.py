@@ -456,6 +456,10 @@ class ChatEngine:
 
     ask(question, retrieval_count=None, ...)
         Emit progress, saved answer, and evidence events.
+    regenerate(turn_uuid, retrieval_count=None, ...)
+        Answer the last question again and replace its answer.
+    regeneration(request)
+        Tell the page whether the last answer can be regenerated.
     cancel_answer()
         Stop the running answer at its next generated token.
 
@@ -4279,9 +4283,175 @@ class ChatEngine:
 
         """
 
+        self._answer(
+            question, retrieval_count, generation_settings, effort, seed,
+        )
+
+    def regenerate(
+        self,
+        turn_uuid: str,
+        retrieval_count: int | None = None,
+        generation_settings: dict[str, object] | None = None,
+        effort: dict[str, int] | str | None = None,
+        seed: int | str | None = None,
+        *,
+        check: bool = True,
+    ) -> None:
+        """Answer the last question of the chat again and replace its answer.
+
+        The core decides whether that is possible, chooses the seed and takes
+        the earlier answer out of use; see ``RAGSession.regenerate``. All
+        settings are those of this request, not of the earlier answer.
+
+        Parameters
+        ----------
+        turn_uuid: str
+            Identity of the answer, which has to be the last one.
+        retrieval_count: int | None, optional
+            See ``ask``. Defaults to ``None``.
+        generation_settings: dict[str, object] | None, optional
+            See ``ask``. Defaults to ``None``.
+        effort: dict | str | None, optional
+            See ``ask``. Defaults to ``None``.
+        seed: int | str | None, optional
+            See ``ask``. Defaults to ``None``.
+        check: bool, optional
+            Whether to refuse if the answer would be the same. A replay turns
+            it off. Defaults to ``True``.
+
+        Notes
+        -----
+        Sends the same events as a question. The new turn of ``answered``
+        names the one that it replaces. After a Stop or an error, the earlier
+        answer is still the last one.
+
+        """
+
+        self._answer(
+            None, retrieval_count, generation_settings, effort, seed,
+            replaces=turn_uuid, check=check,
+        )
+
+    def regeneration(self, request: object) -> None:
+        """Tell the page whether the last answer can be regenerated.
+
+        Parameters
+        ----------
+        request: object
+            ``project``, ``conversation_id``, the ``effort`` chosen in the
+            question box as for ``ask``, and a ``request_id``. The other
+            settings are those saved in the project.
+
+        Notes
+        -----
+        Sends ``regeneration`` with the identity of the last answer
+        (``turn_uuid``), the ``reason`` why it cannot be regenerated or None,
+        and the names of the settings that would differ (``changes``). No
+        model is loaded or called.
+
+        """
+
+        request = request if isinstance(request, dict) else {}
+        reply = {key: request.get(key) for key in (
+            "project", "conversation_id", "request_id",
+        )}
+        try:
+            if (
+                self.session is None or self.active_conversation is None
+                or reply["project"] != str(self.session.project.root)
+                or reply["conversation_id"]
+                != self.active_conversation.conversation_id
+            ):
+                raise ValueError("The chat is not open.")
+            indexes = _effort_indexes(request.get("effort"))
+            model_id, depth = (
+                (None, None) if indexes is None
+                else self._effort_choice(indexes)
+            )
+            settings = _answer_settings_payload(self.session.project.profile)
+            state = self.session.regeneration(
+                chat_model=(
+                    model_id if self.session.chat_session.backend
+                    == BACKEND_MLX else None
+                ),
+                retrieval_count=depth,
+                generation_settings={
+                    key: settings[key]
+                    for key in ("temperature", "thinking", "max_new_tokens")
+                },
+            )
+            self._send(
+                "regeneration", **reply, turn_uuid=state.turn_uuid,
+                reason=state.reason,
+                changes=[change.setting for change in state.changes],
+            )
+        except Exception as error:
+            self._send("regeneration", **reply, error=str(error))
+
+    def _effort_choice(self, indexes: tuple[int, int]) -> tuple[str, int]:
+        """Read what an effort level and a search-depth step stand for.
+
+        Parameters
+        ----------
+        indexes: tuple[int, int]
+            Zero-based level and step.
+
+        Returns
+        -------
+        tuple[str, int]
+            Model of the level and number of passages of the step, as saved
+            in the open project.
+
+        """
+
+        root = self.session.project.root
+        levels = read_effort_levels(root, self.session.backend)
+        return (
+            str(levels[indexes[0]]["model"]),
+            read_search_depth(root)[indexes[1]],
+        )
+
+    def _answer(
+        self,
+        question: str | None,
+        retrieval_count: int | None,
+        generation_settings: dict[str, object] | None,
+        effort: dict[str, int] | str | None,
+        seed: int | str | None,
+        *,
+        replaces: str | None = None,
+        check: bool = True,
+    ) -> None:
+        """Ask a new question, or the last one again, and send its answer.
+
+        Parameters
+        ----------
+        question: str | None
+            New question. None if the last one is asked again.
+        retrieval_count: int | None
+            See ``ask``.
+        generation_settings: dict[str, object] | None
+            See ``ask``.
+        effort: dict | str | None
+            See ``ask``.
+        seed: int | str | None
+            See ``ask``.
+        replaces: str | None, optional
+            Identity of the answer that is replaced; see ``regenerate``.
+            Defaults to ``None``.
+        check: bool, optional
+            See ``regenerate``. Defaults to ``True``.
+
+        """
+
         try:
             if self.session is None:
                 raise RuntimeError("Open a project before asking a question.")
+            if question is None:
+                question = (
+                    self.session.turns[-1].question
+                    if self.session.turns else ""
+                )
             generation_settings = dict(generation_settings or {})
             full_form = "_title_question" in generation_settings
             title_question = str(
@@ -4313,6 +4483,8 @@ class ChatEngine:
                     self.active_conversation.conversation_id
                     if self.active_conversation is not None else None
                 ),
+                **({} if replaces is None
+                   else {"replaces_turn_uuid": replaces}),
             }
             if self.active_trace.enabled:
                 try:
@@ -4325,8 +4497,9 @@ class ChatEngine:
                 except (OSError, ValueError) as error:
                     requested["source_organization_error"] = str(error)
             with self.active_trace.span(
-                "gui.question.request", component="gui_engine",
-                data=requested,
+                "gui.question.request" if replaces is None
+                else "gui.answer.regenerate",
+                component="gui_engine", data=requested,
             ):
                 self._answer_stop.clear()
                 self._answering = True
@@ -4383,8 +4556,6 @@ class ChatEngine:
                 # Answer settings belong to the project; every chat uses them.
                 self._save_answer_settings(generation_settings)
                 self._use_project_answer_settings()
-                backend = self.session.backend
-                levels = read_effort_levels(self.session.project.root, backend)
                 indexes = _effort_indexes(effort)
                 is_mlx = self.session.chat_session.backend == BACKEND_MLX
                 # Name a new chat from its first question and answer.
@@ -4398,10 +4569,7 @@ class ChatEngine:
                     )
                 )
                 if indexes is not None:
-                    model_index, depth_index = indexes
-                    depth = read_search_depth(self.session.project.root)
-                    retrieval_count = depth[depth_index]
-                    model_id = str(levels[model_index]["model"])
+                    model_id, retrieval_count = self._effort_choice(indexes)
                     # RAGSession switches chat models in place only on MLX.
                     if is_mlx:
                         if model_id != self.session.chat_session.model_id:
@@ -4464,7 +4632,12 @@ class ChatEngine:
                     options["seed"] = seed
                 try:
                     with self._live_usage():
-                        self.session.ask(question, **options)
+                        if replaces is None:
+                            self.session.ask(question, **options)
+                        else:
+                            self.session.regenerate(
+                                replaces, check=check, **options,
+                            )
                 finally:
                     self._answering = False
                     self._answer_stop.clear()
@@ -6175,6 +6348,15 @@ def main() -> None:
                             command.get("generation_settings"),
                             command.get("effort"),
                         )
+                    elif action == "regenerate":
+                        engine.regenerate(
+                            command["turn_uuid"],
+                            command.get("retrieval_count"),
+                            command.get("generation_settings"),
+                            command.get("effort"),
+                        )
+                    elif action == "regeneration":
+                        engine.regeneration(command.get("request"))
                     elif action == "new_conversation":
                         engine.create_conversation()
                     elif action == "branch_conversation":

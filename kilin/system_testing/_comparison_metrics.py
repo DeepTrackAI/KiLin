@@ -837,7 +837,7 @@ _TIMING_SPANS = {
         "retrieval.semantic", "retrieval.lexical", "retrieval.code",
         "embedding.calculate"),
     "model_inference": ("llm.call",),
-    "question_duration": ("gui.question.request",),
+    "question_duration": ("gui.question.request", "gui.answer.regenerate"),
 }
 
 

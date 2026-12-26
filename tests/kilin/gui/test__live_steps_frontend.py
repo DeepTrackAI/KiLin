@@ -34,7 +34,8 @@ class TestLiveStepsFrontend(unittest.TestCase):
         self.assertIn('document.createElement("details")', pending)
         self.assertNotIn("durationLine.open = true;", pending)
         self.assertIn(
-            "item.append(questionNode, durationLine, answer);", pending
+            "item.append(questionNode, ...folded, durationLine, answer);",
+            pending,
         )
         paint = _function(source, "paintPendingTurn")
         self.assertIn(

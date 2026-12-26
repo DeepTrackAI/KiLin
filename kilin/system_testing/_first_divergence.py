@@ -210,6 +210,10 @@ def operation_divergence(row, original, replayed):
         observe(flags.get("finish_reason_equal"), "finish_reason", stage,
                 a.get("output_sequence"), b.get("output_sequence"))
 
+    regeneration = row.get("regeneration")
+    if regeneration is not None:
+        event(regeneration["equal"], "regeneration",
+              "turn.regeneration.started")
     question = row.get("question")
     if question is not None:
         for field, stage in (("intent", "intent.classification.decided"),

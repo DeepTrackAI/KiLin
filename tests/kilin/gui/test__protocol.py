@@ -807,7 +807,7 @@ class TestGUIProtocolEvents(unittest.TestCase):
             "memory_summaries",
             "message_feedback", "plugins",
             "progress", "projects", "projects_folder", "readiness",
-            "question_suggestions",
+            "question_suggestions", "regeneration",
             "projects_folder_cancelled", "projects_folder_failed",
             "reference_error",
             "reference_preview", "settings", "source_changes",

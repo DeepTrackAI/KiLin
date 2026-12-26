@@ -190,6 +190,7 @@ from kilin.conversation_memory.retrieval import (
     search_memory,
 )
 from kilin.conversation_memory.models import (
+    MessageFeedback,
     new_turn_uuid,
     require_turn_uuid,
 )
@@ -288,6 +289,13 @@ from kilin.repository import (
     build_repository_manifest,
     compare_repository_manifests,
     scan_repository,
+)
+from kilin.regeneration import (
+    REPLACES_FIELD,
+    Regeneration,
+    RegenerationRefused,
+    compare_answer_settings,
+    replaced_turns,
 )
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.evidence_budget import (
@@ -1203,6 +1211,10 @@ class RAGSession:
     -------
     ask(...)
         Retrieve evidence, generate an answer, and save the turn.
+    regenerate(turn_uuid=None, ...)
+        Ask the last question again and replace its answer.
+    regeneration(...)
+        Tell whether the last answer can come out differently.
     switch_conversation(conversation_path, *, trace)
         Load a conversation without reloading models or indexes.
     reset()
@@ -1897,6 +1909,7 @@ class RAGSession:
             Callable[[SourceLifecycleResult], None] | None
         ) = None,
         seed: int | None = None,
+        replaces: str | None = None,
     ) -> str:
         """Retrieve evidence, generate an answer, and save the turn.
 
@@ -1993,6 +2006,10 @@ class RAGSession:
             the seed that is set for the model, or else calculates one from
             the project's seed and the numbers of the chat and the turn.
             Defaults to ``None``.
+        replaces: str | None, optional
+            Identity of the last turn, if this answer takes its place; see
+            ``regenerate``. The question has to be the same. Defaults to
+            ``None``.
 
         Returns
         -------
@@ -2007,8 +2024,9 @@ class RAGSession:
             If the session is closed.
         ValueError
             If the question is empty.
-            Also if an optional argument has the wrong type or value, or
-            ``reuse_evidence`` is True before any answered turn.
+            Also if an optional argument has the wrong type or value,
+            ``reuse_evidence`` is True before any answered turn, or
+            ``replaces`` does not name the last turn and its question.
 
         Notes
         -----
@@ -2067,6 +2085,14 @@ class RAGSession:
             raise ValueError(
                 f"seed must be a whole number from 0 to {MAX_SEED}, or None."
             )
+        if replaces is not None and (
+            not self.turns
+            or self.turns[-1].conversation_turn_uuid != replaces
+            or self.turns[-1].question != question.strip()
+        ):
+            raise ValueError(
+                "replaces must name the last turn, with the same question."
+            )
 
         checking_sources = getattr(self, "_source_snapshot", None) is not None
         if checking_sources and stop_requested is not None:
@@ -2088,6 +2114,8 @@ class RAGSession:
         # Worker progress callbacks can arrive concurrently. Keep the
         # reported, traced, and stored activity order identical.
         activity_lock = RLock()
+        # Every plan and every choice is shown in such a phase.
+        asked_user = False
 
         def report_phase(phase: AnswerPhase, **details: object) -> None:
             """Record a core phase and optionally notify an observer.
@@ -2108,7 +2136,10 @@ class RAGSession:
 
             """
 
+            nonlocal asked_user
             with activity_lock:
+                asked_user |= bool(details.get("plan")
+                                   or details.get("choice"))
                 activities = timeline_recorder.record(phase, details)
                 for activity in activities:
                     trace.emit(
@@ -2189,6 +2220,7 @@ class RAGSession:
             "confirm_callback_available": confirm_callback is not None,
             "choice_callback_available": choice_callback is not None,
             "pdf_writer_available": pdf_writer is not None,
+            "replaces_turn_uuid": replaces,
             "conversation_state": conversation_state,
         }
         if trace.include_content:
@@ -2268,7 +2300,11 @@ class RAGSession:
             # then answer. Configuration, not the router, decides behavior.
             config = self._behavior_config()
             historical_topic = recall_topic(question)
-            excluded_turn_ids = self._excluded_history_turns(
+            replaced = replaced_turns(turn.parameters for turn in self.turns)
+            if replaces is not None:
+                # It counts until the new answer is saved, but not here.
+                replaced |= {len(self.turns)}
+            excluded_turn_ids = replaced | self._excluded_history_turns(
                 self.turns, config=config
             )
             route_options: dict[str, object] = (
@@ -2276,6 +2312,13 @@ class RAGSession:
                 if excluded_turn_ids
                 else {}
             )
+            if replaces is not None:
+                # What the router reads ends where it ended before, or a
+                # question asked twice in a row is not recognized as such.
+                route_options["turn_count"] = next(
+                    (number for number in range(len(self.turns), 0, -1)
+                     if number not in replaced), 0,
+                )
             if choice_callback is not None:
                 # Only the user knows why a question was asked twice. The
                 # page shows a choice from the processing phase that
@@ -2346,7 +2389,8 @@ class RAGSession:
                     standalone=decision.standalone or not related,
                     dropped_turns=(
                         *decision.dropped_turns,
-                        *((number, "answer disliked") for number in rejected),
+                        *((number, "answer replaced" if number in replaced
+                           else "answer disliked") for number in rejected),
                     ),
                 )
             intent = config.intents[decision.intent]
@@ -2386,16 +2430,16 @@ class RAGSession:
                 seed,
                 thinking=intent.thinking if intent.tool is None else None,
                 turn_id=turn_id,
+                own=replaces is not None,
             )
             if intent.tool is not None:
                 identity = _tool_identity(intent.tool.name)
                 if identity is not None:
                     effective["tool_plugin"] = identity
-            path = Path(self.project.root) / PROJECT_BEHAVIOR_FILE
-            if path.is_file():
-                effective["project_behavior_revision"] = sha256(
-                    path.read_bytes()
-                ).hexdigest()
+            effective.update(self._behavior_revision())
+            if replaces is not None:
+                self._trace_regeneration(effective, turn_id)
+                effective[REPLACES_FIELD] = replaces
             # Resolve once, including for tool-written answers. An explicit
             # empty string disables the project default, not intent guidance.
             if intent.answer_guidance is not None:
@@ -3168,7 +3212,7 @@ class RAGSession:
                         frozenset()
                         if memory_recall_checked
                         else previously_shown
-                    ),
+                    ) | ({replaces} if replaces is not None else set()),
                     query_text=self._format_memory_query(
                         historical_topic or question
                     ),
@@ -3766,6 +3810,7 @@ class RAGSession:
             # Tokens the models read and generated for this answer.
             effective["usage"] = self.usage_since(usage)
             effective["sampled_calls"] = self.chat_session.sampled_calls
+            effective["asked_user"] = asked_user
             # The last recorded activity is the checkpoint boundary. Its
             # measured duration is zero because the write is excluded.
             report_phase(
@@ -3818,6 +3863,8 @@ class RAGSession:
                 if not self.turns or self.turns[-1] is not turn:
                     self.chat_session.restore_history(committed_messages)
                 raise
+            if replaces is not None:
+                self._keep_question_marks(turn, turn_id)
         # Completion notifications are observers, not part of the committed
         # turn. Close the successful turn span before invoking the callback so
         # a presentation failure cannot be mistaken for a generation failure.
@@ -3840,6 +3887,247 @@ class RAGSession:
         self._flush_project_diagnostics()
         return answer
 
+    def regeneration(
+        self,
+        *,
+        chat_model: str | None = None,
+        retrieval_count: int | None = None,
+        generation_settings: Mapping[str, object] | None = None,
+    ) -> Regeneration:
+        """Tell whether the last answer can come out differently.
+
+        Nothing is changed and no model is called.
+
+        Parameters
+        ----------
+        chat_model: str | None, optional
+            Model that a new answer would use. Defaults to ``None``, for the
+            loaded one.
+        retrieval_count: int | None, optional
+            Evidence count that it would use. Defaults to ``None``, for that
+            of the project.
+        generation_settings: Mapping[str, object] | None, optional
+            Temperature, thinking and answer length that it would use. What
+            is missing stays as it is. Defaults to ``None``.
+
+        Returns
+        -------
+        Regeneration
+            What in the last answer was random or decided by the user, and
+            the settings that differ from those it was made with. Its
+            ``reason`` tells why the answer would be the same.
+
+        """
+
+        if not self.turns:
+            return Regeneration(None)
+        turn = self.turns[-1]
+        current = {
+            **self._parameters(retrieval_count),
+            **self._behavior_revision(),
+        }
+        if getattr(self, "_source_snapshot", None) is not None:
+            current["source_index_generation"] = self._index_generation()
+        if chat_model is not None:
+            current["chat_model"] = chat_model
+        configured = self.chat_session.project_generation_settings
+        wanted = {**configured, **(generation_settings or {})}
+        if "temperature" not in (generation_settings or {}):
+            # Each mode has its own.
+            wanted["temperature"] = configured[
+                "thinking_temperature" if wanted["thinking"]
+                else "temperature"
+            ]
+        current.update({
+            name: wanted[name]
+            for name in ("temperature", "thinking", "max_new_tokens")
+        })
+        return compare_answer_settings(
+            turn.conversation_turn_uuid, turn.parameters, current,
+        )
+
+    def regenerate(
+        self,
+        turn_uuid: str | None = None,
+        *,
+        check: bool = True,
+        retrieval_count: int | None = None,
+        generation_settings: dict[str, object] | None = None,
+        **options: object,
+    ) -> str:
+        """Answer the last question again and replace its answer.
+
+        The new answer is an ordinary turn with a seed of its own. The
+        earlier one stays in the conversation, but no later question uses
+        it: neither as history, nor for routing, nor from the conversation
+        memory. What the user saved, liked, disliked or excluded about the
+        *question* is kept for the new turn.
+
+        Parameters
+        ----------
+        turn_uuid: str | None, optional
+            Identity of the answer, which has to be the last one. Defaults to
+            ``None``, for whichever is the last.
+        check: bool, optional
+            Whether to refuse if the answer would be the same. A replay
+            repeats every recorded step and turns it off. Defaults to
+            ``True``.
+        retrieval_count: int | None, optional
+            See ``ask``. Defaults to ``None``.
+        generation_settings: dict[str, object] | None, optional
+            See ``ask``. Defaults to ``None``.
+        **options: object
+            Seed, callbacks and other options of ``ask``.
+
+        Returns
+        -------
+        str
+            The new answer.
+
+        Raises
+        ------
+        RegenerationRefused
+            If there is no answer, ``turn_uuid`` is not the last one, or the
+            answer would be the same.
+        RuntimeError
+            If the session is closed.
+
+        Notes
+        -----
+        If the new answer is stopped or fails, nothing is saved, and the
+        earlier one stays in use. To regenerate an earlier answer, branch the
+        conversation after it first.
+
+        """
+
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
+        state = self.regeneration(
+            retrieval_count=retrieval_count,
+            generation_settings=generation_settings,
+        )
+        reason = state.reason
+        if reason == "same_answer" and not check:
+            reason = None
+        if self.turns and turn_uuid not in (None, state.turn_uuid):
+            reason = "not_last"
+        if reason is not None:
+            getattr(self, "trace", NullTraceLogger()).emit(
+                "turn.regeneration.refused", component="rag",
+                data={"turn_uuid": turn_uuid or state.turn_uuid,
+                      "reason": reason},
+            )
+            raise RegenerationRefused(reason)
+        return self.ask(
+            self.turns[-1].question,
+            retrieval_count=retrieval_count,
+            generation_settings=generation_settings,
+            replaces=state.turn_uuid,
+            **options,
+        )
+
+    def _trace_regeneration(
+        self, effective: Mapping[str, object], turn_id: str,
+    ) -> None:
+        """Record which answer is replaced and what differs this time.
+
+        Parameters
+        ----------
+        effective: Mapping[str, object]
+            Parameters of the new turn, with its settled seed.
+        turn_id: str
+            Turn for the trace.
+
+        """
+
+        number, turn = len(self.turns), self.turns[-1]
+        state = compare_answer_settings(
+            turn.conversation_turn_uuid, turn.parameters, effective,
+        )
+        getattr(self, "trace", NullTraceLogger()).emit(
+            "turn.regeneration.started", component="rag",
+            data={
+                "replaced_turn_uuid": turn.conversation_turn_uuid,
+                "replaced_turn_number": number,
+                "replaced_seed": turn.parameters.get("seed"),
+                "seed": effective["seed"],
+                "random": state.random,
+                "asked_user": state.asked_user,
+                "changed_settings": [
+                    asdict(change) for change in state.changes
+                ],
+            },
+            turn_id=turn_id,
+        )
+
+    def _keep_question_marks(
+        self, turn: ConversationTurn, turn_id: str,
+    ) -> None:
+        """Copy the user's marks of a question to its new turn.
+
+        Parameters
+        ----------
+        turn: ConversationTurn
+            Saved turn that replaces another one.
+        turn_id: str
+            Turn for the trace.
+
+        Notes
+        -----
+        The answer is already saved. A failure is therefore recorded and
+        does not hide it.
+
+        """
+
+        trace = getattr(self, "trace", NullTraceLogger())
+        replaced = turn.parameters[REPLACES_FIELD]
+        try:
+            store = FeedbackStore(self.project.root)
+            snapshot = store.load()
+            marks = snapshot.get(replaced, USER_ROLE)
+            if marks != MessageFeedback():
+                state = conversation_state(read_conversation_json(
+                    self.conversation_path.read_text(encoding="utf-8")
+                ))
+                snapshot = store.update(
+                    state["conversation_id"], turn.conversation_turn_uuid,
+                    USER_ROLE, **asdict(marks),
+                )
+        except (OSError, ValueError) as error:
+            trace.exception(
+                "turn.regeneration.marks_failed", error, component="rag",
+                data={"replaced_turn_uuid": replaced}, turn_id=turn_id,
+            )
+            return
+        trace.emit(
+            "turn.regeneration.completed", component="rag",
+            data={
+                "replaced_turn_uuid": replaced,
+                "conversation_turn_uuid": turn.conversation_turn_uuid,
+                "question_marks": asdict(marks),
+                "feedback_revision": snapshot.revision,
+            },
+            turn_id=turn_id,
+        )
+
+    def _behavior_revision(self) -> dict[str, str]:
+        """Identify the project's own instructions and settings, if any.
+
+        Returns
+        -------
+        dict[str, str]
+            ``project_behavior_revision`` with the SHA-256 of the project's
+            behavior file, or an empty mapping without this file.
+
+        """
+
+        path = Path(self.project.root) / PROJECT_BEHAVIOR_FILE
+        if not path.is_file():
+            return {}
+        return {"project_behavior_revision": sha256(
+            path.read_bytes()
+        ).hexdigest()}
+
     @contextmanager
     def _seeded_calls(self) -> Iterator[None]:
         """Keep a turn's seed from the calls that follow the turn.
@@ -3859,7 +4147,7 @@ class RAGSession:
 
     def _start_seed(
         self, seed: int | None, *, thinking: bool | None,
-        turn_id: str | None,
+        turn_id: str | None, own: bool = False,
     ) -> int:
         """Settle the seed of a turn and start its calls from it.
 
@@ -3873,6 +4161,10 @@ class RAGSession:
             of the model. None uses the project's.
         turn_id: str | None
             Turn for the trace.
+        own: bool, optional
+            Whether the turn needs a seed of its own, because it replaces
+            another one: a seed that is set for the model would repeat the
+            same answer. Defaults to ``False``.
 
         Returns
         -------
@@ -3892,7 +4184,7 @@ class RAGSession:
         chat = self._chat_number or 0
         turn = len(self.turns) + 1
         source = "set"
-        if seed is None:
+        if seed is None and not own:
             seed, source = self.chat_session.saved_seed(thinking), "model"
         if seed is None:
             project = self.project.profile.seed
@@ -4418,7 +4710,7 @@ class RAGSession:
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
         previous = self.chat_session
-        messages = self._history_without_disliked(
+        messages = self._history_without_excluded(
             [dict(message) for message in previous.messages]
         )
         options = {
@@ -4516,7 +4808,7 @@ class RAGSession:
 
         old = self.chat_session
         old_model_id = old.model_id
-        messages = self._history_without_disliked(
+        messages = self._history_without_excluded(
             [dict(message) for message in old.messages]
         )
         settings = {
@@ -8652,7 +8944,7 @@ class RAGSession:
         *,
         config: object | None = None,
     ) -> frozenset[int]:
-        """Find saved answers rejected by project-local feedback.
+        """Find saved turns that later answers do not use.
 
         Parameters
         ----------
@@ -8665,8 +8957,9 @@ class RAGSession:
         Returns
         -------
         frozenset[int]
-            Positions of disliked assistant answers if exclusion is on.
-            The memory-indexing enabled flag does not affect this policy.
+            Positions of replaced turns, and of disliked assistant answers
+            if the project excludes them. The memory-indexing enabled flag
+            does not affect this policy.
 
         Notes
         -----
@@ -8677,11 +8970,12 @@ class RAGSession:
 
         if not turns:
             return frozenset()
+        replaced = replaced_turns(turn.parameters for turn in turns)
         settings = self._behavior_config() if config is None else config
         if not settings.exclude_disliked_answers:
-            return frozenset()
+            return replaced
         ratings = FeedbackStore(self.project.root).load()
-        return frozenset(
+        return replaced | frozenset(
             number
             for number, turn in enumerate(turns, 1)
             if ratings.get(
@@ -8690,11 +8984,11 @@ class RAGSession:
             == "disliked"
         )
 
-    def _history_without_disliked(
+    def _history_without_excluded(
         self: RAGSession,
         messages: list[dict[str, str]],
     ) -> list[dict[str, str]]:
-        """Rebuild model-switch history only when feedback excludes turns.
+        """Rebuild model-switch history only when turns are not used.
 
         Parameters
         ----------
@@ -8760,6 +9054,7 @@ class RAGSession:
         *,
         excluded_turn_ids: frozenset[int] = frozenset(),
         choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
+        turn_count: int | None = None,
     ) -> RouteDecision:
         """Classify a question's intent and trace the resulting decision.
 
@@ -8783,6 +9078,9 @@ class RAGSession:
         choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
             Asks the user to pick one option, for a question asked twice in
             a row. Defaults to ``None``: the router decides.
+        turn_count: int | None, optional
+            Number of saved turns before the question. Defaults to ``None``
+            for all of them; a regenerated answer has fewer.
 
         Returns
         -------
@@ -8793,12 +9091,13 @@ class RAGSession:
 
         trace = getattr(self, "trace", NullTraceLogger())
         started = perf_counter()
+        turns = self.turns[:turn_count]
         if not use_router:
             decision = RouteDecision(
                 intent=config.default_intent,
                 standalone=not any(
                     number not in excluded_turn_ids
-                    for number in range(1, len(self.turns) + 1)
+                    for number in range(1, len(turns) + 1)
                 ),
                 fallback="routing off",
             )
@@ -8811,7 +9110,7 @@ class RAGSession:
                     "machine_state": MACHINE_STATE_ANSWERING,
                     "project_type_id": config.id,
                     "intents": list(config.intents),
-                    "turn_count": len(self.turns),
+                    "turn_count": len(turns),
                     "router_model": self.router_model,
                 },
                 turn_id=turn_id,
@@ -8827,7 +9126,7 @@ class RAGSession:
                 decision = route_question(
                     self._router_chat(),
                     with_project_routing(config, Path(self.project.root)),
-                    self.turns,
+                    turns,
                     question,
                     **(
                         {"excluded_turn_ids": excluded_turn_ids}

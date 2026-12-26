@@ -205,7 +205,7 @@ const sendQuestion = (ask) => sent.push(ask);
 byId("question-form").addEventListener = (_, handler) => { submit = handler; };
 """, (
             "confirmedAnswerSettings", "sameAnswerSettings", "seedProblem",
-            "setQuestionSeed",
+            "setQuestionSeed", "questionSettings",
         ), self._handler(
             'byId("question-form").addEventListener("submit"'
         ) + r"""

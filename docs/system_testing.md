@@ -29,9 +29,10 @@ semantics.
 - Add sources through normal project operations, including selected folder
   subsets and additive synchronization. Do not remove, replace, rename or
   manually edit managed sources. Retain all managed copies.
-- Ask questions, respond to choices and plans, and use normal conversation
-  creation, selection, branching, renaming, deletion, reset, feedback,
-  exclusion, memory synchronization and source-card regeneration commands.
+- Ask questions, regenerate the last answer, respond to choices and plans, and
+  use normal conversation creation, selection, branching, renaming, deletion,
+  reset, feedback, exclusion, memory synchronization and source-card
+  regeneration commands.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
   concurrent writers. A committed incomplete model result is a valid recorded
@@ -141,6 +142,14 @@ question must be the one that was saved with its answer, and every conversation
 must have the number that it was created with. Recordings from before projects
 had a seed and conversations a number contain neither; they stay valid, and
 nothing is added to them.
+
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
+command of its own, `regenerate`, with everything that a question has. Its
+request, the core turn and the saved turn must name the same replaced answer.
+This has to be the last one of the conversation, to the same question. The marks
+of the question must have moved to the new turn. A refused attempt, or marks that
+could not be copied, make the recording unsuitable as a reference. Recordings
+without regenerated answers stay valid as they are.
 
 A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
@@ -347,6 +356,10 @@ as the program sends the same prompts. A reference from before seeds has
 nothing to hand over: its questions get calculated seeds, and its sampled
 answers cannot be repeated.
 
+A regenerated answer replaces the corresponding answer of the replay, with the
+recorded settings and seed. The replay does not ask again whether the answer can
+differ. What the check of this version finds is recorded and compared.
+
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
@@ -395,6 +408,69 @@ is closed if possible and retained for diagnosis; it is never presented as a
 successful replay. Invalid original recordings raise `InvalidRecordingError`
 before replay. Destination conflicts are rejected before execution.
 
+## Repeating single questions
+
+A complete replay is the test that decides. It takes long, though, and after
+the first changed answer all later questions of the chat have another history.
+`repeat_question()` asks one recorded question by itself, for example while you
+change the code that it uses:
+
+```python
+experiment = Experiment("260_long_chat_original")
+outcome = experiment.repeat_question(17)
+print(outcome.status, outcome.first_difference)
+```
+
+`repeat_questions()` does this with all questions of the recording, or with the
+numbers that you give it. The numbers are those of the transcripts, from 1. A
+regenerated answer counts as a question.
+
+```python
+from kilin.system_testing.questions import repeat_report
+
+print(repeat_report(experiment.repeat_questions()))
+```
+
+| Outcome | Meaning |
+| --- | --- |
+| `same` | The new answer equals the recorded one exactly |
+| `different` | It does not |
+| `refused` | The question cannot be asked by itself; `reason` says why |
+| `failed` | It got no answer, for example because a tool asked something else than in the recording; `reason` holds the error |
+
+`first_difference` tells where both executions began to differ: a setting, an
+excerpt, a prompt, a reply. It can be there although the answers are the same.
+`comparison` holds all observations in the form of
+[a comparison report](#comparing-recorded-workspaces).
+
+**What a question finds.** Each question runs in a temporary copy of the
+workspace, with KíLín's ordinary engine and the real models. Before it starts,
+the copy is put back to the moment before the question:
+
+- the chats that existed then, with their names and their turns up to that
+  moment. Conversation memory therefore finds the same earlier turns;
+- the ratings of messages and the messages left out of the memory;
+- the settings of the project and of the models, and the chat model that was
+  loaded;
+- the generated files. A report of the same question gets the same name again.
+
+The question gets the seed, the settings, the approved plans and the choices of
+the recording. The recording itself is only read, and the copy is deleted.
+
+**What it does not show.**
+
+- A question is refused if files were imported, the organization of the sources
+  was changed, or other source cards were made after it: the copy has the
+  sources of the end. Only a replay can test it.
+- Every question gets the recorded history. What a changed answer does to the
+  questions after it, only a replay shows.
+- Each question opens the project again and loads the models. For all questions
+  of a recording, this takes longer than a replay.
+
+By default the interaction policy is `diagnostic`, so that a changed plan of a
+tool is a difference and not a failure (see
+[Diagnostic interaction replay](#diagnostic-interaction-replay)).
+
 ## Comparing recorded workspaces
 
 Once the replay exists, comparison can run independently, including from a
@@ -433,6 +509,9 @@ includes the mapped conversation IDs and turn UUIDs and any unmatched
 command suffixes. Each operation retains intermediate stage observations,
 source manifests and settings differences. Each matched committed question
 is counted once, including when its turn is inherited in multiple branches.
+A `regenerate` operation also has `regeneration`: for both sides, whether the
+earlier answer depended on chance or on the user, which settings differed from
+it, and which marks of the question were kept.
 
 ### Metrics and coverage
 
@@ -782,6 +861,8 @@ versioned and each currently uses format 1.
   `"complete"` (no explicit incompletion recorded, not a correctness
   verdict). Omit the expectation for stochastic experiments; observed
   completion metadata is retained in the recipe results and overview.
+  `Recorder.regenerate(label, ...)` replaces the last answer of the active
+  chat, with the options of `ask`, and is the operation `regenerate`.
 - `kilin.system_testing.batch` provides `discover_originals`, `run_batch`,
   `load_snapshot`, `collect_issues`, `group_issues` and `save_batch_summary`.
   It manages replay through `Experiment.run_replay`, compares each pair
@@ -909,6 +990,8 @@ export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
 - Each turn says whether the answer is the same, different or was not reached.
   Changed words are marked. *Details* compares what can explain a difference,
   and the turn's status names the details that differ.
+- Regenerated answers and all their earlier versions are shown. Each one says
+  which turn it replaces and which one replaced it.
 - Pages leave out timestamps, identifiers, timings and absolute paths. A diff of
   two versions of a page therefore shows changed behavior and new comments only.
   `check=True` reports what is out of date without writing.

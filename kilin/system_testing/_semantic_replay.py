@@ -34,7 +34,9 @@ from kilin.source_manifest import (
     _serialize, _change_settings, _mapping, _propose,
 )
 
-from .timeline import _historical_directory, _opening_directory
+from .timeline import (
+    QUESTION_KINDS, _historical_directory, _opening_directory,
+)
 from .traces import safe_path
 
 if TYPE_CHECKING:
@@ -481,7 +483,7 @@ def validate_semantic_history(recording: Recording,
                             pending[1].get("discovery"),
                             "Apply differs from preview.")
                     pending = None
-            if op.kind == "ask":
+            if op.kind in QUESTION_KINDS:
                 _require(state is not None and not op.request.get(
                     "source_organization_error") and
                     type(op.request.get("source_organization_revision"))
@@ -595,7 +597,8 @@ def semantic_observations(op: TimelineOperation) -> list[dict]:
                 "inspection", "proposed_source_organization", "revision",
                 "sha256", "source_organization", "changed", "discovery")
                      if k in data}
-        elif kind == "gui.question.request.started":
+        elif kind in ("gui.question.request.started",
+                      "gui.answer.regenerate.started"):
             if "source_organization_revision" in data:
                 value = {k: data[k] for k in (
                     "source_organization_revision",

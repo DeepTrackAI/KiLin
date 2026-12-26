@@ -191,10 +191,11 @@ const clearReferences = () => {};
 const highlightMemoryOrigin = () => {};
 const renderConversations = () => {};
 const updateChatSummary = (count) => { currentTurnCount = count; };
-const updateSendButton = () => {};
+const updateSendButton = () => {}, requestRegeneration = () => {};
 """
         for name in (
             "readConversation", "showReadConversation", "returnToAnswer",
+            "addTurns",
         ):
             script += _function(source, name)
         script += r"""
@@ -204,9 +205,15 @@ assert.equal(readConversation({ conversation_id: "a" }), false);
 assert.equal(readConversation({ conversation_id: "b", name: "B" }), true);
 readConversation({ conversation_id: "b", name: "B" });
 assert.deepEqual(asked, ["b"]);
-showReadConversation([{ question: "Q in b" }]);
-assert.deepEqual(shown, ["Q in b"]);
-assert.equal(currentTurnCount, 1);
+showReadConversation([
+  { question: "Q in b", conversation_turn_uuid: "1" },
+  { question: "Again", conversation_turn_uuid: "2", parameters: {} },
+  { question: "Again", conversation_turn_uuid: "3",
+    parameters: { replaces_turn_uuid: "2" } },
+]);
+// A replaced answer is no turn of its own.
+assert.deepEqual(shown, ["Q in b", "Again"]);
+assert.equal(currentTurnCount, 2);
 // Clicking the answering chat goes back, and it is no longer unread.
 assert.equal(readConversation({ conversation_id: "a" }), true);
 assert.deepEqual(shown, ["answer in a"]);

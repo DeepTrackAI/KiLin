@@ -52,6 +52,7 @@ from kilin.conversation_memory.models import (
 )
 from kilin.conversations import ConversationStore
 from kilin.project_type import ProjectType
+from kilin.regeneration import replaced_turns
 
 __all__ = [
     "MemoryMessagePage", "inspect_memory_messages", "read_memory_summaries",
@@ -112,7 +113,9 @@ def inspect_memory_messages(
     -----
     The inventory does not tell the model about excluded content. An
     ``eligible`` status means the next synchronization would index it;
-    this inspection never requests embeddings or rebuilds indexes.
+    this inspection never requests embeddings or rebuilds indexes. A turn
+    that was replaced by a regenerated answer is not listed: there is nothing
+    to include or exclude.
 
     """
 
@@ -135,9 +138,12 @@ def inspect_memory_messages(
             raise ValueError("The saved conversation identity is invalid.")
         turns = record.get("turns", [])
         identities = require_saved_turn_ids(turns)
+        replaced = replaced_turns(turn["parameters"] for turn in turns)
         for number, (turn, identifier) in enumerate(
             zip(turns, identities), start=1
         ):
+            if number in replaced:
+                continue
             params = turn["parameters"]
             timestamp = turn["timestamp"]
             for role, field in (("user", "question"),
