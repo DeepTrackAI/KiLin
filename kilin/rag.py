@@ -2723,37 +2723,20 @@ class RAGSession:
                     or _CHOICE.SEVERAL_DOCUMENTS.search(question)
                 )
                 scope = resolution_scope.paths
-                # The query embedding is shared by initial and wider
-                # hybrid retrieval. Source-first already selects passages
-                # within its full hard budget, so it never widens here.
-                query_vectors: dict[str, list[float]] = {}
                 search = partial(
                     self._retrieve,
                     search_text,
-                    **(
-                        {"_query_vectors": query_vectors}
-                        if source_limits is None
-                        and use_router
-                        and _EXTRA_SEARCHES
-                        else {}
-                    ),
                     trace_turn_id=turn_id,
                     status_callback=lambda message: report_phase(
                         ANSWER_PHASE_RETRIEVING, message=message
                     ),
                     view=operation_view,
                     prefer_source_code=intent.prefer_source_code,
-                    **(
-                        {
-                            "source_first": (
-                                source_limits.max_sources, comparison,
-                            ),
-                            "source_limits": source_limits,
-                            "source_report": source_report,
-                        }
-                        if source_limits is not None
-                        else {}
-                    ),
+                    source_limits=source_limits,
+                    compare=comparison,
+                    source_report=source_report,
+                    # Shared by the first and the wider searches.
+                    _query_vectors={},
                 )
                 page = effective["retrieval_count"]
                 evidence = search(page)
@@ -2839,8 +2822,7 @@ class RAGSession:
                             if item.path in members
                         )) for turn in earlier]
                     evidence = _add_related_evidence(
-                        evidence, earlier,
-                        **({"exact_identity": True} if grouped else {}),
+                        evidence, earlier, exact_identity=grouped,
                     )
                     effective["related_evidence_count"] = len(evidence) - found
                     effective["evidence_from_turns"] = related_turns
@@ -6780,8 +6762,8 @@ class RAGSession:
         trace_turn_id: str | None = None,
         status_callback: Callable[[str], None] | None = None,
         prefer_source_code: bool = False,
-        source_first: tuple[int, bool] | None = None,
         source_limits: EvidenceLimits | None = None,
+        compare: bool = False,
         source_report: dict[str, object] | None = None,
         card_kinds: tuple[str, ...] = (),
         _query_vectors: dict[str, list[float]] | None = None,
@@ -6812,17 +6794,18 @@ class RAGSession:
             ``demote_documentation``) and keep ``SOURCE_SEARCH_RESULTS``
             fused results (at least the retrieval count). Defaults to
             ``False``.
-        source_first: tuple[int, bool] | None, optional
-            Rank sources first, with four independent channels. The tuple
-            supplies the maximum selected sources and whether a named source
-            can be compared with others. Defaults to ``None``, which ranks
-            passages without selecting sources.
         source_limits: EvidenceLimits | None, optional
-            Hard limits for the evidence of a source-first search. Defaults
-            to ``None``, for no limits.
+            Rank sources first, with four independent channels, and keep the
+            evidence within these limits instead of ``retrieval_count``.
+            Defaults to ``None``, which ranks passages without selecting
+            sources.
+        compare: bool, optional
+            Whether a source-first search looks for at least two relevant
+            sources. Defaults to ``False``.
         source_report: dict[str, object] | None, optional
-            Optional mutable output for selected and available source paths
-            and evidence-budget diagnostics. Defaults to ``None``.
+            Optional mutable output of a source-first search for selected and
+            available source paths and evidence-budget diagnostics. Defaults
+            to ``None``.
         card_kinds: tuple[str, ...], optional
             Only these card kinds participate in source-first discovery.
             Empty permits every kind. Defaults to ``()``.
@@ -6842,8 +6825,7 @@ class RAGSession:
         SourceViewConflict
             If the sources or indexes are not those of the view.
         ValueError
-            If options for a source-first search are invalid or given without
-            it.
+            If a grouped view is searched without limits.
 
         Notes
         -----
@@ -6875,20 +6857,8 @@ class RAGSession:
             if status_callback is not None:
                 status_callback(message)
 
-        if source_first is not None and (
-            type(source_first) is not tuple
-            or len(source_first) != 2
-            or type(source_first[0]) is not int
-            or source_first[0] < 1
-            or type(source_first[1]) is not bool
-        ):
-            raise ValueError("Invalid source_first retrieval settings.")
-        if source_limits is not None and source_first is None:
-            raise ValueError("Source limits require source_first retrieval.")
-        if card_kinds and source_first is None:
-            raise ValueError("Card filters require source_first retrieval.")
         grouped = view.operation.policy.grouped
-        if grouped and (source_first is None or source_limits is None):
+        if grouped and source_limits is None:
             raise ValueError("Grouped retrieval requires source_first limits.")
         self._check_index_generation(view)
         scope = view.operation.scope.paths
@@ -6898,17 +6868,13 @@ class RAGSession:
         if grouped and not indexed:
             # Named/unindexed anchors and exhaustive membership remain
             # visible without embedding a query against an empty index.
-            self._source_passages(
-                (), (), (), (), count=source_limits.max_passages,
-                max_sources=source_limits.max_sources,
-                compare=source_first[1], scope=scope,
+            _, details = self._source_passages(
+                (), (), (), (), view=view, limits=source_limits,
+                compare=compare, requested=requested_source_count(question),
                 trace_turn_id=trace_turn_id,
-                per_source=source_limits.passages_per_source,
-                metadata=source_report,
-                exhaustive=source_limits.coverage == COVERAGE_EXHAUSTIVE,
-                requested=requested_source_count(question),
-                view=view,
             )
+            if source_report is not None:
+                source_report.update(details)
             report("No indexed group evidence; skipping retrieval")
             return ()
         if not self.chunks or not allowed:
@@ -6922,7 +6888,7 @@ class RAGSession:
             self.indexes.code_graph, allowed,
         )
         chunks, graph = scoped.chunks, scoped.code_graph
-        card_paths = {chunk.path for chunk in chunks}.intersection(
+        card_paths = frozenset(chunk.path for chunk in chunks).intersection(
             view.candidates)
         # Preferred operands are prioritized only after all eligible
         # channels have had a chance to contribute their ranks.
@@ -6951,23 +6917,30 @@ class RAGSession:
         # keeps its best source-code results (``prefer_source_results``).
         depth = count * SOURCE_SEARCH_DEPTH if prefer_source_code else count
         depth = max(depth, count)
+        # Preferred documents and the selection of sources need all ranks.
+        complete = max(depth, len(chunks))
+        ranked = complete if source_limits is not None or preferred else depth
 
-        def keep(results: list) -> list:
+        def keep(results: Sequence) -> list:
             """Keep a channel's results for fusion.
 
             Parameters
             ----------
-            results: list
-                One channel's results, ranked to ``depth``.
+            results: Sequence
+                One channel's results, best first.
 
             Returns
             -------
             list
-                Its best source-code results and overall best few when the
-                intent prefers source code; otherwise the results.
+                Everything if documents are preferred, otherwise the first
+                ``depth`` results. Of these, its best source-code results and
+                overall best few when the intent prefers source code.
 
             """
 
+            if preferred:
+                return list(results)
+            results = results[:depth]
             if depth == count:
                 return results
             return prefer_source_results(results, question, count)
@@ -6978,49 +6951,20 @@ class RAGSession:
             turn_id=trace_turn_id,
         ):
             report("Embedding the query and running semantic search")
-            # Source-card ranking reuses the semantic query embedding.
-            vector_index = self.source_card_vectors
-            query_vector = (
-                _query_vectors.get(query_text)
-                if _query_vectors is not None
-                else None
-            )
-            has_source_cards = isinstance(
-                vector_index, SourceCardVectorIndex
-            ) and any(
-                entry.path in card_paths
-                and (not card_kinds or entry.kind in card_kinds)
-                for entry in vector_index.records
-            )
-            if query_vector is None and (
-                _query_vectors is not None
-                or (source_first is not None and has_source_cards)
-            ):
-                query_vector = (
-                    self.embedding_session.embed_query(query_text)
-                    if trace_turn_id is None
-                    else self.embedding_session.embed_query(
-                        query_text, trace_turn_id=trace_turn_id
-                    )
-                )
-                if _query_vectors is not None:
-                    _query_vectors[query_text] = query_vector
+            # The source cards are ranked with the same embedding.
+            query_vector = self._query_vector(
+                query_text, trace_turn_id, _query_vectors)
             # Retain complete eligible semantic scores for source selection
             # and context expansion, without embedding the query again.
             semantic_results = semantic_search(
                 scoped.semantic,
                 query_text,
                 self.embedding_session,
-                count=max(depth, len(chunks)),
+                count=complete,
                 trace_turn_id=trace_turn_id,
-                **(
-                    {"query_vector": query_vector}
-                    if query_vector is not None
-                    else {}
-                ),
+                query_vector=query_vector,
             )
-            semantic = (list(semantic_results) if preferred
-                        else keep(semantic_results[:depth]))
+            semantic = keep(semantic_results)
         trace.emit(
             "retrieval.semantic.ranked",
             component="retrieval",
@@ -7038,16 +6982,9 @@ class RAGSession:
         ):
             report("Running lexical search")
             lexical_results = lexical_search(
-                scoped.lexical,
-                question,
-                count=(
-                    max(depth, len(chunks))
-                    if source_first is not None or preferred
-                    else depth
-                ),
+                scoped.lexical, question, count=ranked,
             )
-            lexical = (list(lexical_results) if preferred
-                        else keep(lexical_results[:depth]))
+            lexical = keep(lexical_results)
         trace.emit(
             "retrieval.lexical.ranked",
             component="retrieval",
@@ -7077,17 +7014,9 @@ class RAGSession:
             else:
                 report("Searching relationships between source entities")
                 code_results = code_search(
-                    graph,
-                    chunks,
-                    question,
-                    count=(
-                        max(depth, len(chunks))
-                        if source_first is not None or preferred
-                        else depth
-                    ),
+                    graph, chunks, question, count=ranked,
                 )
-                code = (list(code_results) if preferred
-                        else keep(code_results[:depth]))
+                code = keep(code_results)
                 report("Relationship search ranked " f"{len(code)} results")
         trace.emit(
             "retrieval.code.ranked",
@@ -7128,58 +7057,32 @@ class RAGSession:
         )
         report(f"Hybrid ranking kept {len(combined)} results")
 
-        # Source-first ranking can prioritize one or several named files.
-        named = list(scope)
         chosen_source_paths: tuple[Path, ...] = ()
         source_metadata: dict[str, object] = {}
         selected_groups: tuple[SourceGroup, ...] = ()
         group_candidates: list[HybridResult] = []
-        if source_first is not None:
+        if source_limits is not None:
+            cards = self.source_card_vectors
             card_matches = (
                 search_source_cards(
-                    vector_index,
-                    query_vector,
-                    count=len(vector_index.records),
-                    allowed_paths=frozenset(card_paths),
+                    cards, query_vector, count=len(cards.records),
+                    allowed_paths=card_paths,
                 )
-                if query_vector is not None and has_source_cards
-                else ()
+                if cards is not None and cards.records else ()
             )
-            card_matches = tuple(
-                match for match in card_matches
-                if match.path in card_paths
-                and (not card_kinds or match.kind in card_kinds)
-            )
-            chosen = self._source_passages(
+            chosen, source_metadata = self._source_passages(
                 semantic_results,
                 lexical_results,
                 code_results,
-                card_matches,
-                count=count,
-                max_sources=(
-                    source_limits.max_sources
-                    if source_limits is not None
-                    else source_first[0]
-                ),
-                compare=source_first[1],
-                scope=named,
-                trace_turn_id=trace_turn_id,
-                per_source=(
-                    source_limits.passages_per_source
-                    if source_limits is not None
-                    else 1
-                ),
-                metadata=source_metadata,
-                exhaustive=(
-                    source_limits is not None
-                    and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                ),
+                [match for match in card_matches
+                 if not card_kinds or match.kind in card_kinds],
+                view=view,
+                limits=source_limits,
+                compare=compare,
                 requested=requested_source_count(question),
-                **({"view": view} if grouped else {}),
+                trace_turn_id=trace_turn_id,
             )
-            chosen_source_paths = tuple(
-                source_metadata.get("selected_sources", ())
-            )
+            chosen_source_paths = source_metadata["selected_sources"]
             if source_report is not None:
                 source_report.update(source_metadata)
             if grouped:
@@ -7206,15 +7109,9 @@ class RAGSession:
         plan = plan_context_expansion(
             question, graph, candidates
         )
-        plan_data = asdict(plan)
-        expansion_requested = any(
-            bool(plan_data.get(name))
-            for name in (
-                "paths",
-                "functions",
-                "relationship",
-                "related_functions",
-            )
+        expansion_requested = bool(
+            plan.paths or plan.functions or plan.relationship
+            or plan.related_functions
         )
         trace.emit(
             "retrieval.context_expansion.planned",
@@ -7231,8 +7128,8 @@ class RAGSession:
                     if expansion_requested
                     else "keep_ranked_context"
                 ),
-                "reason": {"signals": plan_data.get("signals", [])},
-                "output": plan_data,
+                "reason": {"signals": plan.signals},
+                "output": asdict(plan),
             },
             turn_id=trace_turn_id,
         )
@@ -7368,7 +7265,7 @@ class RAGSession:
                 # The initial source-first selection can discard passages
                 # before the final allocator ever sees them.
                 hits = set(selected.limits_hit)
-                if source_metadata.get("initial_passage_limit_hit"):
+                if source_metadata["initial_passage_limit_hit"]:
                     hits.add("passages")
                 source_report.update(
                     {
@@ -7492,24 +7389,18 @@ class RAGSession:
                 data=coverage, turn_id=trace_turn_id,
             )
             return RetrievalResult((), (), coverage, view=view)
-        source_first = (
-            (limits.max_sources, request.compare
-             and request.scope_mode != "restricted")
-            if request.strategy == "source_first"
-            else None
-        )
         details: dict[str, object] = {}
         evidence = self._retrieve(
             request.query,
             retrieval_count=limits.max_passages,
             view=view,
             trace_turn_id=trace_turn_id,
-            source_first=source_first,
-            source_limits=(limits if source_first is not None else None),
+            source_limits=(limits if request.strategy == "source_first"
+                           else None),
+            compare=request.compare and request.scope_mode != "restricted",
             source_report=details,
             card_kinds=request.card_kinds,
-            **({"_query_vectors": _query_vectors}
-               if _query_vectors is not None else {}),
+            _query_vectors=_query_vectors,
         )
         chosen_sources = tuple(details.get("selected_sources", ()))
         allowed = set(rank_members(view))
@@ -8228,17 +8119,12 @@ class RAGSession:
         code: Sequence[CodeResult],
         cards: Sequence[SourceCardMatch],
         *,
-        count: int,
-        max_sources: int,
+        view: SourceView,
+        limits: EvidenceLimits,
         compare: bool,
-        scope: Sequence[Path],
+        requested: int,
         trace_turn_id: str | None,
-        per_source: int = 1,
-        metadata: dict[str, object] | None = None,
-        exhaustive: bool = False,
-        requested: int = 0,
-        view: SourceView | None = None,
-    ) -> list[HybridResult]:
+    ) -> tuple[list[HybridResult], dict[str, object]]:
         """Select sources by four-channel RRF, then original passages.
 
         Parameters
@@ -8251,49 +8137,41 @@ class RAGSession:
             Complete applicable code-graph chunk ranking.
         cards: Sequence[SourceCardMatch]
             Ranked source-card matches from the same query embedding.
-        count: int
-            Maximum initial original passages.
-        max_sources: int
-            Maximum sources to consider, within the passage count.
+        view: SourceView
+            Operation of the search. The documents that its scope names come
+            first; a grouped operation selects groups of sources.
+        limits: EvidenceLimits
+            How many sources and passages to select, and how many passages of
+            each source. With exhaustive coverage, for a question about every
+            source ("all the papers"), none is left out as unrelated.
         compare: bool
             Whether to target at least two relevant sources when available.
-        scope: Sequence[pathlib.Path]
-            Explicit operands to prioritize within eligible ranked sources.
-            Physical membership has already been resolved by the caller.
+        requested: int
+            How many sources the question asks about ("the five articles"); at
+            least that many are kept. Zero if it gives no number.
         trace_turn_id: str | None
             Trace identifier for this retrieval turn.
-        per_source: int, optional
-            Target passages per source after the first. Defaults to ``1``.
-        metadata: dict[str, object] | None, optional
-            Mutable diagnostics with selected source paths. Defaults to None.
-        exhaustive: bool, optional
-            Whether the question asks about every source ("all the
-            papers"), so no source is left out as unrelated. Defaults to
-            ``False``.
-        requested: int, optional
-            How many sources the question asks about ("the five
-            articles"); at least that many are kept. Defaults to ``0``.
-        view: SourceView | None, optional
-            Grouped document operation. Returns the complete ranking of
-            selected groups' original evidence for final budget allocation.
 
         Returns
         -------
-        list[HybridResult]
-            Original chunks selected from independently ranked sources.
-            Unless ``exhaustive``, use sources relevant to the question
-            (``relevant_sources``: a passage among the first ``count``, a
-            named source, or the best card match), targeting at least two
-            for a comparison and at least ``requested`` when available.
+        tuple[list[HybridResult], dict[str, object]]
+            Tuple (passages, details). The passages are original chunks of
+            independently ranked sources, for groups the complete ranking of
+            their evidence, from which the final budget is allocated. The
+            details give the selected, considered and unrelated sources.
 
         Notes
         -----
-        Source-first callers can set per-source passage targets and hard
-        evidence limits independently of the ordinary retrieval count.
+        Without exhaustive coverage, only sources relevant to the question
+        are used (``relevant_sources``: a passage among the first ones, a
+        named source, or the best card match), targeting at least two for a
+        comparison and at least ``requested`` when available.
 
         """
 
-        groups = view.groups if view is not None else None
+        groups = view.groups if view.operation.policy.grouped else None
+        count = limits.max_passages
+        exhaustive = limits.coverage == COVERAGE_EXHAUSTIVE
         ranked_sources = source_first_search(
             semantic=semantic,
             lexical=lexical,
@@ -8305,7 +8183,7 @@ class RAGSession:
             groups=groups,
         )
         indexed_paths = {chunk.path for chunk in self.chunks}
-        named = list(dict.fromkeys(scope))
+        named = list(dict.fromkeys(view.operation.scope.paths))
         if groups is not None:
             ranked_paths = {item.path for item in ranked_sources}
             # Explicit or exhaustive requests retain unavailable anchors.
@@ -8336,14 +8214,14 @@ class RAGSession:
                 depth=count,
                 keep=named,
                 minimum=max(2 if compare else 1, requested),
-                **({"groups": groups} if groups is not None else {}),
+                groups=groups,
             )
             unrelated = [
                 item.path for item in available if item not in relevant
             ]
             available = relevant
-        limit = (max_sources if groups is not None
-                 else min(max_sources, count))
+        limit = (limits.max_sources if groups is not None
+                 else min(limits.max_sources, count))
         chosen = [item.path for item in available[:limit]]
         if groups is not None:
             selected_groups = _selected_groups(view, chosen)
@@ -8353,30 +8231,23 @@ class RAGSession:
                         if item.chunk.path in members]
         else:
             passages = select_source_passages(
-                full_passages, chosen, count=count, per_source=per_source,
+                full_passages, chosen, count=count,
+                per_source=limits.passages_per_source,
             )
-        if metadata is not None:
-            chosen_paths = set(chosen)
-            initial_passage_limit_hit = (
+        details = {
+            "initial_passage_limit_hit": (
                 groups is None and len(passages) >= count
                 and len({
                     item.chunk.identifier for item in full_passages
-                    if item.chunk.path in chosen_paths
+                    if item.chunk.path in chosen
                 }) > count
-            )
-            metadata.update(
-                {
-                    "initial_passage_limit_hit": initial_passage_limit_hit,
-                    "selected_sources": tuple(chosen),
-                    "candidate_sources": tuple(
-                        item.path for item in available
-                    ),
-                    "ranked_source_count": len(available),
-                    "unrelated_sources": tuple(unrelated),
-                }
-            )
-        trace = self.trace
-        trace.emit(
+            ),
+            "selected_sources": tuple(chosen),
+            "candidate_sources": tuple(item.path for item in available),
+            "ranked_source_count": len(available),
+            "unrelated_sources": tuple(unrelated),
+        }
+        self.trace.emit(
             "retrieval.sources.ranked",
             component="retrieval",
             data={
@@ -8389,7 +8260,7 @@ class RAGSession:
                     }
                     for item in ranked_sources
                 ],
-                "max_sources": max_sources,
+                "max_sources": limits.max_sources,
                 "selected_count": len(chosen),
                 "passage_count": len(passages),
                 "scope": named,
@@ -8402,7 +8273,38 @@ class RAGSession:
             },
             turn_id=trace_turn_id,
         )
-        return passages
+        return passages, details
+
+    def _query_vector(
+        self: RAGSession, query_text: str, trace_turn_id: str | None,
+        vectors: dict[str, list[float]] | None,
+    ) -> list[float]:
+        """Embed a query, once for the searches that share their vectors.
+
+        Parameters
+        ----------
+        query_text: str
+            Query as the embedding model expects it.
+        trace_turn_id: str | None
+            Turn for the trace events.
+        vectors: dict[str, list[float]] | None
+            Vectors of earlier queries, to which this one is added, or
+            ``None`` for a search on its own.
+
+        Returns
+        -------
+        list[float]
+            Embedding of the query.
+
+        """
+
+        vector = None if vectors is None else vectors.get(query_text)
+        if vector is None:
+            vector = self.embedding_session.embed_query(
+                query_text, trace_turn_id=trace_turn_id)
+            if vectors is not None:
+                vectors[query_text] = vector
+        return vector
 
     def _rank_everything(
         self: RAGSession,
@@ -8443,24 +8345,14 @@ class RAGSession:
         if not everything:
             return []
         query_text = self._format_query(text)
-        vector = None
-        if _query_vectors is not None:
-            if query_text not in _query_vectors:
-                _query_vectors[query_text] = (
-                    self.embedding_session.embed_query(query_text)
-                    if trace_turn_id is None else
-                    self.embedding_session.embed_query(
-                        query_text, trace_turn_id=trace_turn_id,
-                    )
-                )
-            vector = _query_vectors[query_text]
         semantic = semantic_search(
             scoped.semantic,
             query_text,
             self.embedding_session,
             count=everything,
             trace_turn_id=trace_turn_id,
-            **({"query_vector": vector} if vector is not None else {}),
+            query_vector=self._query_vector(
+                query_text, trace_turn_id, _query_vectors),
         )
         lexical = lexical_search(scoped.lexical, text, count=everything)
         code = (

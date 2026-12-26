@@ -41,9 +41,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         details = {}
         evidence = session._retrieve(
             "memory", retrieval_count=1,
-            source_first=(3, True), source_limits=budget,
-            source_report=details,
-            scope_mode="project",
+            source_limits=budget, compare=True, source_report=details,
         )
         self.assertEqual(len({item.path for item in evidence}), 3)
         self.assertLessEqual(len(evidence), 5)
@@ -98,8 +96,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         from kilin.retrievals import build_lexical_index
         session.indexes.lexical = build_lexical_index(session.chunks)
         evidence = session._retrieve(
-            "memory", source_first=(3, True), source_limits=budget,
-            scope_mode="project",
+            "memory", source_limits=budget, compare=True,
         )
         self.assertLessEqual(len(evidence), 3)
         self.assertLessEqual(evidence_tokens(evidence), 100)
@@ -230,10 +227,10 @@ class TestSourceFirstBudget(unittest.TestCase):
         )
         with _answer_patches(session, intent) as mocks:
             session.ask("Compare this paper", use_router=False)
-        self.assertEqual(
-            mocks.retrieve.call_args.kwargs["source_first"],
-            (8, True),
-        )
+        limits = mocks.retrieve.call_args.kwargs["source_limits"]
+        self.assertEqual((limits.max_sources, limits.passages_per_source),
+                         (8, 2))
+        self.assertTrue(mocks.retrieve.call_args.kwargs["compare"])
 
     def test_two_papers_without_all_does_not_claim_every_source(self):
         session = fixtures._session()

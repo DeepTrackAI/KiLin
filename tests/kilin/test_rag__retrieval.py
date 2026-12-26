@@ -51,6 +51,10 @@ class TestRAGRetrieval(unittest.TestCase):
             session.embedding_session,
             count=8,
             trace_turn_id=None,
+            query_vector=session.embedding_session.embed_query.return_value,
+        )
+        session.embedding_session.embed_query.assert_called_once_with(
+            "formatted question", trace_turn_id=None
         )
         mocks["lexical_search"].assert_called_once_with(
             session.indexes.lexical, "question", count=8
@@ -76,7 +80,7 @@ class TestRAGRetrieval(unittest.TestCase):
                 "question", 4, _query_vectors=vectors, scope_mode="project",
             )
         session.embedding_session.embed_query.assert_called_once_with(
-            "question"
+            "question", trace_turn_id=None
         )
         self.assertEqual(mocks["semantic_search"].call_count, 2)
         for call in mocks["semantic_search"].call_args_list:
@@ -293,8 +297,13 @@ class TestRAGRetrieval(unittest.TestCase):
         with _search_patches() as mocks:
             result = session._rank_everything("question", "turn-2")
         self.assertEqual(result, [])
-        self.assertEqual(mocks["semantic_search"].call_args.kwargs,
-                         {"count": 2, "trace_turn_id": "turn-2"})
+        embed_query = session.embedding_session.embed_query
+        embed_query.assert_called_once_with(
+            "formatted", trace_turn_id="turn-2")
+        self.assertEqual(mocks["semantic_search"].call_args.kwargs, {
+            "count": 2, "trace_turn_id": "turn-2",
+            "query_vector": embed_query.return_value,
+        })
         self.assertEqual(mocks["lexical_search"].call_args.kwargs,
                          {"count": 2})
         self.assertEqual(mocks["hybrid_search"].call_args.kwargs["count"],

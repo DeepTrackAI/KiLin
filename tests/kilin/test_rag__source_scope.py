@@ -742,6 +742,8 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
 
     def test_restrict_before_channels_and_source_limits(self):
+        from kilin.retrievals.source_cards import index
+
         for strategy in ("hybrid", "source_first"):
             with self.subTest(strategy=strategy):
                 view = self.view(self.a)
@@ -750,8 +752,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                  wraps=rag.semantic_search) as semantic,
                     patch.object(rag, "lexical_search",
                                  wraps=rag.lexical_search) as lexical,
-                    patch.object(rag, "search_source_cards",
-                                 wraps=rag.search_source_cards) as cards,
+                    patch.object(index, "_cosine") as cosine,
                 ):
                     result = self.retrieve(view, strategy)
                 for search in (semantic, lexical):
@@ -766,7 +767,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertNotIn(self.bib, result.sources)
                 # All cached cards here are ineligible (a supplement,
                 # bibliography, unrelated paper, or unindexed anchor).
-                cards.assert_not_called()
+                cosine.assert_not_called()
         self.assertEqual(self.session.embedding_session.embed_query.call_count,
                          2)
 
