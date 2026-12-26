@@ -25,9 +25,11 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from .number_words import UP_TO_TWENTY
+
 __all__ = [
     "ABSENT", "ADDITION", "ANOTHER", "ANOTHER_DOCUMENT", "BACK",
-    "BIBLIOGRAPHY_WORDS", "BOTH", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
+    "BIBLIOGRAPHY_WORDS", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
     "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
     "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL",
     "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION", "SET_BACK",
@@ -125,10 +127,21 @@ ADDITION: Final[re.Pattern[str]] = re.compile(
     r"\b(?:too|also|as well|in addition|additionally|add(?:ed|ing)?|plus)\b",
     re.I,
 )
-# Several documents that were named before: "both papers".
+_THEM: Final[str] = (
+    r"\s+(?:articles|candidates|documents|files|papers|pdfs|sources|studies)\b"
+)
+# "Which of the two is newer?", but not "the two methods".
+_ALONE: Final[str] = (
+    r"(?=\s*(?:[?.!,;:]|$)|\s+(?:agree|are|can|did|differ|disagree|do|does|had"
+    r"|has|have|is|measures?|reports?|says?|shares?|shows?|uses?|was|were)\b)"
+)
+_NUMBER: Final[str] = rf"(?P<number>{'|'.join(UP_TO_TWENTY)}|[2-9]|1\d)"
+# Several documents that were named before: "both papers", "these studies",
+# "the two papers".
 SET_BACK: Final[re.Pattern[str]] = re.compile(
-    r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
-    r"|pdfs|files|candidates)\b", re.I,
+    rf"\b(?:(?P<both>both)(?:\s+of\s+(?:the|these|those))?{_THEM}"
+    rf"|(?:the|these|those)\s+{_NUMBER}(?:{_THEM}|{_ALONE})"
+    rf"|both(?:\s+of\s+them)?{_ALONE}|(?:these|those){_THEM})", re.I,
 )
 # "Make it shorter" is about the last answer and needs no document.
 REVISION: Final[re.Pattern[str]] = re.compile(
@@ -154,8 +167,6 @@ TOPIC_NOUN: Final[re.Pattern[str]] = re.compile(
 WHICH_ONE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:earlier|previous|older|newer|latest|"
     r"original|first|20\d\d|19\d\d)\b")
-# With this word there are exactly two.
-BOTH: Final[str] = "both"
 _BESIDE: Final[str] = (
     r"\s*(?:,\s*)?(?:(?:compar\w*|contrast\w*|differ\w*)\s+)?"
 )

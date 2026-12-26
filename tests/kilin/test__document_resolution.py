@@ -1138,6 +1138,38 @@ class TestComparisonFollowUps(_SystemTestCase):
                     self.assertEqual(decision.reason, "named in turn 1")
                 router.assert_not_called()
 
+    def test_words_for_the_documents_of_an_earlier_turn(self):
+        known = _paths("a.pdf", "b.pdf", "c.pdf", "d.pdf")
+        for question, status, fitting in (
+            ("What do both papers say?", "restricted", (2,)),
+            ("What do these papers have in common?", "restricted", (2, 3)),
+            ("What do the two papers have in common?", "restricted", (2,)),
+            ("Compare these 3 studies.", "restricted", (3,)),
+            ("Which of the two is newer?", "restricted", (2,)),
+            ("Which of the three uses a dye?", "restricted", (3,)),
+            ("Do both agree?", "restricted", (2, 3)),
+            ("Compare the two papers with d.pdf.", "restricted", (2,)),
+            ("Do our results agree with the two papers?", "preferred", (2,)),
+            # Not documents, or not the earlier ones.
+            ("How do the two methods differ?", "", ()),
+            ("Is it both fast and cheap?", "", ()),
+            ("Compare two papers.", "", ()),
+        ):
+            for number in (2, 3):
+                names = [path.name for path in known[:number]]
+                turn = EarlierTurn(1, "Compare them.", known[:number],
+                                   source_resolution=_saved(
+                                       "restricted", *names))
+                with self.subTest(question=question, number=number):
+                    decision, _ = self.decide(
+                        question, known, (turn,), widen=True)
+                    found = decision.paths[:number] == known[:number]
+                    if number in fitting:
+                        self.assertEqual((decision.status, found),
+                                         (status, True))
+                    else:
+                        self.assertFalse(decision.resolved and found)
+
     def test_comparison_without_a_document_searches_the_project(self):
         for question in (
             "How does Raman scattering compare with fluorescence?",

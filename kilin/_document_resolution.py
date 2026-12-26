@@ -51,6 +51,7 @@ from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
 _NAMES: Final = MESSAGES.document_names
+_NUMBERS: Final = MESSAGES.number_words
 _ROUTING: Final = MESSAGES.routing
 _USE: Final = MESSAGES.document_use
 _WORDS: Final = MESSAGES.document_choice
@@ -674,18 +675,21 @@ def _can_be(words: re.Match[str] | None, paths: Sequence[Path]) -> bool:
     Parameters
     ----------
     words: re.Match[str] | None
-        "Both papers" or "these papers", or None for an earlier comparison.
+        "Both papers", "the two papers" or "these papers", or None for an
+        earlier comparison.
     paths: Sequence[pathlib.Path]
         Documents of an earlier turn.
 
     Returns
     -------
     bool
-        True for several documents, and exactly two for "both".
+        True for several documents, and for as many as the words say.
 
     """
-    both = words is not None and words[1].casefold() == _WORDS.BOTH
-    return len(paths) == 2 if both else len(paths) > 1
+    if words is None or not (words["both"] or words["number"]):
+        return len(paths) > 1
+    number = words["number"] or "2"
+    return len(paths) == (_NUMBERS.UP_TO_TWENTY.get(number) or int(number))
 
 
 def _compared_with(
@@ -916,11 +920,13 @@ def resolve_documents(
             request, known, cards, authors, allow_set=set_back,
             comparison=result_back, first=first,
         )
-        # A generic plural ("these papers") means the project, unless an
-        # earlier turn has a set of documents. An explicit reference to an
-        # earlier comparison is never widened.
+        # A generic plural ("these papers", "the two papers") means the
+        # project, unless an earlier turn has such a set of documents. An
+        # explicit reference to an earlier comparison is never widened.
         if set_back and plural_back and not result_back and (
             not earlier.resolved or len(earlier.paths) < 2
+            or plural_back["number"]
+            and not _can_be(plural_back, earlier.paths)
         ):
             return project("project-wide request")
         if not earlier.resolved:

@@ -707,8 +707,9 @@ authorized members.
 An explicit follow-up to a previous comparison or contrast (for example,
 "summarize that comparison" or "our first comparison") can inherit its
 exact saved operands as a set. A demonstrative plural ("both papers",
-"those documents") can also refer to an established set when
-conversational antecedents are supplied. Without an established set,
+"those documents", "the two papers", "which of the two") can also refer to an
+established set when conversational antecedents are supplied. "The two papers"
+is such a set only if the earlier turn is about two. Without a set,
 generic plurals retain project-wide behavior. This uses the nearest linked
 successful restricted resolution, not the files that happened to supply
 passages; for a comparison, linked turns that asked for one come first,
