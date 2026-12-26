@@ -35,7 +35,7 @@ class TestBackendInstallFrontend(unittest.TestCase):
         if shutil.which("node") is None:
             self.skipTest("Node.js is not available")
         # Run the real first portion of renderModelsPanel without the
-        # unrelated model-menu controls that follow it.
+        # controls that follow it.
         prefix = render.split('  const chat = document.createElement(', 1)[0]
         prefix = prefix.replace(
             "function renderModelsPanel() {",

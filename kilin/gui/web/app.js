@@ -3315,57 +3315,6 @@ async function saveIndexingEdits(event) {
 }
 
 /**
- * Hide both model suggestion menus and reset their accessibility state.
- */
-function closeModelMenus() {
-  for (const id of ["chat-model", "embedding-model"]) {
-    byId(`${id}-menu`).classList.add("hidden");
-    byId(`${id}-options`).setAttribute("aria-expanded", "false");
-  }
-}
-
-/**
- * Toggle cached choices for a model field without loading a model.
- *
- * @param id Model input identifier: chat-model or embedding-model.
- */
-function toggleModelMenu(id) {
-  const menu = byId(`${id}-menu`);
-  const shouldOpen = menu.classList.contains("hidden");
-  closeModelMenus();
-  if (!shouldOpen) return;
-
-  const role = id === "chat-model" ? "chat" : "embedding";
-  const modelIds = role === "chat"
-    ? [...cachedModels].sort((left, right) => left.localeCompare(right))
-    : compatibleChoices(role)
-      .filter((choice) => cachedModels.has(choice.model_id))
-      .map((choice) => choice.model_id)
-      .sort((left, right) => left.localeCompare(right));
-  const options = modelIds.map((modelId) => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.setAttribute("role", "option");
-    option.textContent = modelId;
-    option.addEventListener("click", () => {
-      byId(id).value = modelId;
-      byId(id).dispatchEvent(new Event("input"));
-      closeModelMenus();
-    });
-    return option;
-  });
-  if (!options.length) {
-    const message = document.createElement("small");
-    message.className = "hint";
-    message.textContent = "No suggested model cached. Open Models to download one.";
-    options.push(message);
-  }
-  menu.replaceChildren(...options);
-  menu.classList.remove("hidden");
-  byId(`${id}-options`).setAttribute("aria-expanded", "true");
-}
-
-/**
  * Return a size limit large enough for explicitly selected oversized files.
  * @returns Requested maximum file size in bytes.
  */
@@ -3445,7 +3394,6 @@ function showSettings(data) {
   modelChoices = data.model_choices || [];
   installedBackends = data.installed_backends || {};
   supportedExtensions = new Set(data.supported_extensions);
-  closeModelMenus();
   // Saved projects use their profile; new projects use the last
   // acknowledged user preference, independently of the automatic policy.
   confirmedBackendPreference = data.backend_preference || "auto";
@@ -9753,27 +9701,13 @@ byId("backend").addEventListener("change", () => {
   saveModelFields();
   showModelFields();
 });
-byId("query-format").addEventListener("change", () => {
-  refreshModelStatus();
-  if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
-});
-for (const id of ["chat-model", "embedding-model"]) {
-  byId(`${id}-options`).addEventListener("click", () => toggleModelMenu(id));
-  byId(id).addEventListener("input", () => {
-    refreshModelStatus();
-  });
-}
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".model-picker")) closeModelMenus();
   if (!event.target.closest(".effort-picker")) byId("effort-menu").classList.add("hidden");
   if (!event.target.closest(".usage-picker")) byId("usage-menu").classList.add("hidden");
   if (!event.target.closest(".attach-picker")) byId("attach-menu").classList.add("hidden");
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    closeModelMenus();
-    if (!byId("models-panel").classList.contains("hidden")) closeModels();
-  }
+  if (event.key === "Escape" && !byId("models-panel").classList.contains("hidden")) closeModels();
 });
 for (const id of ["extensions", "max-file-bytes"]) byId(id).addEventListener("change", previewSources);
 
