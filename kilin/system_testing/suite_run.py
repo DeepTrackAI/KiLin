@@ -47,6 +47,7 @@ import json
 from pathlib import Path
 
 from . import batch, recipes
+from ._comparison_report import write_artifacts
 from .analysis import batch_overview
 from .baseline import (
     certified_sources, identify_runtime, verify_replay_rows,
@@ -667,19 +668,17 @@ class SuiteRun:
             except Exception as error:
                 self._summary_errors.append(str(error))
                 print(f"CRITICAL: Batch summary not saved: {error}")
-        targets = [folder / f"_suite_summary.{suffix}"
-                   for suffix in ("json", "md")]
         try:
-            if not settings.overwrite_reports and any(
-                    path.exists() for path in targets):
-                raise FileExistsError("Suite summary already exists.")
             summary = self._summary()
-            targets[0].write_text(json.dumps(
-                summary, ensure_ascii=False, indent=2, allow_nan=False,
-            ) + "\n", encoding="utf-8")
-            targets[1].write_text("\n".join(self._summary_lines(
-                summary["accounting"])) + "\n", encoding="utf-8")
-            saved += targets
+            contents = {
+                folder / "_suite_summary.json": json.dumps(
+                    summary, ensure_ascii=False, indent=2, allow_nan=False,
+                ) + "\n",
+                folder / "_suite_summary.md": "\n".join(
+                    self._summary_lines(summary["accounting"])) + "\n",
+            }
+            write_artifacts(contents, overwrite=settings.overwrite_reports)
+            saved += list(contents)
         except Exception as error:
             print(f"CRITICAL: Suite summary not saved: {error}")
         for path in saved:

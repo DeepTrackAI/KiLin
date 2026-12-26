@@ -57,6 +57,7 @@ from pathlib import Path
 
 import kilin
 from kilin._paths import is_linked
+from kilin.atomic_writes import atomic_create_text
 from kilin.tools import PLUGIN_API_VERSION
 
 from .replay_management import _environment
@@ -382,10 +383,8 @@ def publish_baseline(
     if recipe_identity(workspaces, stem) != inputs:
         raise RuntimeError("Recipe or fixture changed during generation.")
     data = _certificate(workspaces, stem, runtime, backend, inputs)
-    path = workspaces / f"{stem}_baseline.json"
-    with path.open("x", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False, indent=2)
-        file.write("\n")
+    atomic_create_text(workspaces / f"{stem}_baseline.json", json.dumps(
+        data, ensure_ascii=False, indent=2) + "\n")
 
 
 def verify_reference(

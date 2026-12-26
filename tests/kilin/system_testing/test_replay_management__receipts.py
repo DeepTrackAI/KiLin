@@ -16,7 +16,7 @@ import unittest
 
 from kilin.system_testing.reference import _prefix_digest
 from kilin.system_testing.replay_management import (
-    REPLAY_RECEIPT_FORMAT_VERSION, _write_receipt, execution_provenance,
+    REPLAY_RECEIPT_FORMAT_VERSION, execution_provenance,
     reference_execution_match,
 )
 from tests.kilin.system_testing._analysis_support import recording
@@ -50,8 +50,8 @@ class TestReplayReceipts(unittest.TestCase):
                 "replayed": self._part(), **changes}
 
     def _provenance(self, report=None, **changes):
-        self.receipt.unlink(missing_ok=True)
-        _write_receipt(self.replay, self._data(**changes))
+        self.receipt.write_text(json.dumps(self._data(**changes)),
+                                encoding="utf-8")
         return execution_provenance(self.replay, report or self.long)
 
     def test_part_that_is_still_the_same(self):
@@ -131,17 +131,6 @@ class TestReplayReceipts(unittest.TestCase):
         self.receipt.write_text("{", encoding="utf-8")
         self.assertEqual(execution_provenance(
             self.replay, self.long)["status"], "error")
-
-    def test_receipt_is_written_once(self):
-        _write_receipt(self.replay, self._data())
-        before = self.receipt.read_bytes()
-        with self.assertRaises(FileExistsError):
-            _write_receipt(self.replay, self._data(status="other"))
-        self.assertEqual(self.receipt.read_bytes(), before)
-        with self.assertRaises(ValueError):
-            _write_receipt(self.replay, {"value": float("nan")})
-        self.assertEqual(json.loads(before), self._data())
-        self.assertEqual(list(self.receipt.parent.iterdir()), [self.receipt])
 
 
 if __name__ == "__main__":

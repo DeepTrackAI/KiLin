@@ -23,12 +23,11 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Final
 
 from kilin._paths import is_linked
+from kilin.atomic_writes import atomic_create_text
 
 from ._filesystem import is_incidental_metadata
 from ._inspection import inspection_suffix
@@ -219,18 +218,8 @@ def publish_receipt(original: Path, report: ValidationReport,
             "prefix_sha256": _prefix_digest(report.events,
                                             report.event_count),
             "artifacts": _artifacts(original), "coverage": list(coverage)}
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                dir=target.parent) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, indent=2,
-                      allow_nan=False)
-            stream.write("\n")
-        os.link(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_create_text(target, json.dumps(
+        data, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     return target
 
 

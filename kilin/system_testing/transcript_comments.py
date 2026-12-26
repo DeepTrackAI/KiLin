@@ -51,10 +51,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
 
 from kilin._json import unique_keys
 from kilin._paths import is_linked
+from kilin.atomic_writes import atomic_write_text
 
 __all__ = [
     "Target", "review_targets", "load_reviews", "save_review",
@@ -443,18 +443,6 @@ def save_review(directory: Path, stem: str, username: str, comments: dict,
 
     directory.mkdir(exist_ok=True)
     data = {"experiment": stem, "username": username, "comments": comments}
-    temporary = None
-    try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", dir=directory,
-            prefix=".review-", suffix=".tmp", delete=False,
-        ) as file:
-            temporary = Path(file.name)
-            json.dump(data, file, ensure_ascii=False, indent=2,
-                      sort_keys=True)
-            file.write("\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_write_text(path, json.dumps(
+        data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return path

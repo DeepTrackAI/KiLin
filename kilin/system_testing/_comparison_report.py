@@ -5,11 +5,13 @@ Key Features
 - Summarize measurements, coverage, divergence and file differences.
 - Escape recorded strings when rendering Markdown.
 - Save deterministic JSON and Markdown beside the two workspaces.
+- Write files only where no link, and no other file, stands in the way.
 
 Module Structure
 ----------------
 - ``markdown_report`` renders a compact human-readable report.
 - ``save_reports`` writes the corresponding sibling report files.
+- ``write_artifacts`` writes the files of all reports, also of a batch.
 
 Examples
 --------
@@ -18,13 +20,13 @@ Examples
 
 """
 
+from collections.abc import Mapping
 from html import escape
 import json
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from kilin._paths import is_linked
+from kilin.atomic_writes import atomic_create_text, atomic_write_text
 
 __all__ = []
 
@@ -485,6 +487,44 @@ def markdown_report(data: dict) -> str:
     return "\n".join(lines)
 
 
+def write_artifacts(contents: Mapping[Path, str], *, overwrite: bool) -> None:
+    """Write text files, after the check of all their destinations.
+
+    Parameters
+    ----------
+    contents: Mapping[pathlib.Path, str]
+        Text of each file. The folders exist.
+    overwrite: bool
+        Whether files that exist may be replaced.
+
+    Raises
+    ------
+    ValueError
+        If a destination is a link or no regular file.
+    FileExistsError
+        If a file exists and ``overwrite`` is False.
+    OSError
+        If a file cannot be written.
+
+    Notes
+    -----
+    Nothing is written if a check fails. Each file is complete or missing,
+    but an error of the disk can leave the first files without the others.
+
+    """
+    for path in contents:
+        if is_linked(path) or (path.exists() and not path.is_file()):
+            raise ValueError(f"Not a regular file: {path}")
+        if not overwrite and path.exists():
+            raise FileExistsError(f"File already exists: {path}")
+    for path, text in contents.items():
+        if overwrite:
+            atomic_write_text(path, text)
+        else:
+            # A file that another program made meanwhile stays as well.
+            atomic_create_text(path, text)
+
+
 def save_reports(reference: Path, data: dict, markdown: str, *,
                  overwrite: bool) -> tuple[Path, Path]:
     """Write two sibling report files, never a file inside either workspace.
@@ -513,48 +553,15 @@ def save_reports(reference: Path, data: dict, markdown: str, *,
     FileExistsError
         If a report exists and ``overwrite`` is False.
 
-    Notes
-    -----
-    Each file is published atomically. Both files are staged before either is
-    published, but the two-file publication is not a filesystem transaction.
-    Existing files or links are refused by default. No path is followed for
-    report writes, and no existing directory is removed.
-
     """
     if type(overwrite) is not bool:
         raise ValueError("overwrite must be a Boolean.")
     base = reference.name.removesuffix("_original") + "_comparison"
     paths = (reference.with_name(base + ".json"),
              reference.with_name(base + ".md"))
-    contents = (json.dumps(data, indent=2, ensure_ascii=False,
-                           sort_keys=True, allow_nan=False) + "\n", markdown)
-    for path in paths:
-        if is_linked(path) or (path.exists() and not path.is_file()):
-            raise ValueError(f"Not a regular report destination: {path}")
-        if not overwrite and path.exists():
-            raise FileExistsError(f"Comparison report already exists: {path}")
-    temporary = []
-    try:
-        for path, content in zip(paths, contents):
-            with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                                    prefix="." + path.name + ".",
-                                    dir=path.parent, delete=False) as stream:
-                temporary.append(Path(stream.name))
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-        for source, path in zip(temporary, paths):
-            if overwrite:
-                # Replace the directory entry rather than following a link.
-                # A concurrent change to a directory still fails normally.
-                if is_linked(path):
-                    raise ValueError(f"Linked report destination: {path}")
-                os.replace(source, path)
-            else:
-                # Publish exclusively, so even a concurrent creator cannot
-                # be overwritten between the preflight and publication.
-                os.link(source, path)
-    finally:
-        for source in temporary:
-            source.unlink(missing_ok=True)
+    write_artifacts({
+        paths[0]: json.dumps(data, indent=2, ensure_ascii=False,
+                             sort_keys=True, allow_nan=False) + "\n",
+        paths[1]: markdown,
+    }, overwrite=overwrite)
     return paths

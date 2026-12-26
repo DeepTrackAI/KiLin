@@ -45,6 +45,7 @@ from kilin._model_completion import (
     GenerationCancelled, IncompleteModelResponse, extract_thinking,
     require_complete_reply, strip_thinking,
 )
+from kilin.atomic_writes import atomic_create_text
 from kilin.llm import GenerationResult, GenerationSettings, create_llm
 from kilin.llm._sampling import normalize
 from kilin.trace_logging import TraceConfig, TraceLogger
@@ -197,9 +198,8 @@ def _write_json(path: Path, value: dict) -> None:
         If the file exists.
 
     """
-    with path.open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, indent=2, ensure_ascii=False, allow_nan=False)
-        stream.write("\n")
+    atomic_create_text(path, json.dumps(
+        value, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def _append(path: Path, value: dict) -> None:

@@ -27,15 +27,15 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import platform
 import subprocess
-from tempfile import NamedTemporaryFile, mkdtemp
+from tempfile import mkdtemp
 from typing import Final, TYPE_CHECKING
 
 import kilin
 from kilin._paths import is_linked
+from kilin.atomic_writes import atomic_create_text
 
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
@@ -202,39 +202,6 @@ def _archive(destination: Path, directory: Path) -> Path:
         folder.rmdir()
         raise
     return target
-
-
-def _write_receipt(workspace: Path, data: dict) -> None:
-    """Publish provenance exclusively after a successfully closed replay.
-
-    Parameters
-    ----------
-    workspace: pathlib.Path
-        Newly generated replay workspace.
-    data: dict
-        Execution provenance bound to its validated event prefix.
-
-    Raises
-    ------
-    FileExistsError
-        If there is a receipt already.
-    OSError
-        If the receipt cannot be written.
-
-    """
-    target = safe_path(workspace, _RECEIPT)
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                dir=target.parent) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, allow_nan=False,
-                      indent=2)
-            stream.write("\n")
-        os.link(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
@@ -448,7 +415,9 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
             result.validation), finished_at_utc=datetime.now(
                 timezone.utc).isoformat())
         try:
-            _write_receipt(target, provenance)
+            atomic_create_text(safe_path(target, _RECEIPT), json.dumps(
+                provenance, ensure_ascii=False, indent=2, allow_nan=False,
+            ) + "\n")
         except (OSError, ValueError, TypeError) as error:
             return ManagedReplay(target, "completed", archived, result, None,
                                  {"status": "error", "message": str(error),

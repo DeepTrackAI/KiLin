@@ -40,6 +40,8 @@ class TestReferenceTools(unittest.TestCase):
         target = publish_receipt(self.original, self.report, ["REVIEW: test"])
         self.assertEqual(target, receipt_path(self.original))
         before = target.read_bytes()
+        self.assertTrue(before.endswith(b"}\n"))
+        self.assertNotIn(b"\r", before)
         result = inspect_receipt(self.original, self.report)
         self.assertEqual(result["status"], "unchanged")
         self.assertEqual(result["coverage"], ["REVIEW: test"])

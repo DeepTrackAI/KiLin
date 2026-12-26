@@ -42,10 +42,10 @@ from html import escape
 import json
 import math
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from kilin._paths import is_linked
 
+from ._comparison_report import write_artifacts
 from .comparison import COMPARISON_FORMAT_VERSION
 from .traces import read_recording
 
@@ -2472,21 +2472,6 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
     data = load_report(report_path)
     stem = report_path.name.removesuffix(SUFFIX)
     path = report_path.with_name(stem + "_analysis.md")
-    if is_linked(path) or (path.exists() and not path.is_file()):
-        raise ValueError(f"Nonregular analysis destination: {path}")
-    text = analysis_markdown(data, stem)
-    if not overwrite:
-        with path.open("x", encoding="utf-8") as stream:
-            stream.write(text)
-    else:
-        temp_path = None
-        try:
-            with NamedTemporaryFile(mode="w", encoding="utf-8",
-                                    dir=path.parent, delete=False) as stream:
-                temp_path = Path(stream.name)
-                stream.write(text)
-            temp_path.replace(path)
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
+    write_artifacts({path: analysis_markdown(data, stem)},
+                    overwrite=overwrite)
     return path

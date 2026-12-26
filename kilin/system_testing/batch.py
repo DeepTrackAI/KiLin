@@ -36,7 +36,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory, NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 from kilin._paths import is_linked
 
+from ._comparison_report import write_artifacts
 from ._replay_interactions import validate_interaction_policy
 from .analysis import (
     load_report, save_analysis, event_inventory, _release_measurements,
@@ -88,44 +89,6 @@ def discover_originals(directory: Path) -> list[Path]:
         raise ValueError(f"Expected a real workspace directory: {directory}")
     return sorted(p for p in directory.glob("*_original")
                   if p.is_dir() and not is_linked(p))
-
-
-def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
-    """Publish a complete artifact without following linked destinations.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Local artifact destination.
-    text: str
-        Text to publish or render.
-    overwrite: bool
-        Explicitly permit replacing an existing regular artifact.
-
-    Raises
-    ------
-    ValueError
-        If the destination is a link or no regular file.
-    FileExistsError
-        If it exists and ``overwrite`` is False.
-
-    """
-    if is_linked(path) or (path.exists() and not path.is_file()):
-        raise ValueError(f"Nonregular artifact destination: {path}")
-    temp = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                dir=path.parent) as stream:
-            temp = Path(stream.name)
-            stream.write(text)
-        if overwrite:
-            temp.replace(path)
-        else:
-            # Exclusive publication avoids truncation or partial notebooks.
-            os.link(temp, path)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
 
 
 def _notebook(template: str, original: Path) -> "NotebookNode":
@@ -327,16 +290,13 @@ def _prepare_notebooks(original, row, overwrite):
         try:
             import nbformat
 
-            if is_linked(destination) or (destination.exists() and
-                                            not destination.is_file()):
-                raise ValueError(f"Nonregular notebook: {destination}")
-            existed = destination.exists()
+            existed = destination.is_file() and not is_linked(destination)
             if existed and not overwrite:
                 entry["status"] = "retained"
                 continue
             nb = _notebook(template, original)
-            _write_text(destination, nbformat.writes(nb) + "\n",
-                        overwrite=overwrite)
+            write_artifacts({destination: nbformat.writes(nb) + "\n"},
+                            overwrite=overwrite)
             entry["status"] = "refreshed" if existed else "created"
             prepared[kind] = (nb, destination)
         except Exception as error:
@@ -374,7 +334,8 @@ def _render_notebooks(prepared, row, snapshot, source, timeout):
             import nbformat
 
             nbformat.validate(nb)
-            _write_text(path, nbformat.writes(nb) + "\n", overwrite=True)
+            write_artifacts({path: nbformat.writes(nb) + "\n"},
+                            overwrite=True)
         except Exception as error:
             previous = entry.get("error")
             entry.update(status="error", error=(
@@ -1190,11 +1151,6 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
         raise ValueError("Expected a real summary directory.")
     path = directory / "_batch_summary.json"
     markdown = directory / "_batch_summary.md"
-    for target in (path, markdown):
-        if is_linked(target) or (target.exists() and not target.is_file()):
-            raise ValueError(f"Nonregular summary destination: {target}")
-        if target.exists() and not overwrite:
-            raise FileExistsError(str(target))
     ordered = sorted(rows, key=lambda row: row["experiment"])
     totals = _release_totals(rows)
     lines = ["# KíLín · Release verification", "",
@@ -1260,7 +1216,9 @@ def save_batch_summary(directory: Path, rows: list[dict], *,
     lines += ["The JSON includes informational observations, metrics, and "
               "complete action logs. Inspect the executed per-workspace "
               "notebooks for details.", ""]
-    _write_text(path, json.dumps(rows, indent=2, ensure_ascii=False,
-                                 allow_nan=False) + "\n", overwrite=overwrite)
-    _write_text(markdown, "\n".join(lines), overwrite=overwrite)
+    write_artifacts({
+        path: json.dumps(rows, indent=2, ensure_ascii=False,
+                         allow_nan=False) + "\n",
+        markdown: "\n".join(lines),
+    }, overwrite=overwrite)
     return path, markdown

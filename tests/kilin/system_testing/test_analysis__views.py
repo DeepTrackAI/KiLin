@@ -272,7 +272,7 @@ class TestSavedAnalysis(unittest.TestCase):
         self.target.mkdir()
         for overwrite in (False, True):
             with self.subTest(overwrite=overwrite), self.assertRaisesRegex(
-                    ValueError, "Nonregular analysis destination"):
+                    ValueError, "Not a regular file"):
                 analysis.save_analysis(self.path, overwrite=overwrite)
         self.assertEqual(list(self.target.iterdir()), [])
 
