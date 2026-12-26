@@ -379,45 +379,33 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
         ) as prepare:
             yield SimpleNamespace(compare=compare, prepare=prepare)
 
-    def test_invalid_manifest_json_triggers_clean_rebuild(self) -> None:
-        """Rebuild indexes when the saved manifest is malformed."""
-        self.manifest.write_text("invalid JSON", encoding="utf-8")
-        with self._index_patches() as mocks:
-            _, _, status, _ = self.session._prepare_retrieval(
-                self.embedding
-            )
-        self.assertEqual(status, "rebuilt")
-        self.assertIsNone(mocks.compare.call_args.args[0])
-        self.assertIsInstance(
-            json.loads(self.manifest.read_text(encoding="utf-8")), dict
-        )
+    def test_index_is_made_again_if_its_state_cannot_be_read(self) -> None:
+        """Compare the sources with nothing if their saved state is broken."""
+        for content in (b"invalid JSON", b"[]", b"\xff"):
+            with self.subTest(content=content):
+                self.manifest.write_bytes(content)
+                with self._index_patches() as mocks:
+                    _, _, status, _ = self.session._prepare_retrieval(
+                        self.embedding
+                    )
+                self.assertEqual(status, "rebuilt")
+                self.assertIsNone(mocks.compare.call_args.args[0])
+                self.assertIsInstance(json.loads(
+                    self.manifest.read_text(encoding="utf-8")), dict)
 
-    def test_nonmapping_manifest_is_treated_as_missing(self) -> None:
-        """Treat a non-object manifest as unavailable metadata."""
-        self.manifest.write_text("[]", encoding="utf-8")
-        with self._index_patches() as mocks:
-            self.session._prepare_retrieval(self.embedding)
-        self.assertIsNone(mocks.compare.call_args.args[0])
-
-    def test_invalid_settings_json_triggers_clean_rebuild(self) -> None:
-        """Rebuild indexes after invalid stored settings JSON."""
-        self.settings.write_text("invalid JSON", encoding="utf-8")
-        with self._index_patches():
-            _, _, status, _ = self.session._prepare_retrieval(
-                self.embedding
-            )
-        self.assertEqual(status, "rebuilt")
-        self.assertIn("embedding_model_identity",
-                      json.loads(self.settings.read_text(encoding="utf-8")))
-
-    def test_nonmapping_settings_are_replaced(self) -> None:
-        """Replace saved settings that are not object mappings."""
-        self.settings.write_text("[]", encoding="utf-8")
-        with self._index_patches():
-            self.session._prepare_retrieval(self.embedding)
-        self.assertIsInstance(
-            json.loads(self.settings.read_text(encoding="utf-8")), dict
-        )
+    def test_index_is_made_again_if_its_settings_cannot_be_read(self) -> None:
+        """Replace broken settings by those of the new index."""
+        for content in (b"invalid JSON", b"[]", b"\xff"):
+            with self.subTest(content=content):
+                self.settings.write_bytes(content)
+                with self._index_patches():
+                    _, _, status, changes = self.session._prepare_retrieval(
+                        self.embedding
+                    )
+                self.assertEqual(status, "rebuilt")
+                self.assertTrue(changes["configuration_changed"])
+                self.assertIn("embedding_model_identity", json.loads(
+                    self.settings.read_text(encoding="utf-8")))
 
     def test_invalid_saved_manifest_is_compared_against_none(self) -> None:
         """Ignore malformed prior manifests during change comparison."""

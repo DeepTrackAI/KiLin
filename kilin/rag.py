@@ -5613,6 +5613,15 @@ class RAGSession:
                           if name not in failures),
                 )
 
+        def accept() -> None:
+            """Take over the description of an index of unchanged sources."""
+            check_snapshot()
+            self._source_snapshot = snapshot
+            self.source_read_failures = tuple(failures.values())
+            self._current_index_source_state = current_manifest
+            self._prepared_index_metadata = expected_metadata
+            self._prepared_source_root = self.project.source.resolve()
+
         current_manifest = build_repository_manifest(
             report, _on_unreadable=unavailable,
         )
@@ -5633,16 +5642,8 @@ class RAGSession:
         ))
         pdf_mode = expected_metadata.get("pdf_ocr_mode", "off")
         pdf_identity = expected_metadata.get("pdf_ocr_identity")
-        saved_manifest: dict[str, object] | None = None
-        saved_metadata: dict[str, object] | None = None
-        if state_path.is_file():
-            try:
-                value = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(value, dict):
-                    saved_manifest = value
-            except (OSError, json.JSONDecodeError):
-                saved_manifest = None
-
+        saved_metadata = _saved_object(metadata_path)
+        saved_manifest = _saved_object(state_path)
         try:
             changes = compare_repository_manifests(
                 saved_manifest,
@@ -5651,31 +5652,18 @@ class RAGSession:
         except ValueError:
             saved_manifest = None
             changes = compare_repository_manifests(None, current_manifest)
-
         self._previous_index_source_state = saved_manifest
-        if metadata_path.is_file():
-            try:
-                value = json.loads(metadata_path.read_text(encoding="utf-8"))
-                if isinstance(value, dict):
-                    saved_metadata = value
-            except (OSError, json.JSONDecodeError):
-                saved_metadata = None
 
         if not selected_count:
             if failures:
                 _write_text_cache(self.project.indexes, {})
                 metadata_path.unlink(missing_ok=True)
-            self.source_read_failures = tuple(failures.values())
             changes["configuration_changed"] = saved_metadata is None or any(
                 saved_metadata.get(key) != value
                 for key, value in expected_metadata.items()
             )
-            check_snapshot()
-            self._source_snapshot = snapshot
-            result = self._empty_retrieval(changes, current_manifest)
-            self._prepared_index_metadata = expected_metadata
-            self._prepared_source_root = self.project.source.resolve()
-            return result
+            accept()
+            return self._empty_retrieval(changes)
 
         # Bind the saved vectors to the actual loaded model, not merely to
         # its configured ID or directory path. Cache identity on the loaded
@@ -5700,6 +5688,14 @@ class RAGSession:
             self.project.indexes, current_manifest, pdf_identity,
         )
         changes["configuration_changed"] = configuration_changed
+        reusable = (
+            index_path.is_file()
+            and saved_metadata is not None
+            and saved_manifest is not None
+            and not configuration_changed
+            and pdf_cache_current
+            and bool(changes["matches"])
+        )
         self._project_diagnostics().emit(
             "index.check.completed",
             component="rag",
@@ -5711,14 +5707,7 @@ class RAGSession:
                 "expected_metadata": expected_metadata,
                 "saved_metadata": saved_metadata,
                 "changes": changes,
-                "reusable": (
-                    index_path.is_file()
-                    and saved_metadata is not None
-                    and saved_manifest is not None
-                    and not configuration_changed
-                    and pdf_cache_current
-                    and bool(changes["matches"])
-                ),
+                "reusable": reusable,
             },
         )
         self._emit_progress(
@@ -5727,14 +5716,7 @@ class RAGSession:
             "Validating saved index metadata and index source state...",
         )
 
-        if (
-            index_path.is_file()
-            and saved_metadata is not None
-            and saved_manifest is not None
-            and not configuration_changed
-            and pdf_cache_current
-            and bool(changes["matches"])
-        ):
+        if reusable:
             try:
                 self._emit_progress(
                     "loading_index",
@@ -5765,12 +5747,7 @@ class RAGSession:
                     85.0,
                     "Saved retrieval index loaded.",
                 )
-                check_snapshot()
-                self._source_snapshot = snapshot
-                self.source_read_failures = tuple(failures.values())
-                self._current_index_source_state = current_manifest
-                self._prepared_index_metadata = expected_metadata
-                self._prepared_source_root = self.project.source.resolve()
+                accept()
                 return (
                     list(indexes.semantic.chunks),
                     indexes,
@@ -5846,10 +5823,10 @@ class RAGSession:
             report=report,
             cached_chunks=cached_chunks,
             on_unreadable=unavailable,
+            pdf_ocr_mode=pdf_mode,
+            pdf_identity=pdf_identity,
             _expected_hashes=current_manifest["files"],
             _validate_sources=check_snapshot,
-            **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
-               if pdf_mode != "off" else {}),
         )
         if failures:
             # Keep the semantic selection, but do not grant a verified raw
@@ -5868,13 +5845,8 @@ class RAGSession:
         if not chunks:
             if failures:
                 metadata_path.unlink(missing_ok=True)
-            self.source_read_failures = tuple(failures.values())
-            check_snapshot()
-            self._source_snapshot = snapshot
-            result = self._empty_retrieval(changes, current_manifest)
-            self._prepared_index_metadata = expected_metadata
-            self._prepared_source_root = self.project.source.resolve()
-            return result
+            accept()
+            return self._empty_retrieval(changes)
         # A chunk is embedded unless an identical saved chunk has a vector.
         pending_chunks = [
             chunk
@@ -6029,18 +6001,12 @@ class RAGSession:
             85.0,
             "Retrieval index saved.",
         )
-        check_snapshot()
-        self._source_snapshot = snapshot
-        self.source_read_failures = tuple(failures.values())
-        self._current_index_source_state = current_manifest
-        self._prepared_index_metadata = expected_metadata
-        self._prepared_source_root = self.project.source.resolve()
+        accept()
         return chunks, indexes, "rebuilt", changes
 
     def _empty_retrieval(
         self,
         changes: dict[str, object],
-        manifest: dict[str, object],
     ) -> tuple[list[Chunk], PersistentIndexes, str, dict[str, object]]:
         """Represent an empty source collection without persisting an index.
 
@@ -6048,8 +6014,6 @@ class RAGSession:
         ----------
         changes: dict[str, object]
             Source and configuration changes detected by the current scan.
-        manifest: dict[str, object]
-            Current source inventory, retained in memory for tool coverage.
 
         Returns
         -------
@@ -6065,7 +6029,6 @@ class RAGSession:
 
         """
 
-        self._current_index_source_state = manifest
         indexes = PersistentIndexes(
             fingerprint="",
             semantic=SemanticIndex((), ()),
@@ -6077,7 +6040,7 @@ class RAGSession:
             component="rag",
             data={
                 "chunk_count": 0, "changes": changes,
-                "source_manifest": manifest,
+                "source_manifest": self._current_index_source_state,
             },
         )
         self._emit_progress(
@@ -10894,6 +10857,29 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
     """
 
     atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _saved_object(path: Path) -> dict[str, object] | None:
+    """Read what ``_write_json()`` has saved.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        State or settings of an index.
+
+    Returns
+    -------
+    dict[str, object] | None
+        Saved object, or ``None`` if there is none that can be read, so that
+        the index is made again.
+
+    """
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _chunk_trace_data(
