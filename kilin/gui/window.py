@@ -740,31 +740,31 @@ class ChatBridge(QObject):
 
         """
 
-        try:
-            folder = str(standard_workspace_directory())
-        except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
-            return
-        self.projectsFolderChosen.emit(folder)
+        self._choose_folder_of(standard_workspace_directory)
 
     @Slot()
     def confirmProjectsFolder(self) -> None:
         """Confirm the projects folder in use, as KíLín setup asks."""
 
+        self._choose_folder_of(default_workspace_directory)
+
+    def _choose_folder_of(self, setting: Callable[[], Path]) -> None:
+        """Choose the projects folder that a setting names.
+
+        Parameters
+        ----------
+        setting: Callable[[], pathlib.Path]
+            Gives the folder. The page is told why if the setting is invalid.
+
+        """
+
         try:
-            folder = str(default_workspace_directory())
+            folder = str(setting())
         except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
+            self.event.emit(json.dumps({
+                "event": "projects_folder_failed",
+                "message": str(error),
+            }))
             return
         self.projectsFolderChosen.emit(folder)
 
@@ -2436,11 +2436,7 @@ class ChatWindow(QMainWindow):
             )
             return
         self._switching_folder = True
-        self._pending.clear()
-        if self.process.state() == QProcess.ProcessState.NotRunning:
-            self._process_finished()
-        else:
-            self.process.kill()
+        self._replace_engine()
 
     def _update_icon(self) -> None:
         """Show the light or dark logo in the window and Dock.
@@ -2600,6 +2596,15 @@ class ChatWindow(QMainWindow):
         self._stopping = True
         self._stopped_pid = int(self.process.processId())
         self._cancel_timer.stop()
+        self._replace_engine()
+
+    def _replace_engine(self) -> None:
+        """Discard the queued commands and stop the engine's process.
+
+        ``_process_finished`` then starts a new one and tells the page why.
+
+        """
+
         self._pending.clear()
         if self.process.state() == QProcess.ProcessState.NotRunning:
             self._process_finished()

@@ -6,6 +6,7 @@ of the window are called with a stand-in for it.
 
 """
 
+from functools import partial
 import importlib
 import json
 from types import ModuleType
@@ -95,7 +96,8 @@ def stand_in(window: ModuleType, *, running: bool = True) -> MagicMock:
     Returns
     -------
     MagicMock
-        First argument for the methods of ``ChatWindow``.
+        First argument for the methods of ``ChatWindow``. A method that calls
+        another one of the window finds a mock, except ``_replace_engine``.
 
     """
 
@@ -108,4 +110,5 @@ def stand_in(window: ModuleType, *, running: bool = True) -> MagicMock:
     states = window.QProcess.ProcessState
     fake.process.state.return_value = (
         states.Running if running else states.NotRunning)
+    fake._replace_engine = partial(window.ChatWindow._replace_engine, fake)
     return fake
