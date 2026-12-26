@@ -1263,7 +1263,7 @@ class ChatEngine:
             profile_path = folder / "profile.ini"
             if not profile_path.is_file() or profile_path.is_symlink():
                 continue
-            parser = ConfigParser()
+            parser = ConfigParser(interpolation=None)
             try:
                 parser.read(profile_path, encoding="utf-8")
                 saved_type_id = parser.get("project", "type_id")
