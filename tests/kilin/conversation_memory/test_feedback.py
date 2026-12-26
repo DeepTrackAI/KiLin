@@ -28,7 +28,8 @@ from kilin.conversation_memory.feedback import (
     FeedbackStore,
 )
 from kilin.conversation_memory.models import MessageFeedback
-from kilin.rag import ConversationTurn, _turn_to_data
+from kilin.rag import ConversationTurn
+from tests.kilin._conversation_support import save_turns
 
 
 class TestFeedbackStore(unittest.TestCase):
@@ -44,17 +45,8 @@ class TestFeedbackStore(unittest.TestCase):
         self.two = ConversationTurn("2026-11-15T10:00:00+00:00",
                                     "Repeated question", "Same answer",
                                     (), {})
-        self._set_turns(self.parent.conversation_id, [self.one, self.two])
+        save_turns(self.conversations, self.parent, [self.one, self.two])
         self.feedback = FeedbackStore(self.root)
-
-    def _set_turns(self, conversation_id, turns):
-        path = self.conversations.state_path(conversation_id)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [
-            _turn_to_data(turn) for turn in turns
-        ]
-        path.write_text(json.dumps(payload), encoding="utf-8")
 
     def _update(self, turn=None, *, role="assistant", saved=False,
                 reaction="neutral", revision=None, conversation=None):

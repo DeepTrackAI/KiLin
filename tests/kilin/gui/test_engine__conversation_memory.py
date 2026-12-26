@@ -12,14 +12,11 @@ ordinary document indexes.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock
 
-from kilin import rag
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import MemoryIndex
 from kilin.conversation_memory.persistence import (
@@ -29,6 +26,7 @@ from kilin.conversation_memory.persistence import (
 from kilin.conversations import ConversationStore
 from kilin.gui.engine import ChatEngine
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import save_turns
 from tests.kilin._rag_support import _turn
 
 
@@ -53,13 +51,7 @@ class TestEngineConversationMemory(unittest.TestCase):
             "Emphasize the foldon hypothesis.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(self.conversation)
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(saved)["system_prompt"] = "Use project sources."
-        conversation_state(saved)["turns"] = [
-            rag._turn_to_data(self.turn)
-        ]
-        path.write_text(json.dumps(saved), encoding="utf-8")
+        save_turns(self.store, self.conversation, [self.turn])
         self.events: list[dict[str, object]] = []
         self.engine = ChatEngine(self.root, self.events.append)
         self.session = MagicMock()

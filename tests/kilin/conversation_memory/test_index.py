@@ -17,7 +17,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin import rag
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory import index as memory_index
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -29,7 +28,7 @@ from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from kilin.regeneration import REPLACES_FIELD
 from tests.kilin._rag_support import _turn
-from tests.kilin._conversation_support import FakeEmbedding
+from tests.kilin._conversation_support import FakeEmbedding, save_turns
 
 
 class TestConversationMemoryIndex(unittest.TestCase):
@@ -60,16 +59,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
             _turn("Good morning", "Hello!",
                   parameters={"intent": "small_talk"}),
         ]
-        self._write(self.main, self.turns)
-
-    def _write(self, info, turns):
-        path = self.store.state_path(info)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data)["system_prompt"] = "Use project sources."
-        conversation_state(data)["turns"] = [
-            rag._turn_to_data(turn) for turn in turns
-        ]
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, self.main, self.turns)
 
     def _sync(self, model="model-A"):
         return synchronize_memory(
@@ -101,7 +91,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
             REPLACES_FIELD: old.conversation_turn_uuid})
         branch = self.store.create(
             branch_from=self.main.conversation_id, turn_count=1)
-        self._write(self.main, [old, new])
+        save_turns(self.store, self.main, [old, new])
         found = {(entry.role, entry.text): [
             (origin.conversation_id, origin.turn_number)
             for origin in entry.origins] for entry in self._sync().records
@@ -183,7 +173,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
         first = self.turns[0]
         first.parameters["incomplete_thinking"] = "Rejected reasoning"
         first.parameters["incomplete_answer"] = "Rejected draft"
-        self._write(self.main, self.turns)
+        save_turns(self.store, self.main, self.turns)
         FeedbackStore(self.root).update(
             self.main.conversation_id, first.conversation_turn_uuid,
             "assistant", saved=True, reaction="liked",
@@ -195,7 +185,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertNotIn("Rejected reasoning", self.embedding.embedded)
         self.assertNotIn("Rejected draft", self.embedding.embedded)
         first.parameters["completion"] = {"status": "incomplete"}
-        self._write(self.main, self.turns)
+        save_turns(self.store, self.main, self.turns)
         incomplete = self._sync()
         self.assertFalse(any(entry.role == "assistant"
                              for entry in incomplete.records))
@@ -209,7 +199,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
             "What is a foldon?", "A different answer to that question.",
             parameters={"intent": "code_explanation"},
         )
-        self._write(other, [*self.turns, duplicate])
+        save_turns(self.store, other, [*self.turns, duplicate])
         index = self._sync()
         question_entries = [
             entry for entry in index.records
@@ -302,7 +292,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
             "What is a candidate mechanism?", "A new question.",
             parameters={"intent": "code_explanation"},
         ))
-        self._write(self.main, self.turns)
+        save_turns(self.store, self.main, self.turns)
 
         def wrong_dimension(texts, *, purpose="documents"):
             return [[1.0, 0.0] for _ in texts]
@@ -337,49 +327,16 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertFalse(memory_index_path(self.root).exists())
         self.assertEqual(self.embedding.embedded, [])
 
-
-class TestMemoryLifecycle(unittest.TestCase):
-    def setUp(self):
-        holder = TemporaryDirectory()
-        self.addCleanup(holder.cleanup)
-        self.root = Path(holder.name).resolve()
-        (self.root / "indexes").mkdir()
-        self.store = ConversationStore(self.root)
-        self.first = self.store.create()
-        self.turn = _turn(
-            "Could optical tweezers measure folding?",
-            "It may be worth testing.",
-            parameters={"intent": "writing"},
-        )
-        self._write(self.first, [self.turn])
-        self.embedding = FakeEmbedding()
-        self.config = project_type("writing")
-
-    def _write(self, info, turns):
-        path = self.store.state_path(info)
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(saved)["system_prompt"] = "Use project sources."
-        conversation_state(saved)["turns"] = [
-            rag._turn_to_data(item) for item in turns
-        ]
-        path.write_text(json.dumps(saved), encoding="utf-8")
-
-    def _sync(self):
-        return synchronize_memory(
-            self.root, self.config, self.embedding,
-            model_identity="model-A",
-        )
-
     def test_exclusion_survives_save_like_and_index_rebuild(self):
-        uuid = self.turn.conversation_turn_uuid
+        uuid = self.turns[0].conversation_turn_uuid
         feedback = FeedbackStore(self.root)
         current = feedback.update(
-            self.first.conversation_id, uuid, "assistant",
+            self.main.conversation_id, uuid, "assistant",
             saved=True, reaction="liked",
         )
         self.assertEqual(len(self._sync().records), 2)
         after = feedback.update(
-            self.first.conversation_id, uuid, "assistant",
+            self.main.conversation_id, uuid, "assistant",
             saved=None, reaction=None, excluded=True,
             expected_revision=current.revision,
         )
@@ -388,12 +345,12 @@ class TestMemoryLifecycle(unittest.TestCase):
         indexed = self._sync()
         self.assertEqual([r.role for r in indexed.records], ["user"])
         feedback.update(
-            self.first.conversation_id, uuid, "assistant",
+            self.main.conversation_id, uuid, "assistant",
             saved=True, reaction="liked",
         )
         self.assertEqual([r.role for r in self._sync().records], ["user"])
         restored = feedback.update(
-            self.first.conversation_id, uuid, "assistant",
+            self.main.conversation_id, uuid, "assistant",
             saved=None, reaction=None, excluded=False,
         )
         self.assertFalse(restored.get(uuid, "assistant").excluded)
@@ -401,11 +358,11 @@ class TestMemoryLifecycle(unittest.TestCase):
 
     def test_branch_exclusion_is_shared_by_turn_identity(self):
         branch = self.store.create(
-            branch_from=self.first.conversation_id, turn_count=1
+            branch_from=self.main.conversation_id, turn_count=1
         )
         feedback = FeedbackStore(self.root)
         feedback.update(
-            branch.conversation_id, self.turn.conversation_turn_uuid,
+            branch.conversation_id, self.turns[0].conversation_turn_uuid,
             "user", saved=None, reaction=None, excluded=True,
         )
         self.assertEqual(self._sync().records, ())
@@ -414,7 +371,7 @@ class TestMemoryLifecycle(unittest.TestCase):
 
     def test_checkpoint_edit_invalidates_diagnostic_stat_cache(self):
         self._sync()
-        path = self.store.state_path(self.first)
+        path = self.store.state_path(self.main)
         data = json.loads(path.read_text())
         data["diagnostics"] = {"progress": 1}
         path.write_text(json.dumps(data), encoding="utf-8")

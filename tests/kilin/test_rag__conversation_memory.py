@@ -12,7 +12,6 @@ project conversations. Current source passages retain documentary citations.
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -20,7 +19,6 @@ from unittest.mock import patch
 
 from kilin import rag
 from kilin.answering import RouteDecision
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.persistence import memory_index_path
 from kilin.conversations import ConversationStore
@@ -28,9 +26,7 @@ from kilin.project_type import project_type
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _session, _turn,
 )
-from tests.kilin._conversation_support import FakeEmbedding
-
-from tests.kilin._conversation_support import resumable_state
+from tests.kilin._conversation_support import FakeEmbedding, save_turns
 
 
 class TestRAGConversationMemory(unittest.TestCase):
@@ -46,12 +42,7 @@ class TestRAGConversationMemory(unittest.TestCase):
             "We previously preferred foldon modules.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(earlier)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data).update(resumable_state(
-            [rag._turn_to_data(history)]
-        ))
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, earlier, [history])
         current = self.store.create()
         self.session = _session(self.root)
         self.session.conversation_path = self.store.state_path(current)

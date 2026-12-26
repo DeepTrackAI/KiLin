@@ -18,7 +18,6 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 import unittest
 
-from kilin import rag
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import (
     FeedbackConflictError, FeedbackStore,
@@ -30,6 +29,7 @@ from kilin.conversation_memory.inspection import (
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from kilin.regeneration import REPLACES_FIELD
+from tests.kilin._conversation_support import save_turns
 from tests.kilin._rag_support import _turn
 
 
@@ -45,11 +45,7 @@ class TestMemoryInspection(unittest.TestCase):
             "We considered an experiment, without deciding.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(self.conversation)
-        data = json.loads(path.read_text())
-        conversation_state(data)["system_prompt"] = "Use project sources."
-        conversation_state(data)["turns"] = [rag._turn_to_data(self.turn)]
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, self.conversation, [self.turn])
         self.config = project_type("writing")
         self.feedback = FeedbackStore(self.root)
 
@@ -99,10 +95,7 @@ class TestMemoryInspection(unittest.TestCase):
             REPLACES_FIELD: self.turn.conversation_turn_uuid})
         branch = self.store.create(
             branch_from=self.conversation.conversation_id)
-        path = self.store.state_path(self.conversation)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data)["turns"].append(rag._turn_to_data(new))
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, self.conversation, [self.turn, new])
 
         def listed():
             return {(item["conversation_id"], item["turn_number"],

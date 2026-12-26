@@ -26,7 +26,7 @@ from kilin.project_behavior import (
 )
 from kilin.gui.model_catalog import MODEL_CHOICES
 from kilin.workspace import prepare_sources_workspace
-from tests.kilin._conversation_support import saved_turn
+from tests.kilin._conversation_support import save_turns, saved_turn
 
 
 @dataclass
@@ -694,11 +694,7 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.resume_project(str(session.project.root))
         store = engine.conversation_store
         first = engine.active_conversation
-        path = store.state_path(first)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [saved_turn("Asked")]
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        path = save_turns(store, first, [saved_turn("Asked")])
 
         engine.create_conversation()
         empty = engine.active_conversation
@@ -722,14 +718,10 @@ class TestEngineWorkflow(unittest.TestCase):
         self.addCleanup(engine.close)
         engine.resume_project(str(session.project.root))
         parent = engine.active_conversation
-        path = engine.conversation_store.state_path(parent)
-        payload = json.loads(path.read_text(encoding="utf-8"))
         turns = [
             saved_turn("First"), saved_turn("Second"),
         ]
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = turns
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        save_turns(engine.conversation_store, parent, turns)
 
         engine.create_conversation(branch=True, turn_count=1)
 
