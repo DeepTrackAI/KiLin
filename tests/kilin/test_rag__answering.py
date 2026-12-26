@@ -20,6 +20,7 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import answering, rag
 from kilin._instructions import CONDITIONAL_PROMPTS
+from kilin._model_completion import GenerationCancelled
 from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
@@ -1238,26 +1239,33 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             expected,
         )
 
-    def test_generation_failure_does_not_append_turn(self) -> None:
-        """Avoid appending a turn when generation raises an error."""
-        session = _session()
-        session.chat_session.reply.side_effect = RuntimeError("model failed")
-        with _answer_patches(session, _intent()) as mocks:
-            with self.assertRaisesRegex(RuntimeError, "model failed"):
-                session.ask("Question", use_router=False)
-        self.assertEqual(session.turns, [])
-        mocks.save.assert_not_called()
-
-    def test_save_failure_retains_only_committed_turns(self) -> None:
-        """Exclude a generated answer when its checkpoint cannot be saved."""
-        session = _session()
-        with _answer_patches(session, _intent()) as mocks:
-            mocks.save.side_effect = OSError("disk full")
-            with self.assertRaisesRegex(OSError, "disk full"):
-                session.ask("Question", use_router=False)
-        self.assertEqual(session.turns, [])
-        self.assertIsNone(session._checkpoint_id)
-        session.chat_session.restore_history.assert_called()
+    def test_answer_that_fails_leaves_no_turn(self) -> None:
+        """Save nothing if the model, the user or the disk stops an answer."""
+        for name, error, restored in (
+            ("reply", RuntimeError("model failed"), False),
+            ("reply", GenerationCancelled("Stopped by the user."), True),
+            ("save", OSError("disk full"), True),
+        ):
+            with self.subTest(error=error):
+                session = _session()
+                chat = session.chat_session
+                before = [dict(message) for message in chat.messages]
+                stop = Mock(return_value=False)
+                with _answer_patches(session, _intent()) as mocks:
+                    failing = mocks.save if name == "save" else chat.reply
+                    failing.side_effect = error
+                    with self.assertRaises(type(error)) as caught:
+                        session.ask("Question", use_router=False,
+                                    stop_requested=stop)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(session.turns, [])
+                self.assertIsNone(session._checkpoint_id)
+                self.assertEqual(mocks.save.call_count, name == "save")
+                self.assertIs(chat.stop_requested, stop)
+                # The history that the answer has used temporarily.
+                self.assertEqual(
+                    chat.restore_history.call_args.args[0] == before,
+                    restored)
 
     def test_phase_callback_exception_propagates(self) -> None:
         """Propagate exceptions raised by the interface phase callback."""

@@ -1862,23 +1862,18 @@ class TestRelatedTurnChecks(unittest.TestCase):
             ((1, "turn ignores the conversation"),),
         )
 
-    def test_reuse_intent_falls_back_to_latest_non_small_talk(self) -> None:
-        """Reuse the last meaningful turn when no related ID is retained."""
+    def test_intent_about_an_earlier_answer_takes_the_latest(self) -> None:
+        """Take the last turn that is no small talk if none is named."""
 
-        decision, _ = self._route(
-            "Just in two sentences", "[]", "rephrase_previous"
-        )
-        self.assertEqual(decision.related_turn_ids, (2,))
-        self.assertFalse(decision.standalone)
-
-    def test_followup_tool_falls_back_to_latest_non_small_talk(self) -> None:
-        """Resolve follow-up tools against an earlier meaningful answer."""
-
-        decision, _ = self._route(
-            "Show that source", "[]", "source_context"
-        )
-        self.assertEqual(decision.related_turn_ids, (2,))
-        self.assertFalse(decision.standalone)
+        for question, intent in (
+            ("Just in two sentences", "rephrase_previous"),
+            ("Show that source", "source_context"),
+        ):
+            with self.subTest(intent=intent):
+                decision, _ = self._route(question, "[]", intent)
+                self.assertEqual(decision.intent, intent)
+                self.assertEqual(decision.related_turn_ids, (2,))
+                self.assertFalse(decision.standalone)
 
     def test_rewrite_of_a_line_relates_the_last_turn(self) -> None:
         """Pass a writing check to its line-rewrite follow-up."""

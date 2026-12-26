@@ -17,7 +17,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from kilin import rag
-from kilin._model_completion import GenerationCancelled
 from kilin.conversation_format import conversation_state
 from kilin.project_type import RETRIEVAL_MODE_NONE
 from kilin.tools import ToolUse
@@ -333,23 +332,3 @@ class TestRAGAnswerTimeline(unittest.TestCase):
         payload["timeline"] = {"elapsed_ms": 1, "steps": []}
         with self.assertRaisesRegex(ValueError, "durations do not add up"):
             rag._turn_from_data(payload)
-
-    def test_cancelled_generation_commits_no_timing_or_turn(self) -> None:
-        """Never publish a timeline for an interrupted answer."""
-        self.session.chat_session.reply.side_effect = GenerationCancelled(
-            "Stop requested."
-        )
-        with _answer_patches(self.session, _intent()):
-            with self.assertRaises(GenerationCancelled):
-                self.session.ask("Stop", use_router=False)
-        self.assertFalse(self.session.turns)
-        self.assertFalse(self.session.conversation_path.exists())
-
-    def test_failed_checkpoint_commits_no_timing_or_turn(self) -> None:
-        """Do not append a timeline when the same atomic save fails."""
-        with _answer_patches(self.session, _intent()) as mocks:
-            mocks.save.side_effect = OSError("checkpoint failed")
-            with self.assertRaisesRegex(OSError, "checkpoint failed"):
-                self.session.ask("Cannot save", use_router=False)
-        self.assertFalse(self.session.turns)
-        self.assertFalse(self.session.conversation_path.exists())
