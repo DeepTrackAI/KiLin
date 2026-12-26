@@ -1403,14 +1403,15 @@ class TestRepeatedQuestions(unittest.TestCase):
         self.assertEqual(decision.intent, "debugging")
 
         # Without a saved route there is nothing to repeat, so no question.
-        self.turns[1].parameters = {}
-        choose.reset_mock()
-        with patch.object(answering, "side_reply", return_value=reply):
-            answering.route_question(
-                object(), self.config, self.turns,
-                "List every MRI scanner", choose=choose,
-            )
-        choose.assert_not_called()
+        for parameters in ({}, None):
+            self.turns[1].parameters = parameters
+            choose.reset_mock()
+            with patch.object(answering, "side_reply", return_value=reply):
+                answering.route_question(
+                    object(), self.config, self.turns,
+                    "List every MRI scanner", choose=choose,
+                )
+            choose.assert_not_called()
 
     def test_earlier_repeats_are_not_asked_about(self) -> None:
         """Only a question asked twice in a row asks the user."""
@@ -1538,7 +1539,9 @@ class TestRepeatedQuestions(unittest.TestCase):
         """A changed name, an added word, or pointing back later is new."""
 
         self.turns[1].question = "List every MRI scanner it uses"
+        self.turns[2].question = "?!"
         for question in (
+            "?!",
             "List every CT scanner",
             "List every MRI scanner model",
             "List every MRI scanner it uses",

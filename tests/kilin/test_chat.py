@@ -12,6 +12,7 @@ its history and settings, the counting of tokens, traces and closing.
 from __future__ import annotations
 
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -67,6 +68,7 @@ class TestChatSessionInitialization(unittest.TestCase):
         self.assertIs(session.llm._runtime.tokenizer, runtime.tokenizer)
         self.assertIsInstance(session.trace, chat.NullTraceLogger)
         self.assertIs(session.llm, llm)
+        self.assertEqual(session.device, llm.device)
 
     def test_normalizes_prompt_and_forwards_loader_options(self) -> None:
         """Retain a stripped instruction and forward model loader options."""
@@ -178,6 +180,38 @@ class TestGenerationSettings(unittest.TestCase):
                     ),
                     initial,
                 )
+
+    def test_invalid_settings_of_one_call(self) -> None:
+        """Generate nothing, and keep the settings of the conversation."""
+        session = _session(temperature=0.25)
+        messages = [{"role": "user", "content": "Hello"}]
+        with mock_generation(session) as generate:
+            for options, message in (
+                ({"temperature": 0.1, "native_temperature": 0.2}, "not both"),
+                ({"inherit_sampling": 1}, "inherit_sampling must be a bool"),
+                ({"sampling": [("top_p", 0.5)]}, "must be a mapping"),
+                ({"sampling": {"no_such_setting": 1}}, "no_such_setting"),
+            ):
+                with self.subTest(options=options), \
+                        self.assertRaisesRegex(ValueError, message):
+                    session.generate(messages, **options)
+        generate.assert_not_called()
+        self.assertEqual(session.temperature, 0.25)
+        with self.assertRaisesRegex(ValueError, "Thinking must be a boolean"):
+            session.bind_project_generation(Path("project"), {
+                "temperature": 0.1, "thinking_temperature": 0.6,
+                "thinking": "yes", "max_new_tokens": None})
+
+    def test_one_call_can_allow_other_scripts(self) -> None:
+        session = _session()
+        blocked = session.block_unrequested_cjk
+        with mock_generation(session) as generate:
+            session.generate(
+                [{"role": "user", "content": "Hello"}],
+                sampling={"block_unrequested_cjk": not blocked})
+        self.assertIs(generate.call_args.args[1].block_unrequested_cjk,
+                      not blocked)
+        self.assertIs(session.block_unrequested_cjk, blocked)
 
     def test_settings_change_is_reported_with_turn_id(self) -> None:
         """Report previous and updated settings to the supplied sink."""
