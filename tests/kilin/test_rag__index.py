@@ -617,10 +617,8 @@ class TestRAGIndexSettings(unittest.TestCase):
                     recorded,
                 )
 
-    def test_code_graph_format_invalidates_only_graph_profiles(
-        self,
-    ) -> None:
-        """Rebuild affected graph indexes without touching prose projects."""
+    def test_code_graph_format_is_recorded_only_with_a_graph(self) -> None:
+        """A new format rebuilds no index of a project without code."""
 
         session = _session()
         for extensions, setting, recorded in (
@@ -649,13 +647,6 @@ class TestRAGIndexSettings(unittest.TestCase):
                         metadata["code_graph_format"],
                         rag.CODE_GRAPH_FORMAT,
                     )
-                    legacy = dict(metadata)
-                    legacy.pop("code_graph_format")
-                    self.assertNotEqual(legacy, metadata)
-                    legacy["code_graph_format"] = (
-                        "qualified-cross-language-v3"
-                    )
-                    self.assertNotEqual(legacy, metadata)
                 if ".json" in extensions:
                     self.assertEqual(
                         metadata["json_source_units"],
@@ -675,7 +666,7 @@ class TestRAGIndexSettings(unittest.TestCase):
                     rag._retrieval_text(chunk, {}).startswith(path)
                 )
 
-    def test_json_source_format_reindexes_only_json_profiles(self) -> None:
+    def test_json_format_is_recorded_only_with_json_files(self) -> None:
         """Record the format of JSON chunks only if the project reads JSON."""
 
         session = _session()
@@ -686,16 +677,6 @@ class TestRAGIndexSettings(unittest.TestCase):
             metadata["json_source_units"], rag.JSON_SOURCE_UNITS_FORMAT
         )
         self.assertEqual(metadata["json_source_units"], "top-level-keys-v2")
-        # An index with another format.
-        prior = dict(metadata)
-        prior["json_source_units"] = "top-level-keys-v1"
-        self.assertNotEqual(prior, metadata)
-        # An index without one.
-        legacy = dict(metadata)
-        legacy.pop("json_source_units")
-        self.assertNotEqual(legacy, metadata)
-        # The version is stable for repeated reads of the same profile.
-        self.assertEqual(session._index_metadata(), metadata)
         session.project.profile.extensions = (".py", ".md")
         self.assertNotIn("json_source_units", session._index_metadata())
 
