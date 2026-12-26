@@ -79,7 +79,7 @@ class TestOcrPolicy(unittest.TestCase):
         self.assertEqual(result.pages[0].method, "native")
         self.assertIsNone(result.pages[0].diagnostic)
 
-    def test_off_matches_existing_reader(self) -> None:
+    def test_off_reads_the_same_as_the_plain_reader(self) -> None:
         with patch.object(_pdf_ocr, "_make_engine") as engine:
             native = sources_pdf.read_source_file(FIXTURE, RELATIVE)
             result = sources_pdf.read_pdf_with_ocr(

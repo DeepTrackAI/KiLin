@@ -120,7 +120,7 @@ class TestSourceDiscovery(unittest.TestCase):
             self.assertEqual(restored.discovery.added[0].key, self.key)
         self.assertEqual(self.keys(), {self.key})
 
-    def test_pr04_identity_requires_explicit_adoption(self):
+    def test_other_detector_version_requires_adoption(self):
         data = json.loads(self.manifest.read_text(encoding="utf-8"))
         data["organization"]["detector_versions"] = {
             "latex_bibliography": "not-implemented",

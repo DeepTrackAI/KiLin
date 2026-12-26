@@ -98,7 +98,7 @@ class TestOcrProvenance(unittest.TestCase):
         self.assertEqual(restored, bundle)
         self.assertEqual(restored.semantic.chunks[1].pdf_extraction, OCR)
 
-    def test_old_chunk_serialization_has_no_new_field(self):
+    def test_chunk_without_page_record_does_not_save_one(self):
         chunk = replace(_chunks()[1], pdf_extraction=None)
         encoded = persistence._chunk_to_data(chunk)
         self.assertNotIn("pdf_extraction", encoded)
@@ -110,7 +110,7 @@ class TestOcrProvenance(unittest.TestCase):
         with self.assertRaises(ValueError):
             persistence._chunk_from_data(record)
 
-    def test_conversation_round_trip_and_old_record(self):
+    def test_conversation_keeps_evidence_with_and_without_page_record(self):
         item = rag.Evidence(**_chunk_evidence(_chunks()[1], 1))
         old = replace(item, citation=2, pdf_extraction=None)
         data = rag._turn_to_data(_turn(evidence=(item, old)))

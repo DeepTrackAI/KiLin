@@ -169,8 +169,7 @@ class TestSourceManifest(unittest.TestCase):
     def test_suppression_and_manual_precedence(self):
         self.edit(RelationEdit(self.c, self.a, "bibliography_for"))
         data = self.data()
-        # Simulate a saved, previously accepted detector edge; PR04 does
-        # not execute discovery or expose an automatic write operation.
+        # As if a detector had found the link: only its origin differs.
         data["relations"][0].update(origin="rule", rule="latex_bibliography")
         self.write(data)
         removal = RelationEdit(self.c, self.a, "bibliography_for", "unlink")
@@ -244,7 +243,7 @@ class TestSourceManifest(unittest.TestCase):
                                   for p in self.root.rglob("*")
                                   if p.is_file()})
 
-    def test_retired_root_bindings_and_format_are_rejected(self):
+    def test_other_formats_and_root_bindings_are_rejected(self):
         self.edit(RoleEdit(self.a, "primary"))
         baseline = self.data()
         invalid = [

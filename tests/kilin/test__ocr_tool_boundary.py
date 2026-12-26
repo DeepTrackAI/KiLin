@@ -147,7 +147,7 @@ class TestOcrToolBoundary(unittest.TestCase):
             self._run_result(ToolResult("Answer", (valid,),
                                         {"other": self.ocr}))
 
-    def test_legacy_evidence_unchanged(self):
+    def test_evidence_without_page_record_is_unchanged(self):
         item = _chunk_evidence(chunk("a", "Ordinary text."), 1)
         self.assertEqual(self._run_result(
             ToolResult("Answer", (item,), {})

@@ -28,9 +28,7 @@ class TestPdfPageExtraction(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 _page_from_data({**asdict(OCR), **change})
 
-    def test_historical_page_schema_is_unchanged(self):
-        from dataclasses import asdict
-
+    def test_saved_record_has_seven_fields_and_returns(self):
         page = PdfPageExtraction(1, "empty", "OCR recognized no text.")
         data = asdict(page)
         self.assertEqual(set(data), {

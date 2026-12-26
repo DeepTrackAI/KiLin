@@ -825,8 +825,8 @@ class TestDistinctModuleNames(unittest.TestCase):
             units, count_tokens=len, target_tokens=100, max_tokens=150,
             overlap_tokens=0,
         )
-        # The JavaScript caller reaches the JavaScript function only; the
-        # shared name used to send it to pkg/utils.py.
+        # The JavaScript caller reaches the JavaScript function only, not the
+        # one of the same name in pkg/utils.py.
         found = retrieval_code.code_search(
             graph, chunks, "What does go call?", count=5
         )

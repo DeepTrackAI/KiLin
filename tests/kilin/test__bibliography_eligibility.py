@@ -1,4 +1,4 @@
-"""Regression tests for bibliography lookup and independent document discovery.
+"""Check that bibliographies are searched, but never count as documents.
 
 Use real ranking, document selection and tool entry points with synthetic
 indexed text. No test loads an answering or embedding model.

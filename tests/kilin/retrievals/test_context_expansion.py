@@ -1122,10 +1122,10 @@ class TestRetrievalExpansion(unittest.TestCase):
 
 
 class TestContextExpansionExports(unittest.TestCase):
-    """Require the new public names without legacy routing aliases."""
+    """Check that the package and KíLín export the same names."""
 
     def test_public_names(self) -> None:
-        """Export the new API through both package namespaces.
+        """Both name spaces give the functions of this module.
 
         """
         import kilin

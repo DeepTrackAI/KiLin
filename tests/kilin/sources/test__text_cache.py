@@ -1,7 +1,7 @@
-"""Check source-owned PDF cache policy using real repository manifests.
+"""Check the cache of the extracted text, and the report of what was read.
 
 The manifest is built from physical bytes, not a synthetic scan report.
-Queries about an accepted extraction must never initiate recognition.
+Questions about text that was read before never start recognition.
 
 """
 
@@ -27,7 +27,7 @@ from tests.kilin._rag_support import _session
 from tests.kilin.tools._shared._support import chunk
 
 
-class TestOcrCacheBoundary(unittest.TestCase):
+class TestPdfTextCache(unittest.TestCase):
 
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -160,7 +160,7 @@ class TestSourceExtractionReport(unittest.TestCase):
 
     def test_legacy_missing_renderer_is_one_shared_failure(self):
         sources = []
-        # The reported incident: 46 affected physical pages across nine PDFs.
+        # 46 pages of nine PDFs, all without the package that draws pages.
         for name, count in zip("abcdefghi", (2, 1, 2, 5, 8, 2, 20, 3, 3)):
             records = tuple(PdfPageExtraction(
                 page, "empty", diagnostic=(

@@ -145,7 +145,7 @@ class TestDocxReading(unittest.TestCase):
         numbering.get_or_add_numId().val = 0
         self.assertEqual(self._read(document), "Plain\n")
 
-    def test_stable_word_fixture_reads_without_legacy_dependency(self) -> None:
+    def test_word_fixture_reads_without_olefile(self) -> None:
         """Read the converted sample even when olefile is unavailable."""
 
         with patch.dict(sys.modules, {"olefile": None}):

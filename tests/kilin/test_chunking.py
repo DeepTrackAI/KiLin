@@ -4,8 +4,8 @@ The tests exercise the public chunking interface with deterministic token
 counters. They check exact text, token limits, line boundaries, overlap,
 provenance, identifiers, progress callbacks, and failure behavior.
 
-Regressions verify that incomplete child coverage cannot lose substantive
-text and that distinct provenance fields produce distinct identifiers.
+Children that do not cover their parent never lose text, and different
+sources, sections or lines always give different identifiers.
 
 """
 

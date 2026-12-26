@@ -205,7 +205,7 @@ class TestCardIndexing(unittest.TestCase):
         self.assertEqual(load_source_cards(self._files()[0]), cards)
         self.embed.embed_documents.assert_called_once()
 
-    def test_corrupt_card_content_rebuilds_without_legacy_migration(self):
+    def test_corrupt_card_file_is_written_again(self):
         self._run()
         self._files()[0].write_text("{broken", encoding="utf-8")
         self.calls.clear()
