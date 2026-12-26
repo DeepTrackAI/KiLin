@@ -141,17 +141,9 @@ def _native_smoke(directory: Path) -> None:
 
     app = QApplication([])
 
-    class _Page(QWebEnginePage):
-        """Accept test-source confirmations inside the isolated page."""
-
-        def javaScriptConfirm(self, url, message) -> bool:
-            """Confirm a source-import prompt inside the smoke test."""
-
-            return True
-
     view = SourceDropView()
     view.resize(1180, 820)
-    page = _Page(view)
+    page = QWebEnginePage(view)
     view.setPage(page)
     bridge = ChatBridge(view)
     channel = QWebChannel(page)
@@ -269,11 +261,24 @@ def _native_smoke(directory: Path) -> None:
         pause(200)
         if not event.isAccepted():
             raise AssertionError("Native source drop was refused")
-        if not any(
-            command.get("action") == "add_project_sources"
-            and command.get("sources") == [str(source)]
-            for command in commands
-        ):
+        # The engine looks at the file, and the user agrees.
+        expected = {"action": "check_sources", "sources": [str(source)]}
+        if commands[-1] != expected:
+            raise AssertionError(f"Missing source command: {commands!r}")
+        bridge.event.emit(json.dumps({
+            "event": "sources_checked", "sources": [str(source)],
+            "add": [{"name": source.name, "kind": "file", "files": 1,
+                     "state": "new"}],
+            "files": [], "skipped_folders": [],
+            "changes": {name: [] for name in (
+                "added", "changed", "deleted", "edited")},
+        }))
+        pause(250)
+        javascript("byId('source-add-confirm').click()")
+        pause(200)
+        expected = {"action": "add_project_sources",
+                    "sources": [str(source)], "decisions": {}}
+        if commands[-1] != expected:
             raise AssertionError(f"Missing source command: {commands!r}")
 
         # Check the complete chat layout at ordinary and narrow widths.
