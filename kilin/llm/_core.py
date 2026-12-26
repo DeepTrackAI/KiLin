@@ -693,19 +693,6 @@ class LLM:
         return thinking_markers(self._runtime.tokenizer)
 
     @property
-    def sampling_defaults(self) -> dict[str, object]:
-        """Return backend defaults with valid model-native recommendations.
-
-        Returns
-        -------
-        dict[str, object]
-            Independent native defaults before explicit instance overrides.
-
-        """
-
-        return {**defaults(self.backend), **self._runtime.native_sampling}
-
-    @property
     def native_recommendation_sources(self) -> dict[str, str]:
         """Return native recommendation provenance from the loaded model."""
 

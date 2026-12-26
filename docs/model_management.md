@@ -265,7 +265,7 @@ result = llm.generate(
     [{"role": "user", "content": "Give one Brownian-motion example."}],
     settings={"temperature": 0.6, "seed": 42},
 )
-print(llm.sampling_defaults)             # Backend + native recommendations.
+print(dict(llm.descriptor.native_recommendations))  # In the model's files.
 print(llm.settings.to_dict())            # Sparse explicit overrides + core.
 print(result.requested_settings.to_dict())
 print(result.resolved_settings.to_dict())
