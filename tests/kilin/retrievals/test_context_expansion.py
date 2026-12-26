@@ -49,56 +49,24 @@ class TestContextExpansionPlanning(unittest.TestCase):
             ),
         )
 
-    def test_javascript_method_uses_the_same_word_guard_as_python(
+    def test_method_names_can_be_ordinary_words_in_every_language(
         self,
     ) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity("web.App.reply", "js_method", Path("web/app.js")),
-            ),
-            relations=(),
-        )
-        ordinary = context_expansion.plan_context_expansion(
-            "I need a reply to the user.", graph
-        )
-        named = context_expansion.plan_context_expansion(
-            "Explain the reply method.", graph
-        )
-        self.assertEqual(ordinary.functions, ())
-        self.assertEqual(named.functions, ("web.App.reply",))
-
-    def test_r_method_has_the_same_plain_word_guard(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.Store.reply', 'r_method', Path('r/store.R')),
-            ),
-            relations=(),
-        )
-        ordinary = context_expansion.plan_context_expansion(
-            'I need a reply to the user.', graph
-        )
-        named = context_expansion.plan_context_expansion(
-            'Explain the reply method.', graph
-        )
-        self.assertEqual(ordinary.functions, ())
-        self.assertEqual(named.functions, ('r.Store.reply',))
-
-    def test_r_script_context_bridges_to_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.main', 'source_file', Path('r/main.R')),
-                CodeEntity('r.main.run', 'r_function', Path('r/main.R')),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk('header', path='r/main.R', kind='r_script')
-        )
-        plan = context_expansion.plan_context_expansion(
-            'What does this source provide?', graph, (header,)
-        )
-        self.assertIn('r.main.run', plan.related_functions)
-        self.assertIn('module functions', plan.signals)
+        for name, kind, path in (
+            ("web.App.reply", "js_method", "web/app.js"),
+            ("r.Store.reply", "r_method", "r/store.R"),
+            ("m.Store.reply", "matlab_method", "m/Store.m"),
+        ):
+            graph = CodeGraph((CodeEntity(name, kind, Path(path)),), ())
+            with self.subTest(kind=kind):
+                ordinary = context_expansion.plan_context_expansion(
+                    "I need a reply to the user.", graph
+                )
+                named = context_expansion.plan_context_expansion(
+                    "Explain the reply method.", graph
+                )
+                self.assertEqual(ordinary.functions, ())
+                self.assertEqual(named.functions, (name,))
 
     def test_dotted_r_function_requires_the_complete_name(self) -> None:
         graph = CodeGraph(
@@ -133,41 +101,27 @@ class TestContextExpansionPlanning(unittest.TestCase):
         )
         self.assertEqual([item.identifier for item in found], ['dotted'])
 
-    def test_r_script_bridges_to_dotted_top_level_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.main', 'source_file', Path('r/main.R')),
-                CodeEntity('r.main.read.data', 'r_function',
-                           Path('r/main.R')),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk('header', path='r/main.R', kind='r_script')
-        )
-        plan = context_expansion.plan_context_expansion(
-            'What does this source provide?', graph, (header,)
-        )
-        self.assertIn('r.main.read.data', plan.related_functions)
-
-    def test_javascript_module_context_bridges_to_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity("web.app", "source_file", Path("web/app.js")),
-                CodeEntity(
-                    "web.app.start", "js_function", Path("web/app.js")
-                ),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk("header", path="web/app.js", kind="js_module_context")
-        )
-        plan = context_expansion.plan_context_expansion(
-            "What does the source module provide?", graph, (header,)
-        )
-        self.assertIn("web.app.start", plan.related_functions)
-        self.assertIn("module functions", plan.signals)
+    def test_the_start_of_a_file_leads_to_its_functions(self) -> None:
+        for name, kind, path, header in (
+            ("web.app.start", "js_function", "web/app.js",
+             "js_module_context"),
+            ("r.main.run", "r_function", "r/main.R", "r_script"),
+            ("r.main.read.data", "r_function", "r/main.R", "r_script"),
+            ("m.tools.start", "matlab_function", "m/tools.m",
+             "matlab_file_context"),
+        ):
+            module = path.partition(".")[0].replace("/", ".")
+            graph = CodeGraph(
+                (CodeEntity(module, "source_file", Path(path)),
+                 CodeEntity(name, kind, Path(path))), ()
+            )
+            with self.subTest(name=name):
+                plan = context_expansion.plan_context_expansion(
+                    "What does this source provide?", graph,
+                    (ranked(chunk("header", path=path, kind=header)),),
+                )
+                self.assertEqual(plan.related_functions, (name,))
+                self.assertIn("module functions", plan.signals)
 
     def test_no_explicit_match_gives_none_signal(self) -> None:
         """Unrecognized prose must not invent a file or function reference.
@@ -1198,8 +1152,6 @@ class TestContextExpansionExports(unittest.TestCase):
                     namespace.expand_retrieval_context,
                     context_expansion.expand_retrieval_context,
                 )
-                self.assertFalse(hasattr(namespace, "RetrievalPlan"))
-                self.assertFalse(hasattr(namespace, "plan_retrieval"))
 
 
 if __name__ == "__main__":

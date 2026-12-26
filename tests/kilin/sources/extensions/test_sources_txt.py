@@ -47,16 +47,19 @@ class TestTextExtraction(unittest.TestCase):
         self.assertEqual(len(units), 1)
         self.assertEqual(units[0].text, text)
 
-    def test_multiple_blank_lines_are_not_included(self) -> None:
-        """Drop delimiters rather than merging them into paragraphs."""
+    def test_blank_lines_are_not_included(self) -> None:
+        """Drop them all, and keep the line ends of the paragraphs."""
 
-        text = "First\n\n\n\nSecond\n"
-        units = sources_txt.extract_source_units(
-            SourceFile(Path("notes.txt"), text)
-        )
-        self.assertEqual([unit.text for unit in units],
-                         ["First\n", "Second\n"])
-        self.assertEqual([unit.start_line for unit in units], [1, 5])
+        for text, paragraphs, starts in (
+            ("First\n\n\n\nSecond\n", ["First\n", "Second\n"], [1, 5]),
+            ("First\r\n\r\nSecond\r\n", ["First\r\n", "Second\r\n"], [1, 3]),
+        ):
+            with self.subTest(text=text):
+                units = sources_txt.extract_source_units(
+                    SourceFile(Path("notes.txt"), text)
+                )
+                self.assertEqual([unit.text for unit in units], paragraphs)
+                self.assertEqual([unit.start_line for unit in units], starts)
 
     def test_leading_and_trailing_blank_lines_are_omitted(self) -> None:
         """Preserve coordinates after discarding surrounding whitespace."""
@@ -67,17 +70,6 @@ class TestTextExtraction(unittest.TestCase):
         self.assertEqual(len(units), 1)
         self.assertEqual((units[0].start_line, units[0].end_line), (3, 3))
         self.assertEqual(units[0].text, "Content\n")
-
-    def test_crlf_boundaries_are_preserved(self) -> None:
-        """Keep original CRLF line endings in source units."""
-
-        text = "First\r\n\r\nSecond\r\n"
-        units = sources_txt.extract_source_units(
-            SourceFile(Path("notes.txt"), text)
-        )
-        self.assertEqual([unit.text for unit in units],
-                         ["First\r\n", "Second\r\n"])
-        self.assertEqual([unit.start_line for unit in units], [1, 3])
 
     def test_tabs_and_spaces_separate_paragraphs(self) -> None:
         """Treat lines containing only whitespace as separators."""

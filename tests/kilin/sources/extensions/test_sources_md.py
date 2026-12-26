@@ -59,26 +59,18 @@ class TestMarkdownExtraction(unittest.TestCase):
         self.assertEqual((units[0].start_line, units[0].end_line), (1, 2))
 
     def test_no_heading_is_one_preamble(self) -> None:
-        """Retain heading-free Markdown as a preamble unit."""
+        """A heading needs one to six hashes and a space after them."""
 
-        text = "An introduction.\nAnother line.\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(len(units), 1)
-        self.assertEqual(units[0].kind, "markdown_preamble")
-        self.assertEqual(units[0].text, text)
-
-    def test_hashes_without_whitespace_are_not_headings(self) -> None:
-        """Require whitespace after one to six leading hash marks."""
-
-        text = "#No space\n####### Too many hashes\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(len(units), 1)
-        self.assertEqual(units[0].kind, "markdown_preamble")
-        self.assertEqual(units[0].text, text)
+        for text in ("An introduction.\nAnother line.\n",
+                     "#No space\n####### Too many hashes\n"):
+            with self.subTest(text=text):
+                units = sources_md.extract_source_units(
+                    SourceFile(Path("notes.md"), text)
+                )
+                self.assertEqual(
+                    [(unit.kind, unit.text) for unit in units],
+                    [("markdown_preamble", text)],
+                )
 
     def test_heading_levels_do_not_create_nested_units(self) -> None:
         """Keep the documented flat section model for nested headings."""
