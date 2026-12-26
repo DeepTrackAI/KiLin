@@ -22,10 +22,6 @@ from kilin.question_suggestions import Suggestion
 from kilin.tools import assistant_guide as tool
 from kilin.tools._contract import ToolRequest
 
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 
 SUGGESTIONS = (
     Suggestion("paper_overview", "Give me a short summary of a.pdf."),
@@ -69,16 +65,6 @@ def _answer(
 
 class TestAssistantGuide(unittest.TestCase):
     """List one example per kind of request, or fall back."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        """Resolve parser and runner to the packaged implementation."""
-
-        assert_registry_entry(self, "assistant_guide", tool, non_followup=True)
-
-    def test_packaged_defaults(self) -> None:
-        """Use the tool-local JSON when settings are not supplied."""
-
-        assert_packaged_defaults(self, tool, tool.GuideSettings)
 
     def test_invalid_settings(self) -> None:
         """Reject out-of-range and unknown settings."""

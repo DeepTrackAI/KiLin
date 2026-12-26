@@ -1,10 +1,9 @@
-"""Test the writing_check tool package without live model backends.
+"""Test the writing check without live model backends.
 
-Check the registry entry and intent, settings validation, and full runs
-on a small LaTeX project with a stub model: the part checked, the plan
-and its quick and cancelled versions, the saved report, failed calls, a
-part the document does not have, and Word files read through their
-source reader.
+Check the intent, settings validation, and full runs on a small LaTeX project
+with a stub model: the part checked, the plan and its quick and cancelled
+versions, the saved report, failed calls, a part the document does not have,
+and Word files read through their source reader.
 
 """
 
@@ -26,10 +25,6 @@ from kilin.project_type import project_type
 from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
 from kilin.tools._registry import TOOL_WRITING_CHECK
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.writing_check._support import (
     WritingCheckFixture,
@@ -38,12 +33,6 @@ from tests.kilin.tools.writing_check._support import (
 
 
 class TestWritingCheckPackage(unittest.TestCase):
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        assert_registry_entry(self, "writing_check", tool, non_followup=True)
-
-    def test_packaged_defaults_are_documented(self) -> None:
-        assert_packaged_defaults(self, tool, tool.WritingCheckSettings)
 
     def test_levels(self) -> None:
         from kilin.tools.writing_check.tool import _levels

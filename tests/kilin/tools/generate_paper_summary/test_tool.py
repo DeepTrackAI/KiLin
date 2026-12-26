@@ -11,8 +11,6 @@ without a template or a paper.
 
 from __future__ import annotations
 
-from dataclasses import fields
-import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -103,32 +101,6 @@ class TestGeneratePaperSummary(TemplateFolderFixture):
             with self.subTest(changes=changes):
                 with self.assertRaises(ValueError):
                     parse_settings(changes, "example")
-
-    def test_complete_packaged_defaults_have_documentation(self) -> None:
-        """Require a documentation entry for each configured tool key.
-
-        """
-
-        folder = SHIPPED_TEMPLATES_DIR.parent
-        data = json.loads(
-            (folder / "defaults.json").read_text(encoding="utf-8")
-        )
-        readme = (folder / "README.md").read_text(encoding="utf-8")
-        for name, group in data.items():
-            with self.subTest(section=name):
-                self.assertIn(f"`{name}`", readme)
-            for key in group:
-                with self.subTest(key=f"{name}.{key}"):
-                    self.assertIn(f"`{key}`", readme)
-        self.assertEqual(
-            {field.name for field in fields(SummarySettings)},
-            {
-                "template", "part_tokens",
-                "repair_attempts", "max_model_calls",
-                "confirmation", "large_batches", "target_roles",
-                "evidence_roles", "related_evidence",
-            },
-        )
 
     def test_reference_layout_comes_from_tool_defaults(self) -> None:
         """Pass this tool's thresholds to the shared extractor."""

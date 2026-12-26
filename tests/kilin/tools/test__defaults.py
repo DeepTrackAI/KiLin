@@ -259,19 +259,6 @@ class TestPackagedDefaults(unittest.TestCase):
                             if name != section
                         })
 
-    def test_settings_are_the_defaults_of_the_tool(self) -> None:
-        for tool in TOOLS:
-            package = import_module(f"kilin.tools.{tool.name}")
-            defaults = load_tool_defaults(tool / "defaults.json")["SETTINGS"]
-            settings = package.parse_settings({}, "test")
-            with self.subTest(tool=tool.name):
-                self.assertEqual(
-                    {name.lower(): tuple(value) if isinstance(value, list)
-                     else value for name, value in defaults.items()},
-                    {name: getattr(settings, name)
-                     for name in type(settings).__dataclass_fields__},
-                )
-
 
 if __name__ == "__main__":
     unittest.main()

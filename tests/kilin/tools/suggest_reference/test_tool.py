@@ -1,8 +1,7 @@
-"""Test the suggest_reference tool package without live model backends.
+"""Test the suggestion of references without live model backends.
 
-Check configuration ownership, the registry entry and intent, settings
-validation, reading the statement, choosing the papers, and a full
-model-free run on a small project.
+Check the settings and the intent, reading the statement, choosing the
+papers, and a full model-free run on a small project.
 
 """
 
@@ -23,10 +22,6 @@ from kilin.retrievals.requests import RetrievalResult
 from kilin.tools import suggest_reference as tool
 from kilin.tools._contract import ToolRequest
 from kilin.tools._registry import TOOL_SUGGEST_REFERENCE
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 STATEMENT = "anomalous diffusion is common in living cells"
@@ -46,17 +41,7 @@ OTHER = "Graph theory measures brain networks.\n"
 
 
 class TestSuggestReferencePackage(unittest.TestCase):
-    """Configuration, registry and intent."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        assert_registry_entry(
-            self, "suggest_reference", tool, non_followup=True
-        )
-
-    def test_packaged_defaults_are_documented(self) -> None:
-        assert_packaged_defaults(
-            self, tool, tool.SuggestReferenceSettings, check_values=False,
-        )
+    """Settings and intent."""
 
     def test_verdict_tokens_inherit_session_by_default(self) -> None:
         """An omitted limit never imposes the historical 250-token cap."""

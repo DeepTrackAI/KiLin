@@ -1,7 +1,4 @@
-"""Test the batch_review tool package without live model backends.
-
-Check configuration ownership, public registry entries, settings validation,
-and deterministic execution behavior.
+"""Test the settings, the prompt and the citations of the batch review.
 
 """
 
@@ -20,10 +17,6 @@ from kilin.tools import ToolRequest
 from kilin.tools import batch_review as tool
 from kilin.tools.batch_review import tool as implementation
 
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
@@ -52,24 +45,6 @@ def _review(question, passages, notes, answer):
 
 class TestBatchReview(unittest.TestCase):
     """Verify independent configuration and offline functionality."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        """Resolve parser and runner to the packaged implementation.
-
-        """
-
-        assert_registry_entry(
-            self, "batch_review", tool
-        )
-
-    def test_packaged_defaults_and_project_type_overrides(self) -> None:
-        """Use the tool-local JSON when settings are not supplied.
-
-        """
-
-        assert_packaged_defaults(
-            self, tool, tool.ReviewSettings,
-        )
 
     def test_invalid_project_type_settings(self) -> None:
         """Reject out-of-range, mistyped and unknown overrides.

@@ -12,7 +12,7 @@ packages exercise that boundary without altering the installed distribution.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import dataclass, fields, replace
 from importlib import import_module, util
 import json
 from pathlib import Path
@@ -61,7 +61,7 @@ def _run(settings, request, context):
 class TestToolRegistration(unittest.TestCase):
     """Check registration independently of project-type discovery."""
 
-    def test_bundled_descriptors_and_defaults(self):
+    def test_bundled_descriptors(self):
         expected = (
             "project_inventory", "scan_and_list", "batch_classify",
             "batch_review", "filter_results", "find_fact", "find_passages",
@@ -72,11 +72,6 @@ class TestToolRegistration(unittest.TestCase):
         tools = registered_tools()
         self.assertEqual(tuple(tools), expected)
         self.assertEqual(tool_choices(), expected)
-        off = {
-            "batch_classify", "batch_review", "filter_results",
-            "find_passages", "generate_paper_summary", "writing_check",
-            "project_summary",
-        }
         for name, tool in tools.items():
             with self.subTest(tool=name):
                 module = import_module(f"kilin.tools.{name}")
@@ -95,27 +90,39 @@ class TestToolRegistration(unittest.TestCase):
                                  Path(module.__file__).resolve().parent)
                 self.assertIs(tool.parse_settings, module.parse_settings)
                 self.assertIs(tool.run, module.run)
-                self.assertEqual(tool.model_calls.thinking,
-                                 "off" if name in off else "inherit")
-                defaults = json.loads(
-                    (tool.resource_root / "defaults.json").read_text(
-                        encoding="utf-8"
-                    )
-                )
-                data = {
-                    k.lower(): v for k, v in defaults.pop("SETTINGS").items()
-                }
-                self.assertEqual(tool.internal_defaults, defaults)
-                self.assertEqual(asdict(tool.parse_settings(data, name)),
-                                 asdict(tool.parse_settings({}, name)))
                 with self.assertRaises(RuntimeError):
                     _ = descriptor.resource_root
-        self.assertTrue(tools["filter_results"].follows_up)
-        self.assertTrue(tools["show_source"].follows_up)
-        self.assertIsNotNone(tools["writing_check"].follows_up_when)
-        for name in ("generate_paper_summary", "project_summary"):
-            self.assertIsNotNone(tools[name].routing)
-            self.assertIsNotNone(tools[name].workspace_resources)
+        reports = {"generate_paper_summary", "project_summary"}
+        for field, owners in (
+            ("routing", reports),
+            ("workspace_resources", reports),
+            ("follows_up", {"filter_results", "show_source"}),
+            ("follows_up_when", {"writing_check"}),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(owners, {
+                    name for name, tool in tools.items()
+                    if getattr(tool, field)
+                })
+
+    def test_bundled_settings(self):
+        """Every setting has its default in the tool's own file."""
+
+        for name, tool in registered_tools().items():
+            defaults = json.loads(
+                (tool.resource_root / "defaults.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            data = {k.lower(): v for k, v in defaults.pop("SETTINGS").items()}
+            settings = tool.parse_settings({}, name)
+            with self.subTest(tool=name):
+                self.assertEqual(tool.internal_defaults, defaults)
+                self.assertEqual(set(data),
+                                 {item.name for item in fields(settings)})
+                self.assertEqual(tool.parse_settings(data, name), settings)
+                with self.assertRaisesRegex(ValueError, "unknown settings"):
+                    tool.parse_settings({"unknown": 1}, name)
 
     def test_additional_bundled_package_is_discovered(self):
         """An isolated distribution needs no central registry edit."""

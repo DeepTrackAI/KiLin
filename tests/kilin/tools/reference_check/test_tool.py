@@ -1,7 +1,7 @@
-"""Test the reference_check tool package without live model backends.
+"""Test the reference check without live model backends.
 
-Check configuration, registration and intent, and full runs on a small
-Markdown project with a stand-in answering model.
+Check the settings and the intent, and full runs on a small Markdown project
+with a stand-in answering model.
 
 """
 
@@ -17,12 +17,9 @@ import unittest
 
 from kilin.project_type import project_type
 from kilin.tools import reference_check as tool
+from kilin.tools import registered_tools
 from kilin.tools._registry import TOOL_REFERENCE_CHECK
 from kilin.tools.reference_check import _configuration as config
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.reference_check._support import (
     PAPER,
@@ -53,17 +50,10 @@ Comput. Biol., 1, e42.
 
 
 class TestReferenceCheckPackage(unittest.TestCase):
-    """Configuration, registry and intent."""
+    """Settings and intent."""
 
-    def test_registry_uses_package_entry_points(self) -> None:
-        assert_registry_entry(
-            self, "reference_check", tool, non_followup=True
-        )
-
-    def test_packaged_defaults_are_documented(self) -> None:
-        data = assert_packaged_defaults(
-            self, tool, tool.ReferenceCheckSettings, check_values=False,
-        )
+    def test_layout_and_match_rules_come_from_the_defaults(self) -> None:
+        data = registered_tools()["reference_check"].internal_defaults
         self.assertEqual(
             config.REFERENCE_LAYOUT.max_characters,
             data["REFERENCES"]["REFERENCE_CHARACTERS"],

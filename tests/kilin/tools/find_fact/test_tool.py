@@ -1,7 +1,6 @@
-"""Test the find_fact tool package without live model backends.
+"""Test the fact search without live model backends.
 
-Check registration, settings, prompts, and the citations and evidence of
-an answer.
+Check settings, prompts, and the citations and evidence of an answer.
 
 """
 
@@ -21,34 +20,12 @@ from kilin.tools._shared.planning import (
     PLAN_CHOICE_CONTINUE,
     PLAN_CHOICE_QUICK,
 )
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.find_fact._support import _quick_context
 
 
 class TestFindFact(unittest.TestCase):
     """Verify independent configuration and offline functionality."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        """Resolve parser and runner to the packaged implementation.
-
-        """
-
-        assert_registry_entry(
-            self, "find_fact", tool
-        )
-
-    def test_packaged_defaults_and_project_type_overrides(self) -> None:
-        """Use the tool-local JSON when settings are not supplied.
-
-        """
-
-        assert_packaged_defaults(
-            self, tool, tool.FactSettings,
-        )
 
     def test_invalid_project_type_settings(self) -> None:
         """Reject out-of-range, mistyped and unknown overrides.
