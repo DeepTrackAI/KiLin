@@ -98,7 +98,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import errno
 import os
-from hashlib import sha256
+from hashlib import file_digest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
@@ -775,15 +775,13 @@ def build_repository_manifest(
             checked = os.lstat(path)
             if not stat.S_ISREG(checked.st_mode):
                 raise OSError(replaced)
-            digest = sha256()
             with path.open("rb") as stream:
                 before = os.fstat(stream.fileno())
                 if _RELIABLE_FILE_IDS and (before.st_dev, before.st_ino) != (
                     checked.st_dev, checked.st_ino,
                 ):
                     raise OSError(replaced)
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
+                digest = file_digest(stream, "sha256")
                 after = os.fstat(stream.fileno())
         except OSError as error:
             if _on_unreadable is None or not _source_access_error(error):

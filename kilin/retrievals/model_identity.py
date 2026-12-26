@@ -54,7 +54,7 @@ True
 
 from __future__ import annotations
 
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -67,7 +67,6 @@ __all__ = ["embedding_model_identity"]
 
 _HF_COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-_FILE_BLOCK_SIZE = 1024 * 1024
 _METADATA_KEYS = ("size", "mtime_ns", "ctime_ns", "dev", "ino")
 
 
@@ -373,10 +372,8 @@ def _file_digest(path: Path, metadata: dict[str, int]) -> str:
 
     """
 
-    digest = sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(_FILE_BLOCK_SIZE), b""):
-            digest.update(block)
+        digest = file_digest(stream, "sha256")
     if _file_metadata(path) != metadata:
         raise OSError(f"Model file changed while hashing: {path}")
     return digest.hexdigest()

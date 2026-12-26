@@ -125,17 +125,14 @@ class TestMutableModelIdentity(unittest.TestCase):
         extra.unlink()
         self.assertEqual(self._identity(), baseline)
 
-    def test_nested_files_and_bounded_reading(self) -> None:
-        """Detect nested assets while reading weight files in blocks.
-
-        """
+    def test_nested_files_belong_to_the_model(self) -> None:
+        """Detect a change of a file in a folder inside the model."""
 
         nested = self.root / "nested"
         nested.mkdir()
         file = nested / "part.bin"
         file.write_bytes(b"abcdefghijkl")
-        with patch.object(identity, "_FILE_BLOCK_SIZE", 3):
-            before = self._identity()
+        before = self._identity()
         file.write_bytes(b"abcdefghijkl+")
         self.assertNotEqual(self._identity(), before)
 
