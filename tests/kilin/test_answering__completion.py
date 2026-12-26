@@ -277,7 +277,7 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertFalse(chat._last_prompt_opens_thinking)
         self.assertEqual(
-            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 1,
+            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 2
         )
 
 

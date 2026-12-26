@@ -38,6 +38,7 @@ from ._helpers import (
     _check_bool,
     _check_max_new_tokens,
     _check_temperature,
+    _config_value,
     _freeze_mapping,
 )
 
@@ -255,6 +256,41 @@ class ModelSignature:
         """
 
         object.__setattr__(self, "architectures", tuple(self.architectures))
+
+
+def _model_signature(
+    config: object, chat_template: object, **identity: str | None,
+) -> ModelSignature:
+    """Read the format evidence about a model from its configuration.
+
+    Parameters
+    ----------
+    config: object
+        Configuration of a loaded model or from its files.
+    chat_template: object
+        Template of its tokenizer, if there is one.
+    **identity: str | None
+        Model, backend and revisions of the signature.
+
+    Returns
+    -------
+    ModelSignature
+        Evidence in which everything of another type counts as unknown.
+
+    """
+
+    model_type = _config_value(config, "model_type")
+    architectures = _config_value(config, "architectures")
+    return ModelSignature(
+        model_type=model_type if isinstance(model_type, str) else None,
+        architectures=tuple(
+            value for value in architectures if isinstance(value, str)
+        ) if isinstance(architectures, (list, tuple)) else (),
+        chat_template=(
+            chat_template if isinstance(chat_template, str) else None
+        ),
+        **identity,
+    )
 
 
 @dataclass(frozen=True, slots=True)

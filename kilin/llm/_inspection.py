@@ -157,22 +157,18 @@ def inspect_llm_settings(
         if key in errors:
             value = repr(value)
         recommended = recommendations.get(key)
-        # Integer inputs are transported as text, preserving 64-bit seeds.
-        if parameter.kind == "integer" and type(value) is int:
-            value = str(value)
-        if parameter.kind == "integer" and type(recommended) is int:
-            recommended = str(recommended)
         baseline = inherited.get(key, parameter.default)
-        if parameter.kind == "integer" and type(baseline) is int:
-            baseline = str(baseline)
         applied = effective.get(key, baseline)
-        if parameter.kind == "integer" and type(applied) is int:
-            applied = str(applied)
         schema = asdict(parameter)
         if (key == "top_k" and backend == "mlx"
                 and descriptor.vocabulary_size is not None):
             schema["maximum"] = max(0, descriptor.vocabulary_size - 1)
         if parameter.kind == "integer":
+            # Text keeps 64-bit seeds exact, which JavaScript numbers do not.
+            value, recommended, baseline, applied = (
+                str(item) if type(item) is int else item
+                for item in (value, recommended, baseline, applied)
+            )
             for bound in ("minimum", "maximum", "default"):
                 if type(schema[bound]) is int:
                     schema[bound] = str(schema[bound])

@@ -65,6 +65,8 @@ def _path(root: str | Path, *, writing: bool = False) -> Path:
     path = root / LLM_SETTINGS_FILE
     if is_linked(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Invalid LLM settings file: {path}")
+    if writing and is_linked(ConversationFileLock(path).lock_path):
+        raise ValueError("Invalid LLM settings lock path.")
     return path
 
 
@@ -300,10 +302,7 @@ def write_llm_overrides(
     if not isinstance(values, Mapping):
         raise ValueError("LLM overrides must be a mapping.")
     path = _path(root, writing=True)
-    owner = ConversationFileLock(path)
-    if is_linked(owner.lock_path):
-        raise ValueError("Invalid LLM settings lock path.")
-    with owner:
+    with ConversationFileLock(path):
         data = read_llm_settings(root)
         before = data.get(model_id, {}).get(backend, {}).get(mode, {})
         if (expected_revision is not None
@@ -385,10 +384,7 @@ def initialize_llm_settings(root: str | Path, data: object) -> None:
     if not checked:
         return
     path = _path(root, writing=True)
-    owner = ConversationFileLock(path)
-    if is_linked(owner.lock_path):
-        raise ValueError("Invalid LLM settings lock path.")
-    with owner:
+    with ConversationFileLock(path):
         if path.exists():
             raise FileExistsError(f"LLM settings already exist: {path}")
         atomic_create_text(path, json.dumps(

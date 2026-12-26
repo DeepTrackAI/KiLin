@@ -62,7 +62,7 @@ from ._rng import mlx_sampler, torch_rng
 from ._sampling import (
     FILTERS, NATIVE_SAMPLING_KEYS, active_sampling, defaults, model_defaults,
 )
-from ._types import GenerationSettings, ModelSignature
+from ._types import GenerationSettings, ModelSignature, _model_signature
 
 __all__ = []
 
@@ -318,17 +318,9 @@ class BackendRuntime:
                 "args" if self.backend == BACKEND_MLX else "config",
                 None,
             )
-        model_type = _config_value(config, "model_type")
-        architectures = _config_value(config, "architectures")
-        template = getattr(self.tokenizer, "chat_template", None)
-        return ModelSignature(
-            model_id=self.model_id,
-            backend=self.backend,
-            model_type=model_type if isinstance(model_type, str) else None,
-            architectures=tuple(
-                value for value in architectures if isinstance(value, str)
-            ) if isinstance(architectures, (list, tuple)) else (),
-            chat_template=template if isinstance(template, str) else None,
+        return _model_signature(
+            config, getattr(self.tokenizer, "chat_template", None),
+            model_id=self.model_id, backend=self.backend,
             requested_revision=self.requested_revision,
             resolved_revision=self.resolved_revision,
         )
@@ -633,7 +625,6 @@ class MLXBackend(BackendRuntime):
                 call.observation.count_complete = complete
                 call.record_tokens(len(tokens), traced_ids)
         return call.observation.result
-
 
 
 class TorchBackend(BackendRuntime):

@@ -1563,7 +1563,7 @@ class TestChatTracing(unittest.TestCase):
                 )
                 _set_backend(session, backend)
                 template = session.llm._runtime.tokenizer.apply_chat_template
-                template.side_effect = ["assistant\n<think>\n", [4, 5, 6]]
+                template.side_effect = [[4, 5, 6], "assistant\n<think>\n"]
                 session.llm._runtime.tokenizer.encode.return_value = [7]
 
                 def generate(*args, **kwargs):
@@ -1626,10 +1626,7 @@ class TestChatTracing(unittest.TestCase):
                 template = (
                     session.llm._runtime.tokenizer.apply_chat_template
                 )
-                template.side_effect = [
-                    "rendered prompt",
-                    [4, 5, 6],
-                ]
+                template.side_effect = [[4, 5, 6], "rendered prompt"]
                 mlx_lm = Mock()
                 mlx_lm.stream_generate.return_value = iter(
                     [
@@ -1690,10 +1687,8 @@ class TestChatTracing(unittest.TestCase):
 
         trace = self._trace(content=True, tokens=True)
         session = _session(trace=trace)
-        session.llm._runtime.tokenizer.apply_chat_template.side_effect = [
-            "rendered prompt",
-            [4, 5, 6],
-        ]
+        template = session.llm._runtime.tokenizer.apply_chat_template
+        template.side_effect = [[4, 5, 6], "rendered prompt"]
         session.llm._runtime.tokenizer.encode.return_value = [7]
         with mock_generation(session, return_value="Answer"):
             session.reply("Hello", trace_turn_id="turn-2")
@@ -1706,16 +1701,8 @@ class TestChatTracing(unittest.TestCase):
         self.assertIn("input_token_ids_artifact", input_data)
         self.assertIn("answer_artifact", output_data)
         self.assertEqual(
-            session.llm._runtime.tokenizer.apply_chat_template.call_args_list[
-                0
-            ].kwargs["tokenize"],
-            False,
-        )
-        self.assertEqual(
-            session.llm._runtime.tokenizer.apply_chat_template.call_args_list[
-                1
-            ].kwargs["tokenize"],
-            True,
+            [call.kwargs["tokenize"] for call in template.call_args_list],
+            [True, False],
         )
 
     def test_rendered_prompt_error_does_not_block_generation(self) -> None:
@@ -1724,8 +1711,8 @@ class TestChatTracing(unittest.TestCase):
         trace = self._trace(content=True)
         session = _session(trace=trace)
         session.llm._runtime.tokenizer.apply_chat_template.side_effect = [
-            TypeError("text rendering unsupported"),
             [4, 5, 6],
+            TypeError("text rendering unsupported"),
         ]
         with mock_generation(session, return_value="Answer"):
             self.assertEqual(session.reply("Hello"), "Answer")

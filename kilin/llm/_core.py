@@ -60,6 +60,7 @@ from ._backends import (
 from ._helpers import (
     _allows_cjk,
     _check_bool,
+    _check_temperature,
     _freeze_mapping,
     _text_token_count,
 )
@@ -327,27 +328,56 @@ class LLM:
 
         """
 
-        cls = type(self)
+        return self._describe(
+            self.signature, self.selection_reason,
+            self._runtime.native_sampling, self.sampling_diagnostics,
+            self._runtime.vocabulary_size,
+        )
+
+    @classmethod
+    def _describe(
+        cls, signature: ModelSignature, selection_reason: str,
+        native_sampling: Mapping[str, object], diagnostics: tuple[str, ...],
+        vocabulary_size: int | None,
+    ) -> ModelDescriptor:
+        """Describe this class for a loaded or a cached model.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Identity and format evidence of the model.
+        selection_reason: str
+            Why this class was chosen.
+        native_sampling: Mapping[str, object]
+            Valid sampling recommendations in the model's own files.
+        diagnostics: tuple[str, ...]
+            What was ignored or unavailable in them.
+        vocabulary_size: int | None
+            Known vocabulary bound of the model.
+
+        Returns
+        -------
+        ModelDescriptor
+            Immutable descriptor without references to model weights.
+
+        """
+
+        nonthinking, thinking = (
+            tuple(sorted(cls.recommended_parameters(signature, mode).items()))
+            for mode in (False, True)
+        )
         return ModelDescriptor(
-            self.signature, f"{cls.__module__}.{cls.__qualname__}",
-            self.selection_reason, self.parameter_schema(self.backend),
-            self.capability(self.signature),
-            tuple(sorted(self.recommended_parameters(
-                self.signature, False
-            ).items())),
-            tuple(sorted(self.recommended_parameters(
-                self.signature, True
-            ).items())),
-            native_recommendations=tuple(sorted(
-                self._runtime.native_sampling.items()
-            )),
-            sampling_diagnostics=self.sampling_diagnostics,
-            vocabulary_size=self._runtime.vocabulary_size,
+            signature, f"{cls.__module__}.{cls.__qualname__}",
+            selection_reason, cls.parameter_schema(signature.backend),
+            cls.capability(signature), nonthinking, thinking,
+            native_recommendations=tuple(sorted(native_sampling.items())),
+            sampling_diagnostics=diagnostics,
+            vocabulary_size=vocabulary_size,
             recommended_nonthinking_temperature=(
-                cls.advisory_temperature(self.signature, False)
+                cls.advisory_temperature(signature, False)
             ),
             recommended_thinking_temperature=(
-                cls.advisory_temperature(self.signature, True)
+                cls.advisory_temperature(signature, True)
             ),
         )
 
@@ -430,8 +460,6 @@ class LLM:
             Native temperature. The default uses the identity mapping.
 
         """
-
-        from ._helpers import _check_temperature
 
         standard = _check_temperature(standard)
         if standard > 2:
@@ -1087,20 +1115,23 @@ class LLM:
         arguments = self._checked_template_arguments(requested)
         frozen_arguments = _freeze_mapping(arguments)
         tokenizer = self._runtime.tokenizer
-        rendered_prompt = None
         detect_thinking = native["detect_repetition_thinking"]
         detect_answer = native["detect_repetition_answer"]
         markers = (self.repetition_markers()
                    if detect_thinking or detect_answer else None)
-        if sink.include_content or markers is not None:
-            try:
-                rendered_prompt = tokenizer.apply_chat_template(
-                    checked, tokenize=False, **arguments
-                )
-            except (TypeError, ValueError):
-                rendered_prompt = None
         tokens = tokenizer.apply_chat_template(
             checked, tokenize=True, return_dict=False, **arguments
+        )
+        try:
+            rendered_prompt = tokenizer.apply_chat_template(
+                checked, tokenize=False, **arguments
+            )
+        except (TypeError, ValueError):
+            rendered_prompt = None
+        # None if this tokenizer cannot give the prompt as text.
+        opens_thinking = (
+            rendered_prompt.rstrip().endswith("<think>")
+            if isinstance(rendered_prompt, str) else None
         )
         token_budget = requested.max_new_tokens
         if token_budget is None:
@@ -1113,14 +1144,10 @@ class LLM:
             and not _allows_cjk(language_context)
         )
         blocked = self._runtime.blocked_token_ids(block_cjk)
-        initial_thinking = (
-            rendered_prompt.rstrip().endswith("<think>")
-            if isinstance(rendered_prompt, str) else None
-        )
         monitor = None
         if detect_thinking or detect_answer:
             monitor = RepetitionMonitor(
-                self.repetition_policy, markers, initial_thinking,
+                self.repetition_policy, markers, opens_thinking,
                 detect_thinking, detect_answer,
             )
             if markers is None and not detect_answer:
@@ -1215,23 +1242,6 @@ class LLM:
                 output = self._runtime.generate(tokens, resolved, call)
             duration = (perf_counter() - generation_started) * 1000
             answer = output.text
-            prompt_opens = False
-            if (
-                isinstance(answer, str)
-                and (answer.strip() or output.finish_reason == "repetition")
-                and "<think>" not in answer and "</think>" not in answer
-            ):
-                if not sink.include_content and rendered_prompt is None:
-                    try:
-                        rendered_prompt = tokenizer.apply_chat_template(
-                            checked, tokenize=False, **arguments
-                        )
-                    except (TypeError, ValueError):
-                        rendered_prompt = None
-                prompt_opens = (
-                    isinstance(rendered_prompt, str)
-                    and rendered_prompt.rstrip().endswith("<think>")
-                )
             if (not isinstance(answer, str) or (not answer.strip() and
                     output.finish_reason != "repetition")):
                 raise IncompleteModelResponse(
@@ -1239,6 +1249,10 @@ class LLM:
                     finish_reason=output.finish_reason,
                     raw_text=answer if isinstance(answer, str) else "",
                 )
+            prompt_opens = (
+                opens_thinking is True
+                and "<think>" not in answer and "</think>" not in answer
+            )
             count, count_source = (
                 output.output_token_count, output.output_token_count_source
             )
@@ -1338,13 +1352,9 @@ class LLM:
         else:
             outcome = "returned"
         answer = observed.text if observed is not None else None
-        count = (observed.output_token_count
-                 if observed is not None else None)
-        source = (observed.output_token_count_source
-                  if observed is not None else None)
-        if result is not None:
-            count = result.output_token_count
-            source = result.output_token_count_source
+        counted = result if result is not None else observed
+        count = getattr(counted, "output_token_count", None)
+        source = getattr(counted, "output_token_count_source", None)
         complete = call.observation.count_complete
         if complete is None and source in (
             "generated_tokens", "generated_token_ids",
