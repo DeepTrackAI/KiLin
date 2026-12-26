@@ -11,9 +11,10 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch, sentinel
+import warnings
 
 import kilin
-from kilin import workspace
+from kilin import source_manifest, workspace
 from kilin._source_access import selected_source_file
 from kilin.source_manifest import SOURCE_MANIFEST_FILE
 from tests.kilin._rag_support import _session
@@ -377,6 +378,65 @@ class TestSourceLifecycle(unittest.TestCase):
                                       on_organization=observer)
         observer.assert_called_once()
         self.assertEqual(self.roles(project), {"a.md": "unassigned"})
+
+    def test_without_an_observer_a_failed_refresh_is_a_warning(self):
+        project = self.create()
+        (project.root / SOURCE_MANIFEST_FILE).write_bytes(b"invalid json")
+        with self.assertWarnsRegex(RuntimeWarning, "organization refresh"):
+            kilin.add_project_sources(project.root, [self.file("a.md")])
+        self.assertTrue((project.source / "a.md").is_file())
+        with self.assertRaisesRegex(TypeError, "callable"):
+            kilin.add_project_sources(project.root, [self.file("b.md")],
+                                      on_organization="print")
+        self.assertFalse((project.source / "b.md").exists())
+
+    def test_the_error_of_an_operation_stays_the_error(self):
+        project = self.create()
+        (project.root / SOURCE_MANIFEST_FILE).write_bytes(b"invalid json")
+        for observer, note in (
+            (None, "organization refresh: ValueError"),
+            (Mock(side_effect=RuntimeError("observer")), "refresh failed"),
+        ):
+            with self.subTest(note=note), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with self.assertRaisesRegex(OSError, "disk full") as caught:
+                    with source_manifest._reconcile_source_operation(
+                        project, callback=observer,
+                    ):
+                        raise OSError("disk full")
+                self.assertIn(note, "\n".join(caught.exception.__notes__))
+
+    def test_a_change_during_the_refresh_is_left_for_the_next_one(self):
+        project = self.create(self.file("a.md"))
+        manifest = project.root / SOURCE_MANIFEST_FILE
+        preview = source_manifest._preview
+
+        def late_file():
+            (project.source / "late.md").write_text("late\n")
+
+        def other_writer():
+            manifest.write_bytes(manifest.read_bytes() + b"\n")
+
+        for change in (late_file, other_writer):
+            (project.source / f"{change.__name__}.md").write_text("new\n")
+            before = self.roles(project)
+
+            def interrupted(*args, **options):
+                result = preview(*args, **options)
+                change()
+                return result
+
+            with self.subTest(change=change.__name__):
+                with patch.object(source_manifest, "_preview", interrupted):
+                    result = kilin.refresh_source_manifest(project)
+                self.assertIn("refresh again", result.error)
+                self.assertEqual(self.roles(project), before)
+                self.assertTrue(
+                    kilin.refresh_source_manifest(project).changed
+                )
+        self.assertEqual(set(self.roles(project)), {
+            "a.md", "late.md", "late_file.md", "other_writer.md",
+        })
 
     def test_relocation_and_untracked_version_directory(self):
         project = kilin.initialize_project(self.destination, "reviewing")

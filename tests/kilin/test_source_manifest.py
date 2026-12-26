@@ -330,6 +330,38 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(read_source_manifest(self.project), result.snapshot)
         self.assertFalse(self.reconcile().changed)
 
+    def test_unclear_settings_and_mappings_are_refused(self):
+        self.edit(RoleEdit(self.a, "primary"),
+                  RelationEdit(self.b, self.a, "supplement_to"),
+                  RelationEdit(self.b, self.a, "attached_to"))
+        before = self.path.read_bytes()
+        same = {"organization": read_source_manifest(self.project).manifest
+                .organization.declaration}
+        for options, message in (
+            ({"adopt_type_defaults": 1}, "booleans"),
+            ({"adopt_detector_versions": None}, "booleans"),
+            ({**same, "adopt_type_defaults": True}, "either"),
+            ({"organization": {"roles": ["primary"]}}, "either"),
+            ({"role_mapping": {"primary": "reference"}}, "explicit"),
+            ({**same, "role_mapping": [("primary", "reference")]},
+             "must be mappings"),
+            ({**same, "role_mapping": {"reader": "primary"}},
+             "unknown source roles"),
+            ({**same, "role_mapping": {"primary": "reader"}},
+             "undeclared destination roles"),
+            ({**same, "relation_mapping": {"cites": "attached_to"}},
+             "unknown source relations"),
+            ({**same, "relation_mapping": {"attached_to": "cites"}},
+             "undeclared destinations"),
+            # Two links between the same files would become one.
+            ({**same, "relation_mapping": {"supplement_to": "attached_to"}},
+             "merges"),
+        ):
+            with self.subTest(options=options), \
+                    self.assertRaisesRegex(ValueError, message):
+                self.edit(**options)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_detector_change_does_not_discard_automatic_edge(self):
         self.edit(RelationEdit(self.c, self.a, "bibliography_for"))
         data = self.data()
