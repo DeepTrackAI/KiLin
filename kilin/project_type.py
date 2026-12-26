@@ -749,19 +749,6 @@ class ProjectType:
     conditional_answer_guidance: ConditionalPrompts = ()
     compact_context: CompactContextSettings = CompactContextSettings()
 
-    @property
-    def label(self) -> str:
-        """Alias of ``display_name``.
-
-        Returns
-        -------
-        str
-            Name shown when choosing a type.
-
-        """
-
-        return self.display_name
-
 
 def _text(type_id: str, data: dict, field: str, required: bool = True) -> str:
     """Return one text field, stripped.

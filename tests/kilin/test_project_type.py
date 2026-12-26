@@ -229,7 +229,6 @@ class TestPackagedProjectTypes(unittest.TestCase):
                 self.assertEqual(definition.id, path.stem)
                 self.assertEqual(project_type(path.stem), definition)
                 self.assertIsNot(project_type(path.stem), definition)
-                self.assertEqual(definition.label, definition.display_name)
                 self.assertEqual(
                     definition.extensions,
                     tuple(ext.lower() for ext in raw["extensions"]),
@@ -947,7 +946,7 @@ class TestProjectTypeFields(ProjectTypeFixture):
             "suggestions": [" Try this "],
         })
         item = self._load("stripped", data)
-        self.assertEqual(item.label, "A title")
+        self.assertEqual(item.display_name, "A title")
         self.assertEqual(item.answer_guidance, "Respond briefly.")
         self.assertEqual(item.welcome_prompts,
                          ("First question", "Second question"))
