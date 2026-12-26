@@ -438,7 +438,8 @@ def _mentions(
                     path, word, text, question,
                     cards.get(path, {}).get("authors", "")))
             if by_word[word]:
-                mentions.append((*match.span(), by_word[word], "named"))
+                end = _NAMES.AFTER_NAME.match(text, match.end()).end()
+                mentions.append((match.start(), end, by_word[word], "named"))
     mentions += [item for item in unknown if not overlaps(*item[:2])]
     for match in _FILE.finditer(text):
         if (overlaps(*match.span())
@@ -535,6 +536,59 @@ def _antecedent(
     )
 
 
+def _can_be(words: re.Match[str] | None, paths: Sequence[Path]) -> bool:
+    """Whether documents can be the ones that a request refers back to.
+
+    Parameters
+    ----------
+    words: re.Match[str] | None
+        "Both papers" or "these papers", or None for an earlier comparison.
+    paths: Sequence[pathlib.Path]
+        Documents of an earlier turn.
+
+    Returns
+    -------
+    bool
+        True for several documents, and exactly two for "both".
+
+    """
+    both = words is not None and words[1].casefold() == _WORDS.BOTH
+    return len(paths) == 2 if both else len(paths) > 1
+
+
+def _compared_with(
+    before: str, behind: str, single: bool,
+) -> Literal["document", "project", ""]:
+    """Tell what else the documents of a comparison are compared with.
+
+    Parameters
+    ----------
+    before: str
+        Normalized text in front of the first document that it names.
+    behind: str
+        The text behind the last one, or behind the words that refer to
+        earlier ones.
+    single: bool
+        Whether there is only one document.
+
+    Returns
+    -------
+    "document" | "project" | ""
+        ``document`` for one that is not named ("with another paper"),
+        ``project`` for anything else, which can be anywhere in the project
+        ("Compare A with our results", "Compare our results with A").
+        Empty if there is nothing else, as with "Compare A and B and list
+        the methods" or "Compare the two methods in A".
+
+    """
+    if _WORDS.ANOTHER_DOCUMENT.match(behind):
+        return "document"
+    other = _WORDS.ANOTHER.match(behind)
+    if other and (other["which"] or single and not other["and"]):
+        return "project"
+    return "project" if _WORDS.COMPARED_WITH.search(before) else ""
+
+
 def resolve_documents(
     request: ToolRequest, ask_router: Callable[[str, str, int], str],
     known: Sequence[Path], *,
@@ -574,7 +628,7 @@ def resolve_documents(
     widen: bool, optional
         Whether "Compare our draft with A" searches the project, A first,
         because the draft can be anywhere. Defaults to ``False``, for what
-        reads one document.
+        reads documents: it takes the named ones alone.
 
     Returns
     -------
@@ -670,15 +724,17 @@ def resolve_documents(
     )
     antecedents = ()
     first = bool(_WORDS.FIRST_RESULT.search(text))
-    # "Revisit our first comparison using study_c.txt too": that
-    # comparison's operands plus the named addition. A single earlier
-    # document is not taken for the comparison's set; then the comparison
+    # "Revisit our first comparison using study_c.txt too", "Compare both
+    # papers with study_c.txt": the documents of that turn and the named one.
+    # A single earlier document is not taken for the set; then the comparison
     # rules below ask instead.
-    if (result_back and paths and request.earlier and not back
-            and _WORDS.ADDITION.search(without_result)):
+    if paths and request.earlier and not back and (
+        result_back and _WORDS.ADDITION.search(without_result)
+        or comparison and plural_back and len(paths) == 1
+    ):
         earlier = _antecedent(request, known, cards, authors, allow_set=True,
-                              comparison=True, first=first)
-        if earlier.resolved and len(earlier.paths) > 1:
+                              comparison=result_back, first=first)
+        if earlier.resolved and _can_be(plural_back, earlier.paths):
             return available(DocumentResolution(
                 "restricted", _unique((*earlier.paths, *paths)),
                 _TEXTS.AND_NAMED.format(reason=earlier.reason),
@@ -714,19 +770,8 @@ def resolve_documents(
             )
         if not earlier.resolved:
             return earlier
-        if set_back and plural_back and comparison and _WORDS.ONE_MORE.match(
-            text[plural_back.end():],
-        ):
-            return DocumentResolution(
-                "unresolved", earlier.paths,
-                _TEXTS.UNCLEAR_ADDITION,
-                earlier.antecedents,
-            )
-        if set_back and plural_back and (
-            len(earlier.paths) < 2 or (
-                plural_back.group(1).casefold() == _WORDS.BOTH
-                and len(earlier.paths) != 2
-            )
+        if set_back and plural_back and not _can_be(
+            plural_back, earlier.paths,
         ):
             return DocumentResolution(
                 "unresolved", earlier.paths,
@@ -738,34 +783,31 @@ def resolve_documents(
         if not matches:
             reason = earlier.reason
     if paths:
-        # "Compare strengths and weaknesses within A" has one operand.
-        # A connector following an explicit target, by contrast, signals
-        # an additional operand unless it introduces a formatting action.
-        tail = text[matches[-1][1]:] if matches else text
-        if back:
-            tail = _WORDS.COMPARE_BACK.sub(" ", tail, count=1)
-        external = comparison and bool(_WORDS.ANOTHER.search(tail))
-        single_vs_set = (len(paths) == 1 and comparison and project_wide
-                         and not _WORDS.WITHIN.search(text))
-        if (widen and len(paths) == 1 and comparison and not project_wide
-                and matches and not back
-                and _WORDS.COMPARED_WITH.search(text[:matches[0][0]])):
-            remainder = True
-        if (not remainder and not external and single_vs_set
-                and _WORDS.UNIVERSAL.search(text)
-                and not _WORDS.SET_BACK.search(text)):
-            # "How does study_c.txt change the comparison? ... across all
-            # three fictional studies": the named file against the rest.
-            return available(DocumentResolution(
-                "preferred", paths, reason, antecedents, spellings,
-            ))
-        if not remainder and (external or single_vs_set):
-            return DocumentResolution(
-                "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
-                spellings,
+        wider = remainder
+        if comparison and not remainder:
+            # What else they are compared with stands in front of the first
+            # one or behind the last one.
+            end = max(
+                matches[-1][1] if matches else 0,
+                _WORDS.COMPARE_BACK.search(text).end() if back else 0,
+                plural_back.end() if set_back and plural_back else 0,
             )
+            other = _compared_with(
+                text[:matches[0][0]] if matches and not back else "",
+                text[end:], len(paths) == 1)
+            against_all = (len(paths) == 1 and project_wide
+                           and not _WORDS.WITHIN.search(text))
+            if other == "document" or against_all and (
+                result_back or _WORDS.SET_BACK.search(text)
+            ):
+                # Documents that are neither named nor known from before.
+                return DocumentResolution(
+                    "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
+                    spellings,
+                )
+            wider = against_all or widen and other == "project"
         return available(DocumentResolution(
-            "preferred" if remainder else "restricted", paths,
+            "preferred" if wider else "restricted", paths,
             reason, antecedents, spellings,
         ))
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):
@@ -774,10 +816,6 @@ def resolve_documents(
         return DocumentResolution("project", reason="project-wide request")
     if remainder:
         return DocumentResolution("project", reason="project-wide comparison")
-    if comparison and _WORDS.AGAINST.search(text):
-        return DocumentResolution(
-            "unresolved", reason=_TEXTS.UNCLEAR_COMPARISON
-        )
     if route and request.earlier:
         earlier = _antecedent(request, known, cards, authors)
         if earlier.resolved:

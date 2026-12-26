@@ -25,7 +25,7 @@ import re
 from typing import Final
 
 __all__ = [
-    "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
+    "AFTER_NAME", "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
     "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
     "IGNORED", "JOINING", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS",
     "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS", "NO_NAMES", "OLDEST",
@@ -105,6 +105,11 @@ DOCUMENT_NOUNS: Final[str] = (
 POSSESSIVE: Final[str] = r"(?:'s|\u2019s)"
 # Behind the name of the first author.
 AND_OTHERS: Final[str] = r"\s+et\s+al\.?"
+# What else belongs to the name: "Smith (2020)", "Smith et al.'s paper".
+AFTER_NAME: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{AND_OTHERS})?(?:{POSSESSIVE})?(?:\s+\(?(?:19|20)\d\d\)?)?"
+    rf"(?:\s+{DOCUMENT_NOUNS})?"
+)
 # A space inside a sentence. A sentence also begins in a new line and behind
 # the mark of a list ("- ", "2) ").
 _INSIDE: Final[str] = (

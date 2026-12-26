@@ -41,8 +41,8 @@ __all__ = [
     "READING_FAILED", "READING_PART", "RELATED_READ", "REPEATED",
     "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
     "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
-    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON",
-    "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WITHOUT_TEXT",
+    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT",
+    "UNKNOWN_SOURCE", "WITHOUT_TEXT",
 ]
 
 # When a question does not tell which documents it means: first the reason,
@@ -56,14 +56,10 @@ UNKNOWN_SOURCE: Final[str] = (
 SEVERAL_FILES: Final[str] = "A source mention identifies multiple files."
 NOT_SELECTED: Final[str] = "Source {names} is no longer selected."
 NOT_ELIGIBLE: Final[str] = "Source {names} is not eligible for this operation."
-UNCLEAR_ADDITION: Final[str] = (
-    "The comparison has an unresolved additional operand."
-)
 OTHER_NUMBER: Final[str] = (
     "The earlier source set does not match the requested set."
 )
 UNCLEAR_SECOND: Final[str] = "The comparison has an unresolved second operand."
-UNCLEAR_COMPARISON: Final[str] = "The comparison operands are unclear."
 NO_DOCUMENT: Final[str] = "The document is unspecified."
 SELECT_SOURCE: Final[str] = "Re-select or name an available source."
 NAME_ONE: Final[str] = "Please specify the exact relative filename."

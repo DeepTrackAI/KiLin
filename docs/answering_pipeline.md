@@ -450,8 +450,8 @@ accepted manifest and loaded index. Ordinary intent relation policies govern
 which one-hop evidence and lookup members may participate. Every search
 channel, card score and context-expansion step uses that membership.
 The shared documentary resolver uses the original question, not rewritten
-retrieval text. Explicit comparison operands restrict the view unless the
-question explicitly requests additional eligible sources. Ambiguous,
+retrieval text. Explicit comparison operands restrict the view, unless the
+question compares them with anything else in the project. Ambiguous,
 unresolved or unavailable operands require clarification before ranking,
 evidence reuse or answer generation; an empty restriction does not become
 project-wide. Clear documentary requests need no additional router call.

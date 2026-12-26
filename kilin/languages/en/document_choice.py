@@ -26,13 +26,12 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABSENT", "ADDITION", "AGAINST", "ANOTHER", "BACK", "BIBLIOGRAPHY_WORDS",
-    "BOTH", "COMPARED_WITH", "COMPARES", "COMPARE_BACK", "COMPARISON",
-    "DOCUMENT_REFERENT",
-    "FIRST_RESULT", "LOCATIVE", "LOOKUP_WORDS", "ONE_MORE", "ORPHAN_BACK",
-    "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL", "PROJECT", "REMAINDER",
-    "RESULT_BACK", "REVISION", "SET_BACK", "SEVERAL_DOCUMENTS", "TOPIC_NOUN",
-    "UNIVERSAL", "WHICH_ONE", "WITHIN",
+    "ABSENT", "ADDITION", "ANOTHER", "ANOTHER_DOCUMENT", "BACK",
+    "BIBLIOGRAPHY_WORDS", "BOTH", "COMPARED_WITH", "COMPARES", "COMPARE_BACK",
+    "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
+    "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PLURAL",
+    "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION", "SET_BACK",
+    "SEVERAL_DOCUMENTS", "TOPIC_NOUN", "WHICH_ONE", "WITHIN",
 ]
 
 # "Compare A with B", "How do they differ?".
@@ -105,7 +104,7 @@ DOCUMENT_REFERENT: Final[re.Pattern[str]] = re.compile(
 COMPARE_BACK: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:with|against|to|versus|vs\.?|from|and)\s+{_REFERENT}\b"
     rf"|\b{_REFERENT}\s+(?:compare\w*|differ\w*)\b"
-    rf"|\b(?:compare|contrast)\s+{_REFERENT}\b",
+    rf"|\b(?:compare|contrast|between)\s+{_REFERENT}\b",
     re.I,
 )
 # A reference to a prior result can concern several established operands,
@@ -131,12 +130,6 @@ SET_BACK: Final[re.Pattern[str]] = re.compile(
     r"\b(both|these|those)\s+(?:papers|articles|studies|documents|sources"
     r"|pdfs|files|candidates)\b", re.I,
 )
-# Universal plurals name the whole remaining set ("all three studies"),
-# unlike demonstratives ("these articles"), which need an established set.
-UNIVERSAL: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:all|every|each|other|remaining)(?:\s+\w+){0,2}\s+(?:papers?"
-    r"|articles?|studies|documents?|sources?|pdfs?|files?)\b", re.I,
-)
 # "Make it shorter" is about the last answer and needs no document.
 REVISION: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:please\s+)?(?:make (?:it|that|the (?:answer|response)) "
@@ -161,23 +154,36 @@ TOPIC_NOUN: Final[re.Pattern[str]] = re.compile(
 WHICH_ONE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:earlier|previous|older|newer|latest|"
     r"original|first|20\d\d|19\d\d)\b")
-# Behind "compare both": another document, but not "with respect to ...".
-ONE_MORE: Final[re.Pattern[str]] = re.compile(
-    r"\s+(?:with|against|versus|vs\.?)\s+"
-    r"(?!respect to\b|(?:a )?focus on\b)")
 # With this word there are exactly two.
 BOTH: Final[str] = "both"
-# Behind the named document: another one, but not what to do with it.
+_BESIDE: Final[str] = (
+    r"\s*(?:,\s*)?(?:(?:compar\w*|contrast\w*|differ\w*)\s+)?"
+)
+# Behind the named documents: what they are compared with ("with our
+# results"), but not how ("with regard to cost"). With a word like "our",
+# this is certain. Without it, the text can also go on with an instruction:
+# "and list the methods", "to find the newer one".
 ANOTHER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:,\s*)?(?:(?:compar\w*|contrast\w*|differ\w*)\s+)?"
-    r"(?:with|against|versus|vs\.?|from|to|and)\s+"
-    r"(?!explain\b|describe\b|summari[sz]e\b|present\b|use\b"
-    r"|(?:the )?(?:same )?criteria\b|(?:an? )?emphasis\b"
-    r"|respect to\b|details\b|grade\b|rank\b)")
+    _BESIDE + r"(?:(?P<and>and)|with|against|versus|vs\.?|from|to)\s+"
+    r"(?!\d|its\b|their\b|each other\b|at (?:most|least)\b"
+    r"|(?:the |an? )?(?:[\w-]+ )?(?:aim|attention|citations?|criteria"
+    r"|details?|emphasis|examples?|focus|goal|help|perspective|point|regard"
+    r"|respect|table|view)\b)"
+    r"(?P<which>(?:the|an?|our|my|your|all|any|each|every|others?|those|these"
+    r"|that|this)\b)?"
+)
+# The same with a document that is not named: "with an unknown article".
+ANOTHER_DOCUMENT: Final[re.Pattern[str]] = re.compile(
+    _BESIDE + r"(?:with|against|versus|vs\.?|from|to|and)\s+"
+    r"(?:an?|another|some)\s+"
+    r"(?:(?!(?:about|between|by|for|from|in|of|on|to|with)\b)[\w-]+\s+){0,3}"
+    r"(?:paper|article|study|document|manuscript|preprint|publication|report"
+    r"|file|pdf)\b"
+)
 # In front of the named document: "Compare our draft with", "How do our
 # results differ from the file", "the difference between our results and".
 COMPARED_WITH: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:with|to|against|versus|vs\.?|differ\w*\s+from"
+    r"\b(?:with|(?<!according )to|against|versus|vs\.?|differ\w*\s+from"
     r"|between\b[^.?!]*\sand)\s+"
     r"(?:(?:the|this|that|my|our|your)\s+)?"
     r"(?:(?:paper|article|study|document|manuscript|draft|file)\s+)?$",
@@ -185,8 +191,6 @@ COMPARED_WITH: Final[re.Pattern[str]] = re.compile(
 )
 # "Compare the methods within A" has one document.
 WITHIN: Final[re.Pattern[str]] = re.compile(r"\b(?:in|within|of)\s+")
-# "Compare A with ..." has two.
-AGAINST: Final[re.Pattern[str]] = re.compile(r"\b(?:with|against|versus|vs)\b")
 # "Save it as notes.md" names no document to read.
 OUTPUT_CLAUSE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:save|export|write)\s+(?:it|the (?:answer|report|result))"

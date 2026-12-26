@@ -541,25 +541,26 @@ or hypothetical ("a missing BibTeX file (si_additions.bib)", "a
 hypothetical extra.bib") is a topic, not a document to read; "Read the
 missing file notes.pdf" still names one.
 
-Named and described targets are combined. For comparisons, all reliably
-identified sources are retained, including the earlier turn's document
-when the question says "it". If a comparison names only one document, the
-rest of the project can still be needed. Its scope is then *preferred*: this
-document comes first, and the others are searched too. There are two cases:
+Named and described targets are combined, and a resolved scope is restricted
+to them. A comparison retains all reliably identified sources, including the
+earlier turn's document when the question says "it", or its documents when it
+says "both papers". What else they are compared with can be anywhere in the
+project. The scope is then *preferred*: these documents come first, and the
+others are searched too.
 
-- One named file is compared across all, every, each, other or remaining
-  papers or studies ("How does study_c.txt change the comparison ... across
-  all three fictional studies?"). A demonstrative group ("these studies")
-  must be established by earlier turns instead.
-- An answer by search compares something with it: "Compare our draft with the
-  Smith paper", also with "to", "against", "versus", "differ from" and
-  "between ... and". A tool that reads one document takes it alone.
+| Comparison | Searched |
+| --- | --- |
+| "Compare A with B", "Compare the two methods in A" | A and B; A |
+| The same with an instruction: "... and list the methods", "... with regard to cost" | A and B |
+| "Compare A with our results", "Compare our results with A", "How does A change the comparison across all studies?" | The project, A first |
+| "Compare Raman scattering with fluorescence" | The project |
+| "Compare A with another paper", "Compare these studies with A" in a new chat | Nothing: the answer asks for the name |
 
-"Compare the Smith paper with our results" asks for the second document, and
-"Compare the strengths and weaknesses of the Smith paper" stays with the one.
-Otherwise, a nonempty resolved scope is restricted to its authorized
-membership. No scope resolution guarantees that every requested source fits
-the evidence budget.
+So **a comparison is refused only if it refers to a document that is neither
+named nor known from an earlier turn.** A tool that reads documents takes the
+named ones alone, unless the question names the rest of the project ("all other
+papers"). No scope resolution guarantees that every requested source fits the
+evidence budget.
 
 ## Four-channel source-first retrieval and evidence budgets
 

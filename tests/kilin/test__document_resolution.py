@@ -64,6 +64,9 @@ class TestDocumentResolution(unittest.TestCase):
              "preferred", (self.b,)),
             ("Compare strengths and weaknesses within B.pdf.",
              "restricted", (self.b,)),
+            # The file that is written is not one to read.
+            ("Compare B.pdf and C.pdf and write the result to A.pdf.",
+             "restricted", (self.b, self.c)),
             ("Compare B.pdf with the same criteria as before.",
              "restricted", (self.b,)),
         )
@@ -350,6 +353,38 @@ _T190 = EarlierTurn(
 )
 _Q130_2 = ("What maintenance interval is reported for ALDER in the linked "
            "supplement?")
+
+
+class TestMessages(_SystemTestCase):
+
+    def test_refused_request_tells_what_to_do(self):
+        known = _paths("a.pdf", "b/c.pdf", "d/c.pdf")
+        for question, options, message in (
+            ("Compare a.pdf with another paper.", {},
+             "The comparison has an unresolved second operand. Please name "
+             "the document(s) to use."),
+            ("Read x.pdf.", {},
+             "A named or described source could not be identified: x.pdf. "
+             "Please name the document(s) to use."),
+            ("Read c.pdf.", {},
+             "A source mention identifies multiple files. Please specify the "
+             "exact relative filename. Possible files: b/c.pdf, d/c.pdf."),
+            ("Read a.pdf.", {"selected": known[1:]},
+             "Source a.pdf is no longer selected. Re-select or name an "
+             "available source."),
+            ("Read a.pdf.", {"eligible": known[1:]},
+             "Source a.pdf is not eligible for this operation. Re-select or "
+             "name an available source."),
+            ("Rewrite the previous answer.",
+             {"earlier": (EarlierTurn(1, "Read a.pdf.", known[:1]),)},
+             "This request concerns the previous answer, not sources."),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, known, **options)
+                self.assertEqual(decision.message(), message)
+                with self.assertRaises(DocumentResolutionError) as caught:
+                    decision.scope()
+                self.assertEqual(str(caught.exception), message)
 
 
 class TestUnanchoredFollowUps(_SystemTestCase):
@@ -827,42 +862,138 @@ class TestComparisonFollowUps(_SystemTestCase):
         self.assertEqual((decision.status, decision.paths),
                          ("restricted", _F020))
 
-    def test_comparison_of_something_with_one_document(self):
-        """What a document is compared with can be anywhere in the project."""
+    def test_what_documents_are_compared_with(self):
+        """Only a document that is not named stops a comparison."""
         known = _paths("smith2020.pdf", "lee21.pdf", "draft.md")
-        for question, status, names in (
-            ("Compare our results with smith2020.pdf.", "preferred", 1),
-            ("Compare our results to the Smith paper.", "preferred", 1),
-            ("Compare the draft against the file smith2020.pdf and tell me "
-             "what is missing.", "preferred", 1),
-            ("Our approach versus smith2020.pdf?", "preferred", 1),
-            ("How do our results differ from smith2020.pdf?",
-             "preferred", 1),
-            ("What is the difference between our results and the Smith "
-             "paper?", "preferred", 1),
-            ("Compare draft.md with the Smith paper.", "restricted", 2),
-            ("Compare the strengths and weaknesses of the Smith paper.",
-             "restricted", 1),
-            ("Compare the values in smith2020.pdf.", "restricted", 1),
-            ("Agree with smith2020.pdf.", "restricted", 1),
-            ("Compare smith2020.pdf with our results.", "unresolved", 1),
-            ("Compare these studies with smith2020.pdf.", "unresolved", 1),
+        one, two = _paths("smith2020.pdf"), _paths("smith2020.pdf",
+                                                   "lee21.pdf")
+        for status, paths, questions in (
+            # Anything else can be anywhere in the project.
+            ("preferred", one, (
+                "Compare our results with smith2020.pdf.",
+                "Compare our results to the Smith paper.",
+                "Compare the draft against the file smith2020.pdf and tell "
+                "me what is missing.",
+                "Our approach versus smith2020.pdf?",
+                "How do our results differ from smith2020.pdf?",
+                "What is the difference between our results and the Smith "
+                "paper?",
+                "Compare smith2020.pdf with our results.",
+                "Compare smith2020.pdf and our results.",
+                "Compare the Smith paper to previous work.",
+                "How does smith2020.pdf differ from the usual approach?",
+            )),
+            ("preferred", two, (
+                "Compare smith2020.pdf and lee21.pdf with our results.",
+                "Compare smith2020.pdf with lee21.pdf and the literature.",
+                "Compare our results with smith2020.pdf and lee21.pdf.",
+            )),
+            # A part of the document, or an instruction.
+            ("restricted", one, (
+                "Compare the strengths and weaknesses of the Smith paper.",
+                "Compare the values in smith2020.pdf.",
+                "Compare the values in smith2020.pdf from 2019 to 2021.",
+                "Compare the abstract of smith2020.pdf with its conclusion.",
+                "Compare the two dyes in smith2020.pdf and list the limits.",
+                "Compare all studies in smith2020.pdf.",
+                "What is the difference between the dyes according to "
+                "smith2020.pdf?",
+                "Agree with smith2020.pdf.",
+            )),
+            ("restricted", two, (
+                "Compare smith2020.pdf and lee21.pdf and list the methods.",
+                "Compare smith2020.pdf and lee21.pdf and save it as x.md.",
+                "Compare smith2020.pdf with lee21.pdf with regard to cost.",
+                "Compare smith2020.pdf and lee21.pdf with a clear focus on "
+                "noise.",
+                "Compare smith2020.pdf and lee21.pdf to find the newer one.",
+                "What are the differences between smith2020.pdf and "
+                "lee21.pdf and their causes?",
+            )),
+            ("restricted", (known[0], known[2]), (
+                "Compare draft.md with the Smith paper.",
+            )),
+            # A document, but not which one.
+            ("unresolved", one, (
+                "Compare smith2020.pdf with another paper.",
+                "Compare smith2020.pdf and an unknown article.",
+                "Compare these studies with smith2020.pdf.",
+            )),
+            ("unresolved", two, (
+                "Compare smith2020.pdf and lee21.pdf with some other paper.",
+            )),
+        ):
+            for question in questions:
+                with self.subTest(question=question):
+                    decision, router = self.decide(
+                        question, known, widen=True)
+                    self.assertEqual(decision.status, status)
+                    self.assertEqual(set(decision.paths), set(paths))
+                    router.assert_not_called()
+                    # A tool that reads documents takes the named ones alone.
+                    decision, _ = self.decide(question, known)
+                    self.assertEqual(
+                        decision.status,
+                        "restricted" if status == "preferred" else status)
+                    self.assertEqual(set(decision.paths), set(paths))
+
+    def test_what_earlier_documents_are_compared_with(self):
+        known = _paths("a.pdf", "b.pdf", "c.pdf", "d.pdf")
+        for before, question, status, number in (
+            (1, "Compare it with b.pdf and list the methods.",
+             "restricted", 2),
+            (1, "What is the difference between it and b.pdf?",
+             "restricted", 2),
+            (1, "How does it compare with the literature?", "preferred", 1),
+            (1, "Compare it with b.pdf and our results.", "preferred", 2),
+            (1, "Compare it with another paper.", "unresolved", 1),
+            (2, "Compare both papers with regard to cost.", "restricted", 2),
+            (2, "Compare both papers with our results.", "preferred", 2),
+            (2, "Compare both papers with another paper.", "unresolved", 2),
+            (2, "Compare both papers with c.pdf.", "restricted", 3),
+            (3, "Compare these papers with d.pdf.", "restricted", 4),
+            # Two are meant, but three were compared.
+            (3, "Compare both papers with d.pdf.", "unresolved", None),
+            # The named ones are meant, not the earlier ones.
+            (2, "Compare these papers: c.pdf and d.pdf.", "restricted", 2),
+            (2, "Compare the methods in c.pdf too.", "restricted", 1),
+        ):
+            with self.subTest(question=question, before=before):
+                names = [path.name for path in known[:before]]
+                turn = EarlierTurn(1, "Compare them.", known[:before],
+                                   source_resolution=_saved(
+                                       "restricted", *names))
+                decision, router = self.decide(
+                    question, known, (turn,), widen=True)
+                self.assertEqual(decision.status, status)
+                if number is not None:
+                    self.assertEqual(len(decision.paths), number)
+                if status == "preferred" and number == before:
+                    self.assertEqual(decision.reason, "named in turn 1")
+                router.assert_not_called()
+
+    def test_comparison_without_a_document_searches_the_project(self):
+        for question in (
+            "How does Raman scattering compare with fluorescence?",
+            "Compare load_data with read_data.",
+            "Compare our results with the literature.",
+            "Compare the results with the others.",
+            "Connect the findings on noise to a different field, with "
+            "evidence.",
         ):
             with self.subTest(question=question):
-                decision, router = self.decide(question, known, widen=True)
-                self.assertEqual((decision.status, len(decision.paths)),
-                                 (status, names))
+                decision, router = self.decide(question, _F200, widen=True)
+                self.assertEqual(
+                    (decision.status, decision.paths), ("project", ()))
                 router.assert_not_called()
-                # A tool that reads a document takes the named one alone.
-                decision, _ = self.decide(question, known)
-                self.assertNotEqual(decision.status, "preferred")
-        # With an earlier document both are compared.
-        decision, _ = self.decide(
-            "Compare it with smith2020.pdf.", known,
-            (EarlierTurn(1, "Read lee21.pdf.", _paths("lee21.pdf")),),
-            widen=True)
-        self.assertEqual((decision.status, len(decision.paths)),
-                         ("restricted", 2))
+        # After a question about a document, the router tells whether it is
+        # still meant, as for any other question.
+        for reply, status in (("ALL", "project"), ("SAME", "restricted")):
+            decision, router = self.decide(
+                "Compare the red light with the green one.", _F200,
+                (_T200_2,), reply=reply)
+            self.assertEqual(decision.status, status)
+            router.assert_called_once()
 
     def test_named_file_against_all_studies_is_preferred(self):
         """200 Q3, the first turn of a new chat."""
