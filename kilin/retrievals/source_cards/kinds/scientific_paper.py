@@ -66,9 +66,11 @@ import json
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 from kilin.model_settings import SourceCardGenerationSettings
+from kilin.retrievals.document_headers import _reading_position
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.source_cards.generation import SourceCardGenerator
 from kilin.retrievals.source_cards.models import (
@@ -130,7 +132,6 @@ _CITATION: Final[re.Pattern[str]] = re.compile(
     r"\s*\[(\d+(?:\s*,\s*\d+)*)\]"
 )
 _BRACKETS: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]*\]")
-_PAGE_SECTION: Final[re.Pattern[str]] = re.compile(r"^Page (\d+)$")
 
 
 class ScientificPaperKind:
@@ -770,46 +771,6 @@ def _failed(source: SourceDescriptor, reason: str) -> SourceCardResult:
     )
 
 
-def _reading_position(chunk: Chunk) -> tuple[int, int]:
-    """Return a chunk's page and source-line reading order.
-
-    Parameters
-    ----------
-    chunk: Chunk
-        Original document chunk.
-
-    Returns
-    -------
-    tuple[int, int]
-        PDF page if known, then the starting source line.
-
-    """
-
-    page = _page(chunk)
-    return (page or 0, chunk.start_line)
-
-
-def _page(chunk: Chunk) -> int | None:
-    """Read a PDF chunk's one-based page metadata, when present.
-
-    Parameters
-    ----------
-    chunk: Chunk
-        Original retrieval chunk.
-
-    Returns
-    -------
-    int | None
-        Page number, or ``None`` for another kind of chunk.
-
-    """
-
-    match = _PAGE_SECTION.match(chunk.section or "")
-    if match is None or len(match.group(1)) > 15:
-        return None
-    return int(match.group(1))
-
-
 def _where(chunk: Chunk) -> str:
     """Render the selected source location without changing chunk IDs.
 
@@ -825,7 +786,7 @@ def _where(chunk: Chunk) -> str:
 
     """
 
-    page = _page(chunk)
+    page = _page_number(chunk)
     if page is not None:
         return f"page {page}"
     return chunk.section or f"lines {chunk.start_line}-{chunk.end_line}"

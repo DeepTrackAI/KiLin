@@ -84,6 +84,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 from kilin.sources.extensions.sources_tex import latex_title
@@ -120,7 +121,6 @@ _NUMBERED_HEADING: Final[re.Pattern[str]] = re.compile(
 )
 # Most words in a numbered heading; longer lines are sentences.
 _HEADING_MAX_WORDS: Final[int] = 10
-_PAGE_SECTION: Final[re.Pattern[str]] = re.compile(r"^Page (\d+)$")
 _MARKDOWN_TITLE: Final[re.Pattern[str]] = re.compile(
     r"^#[ \t]+(.+?)[ \t#]*$", re.MULTILINE
 )
@@ -298,7 +298,7 @@ def document_headers(
         place = [headings[chunk.identifier]] if (
             chunk.identifier in headings
         ) else []
-        page = _page(chunk)
+        page = _page_number(chunk)
         if page is not None:
             place.append(f"page {page}")
         lines = [info.title, origin]
@@ -404,26 +404,7 @@ def _reading_position(chunk: Chunk) -> tuple[int, int]:
 
     """
 
-    return (_page(chunk) or 0, chunk.start_line)
-
-
-def _page(chunk: Chunk) -> int | None:
-    """Return the page a PDF passage comes from.
-
-    Parameters
-    ----------
-    chunk: Chunk
-        Document passage.
-
-    Returns
-    -------
-    int | None
-        One-based page number, or ``None`` for passages without pages.
-
-    """
-
-    match = _PAGE_SECTION.match(chunk.section or "")
-    return int(match.group(1)) if match else None
+    return (_page_number(chunk) or 0, chunk.start_line)
 
 
 def _lines(text: str) -> list[str]:

@@ -210,6 +210,14 @@ class TestDocumentHeaders(unittest.TestCase):
         self.assertEqual(headers["t"], "notes\nnotes.txt")
         self.assertNotIn("code", headers)
 
+    def test_a_heading_named_like_a_page_is_no_page(self):
+        chunk = Chunk("m", Path("n.md"), "## Page 3\nText", 4, 6,
+                      "markdown_section", None, "Page 3")
+        headers = document_search.document_headers(
+            [chunk], {Path("n.md"): DocumentInfo("Notes", None)}
+        )
+        self.assertEqual(headers["m"], "Notes\nn.md\nPage 3")
+
     def test_documents_without_info_get_no_header(self):
         self.assertEqual(
             document_search.document_headers([_page("p", "Text", 1)], {}), {}
