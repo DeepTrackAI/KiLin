@@ -16,10 +16,7 @@ from unittest.mock import patch
 
 from kilin import answering
 from kilin.llm._backends import BackendResult
-from kilin._model_completion import (
-    IncompleteModelResponse,
-    thinking_is_open,
-)
+from kilin._model_completion import IncompleteModelResponse
 from tests.kilin._llm_fakes import fake_chat as _session
 from tests.kilin._answering_support import _FakeChat, _turn
 
@@ -27,50 +24,34 @@ from tests.kilin._answering_support import _FakeChat, _turn
 class TestSideReplyCompletion(unittest.TestCase):
     """Keep failed calls isolated from the ongoing conversation."""
 
-    def test_failed_completion_restores_history_and_settings(self) -> None:
-        """Capture metadata before restoring temporary session state."""
+    def test_router_gets_what_is_left_of_an_unfinished_reply(self) -> None:
+        """Return the text without its reasoning, which may be nothing."""
 
-        for inherit in (False, True):
-            with self.subTest(inherit=inherit):
-                chat = _FakeChat(response="<think>unfinished")
+        for text, opened, expected in (
+            ("<think>unfinished", False, ""), ("unfinished", True, ""),
+            ("reasons</think>Answer", True, "Answer"),
+            ("<think>reasons</think>Answer", True, "Answer"),
+            ("Answer <think>more", True, "Answer"),
+            ("Answer", False, "Answer"),
+        ):
+            with self.subTest(text=text, opened=opened):
+                chat = _FakeChat(response=text)
                 chat.last_finish_reason = "length"
-                history = [dict(item) for item in chat.messages]
-                streamed = []
-                with self.assertRaises(IncompleteModelResponse) as failure:
-                    answering.side_reply(
-                        chat, "system", "prompt", max_new_tokens=120,
-                        inherit_settings=inherit, preserve_thinking=True,
-                        require_complete=True, token_callback=streamed.append,
-                    )
-                self.assertEqual(failure.exception.finish_reason, "length")
-                self.assertEqual(chat.messages, history)
-                self.assertTrue(chat.thinking)
-                self.assertEqual(chat.temperature, 0.6)
-                self.assertEqual(len(chat.observations), 1)
-                self.assertEqual(streamed, ["<think>unfinished"])
+                chat._last_prompt_opens_thinking = opened
+                self.assertEqual(answering.side_reply(
+                    chat, "s", "q", max_new_tokens=64), expected)
 
-    def test_complete_reply_keeps_thinking_preservation(self) -> None:
-        """A successful user-facing tool reply remains unmodified."""
+    def test_repetition_is_never_returned(self) -> None:
+        """Stop also the router if the model repeats itself."""
 
-        chat = _FakeChat()
-        chat.last_finish_reason = "stop"
+        chat = _FakeChat(response="Again again")
+        chat.last_finish_reason = "repetition"
+        chat.repetition = (("phase", "thinking"),)
+        with self.assertRaises(IncompleteModelResponse) as failure:
+            answering.side_reply(chat, "s", "q", max_new_tokens=64)
         self.assertEqual(
-            answering.side_reply(
-                chat, "system", "prompt", max_new_tokens=500,
-                inherit_settings=True, preserve_thinking=True,
-                require_complete=True,
-            ),
-            chat.response,
-        )
-
-    def test_router_default_does_not_acquire_tool_failure_policy(self) -> None:
-        """Return what is left of an unfinished reply, which is nothing."""
-
-        chat = _FakeChat(response="<think>unfinished")
-        chat.last_finish_reason = "length"
-        self.assertEqual(
-            answering.side_reply(chat, "s", "q", max_new_tokens=64), ""
-        )
+            (failure.exception.reason, failure.exception.raw_text),
+            ("repetition", "<think>Again again"))
 
     def test_history_omits_marked_and_unmarked_incomplete_pairs(self) -> None:
         """Keep stored numbering but never restore an empty assistant."""
@@ -161,124 +142,54 @@ class TestImplicitThinkingPrefix(unittest.TestCase):
         assert chat.temperature == 0.0
         return result, error, len(generated), chat
 
-    def test_qwen38_implicit_opening_can_trigger_existing_retry(self):
-        """Recover a thinking opener supplied by the prompt, not output."""
+    def test_opening_of_the_template_is_recognized(self) -> None:
+        """Know from the prompt whether text without a tag is reasoning.
 
-        result, error, count, chat = self._run(
-            "Reasoning without close", thinking=True, finish="length",
-            prompt_open=True,
-        )
-        self.assertIsNone(result)
-        self.assertIsNotNone(error)
-        self.assertEqual(error.reason, "token_limit")
-        self.assertEqual(error.raw_text, "<think>Reasoning without close")
-        self.assertTrue(thinking_is_open(error.raw_text))
-        self.assertEqual(count, 1)
-        self.assertTrue(chat._last_prompt_opens_thinking)
+        Qwen3 writes the opening itself, the template of Qwen3.8 does it for
+        the model, and a template may also open a block although no thinking
+        was asked for.
 
-    def test_qwen3_explicit_opening_is_unchanged(self):
-        """An explicit opening continues to qualify for the retry."""
+        """
 
-        _, error, count, chat = self._run(
-            "<think>Reasoning without close", thinking=True,
-            finish="length", prompt_open=False,
-        )
-        self.assertEqual(error.raw_text, "<think>Reasoning without close")
-        self.assertEqual(count, 1)
-        self.assertFalse(chat._last_prompt_opens_thinking)
-
-    def test_closed_implicit_reasoning_is_not_mistaken_for_open(self):
-        """Do not retry a token limit reached after closing reasoning."""
-
-        _, error, count, chat = self._run(
-            "Reasoning</think>Partial final", thinking=True,
-            finish="length", prompt_open=True,
-        )
-        self.assertEqual(error.reason, "token_limit")
-        self.assertEqual(error.raw_text, "Reasoning</think>Partial final")
-        self.assertFalse(thinking_is_open(error.raw_text))
-        self.assertEqual(count, 1)
-        self.assertFalse(chat._last_prompt_opens_thinking)
-
-    def test_non_exhausted_generation_inspects_ambiguous_output(self):
-        """EOS or missing termination metadata cannot close thinking."""
-
-        for finish in ("stop", None):
-            with self.subTest(finish=finish):
+        for raw, thinking, finish, prompt_open, reason, rejected, opens in (
+            ("Reasoning", True, "length", True, "token_limit",
+             "<think>Reasoning", True),
+            ("<think>Reasoning", True, "length", False, "token_limit",
+             "<think>Reasoning", False),
+            ("Reasoning</think>Part", True, "length", True, "token_limit",
+             "Reasoning</think>Part", False),
+            # A stop, or a missing reason for it, closes no block.
+            ("Reasoning", True, "stop", True, "unfinished_thinking",
+             "<think>Reasoning", True),
+            ("Reasoning", True, None, True, "unfinished_thinking",
+             "<think>Reasoning", True),
+            ("Reasoning", False, "length", True, "token_limit",
+             "<think>Reasoning", True),
+            ("Reasoning", False, "stop", True, "unfinished_thinking",
+             "<think>Reasoning", True),
+            ("Part", False, "length", False, "token_limit", "Part", False),
+            # A request for thinking does not itself prove an open block.
+            ("Final", True, "stop", False, None, None, False),
+            ("Reasoning</think>Final", True, "stop", True, None, None,
+             False),
+        ):
+            with self.subTest(raw=raw, thinking=thinking, finish=finish,
+                              prompt_open=prompt_open):
                 result, error, count, chat = self._run(
-                    "Reasoning", thinking=True, finish=finish,
-                    prompt_open=True,
-                )
-                self.assertIsNone(result)
-                self.assertEqual(error.reason, "unfinished_thinking")
-                self.assertEqual(error.finish_reason, finish)
-                self.assertEqual(error.raw_text, "<think>Reasoning")
+                    raw, thinking=thinking, finish=finish,
+                    prompt_open=prompt_open)
+                self.assertEqual(result, raw if reason is None else None)
+                if reason is None:
+                    self.assertIsNone(error)
+                else:
+                    self.assertEqual(
+                        (error.reason, error.finish_reason, error.raw_text),
+                        (reason, finish, rejected))
                 self.assertEqual(count, 1)
-                self.assertTrue(chat._last_prompt_opens_thinking)
+                self.assertIs(chat._last_prompt_opens_thinking, opens)
                 self.assertEqual(
                     chat.llm._runtime.tokenizer.apply_chat_template.call_count,
-                    2,
-                )
-
-    def test_plain_response_without_template_opening_is_unchanged(self):
-        """A request for thinking does not itself prove an open block."""
-
-        result, error, count, chat = self._run(
-            "Final", thinking=True, finish="stop", prompt_open=False,
-        )
-        self.assertEqual(result, "Final")
-        self.assertIsNone(error)
-        self.assertEqual(count, 1)
-        self.assertFalse(chat._last_prompt_opens_thinking)
-        self.assertEqual(
-            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 2
-        )
-
-    def test_requested_nonthinking_can_still_leave_thinking_open(self):
-        """Use the actual template when it ignores the requested policy."""
-
-        for finish, reason in (
-            ("length", "token_limit"), ("stop", "unfinished_thinking"),
-        ):
-            with self.subTest(finish=finish):
-                result, error, count, chat = self._run(
-                    "Reasoning", thinking=False, finish=finish,
-                    prompt_open=True,
-                )
-                self.assertIsNone(result)
-                self.assertEqual(error.reason, reason)
-                self.assertEqual(error.raw_text, "<think>Reasoning")
-                self.assertTrue(thinking_is_open(error.raw_text))
-                self.assertEqual(count, 1)
-                self.assertTrue(chat._last_prompt_opens_thinking)
-
-    def test_nonthinking_token_limit_without_opening_is_unchanged(self):
-        """Do not infer thinking from ordinary truncated final text."""
-
-        _, error, count, chat = self._run(
-            "Partial final", thinking=False, finish="length",
-            prompt_open=False,
-        )
-        self.assertEqual(error.reason, "token_limit")
-        self.assertEqual(error.raw_text, "Partial final")
-        self.assertFalse(thinking_is_open(error.raw_text))
-        self.assertEqual(count, 1)
-        self.assertFalse(chat._last_prompt_opens_thinking)
-
-    def test_completed_implicit_reasoning_is_unchanged(self):
-        """Keep successful model text and settings exactly as generated."""
-
-        result, error, count, chat = self._run(
-            "Reasoning</think>Final", thinking=True, finish="stop",
-            prompt_open=True,
-        )
-        self.assertEqual(result, "Reasoning</think>Final")
-        self.assertIsNone(error)
-        self.assertEqual(count, 1)
-        self.assertFalse(chat._last_prompt_opens_thinking)
-        self.assertEqual(
-            chat.llm._runtime.tokenizer.apply_chat_template.call_count, 2
-        )
+                    2)
 
 
 if __name__ == "__main__":

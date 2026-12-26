@@ -78,6 +78,7 @@ class _FakeChat:
     model_id = "chat-model"
     max_new_tokens: int | None = 8192
     last_finish_reason: str | None = None
+    repetition: tuple = ()
     _last_prompt_opens_thinking = False
 
     def __init__(
@@ -167,7 +168,7 @@ class _FakeChat:
         result = SimpleNamespace(
             text=self.response,
             finish_reason=self.last_finish_reason,
-            repetition=(),
+            repetition=self.repetition,
             prompt_opens_thinking=self._last_prompt_opens_thinking,
         )
         self.last_result = result

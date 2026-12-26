@@ -12,6 +12,7 @@ loading models or accessing the network.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -20,6 +21,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin import answering
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE
 from kilin.project_type import (
     HISTORY_POLICY_NONE,
@@ -105,22 +107,17 @@ class TestPackagedAnsweringDefaults(unittest.TestCase):
 
 
 class TestSideReply(unittest.TestCase):
-    """Test restoration of model state after temporary side requests."""
+    """Ask a model something besides the chat, and leave the chat alone."""
 
-    def test_side_reply_restores_history_and_generation_settings(self) -> None:
-        """Use greedy nonthinking generation and restore the caller state."""
+    def test_request_stands_alone(self) -> None:
+        """Send only the instruction and the question, greedy by default."""
 
         chat = _FakeChat()
-        original = [dict(message) for message in chat.messages]
-
         result = answering.side_reply(
-            chat, "Side instructions", "Classify this", max_new_tokens=23
+            chat, "  Side instructions\n", "\n Classify this  ",
+            max_new_tokens=23,
         )
-
         self.assertEqual(result, "Final reply.")
-        self.assertEqual(chat.messages, original)
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
         self.assertEqual(
             chat.observations,
             [
@@ -139,256 +136,137 @@ class TestSideReply(unittest.TestCase):
             ],
         )
 
-    def test_side_reply_never_temporarily_mutates_caller(self) -> None:
-        """Streaming observes the original history and configured values."""
+    def test_settings_of_the_chat_and_their_override(self) -> None:
+        """Take over thinking and temperature for a tool, if it asks."""
 
-        chat = _FakeChat(response="Result")
-        original_history = chat.messages
-        chat.restore_history = Mock(side_effect=AssertionError("history"))
-        chat.configure_generation = Mock(
-            side_effect=AssertionError("settings"),
-        )
-
-        def observe(_text):
-            self.assertIs(chat.messages, original_history)
-            self.assertTrue(chat.thinking)
-            self.assertEqual(chat.temperature, 0.6)
-
-        self.assertEqual(
-            answering.side_reply(
-                chat, "Router", "Decide", max_new_tokens=16,
-                token_callback=observe,
-            ), "Result",
-        )
-        chat.restore_history.assert_not_called()
-        chat.configure_generation.assert_not_called()
-
-    def test_side_reply_strips_prompt_boundaries(self) -> None:
-        """Preserve prompt normalization without changing caller history."""
-
-        chat = _FakeChat(response="Result")
-        original_history = chat.messages
-        answering.side_reply(
-            chat, "  System instructions\n", "\n Question  ",
-            max_new_tokens=7,
-        )
-        self.assertEqual(chat.observations[0]["history"], [
-            {"role": SYSTEM_ROLE, "content": "System instructions"},
-        ])
-        self.assertEqual(chat.observations[0]["message"], "Question")
-        self.assertIs(chat.messages, original_history)
-
-    def test_side_reply_rejects_empty_prompts_before_generation(self):
-        """Keep the validated chat boundary for independent messages."""
-
-        for system, prompt in (
-            (" \n", "Question"), (None, "Question"),
-            ("System", " \n"), ("System", None),
-        ):
-            with self.subTest(system=system, prompt=prompt):
-                chat = _FakeChat()
-                original_history = chat.messages
-                with self.assertRaisesRegex(ValueError, "nonempty"):
-                    answering.side_reply(
-                        chat, system, prompt, max_new_tokens=7,
+        for configured in (True, False):
+            for override in (None, True, False):
+                with self.subTest(configured=configured, override=override):
+                    chat = _FakeChat(response="Final text")
+                    chat.thinking = configured
+                    reply = answering.side_reply(
+                        chat, "s", "p", max_new_tokens=120,
+                        inherit_settings=True, thinking=override,
                     )
-                self.assertEqual(chat.observations, [])
-                self.assertIs(chat.messages, original_history)
+                    observed = chat.observations[0]
+                    self.assertIs(
+                        observed["thinking"],
+                        configured if override is None else override)
+                    self.assertEqual(observed["temperature"], 0.6)
+                    self.assertTrue(observed["inherit_sampling"])
+                    self.assertIs(chat.thinking, configured)
+                    self.assertEqual(reply, "Final text")
 
-    def test_tool_side_reply_inherits_generation_settings(self) -> None:
-        """Inherit thinking/temperature and cap the tool output budget."""
+    def test_limit_of_a_reply(self) -> None:
+        """Use the limit of the tool only without thinking.
 
-        chat = _FakeChat()
-        chat.max_new_tokens = 64
-        original = [dict(message) for message in chat.messages]
-        result = answering.side_reply(
-            chat, "Tool system", "Tool question", max_new_tokens=250,
-            inherit_settings=True,
-        )
-        self.assertEqual(result, "Final reply.")
-        self.assertEqual(chat.messages, original)
-        observation = chat.observations[0]
-        self.assertTrue(observation["thinking"])
-        self.assertEqual(observation["temperature"], 0.6)
-        self.assertEqual(observation["max_new_tokens"], 64)
-        # Router calls stay deterministic.
-        answering.side_reply(
-            chat, "Router", "Choose", max_new_tokens=30,
-        )
-        self.assertFalse(chat.observations[1]["thinking"])
-        self.assertEqual(chat.observations[1]["temperature"], 0.0)
+        It is never above the limit of the user, and thinking counts towards
+        the latter.
 
-    def test_visible_tool_reply_preserves_thinking_and_stream(self) -> None:
-        """Return the raw tool answer without altering the streamed text."""
+        """
 
-        chat = _FakeChat()
-        history = [dict(message) for message in chat.messages]
-        streamed: list[str] = []
+        for own, limit, thinking, expected in (
+            (4096, None, True, 4096), (4096, None, False, 4096),
+            (4096, 2048, True, 4096), (4096, 2048, False, 2048),
+            (64, 250, False, 64), (None, 2048, False, 2048),
+            (None, 2048, True, None), (None, None, False, None),
+        ):
+            for override in (None, not thinking):
+                with self.subTest(own=own, limit=limit, thinking=thinking,
+                                  override=override):
+                    chat = _FakeChat()
+                    chat.max_new_tokens = own
+                    chat.thinking = thinking if override is None else override
+                    answering.side_reply(
+                        chat, "s", "p", max_new_tokens=limit,
+                        inherit_settings=True,
+                        thinking=None if override is None else thinking)
+                    self.assertEqual(
+                        chat.observations[0]["max_new_tokens"], expected)
+        # The router has short answers, whatever the user has chosen.
+        for own, limit, expected in ((4096, 64, 64), (16, 64, 64),
+                                     (4096, None, 4096)):
+            with self.subTest(own=own, limit=limit):
+                chat = _FakeChat()
+                chat.max_new_tokens = own
+                answering.side_reply(chat, "s", "p", max_new_tokens=limit)
+                self.assertEqual(
+                    chat.observations[0]["max_new_tokens"], expected)
 
-        answer = answering.side_reply(
-            chat, "Tool", "Summarize", max_new_tokens=120,
-            token_callback=streamed.append, inherit_settings=True,
-            preserve_thinking=True,
-        )
-
-        self.assertEqual(answer, "<think>draft</think>Final reply.")
-        self.assertEqual(streamed, [answer])
-        self.assertEqual(chat.messages, history)
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
-        self.assertTrue(chat.observations[0]["thinking"])
-
-    def test_internal_tool_reply_strips_thinking_by_default(self) -> None:
-        """Do not expose thinking from tool calls used internally."""
-
-        chat = _FakeChat()
-        answer = answering.side_reply(
-            chat, "Tool", "Inspect", max_new_tokens=120,
-            inherit_settings=True,
-        )
-
-        self.assertEqual(answer, "Final reply.")
-        self.assertTrue(chat.observations[0]["thinking"])
-
-    def test_tool_side_reply_inherits_token_budget_by_default(self) -> None:
-        """No tool cap: use the active user-selected output allowance."""
+    def test_invalid_requests_reach_no_model(self) -> None:
+        """Refuse empty texts and wrong options before the model is asked."""
 
         chat = _FakeChat()
-        chat.max_new_tokens = 4096
-        original = [dict(message) for message in chat.messages]
-        result = answering.side_reply(
-            chat, "Tool system", "Check the quotation",
-            max_new_tokens=None, inherit_settings=True,
-        )
-        self.assertEqual(result, "Final reply.")
-        self.assertEqual(chat.messages, original)
-        observation = chat.observations[0]
-        self.assertEqual(observation["max_new_tokens"], 4096)
-        self.assertTrue(observation["thinking"])
-        self.assertEqual(observation["temperature"], 0.6)
-
-        # Thinking bypasses a local cap, while respecting the user maximum.
-        answering.side_reply(
-            chat, "Tool system", "Check the quotation",
-            max_new_tokens=2048, inherit_settings=True,
-        )
-        self.assertEqual(chat.observations[1]["max_new_tokens"], 4096)
-        answering.side_reply(
-            chat, "Tool system", "Check the quotation",
-            max_new_tokens=8192, inherit_settings=True,
-        )
-        self.assertEqual(chat.observations[2]["max_new_tokens"], 4096)
-
-    def test_tool_side_reply_restores_history_after_failure(self) -> None:
-        """An inherited tool reply cannot corrupt the conversation."""
-
-        chat = _FakeChat(reply_error=RuntimeError("model failed"))
-        original = [dict(message) for message in chat.messages]
-        with self.assertRaisesRegex(RuntimeError, "model failed"):
-            answering.side_reply(
-                chat, "Tool", "Question", max_new_tokens=120,
-                inherit_settings=True,
-            )
-        self.assertEqual(chat.messages, original)
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
-
-    def test_side_reply_passes_token_callback(self) -> None:
-        """Forward streaming output without retaining side messages."""
-
-        chat = _FakeChat(response="Streamed reply")
-        received: list[str] = []
-        original = [dict(message) for message in chat.messages]
-
-        callback = received.append
-        result = answering.side_reply(
-            chat,
-            "Side instructions",
-            "Side question",
-            max_new_tokens=9,
-            token_callback=callback,
-        )
-
-        self.assertEqual(result, "Streamed reply")
-        self.assertEqual(received, ["Streamed reply"])
-        self.assertIs(chat.observations[0]["token_callback"], callback)
-        self.assertEqual(chat.messages, original)
-
-    def test_reply_exception_restores_history_and_settings(self) -> None:
-        """Restore the original state even after partial reply mutation."""
-
-        chat = _FakeChat(reply_error=RuntimeError("generation failed"))
-        original = [dict(message) for message in chat.messages]
-
-        with self.assertRaisesRegex(RuntimeError, "generation failed"):
-            answering.side_reply(
-                chat, "Side instructions", "Question", max_new_tokens=12
-            )
-
-        self.assertEqual(chat.messages, original)
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
-
-    def test_token_callback_exception_restores_history(self) -> None:
-        """Do not leak an in-progress side reply after callback failure."""
-
-        chat = _FakeChat(response="Streamed reply")
-        original = [dict(message) for message in chat.messages]
-
-        def failing_callback(_text: str) -> None:
-            """Represent a callback that rejects generated output."""
-
-            raise RuntimeError("stream callback failed")
-
-        with self.assertRaisesRegex(RuntimeError, "stream callback failed"):
-            answering.side_reply(
-                chat,
-                "Side instructions",
-                "Side question",
-                max_new_tokens=8,
-                token_callback=failing_callback,
-            )
-
-        self.assertEqual(chat.messages, original)
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
-
-    def test_repeated_side_replies_never_accumulate_history(self) -> None:
-        """Begin each independent side request with only its own system."""
-
-        chat = _FakeChat(response="Result")
-        original = [dict(message) for message in chat.messages]
-
-        for number in (1, 2):
-            answer = answering.side_reply(
-                chat, f"System {number}", "Question", max_new_tokens=8
-            )
-            self.assertEqual(answer, "Result")
-            self.assertEqual(chat.messages, original)
-
-        self.assertEqual(len(chat.observations), 2)
-        self.assertEqual(
-            [item["history"][0]["content"] for item in chat.observations],
-            ["System 1", "System 2"],
-        )
-
-    def test_setting_configuration_exception_restores_history(self) -> None:
-        """Keep history when validating per-call settings fails."""
-
-        chat = _FakeChat()
-        original = [dict(message) for message in chat.messages]
-        failure = RuntimeError("invalid generation settings")
-        with patch.object(chat, "generate", side_effect=failure) as generate:
-            with self.assertRaisesRegex(RuntimeError, "invalid generation"):
-                answering.side_reply(
-                    chat, "System", "Question", max_new_tokens=8
-                )
-
-        self.assertEqual(chat.messages, original)
+        for message, options in (
+            ("nonempty", {"system": " \n"}), ("nonempty", {"system": None}),
+            ("nonempty", {"prompt": " \n"}), ("nonempty", {"prompt": None}),
+            *(("positive integer", {"max_new_tokens": value})
+              for value in (0, -1, True, 1.5, "8")),
+            *(("requires a boolean", {"inherit_settings": True,
+                                      "thinking": value})
+              for value in ("off", 0, 1)),
+            *(("inherit_settings=True", {"thinking": value})
+              for value in (True, False)),
+        ):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, message):
+                    answering.side_reply(chat, **{
+                        "system": "s", "prompt": "p", "max_new_tokens": 1,
+                        **options})
         self.assertEqual(chat.observations, [])
-        self.assertTrue(chat.thinking)
-        self.assertEqual(chat.temperature, 0.6)
-        generate.assert_called_once()
+
+    def test_thinking_is_returned_only_on_request(self) -> None:
+        """Stream everything, but keep thinking from a tool that parses."""
+
+        for preserve, expected in (
+            (False, "Final reply."),
+            (True, "<think>draft</think>Final reply."),
+        ):
+            with self.subTest(preserve=preserve):
+                chat, streamed = _FakeChat(), []
+                chat.last_finish_reason = "stop"
+                self.assertEqual(answering.side_reply(
+                    chat, "Tool", "Summarize", max_new_tokens=120,
+                    token_callback=streamed.append, inherit_settings=True,
+                    preserve_thinking=preserve, require_complete=True,
+                ), expected)
+                self.assertEqual(streamed, [chat.response])
+
+    def test_chat_stays_as_it_is(self) -> None:
+        """Change nothing for a reply, nor for any failure."""
+
+        def stop(_text: str) -> None:
+            """Fail like a page that is gone."""
+            raise RuntimeError("callback failed")
+
+        for name, options, callback, error in (
+            ("reply", {}, None, None),
+            ("unfinished", {"response": "<think>draft"}, None,
+             IncompleteModelResponse),
+            ("failed model", {"reply_error": RuntimeError("model failed")},
+             None, RuntimeError),
+            ("failed callback", {}, stop, RuntimeError),
+        ):
+            for given in ({}, {"inherit_settings": True},
+                          {"inherit_settings": True, "thinking": False}):
+                with self.subTest(name=name, given=given):
+                    chat = _FakeChat(**options)
+                    chat.restore_history = Mock(side_effect=AssertionError)
+                    chat.configure_generation = Mock(
+                        side_effect=AssertionError)
+                    messages = chat.messages
+                    before = [dict(message) for message in messages]
+                    with (self.assertRaises(error) if error is not None
+                          else nullcontext()):
+                        answering.side_reply(
+                            chat, "s", "p", max_new_tokens=8,
+                            token_callback=callback, require_complete=True,
+                            **given)
+                    self.assertIs(chat.messages, messages)
+                    self.assertEqual(messages, before)
+                    self.assertTrue(chat.thinking)
+                    self.assertEqual(chat.temperature, 0.6)
+                    self.assertEqual(len(chat.observations), 1)
 
     def test_side_requests_default_to_no_user_authorization(self):
         session = _session(max_new_tokens=32)
