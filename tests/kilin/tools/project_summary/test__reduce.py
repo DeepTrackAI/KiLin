@@ -44,34 +44,16 @@ from kilin.tools.project_summary._reduce import (
 )
 
 
-class TestReduce(unittest.TestCase):
+class TestWrittenParts(unittest.TestCase):
+    """The lists, tables and numbers that code writes."""
 
-    def test_group_agreement_and_coverage_require_independent_members(self):
-        memberships = {1: {1}, 2: {2}, 3: {1, 2}, 4: {1}}
-        self.assertTrue(agreement_problem(
-            "The documents agree on the result [1, 4].", memberships,
-        ))
-        self.assertTrue(agreement_problem(
-            "The documents agree on the result [1, 3].", memberships,
-        ))
-        self.assertFalse(agreement_problem(
-            "The documents agree on the result [1, 2].", memberships,
-        ))
-        self.assertIn("G1, G2", coverage_problem(
-            "The supplement describes results [3].", (1, 2), memberships,
-        ))
-        self.assertFalse(coverage_problem(
-            "The papers report separate results [1, 2].", (1, 2),
-            memberships,
-        ))
-        self.assertTrue(citation_problem("Claim [2].", {1, 3}, True))
-        self.assertFalse(citation_problem("Claim [3].", {1, 3}, True))
-
-    def test_code_written_parts(self) -> None:
-        documents = [
+    def setUp(self) -> None:
+        self.documents = [
             ProjectDocument(n, Path(f"{n}.md"), f"Doc {n}", (), None)
             for n in (1, 2, 3, 4)
         ]
+
+    def test_documents_that_meet_a_condition(self) -> None:
         section = TemplateSection("Models", when="x", do="y",
                                   source="per_document")
         notes = {
@@ -82,25 +64,52 @@ class TestReduce(unittest.TestCase):
             4: DocumentNotes(4, failure="stopped"),
         }
         self.assertEqual(
-            per_document_markdown(section, documents, notes),
+            per_document_markdown(section, self.documents, notes),
             "1 of 4 documents. Unclear: [3] (no answer). Not read: [4]."
             "\n\n- **Doc 1**: A [1]",
         )
         notes[1] = DocumentNotes(1, checks={"Models": Check("no")})
-        self.assertEqual(per_document_markdown(section, documents, notes),
-                         "No confirmed matches among 4 documents. "
-                         "Unclear: [3] (no "
-                         "answer). Not read: [4].")
+        self.assertEqual(
+            per_document_markdown(section, self.documents, notes),
+            "No confirmed matches among 4 documents. Unclear: [3] (no "
+            "answer). Not read: [4].",
+        )
         notes[3] = DocumentNotes(3, checks={"Models": Check("no")})
         notes[4] = DocumentNotes(4, checks={"Models": Check("no")})
-        self.assertEqual(per_document_markdown(section, documents, notes),
-                         "None of the 4 documents.")
-        self.assertEqual(documents_line(documents[:1]),
+        self.assertEqual(
+            per_document_markdown(section, self.documents, notes),
+            "None of the 4 documents.",
+        )
+
+    def test_documents_of_the_report(self) -> None:
+        self.assertEqual(documents_line(self.documents[:1]),
                          "1 document, listed at the end of the report [1].")
-        self.assertIn("[4] Doc 4 (`4.md`)", documents_list(documents))
+        self.assertIn("[4] Doc 4 (`4.md`)", documents_list(self.documents))
+
+    def test_numbers_chosen_by_the_model(self) -> None:
         self.assertEqual(chosen_numbers("I pick 4 and 2", 4, 1), [4])
         self.assertEqual(chosen_numbers("NUMBERS: 9, 2, 3", {2, 3}, 1),
                          [2])
+
+    def test_long_headline_ends_at_a_phrase(self) -> None:
+        self.assertEqual(
+            fitted_headline("BRAPH tools enable network analysis of brain "
+                            "connectivity in neurological conditions "
+                            "through graph theory and statistics", 110),
+            "BRAPH tools enable network analysis of brain connectivity in "
+            "neurological conditions through graph theory",
+        )
+        self.assertEqual(fitted_headline("Short.", 20), "Short")
+
+    def test_groups_of_notes(self) -> None:
+        groups = note_groups([(1, "a " * 30), (2, "b"), (3, "c")], 10)
+        self.assertEqual([[n for n, _ in g] for g in groups], [[1], [2, 3]])
+
+
+class TestCitations(unittest.TestCase):
+    """The checks of a section's citations."""
+
+    def test_citations_of_documents(self) -> None:
         for content, cite, problem in (
             ("Shown [1, 3] and [2-3].", True, ""),
             ("Shown [n1] and [n2].", True, "[n1], [n2]"),
@@ -118,10 +127,14 @@ class TestReduce(unittest.TestCase):
                     self.assertIn(problem, found)
                 else:
                     self.assertEqual(found, "")
+
+    def test_invalid_citations_are_removed(self) -> None:
         self.assertEqual(
             clean_citations("A [n1], b [2] and c [7].", 5),
             ("A, b [2] and c.", 2),
         )
+
+    def test_named_documents_become_citations(self) -> None:
         for text, cited in (
             ("Document 1 and 4 both highlight BRAPH.",
              "[1] and [4] both highlight BRAPH."),
@@ -134,6 +147,8 @@ class TestReduce(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(cite_document_names(text, 5)[0], cited)
+
+    def test_source_that_does_not_mention_the_claim(self) -> None:
         # A real report's Overview: [4] is BRAPH 2, the genomics is [5].
         texts = {
             1: "BRAPH: A graph theory software for the analysis of brain "
@@ -188,12 +203,19 @@ class TestReduce(unittest.TestCase):
             support_problem("Quantum chromodynamics lattices [4].", texts),
             "",
         )
-        self.assertIn("without a recognizable anchor", support_problem(
-            "Quantum chromodynamics lattices [4].", texts, strict=True,
-        ))
-        self.assertIn("without a recognizable anchor", support_problem(
-            "FraudData [1].", {1: "BBBC source"}, strict=True,
-        ))
+
+    def test_strict_check_needs_a_word_of_the_source(self) -> None:
+        for text, source in (
+            ("Quantum chromodynamics lattices [4].", {4: "BRAPH 2"}),
+            ("FraudData [1].", {1: "BBBC source"}),
+        ):
+            with self.subTest(text=text):
+                self.assertIn(
+                    "without a recognizable anchor",
+                    support_problem(text, source, strict=True),
+                )
+
+    def test_agreement_needs_two_documents(self) -> None:
         # A real report's "Agreements and Disagreements".
         self.assertIn(
             "cites only [1]",
@@ -212,76 +234,35 @@ class TestReduce(unittest.TestCase):
                      "No document disagrees with another."):
             with self.subTest(text=text):
                 self.assertEqual(agreement_problem(text), "")
+
+    def test_documents_left_out(self) -> None:
         self.assertEqual(coverage_problem("A [1, 3] and [2].", [1, 2, 3]),
                          "")
         self.assertIn("leaves out [3], [5]",
                       coverage_problem("A [1, 4] and [2].", [1, 2, 3, 4, 5]))
-        self.assertEqual(
-            fitted_headline("BRAPH tools enable network analysis of brain "
-                            "connectivity in neurological conditions "
-                            "through graph theory and statistics", 110),
-            "BRAPH tools enable network analysis of brain connectivity in "
-            "neurological conditions through graph theory",
-        )
-        self.assertEqual(fitted_headline("Short.", 20), "Short")
-        self.assertIn("Value 999 cited as [1]", numeric_support_problem(
-            "The dataset contains 999 images [1].",
-            {1: "The dataset contains 40 images"},
+
+    def test_group_agreement_and_coverage_require_independent_members(self):
+        memberships = {1: {1}, 2: {2}, 3: {1, 2}, 4: {1}}
+        self.assertTrue(agreement_problem(
+            "The documents agree on the result [1, 4].", memberships,
         ))
-        self.assertEqual(numeric_support_problem(
-            "The dataset contains 40 images [1].",
-            {1: "The dataset contains 40 images"},
-        ), "")
-        self.assertIn("Quantity 40 million", numeric_support_problem(
-            "The sample contains 40 million images [1].",
-            {1: "The sample contains 40 images"},
+        self.assertTrue(agreement_problem(
+            "The documents agree on the result [1, 3].", memberships,
         ))
-        self.assertIn("Comparison p < 0.05", numeric_support_problem(
-            "The effect is significant (p<0.05) [1].",
-            {1: "The effect was not significant (p>0.05)"},
+        self.assertFalse(agreement_problem(
+            "The documents agree on the result [1, 2].", memberships,
         ))
-        self.assertEqual(numeric_support_problem(
-            "The effect is significant (p≤0.05) [1].",
-            {1: "The effect had p <= 0.05"},
-        ), "")
-        # Signs, exponent notation, and inequality directions remain
-        # part of an independently checked literal fact.
-        self.assertIn("Value +5%", numeric_support_problem(
-            "The measured change was +5% [1].",
-            {1: "The measured change was -5%."},
+        self.assertIn("G1, G2", coverage_problem(
+            "The supplement describes results [3].", (1, 2), memberships,
         ))
-        self.assertEqual(numeric_support_problem(
-            "The measured change was -5% [1].",
-            {1: "The measured change was \u22125%."},
-        ), "")
-        self.assertIn("Value -5%", numeric_support_problem(
-            "The measured change was -5% [1].",
-            {1: "The measured change was +5%."},
+        self.assertFalse(coverage_problem(
+            "The papers report separate results [1, 2].", (1, 2),
+            memberships,
         ))
-        self.assertIn("Value \u00b15%", numeric_support_problem(
-            "The uncertainty was \u00b15% [1].",
-            {1: "The uncertainty was 5%."},
-        ))
-        self.assertEqual(numeric_support_problem(
-            "The uncertainty was \u00b15% [1].",
-            {1: "The uncertainty was \u00b15%."},
-        ), "")
-        self.assertEqual(numeric_support_problem(
-            "The threshold was 5e-3 [1].",
-            {1: "The threshold was 5e-3."},
-        ), "")
-        self.assertIn("Value 5e+3", numeric_support_problem(
-            "The threshold was 5e+3 [1].",
-            {1: "The threshold was 5e-3."},
-        ))
-        self.assertEqual(numeric_support_problem(
-            "The effect had p<=5e-3 [1].",
-            {1: "The effect had p \u2264 5e\u22123."},
-        ), "")
-        self.assertIn("Comparison p > 5e-3", numeric_support_problem(
-            "The effect had p > 5e-3 [1].",
-            {1: "The effect had p < 5e-3."},
-        ))
+        self.assertTrue(citation_problem("Claim [2].", {1, 3}, True))
+        self.assertFalse(citation_problem("Claim [3].", {1, 3}, True))
+
+    def test_statements_without_a_citation(self) -> None:
         for text, problem in (
             ("BBBC contains 40 images [1].", ""),
             (
@@ -312,8 +293,54 @@ class TestReduce(unittest.TestCase):
                     self.assertIn(problem, found)
                 else:
                     self.assertEqual(found, "")
-        groups = note_groups([(1, "a " * 30), (2, "b"), (3, "c")], 10)
-        self.assertEqual([[n for n, _ in g] for g in groups], [[1], [2, 3]])
+
+
+class TestValues(unittest.TestCase):
+    """The check of values against the text of the cited document."""
+
+    def test_values_of_the_source(self) -> None:
+        for text, source in (
+            ("The dataset contains 40 images",
+             "The dataset contains 40 images"),
+            ("The effect is significant (p\u22640.05)",
+             "The effect had p <= 0.05"),
+            ("The measured change was -5%",
+             "The measured change was \u22125%."),
+            ("The uncertainty was \u00b15%", "The uncertainty was \u00b15%."),
+            ("The threshold was 5e-3", "The threshold was 5e-3."),
+            ("The effect had p<=5e-3", "The effect had p \u2264 5e\u22123."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    numeric_support_problem(f"{text} [1].", {1: source}), ""
+                )
+
+    def test_values_that_differ(self) -> None:
+        """Signs, exponents, units and directions belong to a value."""
+
+        for text, source, problem in (
+            ("The dataset contains 999 images",
+             "The dataset contains 40 images", "Value 999 cited as [1]"),
+            ("The sample contains 40 million images",
+             "The sample contains 40 images", "Quantity 40 million"),
+            ("The effect is significant (p<0.05)",
+             "The effect was not significant (p>0.05)",
+             "Comparison p < 0.05"),
+            ("The measured change was +5%", "The measured change was -5%.",
+             "Value +5%"),
+            ("The measured change was -5%", "The measured change was +5%.",
+             "Value -5%"),
+            ("The uncertainty was \u00b15%", "The uncertainty was 5%.",
+             "Value \u00b15%"),
+            ("The threshold was 5e+3", "The threshold was 5e-3.",
+             "Value 5e+3"),
+            ("The effect had p > 5e-3", "The effect had p < 5e-3.",
+             "Comparison p > 5e-3"),
+        ):
+            with self.subTest(text=text):
+                self.assertIn(problem, numeric_support_problem(
+                    f"{text} [1].", {1: source}
+                ))
 
 
 class TestRepairPrompts(unittest.TestCase):
