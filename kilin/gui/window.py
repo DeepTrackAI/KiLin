@@ -100,6 +100,7 @@ from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
+from kilin._paths import is_linked
 from kilin._project_creation import cleanup_stopped_creation
 from kilin.conversation_format import (
     conversation_state,
@@ -2066,8 +2067,8 @@ def saved_conversation_turns(
 
     logs = root / "logs"
     traces = logs / "traces"
-    if any(folder.is_symlink() or folder.is_junction()
-           or not folder.is_dir() for folder in (logs, traces)):
+    if any(is_linked(folder) or not folder.is_dir()
+           for folder in (logs, traces)):
         return None
     for path in sorted(traces.glob("conversation_*.json")):
         if path.is_symlink() or not path.is_file():

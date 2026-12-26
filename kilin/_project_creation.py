@@ -50,6 +50,8 @@ import os
 from pathlib import Path
 from typing import Iterator
 
+from kilin._paths import is_linked
+
 __all__ = ["ProjectAlreadyExistsError", "WorkspaceOccupiedError"]
 
 _MARKER = ".kilin-creating"
@@ -145,8 +147,7 @@ def destination_path(
     if not isinstance(directory, (str, Path)) or not str(directory).strip():
         raise ValueError("Choose a workspace folder.")
     requested = Path(directory).expanduser()
-    if (requested.is_symlink() or requested.is_junction()
-            ) and not allow_occupied_link:
+    if is_linked(requested) and not allow_occupied_link:
         raise WorkspaceOccupiedError(requested, "Workspace must not be a link")
     root = requested.parent.resolve() / requested.name
     root = Path(os.path.abspath(root))
@@ -185,7 +186,7 @@ def check_available(root: Path) -> None:
 
     """
 
-    if root.is_symlink() or root.is_junction():
+    if is_linked(root):
         raise WorkspaceOccupiedError(root, "Workspace must not be a link")
     profile = root / "profile.ini"
     if profile.exists() or profile.is_symlink():
@@ -248,8 +249,7 @@ def cleanup_stopped_creation(
     protected = None
     if reported_workspace is not None:
         workspace = Path(reported_workspace)
-        if (not workspace.is_symlink() and not workspace.is_junction()
-                and workspace.is_dir()):
+        if not is_linked(workspace) and workspace.is_dir():
             protected = workspace.resolve()
             preserved.append(str(protected))
     if engine_pid <= 0 or not parent.is_dir():
@@ -260,14 +260,13 @@ def cleanup_stopped_creation(
     old_owner = f"pid={engine_pid}\n"
     existing_owner = f"{old_owner}created=0\n"
     for folder in parent.iterdir():
-        if (folder.is_symlink() or folder.is_junction()
-                or not folder.is_dir()):
+        if is_linked(folder) or not folder.is_dir():
             continue
         root = folder.resolve()
         if root.parent != parent:
             continue
         marker = folder / _MARKER
-        if marker.is_symlink() or marker.is_junction():
+        if is_linked(marker):
             continue
         try:
             claim = marker.read_text(encoding="ascii")

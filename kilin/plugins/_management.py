@@ -39,12 +39,13 @@ from typing import Final
 from uuid import uuid4
 
 from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_write_text
 from kilin.plugins._discovery import (
     _check_package, _package_digest,
 )
 from kilin.plugins._lifecycle import (
-    PluginManagementError, _directory, _gate, _linked, _try_lock,
+    PluginManagementError, _directory, _gate, _try_lock,
 )
 from kilin.plugins._paths import _runtime_directory
 from kilin.plugins._versioning import _is_semver
@@ -159,7 +160,7 @@ def _present(path: Path) -> bool:
 
     """
 
-    return _linked(path) or path.exists()
+    return is_linked(path) or path.exists()
 
 
 def _filename(kind: str, name: str) -> str:
@@ -277,7 +278,7 @@ def _copy_candidate(kind: str, source: Path, payload: Path) -> None:
 
     if kind == "tool":
         directory = _check_package(source)
-        if _linked(source) or payload.resolve().is_relative_to(directory):
+        if is_linked(source) or payload.resolve().is_relative_to(directory):
             raise ValueError("Invalid or recursively nested plugin source.")
         # Reject special files before copytree can open them. Ignore caches
         # exactly as the discovery digest does; never copy generated code.
@@ -287,7 +288,7 @@ def _copy_candidate(kind: str, source: Path, payload: Path) -> None:
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
         )
     else:
-        if _linked(source) or not source.is_file():
+        if is_linked(source) or not source.is_file():
             raise ValueError(f"Expected a regular JSON file: {source}")
         shutil.copyfile(source, payload)
 
@@ -394,7 +395,7 @@ def _stage(kind: str, name: str, action: str,
             )
         try:
             if _present(operation):
-                if _linked(operation) or not operation.is_dir():
+                if is_linked(operation) or not operation.is_dir():
                     raise PluginManagementError(
                         f"Invalid staging directory: {operation}"
                     )
@@ -457,10 +458,10 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
     """
 
     try:
-        if _linked(operation) or not operation.is_dir():
+        if is_linked(operation) or not operation.is_dir():
             raise ValueError("Expected an ordinary operation directory.")
         manifest = operation / "change.json"
-        if _linked(manifest) or not manifest.is_file():
+        if is_linked(manifest) or not manifest.is_file():
             raise ValueError("Missing regular operation manifest.")
         data = json.loads(manifest.read_text(encoding="utf-8"),
                           object_pairs_hook=unique_keys(manifest.name))
@@ -498,7 +499,7 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
             raise ValueError("Invalid staged schema generation.")
         error = operation / "error.txt"
         if _present(error):
-            if _linked(error) or not error.is_file():
+            if is_linked(error) or not error.is_file():
                 raise ValueError("Invalid activation diagnostic file.")
             change = replace(change, error=error.read_text(encoding="utf-8"))
         return change
@@ -569,7 +570,7 @@ def _digest(kind: str, path: Path) -> str:
 
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise ValueError(f"Linked published plugin: {path}")
     if kind == "tool":
         return _package_digest(_check_package(path))
@@ -604,7 +605,7 @@ def _apply_change(root: Path, state: Path, operation: Path,
     target = _target(root, change.kind, change.name)
     backup = operation / "backup"
     payload_dir = operation / "payload"
-    if _present(payload_dir) and (_linked(payload_dir)
+    if _present(payload_dir) and (is_linked(payload_dir)
                                   or not payload_dir.is_dir()):
         raise PluginManagementError(f"Invalid staged directory: {payload_dir}")
     payload = payload_dir / _filename(change.kind, change.name)
@@ -692,7 +693,7 @@ def _collect_staging(state: Path) -> None:
             continue
         try:
             if _present(operation):
-                if _linked(operation) or not operation.is_dir():
+                if is_linked(operation) or not operation.is_dir():
                     raise PluginManagementError(
                         f"Invalid staging directory: {operation}"
                     )
@@ -719,7 +720,7 @@ def _activate_pending(root: Path, state: Path) -> None:
         _apply_change(root, state, operation, change)
     retired = _directory(state / "retired")
     for path in retired.iterdir():
-        if not _linked(path) and path.is_dir():
+        if not is_linked(path) and path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -870,7 +871,7 @@ def list_installed_plugins() -> tuple[InstalledPlugin, ...]:
                 if kind == "project_type" and path.suffix != ".json":
                     continue
                 if kind == "tool" and not (
-                    path.is_dir() or _linked(path)
+                    path.is_dir() or is_linked(path)
                 ):
                     continue
                 try:

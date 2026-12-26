@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
+from kilin._paths import is_linked
 from kilin.repository import _manifest_files
 from kilin.workspace import _hash_file
 
@@ -251,7 +252,7 @@ class SourceReplay:
         for parent, directories, files in os.walk(root, onerror=_scan_error):
             for name in directories + files:
                 path = Path(parent) / name
-                if path.is_symlink() or path.is_junction():
+                if is_linked(path):
                     raise ValueError(f"Linked replay source: {path}")
                 if name in files:
                     if not path.is_file():

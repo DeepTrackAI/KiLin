@@ -37,6 +37,7 @@ from time import monotonic, sleep
 from typing import Iterator
 from uuid import uuid4
 
+from kilin._paths import is_linked
 from kilin.plugins._paths import _runtime_directory
 
 if os.name == "nt":
@@ -59,24 +60,6 @@ _LEASE_ROOT: Path | None = None
 _GATE_TIMEOUT = 15.0
 
 
-def _linked(path: Path) -> bool:
-    """Recognize symbolic links and Windows directory junctions.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Entry to inspect without following it.
-
-    Returns
-    -------
-    bool
-        Whether the entry is a link or junction.
-
-    """
-
-    return path.is_symlink() or path.is_junction()
-
-
 def _directory(path: Path) -> Path:
     """Create or verify an ordinary owned directory.
 
@@ -92,10 +75,10 @@ def _directory(path: Path) -> Path:
 
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise PluginManagementError(f"Linked plugin directory: {path}")
     path.mkdir(exist_ok=True)
-    if _linked(path) or not path.is_dir():
+    if is_linked(path) or not path.is_dir():
         raise PluginManagementError(f"Expected plugin directory: {path}")
     return path
 
@@ -120,7 +103,7 @@ def _try_lock(path: Path) -> int | None:
 
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise PluginManagementError(f"Linked plugin lock: {path}")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
@@ -205,7 +188,7 @@ def _active_leases(state: Path) -> bool:
     active = False
     leases = _directory(state / "leases")
     for path in sorted(leases.iterdir()):
-        if path.suffix != ".lease" or _linked(path) or not path.is_file():
+        if path.suffix != ".lease" or is_linked(path) or not path.is_file():
             raise PluginManagementError(f"Invalid runtime lease: {path}")
         if path == _LEASE_PATH and _LEASE_FD is not None:
             active = True

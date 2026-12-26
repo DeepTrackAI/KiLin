@@ -30,6 +30,7 @@ import math
 from pathlib import Path
 from typing import Final, TYPE_CHECKING
 
+from kilin._paths import is_linked
 from kilin.chat import USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.remembered import RememberedStore
@@ -150,7 +151,7 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
         if not str(destination).strip():
             raise ValueError("Choose a replay workspace.")
         path = Path(destination).expanduser()
-    if path.is_symlink() or path.is_junction():
+    if is_linked(path):
         raise ValueError("Replay comparison does not follow workspace links.")
     path = path.resolve()
     if path == root or path.parent != root.parent:

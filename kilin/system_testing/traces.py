@@ -31,7 +31,7 @@ import os
 from pathlib import Path
 
 from kilin._json import unique_keys
-from kilin._paths import workspace_child_path
+from kilin._paths import is_linked, workspace_child_path
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
     CONFIGURATION_EVENT,
@@ -448,7 +448,7 @@ def _trace_paths(recording: Recording) -> list[str]:
         dirs.sort()
         for name in sorted(dirs):
             child = Path(parent) / name
-            if child.is_symlink() or child.is_junction():
+            if is_linked(child):
                 recording.issue("trace.discovery", "Linked trace directory.",
                                 child.relative_to(root).as_posix())
                 dirs.remove(name)

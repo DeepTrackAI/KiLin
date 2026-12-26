@@ -218,6 +218,7 @@ from kilin._instructions import (
     parse_conditional_prompts,
 )
 from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin.defaults import (
     load_defaults_section,
     require_default_bool,
@@ -1954,7 +1955,7 @@ def _runtime_catalog() -> dict[str, _ProjectTypeRecord]:
                 user_dir = _ensure_runtime() / "project_types"
                 rejected = []
                 try:
-                    if user_dir.is_symlink() or user_dir.is_junction():
+                    if is_linked(user_dir):
                         raise ValueError("Linked project types directory.")
                     # Access failures remain inspectable rather than
                     # hiding other types.

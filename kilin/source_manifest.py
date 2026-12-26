@@ -51,6 +51,7 @@ from typing import Iterator, Literal, TypeAlias
 import warnings
 
 from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin._source_discovery import (
     DiscoveryDiagnostic, SourceDiscovery, detector_versions,
     reconcile_discovery,
@@ -491,7 +492,7 @@ def _selected(project: QAProject) -> tuple[str, ...]:
         current = root
         for part in name.split("/"):
             current = current / part
-            if current.is_symlink() or current.is_junction():
+            if is_linked(current):
                 raise ValueError(f"Linked selected source: {name!r}.")
         if (not current.is_file()
                 or not current.resolve(strict=True).is_relative_to(root)):

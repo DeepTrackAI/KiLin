@@ -108,7 +108,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
 
-from kilin._paths import relative_posix_path
+from kilin._paths import is_linked, relative_posix_path
 from kilin.defaults import (
     load_defaults_section,
     require_default_strings,
@@ -563,11 +563,8 @@ def scan_repository(
         folder = pending.pop()
         relative_folder = folder.relative_to(root).as_posix()
         try:
-            unsafe = (
-                folder.is_symlink()
-                or folder.is_junction()
-                or not folder.resolve().is_relative_to(root)
-            )
+            unsafe = (is_linked(folder)
+                      or not folder.resolve().is_relative_to(root))
             if unsafe:
                 rows.append(
                     _entry_row(
@@ -766,7 +763,7 @@ def build_repository_manifest(
         current = root
         for part in PurePosixPath(relative).parts:
             current = current / part
-            if current.is_symlink() or current.is_junction():
+            if is_linked(current):
                 raise ValueError(f"Linked selected source: {relative}")
         if not path.resolve().is_relative_to(root):
             raise ValueError("Selected source escaped its root.")

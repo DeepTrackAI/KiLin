@@ -34,6 +34,7 @@ import json
 from pathlib import Path
 
 from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.trace_logging import NullTraceLogger, TraceSink
@@ -62,9 +63,7 @@ def _path(root: str | Path, *, writing: bool = False) -> Path:
     if writing and not (root / "profile.ini").is_file():
         raise ValueError("LLM settings require an existing project.")
     path = root / LLM_SETTINGS_FILE
-    if path.is_symlink() or path.is_junction() or (
-        path.exists() and not path.is_file()
-    ):
+    if is_linked(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Invalid LLM settings file: {path}")
     return path
 
@@ -302,7 +301,7 @@ def write_llm_overrides(
         raise ValueError("LLM overrides must be a mapping.")
     path = _path(root, writing=True)
     owner = ConversationFileLock(path)
-    if owner.lock_path.is_symlink() or owner.lock_path.is_junction():
+    if is_linked(owner.lock_path):
         raise ValueError("Invalid LLM settings lock path.")
     with owner:
         data = read_llm_settings(root)
@@ -387,7 +386,7 @@ def initialize_llm_settings(root: str | Path, data: object) -> None:
         return
     path = _path(root, writing=True)
     owner = ConversationFileLock(path)
-    if owner.lock_path.is_symlink() or owner.lock_path.is_junction():
+    if is_linked(owner.lock_path):
         raise ValueError("Invalid LLM settings lock path.")
     with owner:
         if path.exists():

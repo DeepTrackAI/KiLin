@@ -27,6 +27,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Final
 
+from kilin._paths import is_linked
+
 from ._filesystem import is_incidental_metadata
 from ._inspection import inspection_suffix
 from .traces import TraceEvent, read_json, safe_path
@@ -153,7 +155,7 @@ def publish_receipt(original: Path, report: ValidationReport,
     """
     report.raise_for_errors()
     original = Path(original)
-    if original.is_symlink() or original.is_junction():
+    if is_linked(original):
         raise ValueError("Reference must not be a symbolic link.")
     if (not isinstance(coverage, list) or
             any(not isinstance(item, str) for item in coverage)):
@@ -161,7 +163,7 @@ def publish_receipt(original: Path, report: ValidationReport,
     if report.workspace != original.resolve():
         raise ValueError("Receipt must describe this validated reference.")
     target = receipt_path(original)
-    if target.exists() or target.is_symlink() or target.is_junction():
+    if target.exists() or is_linked(target):
         raise FileExistsError(target)
     data = {"format_version": REFERENCE_RECEIPT_FORMAT_VERSION,
             "reference": original.name,
@@ -206,12 +208,10 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
     if not original.name.endswith("_original"):
         return {"status": "unavailable"}
     path = receipt_path(original)
-    if not (path.exists() or path.is_symlink() or path.is_junction()):
+    if not (path.exists() or is_linked(path)):
         return {"status": "unavailable"}
     try:
-        if (original.is_symlink() or original.is_junction()
-                or path.is_symlink() or path.is_junction()
-                or not path.is_file()):
+        if is_linked(original) or is_linked(path) or not path.is_file():
             raise ValueError(f"Nonregular receipt: {path}")
         data = read_json(path.parent, path.name)
         if (type(data["format_version"]) is not int or

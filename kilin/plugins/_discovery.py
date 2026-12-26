@@ -34,6 +34,7 @@ import sys
 from types import CodeType, ModuleType
 
 from kilin._json import unique_keys
+from kilin._paths import is_linked
 
 __all__ = ["ToolPluginInfo"]
 
@@ -132,8 +133,7 @@ def _package_digest(directory: Path) -> str:
         root = Path(folder)
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for name in dirs:
-            if ((root / name).is_symlink()
-                    or (root / name).is_junction()):
+            if is_linked(root / name):
                 raise ValueError(f"Linked plugin directory: {root / name}")
         for name in names:
             path = root / name
@@ -173,8 +173,7 @@ def _check_package(directory: Path) -> Path:
 
     if not re.fullmatch(r"[a-z][a-z0-9_]*", directory.name):
         raise ValueError(f"Invalid tool package ID: {directory.name!r}.")
-    if (directory.is_symlink() or directory.is_junction()
-            or not directory.is_dir()):
+    if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a regular plugin directory: {directory}")
     directory = directory.resolve()
     initial = directory / "__init__.py"

@@ -33,6 +33,7 @@ import re
 import unicodedata
 
 from kilin._model_completion import strip_thinking
+from kilin._paths import is_linked
 
 from ._filesystem import is_incidental_metadata
 from .timeline import TimelineOperation
@@ -1145,7 +1146,7 @@ def inventory(root: Path, directory: str, *,
                 dirs.sort()
                 for name in list(dirs):
                     child = Path(parent) / name
-                    if child.is_symlink() or child.is_junction():
+                    if is_linked(child):
                         dirs.remove(name)
                         issues.append(f"Linked directory: {child}")
                 for name in sorted(names):
