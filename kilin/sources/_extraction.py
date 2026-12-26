@@ -51,12 +51,6 @@ OcrMode = Literal["off", "auto", "force"]
 OCR_MODES = ("off", "auto", "force")
 _OCR_UNAVAILABLE_PREFIX = "OCR unavailable: "
 _PAGE_FAILURE_PREFIX = re.compile(r"^OCR failed on page [1-9][0-9]*: ")
-# Earlier extractions did not label initialization failures separately.
-_LEGACY_RUNTIME_ERRORS = (
-    "No module named ", "import of ", "No package metadata was found for ",
-    "Local OCR model missing:", "Local OCR model checksum mismatch:",
-    "Local OCR recognition dictionary is missing.",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,24 +205,11 @@ def _classify_page_diagnostic(
 
     cause = _PAGE_FAILURE_PREFIX.sub("", message, count=1)
     if cause.startswith(_OCR_UNAVAILABLE_PREFIX):
-        cause = cause[len(_OCR_UNAVAILABLE_PREFIX):]
-        # Merge a known installation failure with matching legacy records.
-        stage, _, reason = cause.partition(": ")
-        if stage in ("PDF renderer", "Recognition engine") and (
-            reason.startswith(_LEGACY_RUNTIME_ERRORS)
-            or (reason.startswith("RapidOCR ")
-                and reason.endswith(" is required."))
-        ):
-            cause = reason
-        return "environment", "error", cause
-    if _PAGE_FAILURE_PREFIX.match(message) and (
-        cause.startswith(_LEGACY_RUNTIME_ERRORS)
-        or (cause.startswith("RapidOCR ") and cause.endswith(" is required."))
-    ):
-        return "environment", "error", cause
+        return ("environment", "error",
+                cause.removeprefix(_OCR_UNAVAILABLE_PREFIX))
     if message == "OCR recognized no text.":
         return "page", "info" if document_has_text else "warning", message
-    if _PAGE_FAILURE_PREFIX.match(message):
+    if cause != message:
         return "page", "error", cause
     return "page", "warning", message
 

@@ -312,16 +312,14 @@ class TestNewReaders(unittest.TestCase):
 
 class TestSourceExtractionReport(unittest.TestCase):
 
-    def test_legacy_missing_renderer_is_one_shared_failure(self):
+    def test_missing_renderer_is_one_shared_failure(self):
         sources = []
         # 46 pages of nine PDFs, all without the package that draws pages.
         for name, count in zip("abcdefghi", (2, 1, 2, 5, 8, 2, 20, 3, 3)):
             records = tuple(PdfPageExtraction(
                 page, "empty", diagnostic=(
-                    f"OCR failed on page {page}: "
-                    + ("OCR unavailable: PDF renderer: " if name == "i"
-                       else "")
-                    + "No module named 'pypdfium2'"
+                    f"OCR failed on page {page}: OCR unavailable: "
+                    "PDF renderer: No module named 'pypdfium2'"
                 ),
             ) for page in range(1, count + 1))
             sources.append(SourceFile(Path(name + ".pdf"),
@@ -332,8 +330,8 @@ class TestSourceExtractionReport(unittest.TestCase):
         groups = report["environment_diagnostics"]
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0], {
-            "message": "No module named 'pypdfium2'", "severity": "error",
-            "page_count": 46, "sources": [
+            "message": "PDF renderer: No module named 'pypdfium2'",
+            "severity": "error", "page_count": 46, "sources": [
                 {"path": source.path.as_posix(),
                  "pages": [record.page for record in source.pdf_pages]}
                 for source in sources

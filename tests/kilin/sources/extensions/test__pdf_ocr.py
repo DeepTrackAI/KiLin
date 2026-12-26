@@ -271,7 +271,7 @@ class TestBatchOcrRuntime(unittest.TestCase):
                 report = _source_extraction_report(sources)
                 self.assertEqual(report["page_diagnostics"], [])
                 self.assertEqual(report["environment_diagnostics"], [{
-                    "message": "No module named 'pypdfium2'",
+                    "message": "PDF renderer: No module named 'pypdfium2'",
                     "severity": "error", "page_count": 4, "sources": [
                         {"path": "a.pdf", "pages": [1, 2]},
                         {"path": "b.pdf", "pages": [1, 2]},
