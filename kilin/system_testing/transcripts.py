@@ -93,6 +93,7 @@ from kilin.conversation_format import (
 from kilin.regeneration import REPLACES_FIELD
 
 from .timeline import QUESTION_KINDS
+from .traces import TRACES
 from .transcript_comments import Target, load_reviews, review_targets
 
 __all__ = [
@@ -249,7 +250,7 @@ def load_chats(original: Path) -> list[Chat]:
 
     """
 
-    traces = original / "logs" / "traces"
+    traces = original / TRACES
     chats = []
     for path in sorted(traces.glob("**/conversation_*.json")):
         try:

@@ -33,11 +33,11 @@ import re
 import unicodedata
 
 from kilin._model_completion import strip_thinking
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 
 from ._filesystem import file_identity, is_incidental_metadata
 from .timeline import TimelineOperation
-from .traces import TraceEvent, safe_path
+from .traces import TraceEvent
 
 __all__ = []
 
@@ -1176,7 +1176,7 @@ def inventory(root: Path, directory: str, *,
         issues.append(str(error))
 
     try:
-        path = safe_path(root, directory)
+        path = workspace_child_path(root, directory)
         exists = path.exists()
         if exists and not path.is_dir():
             raise ValueError(f"Not a directory: {directory}")
@@ -1192,7 +1192,7 @@ def inventory(root: Path, directory: str, *,
                     child = Path(parent) / name
                     relative = child.relative_to(root).as_posix()
                     try:
-                        safe_path(root, relative)
+                        workspace_child_path(root, relative)
                         if not child.is_file():
                             raise ValueError(f"Nonregular file: {relative}")
                         if is_incidental_metadata(child, relative, recorded):

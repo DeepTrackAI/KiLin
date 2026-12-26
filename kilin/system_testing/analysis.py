@@ -47,7 +47,7 @@ from kilin._paths import is_linked
 
 from ._comparison_report import write_artifacts
 from .comparison import COMPARISON_FORMAT_VERSION
-from .traces import read_recording
+from .traces import PROJECT_TRACE, TRACES, read_recording
 
 __all__ = [
     "load_report", "discover_reports", "overview", "batch_overview",
@@ -952,7 +952,7 @@ def _local_trace_data(root):
         return empty
     try:
         root = Path(root)
-        trace_dir = root / "logs" / "traces"
+        trace_dir = root / TRACES
         if (is_linked(root) or is_linked(root / "logs")
                 or is_linked(trace_dir) or not trace_dir.is_dir()):
             raise ValueError("Local trace directory unavailable.")
@@ -1836,7 +1836,7 @@ def _trace_index(root, relative, cache):
         cache[recording_key] = _local_trace_data(root)
     local = cache[recording_key]
     index = {}
-    paths = {relative, "logs/traces/project.json"}
+    paths = {relative, PROJECT_TRACE}
     sequences = {event.sequence for event in local["events"]
                  if event.path in paths}
     # Keep competing allocations even in another conversation: a project

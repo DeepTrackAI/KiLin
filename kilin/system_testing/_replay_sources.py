@@ -23,13 +23,12 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 from kilin.repository import _manifest_files
 from kilin.workspace import _hash_file
 
 from ._filesystem import is_incidental_metadata, raise_error
 from .timeline import TimelineOperation, one
-from .traces import safe_path
 
 __all__ = []
 
@@ -148,7 +147,7 @@ class SourceReplay:
             data = event.details
             original = data["source"]
             managed = data["workspace_path"]
-            path = safe_path(self.root, managed)
+            path = workspace_child_path(self.root, managed)
             if (not managed.startswith("sources/")
                     or len(Path(managed).parts) != 2
                     or original in self._origins
@@ -162,7 +161,9 @@ class SourceReplay:
             elif data["kind"] == "folder" and path.is_dir():
                 selected = list(selected)
                 for name in selected:
-                    if not safe_path(self.root, f"{managed}/{name}").is_file():
+                    retained = workspace_child_path(
+                        self.root, f"{managed}/{name}")
+                    if not retained.is_file():
                         raise ValueError(f"Missing retained file: {name}")
             else:
                 raise ValueError(f"Missing retained source: {managed}")
@@ -225,7 +226,7 @@ class SourceReplay:
                     raise ValueError("Unsupported synchronization decision.")
                 # Preserve a keep only when that unimported source is still
                 # represented in the final snapshot. Never invent a file.
-                retained = safe_path(self.root, path)
+                retained = workspace_child_path(self.root, path)
                 relative = path.removeprefix("sources/")
                 if (path.startswith("sources/") and retained.is_file()
                         and relative not in self._manifest
@@ -264,7 +265,7 @@ class SourceReplay:
         if op.start_sequence not in self.commands:
             return
         expected = self.commands[op.start_sequence].manifest
-        root = safe_path(destination, "sources")
+        root = workspace_child_path(destination, "sources")
         if not root.is_dir():
             raise ValueError("Replay has no managed source directory.")
         found = set()
@@ -284,7 +285,7 @@ class SourceReplay:
                              f"missing={sorted(set(expected) - found)}, "
                              f"extra={sorted(found - set(expected))}.")
         for relative, record in expected.items():
-            path = safe_path(root, relative)
+            path = workspace_child_path(root, relative)
             if (path.stat().st_size != record["size_bytes"]
                     or _hash_file(path) != record["sha256"]):
                 raise ValueError(f"Replay source content differs: {relative}")

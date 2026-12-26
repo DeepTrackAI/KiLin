@@ -87,7 +87,7 @@ from .replay import _Runner
 from .timeline import (
     QUESTION_KINDS, TimelineOperation, build_timeline, one,
 )
-from .traces import Recording, read_recording
+from .traces import TRACES, Recording, read_recording
 from .validation import validate_recording
 
 if TYPE_CHECKING:
@@ -97,7 +97,6 @@ __all__ = [
     "QuestionRepeat", "repeat_question", "repeat_questions", "repeat_report",
 ]
 
-_TRACES = "logs/traces"
 _PROFILES = {CONFIGURATION_EVENT: "profile",
              "project.configuration.saved": "effective"}
 _NAMES = ("gui.conversation.catalog.opened", "gui.conversation.create.result",
@@ -504,7 +503,7 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
                                                               "memory")]
 
     copytree(reference.root, copy, ignore=skipped)
-    traces = copy / _TRACES
+    traces = copy / TRACES
     traces.mkdir(parents=True)
     chats = _chats_before(reference, op)
     owners = {}

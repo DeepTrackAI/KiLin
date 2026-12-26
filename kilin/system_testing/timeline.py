@@ -26,7 +26,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
-from .traces import Recording, TraceEvent
+from .traces import PROJECT_TRACE, Recording, TraceEvent
 
 __all__ = ["QUESTION_KINDS", "TimelineOperation", "build_timeline"]
 
@@ -48,7 +48,6 @@ _SPANS = {
     "gui.conversation.memory.sync": "sync_memory",
     "project.source_cards.regenerate": "regenerate_source_cards",
 }
-_PROJECT = "logs/traces/project.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,7 +273,7 @@ def _relocations(recording: Recording,
                       and e.details.get("scope") == "project"]
             if (len(starts) != 1 or _historical_directory(
                     starts[0].details.get("output_path")) !=
-                    destination / "logs" / "traces" / "project.json"):
+                    destination / PROJECT_TRACE):
                 raise ValueError("Relocation project trace path differs.")
             lower = operations[i - 2].end_sequence
             upper = (operations[i + 1].start_sequence
@@ -293,7 +292,8 @@ def _relocations(recording: Recording,
             identity = request.details.get("rename_id")
             if (not isinstance(identity, str) or not identity or
                     identity in identities or
-                    request.path != _PROJECT or result.path != _PROJECT or
+                    request.path != PROJECT_TRACE or
+                    result.path != PROJECT_TRACE or
                     not lower < request.sequence < close.start_sequence <
                     op.start_sequence <= op.end_sequence <
                     result.sequence < upper or
@@ -405,7 +405,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
                         (start.span_id, prefix + suffix), [])
                     if e.path == start.path and e.sequence > start.sequence]
             end = ends[0] if len(ends) == 1 else None
-            if (kind in QUESTION_KINDS) == (start.path == _PROJECT):
+            if (kind in QUESTION_KINDS) == (start.path == PROJECT_TRACE):
                 recording.issue("command.scope", "Command in wrong trace.",
                                 start.path, start.sequence)
             if kind == "open_project":
@@ -471,8 +471,8 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         if (len(suffix) != 2 or suffix[0] not in (
                 "inspect", "preview", "apply", "initialize", "reconcile")
                 or suffix[1] not in ("requested", "completed", "failed")
-                or event.path != _PROJECT or not isinstance(identifier, str)
-                or not identifier):
+                or event.path != PROJECT_TRACE
+                or not isinstance(identifier, str) or not identifier):
             recording.issue("command.scope", "Invalid semantic command.",
                             event.path, event.sequence)
             continue
@@ -521,7 +521,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
     # is not a replay operation. Never use its historical absolute path as
     # an input to the replay writer.
     for event in by_type.get("project.llm_settings.changed", []):
-        if event.path != _PROJECT:
+        if event.path != PROJECT_TRACE:
             recording.issue("command.scope", "LLM save in wrong trace.",
                             event.path, event.sequence)
         add("save_llm_settings", event, event, {

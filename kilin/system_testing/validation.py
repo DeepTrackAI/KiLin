@@ -34,7 +34,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import kilin
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_format import validate_conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -64,12 +64,11 @@ from .timeline import (
     one,
 )
 from .traces import (
-    Recording, TraceEvent, ValidationIssue, read_json, safe_path,
+    Recording, TraceEvent, ValidationIssue, _require, read_json,
 )
 
 __all__ = ["ValidationReport", "InvalidRecordingError", "validate_recording"]
 
-_PROJECT = "logs/traces/project.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,26 +144,6 @@ class InvalidRecordingError(ValueError):
         first = report.issues[0]
         super().__init__(f"Invalid recording ({len(report.issues)} issues): "
                          f"{first.code}: {first.message}")
-
-
-def _require(condition: bool, message: str) -> None:
-    """Require a recorded invariant without relying on Python assertions.
-
-    Parameters
-    ----------
-    condition: bool
-        Checked recording invariant.
-    message: str
-        Explanation if the check fails.
-
-    Raises
-    ------
-    ValueError
-        If the condition is false.
-
-    """
-    if not condition:
-        raise ValueError(message)
 
 
 def _text(value: object) -> str:
@@ -448,7 +427,7 @@ class _SourceHistory:
         _require(destination.startswith("sources/") and
                  len(destination.split("/")) == 2,
                  "Invalid managed source destination.")
-        safe_path(self.root, destination)
+        workspace_child_path(self.root, destination)
         _require(source not in self.copied[batch], "Duplicate source copy.")
         self.copied[batch].add(source)
         previous = self.origins.get(source)
@@ -476,7 +455,7 @@ class _SourceHistory:
                      "/" not in (copied + preserved)[0],
                      "Direct import must identify exactly one file.")
         for relative in copied + preserved:
-            safe_path(self.root, f"sources/{relative}")
+            workspace_child_path(self.root, f"sources/{relative}")
             path = (destination if kind == "file" else
                     f"{destination}/{relative}")
             identity = (source, kind, relative)
@@ -514,7 +493,7 @@ class _SourceHistory:
         _require(kind == "folder" and data.get("kind") == kind
                  and path == f"{destination}/{relative}",
                  "Sync destination differs from original source ownership.")
-        safe_path(self.root, path)
+        workspace_child_path(self.root, path)
         _require(path not in self.files, "Sync overwrites a recorded source.")
         self.files[path] = (original, kind, relative)
         self.copied[batch].add(path)
@@ -531,7 +510,7 @@ class _SourceHistory:
         if set(self.batches) != self.completed:
             recording.issue("batch.incomplete", "Unfinished source batch.")
         try:
-            path = safe_path(self.root, "sources.json")
+            path = workspace_child_path(self.root, "sources.json")
             if path.exists() or self.origins:
                 raw = read_json(self.root, "sources.json")
                 _require(type(raw.get("version")) is int and
@@ -558,7 +537,7 @@ class _SourceHistory:
             recording.issue("source.inventory", str(error), "sources.json")
         found = set()
         try:
-            directory = safe_path(self.root, "sources")
+            directory = workspace_child_path(self.root, "sources")
             _require(directory.is_dir(), "Missing managed source directory.")
             for parent, dirs, files in os.walk(directory, onerror=raise_error):
                 dirs.sort()
@@ -586,7 +565,7 @@ class _SourceHistory:
             recording.issue("source.discovery", str(error), "sources")
         for relative in sorted(self.files):
             try:
-                path = safe_path(self.root, relative)
+                path = workspace_child_path(self.root, relative)
                 _require(path.is_file(), "Missing retained source file.")
                 expected = self.hashes.get(relative)
                 _require(expected is not None,
@@ -701,7 +680,7 @@ class _ConversationHistory:
         _require(identifier not in self.conversations,
                  "Conversation identity reused for a new record.")
         path = _text(data.get("path"))
-        safe_path(self.recording.root, path)
+        workspace_child_path(self.recording.root, path)
         _require(Path(path).parent.as_posix() == "logs/traces" and
                  Path(path).name.startswith("conversation_") and
                  path.endswith(".json"), "Invalid conversation path.")
@@ -965,7 +944,7 @@ class _ConversationHistory:
                  result.get("deleted_active") is (identifier == previous),
                  "Invalid deletion result.")
         archive = _text(result.get("archived_path"))
-        safe_path(self.recording.root, archive)
+        workspace_child_path(self.recording.root, archive)
         _require(Path(archive).parent.as_posix() == "logs/traces/.deleted",
                  "Invalid archive location.")
         item.path, item.deleted = archive, True
@@ -1267,7 +1246,8 @@ class _ConversationHistory:
             recording.issue("conversation.missing", f"Missing {identifier}.",
                             self.conversations[identifier].path)
         try:
-            feedback = safe_path(recording.root, "memory/feedback.json")
+            feedback = workspace_child_path(recording.root,
+                                            "memory/feedback.json")
             if feedback.exists():
                 read_json(recording.root, "memory/feedback.json")
             snapshot = FeedbackStore(recording.root).load()
@@ -1749,8 +1729,8 @@ def _configuration_checks(recording: Recording,
             recording.issue("configuration.history", str(error),
                             event.path, event.sequence)
     try:
-        profile_path = safe_path(recording.root, "profile.ini")
-        safe_path(recording.root, "sources")
+        profile_path = workspace_child_path(recording.root, "profile.ini")
+        workspace_child_path(recording.root, "sources")
         parser = ConfigParser(interpolation=None)
         with profile_path.open(encoding="utf-8") as stream:
             parser.read_file(stream)
@@ -1779,7 +1759,8 @@ def _configuration_checks(recording: Recording,
         # Explicit behavior changes are not supported during reference
         # preparation. Its revision identifies the saved overrides, not
         # current package defaults, which are allowed to evolve.
-        behavior = safe_path(recording.root, "project_behavior.json")
+        behavior = workspace_child_path(recording.root,
+                                        "project_behavior.json")
         _require(not behavior.exists() or behavior.is_file(),
                  "Invalid saved behavior file.")
         revision = sha256(behavior.read_bytes() if behavior.is_file()
@@ -1792,7 +1773,8 @@ def _configuration_checks(recording: Recording,
         _require(override_revision(read_llm_settings(recording.root)) ==
                  override_revision(configuration.get("llm_settings", {})),
                  "Saved LLM overrides differ from recorded configuration.")
-        overrides = safe_path(recording.root, "source_card_sources.json")
+        overrides = workspace_child_path(recording.root,
+                                         "source_card_sources.json")
         _require(not overrides.exists(),
                  "Per-source card overrides are not recorded replay inputs.")
     except (OSError, ValueError, TypeError, KeyError, AttributeError,

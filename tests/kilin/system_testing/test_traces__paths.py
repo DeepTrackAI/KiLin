@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin.system_testing.traces import Recording, _trace_paths, safe_path
+from kilin._paths import workspace_child_path
+from kilin.system_testing.traces import Recording, _trace_paths
 
 
 class TestTracePaths(unittest.TestCase):
@@ -22,15 +23,15 @@ class TestTracePaths(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
 
-    def test_safe_path_rejects_nonportable_components(self) -> None:
+    def test_nonportable_components_are_rejected(self) -> None:
         for relative in (
             "logs/C:trace.json", "logs/NUL.json", "logs/part. /trace.json",
             "logs/a?b.json", "logs/../trace.json", "/logs/trace.json",
         ):
             with self.subTest(relative=relative):
                 with self.assertRaises(ValueError):
-                    safe_path(self.root, relative)
-        self.assertEqual(safe_path(self.root, "logs/new.json"),
+                    workspace_child_path(self.root, relative)
+        self.assertEqual(workspace_child_path(self.root, "logs/new.json"),
                          self.root / "logs/new.json")
 
     def test_trace_discovery_prunes_junction_before_descent(self) -> None:
@@ -41,7 +42,8 @@ class TestTracePaths(unittest.TestCase):
         with patch.object(Path, "is_junction", autospec=True,
                           side_effect=lambda path: path == linked):
             with self.assertRaisesRegex(ValueError, "Linked workspace"):
-                safe_path(self.root, "logs/traces/linked/private.json")
+                workspace_child_path(self.root,
+                                     "logs/traces/linked/private.json")
             self.assertEqual(_trace_paths(recording), [])
         self.assertEqual(recording.issues[0].code, "trace.discovery")
 
@@ -56,7 +58,7 @@ class TestTracePaths(unittest.TestCase):
 
         with patch.object(Path, "resolve", escaped):
             with self.assertRaisesRegex(ValueError, "escaped its root"):
-                safe_path(self.root, "logs/trace.json")
+                workspace_child_path(self.root, "logs/trace.json")
 
     @unittest.skipUnless(os.name == "nt", "Windows junction fixture")
     def test_real_windows_junction_is_not_followed(self) -> None:
@@ -72,7 +74,7 @@ class TestTracePaths(unittest.TestCase):
         self.addCleanup(linked.rmdir)
         self.assertTrue(linked.is_junction())
         with self.assertRaisesRegex(ValueError, "Linked workspace"):
-            safe_path(workspace, "logs/traces/linked/private.json")
+            workspace_child_path(workspace, "logs/traces/linked/private.json")
         self.assertEqual(_trace_paths(Recording(workspace)), [])
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "{}")
 

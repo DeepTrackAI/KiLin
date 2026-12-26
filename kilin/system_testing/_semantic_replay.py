@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 from kilin._source_manifest import (
     SourceManifest, canonical_path, parse_manifest,
 )
+from kilin._paths import workspace_child_path
 from kilin.repository import _manifest_files
 from kilin.source_manifest import (
     SOURCE_MANIFEST_FILE, SourceManifestSnapshot, _read_manifest_file,
@@ -38,11 +39,10 @@ from kilin.source_manifest import (
 from .timeline import (
     QUESTION_KINDS, _historical_directory, _opening_directory,
 )
-from .traces import safe_path
+from .traces import PROJECT_TRACE, Recording, _require
 
 if TYPE_CHECKING:
     from .timeline import TimelineOperation
-    from .traces import Recording
 
 __all__ = []
 
@@ -50,7 +50,6 @@ PREFIX = "gui.source_organization."
 OBSERVED = PREFIX + "observed"
 COMMITTED = "source_organization.committed"
 RECONCILED = "source_organization.reconciled"
-PROJECT_TRACE = "logs/traces/project.json"
 _OPERATIONS = {
     "inspect": set(), "initialize": set(), "reconcile": set(),
     "apply": {"preview_id"},
@@ -58,26 +57,6 @@ _OPERATIONS = {
                 "adopt_type_defaults", "role_mapping", "relation_mapping",
                 "adopt_detector_versions"},
 }
-
-
-def _require(condition: bool, message: str) -> None:
-    """Reject an incomplete or inconsistent semantic observation.
-
-    Parameters
-    ----------
-    condition: bool
-        Required invariant.
-    message: str
-        Diagnostic for a violated invariant.
-
-    Raises
-    ------
-    ValueError
-        If the condition is false.
-
-    """
-    if not condition:
-        raise ValueError(message)
 
 
 def _snapshot(data: dict) -> SourceManifestSnapshot:
@@ -545,8 +524,8 @@ def validate_semantic_history(recording: Recording,
                          "index checkpoint or command boundary.")
         _require(state is not None and selected == indexed,
                  "Semantic history has no final physical index checkpoint.")
-        saved = _read_manifest_file(safe_path(recording.root,
-                                              SOURCE_MANIFEST_FILE))
+        saved = _read_manifest_file(workspace_child_path(recording.root,
+                                                         SOURCE_MANIFEST_FILE))
         _require(saved == state,
                  "Saved source organization differs from recorded history.")
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:

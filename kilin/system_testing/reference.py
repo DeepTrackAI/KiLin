@@ -26,14 +26,14 @@ import json
 from pathlib import Path
 from typing import Final
 
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 from kilin.atomic_writes import atomic_create_text
 
 from ._filesystem import (
     file_identity, is_incidental_metadata, raise_error,
 )
 from ._inspection import inspection_suffix
-from .traces import TraceEvent, read_json, safe_path
+from .traces import TraceEvent, read_json
 from .validation import ValidationReport
 
 __all__ = [
@@ -128,7 +128,7 @@ def _artifacts(original: Path) -> dict[str, str]:
     """
     files = {}
     for folder in ("sources", "templates", "outputs"):
-        root = safe_path(original, folder)
+        root = workspace_child_path(original, folder)
         if not root.is_dir():
             raise ValueError(f"Expected a real artifact directory: {root}")
         # Inspect children before descent; recursive globbing can enumerate
@@ -137,7 +137,7 @@ def _artifacts(original: Path) -> dict[str, str]:
             folders.sort()
             for name in sorted(folders + names):
                 relative = (directory / name).relative_to(original).as_posix()
-                path = safe_path(original, relative)
+                path = workspace_child_path(original, relative)
                 if path.is_dir():
                     continue
                 if not path.is_file():

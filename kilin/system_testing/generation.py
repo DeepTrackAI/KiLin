@@ -24,13 +24,12 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 from kilin.llm import read_llm_overrides, write_llm_overrides
 
 from .experiment import Experiment
 from .reference import publish_receipt, receipt_path
 from .timeline import QUESTION_KINDS
-from .traces import safe_path
 
 __all__ = ["Recorder", "generate_reference", "check_output",
            "reference_overview"]
@@ -618,7 +617,7 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
         ):
             return False
         try:
-            location = safe_path(directory, relative)
+            location = workspace_child_path(directory, relative)
             return location.is_file() and location.stat().st_size > 0
         except (ValueError, OSError):
             return False

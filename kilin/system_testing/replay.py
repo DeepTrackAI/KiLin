@@ -45,7 +45,7 @@ from ._semantic_replay import compare_semantics
 from .timeline import (
     QUESTION_KINDS, TimelineOperation, build_timeline, one,
 )
-from .traces import read_recording
+from .traces import _require, read_recording
 from .validation import ValidationReport
 
 if TYPE_CHECKING:
@@ -159,26 +159,6 @@ class ReplayError(RuntimeError):
         self.validation = validation
         where = f" at original sequence {sequence}" if sequence else ""
         super().__init__(f"Replay failed{where}: {message}")
-
-
-def _require(condition: bool, message: str) -> None:
-    """Enforce a replay outcome instead of silently changing its history.
-
-    Parameters
-    ----------
-    condition: bool
-        Required replay invariant.
-    message: str
-        Explanation on divergence.
-
-    Raises
-    ------
-    ValueError
-        If the condition is false.
-
-    """
-    if not condition:
-        raise ValueError(message)
 
 
 def _destination(reference: Path, destination: str | Path | None) -> Path:

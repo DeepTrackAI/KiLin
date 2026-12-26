@@ -34,14 +34,14 @@ from tempfile import mkdtemp
 from typing import Final, TYPE_CHECKING
 
 import kilin
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
 from kilin.atomic_writes import atomic_create_text
 
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
 from .reference import _prefix_digest
 from .replay import ProgressCallback, ReplayError, ReplayResult
-from .traces import read_json, safe_path
+from .traces import read_json
 from .validation import ValidationReport
 
 if TYPE_CHECKING:
@@ -225,7 +225,7 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
     """
     workspace = Path(workspace)
     try:
-        path = safe_path(workspace, _RECEIPT)
+        path = workspace_child_path(workspace, _RECEIPT)
         if not path.exists():
             return {"status": "unavailable"}
         data = read_json(workspace, _RECEIPT)
@@ -415,7 +415,8 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
             result.validation), finished_at_utc=datetime.now(
                 timezone.utc).isoformat())
         try:
-            atomic_create_text(safe_path(target, _RECEIPT), json.dumps(
+            receipt = workspace_child_path(target, _RECEIPT)
+            atomic_create_text(receipt, json.dumps(
                 provenance, ensure_ascii=False, indent=2, allow_nan=False,
             ) + "\n")
         except (OSError, ValueError, TypeError) as error:

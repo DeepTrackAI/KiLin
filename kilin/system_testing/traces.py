@@ -52,6 +52,10 @@ from kilin.conversation_format import (
 
 __all__ = ["TraceEvent", "ValidationIssue", "Recording", "read_recording"]
 
+TRACES = "logs/traces"
+PROJECT_TRACE = f"{TRACES}/project.json"
+_COUNTER = f"{TRACES}/.sequence.json"
+
 
 @dataclass(frozen=True, slots=True)
 class ValidationIssue:
@@ -162,29 +166,24 @@ class Recording:
         self.issues.append(ValidationIssue(code, message, path, sequence))
 
 
-def safe_path(root: Path, relative: str) -> Path:
-    """Resolve a normalized relative path without following child links.
+def _require(condition: bool, message: str) -> None:
+    """Reject something recorded, or replayed, that does not fit.
 
     Parameters
     ----------
-    root: pathlib.Path
-        Resolved workspace root.
-    relative: str
-        Untrusted workspace-relative POSIX path.
-
-    Returns
-    -------
-    pathlib.Path
-        Safe child path, which need not exist.
+    condition: bool
+        What has to hold. Unlike ``assert``, it is checked in every run.
+    message: str
+        Explanation if it does not.
 
     Raises
     ------
     ValueError
-        If the path leaves the workspace, is not normalized, or goes through a
-        link.
+        If the condition is false.
 
     """
-    return workspace_child_path(root, relative)
+    if not condition:
+        raise ValueError(message)
 
 
 def _invalid_constant(value: str) -> None:
@@ -228,7 +227,7 @@ def read_json(root: Path, relative: str) -> dict:
         If the file cannot be read.
 
     """
-    path = safe_path(root, relative)
+    path = workspace_child_path(root, relative)
     if not path.is_file():
         raise ValueError(f"Missing or nonregular file: {relative}")
     with path.open(encoding="utf-8") as stream:
@@ -383,7 +382,7 @@ def _document(recording: Recording, path: str, payload: dict) -> None:
         Decoded trace document.
 
     """
-    project = path == "logs/traces/project.json"
+    project = path == PROJECT_TRACE
     if (type(payload.get("trace_format_version")) is not int
             or payload["trace_format_version"] != TRACE_FORMAT_VERSION
             or payload.get("sequence_scope") != "project"
@@ -457,7 +456,7 @@ def _trace_paths(recording: Recording) -> list[str]:
 
     """
     root = recording.root
-    directory = safe_path(root, "logs/traces")
+    directory = workspace_child_path(root, "logs/traces")
     if not directory.is_dir():
         raise ValueError("Missing trace directory.")
     paths = []
@@ -471,7 +470,7 @@ def _trace_paths(recording: Recording) -> list[str]:
             Directory traversal error.
 
         """
-        recording.issue("trace.discovery", str(error), "logs/traces")
+        recording.issue("trace.discovery", str(error), TRACES)
 
     for parent, dirs, files in os.walk(directory, onerror=on_error):
         dirs.sort()
@@ -483,11 +482,48 @@ def _trace_paths(recording: Recording) -> list[str]:
                 dirs.remove(name)
         for name in sorted(files):
             relative = (Path(parent) / name).relative_to(root).as_posix()
-            if name.lower().endswith(".json") and relative != (
-                "logs/traces/.sequence.json"
-            ):
+            if name.lower().endswith(".json") and relative != _COUNTER:
                 paths.append(relative)
     return sorted(paths)
+
+
+def _shares_sequence(events: list[TraceEvent], index: int) -> bool:
+    """Tell whether another event has the number of this one.
+
+    Parameters
+    ----------
+    events: list[TraceEvent]
+        Events sorted by their numbers.
+    index: int
+        Position of the event.
+
+    Returns
+    -------
+    bool
+        Whether a reference to this number would name more than one event.
+
+    """
+    number = events[index].sequence
+    return any(events[other].sequence == number
+               for other in (index - 1, index + 1) if 0 <= other < len(events))
+
+
+def _is_project_observation(event: TraceEvent) -> bool:
+    """Tell whether the project recorded an event, and not one of its turns.
+
+    Parameters
+    ----------
+    event: TraceEvent
+        Event that may hold a snapshot, or a reference to one.
+
+    Returns
+    -------
+    bool
+        False also for the end of a span.
+
+    """
+    return (event.path == PROJECT_TRACE and "turn_id" not in event.metadata
+            and event.location.endswith("/event"))
 
 
 def _resolve_configurations(recording: Recording) -> None:
@@ -521,15 +557,10 @@ def _resolve_configurations(recording: Recording) -> None:
                 )
             continue
         # A duplicate allocation cannot identify a unique reference target.
-        duplicate = (
-            (index > 0
-             and recording.events[index - 1].sequence == event.sequence)
-            or (index + 1 < len(recording.events)
-                and recording.events[index + 1].sequence == event.sequence)
-        )
+        duplicate = _shares_sequence(recording.events, index)
         try:
             if not compact:
-                if event.path == "logs/traces/project.json":
+                if event.path == PROJECT_TRACE:
                     if (not duplicate
                             and event.metadata.get("status") == "completed"
                             and "turn_id" not in event.metadata):
@@ -543,7 +574,7 @@ def _resolve_configurations(recording: Recording) -> None:
                 continue
             if duplicate:
                 raise ValueError("Ambiguous configuration event sequence.")
-            if (event.path != "logs/traces/project.json"
+            if (event.path != PROJECT_TRACE
                     or event.metadata.get("status") != "completed"
                     or "turn_id" in event.metadata):
                 raise ValueError(
@@ -581,17 +612,9 @@ def _resolve_semantic_snapshots(recording: Recording) -> None:
         compact = SEMANTIC_SNAPSHOT_REFERENCE in event.details
         if kind not in SEMANTIC_SNAPSHOT_EVENTS and not compact:
             continue
-        duplicate = (
-            (index > 0
-             and recording.events[index - 1].sequence == event.sequence)
-            or (index + 1 < len(recording.events)
-                and recording.events[index + 1].sequence == event.sequence)
-        )
-        project = (event.path == "logs/traces/project.json"
-                   and "turn_id" not in event.metadata
-                   and event.location.endswith("/event"))
-        eligible = (project and not duplicate
-                    and event.metadata.get("status") == "completed")
+        project = _is_project_observation(event)
+        eligible = (project and event.metadata.get("status") == "completed"
+                    and not _shares_sequence(recording.events, index))
         if not compact:
             if project and SOURCE_SNAPSHOT_REFERENCE not in event.details:
                 latest = None
@@ -638,17 +661,9 @@ def _resolve_source_snapshots(recording: Recording) -> None:
         compact = SOURCE_SNAPSHOT_REFERENCE in event.details
         if kind not in SOURCE_SNAPSHOT_FIELDS and not compact:
             continue
-        duplicate = (
-            (index > 0
-             and recording.events[index - 1].sequence == event.sequence)
-            or (index + 1 < len(recording.events)
-                and recording.events[index + 1].sequence == event.sequence)
-        )
-        project = (event.path == "logs/traces/project.json"
-                   and "turn_id" not in event.metadata
-                   and event.location.endswith("/event"))
-        eligible = (project and not duplicate
-                    and event.metadata.get("status") == "completed")
+        project = _is_project_observation(event)
+        eligible = (project and event.metadata.get("status") == "completed"
+                    and not _shares_sequence(recording.events, index))
         if not compact:
             if project:
                 latest.pop(kind, None)
@@ -688,9 +703,8 @@ def read_recording(root: Path) -> Recording:
 
     """
     recording = Recording(root)
-    counter = "logs/traces/.sequence.json"
     try:
-        data = read_json(root, counter)
+        data = read_json(root, _COUNTER)
         last = data.get("last_sequence")
         if (type(data.get("format_version")) is not int
                 or data["format_version"] != TRACE_FORMAT_VERSION
@@ -699,15 +713,15 @@ def read_recording(root: Path) -> Recording:
         recording.last_sequence = last
         if data.get("incomplete") is not False:
             recording.issue("counter.incomplete", "Recording is incomplete.",
-                            counter)
+                            _COUNTER)
     except (OSError, ValueError, RecursionError) as error:
-        recording.issue("counter.invalid", str(error), counter)
+        recording.issue("counter.invalid", str(error), _COUNTER)
     try:
         paths = _trace_paths(recording)
     except (OSError, ValueError) as error:
-        recording.issue("trace.discovery", str(error), "logs/traces")
+        recording.issue("trace.discovery", str(error), TRACES)
         return recording
-    if "logs/traces/project.json" not in paths:
+    if PROJECT_TRACE not in paths:
         recording.issue("trace.missing", "Missing shared project trace.")
     for path in paths:
         try:
