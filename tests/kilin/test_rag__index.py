@@ -430,14 +430,6 @@ class TestRAGIndexMetadataRecovery(unittest.TestCase):
         self.assertEqual(mocks.compare.call_count, 2)
         self.assertIsNone(mocks.compare.call_args.args[0])
 
-    def test_missing_model_source_is_rejected(self) -> None:
-        """Reject incomplete model-source descriptions."""
-        self.embedding.model_source = None
-        with self._index_patches() as mocks:
-            with self.assertRaisesRegex(ValueError, "source"):
-                self.session._prepare_retrieval(self.embedding)
-        mocks.prepare.assert_not_called()
-
 
 class TestRAGSavedVectors(unittest.TestCase):
     """Reuse only valid vectors of files that are still selected."""

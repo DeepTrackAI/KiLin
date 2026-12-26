@@ -72,6 +72,7 @@ class TestRememberedList(unittest.TestCase):
             for number, (path, text) in enumerate(self.texts.items())]
         session.indexes = SimpleNamespace(
             fingerprint="test-index",
+            embedding_model_identity=None,
             semantic=rag.SemanticIndex(
                 tuple(session.chunks), ((1.0, 0.0), (0.5, 0.5))),
             lexical=build_lexical_index(session.chunks),

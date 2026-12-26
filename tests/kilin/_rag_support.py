@@ -23,6 +23,7 @@ from kilin._source_manifest import (
     SourceRoot,
 )
 from kilin.answering import RouteDecision
+from kilin.llm._core import _CompactContextPreflight
 from kilin.project import (
     QAProject, ProjectProfile, _creation_provenance, default_project_profile,
 )
@@ -40,7 +41,7 @@ from kilin.retrievals import (
 from kilin.retrievals._scope import rank_members
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.source_cards.index import (
-    SourceCardVector, SourceCardVectorIndex,
+    SourceCardIndex, SourceCardVector, SourceCardVectorIndex,
 )
 from kilin.runtime import BACKEND_MLX
 from kilin.source_eligibility import document_candidate
@@ -82,6 +83,7 @@ def _profile() -> SimpleNamespace:
         target_tokens=100,
         max_tokens=200,
         overlap_tokens=20,
+        ocr_mode="off",
         embedding_model=lambda backend: "embedding-model",
         chat_model=lambda backend: "chat-model",
     )
@@ -304,7 +306,12 @@ def _session(root: Path | None = None) -> rag.RAGSession:
     )
     session.chat_session.input_token_total = 10
     session.chat_session.output_token_total = 5
+    session.chat_session.last_result = None
     session.chat_session.last_finish_reason = None
+    session.chat_session.last_thinking_observed = None
+    session.chat_session._last_prompt_opens_thinking = False
+    session.chat_session._preflight_compact_context.return_value = (
+        _CompactContextPreflight("preflight_unavailable"))
     session.router_model = "chat-model"
     session._router_session = None
     session.chunks = []
@@ -313,7 +320,9 @@ def _session(root: Path | None = None) -> rag.RAGSession:
         lexical=LexicalIndex((), (), {}),
         code_graph=CodeGraph((), ()),
         fingerprint="index-fingerprint",
+        embedding_model_identity=None,
     )
+    session.source_cards = SourceCardIndex(())
     session.index_status = "rebuilt"
     session.source_changes = {}
     session.turns = []
@@ -567,8 +576,6 @@ def _run_tool_plan(name, budgets, *, chat=None, write=False):
 
     session = _session()
     session.chat_session = chat or _FakeChat(response="Result")
-    if not hasattr(session.chat_session, "max_new_tokens"):
-        session.chat_session.max_new_tokens = 8192
 
     def run(use, request, context):
         """Call the supplied model services as a real tool would."""

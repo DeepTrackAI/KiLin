@@ -276,7 +276,7 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.llm import GenerationResult, LLM, create_llm, read_llm_settings
+from kilin.llm import LLM, create_llm, read_llm_settings
 from kilin.llm._core import _CompactContextPreflight
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
@@ -1665,7 +1665,7 @@ class RAGSession:
         """
 
         model = self.embedding_session
-        previous = getattr(model, "trace", self.trace)
+        previous = model.trace
         model.trace = self._project_diagnostics()
         try:
             yield
@@ -3415,17 +3415,9 @@ class RAGSession:
                         candidate_prompt = prepare_prompt(
                             compact_context=compact.text
                         )
-                        check_compact = getattr(
-                            self.chat_session,
-                            "_preflight_compact_context",
-                            None,
-                        )
-                        preflight = _CompactContextPreflight(
-                            "preflight_unavailable"
-                        )
-                        if callable(check_compact):
-                            try:
-                                preflight = check_compact(
+                        try:
+                            preflight = (
+                                self.chat_session._preflight_compact_context(
                                     [
                                         {
                                             "role": SYSTEM_ROLE,
@@ -3448,13 +3440,12 @@ class RAGSession:
                                     thinking=intent.thinking,
                                     max_tokens=settings.max_tokens,
                                 )
-                            except GenerationCancelled:
-                                raise
-                            except Exception:
-                                # Optional accounting failure must not
-                                # replace the ordinary generation path.
-                                pass
-                        if not isinstance(preflight, _CompactContextPreflight):
+                            )
+                        except GenerationCancelled:
+                            raise
+                        except Exception:
+                            # Optional accounting failure must not replace the
+                            # ordinary generation path.
                             preflight = _CompactContextPreflight(
                                 "preflight_unavailable"
                             )
@@ -3568,12 +3559,10 @@ class RAGSession:
                 try:
                     answer = self.chat_session.reply(prompt, **reply_options)
                     require_complete_reply(
-                        answer,
-                        getattr(self.chat_session, "last_finish_reason", None),
-                        prompt_opens_thinking=getattr(
-                            self.chat_session,
-                            "_last_prompt_opens_thinking", False,
-                        ) is True,
+                        answer, self.chat_session.last_finish_reason,
+                        prompt_opens_thinking=(
+                            self.chat_session._last_prompt_opens_thinking
+                        ),
                     )
                 except GenerationCancelled:
                     # Stopped: nothing is saved, and the next question
@@ -3605,19 +3594,15 @@ class RAGSession:
                         stream_token("\n\n" + answer)
 
                 # "length" marks an answer cut off by the token limit. Other
-                # values, or a session without the attribute, record nothing.
-                finish_reason = getattr(
-                    self.chat_session, "last_finish_reason", None
-                )
+                # values record nothing.
+                finish_reason = self.chat_session.last_finish_reason
                 if finish_reason in ("length", "stop", "repetition"):
                     effective["finish_reason"] = finish_reason
-                observed = getattr(
-                    self.chat_session, "last_thinking_observed", None
-                )
-                if type(observed) is bool:
+                observed = self.chat_session.last_thinking_observed
+                if observed is not None:
                     effective["thinking_observed"] = observed
                 result = self.chat_session.last_result
-                if isinstance(result, GenerationResult):
+                if result is not None:
                     effective["generation_applied"] = dict(
                         result.applied_settings
                     )
@@ -5046,7 +5031,7 @@ class RAGSession:
             )
         cards = tuple(
             record.result.card
-            for record in getattr(self.source_cards, "records", ())
+            for record in self.source_cards.records
             if record.result.card is not None
         )
         words = suggestion_words(
@@ -5643,7 +5628,7 @@ class RAGSession:
         state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
         expected_metadata.update(_pdf_index_metadata(
-            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            profile.extensions, profile.ocr_mode,
             report["selected_files"], identity_for=_pdf_text_cache_identity,
         ))
         pdf_mode = expected_metadata.get("pdf_ocr_mode", "off")
@@ -5695,9 +5680,7 @@ class RAGSession:
         # Bind the saved vectors to the actual loaded model, not merely to
         # its configured ID or directory path. Cache identity on the loaded
         # session so source refreshes do not rehash large local weight files.
-        model_source = getattr(embedding_session, "model_source", None)
-        if not isinstance(model_source, str):
-            raise ValueError("The embedding model source is unavailable.")
+        model_source = embedding_session.model_source
         model_identity = getattr(
             embedding_session, "_retrieval_model_identity", None
         )
@@ -6118,9 +6101,7 @@ class RAGSession:
             "state": self._current_index_source_state,
             "settings": self._prepared_index_metadata,
             "fingerprint": self.indexes.fingerprint,
-            "embedding_model": getattr(
-                self.indexes, "embedding_model_identity", None
-            ),
+            "embedding_model": self.indexes.embedding_model_identity,
         }
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
@@ -7859,7 +7840,7 @@ class RAGSession:
                     )
                     continue
                 call["status"] = "complete"
-                finish = getattr(self.chat_session, "last_finish_reason", None)
+                finish = self.chat_session.last_finish_reason
                 call["finish_reason"] = (
                     finish if isinstance(finish, str) else None
                 )
@@ -7944,7 +7925,7 @@ class RAGSession:
             ask_check=self._ask_check,
             model_attempt_count=lambda: len(model_calls),
             write=write,
-            model_id=str(getattr(self.chat_session, "model_id", "")),
+            model_id=self.chat_session.model_id,
             progress=lambda message, **details: report_phase(
                 ANSWER_PHASE_PROCESSING, message=message, **details
             ),
@@ -8228,7 +8209,7 @@ class RAGSession:
             if item.indexed and item.path in view.candidates
         }
         merged: dict[Path, dict[str, str]] = {}
-        for record in getattr(self.source_cards, "records", ()):
+        for record in self.source_cards.records:
             card = record.result.card
             if card is None or card.path not in eligible:
                 continue
@@ -8261,7 +8242,7 @@ class RAGSession:
             return None
         fields: dict[str, str] = {}
         found = False
-        for record in getattr(self.source_cards, "records", ()):
+        for record in self.source_cards.records:
             card = record.result.card
             if card is None or card.path != path:
                 continue
@@ -8678,9 +8659,7 @@ class RAGSession:
             config = self._behavior_config()
             enabled = config.conversation_memory.enabled
             if enabled:
-                identity = getattr(
-                    self.indexes, "embedding_model_identity", None
-                )
+                identity = self.indexes.embedding_model_identity
                 if not identity:
                     identity = (
                         f"{self.embedding_session.model_id}@"
@@ -9265,18 +9244,14 @@ class RAGSession:
         Returns
         -------
         list[ChatSession]
-            Loaded answer and distinct router chat sessions that expose token
-            counters.
+            The loaded sessions, each once.
 
         """
 
         sessions = [self.chat_session]
-        router = self._router_session
-        if router is not None and router is not self.chat_session:
-            sessions.append(router)
-        return [
-            chat for chat in sessions if hasattr(chat, "input_token_total")
-        ]
+        if self._router_session is not self.chat_session:
+            sessions.append(self._router_session)
+        return [chat for chat in sessions if chat is not None]
 
     def _router_chat(self: RAGSession) -> ChatSession:
         """Return the router model's session, loading it once if needed.
@@ -9555,7 +9530,7 @@ class RAGSession:
         ):
             metadata["code_graph_format"] = CODE_GRAPH_FORMAT
         metadata.update(_pdf_index_metadata(
-            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            profile.extensions, profile.ocr_mode,
         ))
         # Recorded only for projects that index papers.
         if self._uses_document_headers():
@@ -9892,17 +9867,9 @@ class RAGSession:
             "models": {
                 "backend": self.backend,
                 "chat_model_id": self.chat_session.model_id,
-                "chat_model_source": getattr(
-                    self.chat_session,
-                    "model_source",
-                    None,
-                ),
+                "chat_model_source": self.chat_session.model_source,
                 "embedding_model_id": self.embedding_session.model_id,
-                "embedding_model_source": getattr(
-                    self.embedding_session,
-                    "model_source",
-                    None,
-                ),
+                "embedding_model_source": self.embedding_session.model_source,
             },
             "conversation_sha256": sha256(
                 json.dumps(

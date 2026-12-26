@@ -89,6 +89,7 @@ class TestSideReplyThinking(unittest.TestCase):
 
     def test_router_and_unbounded_tool_contracts_are_unchanged(self) -> None:
         chat = _FakeChat(response="Result")
+        chat.max_new_tokens = None
         side_reply(chat, "s", "route", max_new_tokens=64)
         self.assertFalse(chat.observations[0]["thinking"])
         self.assertEqual(chat.observations[0]["temperature"], 0.0)

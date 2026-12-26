@@ -75,6 +75,11 @@ class _FakeChat:
 
     """
 
+    model_id = "chat-model"
+    max_new_tokens: int | None = 8192
+    last_finish_reason: str | None = None
+    _last_prompt_opens_thinking = False
+
     def __init__(
         self,
         *,
@@ -161,11 +166,9 @@ class _FakeChat:
             token_callback(self.response)
         result = SimpleNamespace(
             text=self.response,
-            finish_reason=getattr(self, "last_finish_reason", None),
+            finish_reason=self.last_finish_reason,
             repetition=(),
-            prompt_opens_thinking=getattr(
-                self, "_last_prompt_opens_thinking", False,
-            ),
+            prompt_opens_thinking=self._last_prompt_opens_thinking,
         )
         self.last_result = result
         return result

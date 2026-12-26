@@ -659,11 +659,13 @@ class TestRAGLifecycle(unittest.TestCase):
             {"input_tokens": 8, "output_tokens": 4},
         )
 
-    def test_model_sessions_ignores_missing_counters(self) -> None:
-        """Tolerate model sessions without optional usage counters."""
+    def test_model_that_is_not_loaded_has_no_tokens(self) -> None:
+        """Count only the router after the answer model could not be loaded."""
         session = _session()
-        session._router_session = object()
-        self.assertEqual(session._model_sessions(), [session.chat_session])
+        session._router_session = session.chat_session
+        session.chat_session = None
+        self.assertEqual(session.usage_since({}),
+                         {"input_tokens": 10, "output_tokens": 5})
 
 
 class TestRAGConversationPersistence(unittest.TestCase):

@@ -25,6 +25,7 @@ from kilin.retrievals.evidence_budget import (
 )
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.source_cards.index import (
+    SourceCardIndex,
     SourceCardVector,
     SourceCardVectorIndex,
 )
@@ -267,7 +268,7 @@ class TestSourceFirstRAG(unittest.TestCase):
             session._card_metadata(view=view),
             {Path("a.pdf"): dict(metadata)},
         )
-        session.source_cards = None
+        session.source_cards = SourceCardIndex(())
         self.assertEqual(session._card_metadata(view=view), {})
 
     def test_card_fields_for_tools(self):
@@ -304,7 +305,7 @@ class TestSourceFirstRAG(unittest.TestCase):
             },
         )
         self.assertIsNone(session._card_fields(Path("b.pdf")))
-        session.source_cards = None
+        session.source_cards = SourceCardIndex(())
         self.assertIsNone(session._card_fields(Path("a.pdf")))
 
     def test_reject_invalid_source_first_requests(self):

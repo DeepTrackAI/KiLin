@@ -128,6 +128,7 @@ class TestCompoundDocumentCoverage(unittest.TestCase):
             session.chunks = list(chunks)
             session.indexes = SimpleNamespace(
                 fingerprint="compound-index",
+                embedding_model_identity=None,
                 semantic=rag.SemanticIndex(
                     tuple(chunks),
                     tuple((1.0, 0.0) for _ in chunks),

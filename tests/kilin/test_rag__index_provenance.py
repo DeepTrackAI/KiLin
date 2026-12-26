@@ -523,18 +523,6 @@ class TestRAGIndexProvenance(unittest.TestCase):
         self.assertNotIn("format_version", metadata)
         self.assertEqual(metadata["embedding_model"], str(self.models))
 
-    def test_missing_resolved_model_source_fails_closed(self) -> None:
-        """Never trust a source-only identity when model paths are unknown.
-
-        """
-
-        embedding = self._embedding()
-        del embedding.model_source
-        with self.assertRaisesRegex(
-            ValueError, "The embedding model source is unavailable\\."
-        ):
-            self._prepare(self._coordinator(), embedding)
-
 
 if __name__ == "__main__":
     unittest.main()

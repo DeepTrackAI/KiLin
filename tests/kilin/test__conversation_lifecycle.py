@@ -141,7 +141,8 @@ def _session(root: Path, trace) -> RAGSession:
     session.chat_session.model_source = None
     session.embedding_session.model_id = "test/embedding"
     session.embedding_session.model_source = None
-    session.indexes = SimpleNamespace(fingerprint="unchanged-index")
+    session.indexes = SimpleNamespace(
+        fingerprint="unchanged-index", embedding_model_identity=None)
     session.index_status = "reused"
     session.backend = "mlx"
     session._parameters = MagicMock(return_value={})

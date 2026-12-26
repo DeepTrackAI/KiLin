@@ -83,6 +83,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ]
         self.session.indexes = SimpleNamespace(
             fingerprint="test-index",
+            embedding_model_identity=None,
             semantic=rag.SemanticIndex(tuple(self.session.chunks), (
                 (0.1, 0.9), (1.0, 0.0), (0.8, 0.2), (1.0, 0.0),
             )),
