@@ -216,8 +216,8 @@ def cleanup_stopped_creation(
     Only a directory containing its creation marker and nothing else may be
     removed, using ``rmdir`` rather than recursive deletion. The marker must
     also record that the engine created the directory, rather than claiming
-    an existing empty folder. Older markers without this distinction remain
-    untouched. Populated directories require deliberate recovery.
+    an existing empty folder. Populated directories require deliberate
+    recovery.
 
     Parameters
     ----------
@@ -256,9 +256,8 @@ def cleanup_stopped_creation(
         return [], preserved
 
     removed: list[str] = []
-    owner = f"pid={engine_pid}\ncreated=1\n"
-    old_owner = f"pid={engine_pid}\n"
-    existing_owner = f"{old_owner}created=0\n"
+    created_folder = f"pid={engine_pid}\ncreated=1\n"
+    existing_folder = f"pid={engine_pid}\ncreated=0\n"
     for folder in parent.iterdir():
         if is_linked(folder) or not folder.is_dir():
             continue
@@ -272,11 +271,11 @@ def cleanup_stopped_creation(
             claim = marker.read_text(encoding="ascii")
         except (OSError, UnicodeError):
             continue
-        if claim in {old_owner, existing_owner}:
+        if claim == existing_folder:
             if root != protected:
                 preserved.append(str(root))
             continue
-        if claim != owner or root == protected:
+        if claim != created_folder or root == protected:
             continue
         try:
             entries = list(folder.iterdir())
