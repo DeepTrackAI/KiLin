@@ -184,22 +184,21 @@ def conversation_state(
     ------
     ValueError
         If the payload is malformed, declares an unsupported trace version,
-        contains obsolete conversation fields, reserves the session key for
-        another purpose, or has an ambiguous conversation category. Reading
-        never modifies the supplied payload.
+        reserves the session key for another purpose, or has an ambiguous
+        conversation category. Reading never modifies the supplied payload.
 
     Notes
     -----
-    Creation does not migrate obsolete records. Both modes reject invalid
-    envelopes before making any change. Unrelated trace sessions and top-level
-    metadata are retained. This construction helper does not validate complete
+    Both modes reject invalid envelopes before making any change. Unrelated
+    trace sessions and top-level metadata are retained. This construction
+    helper does not validate complete
     resumable state; persisted readers use ``validate_conversation_payload``
     or ``read_conversation_json`` before interpreting it.
 
     """
 
     invalid = "The saved conversation is invalid."
-    if not isinstance(payload, dict) or "conversation" in payload:
+    if not isinstance(payload, dict):
         raise ValueError(invalid)
     # State-only conversation files may not yet have a trace header. A
     # declared trace version must be understood before any reader or writer
@@ -209,15 +208,8 @@ def conversation_state(
         or payload["trace_format_version"] != TRACE_FORMAT_VERSION
     ):
         raise ValueError(f"{invalid} Unsupported trace format version.")
-    trace = payload.get("trace")
-    if isinstance(trace, dict) and "sessions" in trace:
-        raise ValueError(invalid)
 
-    sessions = payload.get("sessions")
-    if sessions is None and "sessions" not in payload:
-        if not create:
-            raise ValueError(invalid)
-        sessions = {}
+    sessions = payload.get("sessions", {} if create else None)
     if not isinstance(sessions, dict):
         raise ValueError(invalid)
 
@@ -237,14 +229,9 @@ def conversation_state(
         if not create:
             raise ValueError(invalid)
         session = new_conversation_session()
-        state = session.get(CONVERSATION_RESUME_STATE_KEY)
-        if not isinstance(state, dict):
-            raise ValueError(invalid)
-        # Do not mutate the payload until construction has succeeded.
-        if "sessions" not in payload:
-            payload["sessions"] = sessions
         sessions[CONVERSATION_SESSION_KEY] = session
-        return state
+        payload["sessions"] = sessions
+        return session[CONVERSATION_RESUME_STATE_KEY]
 
     session = sessions[CONVERSATION_SESSION_KEY]
     if (
@@ -253,7 +240,6 @@ def conversation_state(
         or not isinstance(session.get("title"), str)
         or not isinstance(session.get("turns"), dict)
         or not isinstance(session.get("operations"), dict)
-        or "conversation" in session
     ):
         raise ValueError(
             f"{invalid} Invalid reserved session "
@@ -261,7 +247,7 @@ def conversation_state(
         )
 
     state = session.get(CONVERSATION_RESUME_STATE_KEY)
-    if not isinstance(state, dict) or "chat_messages" in state:
+    if not isinstance(state, dict):
         raise ValueError(invalid)
     return state
 
