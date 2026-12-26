@@ -125,7 +125,7 @@ paths and source paths remain subject to downstream core validation.
 | `install_required_models` | None | Download missing required models |
 | `use_installed_models` | None | Substitute available models where supported |
 | `settings` | `type_id`, `workspace` | Read project profile or new-project defaults |
-| `apply_models` | `settings` | Apply model and search-depth choices |
+| `apply_models` | `settings` | Apply model and search-depth choices to the open project |
 | `model_generation_settings` | `request` | Inspect or save one model/backend/mode sampling record; identity and expected record revision are checked. |
 | `download_model` | `model_id` | Download selected catalog model |
 | `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |

@@ -38,6 +38,8 @@ _ERRORS = {
         "Could not change outputs/: Open a project first."),
     "rename_project": (
         ("New",), "Could not rename the project: Open a project first."),
+    "apply_model_settings": (
+        ({},), "Could not apply model settings: Open a project first."),
     "apply_indexing_settings": (
         ({},), "Could not apply indexing settings: "
         "Open a project before changing indexing."),

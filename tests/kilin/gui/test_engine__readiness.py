@@ -19,7 +19,6 @@ from unittest.mock import patch
 
 from kilin.gui.engine import ChatEngine, _installed_replacements
 from kilin.gui.preferences import (
-    default_embedding_model,
     default_effort_levels,
     default_router_model,
     required_models,
@@ -357,47 +356,6 @@ class TestPreferredBackendSetup(unittest.TestCase):
         )
         self.assertEqual(default_effort_levels("mlx"), original_mlx)
         self.assertEqual(self.events[-1]["backend"], "torch")
-
-    def test_new_project_model_edits_use_preferred_backend(self) -> None:
-        """Apply new-project model defaults without implicit auto fallback."""
-
-        write_defaults({"backend": "torch"})
-        original_mlx = default_embedding_model("mlx")
-        for requested in (None, "auto"):
-            with self.subTest(requested=requested):
-                embedding = (
-                    "example/Custom-Embed-1B" if requested is None
-                    else "example/Second-Embed-1B"
-                )
-                request = {
-                    "backend": requested,
-                    "chat_model": "Qwen/Qwen3-4B",
-                    "embedding_model": embedding,
-                    "query_format": "qwen3",
-                }
-                cached = [
-                    {"model_id": "Qwen/Qwen3-4B"},
-                    {"model_id": embedding},
-                ]
-                with (
-                    self._platform("Darwin", "arm64"),
-                    patch(
-                        "kilin.gui.engine.downloaded_models",
-                        return_value=cached,
-                    ),
-                    patch(
-                        "kilin.gui.engine.cached_model_roles",
-                        return_value={},
-                    ),
-                    patch(
-                        "kilin.gui.engine.thinking_switches",
-                        return_value={},
-                    ),
-                ):
-                    self.engine.apply_model_settings(request)
-                self.assertEqual(self.events[-1]["event"], "models_applied")
-                self.assertEqual(default_embedding_model("torch"), embedding)
-                self.assertEqual(default_embedding_model("mlx"), original_mlx)
 
     def test_install_downloads_only_explicit_backend_models(self) -> None:
         """On Apple Silicon, PyTorch preference downloads PyTorch IDs."""

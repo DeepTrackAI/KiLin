@@ -1785,20 +1785,20 @@ class ChatEngine:
         request: dict[str, object]
             Request parameters supplied by the frontend.
 
+        Notes
+        -----
+        The settings are those of the open project. If a step after the first
+        change fails, the project gets its earlier settings back and is opened
+        again.
+
         """
 
-        root = None
-        old_profile = None
-        old_levels = None
-        old_router = None
         old_depth = None
-        old_backend = None
-        conversation_id = None
-        profile_text = None
         changed_profile = False
         changed_runtime = False
         levels = None
         try:
+            _require_project(self.session, self.active_conversation)
             if request.get("effort_levels") is not None:
                 levels = validate_effort_levels(request["effort_levels"])
                 # The middle level's model is the project's chat model.
@@ -1837,21 +1837,18 @@ class ChatEngine:
                 raise ValueError(
                     "Confirm the model downloads before applying."
                 )
-            if self.session is not None:
-                root = self.session.project.root
-                old_profile = self.session.project.profile
-                old_backend = self.session.backend
-                old_levels = read_effort_levels(root, self.session.backend)
-                old_router = read_router_model(root, self.session.backend)
-                profile_text = (root / "profile.ini").read_text(
-                    encoding="utf-8"
-                )
-                conversation_id = self.active_conversation.conversation_id
+            root = self.session.project.root
+            backend = self.session.backend
+            old_profile = self.session.project.profile
+            old_levels = read_effort_levels(root, backend)
+            old_router = read_router_model(root, backend)
+            profile_text = (root / PROFILE_FILE).read_text(encoding="utf-8")
+            conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.models.change.requested",
                 component="gui_engine",
                 data={
-                    "before": asdict(old_profile) if old_profile else None,
+                    "before": asdict(old_profile),
                     "before_levels": old_levels,
                     "chat_model": chat_model,
                     "embedding_model": embedding_model,
@@ -1883,127 +1880,88 @@ class ChatEngine:
                     elapsed_seconds=elapsed,
                     thinking_switches=thinking_switches(downloaded_models()),
                 )
-            if root is None:
-                # No project is open: these become the defaults new
-                # projects start from (user preferences over package defaults).
-                backend = request.get("backend")
-                if backend not in (BACKEND_MLX, BACKEND_TORCH):
-                    backend = _setup_backend()
-                changes: dict[str, object] = {
-                    "embedding_models": {backend: embedding_model},
-                    "query_format": query_format,
-                }
-                if levels is not None:
-                    changes["effort_levels"] = {backend: levels}
-                if depth is not None:
-                    changes["search_depth"] = depth
+            rebuilt = (
+                embedding_model != old_profile.embedding_model(backend)
+                or query_format != old_profile.query_format
+            )
+            settings = {
+                f"chat_{backend}": chat_model,
+                f"embedding_{backend}": embedding_model,
+                "query_format": query_format,
+            }
+            self._send(
+                "status",
+                message=(
+                    "Rebuilding the embedding index…"
+                    if rebuilt
+                    else "Applying model settings…"
+                ),
+            )
+            # Explicitly confirm the change in the trace before releasing
+            # the models; the replacement uses the same conversation file.
+            self.project_trace.emit(
+                "gui.models.change.confirmed",
+                component="gui_engine",
+                data={**settings, "reindex_required": rebuilt},
+            )
+            # RAGSession switches chat models in place only on MLX;
+            # other backends load the new model by reopening.
+            reopen = rebuilt or (
+                chat_model != old_profile.chat_model(backend)
+                and backend != BACKEND_MLX
+            )
+            if not reopen and chat_model != old_profile.chat_model(backend):
+                self.session.use_chat_model(chat_model)
+                changed_runtime = True
+            project = configure_project(
+                root, settings, trace=self.project_trace
+            )
+            changed_profile = True
+            if levels is not None:
+                write_effort_levels(root, backend, levels)
+            if depth is not None:
+                old_depth = read_search_depth(root)
+                write_search_depth(root, depth)
+            if router_model is not None:
+                write_router_model(root, backend, router_model)
+            if reopen:
+                self.close()
+                self._reopen_project_conversation(project, conversation_id)
+            else:
+                self.session.project = project
                 if router_model is not None:
-                    changes["router_models"] = {backend: router_model}
-                write_defaults(changes)
-            rebuilt = False
-            if root is not None:
-                backend = self.session.backend
-                rebuilt = (
-                    embedding_model != old_profile.embedding_model(backend)
-                    or query_format != old_profile.query_format
-                )
-                settings = {
-                    f"chat_{backend}": chat_model,
-                    f"embedding_{backend}": embedding_model,
-                    "query_format": query_format,
-                }
-                self._send(
-                    "status",
-                    message=(
-                        "Rebuilding the embedding index…"
-                        if rebuilt
-                        else "Applying model settings…"
-                    ),
-                )
-                # Explicitly confirm the change in the trace before releasing
-                # the models; the replacement uses the same conversation file.
-                self.project_trace.emit(
-                    "gui.models.change.confirmed",
-                    component="gui_engine",
-                    data={**settings, "reindex_required": rebuilt},
-                )
-                # RAGSession switches chat models in place only on MLX;
-                # other backends load the new model by reopening.
-                reopen = rebuilt or (
-                    chat_model != old_profile.chat_model(backend)
-                    and backend != BACKEND_MLX
-                )
-                if not reopen and chat_model != old_profile.chat_model(
-                    backend
-                ):
-                    self.session.use_chat_model(chat_model)
-                    changed_runtime = True
-                project = configure_project(
-                    root, settings, trace=self.project_trace
-                )
-                changed_profile = True
-                if levels is not None:
-                    write_effort_levels(root, backend, levels)
-                if depth is not None:
-                    old_depth = read_search_depth(root)
-                    write_search_depth(root, depth)
-                if router_model is not None:
-                    write_router_model(root, backend, router_model)
-                if reopen:
-                    self.close()
-                    self._reopen_project_conversation(project, conversation_id)
-                else:
-                    self.session.project = project
-                    if router_model is not None:
-                        self.session.use_router_model(router_model)
-                self.project_trace.emit(
-                    "gui.models.change.applied",
-                    component="gui_engine",
-                    data={
-                        **settings,
-                        "effort_levels": levels,
-                        "search_depth": depth,
-                        "router_model": router_model,
-                        "reindexed": rebuilt,
-                    },
-                )
-            profile = (
-                self.session.project.profile
-                if self.session is not None
-                else None
+                    self.session.use_router_model(router_model)
+            self.project_trace.emit(
+                "gui.models.change.applied",
+                component="gui_engine",
+                data={
+                    **settings,
+                    "effort_levels": levels,
+                    "search_depth": depth,
+                    "router_model": router_model,
+                    "reindexed": rebuilt,
+                },
             )
             self._send(
                 "models_applied",
                 preferences=_preference_payload(),
-                effort_levels=(
-                    _effort_levels_by_backend(self.session.project.root)
-                    if profile is not None
-                    else None
-                ),
-                router_models=(
-                    _router_models_by_backend(self.session.project.root)
-                    if profile is not None
-                    else None
-                ),
-                search_depth=(
-                    read_search_depth(self.session.project.root)
-                    if profile is not None
-                    else None
-                ),
-                profile=asdict(profile) if profile is not None else None,
+                effort_levels=_effort_levels_by_backend(root),
+                router_models=_router_models_by_backend(root),
+                search_depth=read_search_depth(root),
+                profile=asdict(self.session.project.profile),
                 cached_models=sorted(cached | set(missing)),
                 model_roles=cached_model_roles(downloaded_models()),
                 thinking_switches=thinking_switches(downloaded_models()),
                 reindexed=rebuilt,
             )
         except Exception as error:
-            if root is not None and (changed_profile or changed_runtime):
+            if changed_profile or changed_runtime:
                 try:
-                    (root / "profile.ini").write_text(
+                    (root / PROFILE_FILE).write_text(
                         profile_text, encoding="utf-8"
                     )
-                    write_effort_levels(root, old_backend, old_levels)
-                    write_router_model(root, old_backend, old_router)
+                    write_effort_levels(root, backend, old_levels)
+                    write_router_model(root, backend, old_router)
                     if old_depth is not None:
                         write_search_depth(root, old_depth)
                     self.close()

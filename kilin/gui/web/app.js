@@ -2798,7 +2798,6 @@ function currentModelSettings() {
     chat_model: draftLevels[DEFAULT_LEVEL]?.model || byId("chat-model").value.trim(),
     embedding_model: byId("embedding-model").value.trim(),
     query_format: byId("query-format").value,
-    backend: activeBackend,
     effort_levels: cloneLevels(draftLevels),
     search_depth: [...draftDepth],
     router_model: draftRouter,
@@ -8518,21 +8517,17 @@ function onEvent(raw) {
     byId("activity-detail").textContent = progress.text;
   } else if (data.event === "models_applied") {
     applyingModels = false;
-    cachedModels = new Set(data.cached_models || [...cachedModels]);
-    modelRoles = data.model_roles || modelRoles;
-    thinkingSwitches = data.thinking_switches || thinkingSwitches;
-    // Without an open project, keep the levels for project creation.
-    if (data.effort_levels) savedLevels = data.effort_levels;
-    else savedLevels = { ...savedLevels, [activeBackend]: cloneLevels(draftLevels) };
-    if (data.router_models) savedRouters = data.router_models;
-    else savedRouters = { ...savedRouters, [activeBackend]: draftRouter };
-    savedDepth = data.search_depth || [...draftDepth];
-    if (data.profile) { profile = data.profile; byId("query-format").value = profile.query_format; showModelFields(); }
-    else saveModelFields();
+    cachedModels = new Set(data.cached_models);
+    modelRoles = data.model_roles;
+    thinkingSwitches = data.thinking_switches;
+    savedLevels = data.effort_levels;
+    savedRouters = data.router_models;
+    savedDepth = data.search_depth;
+    profile = data.profile;
+    byId("query-format").value = profile.query_format;
+    showModelFields();
     modelsBaseline = currentModelSettings();
-    byId("model-download-status").textContent = ready
-      ? "Saved in profile.ini. The next answer uses it."
-      : "Saved in preferences.json for new projects.";
+    byId("model-download-status").textContent = "Saved in profile.ini. The next answer uses it.";
     setBusy(false);
     renderModelsPanel();
     if (closeAfterModelsApply) hideModels();
