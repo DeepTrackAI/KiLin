@@ -2246,6 +2246,20 @@ function memoryPolicyValues() {
 }
 
 /**
+ * Say that a part of Settings needs an open project, until one is open.
+ * Another message in the same line stays.
+ *
+ * @param id Status line of this part.
+ * @param message What the project is needed for.
+ * @param opened Whether a project is open and its values are there.
+ */
+function showNeedsProject(id, message, opened) {
+  const status = byId(id);
+  if (!opened) status.textContent = message;
+  else if (status.textContent === message) status.textContent = "";
+}
+
+/**
  * Present the saved memory policy without discarding unrelated draft edits.
  * @param draft Current unsaved settings, or null to render saved settings.
  */
@@ -2276,8 +2290,8 @@ function showMemoryPolicy(draft = null) {
     || JSON.stringify(data.values) === JSON.stringify(data.defaults);
   byId("sync-memory-index").disabled = !enabled || busy
     || !data.values.enabled || memorySyncPending;
-  if (!enabled) byId("memory-policy-status").textContent =
-    "Open a project to configure conversation memory.";
+  showNeedsProject("memory-policy-status",
+    "Open a project to configure conversation memory.", enabled);
 }
 
 /**
@@ -2732,8 +2746,8 @@ function showIndexingCapabilities() {
   save.disabled = !available || busy;
   restore.disabled = !available || busy || JSON.stringify(data.values)
     === JSON.stringify(data.defaults);
-  if (!available) byId("index-capabilities-status").textContent =
-    "Open a project to edit indexing capabilities.";
+  showNeedsProject("index-capabilities-status",
+    "Open a project to edit indexing capabilities.", available);
 }
 
 /**

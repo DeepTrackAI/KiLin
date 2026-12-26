@@ -120,6 +120,25 @@ for (const [path, value, message] of [
 }
 """)
 
+    def test_a_project_is_asked_for_only_while_none_is_open(self) -> None:
+        self.page(r"""
+const parts = ["index-capabilities-status", "memory-policy-status"];
+const asking = () => parts.map((id) => /^Open a project/.test(text(id)));
+send("settings", E.settings);
+assert.deepEqual(asking(), [true, true]);
+send("opened", E.opened);
+send("project_behavior", E.project_behavior);
+assert.deepEqual(parts.map((id) => text(id)), ["", ""]);
+// What was saved is still said when the values are drawn again.
+at("memory-policy-status").textContent = "Saved.";
+setBusy(false);
+assert.equal(text("memory-policy-status"), "Saved.");
+click("home-logo");
+click("leave-project-confirm");
+send("settings", E.settings);
+assert.deepEqual(asking(), [true, true]);
+""")
+
     def test_descriptions_say_what_they_describe(self) -> None:
         self.page(r"""
 send("opened", E.opened);

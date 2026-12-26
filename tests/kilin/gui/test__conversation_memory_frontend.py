@@ -246,8 +246,8 @@ let projectBehaviorData = {
 };
 """
         for name in (
-            "saveMemoryBehavior", "memoryPolicyValues", "showMemoryPolicy",
-            "saveMemoryPolicy",
+            "saveMemoryBehavior", "memoryPolicyValues", "showNeedsProject",
+            "showMemoryPolicy", "saveMemoryPolicy",
         ):
             script += extract_function(self.source, name)
         script += r"""
