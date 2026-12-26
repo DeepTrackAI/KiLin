@@ -102,7 +102,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
 import re
@@ -224,6 +224,13 @@ class PaperIdentity:
         The DOI printed on the first page, or empty.
     first_page: str
         The start of the file's text.
+    letters: str
+        Letters and digits of the authors and the first page, to look for
+        a surname.
+    words: frozenset[str]
+        Words of the title, or of the first page of a file without one.
+    numbers: frozenset[str]
+        Numbers printed on the first page.
 
     """
 
@@ -232,6 +239,46 @@ class PaperIdentity:
     authors: str
     doi: str
     first_page: str
+    # Every reference is compared with these, so they are prepared once.
+    letters: str = field(init=False, repr=False, compare=False)
+    words: frozenset[str] = field(init=False, repr=False, compare=False)
+    numbers: frozenset[str] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Prepare what references are compared with."""
+        for name, value in (
+            ("letters", _flat(self.authors + self.first_page)),
+            ("words", frozenset(
+                _WORD.findall(_plain(self.title or self.first_page)))),
+            ("numbers", frozenset(re.findall(r"\d+", self.first_page))),
+        ):
+            object.__setattr__(self, name, value)
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    """What a reference entry is compared by.
+
+    Attributes
+    ----------
+    words: set[str]
+        Its distinctive words.
+    letters: str
+        Its letters and digits, to look for a DOI.
+    surname: str | None
+        Letters of the first author's surname; None when it has none.
+    years: set[str]
+        The years in it.
+    numbers: set[str]
+        Its article and page numbers: four or more digits, no year.
+
+    """
+
+    words: set[str]
+    letters: str
+    surname: str | None
+    years: set[str]
+    numbers: set[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,13 +430,21 @@ def match_reference(
 
     """
 
-    words = set(_words(entry, rules))
+    surname = first_author(entry)
+    compared = _Entry(
+        words=set(_words(entry, rules)),
+        letters=_flat(entry),
+        surname=_flat(surname) if surname else None,
+        years=set(_YEAR.findall(entry)),
+        numbers={number for number in _ARTICLE_NUMBER.findall(entry)
+                 if not _YEAR.fullmatch(number)},
+    )
     candidates = [
         candidate
         for paper in papers
-        if (candidate := _candidate(entry, words, paper, rules))
+        if (candidate := _candidate(compared, paper, rules))
     ]
-    if not candidates and len(words) < rules.entry_words_min:
+    if not candidates and len(compared.words) < rules.entry_words_min:
         return ReferenceMatch(
             position, entry, MATCH_UNREADABLE, None, 0.0,
             _TEXTS.TOO_SHORT,
@@ -460,8 +515,7 @@ def settle_duplicates(
 
 
 def _candidate(
-    entry: str,
-    words: set[str],
+    entry: _Entry,
     paper: PaperIdentity,
     rules: MatchRules,
 ) -> tuple[str, float, str, Path] | None:
@@ -469,10 +523,8 @@ def _candidate(
 
     Parameters
     ----------
-    entry: str
-        The entry, as printed.
-    words: set[str]
-        The entry's distinctive words.
+    entry: _Entry
+        The entry.
     paper: PaperIdentity
         The candidate file.
     rules: MatchRules
@@ -486,35 +538,32 @@ def _candidate(
     """
 
     doi = _flat(paper.doi)
-    if len(doi) >= _DOI_MIN_CHARACTERS and doi in _flat(entry):
+    if len(doi) >= _DOI_MIN_CHARACTERS and doi in entry.letters:
         return MATCH_FOUND, 1.0, "DOI", paper.path
 
-    surname = first_author(entry)
-    author: bool | None = None
-    if surname:
-        author = _flat(surname) in _flat(paper.authors + paper.first_page)
+    author = (None if entry.surname is None
+              else entry.surname in paper.letters)
+    # Entries in some styles have no title ("Muñoz-Gil G et al 2020 New J.
+    # Phys. 22 013010"), but first pages print the paper's own citation.
+    if author and entry.years & paper.numbers and (
+        entry.numbers & paper.numbers
+    ):
+        return MATCH_FOUND, 1.0, _TEXTS.BY_CITATION, paper.path
 
-    if author and _same_citation(entry, paper.first_page):
-        return MATCH_FOUND, 1.0, _TEXTS.BY_CITATION, (
-            paper.path
-        )
-
-    if len(words) < rules.entry_words_min:
+    if len(entry.words) < rules.entry_words_min:
         # Too few words to compare: only a DOI or citation matches.
         return None
 
     if paper.title:
-        title = set(_words(paper.title, rules))
-        score = len(title & words) / len(title)
+        title = paper.words - rules.common_words
+        score = len(title & entry.words) / len(title)
         found, probable, what = (
             rules.title_found, rules.title_probable, _TEXTS.TITLE
         )
     else:
-        if not words:
+        if not entry.words:
             return None
-        score = len(words & set(_words(paper.first_page, rules))) / len(
-            words
-        )
+        score = len(entry.words & paper.words) / len(entry.words)
         found, probable, what = (
             rules.page_found, rules.page_probable, _TEXTS.FIRST_PAGE
         )
@@ -539,37 +588,6 @@ def _candidate(
         )
 
     return None
-
-
-def _same_citation(entry: str, first_page: str) -> bool:
-    """Return whether a file's first page prints an entry's citation.
-
-    Entries in some styles have no title ("Muñoz-Gil G et al 2020 New J.
-    Phys. 22 013010"), but first pages print the paper's own citation.
-
-    Parameters
-    ----------
-    entry: str
-        A reference entry.
-    first_page: str
-        A file's first page.
-
-    Returns
-    -------
-    bool
-        True when the entry's year and its article or page number (four
-        or more digits, not a year) are both printed on the first page as
-        whole numbers.
-
-    """
-
-    years = set(_YEAR.findall(entry))
-    numbers = [
-        number for number in _ARTICLE_NUMBER.findall(entry)
-        if not _YEAR.fullmatch(number)
-    ]
-    printed = set(re.findall(r"\d+", first_page))
-    return bool(years & printed) and any(n in printed for n in numbers)
 
 
 def _metadata(file: Path | bytes | None) -> tuple[str, str]:
