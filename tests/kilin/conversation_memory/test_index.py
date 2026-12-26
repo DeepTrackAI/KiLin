@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -23,7 +24,9 @@ from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
     MemoryOrigin, memory_fingerprint, synchronize_memory,
 )
-from kilin.conversation_memory.persistence import memory_index_path
+from kilin.conversation_memory.persistence import (
+    memory_index_path, read_memory_index, write_memory_index,
+)
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from kilin.regeneration import REPLACES_FIELD
@@ -184,11 +187,40 @@ class TestConversationMemoryIndex(unittest.TestCase):
         )
         self.assertNotIn("Rejected reasoning", self.embedding.embedded)
         self.assertNotIn("Rejected draft", self.embedding.embedded)
-        first.parameters["completion"] = {"status": "incomplete"}
-        save_turns(self.store, self.main, self.turns)
-        incomplete = self._sync()
-        self.assertFalse(any(entry.role == "assistant"
-                             for entry in incomplete.records))
+        for answer, completion in (
+            (first.answer, {"status": "incomplete"}),
+            ("<think>Rejected reasoning</think>", None),
+        ):
+            save_turns(self.store, self.main, [replace(
+                first, answer=answer,
+                parameters={**first.parameters, "completion": completion},
+            )])
+            self.assertEqual(
+                [entry.role for entry in self._sync().records], ["user"],
+            )
+
+    def test_long_messages_are_cut_and_many_are_embedded_in_parts(self):
+        save_turns(self.store, self.main, [_turn(
+            f"{number}. " + "x" * 12_000,
+            parameters={"intent": "code_explanation"},
+        ) for number in range(10, 35)])
+        with patch.object(self.embedding, "embed_documents",
+                          wraps=self.embedding.embed_documents) as embed:
+            index = self._sync()
+        self.assertEqual([len(call.args[0]) for call in embed.call_args_list],
+                         [24, 1])
+        self.assertEqual({len(entry.text) for entry in index.records},
+                         {12_000})
+        self.assertEqual(len(index.vectors), 25)
+
+    def test_equal_words_of_one_role_share_a_fingerprint(self):
+        first = memory_fingerprint("user", " What is\n a  foldon? ")
+        self.assertEqual(first, memory_fingerprint("user",
+                                                   "What is a foldon?"))
+        self.assertNotEqual(first, memory_fingerprint("user",
+                                                      "What isa foldon?"))
+        self.assertNotEqual(first, memory_fingerprint("assistant",
+                                                      "What is a foldon?"))
         self.assertNotIn("Rejected reasoning", self.embedding.embedded)
         self.assertNotIn("Rejected draft", self.embedding.embedded)
 
@@ -257,6 +289,21 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertEqual(path.read_bytes(), saved)
         self.assertEqual(len(self.embedding.embedded), 1)
 
+    def test_each_project_is_read_once_until_it_changes(self):
+        other = self.root / "other"
+        copytree(self.root / "logs", other / "logs")
+        with patch.object(
+            memory_index, "_read_records", wraps=memory_index._read_records,
+        ) as reading:
+            for root, reads in ((self.root, 1), (other, 2), (self.root, 2),
+                                (other, 2)):
+                synchronize_memory(root, self.config, self.embedding,
+                                   model_identity="model-A")
+                self.assertEqual(reading.call_count, reads)
+            save_turns(self.store, self.main, self.turns[:1])
+            self._sync()
+        self.assertEqual(reading.call_count, 3)
+
     def test_answers_none_removes_even_a_liked_answer(self):
         feedback = FeedbackStore(self.root)
         feedback.update(
@@ -277,15 +324,7 @@ class TestConversationMemoryIndex(unittest.TestCase):
         self.assertTrue(changed.changed)
         self.assertEqual(changed.embedded_count, 0)
 
-    def test_index_symlink_is_rejected_without_deleting_target(self):
-        outside = self.root / "target.json"
-        outside.write_text("private")
-        memory_index_path(self.root).symlink_to(outside)
-        with self.assertRaisesRegex(ValueError, "cannot be a link"):
-            self._sync()
-        self.assertEqual(outside.read_text(), "private")
-
-    def test_embedding_dimension_mismatch_preserves_previous_index(self):
+    def test_wrong_embeddings_preserve_the_previous_index(self):
         self._sync()
         previous = memory_index_path(self.root).read_bytes()
         self.turns.append(_turn(
@@ -293,27 +332,81 @@ class TestConversationMemoryIndex(unittest.TestCase):
             parameters={"intent": "code_explanation"},
         ))
         save_turns(self.store, self.main, self.turns)
-
-        def wrong_dimension(texts, *, purpose="documents"):
-            return [[1.0, 0.0] for _ in texts]
-
-        self.embedding.embed_documents = wrong_dimension
-        with self.assertRaisesRegex(ValueError, "dimensions"):
-            self._sync()
+        for vectors, message in (
+            ([[1.0, 0.0]], "dimensions"), ([], "count"),
+            ([[1.0, 0.0, 0.0]] * 2, "count"), ([[]], "invalid"),
+            (["abc"], "invalid"), ([[1.0, 0.0, True]], "invalid"),
+            ([[1.0, 0.0, float("nan")]], "invalid"),
+        ):
+            with self.subTest(vectors=vectors), patch.object(
+                self.embedding, "embed_documents", return_value=vectors,
+            ), self.assertRaisesRegex(ValueError, message):
+                self._sync()
         self.assertEqual(memory_index_path(self.root).read_bytes(),
                          previous)
+        self.assertEqual(self._sync().embedded_count, 1)
 
-    def test_model_change_and_corrupt_index_rebuild(self):
+    def test_other_model_or_damaged_index_is_embedded_again(self):
+        expected = self._sync()
+        path = memory_index_path(self.root)
+        saved = {key: value for key, value in read_memory_index(path).items()
+                 if key != "format"}
+        [record], [(key, vector)] = saved["records"], saved["vectors"].items()
+        for change in (
+            {"model_identity": "model-B"}, {"vectors": []}, {"records": {}},
+            {"vectors": {"other": vector}}, {"vectors": {key: []}},
+            {"vectors": {key: vector, "a" * 64: [1.0]}}, {"vectors": {}},
+            *({"records": [record | wrong]} for wrong in (
+                {"role": "system"}, {"text": 1}, {"text": "Changed"},
+                {"priority": 3}, {"origins": [{}]}, {"origins": 1},
+                {"more": 1},
+            )),
+        ):
+            with self.subTest(change=change):
+                write_memory_index(path, saved | change)
+                rebuilt = self._sync()
+                self.assertTrue(rebuilt.changed)
+                self.assertEqual(rebuilt.embedded_count, 1)
+                self.assertEqual(rebuilt.records, expected.records)
+                self.assertEqual(rebuilt.vectors, expected.vectors)
+                self.assertFalse(self._sync().changed)
+
+    def test_only_files_of_chats_in_their_folder_are_read(self):
+        folder = self.root / "logs/traces"
+        chat = self.store.state_path(self.main)
+        (folder / "conversation_folder.json").mkdir()
+        (folder / "notes.json").write_text("{", encoding="utf-8")
+        self.assertEqual(len(self._sync().records), 1)
+        size = chat.stat().st_size
+        with patch.object(memory_index, "_MAX_CONVERSATION_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "exceeds the memory"):
+                self._sync()
+        elsewhere = self.root / "elsewhere"
+        for link, message in ((chat, "linked files"),
+                              (folder, "must not be a link")):
+            link.rename(elsewhere)
+            try:
+                link.symlink_to(elsewhere, target_is_directory=link == folder)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"Symbolic links are not available: {error}")
+            with self.assertRaisesRegex(ValueError, message):
+                self._sync()
+            link.unlink()
+            elsewhere.rename(link)
+        folder.rename(elsewhere)
+        self.assertEqual(self._sync().records, ())
+        folder.write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "folder is invalid"):
+            self._sync()
+
+    def test_branches_cannot_disagree_on_a_turn(self):
+        branch = self.store.create(branch_from=self.main.conversation_id)
         self._sync()
-        current_count = len(self.embedding.embedded)
-        changed = self._sync(model="model-B")
-        self.assertEqual(changed.embedded_count, 1)
-        self.assertEqual(len(self.embedding.embedded), current_count + 1)
-        memory_index_path(self.root).write_text("corrupt")
-        rebuilt = self._sync(model="model-B")
-        self.assertTrue(rebuilt.changed)
-        self.assertEqual(rebuilt.embedded_count, 1)
-        self.assertEqual(len(rebuilt.records), 1)
+        save_turns(self.store, branch, [
+            replace(self.turns[0], question="What is a fold?"),
+        ])
+        with self.assertRaisesRegex(ValueError, "Branches disagree"):
+            self._sync()
 
     def test_disabled_has_no_io_or_embedding_operations(self):
         self.config = replace(

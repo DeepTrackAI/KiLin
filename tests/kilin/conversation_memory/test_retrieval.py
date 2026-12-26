@@ -94,12 +94,63 @@ class TestTurnMemoryRetrieval(_MemorySearch):
                                  hits[1].record.turn_uuid)
         self.assertEqual(len(self.embedding.queries), 2)
 
-    def test_semantic_retrieval_remains_when_lexical_anchor_absent(self):
-        relevant = self._record(1, "user", "Particle tracking methods")
-        irrelevant = self._record(2, "user", "Grant formatting rules")
-        hits = self._search(((relevant, 1.0), (irrelevant, 0.0)),
-                            query="analyse cell migration")
-        self.assertEqual([hit.record for hit in hits], [relevant])
+    def test_similar_or_shared_words_qualify_a_message(self):
+        message = self._record(1, "user", "Force clamp calibration, drift")
+        for query, cosine, found in (
+            ("analyse cell migration", 0.49, True),
+            ("analyse cell migration", 0.47, False),
+            ("Which drift?", 0.0, True),
+            ("clamp migration", 0.0, True),
+            ("clamp migration analysis", 0.0, False),
+            ("force clamp drift among migrating cells today", 0.0, False),
+        ):
+            with self.subTest(query=query, cosine=cosine):
+                hits = self._search(((message, cosine),), query=query)
+                self.assertEqual([hit.record for hit in hits],
+                                 [message] * found)
+
+    def test_short_and_common_words_do_not_count(self):
+        for text in ("pH", "What is it about?"):
+            with self.subTest(text=text):
+                message = self._record(1, "user", text)
+                for topic in (None, text):
+                    self.assertEqual(self._search(
+                        ((message, 0.0),), query=text, topic=topic,
+                    ), ())
+
+    def test_rare_words_count_more_than_frequent_ones(self):
+        frequent = [self._record(number, "user", f"Tweezers {number}")
+                    for number in range(1, 9)]
+        rare = self._record(9, "user", "Calibration")
+        hits = self._search(
+            [(item, 0.0) for item in (*frequent, rare)],
+            query="tweezers calibration",
+        )
+        self.assertEqual([hit.record for hit in hits], [rare])
+
+    def test_vectors_that_do_not_fit_are_not_similar(self):
+        question, _ = self._pair(1)
+        for vector, relevance in (
+            ((1.0, 0.0), 1.0), ((1.0,), 0.25), ((0.0, 0.0), 0.25), (None, 0),
+        ):
+            with self.subTest(vector=vector):
+                vectors = {} if vector is None else {
+                    question.fingerprint: vector,
+                }
+                hits = search_memory(
+                    "optical tweezers",
+                    MemoryIndex("synthetic", (question,), vectors),
+                    self.embedding, max_hits=1, max_tokens=100,
+                )
+                self.assertEqual([hit.relevance for hit in hits],
+                                 [relevance] if relevance else [])
+
+    def test_nothing_is_embedded_without_a_question_or_a_limit(self):
+        entries = tuple((item, 1.0) for item in self._pair(1))
+        for changes in ({"query": " "}, {"count": 0}, {"budget": 0}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self._search(entries, **changes), ())
+        self.assertEqual(self.embedding.queries, [])
 
     def test_independent_matches_count_once_and_keep_roles(self):
         question, answer = self._pair(
@@ -108,8 +159,28 @@ class TestTurnMemoryRetrieval(_MemorySearch):
         hits = self._search(((answer, 1.0), (question, 1.0)), count=1)
         self.assertEqual([hit.record for hit in hits], [question, answer])
         self.assertTrue(all(hit.matched for hit in hits))
-        self.assertIn("Memory M2 | assistant | Turn T1",
-                      render_memory_hits(hits))
+
+    def test_prompt_labels_and_indents_the_messages(self):
+        turns = (*self._pair(1, answer="First,\nthen second [3]."),
+                 *self._pair(2, answer="Nothing."))
+        self.assertEqual(render_memory_hits(()), "")
+        self.assertEqual(render_memory_hits(tuple(
+            MemoryHit(item, item.text, 1.0, 1.0) for item in turns
+        )), """\
+CONVERSATION MEMORY (previous discussion, NOT source evidence):
+
+Memory M1 | user | Turn T1
+    Optical tweezers experiment 1?
+
+Memory M2 | assistant | Turn T1
+    First,
+    then second.
+
+Memory M3 | user | Turn T2
+    Optical tweezers experiment 2?
+
+Memory M4 | assistant | Turn T2
+    Nothing.""")
 
     def test_paired_reply_strips_historical_citations(self):
         question, answer = self._pair(
@@ -142,8 +213,14 @@ class TestTurnMemoryRetrieval(_MemorySearch):
         hits = self._search(entries, count=3)
         self.assertEqual([hit.record for hit in hits],
                          [*liked, *saved, *neutral])
-        self.assertFalse(hits[1].matched)
-        self.assertAlmostEqual(hits[0].turn_score, 1.10)
+        self.assertEqual([hit.matched for hit in hits], [True, False] * 3)
+        for hit, turn_score, score in zip(
+            hits, (1.10, 1.10, 1.055, 1.055, 1.0, 1.0),
+            (0.85, 0, 0.955, 0, 1.0, 0),
+        ):
+            self.assertAlmostEqual(hit.turn_score, turn_score)
+            self.assertAlmostEqual(hit.score, score)
+            self.assertAlmostEqual(hit.relevance, score)
         self.assertNotIn(unrelated[0], [hit.record for hit in hits])
         self.assertEqual(len(self.embedding.queries), 1)
 
@@ -169,6 +246,19 @@ class TestTurnMemoryRetrieval(_MemorySearch):
         hits = self._search(tuple((item, 1.0) for item in (*target, *other)))
         self.assertEqual([hit.record for hit in hits], list(target))
         self.assertFalse(hits[1].matched)
+
+    def test_a_clearly_closer_message_needs_no_shared_words(self):
+        """The message with all words is the measure for the others."""
+        measure = self._record(1, "user", "Optical tweezers")
+        some = self._record(2, "user", "Tweezers for hair")
+        other = self._record(3, "user", "Cell segmentation")
+        for cosine, found in ((0.69, False), (0.71, True)):
+            with self.subTest(cosine=cosine):
+                hits = self._search(((measure, 0.6), (some, 0.5),
+                                     (other, cosine)))
+                self.assertEqual({hit.record.text for hit in hits}, {
+                    measure.text, some.text, *([other.text] * found),
+                })
 
     def test_shared_question_different_answers_and_duplicate_turns(self):
         first = self._pair(1, question="Optical tweezers?", answer="Alpha.")
@@ -202,6 +292,17 @@ class TestTurnMemoryRetrieval(_MemorySearch):
         self.assertTrue(hits[1].text.endswith("..."))
         self.assertTrue(hits[3].text.endswith("..."))
         self.assertLessEqual(estimate_tokens(render_memory_hits(hits)), 300)
+
+    def test_saved_and_liked_replies_get_two_and_three_shares(self):
+        turns = [self._pair(number, priority=priority,
+                            answer=f"{number}. " + "x" * 5000)
+                 for number, priority in ((1, 2), (2, 1), (3, 0))]
+        hits = self._search([(item, float(item.role == "user"))
+                             for turn in turns for item in turn], count=3)
+        shares = [len(hit.text) for hit in hits[1::2]]
+        self.assertEqual([round(3 * share / shares[0], 1)
+                          for share in shares], [3, 2, 1])
+        self.assertGreater(estimate_tokens(render_memory_hits(hits)), 1990)
 
     def test_short_turn_releases_unused_budget(self):
         short = self._pair(1, priority=2, answer="A small adjustment.")
@@ -265,6 +366,16 @@ class TestTurnMemoryRetrieval(_MemorySearch):
                     self.assertEqual([hit.text for hit in hits],
                                      [item.text for item in expected])
 
+    def test_link_that_looks_like_a_citation_when_cut_keeps_the_limit(self):
+        minimum = "Optical tweezers: [1]..."
+        answer = self._record(1, "assistant", minimum.replace(
+            "...", "(https://example.org) " + "force " * 90
+        ))
+        hits = self._search(((answer, 1.0),), budget=60)
+        self.assertEqual([hit.text for hit in hits], [minimum])
+        self.assertNotIn("[1]", render_memory_hits(hits))
+        self.assertLessEqual(estimate_tokens(render_memory_hits(hits)), 60)
+
     def test_long_questions_and_answers_are_visibly_shortened(self):
         question, answer = self._pair(
             1, question="Consider optical tweezers? " + "context " * 350,
@@ -311,11 +422,26 @@ class TestHistoricalLookup(_MemorySearch):
         self.assertEqual([hit.record for hit in hits], [question, answer])
         self.assertEqual([hit.matched for hit in hits], [False, True])
 
-    def test_part_of_the_topic_does_not_verify_a_discussion(self):
-        weak = self._record(1, "user", "Optical tweezers were mentioned.")
-        self.assertEqual(self._search(
-            ((weak, 1.0),), topic="optical tweezers force calibration",
-        ), ())
+    def test_three_quarters_of_the_words_verify_a_discussion(self):
+        message = self._record(1, "user", "Optical tweezers and their force.")
+        for topic, relevance in (
+            ("optical tweezers", 1.0), ("OPTICAL FORCE", 1.0),
+            ("the force of optical tweezers", 1.0),
+            ("optical tweezers force drift", 0.75),
+            ("optical tweezers drift", None), ("optical drift", None),
+            ("optical tweezers force drift calibration", None), ("it", None),
+        ):
+            with self.subTest(topic=topic):
+                hits = self._search(((message, 1.0),), topic=topic)
+                self.assertEqual([hit.relevance for hit in hits],
+                                 [] if relevance is None else [relevance])
+
+    def test_complete_turns_come_first(self):
+        alone = self._record(1, "user", "Optical tweezers force drift", 2)
+        turn = self._pair(2, question="Optical tweezers force?")
+        entries = tuple((item, 0.0) for item in (alone, *turn))
+        hits = self._search(entries, topic="optical tweezers force drift")
+        self.assertEqual([hit.record for hit in hits], [*turn, alone])
 
     def test_reply_that_is_not_in_the_index_is_never_replaced(self):
         question, answer = self._pair(1)

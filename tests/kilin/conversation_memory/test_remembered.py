@@ -26,6 +26,7 @@ from kilin.conversation_ownership import (
     ConversationFileLock, ConversationLockedError,
 )
 from kilin.conversations import ConversationStore
+from tests.kilin._conversation_support import save_turns, saved_turn
 
 
 def _uuid(number):
@@ -53,6 +54,8 @@ class TestChatsKeptOut(RememberedFixture):
         self.assertFalse((self.root / "memory").exists())
 
     def test_chat_is_kept_out_and_taken_back_in(self) -> None:
+        self.assertEqual(self.store.path,
+                         self.root / "memory" / "remembered.json")
         first = self.store.keep_out(self.one)
         self.assertEqual(first.kept_out, {self.one})
         self.assertEqual(self.store.load(), first)
@@ -125,6 +128,14 @@ class TestChatsKeptOut(RememberedFixture):
             with self.assertRaisesRegex(ValueError, "are invalid"):
                 self.store.load()
 
+    def test_too_much_is_not_written(self) -> None:
+        self.store.keep_out(self.one)
+        saved = self.store.path.read_bytes()
+        with patch.object(remembered, "_MAX_BYTES", len(saved)):
+            with self.assertRaisesRegex(ValueError, "too much"):
+                self.store.keep_out(self.two)
+        self.assertEqual(self.store.path.read_bytes(), saved)
+
     def test_links_are_refused(self) -> None:
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
@@ -153,6 +164,7 @@ class TestEntries(RememberedFixture):
         # The turns 1 to 3 are in the first chat. The second is a branch
         # that keeps the first of them, and has the turn 4.
         self.turns = {self.one: (1, 2, 3), self.two: (1, 4)}
+        self.read_turns = RememberedStore._turns
         patcher = patch.object(
             RememberedStore, "_turns", autospec=True,
             side_effect=lambda _, chat: frozenset(
@@ -274,6 +286,25 @@ class TestEntries(RememberedFixture):
             with self.assertRaisesRegex(ValueError, "belong to the chat"):
                 self._remember(turn, (self.BOAT, False), chat=chat)
         self.assertFalse(self.store.path.exists())
+
+    def test_turns_are_those_of_the_saved_chat(self) -> None:
+        save_turns(self.chats, self.one, [
+            saved_turn("Asked", turn_uuid=_uuid(7)),
+        ])
+        with patch.object(RememberedStore, "_turns", self.read_turns):
+            self._remember(7, (self.BOAT, False))
+            for chat in (self.two, "conversation_other"):
+                with self.assertRaisesRegex(ValueError, "belong to the chat"):
+                    self._remember(7, (self.METRES, False), chat=chat)
+
+    def test_state_is_restored_in_a_copy_of_the_project(self) -> None:
+        self._remember(1, (self.BOAT, False), (self.METRES, True))
+        saved = self.store.keep_out(self.two)
+        copy = RememberedStore(self.root / "copy")
+        copy.project_directory.mkdir()
+        self.assertEqual(copy.restore(saved), saved)
+        self.assertEqual(copy.path.read_bytes(),
+                         self.store.path.read_bytes())
 
     def test_invalid_entries_are_refused(self) -> None:
         entry = {"turn_uuid": _uuid(1), "role": "user", "number": 1,

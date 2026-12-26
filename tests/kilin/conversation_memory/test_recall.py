@@ -57,10 +57,16 @@ class TestConversationMemoryRecall(unittest.TestCase):
             "What does the article discuss about optical tweezers?": None,
             "Can we discuss optical tweezers?": None,
             "Did we?": None,
+            "Did we discuss AI?": None,
+            "Did we discuss 'drift'?": "drift",
+            "Did we discuss\noptical tweezers?": None,
+            " ": None,
         }
         for question, expected in fixtures.items():
             with self.subTest(question=question):
                 self.assertEqual(recall_topic(question), expected)
+        with self.assertRaisesRegex(ValueError, "must be text"):
+            recall_topic(None)
 
     def test_unrelated_history_is_not_proof_of_prior_discussion(self):
         hits = search_memory(
