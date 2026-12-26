@@ -297,9 +297,7 @@ def ask_for_words(
 
     """
 
-    if not prefer_code and not any(
-        document_candidate(chunk.path) for chunk in chunks
-    ):
+    if not _question_chunks(chunks, prefer_code):
         return SuggestionWords((), ())
     documents = "\n".join(
         f"- {name}: {text}"
@@ -312,8 +310,6 @@ def ask_for_words(
     try:
         data = json.loads(match.group(0)) if match else {}
     except json.JSONDecodeError:
-        data = {}
-    if not isinstance(data, dict):
         data = {}
     # A small model may still write one "theme" instead of a list.
     themes = _texts(data.get("themes")) or _texts([data.get("theme")])
@@ -477,9 +473,7 @@ def suggestion_words(
 
     """
 
-    if not prefer_code:
-        chunks = [item for item in chunks if document_candidate(item.path)]
-        cards = [card for card in cards if document_candidate(card.path)]
+    chunks = _question_chunks(chunks, prefer_code)
     if not chunks:
         return SuggestionWords((), ())
     fingerprint = _fingerprint(chunks, model_id, prefer_code)
@@ -535,14 +529,9 @@ def question_suggestions(
 
     """
 
-    if not prefer_code:
-        chunks = [item for item in chunks if document_candidate(item.path)]
-    if not chunks or not templates:
-        return []
-    files, shuffled = _shuffled_values(
-        chunks, words, rng or _RANDOM, prefer_code=prefer_code
+    return _filled_at_random(
+        templates, chunks, words, rng, prefer_code, _VARIANTS
     )
-    return fill_templates(templates, files, shuffled, _VARIANTS)
 
 
 def welcome_prompts(
@@ -581,54 +570,80 @@ def welcome_prompts(
 
     """
 
-    if not prefer_code:
-        chunks = [item for item in chunks if document_candidate(item.path)]
-    if not chunks or not templates:
-        return []
-    files, shuffled = _shuffled_values(
-        chunks, words, rng or _RANDOM, prefer_code=prefer_code
-    )
-    filled = fill_templates(
-        tuple(("", template) for template in templates), files, shuffled
+    filled = _filled_at_random(
+        [("", template) for template in templates],
+        chunks, words, rng, prefer_code, 1,
     )
     return [item.question for item in filled]
 
 
-def _shuffled_values(
-    chunks: Sequence[Chunk],
-    words: SuggestionWords,
-    rng: random.Random,
-    *,
-    prefer_code: bool = True,
-) -> tuple[list[str], SuggestionWords]:
-    """Return the file names and the pool's words in a random order.
+def _question_chunks(
+    chunks: Sequence[Chunk], prefer_code: bool
+) -> Sequence[Chunk]:
+    """Return the passages of the files that questions can be about.
 
     Parameters
     ----------
     chunks: Sequence[Chunk]
         The project's indexed passages.
-    words: SuggestionWords
-        The pool of themes, topics, and terms.
-    rng: random.Random
-        Picks the order.
-    prefer_code: bool, optional
-        Whether to prefer code files over documents. Defaults to True.
+    prefer_code: bool
+        Whether code comes first. Otherwise only documents are left.
 
     Returns
     -------
-    tuple[list[str], SuggestionWords]
-        Shuffled file names, as from ``suggestion_files``, and shuffled
-        themes, topics, and terms.
+    Sequence[Chunk]
+        The same passages, or those of the documents among them.
 
     """
 
+    if prefer_code:
+        return chunks
+    return [chunk for chunk in chunks if document_candidate(chunk.path)]
+
+
+def _filled_at_random(
+    templates: Sequence[tuple[str, str]],
+    chunks: Sequence[Chunk],
+    words: SuggestionWords,
+    rng: random.Random | None,
+    prefer_code: bool,
+    variants: int,
+) -> list[Suggestion]:
+    """Fill templates with file names and words in a random order.
+
+    Parameters
+    ----------
+    templates: Sequence[tuple[str, str]]
+        Intent ID and template pairs.
+    chunks: Sequence[Chunk]
+        The project's indexed passages.
+    words: SuggestionWords
+        The pool of themes, topics, and terms.
+    rng: random.Random | None
+        Picks the order, or None for the shared generator.
+    prefer_code: bool
+        Whether to prefer code files over documents.
+    variants: int
+        Largest number of texts per template.
+
+    Returns
+    -------
+    list[Suggestion]
+        Texts as from ``fill_templates``; empty without sources or templates.
+
+    """
+
+    chunks = _question_chunks(chunks, prefer_code)
+    if not chunks or not templates:
+        return []
     files = list(suggestion_files(chunks, prefer_code=prefer_code))
     topics = list(words.topics)
     terms = list(words.terms)
     themes = list(words.themes)
     for values in (files, topics, terms, themes):
-        rng.shuffle(values)
-    return files, SuggestionWords(tuple(topics), tuple(terms), tuple(themes))
+        (rng or _RANDOM).shuffle(values)
+    shuffled = SuggestionWords(tuple(topics), tuple(terms), tuple(themes))
+    return fill_templates(templates, files, shuffled, variants)
 
 
 def _descriptions(
@@ -744,20 +759,16 @@ def _preferred_paths(
 
     """
 
-    if not prefer_code:
-        chunks = [item for item in chunks if document_candidate(item.path)]
+    chunks = _question_chunks(chunks, prefer_code)
     paths = _ranked_paths(chunks)
     code = {chunk.path for chunk in chunks if chunk.symbol}
-    if prefer_code and code:
-        return [path for path in paths if path in code]
-    if not prefer_code:
-        documents = [
-            path for path in paths
-            if path.suffix.casefold() in _DOCUMENT_SUFFIXES
-        ]
-        other = [path for path in paths if path not in code]
-        return documents or other or paths
-    return paths
+    if prefer_code:
+        return [path for path in paths if path in code] or paths
+    documents = [
+        path for path in paths
+        if path.suffix.casefold() in _DOCUMENT_SUFFIXES
+    ]
+    return documents or [path for path in paths if path not in code] or paths
 
 
 def _card_text(card: SourceCard) -> str:
