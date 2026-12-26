@@ -48,6 +48,10 @@ Module Structure
 
     The model call for one document, and its checked result.
 
+- ``quote_found``
+
+    Whether quoted words are in a text.
+
 Examples
 --------
 >>> from kilin.tools.project_summary._mapping import quote_found
@@ -123,11 +127,12 @@ class Check:
         For an unresolved answer, its problem, and for a table row the
         columns that the document does not confirm; else ``""``.
     quote_citations: tuple[int, ...]
-        Physical source IDs supplying the checked quotation.
+        Citation numbers of the files with the quote.
     entry_citations: tuple[int, ...]
-        Physical source IDs supplying a verified entry.
+        Those of the files that support the entry.
     cell_citations: tuple[tuple[int, ...], ...]
-        Physical evidence IDs for each verified table value.
+        Those of the files that support each value; empty for one that is
+        not reported or not confirmed.
 
     """
 
@@ -148,7 +153,7 @@ class DocumentNotes:
     Attributes
     ----------
     number: int
-        The logical group's number in the report.
+        The document's number in the report.
     notes: dict[str, str]
         For each ``notes`` section, by name, what the document says about
         it; sections it says nothing about are left out.
@@ -157,9 +162,10 @@ class DocumentNotes:
     failure: str
         Why the document could not be read, or ``""``.
     note_citations: dict[str, tuple[int, ...]]
-        Physical citations retained with each map note.
+        For each note, by section, the citation numbers of its files.
     issues: tuple[str, ...]
-        Notes rejected because their physical provenance is unavailable.
+        Notes of a document with several files that are missing, or that do
+        not say from which file they are.
 
     """
 
@@ -201,6 +207,11 @@ def per_document_sections(template: ReportTemplate) -> list[TemplateSection]:
     -------
     list[TemplateSection]
         Its per-document sections, in order (at most 26).
+
+    Raises
+    ------
+    ValueError
+        If there are more: the reply names each section by one letter.
 
     """
 
@@ -387,22 +398,21 @@ def quote_found(quote: str, excerpt: str) -> bool:
 def _source_quote_found(
     quote: str, passages: Sequence[str],
 ) -> bool:
-    """Check a quotation within original, ordered source passages.
+    """Tell whether a quotation is in the passages of a file.
 
     Parameters
     ----------
     quote: str
-        Model-proposed quotation, optionally with ellipses.
+        The model's quotation, possibly with an ellipsis.
     passages: Sequence[str]
-        Original indexed source passages normalized by ``plain_text`` once,
-        in document order.
+        The words of the passages (``plain_text``), in order.
 
     Returns
     -------
     bool
-        All quotation parts appear in order. Each part must be wholly
-        contained in one original passage; adjacent passages cannot be
-        spliced into a fabricated continuous quotation.
+        True if all parts of the quotation appear in order, and each part
+        in one passage: the end of a passage and the beginning of the next
+        are not text that stands together.
 
     """
 
@@ -459,19 +469,20 @@ def _action_forms(condition: str) -> set[str]:
 
 
 def _action_topics(text: str, forms: set[str]) -> set[str]:
-    """Return distinctive word stems for conservative topic matching.
+    """Return the words of a text that say what it is about.
 
     Parameters
     ----------
     text: str
-        A template condition or quoted clause.
+        A condition of the template, or a quoted clause.
     forms: set[str]
-        Forms of the condition's action.
+        Forms of the condition's action, which do not count.
 
     Returns
     -------
     set[str]
-        Five-letter stems excluding framing words and action forms.
+        The first five letters of these words, without those that every
+        condition has ("document").
 
     """
 
@@ -522,15 +533,15 @@ def _explicit_negative(quote: str, condition: str) -> bool:
     Returns
     -------
     bool
-        True only for an unqualified negation of a simple condition's
-        main action and subject matter. Partial quantifiers, double
-        negations, restricted actions, and contradictory clauses are
-        unresolved rather than evidence of absence.
+        True only when the quotation says plainly that the action of a
+        simple condition did not take place ("No model was trained").
 
     Notes
     -----
-    This conservative lexical test does not establish document-wide
-    absence. Unrecognized grammar deliberately yields ``False``.
+    A doubtful, double or partial negation gives ``False`` ("not
+    necessarily", "not all models were trained"), as does a sentence that
+    the words do not fit, or one that also says the opposite. The answer is
+    then "not found" or unclear, and not "no".
 
     """
 
@@ -647,18 +658,20 @@ def parse_notes(
     number: int
         The document's number.
     excerpt: str
-        What was supplied to the model.
+        The text that the model read.
     source_passages: Sequence[str] | None, optional
-        Ordered, original indexed passages of the files that were read,
-        without source-card summaries. They can include passages that did
-        not fit the excerpt. Defaults to ``(excerpt,)`` for callers without
-        source provenance.
-    source_ids: Sequence[int] | None
-        Physical IDs parallel to ``source_passages``.
-    grouped: bool
-        Require explicit physical citations on map notes.
-    incomplete_members: bool
-        Prevent negative classifications when members were not read.
+        The indexed passages of the files that were read, in order, without
+        the source card. They can include passages that did not fit the
+        excerpt. Defaults to the excerpt.
+    source_ids: Sequence[int] | None, optional
+        The citation number of each passage. Defaults to the document's
+        number for all.
+    grouped: bool, optional
+        Whether the document has several files, so that a note has to cite
+        them. Defaults to ``False``.
+    incomplete_members: bool, optional
+        Whether one of them was not read, so that a "no" is unclear.
+        Defaults to ``False``.
 
     Returns
     -------
@@ -669,7 +682,13 @@ def parse_notes(
         ``confirm``). Text without support is never part of them: a value
         is replaced by "not confirmed", an ending by an ellipsis. A no
         without explicit quoted negative evidence is ``CHECK_NOT_FOUND``, or
-        unresolved if the quotation does speak of the condition.
+        unclear if the quotation does speak of the condition.
+
+    Raises
+    ------
+    ValueError
+        If ``source_ids`` and ``source_passages`` differ in number, or the
+        template has more than 26 per-document sections.
 
     """
 
@@ -720,8 +739,7 @@ def parse_notes(
         answer = answer[0].strip(".:*").casefold() if answer else ""
         quotes = quoted.get(letter, [])
         entry = lines.get(("ENTRY", letter), "").strip()
-        # Even an ellipsis quotation must stay within one physical file.
-        # Checking the combined text alone could splice unrelated files.
+        # All parts of a quotation with an ellipsis have to be in one file.
         quote, quote_ids = next((
             (text, (n,)) for text in quotes for n, own in by_id.items()
             if _source_quote_found(text, own)

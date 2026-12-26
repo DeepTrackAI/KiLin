@@ -4,9 +4,9 @@ Private to ``project_summary``. After the map step (``_mapping``) has read
 each document, this module writes the report:
 
 1. **Sections from all documents** (``notes``): one model call per
-   section, from every document's note for it, citing documents as
-   ``[n]``. When the notes do not fit in one call, they are first
-   condensed in groups, keeping their citations.
+   section, from every document's note for it, citing files as ``[n]``.
+   When the notes do not fit in one call, they are first condensed in
+   groups, keeping their citations.
 2. **Chosen documents** (``{key_documents}``): the model picks document
    numbers; code writes their titles.
 3. **Per-document sections**: assembled by code from the checks, one entry
@@ -14,6 +14,11 @@ each document, this module writes the report:
    which are unclear, so no model can drop or invent an entry.
 4. **The documents covered** (``{documents}``) and the list closing the
    report, written by code.
+
+Many functions take ``logical``: it is True when a document has several
+files. The number of a document is then written ``G3``, and ``[3]`` always
+means a file. Otherwise both numbers are the same, and ``[3]`` stands for
+the document.
 
 Key Features
 ------------
@@ -29,9 +34,9 @@ Key Features
 Module Structure
 ----------------
 
-- ``note_groups``
+- ``note_groups`` and ``notes_text``
 
-    Split notes into groups that fit one call.
+    Split notes into groups that fit one call, and write them for it.
 
 - ``condense_prompt``, ``section_prompt``, ``fix_prompt``,
   ``headline_prompt`` and ``key_documents_prompt``
@@ -48,19 +53,25 @@ Module Structure
     removed, and documents named in the text ("Document 4") written as
     citations.
 
-- ``support_problem``, ``numeric_support_problem``,
-  ``agreement_problem`` and ``coverage_problem``
+- ``statement_citation_problem``, ``support_problem``,
+  ``numeric_support_problem``, ``agreement_problem`` and
+  ``coverage_problem``
 
-    Independent source-text checks for cited wording and numeric facts;
-    agreement and complete-coverage checks are separate.
+    Whether every statement has a citation, whether the cited file has its
+    words and numbers, whether an agreement cites two documents, and
+    whether a section leaves out a document.
 
 - ``fitted_headline``
 
-    Deterministic fallback after the shared headline repairs.
+    A headline that is still too long after the repairs, cut at a word.
 
 - ``per_document_markdown``, ``documents_line`` and ``documents_list``
 
     The parts written by code.
+
+- ``physical_marker``
+
+    Citation numbers as a citation.
 
 Examples
 --------
@@ -208,13 +219,13 @@ def notes_text(
     ----------
     notes: Sequence[tuple[int, str]]
         Each document's number and note.
-    logical: bool
-        Label logical groups separately from physical citation numbers.
+    logical: bool, optional
+        Whether a document has several files. Defaults to ``False``.
 
     Returns
     -------
     str
-        "[3] note" lines.
+        One line per note: "[3] note", or "G3: note" with ``logical``.
 
     """
 
@@ -236,8 +247,8 @@ def condense_prompt(
         The section the notes are for.
     notes: Sequence[tuple[int, str]]
         One group's notes.
-    logical: bool
-        Keep G identifiers distinct from physical citations.
+    logical: bool, optional
+        Whether a document has several files. Defaults to ``False``.
 
     Returns
     -------
@@ -282,8 +293,8 @@ def section_prompt(
         documents.
     documents: int
         How many documents the report covers.
-    logical: bool
-        Distinguish group labels from physical evidence IDs.
+    logical: bool, optional
+        Whether a document has several files. Defaults to ``False``.
 
     Returns
     -------
@@ -331,8 +342,8 @@ def fix_prompt(
         The notes the section was written from, as in ``section_prompt``.
         Without them the model could only invent what a missing document
         says, which document a statement rests on, or a longer text.
-    logical: bool
-        Distinguish group labels from physical evidence IDs.
+    logical: bool, optional
+        Whether a document has several files. Defaults to ``False``.
 
     Returns
     -------
@@ -416,7 +427,7 @@ def key_documents_prompt(
     notes: dict[int, str]
         A line on each document (its notes), by number.
     logical: bool, optional
-        Label logical rows separately from physical citations.
+        Whether documents are listed as ``G3``. Defaults to ``False``.
 
     Returns
     -------
@@ -452,7 +463,7 @@ def chosen_numbers(
     reply: str
         The model's reply to ``key_documents_prompt``.
     documents: int | Collection[int]
-        Number of documents or exact allowed logical row IDs.
+        How many documents there are, or the numbers that can be chosen.
     most: int
         Most numbers kept.
 
@@ -489,7 +500,7 @@ def _cited(
     marker: str
         The text between the brackets ("1, 4", "2-3", "n1").
     documents: int | Collection[int]
-        Number of documents or exact allowed physical source IDs.
+        How many documents there are, or the numbers that can be cited.
 
     Returns
     -------
@@ -527,7 +538,7 @@ def citation_problem(
     content: str
         A section written from the notes.
     documents: int | Collection[int]
-        Number of documents or exact allowed physical source IDs.
+        How many documents there are, or the numbers that can be cited.
     cite: bool
         Whether the section must cite at least one document (it was
         written from notes).
@@ -569,18 +580,18 @@ def citation_problem(
 
 
 def _statements(content: str) -> list[str]:
-    """Separate assertions without splitting wrapped Markdown paragraphs.
+    """Divide a section into the statements that each need a citation.
 
     Parameters
     ----------
     content: str
-        Model-written section, possibly with lists and wrapped lines.
+        A section, possibly with lists.
 
     Returns
     -------
     list[str]
-        Clauses in order. Each list item is separate, and ordinary line
-        wrapping is not treated as a new assertion.
+        Its sentences, the parts between semicolons and its list items, in
+        order. A line break inside a paragraph divides nothing.
 
     """
 
@@ -610,19 +621,18 @@ def _statements(content: str) -> list[str]:
 
 
 def _substantive(text: str) -> bool:
-    """Whether a clause contains a factual assertion needing a citation.
+    """Tell whether a text states something that needs a citation.
 
     Parameters
     ----------
     text: str
-        A clause with any citations already removed.
+        A statement or a part of one, without its citations.
 
     Returns
     -------
     bool
-        Numeric facts and clauses with at least two distinctive topic
-        stems are treated as substantive; isolated transition words are
-        not. This is a syntactic check, not semantic fact verification.
+        True with a number or at least two topic words; "In contrast" needs
+        no citation.
 
     """
 
@@ -633,22 +643,22 @@ def _substantive(text: str) -> bool:
 def statement_citation_problem(
     content: str, documents: int | Collection[int],
 ) -> str:
-    """Find an uncited substantive assertion in a model-written section.
+    """Return the first statement of a section without a citation, or ``""``.
 
     Parameters
     ----------
     content: str
-        The text to check, with document citations in ``[n]`` form.
+        A section written from the notes.
     documents: int | Collection[int]
-        Count or exact allowed physical source IDs.
+        How many documents there are, or the numbers that can be cited.
 
     Returns
     -------
     str
-        A diagnostic for the first uncited sentence, independent list
-        item, or substantive text after the last citation; ``""`` if
-        every such assertion has a valid citation. Citation validity
-        itself is checked by ``citation_problem`` first.
+        A problem for the repair prompt, for a statement without a valid
+        citation or with more text after its last one; ``""`` when every
+        statement is cited. Citations that are not valid are the matter of
+        ``citation_problem``, which comes first.
 
     """
 
@@ -684,8 +694,8 @@ def clean_citations(
     ----------
     content: str
         A section.
-    documents: int
-        How many documents there are.
+    documents: int | Collection[int]
+        How many documents there are, or the numbers that can be cited.
 
     Returns
     -------
@@ -723,19 +733,20 @@ def clean_citations(
 
 
 def _shared_parts(phrase: str) -> list[str]:
-    """Separate substantive items sharing one citation marker.
+    """Divide a statement that one citation gives to several documents.
 
     Parameters
     ----------
     phrase: str
-        Text before a marker citing multiple documents.
+        The text before a citation such as "[1, 4]".
 
     Returns
     -------
     list[str]
-        Independent comma- or conjunction-delimited assertions when
-        each is substantive; otherwise the original indivisible claim.
-        An unclear division must not relax per-source citation checks.
+        Its parts between commas or "and", when each of them states
+        something ("40 images were used, and 12 mice were scanned").
+        Otherwise the whole text: then every cited document has to support
+        all of it.
 
     """
 
@@ -752,23 +763,23 @@ def _shared_parts(phrase: str) -> list[str]:
 def _source_supports_part(
     part: str, source: str, source_stems: set[str],
 ) -> bool:
-    """Check one assertion against one cited original source.
+    """Tell whether a file has all words and numbers of a statement.
 
     Parameters
     ----------
     part: str
-        One separately attributable assertion.
+        A statement, or a part of one.
     source: str
-        Original indexed text, never model-generated notes.
+        The text that was read of the file.
     source_stems: set[str]
-        Distinctive word stems already extracted from ``source``.
+        Its topic words (``topic_stems``).
 
     Returns
     -------
     bool
-        True when every content-word stem and every numerical literal,
-        value-unit pair, and comparison in the assertion occurs in the
-        source. This is a conservative lexical test, not entailment.
+        True when every topic word, number, value with its unit, and
+        comparison of the statement is in the text. The words can still say
+        something else there.
 
     """
 
@@ -809,23 +820,23 @@ def _shared_matches(
     parts: list[str], cited: list[int], texts: dict[int, str],
     stems: dict[int, set[str]],
 ) -> list[set[int]]:
-    """Identify which cited sources independently anchor each claim part.
+    """Find the cited files that support each part of a statement.
 
     Parameters
     ----------
     parts: list[str]
-        Distinct assertions, or the undivided claim.
+        The parts (``_shared_parts``).
     cited: list[int]
-        Document numbers in the shared citation.
+        The numbers in the citation.
     texts: dict[int, str]
-        Original indexed source text by number.
+        What was read of each file, by number.
     stems: dict[int, set[str]]
-        Precomputed source terms.
+        The topic words of these texts, by number.
 
     Returns
     -------
     list[set[int]]
-        The supporting document numbers for each assertion, in order.
+        For each part, the numbers of the files that support it.
 
     """
 
@@ -874,27 +885,31 @@ def _cited_clauses(
 def support_problem(
     content: str, texts: dict[int, str], *, strict: bool = False,
 ) -> str:
-    """Return a citation lacking an identifiable original-source anchor.
+    """Return a citation of a file that does not mention the matter, or ``""``.
 
     Parameters
     ----------
     content: str
         A section written from the notes.
     texts: dict[int, str]
-        Original indexed passage text by document number.
+        What was read of each file, by number.
     strict: bool, optional
-        Report missing anchors even without a better matching document.
+        Whether to report a citation also when no other file fits better.
+        Defaults to ``False``.
 
     Returns
     -------
     str
-        A diagnostic for the first unsupported cited assertion, else
-        ``""``. A shared marker is not automatically a list: independent
-        parts are validated separately only when the text has substantive
-        list boundaries. Every part needs a supporting cited source and
-        every cited source must support a part. Indivisible assertions
-        must be supported by each cited document. A source anchor does
-        not prove scientific entailment.
+        A problem for the repair prompt; ``""`` when each citation has
+        words of its statement in the text of its file. This finds a wrong
+        number, and does not prove that the file says the same.
+
+    Notes
+    -----
+    A citation of several files needs more. When the statement divides into
+    parts (``_shared_parts``), each part needs one of the files, and each
+    file has to support a part. Otherwise each file has to support the whole
+    statement.
 
     """
 
@@ -966,21 +981,21 @@ def support_problem(
 def numeric_support_problem(
     content: str, texts: dict[int, str]
 ) -> str:
-    """Reject cited numerical values absent from original source text.
+    """Return a cited number that its file does not have, or ``""``.
 
     Parameters
     ----------
     content: str
-        A model-written report section.
+        A section written from the notes.
     texts: dict[int, str]
-        Original indexed passage text by document citation number.
+        What was read of each file, by number.
 
     Returns
     -------
     str
-        A warning identifying an absent signed value, exponent, value-
-        unit pair or statistical comparison; ``""`` when the source
-        contains the same literal anchors. This is not a semantic proof.
+        A problem for the repair prompt, for a value, a value with its
+        unit, or a comparison such as "p < 0.05"; ``""`` when the cited
+        files have them all.
 
     """
 
@@ -1060,9 +1075,10 @@ def agreement_problem(
     ----------
     content: str
         A section.
-    memberships: Mapping[int, set[int]] | None
-        Physical IDs mapped to the logical groups they serve. Shared
-        members alone cannot establish independent agreement.
+    memberships: Mapping[int, set[int]] | None, optional
+        Per file number, the documents it belongs to, when a document has
+        several files. A file that documents share does not count for an
+        agreement between them. Defaults to ``None``.
 
     Returns
     -------
@@ -1115,8 +1131,9 @@ def coverage_problem(
         A section marked ``all documents``.
     noted: Sequence[int]
         The documents it must cover: every document read.
-    memberships: Mapping[int, set[int]] | None
-        Physical source IDs and their logical memberships.
+    memberships: Mapping[int, set[int]] | None, optional
+        Per file number, the documents it belongs to, when a document has
+        several files. Defaults to ``None``.
 
     Returns
     -------
@@ -1167,8 +1184,8 @@ def fitted_headline(text: str, limit: int) -> str:
     str
         ``text`` when it fits; otherwise cut at the last space within the
         limit, without a final "and", "of", "the" or similar word, and
-        without trailing punctuation. When no whole word fits, retain the
-        original headline for final validation.
+        without trailing punctuation. A headline whose first word is too
+        long is returned as it is; the check of the report names it.
 
     """
 
@@ -1237,14 +1254,20 @@ def cite_document_names(content: str, documents: int) -> tuple[str, int]:
 
 
 def physical_marker(numbers: Collection[int]) -> str:
-    """Format actual physical IDs without inventing a logical citation.
+    """Write citation numbers as one citation.
 
     Parameters
     ----------
     numbers: Collection[int]
-        Verified physical source citation IDs.
+        Numbers of files.
+
+    Returns
+    -------
+    str
+        For example "[1, 4]", each number once; empty without numbers.
 
     """
+
     return "[" + ", ".join(str(n) for n in sorted(set(numbers))) + "]" if (
         numbers) else ""
 
@@ -1265,8 +1288,9 @@ def per_document_markdown(
         The documents, in order.
     notes: dict[int, DocumentNotes]
         Each read document's notes and checks, by number.
-    logical: bool
-        Use explicit group labels and verified physical citations.
+    logical: bool, optional
+        Whether documents are named as ``G3``, with the citations of their
+        files. Defaults to ``False``.
 
     Returns
     -------
@@ -1410,8 +1434,9 @@ def documents_line(
     ----------
     documents: Sequence[ProjectDocument]
         The documents covered.
-    logical: bool
-        List logical groups without a physical citation range.
+    logical: bool, optional
+        Whether documents are named as ``G3``: the line then has no
+        citation. Defaults to ``False``.
 
     Returns
     -------
@@ -1439,18 +1464,22 @@ def documents_list(
     ----------
     documents: Sequence[ProjectDocument]
         The documents covered.
-    sources: Mapping[int, Chunk] | None
-        Representative original passages for successful physical reads.
-    logical: bool
-        Render logical membership separately from physical source IDs.
-    memberships: Mapping[int, set[int]] | None
-        Groups that successfully read each physical source.
+    sources: Mapping[int, Chunk] | None, optional
+        A passage of each file that was read, by its citation number; used
+        with ``logical``. Defaults to ``None``.
+    logical: bool, optional
+        Whether documents are named as ``G3``. Defaults to ``False``.
+    memberships: Mapping[int, set[int]] | None, optional
+        Per file number, the documents it was read for. Defaults to
+        ``None``, for all documents that have the file.
 
     Returns
     -------
     str
         "**Documents**" and one "[n] Title (`path`)" line per document, so
-        each ``[n]`` of the report can be traced.
+        each ``[n]`` of the report can be traced. With ``logical``, one
+        "G3 Title: files" line per document, and then the files with their
+        citation numbers.
 
     """
 

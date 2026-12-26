@@ -4,24 +4,31 @@ A project template (``scope: project``) says what the report holds:
 sections written from all documents, and per-document sections listing the
 documents that meet a condition. The tool:
 
-1. Chooses the uniquely named project template or asks the user through
-   the shared GUI choice protocol, validating the returned choice.
+1. Takes the project template that the question names, the only one there
+   is, or the one that the user chooses.
 2. Plans the work (one call per document, one per section) and asks
    before a large run; the quick version reads a shorter excerpt of each
-   logical group (anchor card and original physical passages).
-3. Maps each selected logical group (``_documents``, ``_mapping``):
-   notes for each section, and checked per-document answers.
+   document.
+3. Reads an excerpt of each document (``_documents``) and lets the model
+   take notes for each section and answer the per-document conditions;
+   the answers are checked against the passages (``_mapping``, ``_facts``).
 4. Writes the report (``_reduce``), checks its structure and completeness,
-   and saves it to ``outputs/``. Failed or omitted documents make the result
-   partial, with coverage disclosed in the saved report and result metadata.
+   and saves it to ``outputs/``. A document that failed or was left out
+   makes the report partial; the report says so and names the document.
+
+A document can consist of several files, such as a paper with its
+supplement, when the settings permit files that are linked to it. It has a
+number in the report, shown as ``G1``, and each of its files has a citation
+number, shown as ``[1]``. In a project of single files both are the same.
 
 Key Features
 ------------
 
 - **Whole-project scope**
 
-    Accepted independent anchors are enumerated before report limits.
-    Related evidence shares an anchor budget; unread members are disclosed.
+    Every document of the project contributes, up to ``max_documents``. The
+    files of one document share its token budget. The report says which
+    documents and files were not read.
 
 - **Any project template**
 
@@ -30,7 +37,7 @@ Key Features
 - **Checked**
 
     Per-document entries need evidence; sections are checked against
-    their limits.
+    their limits, their citations and the numbers in the passages.
 
 Module Structure
 ----------------
@@ -38,6 +45,10 @@ Module Structure
 - ``ProjectSummarySettings`` and ``parse_settings``
 
     The settings of ``project_summary`` in a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``SHIPPED_TEMPLATES_DIR``, ``TEMPLATE_CHOOSE`` and
   ``workspace_resources``
@@ -202,9 +213,10 @@ class ProjectSummarySettings:
         ``TEMPLATE_CHOOSE`` to use the one the question names or the user
         chooses.
     document_tokens: int
-        Aggregate approximate excerpt tokens per logical group (300-16000).
+        Estimated tokens that are read of one document, with all its files
+        (300-16000).
     max_documents: int
-        Most independent anchors (1-2000); others are reported as omitted.
+        Most documents (1-2000); the report names the others as left out.
     repair_attempts: int
         Rewrites per nonconforming headline or section (0-4).
     confirmation: str
@@ -213,11 +225,12 @@ class ProjectSummarySettings:
         With ``when_large``, plans with more model calls than this ask
         first (0-1000).
     target_roles: tuple[str, ...]
-        Eligible independent anchors; empty imposes no role filter.
+        Roles that a document may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible supporting member roles; empty imposes no role filter.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relations to expand; empty reads only each anchor.
+        Relations of the linked files that are read too; empty reads only
+        the document.
 
     """
 
@@ -293,14 +306,22 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
 def source_policies(
     settings: ProjectSummarySettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the report policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: ProjectSummarySettings
-        Validated report tool settings.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the documents with their linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -330,17 +351,18 @@ def workspace_resources(
 
 
 def project_templates(folder: Path) -> list[ReportEntry]:
-    """Inspect the whole-project report namespace.
+    """Read the project's templates for the whole project.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The tool's project-owned template directory.
+        The tool's templates folder in the project.
 
     Returns
     -------
     list[ReportEntry]
-        Entries and validation problems, including misplaced templates.
+        Every template in the order of the file names, or what is wrong
+        with it.
 
     """
 
@@ -368,8 +390,9 @@ def choose_template(
         ``TEMPLATE_CHOOSE``.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``ToolContext.choose``. Defaults to ``None``.
-    other: list[ReportEntry] or None, optional
-        Validated individual-document entries for cross-scope diagnostics.
+    other: list[ReportEntry] | None, optional
+        The templates of ``generate_paper_summary``, so that the answer can
+        say that a named one is for a single paper. Defaults to ``None``.
 
     Returns
     -------
@@ -387,7 +410,6 @@ def choose_template(
 
     """
 
-    # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
         ambiguous=_WORDS.SEVERAL_TEMPLATES,
         invalid_named=_WORDS.NOT_USABLE,
@@ -471,9 +493,9 @@ def _plan(
     left_out: int
         Documents beyond ``max_documents``.
     full_excerpts: Mapping[int, DocumentExcerpt]
-        Prepared full excerpts, by logical group.
+        What is read of each document, by its number.
     quick_excerpts: Mapping[int, DocumentExcerpt]
-        Prepared smaller excerpts for the confirmation alternative.
+        What the quick version reads of it.
 
     Returns
     -------
@@ -600,24 +622,22 @@ def _write_section(
     documents: Sequence[ProjectDocument]
         The documents.
     source_texts: Mapping[int, str]
-        Original indexed source text, assembled once per report run.
+        Per file number, the text of the passages that were read.
     settings: ProjectSummarySettings
         The settings, for repair attempts.
     ask_notes: Callable[[str, str, int | None], str]
-        Counted model call adapter for condensing notes, with the local
-        prompt only.
+        Asks the model to condense notes (``_ModelCalls.ask``).
     ask_writing: Callable[[str, str, int | None], str]
-        Counted model call adapter for the section and its repairs, with
-        the project and intent instructions.
-    logical: bool
-        Distinguish logical groups from physical evidence IDs.
-    memberships: Mapping[int, set[int]]
-        Physical evidence IDs and their declared logical memberships.
-    read_memberships: Mapping[int, set[int]]
-        Actual successful map inputs and their group memberships.
+        Asks it to write and repair the section (``_ModelCalls.write``).
     failures: list[str]
-        Problems left after the repairs, appended for the report's check
-        line.
+        Gets the problems that are left after the repairs.
+    logical: bool
+        Whether a document has several files, so that the numbers of
+        documents and files differ.
+    memberships: Mapping[int, set[int]]
+        Per file number, the documents it belongs to.
+    read_memberships: Mapping[int, set[int]]
+        Per file number, the documents it was read for.
 
     Returns
     -------
@@ -706,10 +726,11 @@ def _write_section(
         Returns
         -------
         str
-            Its citation problem, else a citation of a document that does
-            not mention what it is cited for, else an agreement citing one
-            document, else documents a section covering all of them leaves
-            out, else its length or form problem.
+            The first problem in this order: a citation of nothing, a
+            statement without a citation, an agreement citing one document,
+            documents that a section about all of them leaves out, its
+            length or form, a number that the cited file does not have, and
+            a file that does not mention what it is cited for.
 
         """
 
@@ -752,16 +773,16 @@ def _write_section(
 def _evidence_passage(
     number: int, passages: Sequence[Chunk], notes: Sequence[DocumentNotes],
 ) -> Chunk:
-    """Choose an actual supplied passage of one physical source.
+    """Choose the passage that stands for a file as evidence.
 
     Parameters
     ----------
     number: int
-        Physical citation ID, not a logical document number.
+        The file's citation number.
     passages: Sequence[Chunk]
-        Successful original excerpt passages for this physical file.
+        Its passages that were read.
     notes: Sequence[DocumentNotes]
-        Checked mapping results from groups which read the file.
+        The notes of the documents it was read for.
 
     Returns
     -------
@@ -770,6 +791,7 @@ def _evidence_passage(
         summary, else the first passage.
 
     """
+
     texts: list[str] = []
     for found in notes:
         if found.failure:
@@ -810,18 +832,26 @@ def _member_coverage(
     document: ProjectDocument, excerpt: DocumentExcerpt | None,
     failed: bool,
 ) -> list[dict[str, object]]:
-    """Report selected and successfully supplied passages per member.
+    """Say for each file of a document how much of it was read.
 
     Parameters
     ----------
     document: ProjectDocument
-        Logical target and its authorized physical evidence.
+        The document with its files.
     excerpt: DocumentExcerpt | None
-        Planned excerpt, or None if no reading could take place.
+        What was to be read of it, if anything.
     failed: bool
-        Whether the map failed, so planned input is not accepted as read.
+        Whether its notes failed, so that nothing counts as read.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Per file its path, whether it is the main one, the number of its
+        indexed, selected and read passages, why it is unavailable, and its
+        status: ``read``, ``omitted``, ``failed`` or ``unavailable``.
 
     """
+
     paths = tuple(dict.fromkeys((*document.paths, *(
         item.path for item in document.unavailable
     ))))
@@ -1112,8 +1142,8 @@ def _reading(
             n = citations[passage.path.as_posix()]
             passages[n][passage.identifier] = passage
             memberships[n].add(document.number)
-    # Membership for independence is declared, not inferred from which
-    # shared member happened to be read successfully in a particular map.
+    # Two documents that share a supplement stay two documents that agree,
+    # also when only one of them could be read with it.
     declared: dict[int, set[int]] = defaultdict(set)
     for doc in documents:
         for path in doc.paths:

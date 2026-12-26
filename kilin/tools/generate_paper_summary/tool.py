@@ -1,24 +1,21 @@
 """Tool ``generate_paper_summary``: turn one paper into a templated report.
 
-The tool turns one paper into a report that follows a Markdown template
-from ``report_template``, such as ``research_briefing`` (the one-page
-Research Briefing format of Nature-family journals), and saves it in the
-project's ``outputs/`` folder. Templates live in the project's
-``templates/generate_paper_summary/`` folder, which receives the required
-templates on creation; the question picks one by title or name, and the
-intent's default applies otherwise. It is KíLín's reference example of a
-custom tool (see tutorial 190): it composes existing capabilities instead
-of re-implementing them.
+The tool turns one paper into a report that follows a Markdown template,
+such as ``research_briefing`` (the one-page Research Briefing format of
+Nature-family journals), and saves it in the project's ``outputs/`` folder.
+Templates live in the project's ``templates/generate_paper_summary/``
+folder, which receives the required templates on creation; the question
+picks one by title or name, and the intent's default applies otherwise.
+Tutorial 190 explains how a tool is made with this one as the example.
 
-1. Choose the paper: a file in ``outputs/`` the question names by its
-   file name or path, the only ``outputs/`` file for "my paper"
-   without a named source, the sole saved PDF for "this PDF" when no
-   sources are indexed, or else the indexed source
-   ``choose_document`` picks (asking the user when unclear). Reports KíLín
-   saved in ``outputs/`` are never taken for a paper the question names
-   only by its source's name.
-2. Show the plan when the confirmation setting asks for it; a paper is
-   never guessed.
+1. Choose the paper: a file in ``outputs/`` that the question names by its
+   file name or path; the only file in ``outputs/`` for "my paper" without a
+   named source; the only PDF there for "this PDF" in a project without
+   sources; or else the source that the question names or points back to.
+   When that is unclear, the user chooses; a paper is never guessed. A
+   report in ``outputs/`` is never taken for the paper when the question
+   names only the source.
+2. Show the plan when the confirmation setting asks for it.
 3. Read it in parts: the shared note-taking service writes notes with passage
    numbers, because a whole paper is too long for one small-model prompt.
 4. Write the headline and each section in separate calls; Python
@@ -35,10 +32,12 @@ of re-implementing them.
 
 A template or paper that cannot be read gives an answer saying so, without
 model calls. Problems that remain after the allowed fixes are recorded in
-the result summary and the trace. With complete reading coverage and
-successful synthesis, a report with length violations, numbers that the
-document does not contain, or explicitly marked unavailable reference sections
-may be saved with user approval and visible warnings.
+the result summary and the trace. When everything was read and written, but
+a length is wrong, a number is not in the document, or the list of
+references could not be read, the user is asked whether to save the report;
+the file then names these problems. When a part could not be read or written,
+the report is saved as a partial one with the gaps marked, as long as one
+section is complete.
 Except for the numbers, the checks verify structure and length, not truth: the
 model can still misstate what the paper says. The citation uses PDF or Word
 metadata and the opening passages; without a metadata title it names the file.
@@ -76,17 +75,14 @@ Key Features
 Module Structure
 ----------------
 
-- ``SummarySettings``
+- ``SummarySettings`` and ``parse_settings``
 
     Settings of ``generate_paper_summary`` in a project type.
 
-- ``parse_settings``
+- ``source_policies`` and ``workspace_resources``
 
-    Validate the settings from a project type.
-
-- ``_choose_paper``
-
-    Choose the paper and its authorized reading group.
+    Declare which files the tool may read, and which templates a new project
+    gets.
 
 - ``choose_template``
 
@@ -138,9 +134,6 @@ Module Structure
 - ``run``
 
     Summarize one paper with a template and save it to ``outputs/``.
-
-Private helpers write, fix, trim, and assemble the pieces of the report;
-they are not part of the public API.
 
 Examples
 --------
@@ -332,13 +325,13 @@ class SummarySettings:
     large_batches: int
         With ``when_large``, plans with more parts than this ask first
         (0-100).
-
     target_roles: tuple[str, ...]
-        Eligible anchor roles; empty means unrestricted.
+        Roles that the paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible related evidence roles; empty means unrestricted.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relation identifiers to expand; empty reads only the anchor.
+        Relations of the linked files that are read too; empty reads only
+        the paper.
 
     """
 
@@ -420,14 +413,22 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
 
 
 def source_policies(settings: SummarySettings) -> tuple[SourcePolicy, ...]:
-    """Declare the reading policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: SummarySettings
-        Validated settings for this tool.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the paper with its linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -494,20 +495,33 @@ def _choose_paper(
     request: ToolRequest, context: ToolContext, what: str,
     settings: SummarySettings,
 ) -> GroupReading | str:
-    """Resolve a report's explicit output operand or one logical group.
+    """Choose a file in ``outputs/``, or a source with its linked files.
 
     Parameters
     ----------
     request: ToolRequest
-        Question and earlier-turn context.
+        The question, with the earlier turns it points back to.
     context: ToolContext
-        Host services for the current tool operation.
+        KíLín's services.
     what: str
-        Description of the requested report type.
+        Kind of report, for a question to the user: "research briefing".
     settings: SummarySettings
-        Validated settings for this tool.
+        The intent's settings.
+
+    Returns
+    -------
+    GroupReading | str
+        The paper with its passages, or the answer when none was chosen.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a named file in ``outputs/`` is gone.
+    ValueError
+        If it cannot be read or has no text.
 
     """
+
     root = context.project_root
     # A qualified report path names a format, never a source or output.
     question = without_report_references(request.question)
@@ -530,14 +544,15 @@ def _choose_paper(
         Parameters
         ----------
         name: Path
-            Filename or project name to use.
+            Its path in ``outputs/``.
         reason: str
-            Description of how the output file was selected.
+            How it was chosen.
 
         Returns
         -------
         GroupReading
-            Separate physical output operand without a bound source view.
+            The file with its passages. It is no source of the project, so
+            it has no source services.
 
         """
 
@@ -569,8 +584,8 @@ def _choose_paper(
         return _WORDS.SAME_NAME
     if qualified or bare:
         path = (qualified or bare)[0]
-        # Outputs and sources occupy different namespaces. A second
-        # documentary operand must not be discarded by the output shortcut.
+        # A question that names a source as well asks for something else
+        # than a report on this file.
         view, known, cards = discover_documents(
             context, SourcePolicy(purpose="lookup"),
         )
@@ -601,7 +616,8 @@ def _choose_paper(
     view, _, _ = discover_documents(
         context, SourcePolicy(target_roles=policy.target_roles),
     )
-    # Output shortcuts must not widen a role-restricted source request.
+    # Files in outputs/ have no role: with required roles, "my paper" and
+    # "this PDF" do not stand for them.
     sources = list(view.targets)
     has_file_name = bool(_FILE_REFERENCE.search(text))
     if (
@@ -653,8 +669,9 @@ def choose_template(
         ``ToolContext.choose``, to ask which template when the default is
         ``TEMPLATE_CHOOSE`` and the question names none. Defaults to
         ``None``.
-    other: list[ReportEntry] or None, optional
-        Validated whole-project entries for cross-scope diagnostics.
+    other: list[ReportEntry] | None, optional
+        The templates of ``project_summary``, so that the answer can say
+        that a named one is for the whole project. Defaults to ``None``.
 
     Returns
     -------
@@ -674,7 +691,6 @@ def choose_template(
 
     """
 
-    # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
         ambiguous=_WORDS.SEVERAL_TEMPLATES,
         invalid_named="{error}",
@@ -696,17 +712,18 @@ def choose_template(
 
 
 def _templates(folder: Path) -> list[ReportEntry]:
-    """Inspect the individual-document template namespace.
+    """Read the project's templates for one paper.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The tool's template directory.
+        The tool's templates folder in the project.
 
     Returns
     -------
     list[ReportEntry]
-        Entries and problems in filename order, including misplaced files.
+        Every template in the order of the file names, or what is wrong
+        with it.
 
     """
 
@@ -721,14 +738,15 @@ def templates_answer(
     Parameters
     ----------
     folder: pathlib.Path
-        Individual-document template directory.
-    other: list[ReportEntry] or None, optional
-        Whole-project entries, already checked with their own rules.
+        The tool's templates folder in the project.
+    other: list[ReportEntry] | None, optional
+        The templates of ``project_summary``. Defaults to ``None``.
 
     Returns
     -------
     str
-        Template names, descriptions, validation problems and guide paths.
+        The templates with their descriptions, those with a problem, and
+        where the guide to the format is.
 
     """
 
@@ -770,21 +788,22 @@ def templates_answer(
 def _template_check(
     question: str, folder: Path, other: list[ReportEntry],
 ) -> str:
-    """Check a named report template in either report namespace.
+    """Answer whether a template can be used.
 
     Parameters
     ----------
     question: str
-        Request naming the template.
+        The question, which names the template.
     folder: pathlib.Path
-        Individual-document template directory.
+        The tool's templates folder in the project.
     other: list[ReportEntry]
-        Validated whole-project entries.
+        The templates of ``project_summary``.
 
     Returns
     -------
     str
-        Sections and limits, a diagnostic, or the template inventory.
+        Its sections and limits, or what is wrong with it; the list of all
+        templates when the question names none.
 
     """
 
@@ -878,9 +897,11 @@ def paper_citation(
     passages: tuple[Chunk, ...]
         The paper's passages, for the DOI, year, and author count.
     name: pathlib.Path | None, optional
-        Physical anchor name when using captured bytes.
+        The paper's path in the project, for its name and type. Defaults to
+        ``file``.
     original: bytes | None, optional
-        Content-verified original bytes supplied by the source host.
+        The paper's content, when it is a source of the project. Defaults to
+        ``None``, which reads ``file``.
 
     Returns
     -------
@@ -1010,7 +1031,8 @@ def paper_beginning(passages: tuple[Chunk, ...]) -> str:
     Returns
     -------
     str
-        The first 1,500 characters of the first three passages.
+        The first ``BEGINNING_CHARACTERS`` characters of the first
+        ``BEGINNING_PASSAGES`` passages.
 
     """
 
@@ -1124,7 +1146,7 @@ def section_prompt(
         Part numbers and note lines.
     written: list[tuple[str, str]]
         Sections written so far, so they are not repeated; the prompt shows
-        the first 30 words of each.
+        the first ``EARLIER_SECTION_WORDS`` words of each.
 
     Returns
     -------
@@ -1425,8 +1447,7 @@ def run(
     Raises
     ------
     IncompleteModelResponse
-        If no usable cited notes can be produced for a report. The
-        normal template and paper-selection errors return ToolResult.
+        If every part was read, but none gave a note that cites a passage.
 
     """
 
@@ -1911,8 +1932,9 @@ def _write_report(
         )
     except IncompleteModelResponse as error:
         report.failures.append({"item": _WORDS.HEADLINE, **error.to_dict()})
-    # Publication metadata belongs to the anchor, not the related files.
-    # Only the output operand has a separate workspace-file access path.
+    # The citation and the references are those of the paper, not those of
+    # the files linked to it. A source gives its content through its
+    # services; only a file in outputs/ is opened by its path.
     anchor_passages = tuple(c for c in passages if c.path == path)
     anchor_file = None
     original = None
@@ -1965,7 +1987,7 @@ def _write_report(
         except IncompleteModelResponse as error:
             report.failures.append({"item": section.name, **error.to_dict()})
             content = f"*{_WORDS.NOT_COMPLETED.format(why=error)}*"
-        # Failed placeholders remain visible, but never feed later sections.
+        # The report shows what is missing; later sections do not see it.
         report.sections.append((section.name, content))
 
     if template.max_total_words:
@@ -2345,14 +2367,21 @@ def _write_headline(
     context: ToolContext
         KíLín's services.
     repair_attempts: int, optional
-        Maximum number of targeted rewrites after the initial generation.
+        Most rewrites after the first draft. Defaults to the packaged
+        setting.
 
     Returns
     -------
     tuple[str, list[str]]
-        The headline and problems sent for repair. A template without a
-        headline limit gives its title without a model call. A usable
-        overlong headline remains eligible for final warning approval.
+        The headline and the problems that were sent for fixing. A template
+        without a headline limit gives its title without a model call. A
+        headline that is still too long is returned as well: the user can
+        accept it.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If there is no usable headline.
 
     """
 
@@ -2401,7 +2430,9 @@ def _write_section(
         The numbers of the document. A section with others is sent for
         fixing, too.
     incomplete_reading: bool, optional
-        Warn that failed reading parts are not evidence of absence.
+        Whether parts of the paper were not read: the prompt then says that
+        missing notes do not mean that the paper is silent. Defaults to
+        ``False``.
 
     Returns
     -------
@@ -2642,8 +2673,9 @@ def _write_pdf(
         The report template, for the PDF's label.
     context: ToolContext
         KíLín's services (``write_pdf``).
-    validate: callable or None, optional
-        Verify the operation before publishing the rendered output.
+    validate: Callable[[], None] | None, optional
+        Checks that the sources are still the same, before the PDF gets its
+        name. Defaults to ``None``.
 
     Returns
     -------
@@ -2651,6 +2683,11 @@ def _write_pdf(
         The PDF's project path, or None when there is no writer or it
         failed; and a note for the answer when the PDF is longer than one
         page or could not be written.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the sources have changed in the meantime.
 
     """
 
@@ -2691,16 +2728,23 @@ def _write_pdf(
 
 
 def _paper_file(path: Path, context: ToolContext) -> Path | None:
-    """Return an explicitly chosen output, never an indexed source alias.
+    """Return the file on the disk of a chosen file in ``outputs/``.
 
     Parameters
     ----------
     path: Path
-        Project-relative explicit output path.
+        Its path in the project.
     context: ToolContext
-        Host services for the current tool operation.
+        KíLín's services (``project_root``).
+
+    Returns
+    -------
+    Path | None
+        The file; None when it is not in ``outputs/``, or a link is on the
+        way.
 
     """
+
     root = context.project_root
     candidate = root / path
     folder = root / OUTPUTS_FOLDER
@@ -2760,7 +2804,7 @@ def _fit_total(
 
 
 def _section_reply_estimate(section: TemplateSection) -> int:
-    """Estimate section output for the plan, not generation control.
+    """Estimate the length of a section's reply, for the plan.
 
     Parameters
     ----------
@@ -2804,13 +2848,12 @@ def _estimate(
     Returns
     -------
     float
-        Seconds to read the parts (as ``batch_review`` estimates them),
-        then one call for the headline and one per written section, each
-        with all the notes in its prompt.
+        Seconds to read the parts, then one call for the headline and one
+        per written section, each with all the notes in its prompt. No call
+        is limited by them.
 
     """
 
-    # Planning estimates are independent of generation limits.
     reading = _config.SPEED.seconds(
         len(parts) * _config.PART_PROMPT_TOKENS
         + sum(estimate_tokens(texts[index]) for part in parts

@@ -76,6 +76,11 @@ def load_template(name: str, directory: Path) -> ReportTemplate:
     ReportTemplate
         The template (``kilin.tools._shared.report_templates``).
 
+    Raises
+    ------
+    ValueError
+        If there is no such file, or it breaks a rule of the format.
+
     """
 
     return _shared.load_template(name, directory, TEMPLATE_RULES)
@@ -95,6 +100,11 @@ def parse_template(text: str, name: str) -> ReportTemplate:
     -------
     ReportTemplate
         The validated template.
+
+    Raises
+    ------
+    ValueError
+        If the text breaks a rule of the format.
 
     """
 

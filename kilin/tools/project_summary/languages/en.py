@@ -73,8 +73,8 @@ IGNORED_IN_TEMPLATES: Final[frozenset[str]] = frozenset({
     "these", "those", "have", "does", "only", "also", "more", "most",
 })
 
-# Matching a topic word near "not" is not evidence that the topic was
-# negated. Only accept a simple, directly negated template action.
+# A "not" that does not deny what follows, or only a part of it: "not only
+# mice", "not all models were trained", "no less than 40 images".
 EQUIVOCAL_NEGATION: Final[re.Pattern[str]] = re.compile(
     r"\bnot\s+(?:only|just|merely|solely|exclusively|necessarily|"
     r"always|all|every|each|both|without|unlike|uncommon|"
@@ -82,8 +82,8 @@ EQUIVOCAL_NEGATION: Final[re.Pattern[str]] = re.compile(
     r"\bno\s+(?:less|more)\s+than\b",
     re.IGNORECASE,
 )
-# Restrictions on *how, when, or which* activity occurred do not establish
-# absence of the activity itself ("not trained on labeled data").
+# Words that say how, when or on what an action was not done, so that it can
+# have been done otherwise: "not trained on labeled data".
 RESTRICTED_NEGATIVE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:on|with|for|using|from|in|during|before|after|while|when|"
     r"if|unless|except|under|within|that|which|whose|as|by)\b",
@@ -160,13 +160,13 @@ AND_OR_TO: Final[str] = r"and|or|to"
 SCALES: Final[frozenset[str]] = frozenset({
     "hundred", "thousand", "million", "billion", "trillion",
 })
-# Numbers in words, but not in "two-dimensional".
+# Numbers in words, with their digits.
 COUNTS: Final[dict[str, str]] = {
     word: str(number) for number, word in enumerate(
         "two three four five six seven eight nine ten eleven twelve".split(), 2
     )
 }
-# One of these numbers.
+# One of these numbers, standing alone.
 COUNT: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:{'|'.join(COUNTS)})\b(?!-)", re.IGNORECASE
 )
@@ -224,7 +224,8 @@ RESTRICTION: Final[re.Pattern[str]] = re.compile(
 
 # The sentences of a report.
 
-# Where the clause a citation supports starts, inside its phrase.
+# In front of the last clause before a citation, which is the one that the
+# citation supports.
 CITED_CLAUSE: Final[re.Pattern[str]] = re.compile(
     r"[,;:(—–]|\s-\s|\b(?:such\s+as|including|like|e\.g\.)\s",
     re.IGNORECASE,
@@ -242,26 +243,26 @@ DANGLING: Final[re.Pattern[str]] = re.compile(
     r"as|at)\s*$",
     re.IGNORECASE,
 )
-# Periods in common scientific abbreviations are not sentence boundaries.
+# Abbreviations whose period does not end a sentence.
 ABBREVIATION: Final[re.Pattern[str]] = re.compile(
     r"\b(?:e\.g|i\.e|et\s+al|vs|fig|dr|prof|etc)\.",
     re.IGNORECASE,
 )
-# A grouped citation can attribute distinct list items to distinct papers.
-# Commas inside numerical literals are not list boundaries.
+# Between the parts of a statement that one citation gives to several papers:
+# "40 mice were scanned, and 12 rats were trained [1, 4]". The comma of
+# "1,000" has no space behind it.
 SHARED_SEPARATOR: Final[re.Pattern[str]] = re.compile(
     r",\s+(?:(?:and|but|while|whereas)\s+)?"
     r"|\s+(?:and|but|while|whereas)\s+",
     re.IGNORECASE,
 )
-# Reporting verbs do not describe the scientific content of a claim.
-# Predicate words such as "cure" and "guarantee" are deliberately kept.
+# The first letters of verbs that say what a paper does, not what it found:
+# "describes", "reports", "shows". The paper itself need not have them.
 REPORTING_STEMS: Final[frozenset[str]] = frozenset({
     "cover", "descr", "discu", "demon", "exami", "highl", "indic",
     "liste", "prese", "repor", "show", "summa",
 })
-# Short labels are lost during word stemming, but distinguish studies
-# with different measurements in a shared citation ("Study A" vs "B").
+# A study that is named by a letter: "Study A" is not "Study B".
 STUDY_LABEL: Final[re.Pattern[str]] = re.compile(
     r"\b(?i:Study|Paper|Source|Trial|Experiment|Cohort|Dataset|Group)"
     r"\s+[A-Z]\b"
