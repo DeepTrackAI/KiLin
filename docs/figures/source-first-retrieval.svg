@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="792" viewBox="0 0 1280 792" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">Source-first retrieval</title>
+<desc id="figure-description">Four rankings are made for the question: the passages by meaning, by words and, if the question names code, by code, and the documents by their source cards, if the project has cards. Each ranking orders the documents by their best passage, and a document gets 1 / (60 + place) points from each. Documents stay if the question names them, if one of their passages is among the best of all, or if their card is the first; if the question asks for all documents, all stay. At most max_sources of them are chosen. Then each chosen document gets its best passage, then up to passages_per_source, then the best of the rest follow, with context and evidence of earlier answers. max_passages and evidence_tokens are never exceeded, and a passage that does not fit is left out as a whole. The result is evidence from original passages, never the text of a card, and a report of the documents that it covers.</desc>
+<defs>
+  <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
+</defs>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .band { font-size: 15px; font-weight: 700; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .file { font-size: 15px; fill: #475569; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .label { font-size: 15px; font-weight: 700; }
+</style>
+<rect width="1280" height="792" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">Source-first retrieval</text>
+<text x="46" y="76" font-size="18" fill="#64748B">First the documents are ranked and chosen, then their passages, within fixed limits</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<g id="source-ranking">
+  <rect x="30" y="112" width="380" height="604" rx="16" fill="#DCF7E8" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="139" fill="#065F46">1  FOUR RANKINGS</text>
+</g>
+<g id="source-choice">
+  <rect x="450" y="112" width="380" height="604" rx="16" fill="#EEF2FF" stroke="#D6DEE9"/>
+  <text class="band" x="480" y="139" fill="#3730A3">2  WHICH DOCUMENTS</text>
+</g>
+<g id="passage-choice">
+  <rect x="870" y="112" width="380" height="472" rx="16" fill="#FFF1F2" stroke="#D6DEE9"/>
+  <text class="band" x="900" y="139" fill="#9F1239">3  WHICH PASSAGES, WITHIN HARD LIMITS</text>
+</g>
+<polyline id="lexical-to-fusion" points="380,343 432,343 432,211" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="code-to-fusion" points="380,475 432,475 432,343" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<polyline id="cards-to-fusion" points="380,607 432,607 432,475" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<polyline id="semantic-to-fusion" points="380,211 478,211" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="fusion-to-relevance" points="640,266 640,334" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="relevance-to-limit" points="640,472 640,550" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="limit-to-first" points="800,607 851,607 851,206 898,206" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="first-to-target" points="1040,256 1040,294" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="target-to-rest" points="1040,396 1040,434" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="rest-to-evidence" points="1040,536 1040,604" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="semantic">
+  <rect x="60" y="156" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="156" width="6" height="110" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="189">Meaning</text>
+  <text class="detail" x="82" y="218">Passages by their vectors</text>
+</g>
+<g id="lexical">
+  <rect x="60" y="288" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="288" width="6" height="110" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="321">Words</text>
+  <text class="detail" x="82" y="350">Passages by their words</text>
+</g>
+<g id="code">
+  <rect x="60" y="420" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="420" width="6" height="110" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="453">Code</text>
+  <text class="detail" x="82" y="482">Passages by the code graph,</text>
+  <text class="detail" x="82" y="508">if the question names code</text>
+</g>
+<g id="cards">
+  <rect x="60" y="552" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="552" width="6" height="110" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="585">Source cards</text>
+  <text class="detail" x="82" y="614">Documents by their summary,</text>
+  <text class="detail" x="82" y="640">methods and findings</text>
+</g>
+<g id="fusion">
+  <rect x="480" y="156" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="156" width="6" height="110" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="189">Points for each document</text>
+  <text class="detail" x="502" y="218">1 / (60 + place) per ranking;</text>
+  <text class="detail" x="502" y="244">its best passage sets the place</text>
+</g>
+<g id="relevance">
+  <rect x="480" y="336" width="320" height="136" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="336" width="6" height="136" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="369">Is it about the question?</text>
+  <text class="detail" x="502" y="398">It is named, has one of the best</text>
+  <text class="detail" x="502" y="424">passages, or the first card.</text>
+  <text class="detail" x="502" y="450">Asked for all: all stay.</text>
+</g>
+<g id="source-limit">
+  <rect x="480" y="552" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="552" width="6" height="110" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="585">At most max_sources</text>
+  <text class="detail" x="502" y="614">The documents with the most</text>
+  <text class="detail" x="502" y="640">points; 3 by default</text>
+</g>
+<g id="first-passage">
+  <rect x="900" y="156" width="320" height="100" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="156" width="6" height="100" rx="3" fill="#4F46E5"/>
+  <text class="name" x="922" y="189">One of each document</text>
+  <text class="detail" x="922" y="218">Its best passage that fits</text>
+</g>
+<g id="passage-target">
+  <rect x="900" y="296" width="320" height="100" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="296" width="6" height="100" rx="3" fill="#4F46E5"/>
+  <text class="name" x="922" y="329">Up to passages_per_source</text>
+  <text class="detail" x="922" y="358">1 by default; the best first</text>
+</g>
+<g id="remaining-passages">
+  <rect x="900" y="436" width="320" height="100" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="436" width="6" height="100" rx="3" fill="#4F46E5"/>
+  <text class="name" x="922" y="469">The best of the rest</text>
+  <text class="detail" x="922" y="498">With context of code and the</text>
+  <text class="detail" x="922" y="524">evidence of related answers</text>
+</g>
+<g id="hard-limits">
+  <text class="detail" x="1026" y="566" text-anchor="end">max_passages: 8</text>
+  <text class="detail" x="1054" y="566">evidence_tokens: 5000</text>
+</g>
+<g id="evidence">
+  <rect x="900" y="606" width="320" height="110" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="606" width="6" height="110" rx="3" fill="#059669"/>
+  <text class="name" x="922" y="639">Evidence [1], [2], …</text>
+  <text class="detail" x="922" y="668">Original passages, and a report</text>
+  <text class="detail" x="922" y="694">of the documents they cover</text>
+</g>
+<rect y="738" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="738" x2="1236" y2="738" stroke="#E2E8F0"/>
+<text x="45" y="771" font-size="16" fill="#475569">Dashed: only when code is named, or the project has cards · the values are those without a setting of the intent</text>
+<text x="1235" y="771" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+</svg>

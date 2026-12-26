@@ -8,9 +8,9 @@ combines them and expands evidence for explicit code or document references.
 The main orchestration belongs to `kilin.rag.RAGSession` and the algorithms
 live under `kilin/retrievals/`.
 
-![Semantic, lexical and code-aware channels rank aligned chunks before reciprocal-rank fusion and evidence selection.](figures/retrieval-indexes.svg)
+![The question is compared with vectors, word statistics and the code graph of the same passages; the three rankings are joined by place into numbered evidence.](figures/retrieval-indexes.svg)
 
-*Figure: The three passage-ranking channels of `hybrid` preserve different signals; reciprocal-rank fusion combines their ranks, and persisted indexes must pass integrity and model-identity validation.*
+*Figure: The `hybrid` strategy ranks the same passages in three ways and joins the places, never the scores. The code graph takes part only when code is named.*
 
 `kilin.retrievals.__init__` exposes the supported records and functions;
 private helpers and individual extension internals should not be treated as
@@ -460,6 +460,10 @@ see [logical-group retrieval](#logical-group-retrieval).
 A card-ranked source need not have any globally top-ranked passage to
 be selected. All answer evidence still comes from the original chunks,
 not from generated card statements.
+
+![Four rankings give points to documents; the documents that the question is about are chosen first, then their passages within two hard limits, and the result is numbered evidence with a report of the documents it covers.](figures/source-first-retrieval.svg)
+
+*Figure: `source_first` chooses documents first and passages second. Source cards help to choose documents and are never evidence.*
 
 Independent source discovery excludes `.bib` and `.bbl` before assigning
 channel positions or selecting source and passage quotas. Source-first
