@@ -1,7 +1,7 @@
-"""Verify RAG integration with the active source-card pipeline.
+"""Verify what the answering session gives to the indexing of source cards.
 
-Synthetic document passages and a fake generation session exercise card
-reuse, invalidation and error recovery without loading a real model.
+Synthetic document passages and a fake generation session stand for papers
+and a model. ``test_indexing.py`` checks the indexing itself.
 
 """
 
@@ -11,6 +11,7 @@ reuse, invalidation and error recovery without loading a real model.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,21 +20,25 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 from kilin import rag
-from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.retrievals import (
+    LexicalIndex, PersistentIndexes, SemanticIndex,
+)
+from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.document_headers import DocumentInfo
+from kilin.retrievals.source_cards import load_source_cards
+from kilin.retrievals.source_cards.indexing import reconcile_source_cards
 from tests.kilin import _rag_support as fixtures
 
 REPLY = json.dumps({
+    "applicable": True,
     "title": "Model title",
     "authors": "A. Smith, B. Lee",
     "year": "2020",
     "abstract": "We study sleep [1].",
     "aim": "Why sleep declines [1].",
-    "methods": "Actigraphy in a cohort [2, 9].",
-    "data": "",
+    "methods": "Actigraphy in a cohort [2].",
     "findings": "Sleep declines with age [3].",
-    "limitations": 5,
 })
 
 
@@ -73,36 +78,23 @@ class TestSessionCards(unittest.TestCase):
             ),
         )
         self.chunks = _paper("a.pdf") + _paper("b.pdf")
-        self._hashes({"a.pdf": "ha", "b.pdf": "hb"})
+        self.session._current_index_source_state = {"files": {
+            "a.pdf": {"sha256": "a" * 64}, "b.pdf": {"sha256": "b" * 64},
+        }}
         info = patch.object(rag, "document_info",
                             return_value=DocumentInfo("PDF title", None))
         info.start()
         self.addCleanup(info.stop)
 
-    def _hashes(self, hashes):
-        from hashlib import sha256
-        self.session._current_index_source_state = {
-            "files": {name: {"sha256": sha256(value.encode()).hexdigest()}
-                      for name, value in hashes.items()}
-        }
+    def _prepare(self, *, dimension=2):
+        """Return the cards, their vectors, and the model that wrote them."""
 
-    def _prepare(self, reply=REPLY, *, failure=None, dimension=None):
-        from kilin.retrievals.source_cards.indexing import (
-            reconcile_source_cards,
-        )
-        data = json.loads(reply) if reply.startswith("{") else {}
-        if data.get("methods"):
-            data["methods"] = "Actigraphy in a cohort [2]."
-        data.update({"applicable": True, "reason": "", "venue": "",
-                     "identifiers": "", "limitations": ""})
-        response = json.dumps(data) if data.get("abstract") else reply
-        model = Mock(side_effect=failure) if failure else Mock(
-            return_value=response
-        )
+        model = Mock(return_value=REPLY)
 
         class FakeGenerator:
             def __init__(self, settings, **_kwargs):
                 self.settings = settings
+                self.generate = model
 
             def __enter__(self):
                 return self
@@ -110,29 +102,13 @@ class TestSessionCards(unittest.TestCase):
             def __exit__(self, *_args):
                 return None
 
-            def generate(self, system, prompt):
-                return model(system, prompt)
-
-        def coordinator(*args, **kwargs):
-            return reconcile_source_cards(
-                *args, **kwargs, generator_factory=FakeGenerator
-            )
-
-        with patch.object(rag, "reconcile_source_cards",
-                          side_effect=coordinator):
-            if dimension:
-                from kilin.retrievals import (
-                    PersistentIndexes, SemanticIndex, LexicalIndex,
-                )
-                from kilin.retrievals.code_graph import CodeGraph
-                indexes = PersistentIndexes(
-                    "fp", SemanticIndex((), ((1.0,) * dimension,)),
-                    LexicalIndex((), (), {}), CodeGraph((), ()),
-                )
-            else:
-                indexes = SimpleNamespace(semantic=SimpleNamespace(
-                    embeddings=[]
-                ))
+        indexes = PersistentIndexes(
+            "fp", SemanticIndex((), ((1.0,) * dimension,)),
+            LexicalIndex((), (), {}), CodeGraph((), ()),
+        )
+        with patch.object(rag, "reconcile_source_cards", side_effect=partial(
+            reconcile_source_cards, generator_factory=FakeGenerator
+        )):
             cards, vectors = self.session._prepare_source_cards(
                 self.chunks, indexes, self.embedding
             )
@@ -155,78 +131,6 @@ class TestSessionCards(unittest.TestCase):
         self.assertEqual(again, cards)
         self.assertEqual(again_vectors, vectors)
 
-    def test_bibliographies_never_construct_the_card_generator(self):
-        """Exclude both bibliography formats before model preparation."""
-
-        from kilin.retrievals.source_cards.indexing import (
-            reconcile_source_cards,
-        )
-        self.chunks = _paper("refs.bib") + _paper("refs.bbl")
-        self._hashes({"refs.bib": "ha", "refs.bbl": "hb"})
-        generator = Mock(side_effect=AssertionError("unexpected generator"))
-        cards, vectors = reconcile_source_cards(
-            self.session.project, self.chunks,
-            self.session._current_index_source_state, self.embedding,
-            backend="mlx", generator_factory=generator,
-        )
-        self.assertEqual(cards.records, ())
-        self.assertIsNone(vectors)
-        generator.assert_not_called()
-        self.embedding.embed_documents.assert_not_called()
-
-    def test_changed_file_writes_only_its_card(self):
-        self._prepare()
-        self._hashes({"a.pdf": "ha", "b.pdf": "changed"})
-        _, _, model = self._prepare()
-        self.assertEqual(model.call_count, 1)
-
-    def test_new_embedding_model_reembeds_without_rewriting(self):
-        self._prepare()
-        self.embedding._retrieval_model_identity = "embed:2"
-        self.embedding.embed_documents.reset_mock()
-        _, _, model = self._prepare()
-        model.assert_not_called()
-        self.embedding.embed_documents.assert_called_once()
-
-    def test_failed_cards_are_not_embedded_or_retried_by_one_model(self):
-        from kilin.retrievals.source_cards import CARD_STATUS_FAILED
-        cards, vectors, model = self._prepare(
-            failure=IncompleteModelResponse("cut", reason="token_limit")
-        )
-        self.assertEqual(model.call_count, 2)
-        self.assertTrue(all(
-            entry.result.status == CARD_STATUS_FAILED
-            for entry in cards.records
-        ))
-        self.assertFalse(vectors.records)
-        self.embedding.embed_documents.assert_not_called()
-        _, _, model = self._prepare()
-        model.assert_not_called()
-        from kilin.model_settings import SourceCardGenerationSettings
-        from kilin.retrievals.source_cards import indexing
-        with patch.object(indexing, "read_source_card_generation_settings",
-                          side_effect=lambda root, backend: (
-                              SourceCardGenerationSettings(
-                                  "Qwen/Qwen3-4B", False, 0.0, 5000, 1200
-                              )
-                          )):
-            _, vectors, model = self._prepare()
-        self.assertEqual(model.call_count, 2)
-        self.assertEqual(len(vectors.records), 2)
-
-    def test_invalid_vector_cache_reembeds_without_rewriting(self):
-        self._prepare()
-        file = self.session.project.indexes / "source_card_vectors.json"
-        data = json.loads(file.read_text(encoding="utf-8"))
-        data["records"][0]["embeddings"][0][0] = "NaN"
-        file.write_text(json.dumps(data), encoding="utf-8")
-        self.embedding.embed_documents.reset_mock()
-        cards, vectors, model = self._prepare()
-        model.assert_not_called()
-        self.assertEqual(len(cards.records), 2)
-        self.assertEqual(len(vectors.records), 2)
-        self.embedding.embed_documents.assert_called_once()
-
     def test_wrong_vector_dimension_reembeds_without_card_generation(self):
         self._prepare()
         self.embedding.embed_documents.side_effect = (
@@ -239,27 +143,6 @@ class TestSessionCards(unittest.TestCase):
         self.assertEqual(len(cards.records), 2)
         self.embedding.embed_documents.assert_called_once()
 
-    def test_changed_source_failed_generation_is_persisted(self):
-        from kilin.retrievals.source_cards import CARD_STATUS_FAILED
-        from kilin.retrievals.source_cards.persistence import (
-            load_source_cards,
-        )
-        self._prepare()
-        self._hashes({"a.pdf": "new", "b.pdf": "hb"})
-        cards, vectors, model = self._prepare("{}")
-        self.assertEqual(model.call_count, 1)
-        self.assertEqual(
-            cards.get(Path("a.pdf"), "scientific_paper").result.status,
-            CARD_STATUS_FAILED,
-        )
-        self.assertEqual(len(vectors.records), 1)
-        stored = load_source_cards(
-            self.session.project.indexes / "source_cards.json"
-        )
-        self.assertEqual(stored, cards)
-        _, _, model = self._prepare()
-        model.assert_not_called()
-
     def test_code_projects_and_errors_give_no_cards(self):
         self.session.project.profile = fixtures._profile()
         self.assertFalse(self._prepare()[0].records)
@@ -270,9 +153,6 @@ class TestSessionCards(unittest.TestCase):
         cards, vectors, _ = self._prepare()
         self.assertEqual(len(cards.records), 2)
         self.assertFalse(vectors.records)
-        from kilin.retrievals.source_cards.persistence import (
-            load_source_cards,
-        )
         self.assertEqual(len(load_source_cards(
             self.session.project.indexes / "source_cards.json"
         ).records), 2)

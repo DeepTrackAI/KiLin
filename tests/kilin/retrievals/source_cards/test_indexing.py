@@ -11,16 +11,18 @@ corruption recovery, and embedding are exercised without model downloads.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from contextlib import contextmanager
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from kilin.chunking import Chunk
+from kilin.model_settings import default_source_card_generation_settings
 from kilin.retrievals.source_cards import (
     CARD_STATUS_FAILED,
     CARD_STATUS_NOT_APPLICABLE,
@@ -28,6 +30,7 @@ from kilin.retrievals.source_cards import (
     load_source_card_vectors,
     load_source_cards,
 )
+from kilin.retrievals.source_cards import indexing
 from kilin.retrievals.source_cards.indexing import reconcile_source_cards
 from kilin.source_card_policy import (
     SourceCardOverride,
@@ -161,7 +164,6 @@ class TestCardIndexing(unittest.TestCase):
         self.assertEqual(load_source_card_vectors(
             self._files()[1], cards
         ), vectors)
-        self.assertFalse((self.project.indexes / "paper_cards.json").exists())
 
     def test_identical_sources_reuse_without_model_or_embedding_calls(self):
         old_cards, old_vectors = self._run()
@@ -219,6 +221,7 @@ class TestCardIndexing(unittest.TestCase):
         self.assertTrue(all(item.result.status == CARD_STATUS_FAILED
                             for item in cards.records))
         self.assertFalse(vectors.records)
+        self.embed.embed_documents.assert_not_called()
         self.calls.clear()
         self._run()
         self.assertFalse(self.calls)
@@ -227,6 +230,43 @@ class TestCardIndexing(unittest.TestCase):
         cards, vectors = self._run()
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(len(vectors.records), 1)
+
+    def test_failed_cards_are_tried_again_by_another_model(self):
+        self.response = RuntimeError("model failed")
+        self._run()
+        self.calls.clear()
+        self.response = _answer()
+        settings = replace(
+            default_source_card_generation_settings("torch"),
+            model_id="another/model",
+        )
+        with patch.object(indexing, "read_source_card_generation_settings",
+                          return_value=settings):
+            _, vectors = self._run()
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(vectors.records), 2)
+
+    def test_a_failure_replaces_the_card_of_a_changed_source(self):
+        self._run()
+        self.calls.clear()
+        self.hashes["a.pdf"] = sha256(b"changed").hexdigest()
+        self.response = "{}"
+        cards, vectors = self._run()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual([item.result.status for item in cards.records],
+                         [CARD_STATUS_FAILED, CARD_STATUS_VALID])
+        self.assertEqual(len(vectors.records), 1)
+        self.assertEqual(load_source_cards(self._files()[0]), cards)
+
+    def test_bibliographies_get_no_cards(self):
+        self.chunks = [_passage("refs.bib"), _passage("refs.bbl")]
+        self.hashes = {name: sha256(name.encode()).hexdigest()
+                       for name in ("refs.bib", "refs.bbl")}
+        cards, vectors = self._run()
+        self.assertEqual(cards.records, ())
+        self.assertIsNone(vectors)
+        self.assertFalse(self.events)
+        self.embed.embed_documents.assert_not_called()
 
     def test_nonpaper_verdict_is_cached_without_card_vectors(self):
         self.response = json.dumps({
