@@ -154,7 +154,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import PureWindowsPath
 import re
@@ -808,9 +808,7 @@ def _parse_route(
     except ValueError:
         value = None
     if not isinstance(value, dict):
-        return RouteDecision(
-            **{**_fields(default), "fallback": "reply was not JSON"}
-        ), False
+        return replace(default, fallback="reply was not JSON"), False
 
     issues: list[str] = []
     intent = value.get("intent")
@@ -863,30 +861,6 @@ def _parse_route(
         raw=raw,
         fallback="; ".join(issues) if issues else None,
     ), valid_intent
-
-
-def _fields(decision: RouteDecision) -> dict[str, object]:
-    """Return the fields a checked decision copies from the router's.
-
-    Parameters
-    ----------
-    decision: RouteDecision
-        Router decision whose fields are extracted.
-
-    Returns
-    -------
-    dict[str, object]
-        Repairs, shortcut, wording and repetition of the router's decision,
-        by the names of their fields.
-
-    """
-
-    return {
-        "intent": decision.intent,
-        "standalone": decision.standalone,
-        "related_turn_ids": decision.related_turn_ids,
-        "raw": decision.raw,
-    }
 
 
 def route_question(
@@ -1053,55 +1027,45 @@ def route_question(
             )
     standalone = decision.standalone or (bool(dropped) and not kept)
 
-    intent = project.intents.get(decision.intent)
-    fallback = decision.fallback
+    selected = decision.intent
+    reasons = [decision.fallback] if decision.fallback else []
     cued = _cued_intent(project, question, frozenset(unavailable))
-    if cued is not None and cued != decision.intent:
+    if cued is not None and cued != selected:
         # Clear wording decides the intent; the router judged the history.
-        reason = (
+        reasons.append(
             f"intent {cued} set by the question's wording (router chose "
-            f"{decision.intent})"
+            f"{selected})"
         )
-        fallback = f"{fallback}; {reason}" if fallback else reason
-        decision = RouteDecision(**{**_fields(decision), "intent": cued})
-        intent = project.intents[cued]
-    elif intent is not None and cued is None:
+        selected = cued
+    elif cued is None:
         excluded = {**_unmeant_intents(project, question), **unavailable}
-        if decision.intent in excluded:
+        if selected in excluded:
             # Retry once without the unavailable or unmeant intents;
             # an invalid retry must not restore an excluded default.
-            replaced = decision.intent
             retry = _reroute(
                 chat, project, representations, question, len(turns),
                 excluded,
             ).intent
-            decision = RouteDecision(
-                **{**_fields(decision), "intent": retry}
+            reasons.append(
+                f"intent {selected} replaced by {retry}: {excluded[selected]}"
             )
-            intent = project.intents[retry]
-            reason = (
-                f"intent {replaced} replaced by {retry}: "
-                + excluded[replaced]
-            )
-            fallback = f"{fallback}; {reason}" if fallback else reason
+            selected = retry
     default = project.default_intent
     if (
-        intent is not None
-        and decision.intent != default
+        selected != default
         and default not in unavailable
         and default not in _unmeant_intents(project, question)
-        and _without_text(project, intent, question, turns, representations)
+        and _without_text(project, project.intents[selected], question, turns,
+                          representations)
     ):
-        reason = (
-            f"intent {decision.intent} replaced by {default}: the request "
-            "has no text to work on"
+        reasons.append(
+            f"intent {selected} replaced by {default}: the request has no "
+            "text to work on"
         )
-        fallback = f"{fallback}; {reason}" if fallback else reason
-        decision = RouteDecision(**{**_fields(decision), "intent": default})
-        intent = project.intents[default]
+        selected = default
+    intent = project.intents[selected]
     if (
         not kept
-        and intent is not None
         and (
             intent.retrieval_mode == RETRIEVAL_MODE_REUSE
             or (
@@ -1125,14 +1089,13 @@ def route_question(
             kept, standalone = [last], False
 
     return RouteDecision(
-        **{
-            **_fields(decision),
-            # Only when every named turn was dropped does the check
-            # overrule the router's standalone judgement.
-            "standalone": standalone,
-            "related_turn_ids": tuple(kept),
-        },
-        fallback=fallback,
+        intent=selected,
+        # Only when every named turn was dropped does the check overrule the
+        # router's standalone judgement.
+        standalone=standalone,
+        related_turn_ids=tuple(kept),
+        raw=decision.raw,
+        fallback="; ".join(reasons) or None,
         refers_back=pointing,
         dropped_turns=tuple(dropped),
         repeated_turn=repeated,
@@ -2057,25 +2020,11 @@ def select_history(
 
     """
 
-    if policy == HISTORY_POLICY_NONE or turn_count == 0:
-        return []
-
-    # Without rejected turns, the window needs no search for eligible ones.
-    if not excluded_turn_ids:
-        recent = list(range(
-            max(1, turn_count - recent_turns + 1), turn_count + 1
-        ))
-        if policy == HISTORY_POLICY_RECENT:
-            return recent
-        if decision.standalone:
-            return [turn_count]
-        return sorted(set(recent) | set(decision.related_turn_ids))
-
     eligible = [
         number for number in range(1, turn_count + 1)
         if number not in excluded_turn_ids
     ]
-    if not eligible:
+    if policy == HISTORY_POLICY_NONE or not eligible:
         return []
     recent = eligible[-recent_turns:] if recent_turns else []
     if policy == HISTORY_POLICY_RECENT:
