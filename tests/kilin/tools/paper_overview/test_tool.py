@@ -23,7 +23,7 @@ class TestPaperOverview(unittest.TestCase):
 
         invalid_settings = (
             {'max_tokens': 0},
-            {'answer_tokens': 30},
+            {'max_tokens': '4000'},
             {"unknown": True},
         )
         for values in invalid_settings:

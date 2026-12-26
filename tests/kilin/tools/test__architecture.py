@@ -33,6 +33,15 @@ _COMPOSED = {
     ("show_source", "run"),
     ("writing_check", "_rewrite"),
 }
+# The calls that can limit the answering model's reply: those for a headline
+# and for the numbers of references, and functions that pass on a limit.
+_LIMITED = {
+    ("_shared/report_headlines.py", "max_tokens"),
+    ("generate_paper_summary/tool.py", "_config.REFERENCES_TOKENS"),
+    ("project_summary/tool.py", "limit"),
+    ("reference_check/tool.py", "tokens"),
+    ("writing_check/tool.py", "tokens"),
+}
 # Modules whose results differ from one run to the next. A tool that uses one
 # of them can give another answer to the same question with the same seed.
 _UNREPEATABLE = frozenset((
@@ -189,6 +198,22 @@ class TestToolPackageArchitecture(unittest.TestCase):
             )
         }
         self.assertEqual(composed, _COMPOSED)
+
+    def test_only_short_replies_have_a_limit(self) -> None:
+        """Leave the length of notes, checks and texts to the model."""
+
+        limits = set()
+        for file in _ROOT.rglob("*.py"):
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and len(node.args) == 3 and (
+                    getattr(node.func, "attr", getattr(node.func, "id", ""))
+                    in ("ask_model", "write")
+                ):
+                    limits.add((file.relative_to(_ROOT).as_posix(),
+                                ast.unparse(node.args[2])))
+        self.assertEqual(
+            {item for item in limits if item[1] != "None"}, _LIMITED
+        )
 
     def test_nothing_random_comes_from_outside_the_turn(self) -> None:
         """Give the same answer to the same question with the same seed."""

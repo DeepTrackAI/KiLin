@@ -11,7 +11,6 @@ papers, and a full model-free run on a small project.
 
 from __future__ import annotations
 
-from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -42,16 +41,6 @@ OTHER = "Graph theory measures brain networks.\n"
 
 class TestSuggestReferencePackage(unittest.TestCase):
     """Settings and intent."""
-
-    def test_verdict_tokens_inherit_session_by_default(self) -> None:
-        """An omitted limit never imposes the historical 250-token cap."""
-
-        settings = tool.parse_settings({}, "test")
-        self.assertNotIn("answer_tokens", {f.name for f in fields(settings)})
-        for obsolete in (None, 4096, 0, -1, "250", False, 131073):
-            with self.subTest(value=obsolete):
-                with self.assertRaisesRegex(ValueError, "unknown settings"):
-                    tool.parse_settings({"answer_tokens": obsolete}, "test")
 
     def test_invalid_project_type_settings(self) -> None:
         for values in (

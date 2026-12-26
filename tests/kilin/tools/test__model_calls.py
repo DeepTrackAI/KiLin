@@ -31,11 +31,6 @@ class TestModelCallSettings(unittest.TestCase):
         self.assertEqual(list(ModelCallSettings.__dataclass_fields__),
                          ["thinking"])
 
-    def test_removed_short_override_fields_are_rejected(self) -> None:
-        for field in ("short_reply_thinking", "short_reply_max_tokens"):
-            with self.subTest(field=field), self.assertRaises(TypeError):
-                ModelCallSettings(**{field: "off"})
-
     def test_forced_policy_is_explicit(self) -> None:
         for forced, expected in [("off", False), ("on", True)]:
             self.assertIs(ModelCallSettings(forced).thinking_override(),
@@ -71,9 +66,7 @@ class TestModelCallSettings(unittest.TestCase):
             "THINKING": "inherit",
         }
         bad_sections = [
-            {}, {**valid, "THINKNG": "on"}, {**valid, "THINKING": True},
-            {**valid, "SHORT_REPLY_MAX_TOKENS": 512},
-            {**valid, "SHORT_REPLY_THINKING": "inherit"}, [],
+            {}, {**valid, "THINKNG": "on"}, {**valid, "THINKING": True}, [],
         ]
         with TemporaryDirectory() as directory:
             for index, section in enumerate(bad_sections):

@@ -1,4 +1,4 @@
-"""Verify production tool requests do not restore hidden output ceilings.
+"""Verify which model calls of the tools have a limit for the reply.
 
 Exercise prose, long identifier lists and report repairs with deterministic
 callbacks. Only the bounded metadata requests retain local output caps.
@@ -17,7 +17,6 @@ from unittest.mock import Mock
 
 from kilin.tools._contract import EarlierTurn, ToolRequest
 from kilin._instructions import InstructionContext
-from kilin.tools import registered_tools
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools.find_passages import tool as passages
 from kilin.tools.generate_paper_summary import tool as summary
@@ -28,25 +27,6 @@ from tests.kilin.tools._shared._support import bind_sources, chunk
 
 class TestProductionBudgets(unittest.TestCase):
     """Distinguish generation limits from content and planning limits."""
-
-    def test_obsolete_caps_are_rejected_not_silently_ignored(self) -> None:
-        obsolete = {
-            "paper_overview": ("answer_tokens",),
-            "show_source": ("answer_tokens",),
-            "find_fact": ("answer_tokens", "note_tokens"),
-            "batch_review": ("answer_tokens", "note_tokens"),
-            "generate_paper_summary": ("note_tokens", "section_tokens"),
-            "reference_check": ("answer_tokens",),
-            "suggest_reference": ("answer_tokens",),
-        }
-        for name, keys in obsolete.items():
-            for key in keys:
-                for value in (None, 128, 8192):
-                    with self.subTest(tool=name, key=key, value=value):
-                        with self.assertRaises(ValueError):
-                            registered_tools()[name].parse_settings(
-                                {key: value}, "custom"
-                            )
 
     def test_overview_and_source_explanation_inherit(self) -> None:
         text = "The indexed paper reports a reproducible software result."

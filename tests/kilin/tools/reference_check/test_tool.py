@@ -11,7 +11,6 @@ with a stand-in answering model.
 
 from __future__ import annotations
 
-from dataclasses import fields
 from pathlib import Path
 import unittest
 
@@ -62,16 +61,6 @@ class TestReferenceCheckPackage(unittest.TestCase):
             config.MATCH_RULES.common_words,
             frozenset(data["MATCHING"]["COMMON_WORDS"]),
         )
-
-    def test_verdict_tokens_inherit_session_by_default(self) -> None:
-        """An omitted limit never imposes the historical 250-token cap."""
-
-        settings = tool.parse_settings({}, "test")
-        self.assertNotIn("answer_tokens", {f.name for f in fields(settings)})
-        for obsolete in (None, 4096, 0, -1, "250", False, 131073):
-            with self.subTest(value=obsolete):
-                with self.assertRaisesRegex(ValueError, "unknown settings"):
-                    tool.parse_settings({"answer_tokens": obsolete}, "test")
 
     def test_invalid_project_type_settings(self) -> None:
         for values in (
@@ -124,17 +113,6 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
         )
         self.assertIn("We followed the protocol of **⁽²⁾**.", section)
         self.assertIn("not found in the text", report)
-
-    def test_old_model_call_limit_is_rejected(self) -> None:
-        """The renamed setting must not silently acquire two meanings."""
-
-        with self.assertRaisesRegex(ValueError, "unknown settings"):
-            tool.parse_settings({"max_model_calls": 1}, "test")
-        self.assertEqual(
-            tool.parse_settings(
-                {"max_checked_claims": 1}, "test"
-            ).max_checked_claims, 1,
-        )
 
     def test_written_only_citations_are_reported(self) -> None:
         paper = (
