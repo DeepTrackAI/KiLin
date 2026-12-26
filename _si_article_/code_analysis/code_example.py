@@ -367,15 +367,21 @@ def ask_without_retrieval(project: object, questions: Sequence[dict]) -> dict:
 
     profile = project.profile
     backend = kilin.choose_backend(profile.backend)
-    chat = kilin.ChatSession(
+    # The same model and generation settings as RAGSession's chat model.
+    llm = kilin.create_llm(
         profile.chat_model(backend),
         backend=backend,
         thinking=profile.thinking,
-        temperature=profile.temperature,
+        temperature=profile.temperature_for(profile.thinking),
         max_new_tokens=profile.max_new_tokens,
-        system_prompt=BASELINE_SYSTEM_PROMPT,
         allow_download=profile.allow_download,
+        block_unrequested_cjk=profile.block_unrequested_cjk,
     )
+    try:
+        chat = kilin.ChatSession(llm, system_prompt=BASELINE_SYSTEM_PROMPT)
+    except BaseException:
+        llm.close()
+        raise
     answers = {}
     try:
         for item in questions:
@@ -389,6 +395,7 @@ def ask_without_retrieval(project: object, questions: Sequence[dict]) -> dict:
             print(f"  {item['id']} without retrieval: done")
     finally:
         chat.close()
+        llm.close()
     return answers
 
 
