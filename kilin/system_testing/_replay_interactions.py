@@ -5,7 +5,8 @@ Key Features
 - Match a selected option by its unique label rather than its old index.
 - Require compatible confirmation plans and consume responses in order.
 - Strictly refuse new, changed, missing, cancelled or ambiguous responses.
-- Optionally record diagnostic interventions for local model plans only.
+- Optionally record diagnostic interventions for local model plans and for
+  options whose label changed only in its trailing annotation.
 
 Module Structure
 ----------------
@@ -22,12 +23,37 @@ from __future__ import annotations
 
 from collections import deque
 from copy import deepcopy
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .timeline import TimelineOperation
 
 __all__ = []
+
+# Option labels read "name (annotation)": a document's reason ("best match
+# for the question") or a template's ID. Only the last trailing group is an
+# annotation, so "Smith (2020).pdf (in this project)" keeps its year.
+_ANNOTATION = re.compile(r" \([^()]*\)$")
+
+
+def _option_name(label: str) -> str:
+    """Return an option label without its trailing parenthesized annotation.
+
+    Parameters
+    ----------
+    label: str
+        Displayed option label, such as
+        ``tiunn26braph2.pdf (best match for the question)``.
+
+    Returns
+    -------
+    str
+        The label's name, such as ``tiunn26braph2.pdf``; a label without
+        a trailing annotation is returned unchanged.
+
+    """
+    return _ANNOTATION.sub("", label)
 
 
 def validate_interaction_policy(policy: str) -> None:
@@ -59,8 +85,10 @@ class InteractionReplay:
     ----------
     policy: str, optional
         Strict matching by default. Diagnostic mode can continue an
-        unmatched local model plan; it never invents option selections
-        or approves unmatched network plans.
+        unmatched local model plan and select the one live option with
+        the recorded option's name when only its annotation changed; it
+        never invents other option selections or approves unmatched
+        network plans.
 
     """
 
@@ -242,14 +270,75 @@ class InteractionReplay:
                 self._fail("Interactive question or choice scope changed.")
             label = decision["selected_option"]
             options = live.get("options", [])
-            if not isinstance(options, list) or options.count(label) != 1:
+            if not isinstance(options, list):
                 self._fail(f"Recorded choice is missing or ambiguous: {label}")
-            choice = f"option:{options.index(label)}"
+            if options.count(label) == 1:
+                index = options.index(label)
+            else:
+                index = self._renamed_option(prefix, original, decision,
+                                             options, live)
+            choice = f"option:{index}"
             if original["options"] != options:
                 self.differences.append(("choice.options", original["options"],
                                          options))
         self._expected.popleft()
         return {"action": "plan_choice", "choice": choice}
+
+    def _renamed_option(self, prefix: str, original: dict, decision: dict,
+                        options: list, live: dict) -> int:
+        """Select a recorded option whose annotation alone changed.
+
+        Only diagnostic replay matches by name: the one live option whose
+        label, without its trailing annotation, equals the recorded one
+        (``tiunn26braph2.pdf (best match for the question)`` and
+        ``tiunn26braph2.pdf (in this project)``). The selection is recorded
+        as an intervention. The decision itself is unchanged, so unlike a
+        continued plan it keeps the question's remaining recorded responses.
+
+        Parameters
+        ----------
+        prefix: str
+            Recorded proposal event type.
+        original: dict
+            Recorded proposal.
+        decision: dict
+            Recorded decision with the selected label.
+        options: list
+            Live option labels.
+        live: dict
+            Actual live prompt.
+
+        Returns
+        -------
+        int
+            Index of the live option with the recorded name.
+
+        Raises
+        ------
+        _InteractionMismatch
+            In strict replay, or when the recorded label is repeated or no
+            single live option has its name.
+
+        """
+        label = decision["selected_option"]
+        name = _option_name(label)
+        matches = [index for index, option in enumerate(options)
+                   if isinstance(option, str) and _option_name(option) == name]
+        if (self.policy != "diagnostic" or label in options
+                or len(matches) != 1):
+            self._fail(f"Recorded choice is missing or ambiguous: {label}")
+        index = matches[0]
+        self.differences.append(("interaction.diagnostic", [{
+            "kind": prefix, "proposal": deepcopy(original),
+            "decision": deepcopy(decision),
+        }], {
+            "reason": (f"Option label changed; selected by name: {label} "
+                       f"→ {options[index]}."),
+            "kind": "choice", "prompt": deepcopy(live),
+            "response": {"action": "plan_choice",
+                         "choice": f"option:{index}"},
+        }))
+        return index
 
     def finish(self) -> None:
         """Reject a question that did not consume its exact user responses."""

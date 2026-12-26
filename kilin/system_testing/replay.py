@@ -967,8 +967,10 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
         and original TimelineOperation. Defaults to None.
     interaction_policy: str, optional
         Strict by default. Diagnostic mode records synthetic Continue
-        responses to unmatched local model plans and unused decisions.
-        Unmatched option prompts and network plans still stop replay.
+        responses to unmatched local model plans and unused decisions, and
+        selects an option whose label changed only in its trailing
+        annotation by its name. Other unmatched option prompts and network
+        plans still stop replay.
 
     Returns
     -------

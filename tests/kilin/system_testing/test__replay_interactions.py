@@ -105,3 +105,167 @@ class TestDiagnosticInteractionReplay(unittest.TestCase):
         """Reject unrecognized policies before any operation."""
         with self.assertRaises(ValueError):
             InteractionReplay("automatic")
+
+
+class TestRenamedOptionReplay(unittest.TestCase):
+    """080 Q1: the recorded paper choice lost its ranking annotation.
+
+    The question and labels are those of the 0.1.0b3 reference of
+    080_interactive_tools and of its 82d0b3d replay.
+    """
+
+    QUESTION = "Which paper should I summarize?"
+    RECORDED = ["tiunn26braph2.pdf (best match for the question)",
+                "study_a.txt (matches the question)",
+                "patil25deep.pdf (in this project)"]
+    LIVE = ["patil25deep.pdf (in this project)",
+            "tiunn26braph2.pdf (in this project)",
+            "study_a.txt (in this project)"]
+    # 080 Q2's recorded Quick plan, used after a choice of the same question.
+    PLAN = {"operation": "model", "tool": "find_fact",
+            "summary": "Read all 36 passages of tiunn26braph2.pdf to find "
+                       "the answer.",
+            "scope": "tiunn26braph2.pdf (named in the question)",
+            "details": ["Model: Qwen/Qwen3-8B-MLX-4bit"], "items": 36,
+            "batches": 2, "batches_to_run": 2, "quick_items": 10,
+            "quick_label": "Quick answer",
+            "quick_note": "No passage mentions “programming languages”. "
+                          "From the 5 best-ranked passages; may miss a fact "
+                          "stated elsewhere; may inspect up to 10 passages"}
+
+    @staticmethod
+    def operation(*events):
+        """Construct the question event interface used by replay."""
+        return SimpleNamespace(matching=lambda *kinds: [
+            event for event in events if event.event_type in kinds])
+
+    def recorded(self, options=None, selected=None, question=None,
+                 plan=False):
+        """Return a recorded choice, optionally followed by a Quick plan."""
+        options = list(options or self.RECORDED)
+        selected = selected or options[0]
+        index = options.index(selected)
+        events = [
+            SimpleNamespace(event_type="tool.choice.proposed", details={
+                "interaction_id": "choice",
+                "question": question or self.QUESTION, "options": options,
+                "asked": True, "allow_cancel": True}),
+            SimpleNamespace(event_type="tool.choice.decided", details={
+                "interaction_id": "choice", "index": index, "asked": True,
+                "response": index, "selected_option": selected}),
+        ]
+        if plan:
+            events += [
+                SimpleNamespace(event_type="tool.plan.proposed",
+                                details=dict(self.PLAN, asked=True,
+                                             interaction_id="plan")),
+                SimpleNamespace(event_type="tool.plan.decided", details={
+                    "interaction_id": "plan", "choice": "quick"}),
+            ]
+        return self.operation(*events)
+
+    def ask(self, replay, options, question=None):
+        """Show a live option question and return the replayed command."""
+        replay.observe({"event": "answer_phase", "choice": {
+            "question": question or self.QUESTION, "options": list(options),
+            "allow_cancel": True}})
+        return replay.read_command()
+
+    def test_diagnostic_selects_the_paper_by_name(self):
+        """080 Q1 selects tiunn26braph2.pdf and records an intervention."""
+        replay = InteractionReplay("diagnostic")
+        replay.begin(self.recorded())
+        response = self.ask(replay, self.LIVE)
+        replay.finish()
+        self.assertEqual(response, {"action": "plan_choice",
+                                    "choice": "option:1"})
+        interventions = [item for item in replay.differences
+                         if item[0] == "interaction.diagnostic"]
+        self.assertEqual(len(interventions), 1)
+        _, consumed, record = interventions[0]
+        self.assertEqual(len(consumed), 1)
+        self.assertEqual(consumed[0]["kind"], "tool.choice.proposed")
+        self.assertEqual(consumed[0]["decision"]["selected_option"],
+                         self.RECORDED[0])
+        self.assertEqual(record["kind"], "choice")
+        self.assertEqual(record["prompt"]["options"], self.LIVE)
+        self.assertEqual(record["response"], response)
+        self.assertEqual(
+            record["reason"],
+            "Option label changed; selected by name: tiunn26braph2.pdf "
+            "(best match for the question) → tiunn26braph2.pdf (in this "
+            "project).",
+        )
+        self.assertIn(("choice.options", self.RECORDED, self.LIVE),
+                      replay.differences)
+
+    def test_strict_replay_requires_the_exact_label(self):
+        """Strict replay keeps stopping at 080 Q1."""
+        replay = InteractionReplay()
+        replay.begin(self.recorded())
+        with self.assertRaisesRegex(RuntimeError,
+                                    "Recorded choice is missing or "
+                                    "ambiguous"):
+            self.ask(replay, self.LIVE)
+        self.assertEqual(replay.differences, [])
+
+    def test_exact_labels_need_no_intervention(self):
+        """080 Q4's template and a reordered 080 Q1 list match exactly."""
+        templates = ["Experimental Protocol Extract (experimental_protocol)",
+                     "Popular Science Summary (popular_science_summary)",
+                     "Research Briefing (research_briefing)",
+                     "Technical Summary (technical_summary)"]
+        question = "Which template should the report use?"
+        replay = InteractionReplay("diagnostic")
+        replay.begin(self.recorded(templates, templates[1], question))
+        self.assertEqual(self.ask(replay, templates, question)["choice"],
+                         "option:1")
+        replay.finish()
+        self.assertEqual(replay.differences, [])
+        reordered = [self.RECORDED[1], self.RECORDED[0], self.RECORDED[2]]
+        replay.begin(self.recorded())
+        self.assertEqual(self.ask(replay, reordered)["choice"], "option:1")
+        replay.finish()
+        self.assertEqual(replay.differences,
+                         [("choice.options", self.RECORDED, reordered)])
+
+    def test_missing_or_repeated_names_still_stop(self):
+        """No option, or several, with the recorded name is no match."""
+        for live in (
+            ["patil25deep.pdf (in this project)",
+             "study_a.txt (in this project)"],
+            ["tiunn26braph2.pdf (in this project)",
+             "tiunn26braph2.pdf (used in turn 1)"],
+            ["tiunn26braph2.pdf (best match for the question)"] * 2,
+        ):
+            with self.subTest(live=live):
+                replay = InteractionReplay("diagnostic")
+                replay.begin(self.recorded())
+                with self.assertRaisesRegex(RuntimeError,
+                                            "missing or ambiguous"):
+                    self.ask(replay, live)
+                self.assertEqual(replay.differences, [])
+
+    def test_only_the_last_annotation_is_dropped(self):
+        """A year in parentheses belongs to the file name."""
+        recorded = ["Smith (2020).pdf (best match for the question)",
+                    "Smith (2021).pdf (matches the question)"]
+        live = ["Smith (2021).pdf (in this project)",
+                "Smith (2020).pdf (in this project)"]
+        replay = InteractionReplay("diagnostic")
+        replay.begin(self.recorded(recorded))
+        self.assertEqual(self.ask(replay, live)["choice"], "option:1")
+        replay.begin(self.recorded(recorded))
+        with self.assertRaisesRegex(RuntimeError, "missing or ambiguous"):
+            self.ask(replay, live[:1])
+
+    def test_later_responses_of_the_question_are_kept(self):
+        """A recorded Quick plan after the renamed choice stays Quick."""
+        replay = InteractionReplay("diagnostic")
+        replay.begin(self.recorded(plan=True))
+        self.assertEqual(self.ask(replay, self.LIVE)["choice"], "option:1")
+        replay.observe({"event": "answer_phase", "plan": dict(self.PLAN)})
+        self.assertEqual(replay.read_command()["choice"], "quick")
+        replay.finish()
+        self.assertEqual([item[0] for item in replay.differences
+                          ].count("interaction.diagnostic"), 1)

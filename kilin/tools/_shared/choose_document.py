@@ -4,11 +4,20 @@ Use the shared typed resolver before asking the user to select among
 eligible alternatives. Only an unambiguous or explicitly confirmed
 operand authorizes the subsequent reading operation.
 
+When nothing names or points back to a document, the user chooses from at
+most four eligible files, the likeliest first, each with why it is offered:
+the files of the earlier turns ("used in turn 2"), the file whose passages
+rank highest for the question ("best match for the question"), the other
+files among those passages ("matches the question"), then other files
+("in this project"), preferred file types first. Ranking orders the list;
+it never chooses. Where nobody can be asked, or the user cancels, the
+answer names the best matches and asks for a file.
+
 Key Features
 ------------
 - Shared documentary interpretation and accepted source discovery.
 - Explicit user choices for ambiguous single-document operations.
-- Clarification rather than an arbitrary ranked-file guess.
+- A short ranked choice list, never a ranked-file guess.
 
 Module Structure
 ----------------
@@ -26,14 +35,16 @@ True
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 import re
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from kilin._document_resolution import (
     DocumentResolution, _antecedent, resolve_documents,
 )
+from kilin.retrievals.document_reading import dominant_path
 from kilin.source_views import SourcePolicy
 from kilin.tools._shared.search_sources import (
     discover_documents, record_resolution,
@@ -41,8 +52,13 @@ from kilin.tools._shared.search_sources import (
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate,
 )
-from kilin.tools._contract import ToolContext, ToolRequest, ToolSourceServices
+from kilin.tools._contract import (
+    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+)
 from kilin.tools._shared.planning import ask_choice
+
+if TYPE_CHECKING:
+    from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 
 __all__ = [
     "choose_document",
@@ -63,6 +79,9 @@ _MULTIPLE_TARGETS: Final[re.Pattern[str]] = re.compile(
     r"|sources?|pdfs?)\b",
     re.IGNORECASE,
 )
+# Most files offered in a choice list. The list is ranked, so the likeliest
+# files are shown; any other file can still be named in the question.
+_MAX_CHOICES: Final[int] = 4
 
 
 def choose_document(
@@ -94,8 +113,8 @@ def choose_document(
         A request that names a file, for the answer after a cancel, such as
         "turn smith2020.pdf into a research briefing".
     prefer: tuple[str, ...], optional
-        File suffixes offered first, such as ``(".pdf",)``. Defaults to
-        ``()``.
+        File suffixes preferred as the best match and offered first among
+        the other files, such as ``(".pdf",)``. Defaults to ``()``.
     avoid: frozenset[pathlib.Path], optional
         Files not to choose or offer unless the question names them, such
         as the papers already discussed when the user asks for "another
@@ -154,18 +173,18 @@ def choose_document(
     if resolution.status == "restricted" and len(resolution.paths) == 1:
         record_resolution(context, resolution)
         return resolution.paths[0], resolution.reason, False
-    if resolution.status == "project":
-        options = [path for path in sources if path not in avoid]
-        options.sort(key=lambda path: (
+    ranked = resolution.status == "project"
+    if ranked:
+        eligible = [path for path in sources if path not in avoid]
+        eligible.sort(key=lambda path: (
             path.suffix.lower() not in prefer, path.as_posix().casefold(),
         ))
-        why = "in this project"
+        options = [(path, "in this project") for path in eligible]
     elif resolution.status == "ambiguous" or resolution.resolved:
-        options = list(resolution.paths)
-        if any(path not in sources for path in options):
+        if any(path not in sources for path in resolution.paths):
             record_resolution(context, resolution)
             return resolution.message()
-        why = resolution.reason
+        options = [(path, resolution.reason) for path in resolution.paths]
     else:
         record_resolution(context, resolution)
         return resolution.message()
@@ -175,32 +194,127 @@ def choose_document(
             "unavailable", reason="No eligible documents to select.",
         ))
         return "The project has no eligible indexed document to select."
-    if resolution.status == "project" and len(options) == 1:
-        path = options[0]
+    if ranked and len(options) == 1:
+        path = options[0][0]
         record_resolution(context, DocumentResolution(
             "restricted", (path,), "only eligible document",
         ))
         return path, "only eligible document", False
+    if ranked:
+        options = _ranked_options(
+            request, context, eligible, prefer,
+            _ranking(context, policy, services),
+        )
 
-    # Ask rather than choosing an arbitrary document by passage dominance.
+    # Ask rather than choosing an arbitrary document by passage dominance:
+    # the ranking only orders and explains the options.
     if context.choose is not None:
         index = ask_choice(
-            question, tuple(f"{path.as_posix()} ({why})" for path in options),
+            question,
+            tuple(f"{path.as_posix()} ({why})" for path, why in options),
             context,
         )
         if index is not None:
-            path = options[index]
+            path, why = options[index]
             reason = f"chosen by you ({why})"
             record_resolution(context, DocumentResolution(
                 "restricted", (path,), reason,
             ))
             return path, reason, False
     negative = DocumentResolution(
-        "ambiguous", tuple(options),
+        "ambiguous", tuple(path for path, _ in options),
         "No single document was chosen.",
     )
     record_resolution(context, negative)
+    if ranked:
+        names = ", ".join(path.as_posix() for path in negative.paths)
+        return (f"No single document was chosen. Name one, for example: "
+                f"{example}. Best matches: {names}.")
     return negative.message() + f" For example: {example}."
+
+
+def _ranking(
+    context: ToolContext, policy: SourcePolicy,
+    services: ToolSourceServices | None,
+) -> Callable[[str], list[HybridResult]] | None:
+    """Return the ranking service for a choice list.
+
+    Scoped hosts rank within the operation's view, bound only now that a
+    list is needed. A host with only the physical inventory ranks every
+    chunk; the caller keeps only eligible files.
+
+    Parameters
+    ----------
+    context: ToolContext
+        KíLín's services.
+    policy: SourcePolicy
+        Accepted role and purpose restrictions of the operation.
+    services: ToolSourceServices | None
+        Services already bound by the caller, if any.
+
+    Returns
+    -------
+    callable | None
+        ``rank(text)``, or None when a scoped host offers no source view:
+        the list is then not ranked.
+
+    """
+    if services is not None:
+        return services.rank
+    if callable(getattr(context, "source_view", None)):
+        return require_source_services(context, policy).rank
+    if getattr(context, "source_discovery", None) is not None:
+        return None
+    return getattr(context, "rank", None)
+
+
+def _ranked_options(
+    request: ToolRequest, context: ToolContext, eligible: list[Path],
+    prefer: tuple[str, ...],
+    rank: Callable[[str], list[HybridResult]] | None,
+) -> list[tuple[Path, str]]:
+    """Return at most four eligible files, the likeliest first.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        The question, with the earlier turns it points back to.
+    context: ToolContext
+        KíLín's services (``retrieval_count``).
+    eligible: list[pathlib.Path]
+        Files that may be offered, preferred types first, then by path.
+    prefer: tuple[str, ...]
+        Preferred file suffixes.
+    rank: callable | None
+        Ranking service, or None to offer files without ranking.
+
+    Returns
+    -------
+    list[tuple[pathlib.Path, str]]
+        Files with why each is offered: "used in turn N", "best match for
+        the question", "matches the question" or "in this project".
+
+    """
+    known = set(eligible)
+    candidates: list[tuple[Path, str]] = []
+    for turn in request.earlier:
+        counts = Counter(path for path in turn.paths if path in known)
+        candidates += [(path, f"used in turn {turn.number}")
+                       for path, _ in counts.most_common(2)]
+    top = [result for result in (rank(request.text) if rank else ())
+           if result.chunk.path in known][:context.retrieval_count]
+    preferred = [path for path in eligible if path.suffix.lower() in prefer]
+    best = dominant_path(top, preferred or None) or dominant_path(top)
+    if best is not None:
+        candidates.append((best, "best match for the question"))
+    matches = [result.chunk.path for result in top]
+    matches.sort(key=lambda path: path.suffix.lower() not in prefer)
+    candidates += [(path, "matches the question") for path in matches]
+    candidates += [(path, "in this project") for path in eligible]
+    options: dict[Path, str] = {}
+    for path, why in candidates:
+        options.setdefault(path, why)
+    return list(options.items())[:_MAX_CHOICES]
 
 
 def earlier_file(

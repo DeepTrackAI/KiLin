@@ -17,7 +17,8 @@ of re-implementing them.
    ``choose_document`` picks (asking the user when unclear). Reports KíLín
    saved in ``outputs/`` are never taken for a paper the question names
    only by its source's name.
-2. Show the plan; a guessed paper is always confirmed before any work.
+2. Show the plan when the confirmation setting asks for it; a paper is
+   never guessed.
 3. Read it in parts: the shared note-taking service writes notes with passage
    numbers, because a whole paper is too long for one small-model prompt.
 4. Write the headline and each section in separate calls; Python

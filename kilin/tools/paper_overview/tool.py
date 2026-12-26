@@ -12,8 +12,8 @@ The answer is written from that paper only: its opening passages (title,
 abstract, introduction) and its passages most relevant to the question, in
 reading order, within ``max_tokens`` estimated tokens. The answer streams,
 and citations to passages that do not exist are counted in the summary.
-Where nobody can be asked (notebooks, scripts), a guessed paper is named
-at the end of the answer.
+Where nobody can be asked (notebooks, scripts), or the user cancels, no
+paper is guessed: the answer names the best matches and asks for a file.
 
 Passages that do not fit the token budget are left out, so a long paper is
 summarized from part of its text. A passage exceeding the remaining
