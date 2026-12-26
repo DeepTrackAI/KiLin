@@ -61,6 +61,18 @@ class TestPythonExtraction(unittest.TestCase):
         self.assertEqual((units[0].start_line, units[0].end_line), (1, 3))
         self.assertTrue(units[0].text.startswith("@decorator\n"))
 
+    def test_page_breaks_between_functions_move_nothing(self) -> None:
+        """Cut a file with page breaks, as old ones have, at its functions."""
+
+        first, second = "def a():\n    return 1\n", "def b():\n    return 2\n"
+        units = sources_py.extract_source_units(
+            SourceFile(Path("old.py"), f"import re\n\f\n{first}\f\n{second}\f")
+        )
+        self.assertEqual(
+            [(unit.symbol, unit.text) for unit in units],
+            [("old", "import re\n\f\n"), ("a", first), ("b", second)],
+        )
+
     def test_class_children_preserve_nonblank_parent_lines(self) -> None:
         """Preserve visible class lines, context, and method order."""
 

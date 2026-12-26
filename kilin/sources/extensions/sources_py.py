@@ -58,6 +58,38 @@ __all__ = [
 ]
 
 
+def _renumber_lines(tree: ast.Module, lines: list[str]) -> None:
+    """Give the parsed definitions the line numbers of the source units.
+
+    Parameters
+    ----------
+    tree: ast.Module
+        Parsed file; its line numbers are changed.
+    lines: list[str]
+        Source lines with their endings, as ``str.splitlines`` gives them.
+
+    Notes
+    -----
+    For Python, only a line feed or a carriage return ends a line. The lines
+    of a source unit also end at a form feed, which some files have between
+    their parts, and at a few rare characters, as in all other formats.
+
+    """
+
+    # The first source line of each line of Python.
+    starts = [1] + [
+        number for number, line in enumerate(lines[:-1], start=2)
+        if line.endswith(("\n", "\r"))
+    ]
+    if len(starts) == len(lines):
+        return
+    starts.append(len(lines) + 1)
+    for node in ast.walk(tree):
+        if hasattr(node, "lineno"):
+            node.lineno = starts[node.lineno - 1]
+            node.end_lineno = starts[node.end_lineno] - 1
+
+
 def _node_start(node: ast.AST) -> int:
     """Return the first line of a Python definition and its decorators.
 
@@ -229,6 +261,7 @@ def _python_units(path: Path, lines: list[str]) -> list[SourceUnit]:
         )
         return [fallback] if fallback is not None else []
 
+    _renumber_lines(tree, lines)
     definitions = sorted(
         (
             node
