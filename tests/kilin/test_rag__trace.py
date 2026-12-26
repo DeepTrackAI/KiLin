@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 import warnings
 from kilin import rag
 from kilin.llm._backends import BackendResult
@@ -1144,6 +1144,20 @@ class TestRAGTraceIntegration(unittest.TestCase):
             self._conversation()["resume_state"]["turns"][0]["answer"],
             "tool answer",
         )
+
+    def test_trace_includes_question_in_turn_span(self) -> None:
+        """Include exact question text in the detailed turn metadata."""
+        session = _session()
+        session.trace = MagicMock()
+        session.trace.include_content = True
+        with _answer_patches(session, _intent()):
+            session.ask("Private question", use_router=False)
+        call_span = [
+            item for item in session.trace.span.call_args_list
+            if item.args[0] == "turn"
+        ][0]
+        self.assertEqual(call_span.kwargs["data"]["question"],
+                         "Private question")
 
 
 if __name__ == "__main__":

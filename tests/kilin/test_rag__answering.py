@@ -1267,6 +1267,18 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                             phase_callback=fail)
         self.assertEqual(session.turns, [])
 
+    def test_document_override_records_effective_query(self) -> None:
+        """Record the effective query used for document retrieval."""
+        session = _session()
+        with _answer_patches(
+            session, _intent(RETRIEVAL_MODE_DOCUMENT)
+        ) as mocks:
+            session.ask("Read file", retrieval_query="  a.py  ",
+                        use_router=False)
+        self.assertEqual(session.turns[-1].parameters["retrieval_query"],
+                         "a.py")
+        self.assertEqual(mocks.read.call_args.args[0], "a.py")
+
 
 class TestRAGIntentThinking(unittest.TestCase):
     """Exercise intent policy with real reply orchestration and fake models."""
