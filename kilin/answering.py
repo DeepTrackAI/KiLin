@@ -437,14 +437,14 @@ def turn_representation(
     dict[str, object]
         ``turn_id``, ``question``, ``sources`` (cited files and symbols),
         and ``summary`` (the given summary, or the answer's first
-        sentence).
+        sentence). A given summary that is too long for the router's prompt
+        is also kept as a whole, as ``full_summary``.
 
     """
 
     clean = strip_thinking(getattr(turn, "answer", ""))
-    first = (
-        remove_history_citations(summary).strip() if summary else ""
-    ) or _answer_sentences(clean)[0]
+    given = remove_history_citations(summary).strip() if summary else ""
+    first = given or _answer_sentences(clean)[0]
 
     # Only cited evidence is listed; an answer without citations lists all.
     cited = {
@@ -466,12 +466,15 @@ def turn_representation(
             sources.append(label)
 
     question = " ".join(str(getattr(turn, "question", "")).split())
-    return {
+    representation: dict[str, object] = {
         "turn_id": number,
         "question": question[:_REPRESENTATION_MAX_CHARACTERS],
         "sources": sources[:_REPRESENTATION_MAX_SOURCES],
         "summary": first[:_REPRESENTATION_MAX_CHARACTERS],
     }
+    if len(given) > _REPRESENTATION_MAX_CHARACTERS:
+        representation["full_summary"] = given
+    return representation
 
 
 def _answer_sentences(answer: str) -> list[str]:

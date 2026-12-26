@@ -240,6 +240,10 @@ from kilin.conversation_format import (
     validate_conversation_state,
     validate_conversation_turn,
 )
+from kilin.conversation_outline import (
+    ConversationOutline,
+    outline_conversation,
+)
 from kilin.conversation_ownership import (
     ConversationFileLock,
     conversation_write_ownership,
@@ -1225,6 +1229,8 @@ class RAGSession:
         Reconcile metadata and update physical retrieval indexes.
     refresh_source_metadata()
         Inspect current semantics and refresh suggestions without inference.
+    outline()
+        Outline the active conversation without calling a model.
     use_chat_model(model_id)
         Switch the answering model while preserving conversation state.
     use_router_model(model_id)
@@ -3836,12 +3842,13 @@ class RAGSession:
             trace.emit(
                 "conversation.turn.representation",
                 component="rag",
-                # The routing representation stays bounded. Only the trace
-                # retains the full existing model-written summary, which the
-                # GUI can read on demand without storing another copy with
-                # a memory reference or making an additional model call.
+                # The routing representation stays bounded. The trace has
+                # the full model-written summary, which the GUI can read on
+                # demand without storing another copy with a memory
+                # reference or making an additional model call.
                 data={
-                    **representation,
+                    **{key: value for key, value in representation.items()
+                       if key != "full_summary"},
                     "summary": (
                         summary
                         if summary is not None
@@ -3886,6 +3893,22 @@ class RAGSession:
         # A strict project trace failure must not roll back saved history.
         self._flush_project_diagnostics()
         return answer
+
+    def outline(self) -> ConversationOutline:
+        """Outline the active conversation without calling a model.
+
+        Returns
+        -------
+        ConversationOutline
+            Its topics and what came out of each question, without the turns
+            that the user rejected.
+
+        """
+
+        return outline_conversation(
+            self.turns, self._behavior_config(),
+            FeedbackStore(self.project.root).load(),
+        )
 
     def regeneration(
         self,

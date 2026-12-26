@@ -55,6 +55,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/conversation_memory/persistence.py`](../kilin/conversation_memory/persistence.py) | Persist rebuildable conversation-memory vectors and occurrence records. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
 | [`kilin/conversation_memory/retrieval.py`](../kilin/conversation_memory/retrieval.py) | Retrieve conversation memory without promoting it to source evidence. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_retrieval.py) |
 | [`kilin/conversation_memory/recall.py`](../kilin/conversation_memory/recall.py) | Recognize narrow requests for verifiable conversation history. | [Conversation memory](conversation_memory.md) | [Recall tests](../tests/kilin/test_rag__historical_recall.py) |
+| [`kilin/conversation_outline.py`](../kilin/conversation_outline.py) | Outline a conversation: its topics, and what came out of each question. | [Answering pipeline](answering_pipeline.md) | [Outline tests](../tests/kilin/test_conversation_outline.py) |
 | [`kilin/conversation_ownership.py`](../kilin/conversation_ownership.py) | Provide exclusive write ownership for one conversation JSON path. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
 | [`kilin/conversations.py`](../kilin/conversations.py) | Manage named conversation records in a project's trace directory. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
 | [`kilin/defaults.py`](../kilin/defaults.py) | Load and validate KíLín's packaged configuration defaults. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
@@ -306,7 +307,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 11 |
+| Answering pipeline | 12 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
@@ -327,7 +328,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 279.**
+**Total production Python modules: 280.**
 
 ## Non-Python resources and UI assets
 

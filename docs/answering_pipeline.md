@@ -240,9 +240,10 @@ answer summary. For eligible routed answers, `summarize_answer()` can ask
 the router model for that sentence once, before the turn is saved. When a
 generated summary is available, the representation records the model
 under `summary_model`. The summary is bounded to 200 characters for the
-router; the
-`conversation.turn.representation` diagnostic trace operation also retains
-the complete generated sentence for the GUI, without changing router inputs.
+router. A longer generated sentence is also saved as a whole, as
+`full_summary`, for [outlines](#outline-of-a-conversation); the
+`conversation.turn.representation` diagnostic trace operation retains it for
+the GUI. Neither changes router inputs.
 The answer's first sentence is kept for one-sentence answers, small talk,
 incomplete answers, unrouted turns, and when the summary call fails. Saved
 routing summaries are reused, never regenerated. `refers_back()` identifies
@@ -1015,6 +1016,40 @@ earlier answer has it as an ordinary answer again; this is the way back.
 `ask(..., replaces=...)` is the same operation without these checks.
 `regenerate(check=False)` only skips the question whether the answer can differ;
 a replay uses it, because it repeats every recorded step.
+
+## Outline of a conversation
+
+`RAGSession.outline()` tells what the active conversation was about: its topics,
+the questions of each topic, and one sentence on what came out of each of them.
+`outline_conversation()` in `kilin/conversation_outline.py` does the same with the
+saved turns of any conversation, for example of one that is not loaded.
+
+```python
+for topic in session.outline().topics:
+    print(topic.title)
+    for entry in topic.entries:
+        print("  ", entry.number, entry.question, "→", entry.result)
+```
+
+An outline is calculated each time. **It calls no model, saves nothing and only
+quotes:** the title of a topic is its first question, and the sentence is the one
+that was saved with the answer for the router.
+
+- **Topics** follow the related turns that the routing saved. A question belongs to
+  the topic of the latest one. If there is none and the wording points back
+  (`refers_back()`), it belongs to the question before it. Otherwise it opens a
+  topic.
+- **Left out** are turns with a disliked message or one that is excluded from the
+  memory, answers that were replaced by a regenerated one, small talk, and
+  questions about KíLín itself. `left_out` has their numbers. A turn that the user
+  rejected still connects its topic, and the next question becomes the title.
+- **`not_found`:** the answer says that the documents do not state it. The usual
+  English wordings are recognized in the first sentence and in the saved one, for
+  direct answers, `find_fact` and `batch_review`, if the message asks something.
+- **`unanswered`:** the answer was not completed.
+
+The numbers are positions in the saved conversation, so a branch has the same
+numbers and identities for the turns that it shares.
 
 ## Instrumentation and failure boundaries
 

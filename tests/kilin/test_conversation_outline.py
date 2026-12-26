@@ -1,0 +1,270 @@
+"""Outline saved conversations without a model.
+
+Small saved turns tell which questions belong to one topic, which turns are
+left out, and what is quoted for each question. Wordings of answers that did
+not find something are those of real recorded answers.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from kilin.answering import _router_prompt, turn_representation
+from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
+from kilin.conversation_memory.models import MessageFeedback
+from kilin.conversation_outline import (
+    ANSWERED, NOT_FOUND, UNANSWERED, outline_conversation,
+)
+from kilin.project_type import project_type
+from kilin.rag import ConversationTurn, RAGSession
+from kilin.regeneration import REPLACES_FIELD
+
+
+def _uuid(number):
+    """Return a valid turn identity that shows its number."""
+    return f"{number:012x}40008000000000000000"
+
+
+def _turn(number, question, answer="An answer. It goes on.", *, related=(),
+          summary=None, **parameters):
+    """Build one saved turn, by default of a direct answer from documents."""
+    turn = SimpleNamespace(question=question, answer=answer, evidence=())
+    representation = turn_representation(turn, number, summary=summary)
+    if summary is not None:
+        representation["summary_model"] = "router"
+    return {
+        "timestamp": f"2026-12-24T10:{number:02d}:00+00:00",
+        "question": question, "answer": answer, "evidence": [],
+        "conversation_turn_uuid": _uuid(number), "parameters": {
+            "intent": "question_answering", "intent_history_policy":
+            "relevant", "intent_retrieval_mode": "search",
+            "related_turn_ids": list(related),
+            "representation": representation, **parameters}}
+
+
+class TestConversationOutline(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self.project = project_type("literature")
+
+    def _outline(self, turns, marks=None):
+        return outline_conversation(turns, self.project, FeedbackSnapshot(
+            "", {_uuid(number): {role: MessageFeedback(**mark)}
+                 for (number, role), mark in (marks or {}).items()}))
+
+    def _numbers(self, turns, marks=None):
+        """Return the topics as numbers of turns, and the turns left out."""
+        outline = self._outline(turns, marks)
+        return ([[entry.number for entry in topic.entries]
+                 for topic in outline.topics], list(outline.left_out))
+
+    def test_topics_follow_the_saved_relations(self) -> None:
+        turns = [
+            _turn(1, "Which lasers are there?"),
+            _turn(2, "How many samples are planned?"),
+            _turn(3, "Which laser fits the dye?", related=[1]),
+            # Points back without a relation: the question before.
+            _turn(4, "And with 25 ms?"),
+            # The latest of several relations counts.
+            _turn(5, "Compare the lasers and the samples.", related=[1, 2]),
+            _turn(6, "Where are the data stored?"),
+        ]
+        self.assertEqual(self._numbers(turns),
+                         ([[1, 3, 4], [2, 5], [6]], []))
+        topic = self._outline(turns).topics[0]
+        self.assertEqual(topic.title, "Which lasers are there?")
+        entry = topic.entries[1]
+        self.assertEqual((entry.turn_uuid, entry.question, entry.result,
+                          entry.status),
+                         (_uuid(3), "Which laser fits the dye?",
+                          "An answer.", ANSWERED))
+
+    def test_empty_conversation(self) -> None:
+        outline = self._outline([])
+        self.assertEqual((outline.topics, outline.left_out), ((), ()))
+        self.assertEqual(outline.with_status(ANSWERED), ())
+
+    def test_rejected_turns_are_left_out_but_still_connect(self) -> None:
+        turns = [
+            _turn(1, "Which lasers are there?"),
+            _turn(2, "Which laser fits the dye?", related=[1]),
+            _turn(3, "And the camera?"),
+        ]
+        for mark in ({"reaction": "disliked"}, {"excluded": True}):
+            for role in ("user", "assistant"):
+                with self.subTest(mark=mark, role=role):
+                    # The next question gives the topic its title.
+                    self.assertEqual(
+                        self._numbers(turns, {(1, role): mark}),
+                        ([[2, 3]], [1]))
+                    self.assertEqual(
+                        self._numbers(turns, {(2, role): mark}),
+                        ([[1, 3]], [2]))
+        self.assertEqual(self._numbers(turns, {
+            (1, "assistant"): {"saved": True, "reaction": "liked"}}),
+            ([[1, 2, 3]], []))
+
+    def test_replaced_answer_counts_in_a_branch_before_it(self) -> None:
+        turns = [
+            _turn(1, "Which lasers are there?"),
+            _turn(2, "Which one fits?", related=[1]),
+            _turn(3, "Which one fits?", related=[1], **{
+                REPLACES_FIELD: _uuid(2)}),
+        ]
+        self.assertEqual(self._numbers(turns), ([[1, 3]], [2]))
+        self.assertEqual(self._numbers(turns[:2]), ([[1, 2]], []))
+
+    def test_small_talk_and_questions_about_kilin(self) -> None:
+        quiet = {"intent_history_policy": "none",
+                 "intent_retrieval_mode": "none"}
+        turns = [
+            _turn(1, "Hello!", intent="small_talk", **quiet),
+            _turn(2, "What can you do?", tool={"name": "assistant_guide"},
+                  intent="assistant_help", **quiet, intent_tool_used=True),
+            _turn(3, "Which lasers are there?"),
+            _turn(4, "Thanks!", intent="small_talk", **quiet),
+            # It goes on with the question, not with the thanks.
+            _turn(5, "And for the camera?"),
+        ]
+        self.assertEqual(self._numbers(turns), ([[3, 5]], [1, 2, 4]))
+
+    def test_questions_that_the_documents_do_not_answer(self) -> None:
+        question = "At which temperature are the samples measured?"
+        for answer in (
+            "The examined material does not state at which temperature the "
+            "samples are measured.",
+            "calibration.txt doesn\u2019t mention a temperature.",
+            "The temperature is not explicitly specified in the documents.",
+            "There is no information about the temperature in the paper.",
+            "<think>Let me see.</think>The notes do not say it. Ask the lab.",
+        ):
+            with self.subTest(answer=answer):
+                outline = self._outline([_turn(1, question, answer)])
+                self.assertEqual(
+                    [e.number for e in outline.with_status(NOT_FOUND)], [1])
+        # The saved sentence can say it when the answer begins with more.
+        outline = self._outline([_turn(
+            1, question, "We need the logs for this. They are missing.",
+            summary="The material does not specify the temperature.")])
+        self.assertEqual(outline.topics[0].entries[0].status, NOT_FOUND)
+
+    def test_other_answers_are_answers(self) -> None:
+        missing = "The examined material does not state it."
+        for changes in (
+            # No question, but a decision of the user.
+            {"question": "We take a 40x objective."},
+            # A list or a report says something else with these words.
+            {"tool": {"name": "scan_and_list"}},
+            {"answer": "The samples are measured at 20 degrees [1]."},
+            {"answer": "The paper does not establish biological use."},
+            {"answer": "At 20 degrees. The paper does not state why."},
+            {"answer": "It does not depend on the temperature."},
+        ):
+            with self.subTest(changes=changes):
+                turn = _turn(**{"number": 1, "question": "How warm is it?",
+                                "answer": missing, **changes})
+                entry = self._outline([turn]).topics[0].entries[0]
+                self.assertEqual(entry.status, ANSWERED)
+        for tool in ("find_fact", "batch_review"):
+            turn = _turn(1, "How warm is it?", missing, tool={"name": tool})
+            self.assertEqual(self._outline([turn]).topics[0].entries[0].status,
+                             NOT_FOUND)
+
+    def test_incomplete_answers_are_unanswered(self) -> None:
+        turns = [
+            _turn(1, "Summarize all papers.", completion={
+                "status": "partial"}),
+            _turn(2, "Which lasers are there?"),
+            _turn(3, "Why?", completion={"status": "incomplete"}),
+        ]
+        outline = self._outline(turns)
+        self.assertEqual([e.number for e in outline.with_status(UNANSWERED)],
+                         [1, 3])
+
+    def test_results_are_quoted_as_far_as_they_were_saved(self) -> None:
+        long = "The first laser " + "is very bright and " * 20 + "red."
+        self.assertGreater(len(long), 200)
+        turn = _turn(1, "Which laser?", summary=long)
+        self.assertEqual(self._outline([turn]).topics[0].entries[0].result,
+                         long)
+        # As saved by earlier versions, and as cut from an answer.
+        del turn["parameters"]["representation"]["full_summary"]
+        for saved in (turn, _turn(1, "Which laser?", long)):
+            result = self._outline([saved]).topics[0].entries[0].result
+            self.assertEqual(result, long[:200] + "\u2026")
+        turn = _turn(1, "Which laser?", summary="The red one fits [1].")
+        self.assertEqual(self._outline([turn]).topics[0].entries[0].result,
+                         "The red one fits.")
+        # Nothing came out of a statement that the answer only repeats.
+        turn = _turn(1, "We use the red laser.", "We use the red laser!")
+        self.assertEqual(self._outline([turn]).topics[0].entries[0].result, "")
+
+    def test_loaded_turns_and_records_are_alike_and_unchanged(self) -> None:
+        records = [_turn(1, "Which lasers are there?"),
+                   _turn(2, "Which one fits?")]
+        before = deepcopy(records)
+        loaded = [ConversationTurn(**{
+            **record, "evidence": tuple(record["evidence"])})
+            for record in records]
+        self.assertEqual(self._outline(records), self._outline(loaded))
+        self.assertEqual(records, before)
+
+
+class TestSavedSentence(unittest.TestCase):
+    """The complete sentence is saved and never reaches the router."""
+
+    def test_only_a_long_sentence_of_the_model_is_kept_twice(self) -> None:
+        turn = SimpleNamespace(question="Which laser?", evidence=(),
+                               answer="A long answer " * 40)
+        long = "The laser " + "is bright and " * 20 + "red."
+        self.assertEqual(turn_representation(turn, 1, summary=long)[
+            "full_summary"], long)
+        for summary in (None, "The red laser fits."):
+            self.assertNotIn("full_summary", turn_representation(
+                turn, 1, summary=summary))
+
+    def test_routing_prompt_is_unchanged(self) -> None:
+        turn = SimpleNamespace(question="Which laser?", evidence=(),
+                               answer="The red one. It is bright.")
+        long = "The laser " + "is bright and " * 20 + "red."
+        saved = {**turn_representation(turn, 1, summary=long), "skip": False}
+        plain = {k: v for k, v in saved.items() if k != "full_summary"}
+        project = project_type("literature")
+        self.assertEqual(
+            _router_prompt(project, [saved], "And blue?", frozenset()),
+            _router_prompt(project, [plain], "And blue?", frozenset()))
+
+
+class TestSessionOutline(unittest.TestCase):
+
+    def test_session_uses_its_project_and_marks(self) -> None:
+        session = object.__new__(RAGSession)
+        records = [_turn(1, "Which lasers are there?"),
+                   _turn(2, "How many samples are planned?")]
+        session.turns = [ConversationTurn(**{
+            **record, "evidence": ()}) for record in records]
+        session.project = SimpleNamespace(root=Path("project"))
+        marks = FeedbackSnapshot("", {_uuid(1): {
+            "assistant": MessageFeedback(reaction="disliked")}})
+        with (
+            patch.object(RAGSession, "_behavior_config",
+                         return_value=project_type("literature")),
+            patch.object(FeedbackStore, "load", return_value=marks),
+        ):
+            outline = session.outline()
+        self.assertEqual([topic.title for topic in outline.topics],
+                         ["How many samples are planned?"])
+        self.assertEqual(outline.left_out, (1,))
+
+
+if __name__ == "__main__":
+    unittest.main()
