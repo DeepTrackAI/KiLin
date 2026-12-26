@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">A system test from the recipe to the transcript</title>
+<desc id="figure-description">A recipe says what a user would do in the app. It is recorded once with the engine of the app and real models, which gives the reference: a project with all steps, answers and seeds. After a change of KíLín, of a model or of a setting, the recorded steps are replayed with the same seeds and choices, which gives a second project. Reference and replay are then compared and checked without a model, optionally against the rules of the suite. The transcript shows both answers side by side.</desc>
+<defs>
+  <marker id="arrow-blue" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#0284C7" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
+</defs>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .band { font-size: 15px; font-weight: 700; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .file { font-size: 15px; fill: #475569; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .label { font-size: 15px; font-weight: 700; }
+</style>
+<rect width="1280" height="760" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">A system test from the recipe to the transcript</text>
+<text x="46" y="76" font-size="18" fill="#64748B">The same steps before and after a change, and what is different in the answers</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<text class="heading" x="60" y="124">Comes from you</text>
+<text class="heading" x="480" y="124">KíLín does it</text>
+<text class="heading" x="920" y="124">Is kept as files</text>
+<g id="record">
+  <rect x="30" y="140" width="1220" height="168" rx="16" fill="#E0F2FE" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="167" fill="#075985">1 · RECORD ONCE</text>
+</g>
+<g id="replay-after-a-change">
+  <rect x="30" y="326" width="1220" height="168" rx="16" fill="#EEF2FF" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="353" fill="#3730A3">2 · REPLAY AFTER A CHANGE</text>
+</g>
+<g id="compare-and-read">
+  <rect x="30" y="512" width="1220" height="168" rx="16" fill="#DCF7E8" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="539" fill="#065F46">3 · COMPARE AND READ</text>
+</g>
+<polyline id="recipe-to-recording" points="360,234 478,234" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<polyline id="recording-to-reference" points="820,234 918,234" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="reference-to-replay" points="980,290 980,345 650,345 650,362" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="change-to-replay" points="360,420 478,420" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<polyline id="replay-to-project" points="820,420 918,420" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="project-to-comparison" points="980,476 980,531 650,531 650,548" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="reference-to-comparison" points="1220,234 1235,234 1235,531 980,531" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="rules-to-comparison" points="360,606 478,606" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#arrow-blue)"/>
+<polyline id="comparison-to-transcript" points="820,606 918,606" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<g id="recipe">
+  <rect x="60" y="178" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="178" width="6" height="112" rx="3" fill="#0284C7"/>
+  <text class="name" x="82" y="211">Recipe</text>
+  <text class="file" x="82" y="240">&lt;name&gt;_generator.ipynb</text>
+  <text class="detail" x="82" y="266">What a user does in the app</text>
+</g>
+<g id="recording">
+  <rect x="480" y="178" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="178" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="211">Record</text>
+  <text class="detail" x="502" y="240">With the engine of the app</text>
+  <text class="detail" x="502" y="266">and the real models</text>
+</g>
+<g id="reference">
+  <rect x="920" y="178" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="178" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="942" y="211">Reference</text>
+  <text class="file" x="942" y="240">&lt;name&gt;_original/</text>
+  <text class="detail" x="942" y="266">All steps, answers and seeds</text>
+</g>
+<g id="change">
+  <rect x="60" y="364" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="364" width="6" height="112" rx="3" fill="#0284C7"/>
+  <text class="name" x="82" y="397">Your change</text>
+  <text class="detail" x="82" y="426">The code of KíLín, a model,</text>
+  <text class="detail" x="82" y="452">or a setting</text>
+</g>
+<g id="replay">
+  <rect x="480" y="364" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="364" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="397">Replay</text>
+  <text class="detail" x="502" y="426">The recorded steps once more,</text>
+  <text class="detail" x="502" y="452">with the same seeds and choices</text>
+</g>
+<g id="replayed-project">
+  <rect x="920" y="364" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="364" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="942" y="397">Replayed project</text>
+  <text class="file" x="942" y="426">&lt;name&gt;_replay/</text>
+  <text class="detail" x="942" y="452">New in every run</text>
+</g>
+<g id="rules">
+  <rect x="60" y="550" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="550" width="6" height="112" rx="3" fill="#0284C7"/>
+  <text class="name" x="82" y="583">What must hold</text>
+  <text class="file" x="82" y="612">suite.py</text>
+  <text class="detail" x="82" y="638">Whatever a model writes</text>
+</g>
+<g id="comparison">
+  <rect x="480" y="550" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="550" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="583">Compare and check</text>
+  <text class="detail" x="502" y="612">What is different, and where it began</text>
+  <text class="detail" x="502" y="638">Without a model</text>
+</g>
+<g id="transcript">
+  <rect x="920" y="550" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="550" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="942" y="583">Transcript</text>
+  <text class="file" x="942" y="612">transcripts/&lt;name&gt;.md</text>
+  <text class="detail" x="942" y="638">Both answers, side by side</text>
+</g>
+<rect y="706" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="706" x2="1236" y2="706" stroke="#E2E8F0"/>
+<text x="45" y="739" font-size="16" fill="#475569">Dashed: optional · Readers’ comments are kept apart and shown in the transcript</text>
+<text x="1235" y="739" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+</svg>

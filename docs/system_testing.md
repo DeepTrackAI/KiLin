@@ -16,6 +16,30 @@ See [trace architecture](trace_architecture.md) for the recording format and
 [conversation ownership](conversation_ownership.md) for checkpoint and archive
 semantics.
 
+## From the recipe to the transcript
+
+![A recipe is recorded once and gives a reference. After a change, the recorded steps are replayed and give a second project. Both are compared and checked without a model, and a transcript shows their answers side by side.](figures/system-test-run.svg)
+
+*Figure: A system test repeats the same steps before and after a change, and shows what is different in the answers.*
+
+1. **Record once.** A recipe says what a user does in the app: open files, ask
+   questions, begin another chat. The first run does this with the engine of the
+   app and the real models. The result is the reference, a project with every
+   step, answer and seed. It stays the same until the recipe changes.
+2. **Replay after a change** of KíLín, of a model or of a setting. A run does the
+   recorded steps once more, with the same seeds and choices, and this gives a
+   second project.
+3. **Compare and read.** Without a model, KíLín compares both projects step by
+   step and tells where they began to differ. If a [`suite.py`](#what-must-hold)
+   says what must hold whatever a model writes, this is checked in both. The
+   [transcript](#transcripts) shows the answers side by side.
+   [Comments](#reviewers-comments) of those who read it are kept apart from the
+   recordings, and appear in it.
+
+[A test suite of your own](#a-test-suite-of-your-own) shows how to do this for
+your documents. The sections before it describe each part: what a reference has
+to be, how it is validated, replayed and compared, and what the numbers mean.
+
 ## Preparing an original reference workspace
 
 - Create a **new** project with ordinary tracing enabled throughout. Use the
@@ -185,6 +209,25 @@ successful model history by the ordinary answering pipeline.
 
 Python, platform and installed-package differences are reported as warnings;
 no model availability or inference-quality check is performed.
+
+### Manual source mutations
+
+A prepared session detects changes made directly to its managed sources
+on open and before a question. Content or semantic changes detected through
+automatic synchronization emit the project event
+`source.synchronization.external`, with its reason, available previous and
+new content/semantic identities, and index delta. Turn parameters include
+`source_index_generation`. Index and lifecycle failures remain separately
+diagnosed. A hash-equal metadata touch does not create an external-change
+event or change the index generation.
+
+The strict replay validator reports `source.history.external` when these
+events are present. It cannot reconstruct arbitrary manually replaced or
+deleted historical bytes from the final source tree. It does not interpret
+a manual change as a recorded import or invent historical contents. Ordinary
+recorded additive imports and unchanged questions keep their existing replay
+policy. Preserve an independent source snapshot if exact historical
+reproduction is necessary.
 
 ## Replaying a reference
 
@@ -844,7 +887,7 @@ not compared with those of the reference. The saved files still are. Additional
 substantive commands are reported as an extension; changed prefix or file
 contents are reported separately. These observations do not override the
 recording validator or block intentionally extended valid references.
-Older or manually recorded references without receipts remain usable.
+A reference without a receipt, such as one recorded by hand, can be used, too.
 
 Comparison reports include `reference_publication` and `replay_execution`
 observations, including whether the recorded input matches the current
@@ -1393,21 +1436,9 @@ Review them before sharing. Neither an experiment nor a summary modifies
 packaged model defaults. Use measured evidence and independent validation
 before proposing a separate model-profile change.
 
-### Manual source mutations
+## Related
 
-A prepared session detects changes made directly to its managed sources
-on open and before a question. Content or semantic changes detected through
-automatic synchronization emit the project event
-`source.synchronization.external`, with its reason, available previous and
-new content/semantic identities, and index delta. Turn parameters include
-`source_index_generation`. Index and lifecycle failures remain separately
-diagnosed. A hash-equal metadata touch does not create an external-change
-event or change the index generation.
-
-The strict replay validator reports `source.history.external` when these
-events are present. It cannot reconstruct arbitrary manually replaced or
-deleted historical bytes from the final source tree. It does not interpret
-a manual change as a recorded import or invent historical contents. Ordinary
-recorded additive imports and unchanged questions keep their existing replay
-policy. Preserve an independent source snapshot if exact historical
-reproduction is necessary.
+[Trace architecture](trace_architecture.md),
+[Conversation ownership](conversation_ownership.md),
+[Answering lifecycle](answering_pipeline.md),
+[Plugin API](PLUGIN_API.md), [Development](development.md).
