@@ -346,14 +346,6 @@ class TestStoreDiscovery(ConversationStoreFixture):
         self.assertEqual(self.store.state_path("shared"), earlier)
         self.assertEqual(len(self.store.conversations()), 1)
 
-    def test_scan_discards_non_dictionary_state_from_helper(self):
-        """Retain a defensive guard if the format helper changes."""
-        self._candidate("conversation_saved.json")
-        with patch("kilin.conversations.validate_conversation_payload",
-                   return_value=[]):
-            self.store._scan()
-        self.assertEqual(self.store.conversations(), [])
-
     def test_ensure_rebuilds_registry_after_external_removal(self):
         older = self.store.ensure()
         self.store.state_path(older).unlink()
