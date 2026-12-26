@@ -43,11 +43,12 @@ Examples
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
-from typing import Final
+from typing import Final, Iterator
 
 __all__ = ["atomic_write_text", "atomic_create_text"]
 
@@ -115,22 +116,8 @@ def atomic_write_text(path: Path, content: str) -> None:
 
     """
 
-    stream = NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        newline="\n",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        delete=False,
-    )
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            stream.write(content)
+    with _temporary_text(path, content) as temporary:
         _replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def atomic_create_text(path: Path, content: str) -> None:
@@ -159,6 +146,36 @@ def atomic_create_text(path: Path, content: str) -> None:
 
     """
 
+    with _temporary_text(path, content) as temporary:
+        os.link(temporary, path)
+
+
+@contextmanager
+def _temporary_text(path: Path, content: str) -> Iterator[Path]:
+    """Write a text into a new file next to its destination.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Destination, whose folder must exist.
+    content: str
+        Complete text, written as UTF-8 with its line ends unchanged.
+
+    Yields
+    ------
+    pathlib.Path
+        Complete and closed file, which is deleted at the end if it is still
+        there.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be made or written.
+    UnicodeError
+        If the text cannot be written as UTF-8.
+
+    """
+
     stream = NamedTemporaryFile(
         mode="w", encoding="utf-8", newline="\n", dir=path.parent,
         prefix=f".{path.name}.", suffix=".tmp", delete=False,
@@ -167,6 +184,6 @@ def atomic_create_text(path: Path, content: str) -> None:
     try:
         with stream:
             stream.write(content)
-        os.link(temporary, path)
+        yield temporary
     finally:
         temporary.unlink(missing_ok=True)
