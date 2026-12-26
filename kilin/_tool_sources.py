@@ -39,7 +39,6 @@ from kilin.source_views import (
     read_source_bytes, resolve_source_view,
 )
 from kilin.tools._contract import ToolSourceServices
-from kilin.trace_logging import NullTraceLogger
 
 if TYPE_CHECKING:
     from kilin._document_resolution import DocumentResolution
@@ -93,8 +92,7 @@ class ToolSourceHost:
             If the accepted semantic or physical state no longer agrees.
 
         """
-        if getattr(self._session, "_source_snapshot", None) is not None:
-            self._session._validate_frozen_sources()
+        self._session._validate_frozen_sources()
         if self._state is not None:
             current = self._session._source_operation_state()
             if current != self._state:
@@ -152,7 +150,7 @@ class ToolSourceHost:
             revision=view.operation.revision,
             index_generation=inventory.index_generation,
         )
-        getattr(self._session, "trace", NullTraceLogger()).emit(
+        self._session.trace.emit(
             "tool.document_resolution", component="tool",
             data=self.resolution, turn_id=self._turn_id,
         )
@@ -190,7 +188,7 @@ class ToolSourceHost:
         key = (policy, scope.mode, tuple(p.as_posix() for p in scope.paths))
         if key not in self._services:
             self._services[key] = self._bind_view(view)
-            getattr(self._session, "trace", NullTraceLogger()).emit(
+            self._session.trace.emit(
                 "tool.source_view.resolved", component="tool",
                 data={
                     "revision": view.operation.revision,
@@ -228,8 +226,7 @@ class ToolSourceHost:
         names = {path.as_posix() for path in allowed}
         chunks = tuple(chunk for chunk in session.chunks
                        if chunk.path.as_posix() in names)
-        if getattr(session, "_source_snapshot", None) is not None:
-            session._verify_source_paths(chunk.path for chunk in chunks)
+        session._verify_source_paths(chunk.path for chunk in chunks)
         candidates = {path.as_posix() for path in view.candidates}
         scope = view.operation.scope
 
@@ -291,9 +288,7 @@ class ToolSourceHost:
             if path.as_posix() not in candidates:
                 raise SourceViewConflict("Card is outside the source view.")
             fields = session._card_fields(path)
-            if (fields is not None
-                    and getattr(session, "_source_snapshot", None)
-                    is not None):
+            if fields is not None:
                 session._verify_source_paths((path,))
             return fields
 
