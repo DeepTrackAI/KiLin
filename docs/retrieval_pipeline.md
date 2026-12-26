@@ -620,6 +620,21 @@ exhaustive mode for that turn, regardless of the configured bounded default.
 A restriction to several resolved documentary operands admits only their
 authorized members.
 
+An explicit follow-up to a previous comparison or contrast (for example,
+"summarize that comparison") can inherit its exact saved operands as a
+set. A demonstrative plural ("both papers", "those documents") can also
+refer to an established set when conversational antecedents are supplied.
+Without an established set, generic plurals retain project-wide behavior.
+This uses the nearest linked successful restricted resolution, not the
+files that happened to supply passages. Every member must still be
+selected and eligible under the current source policy. An unresolved
+historical comparison, including multiple evidence paths with no successful
+resolution record, is not permission to search the whole project.
+Singular references ("that paper") still require a unique operand, and
+explicit new filenames and project-wide requests retain precedence.
+Single-document reading still requires one document. Set inheritance
+does not introduce a model call or change retrieval or evidence budgets.
+
 If not every requested source can be represented in exhaustive mode,
 KíLín appends a deterministic **Coverage incomplete** notice to the
 answer, without another model call. It identifies how many requested

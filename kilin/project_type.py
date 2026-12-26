@@ -213,6 +213,10 @@ from threading import RLock
 from types import MappingProxyType
 from typing import Final, Literal, TypeAlias
 
+from kilin._instructions import (
+    ConditionalPrompts, parse_conditional_answer_guidance,
+    parse_conditional_prompts,
+)
 from kilin.defaults import (
     load_defaults_section,
     require_default_int,
@@ -487,6 +491,10 @@ class Intent:
         when selected, or never. Applies independently to questions/answers.
     memory_read: bool
         Whether this intent can retrieve previous conversation memory.
+    conditional_answer_guidance: ConditionalPrompts
+        Named final-answer guidance; omitted names inherit.
+    conditional_prompts: ConditionalPrompts
+        Named conditional instruction overrides; omitted names inherit.
 
     """
 
@@ -515,6 +523,8 @@ class Intent:
     related_evidence: tuple[str, ...] = ()
     related_lookup: tuple[str, ...] = ()
     grouped: bool = False
+    conditional_prompts: ConditionalPrompts = ()
+    conditional_answer_guidance: ConditionalPrompts = ()
 
     def source_limits(self) -> EvidenceLimits:
         """Resolve the validated source-first limits for this intent.
@@ -565,6 +575,10 @@ class ProjectType:
         Task description added to Qwen3-format embedding queries.
     system_prompt: str
         Base instructions for every answer; the intent's are added.
+    conditional_answer_guidance: ConditionalPrompts
+        Named final-answer guidance; omitted names inherit.
+    conditional_prompts: ConditionalPrompts
+        Named conditional instruction settings inherited by intents.
     code_graph: bool | "auto"
         Build and search the code graph: true, false, or "auto" (only when
         selected files include code the graph understands).
@@ -654,6 +668,8 @@ class ProjectType:
     generation_max_new_tokens: int | None = None
     generation_max_new_tokens_explicit: bool = False
     source_organization: SourceOrganization = DEFAULT_SOURCE_ORGANIZATION
+    conditional_prompts: ConditionalPrompts = ()
+    conditional_answer_guidance: ConditionalPrompts = ()
 
     @property
     def label(self) -> str:
@@ -1059,6 +1075,8 @@ def _parse_intent(
         (
             "description",
             "system_prompt",
+            "conditional_prompts",
+            "conditional_answer_guidance",
             "answer_guidance",
             "history",
             "retrieval",
@@ -1273,6 +1291,12 @@ def _parse_intent(
         related_evidence=related_evidence,
         related_lookup=related_lookup,
         grouped=grouped,
+        conditional_prompts=parse_conditional_prompts(
+            data.get("conditional_prompts", {}), where,
+        ),
+        conditional_answer_guidance=parse_conditional_answer_guidance(
+            data.get("conditional_answer_guidance", {}), where,
+        ),
     )
 
 
@@ -1329,6 +1353,8 @@ def _parse_project_type(
             "max_file_bytes",
             "retrieval_instruction",
             "system_prompt",
+            "conditional_prompts",
+            "conditional_answer_guidance",
             "capabilities",
             "history",
             "conversation_memory",
@@ -1580,6 +1606,12 @@ def _parse_project_type(
         generation_max_new_tokens=max_new_tokens,
         generation_max_new_tokens_explicit="max_new_tokens" in generation,
         source_organization=organization,
+        conditional_prompts=parse_conditional_prompts(
+            data.get("conditional_prompts", {}), type_id,
+        ),
+        conditional_answer_guidance=parse_conditional_answer_guidance(
+            data.get("conditional_answer_guidance", {}), type_id,
+        ),
     )
 
 

@@ -376,3 +376,10 @@ about a different experiment or data subset. `valid: true` therefore means
 not that the scientific content has been independently established.
 Unresolved source evidence remains visible in a partial report. Researchers
 must check substantive conclusions against their original cited documents.
+
+## Behavioral instructions
+
+Document analysis, note condensation, report sections, headlines, and their
+existing repairs opt into project and intent instructions. Key-document
+number selection remains isolated. Actual prompt-work estimates include the
+composed system prompts.

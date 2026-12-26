@@ -477,6 +477,81 @@ content according to the configured trace policy.
 settings without mutating the conversation or its configured preferences.
 Tools never receive truncated text as parser input.
 
+### Effective behavioral instructions
+
+After final intent selection, the coordinator captures the resolved project
+and intent system prompts in a small immutable `InstructionContext`.
+Both ordinary answering and substantive tool calls use its composition.
+Tools opt in explicitly with `context.instruct(system)`; isolated
+operational model calls keep their own system prompts. Project-wide
+behavioral constraints and intent-specific specialization are additive.
+Technical local output requirements and existing answer guidance remain
+separate. The optional `conditional_prompts` map adds named instructions
+after the project and intent text, before any local task instructions.
+Intent values override project values by name. See the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+
+Project system prompts define enduring roles and epistemic boundaries;
+intent system prompts specialize the task. Evidence-dependent citation
+and attribution guidance belongs in the named conditions. Answer guidance
+primarily controls presentation; it is resolved once, with intent guidance
+taking precedence over an explicit caller value, then the project default.
+An empty explicit value suppresses fallback at that level.
+
+For a direct reply, the core counts distinct physical sources in the
+final citable evidence tuple, after filtering, budgeting, authorization
+and renumbering. Conversation memory, previous answers and stale
+citation IDs do not count as evidence. Zero sources activates
+`evidence_unavailable`; one or more activates `evidence_available`;
+more than one also activates `multiple_sources`. Search, document
+reading and evidence reuse work from indexed material, so
+`incomplete_coverage` conservatively applies to these operations,
+even when indexed coverage is exhaustive. Source-free direct answers
+do not assert incomplete documentary coverage.
+
+When actual earlier user/assistant messages are restored for a direct
+reply, a separate system instruction says to use them for continuity but
+not treat earlier assistant statements as verified facts, documentary
+evidence or established hypotheses. Its current-evidence-only citation
+sentence is appended only when numbered documentary evidence is present.
+Incomplete or excluded history that supplies no messages does not trigger
+this instruction. Earlier evidence can still be explicitly reused and
+renumbered by the existing authorized evidence path. Conversation-memory
+policies remain separate and unchanged.
+
+The final synthesis in batch review, fact finding and paper overview
+also supplies actual citable-source counts and conservative coverage
+facts. Analytical structured notes and operational calls do not
+automatically receive conditional prose. Existing technical citation
+mapping, source authorization and validation still apply. In ordinary
+answer prompts, a configured condition replaces its legacy generic
+citation-placement or coverage wording, even if explicitly disabled;
+unconfigured names retain the earlier wording for custom-type
+compatibility. A separate `conditional_answer_guidance` map in project
+and intent definitions supplies optional project-owned text near the
+final direct answering request. It uses the same evidence facts and name
+order as the system conditions, with independent per-name inheritance.
+Only text or false is permitted; absent settings add nothing. RAG passes
+the resolved text to the prompt formatter and does not choose its
+wording. Tool-owned final prompts retain their existing contract.
+
+The brainstorming project types use neutral global answer guidance and
+intent-specific guidance for generating ideas, refining a selected idea,
+checking evidence, and exploring research context. This prevents a default
+request for divergent alternatives from leaking into follow-up evaluation.
+Existing saved overrides retain their precedence.
+
+The existing formatted-message token accounting includes the composed
+system prompt, including conditional text and the history instruction.
+With Auto output tokens,
+runtime context checks account for it; explicit numeric output caps
+retain their existing backend behavior. No new model requests, schema
+generation, model selection, or conversation persistence are introduced.
+
+The exact composed messages and token counts use the existing LLM input
+trace. For tool integration and prompt-budget boundaries, see
+[Behavioral instructions for tools](tool_packages.md#behavioral-instructions-for-tools).
+
 ### One recovery attempt for internal thinking
 
 The shared `context.ask_model` adapter retries exactly once when the effective

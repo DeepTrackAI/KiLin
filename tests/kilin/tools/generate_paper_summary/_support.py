@@ -32,6 +32,7 @@ class ReportCompletionFixture(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.context = SimpleNamespace(
+            instruct=lambda system: system,
             project_root=self.root, progress=Mock(), done=Mock(),
             trace=SimpleNamespace(emit=Mock()), trace_turn_id="t",
             model_id="fake", write_pdf=None,

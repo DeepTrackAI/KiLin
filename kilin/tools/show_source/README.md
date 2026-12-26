@@ -46,3 +46,8 @@ passages and citations are still returned. The result is explicitly partial
 and labels the missing explanation. The shared internal adapter may retry
 unfinished, exhausted thinking once; it never supplies truncated text as the
 explanation. Source selection and routing are unchanged.
+
+## Behavioral instructions
+
+The generated source explanation opts into project and intent instructions;
+the original quoted source text is unchanged.

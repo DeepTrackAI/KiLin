@@ -113,8 +113,13 @@
     },
     "project_behavior.global.system_prompt": {
       "title": "Project system instructions",
-      "summary": "Provides shared instructions for ordinary generated answers.",
-      "description": "Combined with the applicable ordinary intent instructions when constructing the answer prompt; tool-written answers have separate paths."
+      "summary": "Provides shared instructions for ordinary answers and substantive tool calls.",
+      "description": "Combined with the applicable intent instructions for ordinary answers and tool operations that explicitly inherit them."
+    },
+    "project_behavior.global.conditional_prompts": {
+      "title": "Conditional instructions",
+      "summary": "Configures instructions that apply only to matching answer context.",
+      "description": "Use framework text, enter custom text, or disable a named condition. An absent project setting leaves legacy behavior unchanged. Intent settings can override these choices. Conditional prompts affect ordinary answers and explicitly opted-in tool operations, not routing or structured model calls."
     },
     "project_behavior.global.answer_guidance": {
       "title": "Default answer guidance",
@@ -184,7 +189,12 @@
     "project_behavior.intents.system_prompt": {
       "title": "Intent system instructions",
       "summary": "Adds instructions for answers generated under this intent.",
-      "description": "Applies to ordinary answer-generating intents, alongside the shared project instructions. Tool-backed intents follow their tool contract."
+      "description": "Applies alongside the shared project instructions for ordinary and explicitly opted-in substantive tool calls. Tool-specific technical contracts remain in force."
+    },
+    "project_behavior.intents.conditional_prompts": {
+      "title": "Intent conditional instructions",
+      "summary": "Inherits or overrides individual project conditions for this intent.",
+      "description": "Inherit, disable, use the framework default, or enter custom text. The condition is evaluated against the current model input; it is not inferred from the intent name. Restore defaults restores the packaged intent settings."
     },
     "project_behavior.intents.answer_guidance": {
       "title": "Intent answer guidance",
@@ -485,6 +495,16 @@
       "title": "Run intent router",
       "summary": "Controls whether intent classification uses the routing model.",
       "description": "When disabled, the project-type default intent is selected rather than running the router."
+    },
+    "project_behavior.global.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
+    },
+    "project_behavior.intents.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
     }
   }
 }

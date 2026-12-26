@@ -1966,6 +1966,44 @@ function behaviorGuidance(value) {
 }
 
 /**
+ * Edit named conditions without exposing runtime predicates in the GUI.
+ * @param values Sparse local conditional-prompt settings.
+ * @param scope Global or intent editor scope.
+ * @param answer Whether editing project-owned final-answer guidance.
+ * @returns Collapsed condition controls using the existing editor contract.
+ */
+function behaviorConditionalPrompts(values, scope, answer = false) {
+  const panel = document.createElement("details");
+  panel.className = "behavior-advanced";
+  const heading = document.createElement("summary");
+  heading.textContent = answer ? "Conditional answer guidance" : "Conditional instructions";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = answer
+    ? "Project-owned text placed near the final request in ordinary answers."
+    : "Applied only when the current answer has the relevant context. "
+      + "Ordinary answers and opted-in tool operations use these instructions.";
+  const prefix = answer ? "_conditional_answer" : "_conditional";
+  panel.append(heading, hint);
+  for (const [name, defaultText] of Object.entries(
+    projectBehaviorData?.conditional_prompt_defaults || {})) {
+    const value = values?.[name];
+    const mode = value === undefined ? "inherit" : value === false ? "off"
+      : value === true ? "default" : "custom";
+    const choices = [["inherit", scope === "global"
+      ? "Not configured" : "Inherit project setting"], ["off", "Disabled"]];
+    if (!answer) choices.push(["default", "Framework default"]);
+    choices.push(["custom", "Custom instruction"]);
+    panel.append(behaviorField(`${prefix}_mode.${name}`, settingLabel(name),
+      mode, "select", { choices }));
+    panel.append(behaviorField(`${prefix}_text.${name}`, "Instruction text",
+      typeof value === "string" ? value : answer ? "" : defaultText, "multiline",
+      { rows: 3, disabled: mode !== "custom" }));
+  }
+  return panel;
+}
+
+/**
  * Turn an editor's controls into a complete JSON-compatible settings object.
  * @param editor The editor containing dotted-path controls.
  * @returns Current full values, excluding inactive source-first limits.
@@ -1974,6 +2012,23 @@ function behaviorValues(editor) {
   const values = JSON.parse(editor.dataset.initial);
   for (const field of editor.querySelectorAll("[data-behavior-path]")) {
     const path = field.dataset.behaviorPath;
+    if (path.startsWith("_conditional_mode.")
+        || path.startsWith("_conditional_answer_mode.")) {
+      const [prefix, name] = path.split(".");
+      const key = prefix === "_conditional_answer_mode"
+        ? "conditional_answer_guidance" : "conditional_prompts";
+      const configured = values[key] ??= {};
+      if (field.value === "inherit") delete configured[name];
+      else if (field.value === "off") configured[name] = false;
+      else if (field.value === "default") configured[name] = true;
+      else {
+        const text = editor.querySelector(
+          `[data-behavior-path="${prefix.replace("_mode", "_text")}.${name}"]`).value.trim();
+        if (!text) throw new Error("Custom conditional instructions cannot be empty.");
+        configured[name] = text;
+      }
+      continue;
+    }
     if (path.startsWith("_")) continue;
     const kind = field.dataset.behaviorKind;
     if (kind === "number" && (!field.value.trim()
@@ -2010,6 +2065,13 @@ function behaviorValues(editor) {
  * @param editor An individual intent editor.
  */
 function refreshBehaviorEditor(editor) {
+  for (const mode of editor.querySelectorAll(
+    '[data-behavior-path^="_conditional_mode."], [data-behavior-path^="_conditional_answer_mode."]')) {
+    const path = mode.dataset.behaviorPath.replace("_mode", "_text");
+    const text = editor.querySelector(
+      `[data-behavior-path="${path}"]`);
+    if (text) text.disabled = mode.value !== "custom";
+  }
   if (editor.dataset.behaviorScope !== "intent") return;
   const mode = editor.querySelector('[data-behavior-path="retrieval.mode"]');
   const strategy = editor.querySelector('[data-behavior-path="retrieval.strategy"]');
@@ -2253,6 +2315,8 @@ function createBehaviorEditor(scope, record, id = "") {
     values.system_prompt, "multiline", { rows: 6,
       disabled: Boolean(record.tool),
       disabledMessage: "A tool produces the answer for this intent." }));
+  editor.append(behaviorConditionalPrompts(values.conditional_prompts, scope),
+    behaviorConditionalPrompts(values.conditional_answer_guidance, scope, true));
   if (scope === "global") {
     editor.append(
       behaviorField("answer_guidance", "Default answer guidance",
@@ -2385,7 +2449,9 @@ function createBehaviorEditor(scope, record, id = "") {
   editor.addEventListener("change", () => refreshBehaviorEditor(editor));
   for (const field of editor.querySelectorAll("[data-behavior-path]")) {
     const path = field.dataset.behaviorPath === "_guidance_mode"
-      ? "answer_guidance" : field.dataset.behaviorPath;
+      ? "answer_guidance" : field.dataset.behaviorPath.startsWith("_conditional_answer_")
+        ? "conditional_answer_guidance" : field.dataset.behaviorPath.startsWith("_conditional_")
+          ? "conditional_prompts" : field.dataset.behaviorPath;
     field.closest("label").dataset.settingsKey =
       `project_behavior.${scope === "global" ? "global" : "intents"}.${path}`;
   }

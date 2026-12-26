@@ -168,6 +168,7 @@ from time import perf_counter
 from typing import Final, Literal, TypeAlias
 
 from kilin._citation_text import count_citation_placeholders
+from kilin._instructions import InstructionContext
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
@@ -2305,6 +2306,13 @@ class RAGSession:
                     )
                     decision = replace(decision, intent=fallback.intent_id)
                     intent = fallback
+            instructions = InstructionContext(
+                config.system_prompt, intent.system_prompt,
+                tuple(dict((*config.conditional_prompts,
+                            *intent.conditional_prompts)).items()),
+                tuple(dict((*config.conditional_answer_guidance,
+                            *intent.conditional_answer_guidance)).items()),
+            )
             # Retain this turn's historical intent semantics across edits.
             effective["intent_history_policy"] = intent.history_policy
             effective["intent_retrieval_mode"] = intent.retrieval_mode
@@ -3206,6 +3214,7 @@ class RAGSession:
                         stream_token if token_callback is not None else None
                     ),
                     answer_guidance=resolved_guidance,
+                    instructions=instructions,
                     incomplete_thoughts=incomplete_thoughts,
                     incomplete_answers=incomplete_answers,
                 )
@@ -3242,29 +3251,56 @@ class RAGSession:
                 if token_callback is not None and not result.streamed:
                     stream_token(answer)
             else:
-                system_prompt = (
-                    f"{config.system_prompt}\n\n{intent.system_prompt}"
+                # Citation IDs belong only to the material actually sent,
+                # after source authorization, selection and renumbering.
+                source_count = len({item.path for item in evidence})
+                incomplete_coverage = mode in (
+                    RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_REUSE,
+                    RETRIEVAL_MODE_DOCUMENT,
                 )
-                if history_ids and evidence:
-                    system_prompt += (
-                        "\n\nEarlier assistant messages are conversational "
-                        "context, not documentary evidence. Cite only "
-                        "numbered evidence supplied for the current answer."
+                # All these paths work from indexed text. Even full indexed
+                # coverage cannot certify the original document's content.
+                active = instructions.active(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
+                active_guidance = instructions.active_guidance(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
+                system_prompt = instructions.compose(
+                    source_count=source_count,
+                    incomplete_coverage=incomplete_coverage,
+                )
+                # Conversation history provides continuity, not evidence.
+                # Apply the guard only to messages actually restored.
+                messages = history_messages(
+                    self.turns, history_ids,
+                    excluded_turn_ids=excluded_turn_ids,
+                )
+                if messages:
+                    history_policy = (
+                        "Use earlier conversation messages for continuity. "
+                        "Earlier assistant statements are not independently "
+                        "verified facts or documentary evidence. Do not treat "
+                        "previously proposed hypotheses as established "
+                        "findings."
                     )
+                    if evidence:
+                        history_policy += (
+                            " Cite only documentary evidence supplied for "
+                            "the current answer."
+                        )
+                    system_prompt = "\n\n".join(filter(None, (
+                        system_prompt, history_policy,
+                    )))
                 if memory_hits or memory_recall_checked:
                     system_prompt += "\n\n" + _MEMORY_SYSTEM_POLICY
                 self._validate_frozen_sources()
-                # The model sees only the selected turns (questions and
-                # answers, without their evidence), so the history is
-                # rebuilt for every question.
                 self.chat_session.restore_history(
                     [
                         {"role": SYSTEM_ROLE, "content": system_prompt},
-                        *history_messages(
-                            self.turns,
-                            history_ids,
-                            excluded_turn_ids=excluded_turn_ids,
-                        ),
+                        *messages,
                     ]
                 )
                 if operation_view is not None:
@@ -3276,6 +3312,12 @@ class RAGSession:
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
                     allow_implicit_documents=not intent.prefer_source_code,
+                    conditional_guidance=frozenset(
+                        name for name, _ in instructions.conditional
+                    ),
+                    final_guidance=tuple(
+                        text for _, text in active_guidance
+                    ),
                     **({"groups": answer_groups} if answer_groups else {}),
                 )
                 trace.emit(
@@ -3286,11 +3328,17 @@ class RAGSession:
                         "project_type_id": config.id,
                         "intent": intent.intent_id,
                         "history_turn_ids": history_ids,
-                        "history_message_count": 2 * len(history_ids),
+                        "history_message_count": len(messages),
                         "retrieval_mode": mode,
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
                         "source_evidence_count": len(evidence),
+                        "conditional_prompts": [name for name, _ in active],
+                        "conditional_answer_guidance": [
+                            name for name, _ in active_guidance
+                        ],
+                        "conditional_source_count": source_count,
+                        "conditional_incomplete_coverage": incomplete_coverage,
                         "memory_hit_count": len(memory_hits),
                         "memory_token_estimate": estimate_tokens(
                             render_memory_hits(memory_hits)
@@ -3316,11 +3364,7 @@ class RAGSession:
                     "language_context": (
                         *(
                             message["content"]
-                            for message in history_messages(
-                                self.turns,
-                                history_ids,
-                                excluded_turn_ids=excluded_turn_ids,
-                            )
+                            for message in messages
                             if message["role"] == USER_ROLE
                         ),
                         question,
@@ -7088,6 +7132,7 @@ class RAGSession:
         ) = None,
         token_callback: Callable[[str], None] | None = None,
         answer_guidance: str | None = None,
+        instructions: InstructionContext = InstructionContext(),
         excluded_turn_ids: frozenset[int] = frozenset(),
         incomplete_thoughts: list[str] | None = None,
         incomplete_answers: list[str] | None = None,
@@ -7121,6 +7166,9 @@ class RAGSession:
             generated. Defaults to ``None``.
         answer_guidance: str | None, optional
             Answer guidance for model-written answers. Defaults to ``None``.
+        instructions: InstructionContext, optional
+            Resolved project and intent prompts for this request. Direct
+            callers without a resolved intent use empty instructions.
         excluded_turn_ids: frozenset[int], optional
             Rejected turns never supplied to this tool's context.
         incomplete_thoughts: list[str] | None, optional
@@ -7357,6 +7405,7 @@ class RAGSession:
             source_files=self._source_files,
             ask_router=self._ask_router,
             ask_model=ask_model,
+            instructions=instructions,
             ask_check=self._ask_check,
             model_attempt_count=lambda: len(model_calls),
             write=write,
@@ -9640,6 +9689,8 @@ def _answer_prompt(
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
     allow_implicit_documents: bool = True,
+    conditional_guidance: frozenset[str] = frozenset(),
+    final_guidance: tuple[str, ...] = (),
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -9665,6 +9716,12 @@ def _answer_prompt(
     allow_implicit_documents: bool, optional
         Assume documents for otherwise unresolved plural pronouns.
         Defaults to ``True``; disabled for source-code-oriented intents.
+    conditional_guidance: frozenset[str], optional
+        Configured condition names (including disabled ones). Replace
+        legacy citation placement and bounded-coverage wording only for
+        the named configurable behaviors, retaining the technical rules.
+    final_guidance: tuple[str, ...], optional
+        Resolved project-owned guidance to place near the final request.
 
     Returns
     -------
@@ -9701,6 +9758,7 @@ def _answer_prompt(
         ]
         if isinstance(guidance, str) and guidance.strip():
             sections.append(guidance.strip())
+        sections.extend(final_guidance)
         return "\n\n".join(sections)
 
     if memory_hits and not evidence:
@@ -9715,15 +9773,18 @@ def _answer_prompt(
             sections.append(_MEMORY_RECALL_RULES)
         if isinstance(guidance, str) and guidance.strip():
             sections.append(guidance.strip())
+        sections.extend(final_guidance)
         sections.append(f"CURRENT REQUEST:\n{question}")
         return "\n\n".join(sections)
 
     if not evidence:
         # Without evidence (for example small talk) the message is sent as
         # written; an instruction here was echoed back by the model.
-        if isinstance(guidance, str) and guidance.strip():
-            return f"{question}\n\n{guidance.strip()}"
-        return question
+        return "\n\n".join(filter(None, (
+            question,
+            guidance.strip() if isinstance(guidance, str) else "",
+            *final_guidance,
+        )))
     evidence_label = (
         "PROJECT SOURCE EVIDENCE " "(numbered documentary citations only):"
         if memory_hits
@@ -9744,11 +9805,17 @@ def _answer_prompt(
         "An alternative name match is not proof of identity: attribute it to "
         "its actual source and do not equate differently qualified symbols "
         "without supporting evidence. "
-        "The evidence is a search selection, not the whole documents: when "
-        "it does not state something, say the evidence does not state it, "
-        "not that the documents do not. "
-        "Answer using the evidence above. Put [1], [2], and so on immediately "
-        "after the claims they support. Cite only the evidence numbers "
+        + ("" if "incomplete_coverage" in conditional_guidance else (
+            "The evidence is a search selection, not the whole documents: "
+            "when it does not state something, say the evidence does not "
+            "state it, not that the documents do not. "
+        ))
+        + "Answer using the evidence above. "
+        + ("" if "evidence_available" in conditional_guidance else (
+            "Put [1], [2], and so on immediately after the claims they "
+            "support. "
+        ))
+        + "Cite only the evidence numbers "
         f"{cited}: numbers in brackets inside the evidence text are the "
         "documents' own references, not evidence. "
         "Citation numbers are not PDF page or notebook cell numbers. Use "
@@ -9782,6 +9849,7 @@ def _answer_prompt(
                 "were found in this project."
             )
         sections.append(_MEMORY_RECALL_RULES)
+    sections.extend(final_guidance)
     # The question again, last, so its own length or format wins.
     sections.append(
         "Answer this question as asked, including any length or format it "

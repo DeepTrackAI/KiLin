@@ -69,6 +69,13 @@ class TestBatchReview(unittest.TestCase):
         self.assertIn("cite passage numbers", system)
         self.assertIn("[4] evidence", question)
         self.assertIn("Short answer", question)
+        empty_system, empty_question = tool.answer_prompt(
+            "What happened?", "paper.pdf", [(1, [])], 1, None,
+        )
+        self.assertIn("If none are given, do not cite.", empty_system)
+        self.assertNotRegex(
+            empty_system + empty_question, r"\[\d+\]",
+        )
 
 
 if __name__ == "__main__":

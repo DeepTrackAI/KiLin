@@ -111,6 +111,35 @@ reading permissions for each intent. These controls use the core's validated
 editors and revision checks; the GUI does not own memory persistence.
 See [Conversation memory](conversation_memory.md) for their contracts.
 
+### Conditional instructions
+
+In Settings → Intents, expand **Conditional instructions** in the project
+or individual intent editor. For each of the four registered conditions,
+choose the framework default, Disabled, or Custom text. An unset
+project-level value is not configured; an unset intent value inherits
+the project's setting. Restore the editor's defaults to discard its
+project-local differences.
+
+These are ordinary sparse overrides under `global.conditional_prompts`
+and `intents.<id>.conditional_prompts` in the same behavior file. Saving
+uses the existing validation and revision checks. The core editor
+payload supplies `conditional_prompt_defaults`, mapping the condition
+names to framework default text; the editor's `values` and `defaults`
+include the configured map. Changes apply to the next answer without
+model reload, reindexing or rewriting prior turns. See the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions)
+for the values and exact activation rules. A disabled conditional
+instruction does not change core evidence authorization or citation
+validation, or remove a tool's required technical output format.
+
+The bundled Grounded Writing intent has custom `evidence_available` and
+`multiple_sources` values so that documentary citations appear in the
+evidence notes rather than manuscript prose. Change these in the intent
+editor if a different presentation is wanted; a project-level change
+alone does not replace an explicit intent value. Existing project-local
+prompt and conditional overrides continue to take precedence over updated
+packaged defaults.
+
 ### Source-organization declarations and intent policies
 
 A project type may declare its role vocabulary, default role, relation types
@@ -142,6 +171,17 @@ grant new filesystem access. The global editor cannot edit
 `source_organization`; actual accepted vocabulary and graph state belong to
 the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
+### Conditional answer guidance
+
+The Global and Intent editors expose a separate Conditional answer guidance
+panel. Its values are project-owned text or Disabled; an unconfigured
+intent inherits the project setting. It uses the same evidence conditions
+as the system-instructions panel but places the resolved text near the
+ordinary answering request. Both panels can be independently customized;
+review both when overriding citation behavior. Restore defaults restores
+the corresponding packaged JSON values. Existing saved overrides are
+retained.
+
 ### Source-first retrieval limits
 
 Project types can define source-first search caps per intent:
@@ -158,6 +198,8 @@ can remain source-free. Report routing distinguishes ordinary source
 filenames containing "template" from report-format requests.
 Brainstorming (Grounded) searches
 the indexed project sources for every substantive ideation intent.
+When no relevant evidence is supplied, it can still develop provisional
+ideas from clearly identified general scientific knowledge and reasoning.
 Code Repository uses hybrid search and the saved project-profile
 `retrieval_count` instead of these source-first limits. Larger evidence
 budgets may improve coverage but consume more model context and increase

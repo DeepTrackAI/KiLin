@@ -70,3 +70,14 @@ no facts. Valid notes from other parts remain usable with an explicit coverage
 warning. Partial results identify failed parts and exclude their passages from
 result evidence. With no usable notes the dependent answer is not generated.
 Only the shared internal-call adapter owns the one nonthinking retry.
+
+## Behavioral instructions
+
+Cited reading notes and the final answer opt into project and intent
+instructions; term selection and evidence sufficiency checks remain
+isolated.
+
+Only final prose opts into conditional instructions, counting physical
+sources represented by the actual ranked passages or validated cited notes. Indexed excerpts
+and notes cannot establish exhaustive coverage of the originals.
+Technical citation instructions and validation remain unchanged.

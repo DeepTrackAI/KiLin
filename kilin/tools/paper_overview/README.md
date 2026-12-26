@@ -51,3 +51,13 @@ not negative evidence.
 One aggregate passage-text budget is used; anchor opening passages are
 preferred when they fit, and the selected evidence is restored to physical
 source order.
+
+## Behavioral instructions
+
+The overview synthesis opts into the effective project and intent
+instructions. Source selection remains isolated.
+
+The final synthesis supplies conditional evidence facts based on
+the distinct physical sources represented in its selected passages. Indexed excerpts
+and notes cannot establish exhaustive coverage of the originals.
+Technical citation instructions and validation remain unchanged.

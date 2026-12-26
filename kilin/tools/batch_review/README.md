@@ -84,3 +84,14 @@ synthesis/section calls and existing bounded recovery are separate.
 Quick reads return only completed original passage citations, with their
 original numbering. The coverage report distinguishes capped, unindexed,
 missing and completed members.
+
+## Behavioral instructions
+
+Both intermediate cited notes and final synthesis opt into the effective
+project and intent instructions. Document and term selection remain
+isolated.
+
+Only final prose opts into conditional instructions, counting physical
+sources represented by validated cited notes from completed reads. Indexed excerpts
+and notes cannot establish exhaustive coverage of the originals.
+Technical citation instructions and validation remain unchanged.

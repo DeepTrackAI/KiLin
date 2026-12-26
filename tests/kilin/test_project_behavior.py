@@ -100,6 +100,152 @@ class TestProjectBehavior(ProjectBehaviorFixture):
                          values["global"]["defaults"])
         self.assertEqual(len(values["intents"]), len(base.intents))
 
+    def test_conditional_defaults_customization_inheritance_and_reset(self):
+        from kilin._instructions import CONDITIONAL_PROMPTS
+
+        defaults = project_behavior_settings(self.first)
+        self.assertEqual(defaults["conditional_prompt_defaults"],
+                         dict(CONDITIONAL_PROMPTS))
+        global_settings = defaults["global"]["values"]["conditional_prompts"]
+        self.assertTrue(all(global_settings.values()))
+        self.save_global(conditional_prompts={
+            **global_settings, "evidence_available": "Project citation style.",
+        })
+        self.save_intent("question_answering", conditional_prompts={
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(
+            dict(config.conditional_prompts)["evidence_available"],
+            "Project citation style.",
+        )
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_prompts), {
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        # Removing the packaged small-talk override genuinely inherits;
+        # restoring it returns to the packaged disabled setting.
+        self.save_intent("small_talk", conditional_prompts={})
+        actual = effective_project_type(self.first)
+        self.assertEqual(actual.intents["small_talk"].conditional_prompts, ())
+        payload = project_behavior_settings(self.first)
+        for name in ("small_talk", "question_answering"):
+            record = next(i for i in payload["intents"] if i["id"] == name)
+            payload = save_project_behavior(
+                self.first, "intent", record["defaults"], intent_id=name,
+                expected_revision=payload["revision"],
+            )
+        save_project_behavior(
+            self.first, "global", payload["global"]["defaults"],
+            expected_revision=payload["revision"],
+        )
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+        for value in ({"bad": True}, {"evidence_available": " "},
+                      {"evidence_available": {"$delete": True}}, None):
+            before = (self.first / PROJECT_BEHAVIOR_FILE).read_bytes()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.save_global(conditional_prompts=value)
+            self.assertEqual((self.first / PROJECT_BEHAVIOR_FILE).read_bytes(),
+                             before)
+
+    def test_conditional_answer_guidance_round_trip(self):
+        """Persist sparse overrides independently of system conditions."""
+
+        self.save_global(conditional_answer_guidance={
+            "evidence_available": "Project guidance.",
+        })
+        self.save_intent("question_answering", conditional_answer_guidance={
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(dict(config.conditional_answer_guidance), {
+            "evidence_available": "Project guidance.",
+        })
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_answer_guidance), {
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        self.assertTrue(dict(config.conditional_prompts)["evidence_available"])
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        with self.assertRaises(ValueError):
+            self.save_global(conditional_answer_guidance={
+                "evidence_available": True,
+            })
+        payload = project_behavior_settings(self.first)
+        for record in payload["intents"]:
+            if record["id"] == "question_answering":
+                self.save_intent(record["id"],
+                    conditional_answer_guidance=record["defaults"][
+                        "conditional_answer_guidance"
+                    ])
+        self.save_global(conditional_answer_guidance=payload["global"][
+            "defaults"
+        ]["conditional_answer_guidance"])
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+
+    def test_grounded_writing_citation_overrides_are_editable(self):
+        workspace = self.root / "writing_citations"
+        kilin.initialize_project(workspace, "writing")
+        payload = project_behavior_settings(workspace)
+        values = deepcopy(payload["global"]["values"])
+        values["conditional_prompts"]["evidence_available"] = (
+            "Project citation style."
+        )
+        payload = save_project_behavior(
+            workspace, "global", values,
+            expected_revision=payload["revision"],
+        )
+        name = "grounded_writing"
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        packaged = record["defaults"]["conditional_prompts"]
+        self.assertIn("In the Evidence notes",
+                      packaged["evidence_available"])
+        self.assertIn("In the Evidence notes", packaged["multiple_sources"])
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
+        for override in (
+            {"evidence_available": False},
+            {"evidence_available": "Custom drafting citations."},
+            {},
+        ):
+            with self.subTest(override=override):
+                values = deepcopy(record["values"])
+                values["conditional_prompts"] = override
+                payload = save_project_behavior(
+                    workspace, "intent", values, intent_id=name,
+                    expected_revision=payload["revision"],
+                )
+                config = effective_project_type(workspace)
+                self.assertEqual(
+                    dict(config.intents[name].conditional_prompts),
+                    override,
+                )
+                effective = dict(config.conditional_prompts)
+                effective.update(override)
+                self.assertEqual(
+                    effective["evidence_available"],
+                    override.get("evidence_available",
+                                 "Project citation style."),
+                )
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        save_project_behavior(
+            workspace, "intent", record["defaults"], intent_id=name,
+            expected_revision=payload["revision"],
+        )
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
+
     def test_writing_default_inherits_unless_project_overrides(self):
         """Keep an explicit project-local writing preference authoritative.
 

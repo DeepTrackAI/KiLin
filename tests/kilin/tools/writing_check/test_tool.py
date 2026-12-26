@@ -27,6 +27,7 @@ from kilin.project_type import project_type
 from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
 from kilin.tools._contract import EarlierTurn, ToolRequest
+from kilin._instructions import InstructionContext
 from kilin.tools._registry import TOOL_WRITING_CHECK
 from tests.kilin.tools._contract_support import (
     assert_packaged_defaults,
@@ -184,6 +185,7 @@ class TestWritingCheckRun(unittest.TestCase):
 
     def _context(self, choice: str = "continue", **extra) -> SimpleNamespace:
         values = dict(
+            instruct=lambda system: system,
             project_root=self.root,
             source_root=self.root / "sources",
             chunks=[chunk("d1", DRAFT, path="draft.tex")],
@@ -529,6 +531,38 @@ class TestWritingCheckRun(unittest.TestCase):
             sum(len(text) for text in context.ask_model.call_args.args[:2]),
             3001,
         )
+
+    def test_instruction_overhead_is_included_in_hard_prompt_limit(self):
+        """Keep the original prompt limit, including behavioral text."""
+
+        instructions = InstructionContext("Neutral wording. " * 300)
+        context = self._context(instruct=instructions.compose)
+        result, _ = self._run(
+            "check grammar of draft.tex", context,
+            level="grammar", max_prompt_characters=3000,
+        )
+        # The generic brief does not receive behavioral instructions.
+        context.ask_model.assert_called_once()
+        self.assertIn("describe documents", context.ask_model.call_args[0][0])
+        self.assertNotIn("Neutral wording", context.ask_model.call_args[0][0])
+        self.assertEqual(result.summary["model_checks"], 0)
+        self.assertGreater(result.summary["prompt_skipped_checks"], 0)
+        self.assertIn("not truncated", result.answer)
+
+    def test_writing_analysis_preserves_local_output_contract(self):
+        instructions = InstructionContext("Project marker", "Intent marker")
+        context = self._context(instruct=instructions.compose)
+        result, _ = self._run("check grammar of draft.tex", context,
+                              level="grammar")
+        systems = [c.args[0] for c in context.ask_model.call_args_list]
+        self.assertIn("describe documents", systems[0])
+        self.assertNotIn("Project marker", systems[0])
+        self.assertGreater(len(systems), 1)
+        for system in systems[1:]:
+            self.assertTrue(system.startswith(
+                "Project marker\n\nIntent marker\n\n"
+            ))
+        self.assertIn("We tracked", result.answer)
 
     def test_oversized_optional_brief_is_skipped(self) -> None:
         """An oversized document description must not block a short check.

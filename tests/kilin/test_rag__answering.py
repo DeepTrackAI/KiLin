@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import answering, rag
+from kilin._instructions import CONDITIONAL_PROMPTS
 from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
@@ -139,13 +140,11 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
     def test_citations_are_requested_only_with_evidence(self) -> None:
         """A turn that retrieves nothing is not asked for "[1]" (#190).
 
-        The evidence prompt is the only place that asks for citation
-        numbers. The instructions of the bundled types, which reach every
-        turn, ask for none, so a search that finds nothing sends no order
-        to cite; with evidence, the evidence prompt asks for them.
+        The system instruction asks for claim-local citations only when
+        citable evidence reaches this answer. Technical numbering remains
+        in the evidence prompt. No-evidence turns request no citation IDs.
         """
 
-        order = "Put [1], [2], and so on"
         for type_id in BUNDLED_TYPES:
             config = project_type(type_id)
             searching = [
@@ -177,9 +176,240 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                     system = history.call_args_list[0].args[0][0]["content"]
                     prompt = session.chat_session.reply.call_args.args[0]
                     self.assertIsNone(re.search(r"\[\d+\]", system))
-                    self.assertEqual(order in prompt, bool(evidence))
+                    configured = dict(config.conditional_prompts)
+                    configured.update(
+                        config.intents[intent_id].conditional_prompts
+                    )
+                    setting = configured["evidence_available"]
+                    order = (CONDITIONAL_PROMPTS["evidence_available"]
+                             if setting is True else setting)
+                    self.assertIsInstance(order, str)
+                    self.assertEqual(order in system, bool(evidence))
+                    if (type_id, intent_id) != (
+                        "writing", "grounded_writing",
+                    ):
+                        self.assertEqual(
+                            order, CONDITIONAL_PROMPTS["evidence_available"]
+                        )
+                    self.assertEqual(
+                        "Cite only the evidence numbers" in prompt,
+                        bool(evidence),
+                    )
+                    self.assertNotIn("Put [1], [2], and so on", prompt)
+                    self.assertEqual(
+                        CONDITIONAL_PROMPTS["evidence_unavailable"] in system,
+                        not evidence,
+                    )
                     if not evidence:
                         self.assertIsNone(re.search(r"\[\d+\]", prompt))
+
+    def test_configured_final_guidance_uses_current_evidence(self):
+        """Use project text, intent precedence and actual source counts."""
+
+        for setting, evidence in itertools.product(
+            (False, "Intent marker."),
+            ((), (_evidence(),),
+             (_evidence(), _evidence(2, start=10)),
+             (_evidence(), _evidence(2, path="src/b.py"))),
+        ):
+            with self.subTest(setting=setting, evidence=len(evidence)), \
+                    TemporaryDirectory() as temporary:
+                session = _session(Path(temporary))
+                intent = replace(_intent(), conditional_answer_guidance=(
+                    ("evidence_available", setting),
+                ))
+                config = _type_config(intent)
+                config.conditional_answer_guidance = (
+                    ("evidence_available", "Project marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multiple sources marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Compare the findings.", use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                system = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )[0]["content"]
+                self.assertNotIn("marker.", system)
+                self.assertNotIn("Project marker.", prompt)
+                self.assertEqual(
+                    "Intent marker." in prompt,
+                    isinstance(setting, str) and bool(evidence),
+                )
+                self.assertEqual("No evidence marker." in prompt,
+                                 not evidence)
+                self.assertEqual(
+                    "Multiple sources marker." in prompt,
+                    len({item.path for item in evidence}) > 1,
+                )
+                if evidence:
+                    self.assertTrue(prompt.endswith("Compare the findings."))
+                else:
+                    self.assertIsNone(re.search(r"\[\d+\]", prompt))
+                session.chat_session.reply.assert_called_once()
+
+    def test_brainstorming_followups_use_selected_intent_guidance(self):
+        """Refine and evaluate without inheriting ideation instructions."""
+
+        for type_id, name in itertools.product(
+            ("creative_brainstorming", "grounded_brainstorming"),
+            ("develop_idea", "evidence_check"),
+        ):
+            with self.subTest(type_id=type_id, intent=name), \
+                    TemporaryDirectory() as temporary:
+                config = project_type(type_id)
+                intent = config.intents[name]
+                session = _session(Path(temporary))
+                with (
+                    _answer_patches(
+                        session, intent, RouteDecision(name, True)
+                    ) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = ()
+                    session.ask("Follow up on the first idea.",
+                                use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertIn(intent.answer_guidance, prompt)
+                self.assertNotIn(config.answer_guidance, prompt)
+                self.assertNotIn("wild-card", prompt)
+                self.assertIn("Current project evidence: none.", prompt)
+                session.chat_session.reply.assert_called_once()
+
+    def test_conditional_resolution_uses_final_sources_and_overrides(self):
+        for evidence, count in (
+            ((), 0), ((_evidence(),), 1),
+            ((_evidence(), _evidence(2, start=10)), 1),
+            ((_evidence(), _evidence(2, path="src/b.py")), 2),
+        ):
+            with self.subTest(count=count, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", "Intent citation marker."),
+                    ("multiple_sources", False),
+                ))
+                config = _type_config(intent)
+                config.conditional_prompts = (
+                    ("evidence_available", "Project citation marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multi-source marker."),
+                    ("incomplete_coverage", "Partial coverage marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("What do the notes say?", use_router=False)
+                system = session.chat_session.restore_history.call_args.args[0]
+                system = system[0]["content"]
+                self.assertEqual("Intent citation marker." in system,
+                                 count > 0)
+                self.assertEqual("No evidence marker." in system, count == 0)
+                self.assertNotIn("Project citation marker.", system)
+                self.assertNotIn("Multi-source marker.", system)
+                self.assertIn("Partial coverage marker.", system)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["conditional_source_count"], count)
+                self.assertEqual(event["conditional_prompts"], [
+                    "evidence_available" if count else "evidence_unavailable",
+                    "incomplete_coverage",
+                ])
+                self.assertNotIn("marker", repr(event))
+                session.chat_session.reply.assert_called_once()
+
+    def test_conditions_distinguish_reuse_and_history_only(self):
+        for mode, expected in (
+            (RETRIEVAL_MODE_REUSE, "evidence_available"),
+            (RETRIEVAL_MODE_NONE, "evidence_unavailable"),
+        ):
+            with self.subTest(mode=mode):
+                session = _session()
+                session.turns = [_turn(evidence=(_evidence(8),))]
+                intent = replace(_intent(mode), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                    ("multiple_sources", True),
+                ))
+                decision = RouteDecision(intent.intent_id, False,
+                                         related_turn_ids=(1,))
+                with _answer_patches(session, intent, decision) as mocks:
+                    session.ask("Follow up", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                self.assertIn(CONDITIONAL_PROMPTS[expected], system)
+                self.assertNotIn("[8]", str(messages))
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, mode == RETRIEVAL_MODE_REUSE)
+                self.assertNotIn("[8]", prompt)
+                mocks.retrieve.assert_not_called()
+
+    def test_history_guard_depends_on_actual_messages_and_evidence(self):
+        for history, evidence in itertools.product(
+            ("none", "complete", "incomplete"), ((), (_evidence(),)),
+        ):
+            with self.subTest(history=history, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                if history != "none":
+                    session.turns = [_turn(
+                        answer="Earlier hypothesis [8].",
+                        evidence=(_evidence(8),),
+                        parameters=(
+                            {"completion": {"status": "incomplete"}}
+                            if history == "incomplete" else {}
+                        ),
+                    )]
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                ))
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Explain the result", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                has_history = history == "complete"
+                self.assertEqual(len(messages), 3 if has_history else 1)
+                guard = (
+                    "Use earlier conversation messages for continuity. "
+                    "Earlier assistant statements are not independently "
+                    "verified facts or documentary evidence. Do not treat "
+                    "previously proposed hypotheses as established findings."
+                )
+                self.assertEqual(guard in system, has_history)
+                self.assertEqual(
+                    "Cite only documentary evidence supplied for the "
+                    "current answer." in system,
+                    has_history and bool(evidence),
+                )
+                self.assertNotIn("[8]", str(messages))
+                if has_history:
+                    self.assertEqual(
+                        messages[2]["content"], "Earlier hypothesis."
+                    )
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, bool(evidence))
+                self.assertNotIn("[8]", prompt)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["history_message_count"],
+                                 len(messages) - 1)
+                self.assertEqual(event["conditional_source_count"],
+                                 len(evidence))
+                session.chat_session.reply.assert_called_once()
 
     def test_bundled_instructions_print_no_citation_numbers(self) -> None:
         """No type or answering-intent instruction shows "[1]" (#190)."""
@@ -428,7 +658,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual([message["role"] for message in history],
                          ["system", "user", "assistant"])
         self.assertEqual(history[-1]["content"], "Prior answer")
-        self.assertIn("not documentary evidence", history[0]["content"])
+        self.assertIn(
+            "not independently verified facts or documentary evidence",
+            history[0]["content"],
+        )
         self.assertEqual(session.turns[0].answer, "Prior answer [1]")
         self.assertEqual(mocks.retrieve.call_count, 1)
 

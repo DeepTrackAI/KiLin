@@ -101,6 +101,113 @@ class TestDocumentResolution(unittest.TestCase):
             self.assertEqual(decision.paths, (self.a, self.b))
         self.router.assert_not_called()
 
+    def test_follow_up_to_recorded_comparison_preserves_both_operands(self):
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        earlier = (EarlierTurn(
+            1, "Compare A.pdf and B.pdf.", (self.a, self.c),
+            source_resolution=record,
+        ),)
+        for question in (
+            "Summarize that comparison as two differences and one shared "
+            "principle. Attribute each claim to its physical paper.",
+            "Summarize the previous comparison.",
+            "Compare both papers.",
+            "Explain those documents.",
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(question, earlier=earlier)
+                self.assertEqual(decision.status, "restricted")
+                self.assertEqual(decision.scope().paths, (self.a, self.b))
+                self.assertEqual(decision.antecedents, (1,))
+        self.router.assert_not_called()
+
+    def test_recorded_set_is_not_a_single_operand(self):
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        earlier = (EarlierTurn(
+            1, "Compare A.pdf and B.pdf.", source_resolution=record,
+        ),)
+        for question in (
+            "Explain that paper.", "Compare C.pdf with that paper.",
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(question, earlier=earlier)
+                self.assertEqual(decision.status, "ambiguous")
+                self.assertEqual(decision.paths, (self.a, self.b))
+        self.router.assert_not_called()
+
+    def test_set_follow_up_requires_resolved_history(self):
+        for earlier in (
+            (),
+            (EarlierTurn(1, "Find evidence.", (self.a, self.b)),),
+            (EarlierTurn(1, "Compare A.pdf and B.pdf.", source_resolution={
+                "status": "ambiguous", "paths": ["A.pdf", "B.pdf"],
+            }),),
+            (EarlierTurn(1, "Compare A.pdf and B.pdf.", source_resolution={
+                "status": "restricted", "paths": ["A.pdf", "../B.pdf"],
+            }),),
+        ):
+            with self.subTest(earlier=earlier):
+                decision = self.decide(
+                    "Summarize that comparison.", earlier=earlier,
+                )
+                self.assertIn(decision.status, ("ambiguous", "unresolved"))
+                with self.assertRaises(DocumentResolutionError):
+                    decision.scope()
+        self.router.assert_not_called()
+
+    def test_set_follow_up_revalidates_all_operands(self):
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        earlier = (EarlierTurn(
+            1, "Compare A.pdf and B.pdf.", source_resolution=record,
+        ),)
+        for options in ({"selected": (self.a, self.c)},
+                        {"eligible": (self.a, self.c)}):
+            decision = self.decide(
+                "Summarize that comparison.", earlier=earlier, **options,
+            )
+            self.assertEqual(decision.status, "unavailable")
+            self.assertEqual(decision.paths, (self.a, self.b))
+            self.assertEqual(decision.antecedents, (1,))
+            with self.assertRaises(DocumentResolutionError):
+                decision.scope()
+        self.router.assert_not_called()
+
+    def test_explicit_scope_precedes_historical_set(self):
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        earlier = (EarlierTurn(
+            1, "Compare A.pdf and B.pdf.", source_resolution=record,
+        ),)
+        for question, status, paths in (
+            ("Compare all papers.", "project", ()),
+            ("Summarize that comparison across all papers.", "project", ()),
+            ("Read C.pdf about that comparison.", "restricted", (self.c,)),
+            ("Compare both papers with a different paper.", "unresolved",
+             (self.a, self.b)),
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(question, earlier=earlier)
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+        self.router.assert_not_called()
+
+    def test_plural_reference_does_not_invent_missing_operands(self):
+        record = DocumentResolution("restricted", self.known).record()
+        earlier = (EarlierTurn(1, "Read sources.",
+                               source_resolution=record),)
+        decision = self.decide("Compare both papers.", earlier=earlier)
+        self.assertEqual(decision.status, "unresolved")
+        single = DocumentResolution("restricted", (self.a,)).record()
+        for earlier in (
+            (),
+            self.earlier,
+            (EarlierTurn(1, "Read A.pdf", source_resolution=single),),
+        ):
+            with self.subTest(earlier=earlier):
+                decision = self.decide("Compare both papers.",
+                                       earlier=earlier)
+                self.assertEqual(decision.status, "project")
+        self.router.assert_not_called()
+
     def test_legacy_partial_comparison_is_not_a_single_antecedent(self):
         prior = (EarlierTurn(
             1, "Compare A.pdf with the 2017 paper", (self.a,),

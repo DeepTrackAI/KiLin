@@ -319,7 +319,10 @@ def run(
     )
     if notice:
         prompt += "\n\n" + notice
-    answer = context.write(system, prompt, None)
+    answer = context.write(context.instruct(
+        system, source_count=len({chunk.path for chunk in chunks}),
+        incomplete_coverage=True,
+    ), prompt, None)
     chosen.validate()
     if notice:
         answer += "\n\n*" + notice + "*"

@@ -140,6 +140,71 @@ console.log("intent editor passed");
         self.assertIn("intent editor passed", result.stdout)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_conditional_editor_serializes_all_four_modes(self):
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+const controls = new Map();
+function field(name, value) {
+  controls.set(name, {dataset: {behaviorPath: name, behaviorKind: "text"},
+    value});
+}
+field("_conditional_mode.evidence_available", "custom");
+field("_conditional_text.evidence_available", "  My citation text.  ");
+field("_conditional_mode.evidence_unavailable", "off");
+field("_conditional_mode.multiple_sources", "inherit");
+field("_conditional_mode.incomplete_coverage", "default");
+const base = {conditional_prompts: {multiple_sources: true}};
+const editor = {dataset: {initial: JSON.stringify(base),
+  behaviorScope: "global"}, querySelectorAll: () => [...controls.values()],
+  querySelector: (selector) => controls.get(selector.split('"')[1])};
+"""
+        script += extract_function(source, "behaviorValues")
+        script += r"""
+assert.deepEqual(behaviorValues(editor), {conditional_prompts: {
+  evidence_available: "My citation text.", evidence_unavailable: false,
+  incomplete_coverage: true}});
+controls.get("_conditional_text.evidence_available").value = " ";
+assert.throws(() => behaviorValues(editor), /cannot be empty/);
+console.log("conditional editor passed");
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("conditional editor passed", result.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_conditional_guidance_editor_serializes_text_and_false(self):
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require("node:assert/strict");
+const controls = new Map();
+function field(name, value) {
+  controls.set(name, {dataset: {behaviorPath: name, behaviorKind: "text"},
+    value});
+}
+field("_conditional_answer_mode.evidence_available", "custom");
+field("_conditional_answer_text.evidence_available", "  My guidance. ");
+field("_conditional_answer_mode.evidence_unavailable", "off");
+field("_conditional_answer_mode.multiple_sources", "inherit");
+const base = {conditional_prompts: {multiple_sources: true},
+  conditional_answer_guidance: {multiple_sources: "Old text"}};
+const editor = {dataset: {initial: JSON.stringify(base),
+  behaviorScope: "global"}, querySelectorAll: () => [...controls.values()],
+  querySelector: (selector) => controls.get(selector.split('"')[1])};
+"""
+        script += extract_function(source, "behaviorValues")
+        script += r"""
+assert.deepEqual(behaviorValues(editor), {
+  conditional_prompts: {multiple_sources: true},
+  conditional_answer_guidance: {
+    evidence_available: "My guidance.", evidence_unavailable: false}});
+controls.get("_conditional_answer_text.evidence_available").value = " ";
+assert.throws(() => behaviorValues(editor), /cannot be empty/);
+"""
+        result = run_node(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_indexing_capabilities_are_confirmed_and_serialized(self):
         source = (_WEB / "app.js").read_text(encoding="utf-8")
         script = r'''

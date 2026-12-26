@@ -158,6 +158,7 @@ class TestDocumentNotes(unittest.TestCase):
 
         progress, emit = Mock(), Mock()
         context = SimpleNamespace(
+            instruct=lambda system: system,
             ask_model=Mock(return_value="- Observation [1]"),
             progress=progress,
             trace=SimpleNamespace(include_content=True, emit=emit),
@@ -181,6 +182,7 @@ class TestDocumentNotes(unittest.TestCase):
         """
 
         context = SimpleNamespace(
+            instruct=lambda system: system,
             ask_model=Mock(side_effect=RuntimeError("offline")),
             progress=Mock(),
             trace=SimpleNamespace(include_content=False, emit=Mock()),

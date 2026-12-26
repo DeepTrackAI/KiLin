@@ -363,3 +363,9 @@ and produce no PDF. Bibliographic metadata and reference entries come only
 from the anchor. Group reports include a physical passage-number source map
 in addition to the template-controlled body. The explicit output operand
 remains a separate single-file read and is never imported or indexed.
+
+## Behavioral instructions
+
+Cited reading notes, headlines, section prose, and their existing repairs
+opt into project and intent instructions. Reference-entry number selection
+remains isolated.

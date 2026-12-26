@@ -237,6 +237,28 @@ whether it completed or failed. Saving tool
 settings records `project.tool_settings.saved` with the tool and its changed
 values.
 
+Tools that explicitly compose behavioral instructions record
+`tool.instructions.prepared`, with boolean `project` and `intent`
+inclusion flags and `added_characters` (the extra system-prompt length,
+including separators and the task boundary). The event describes prompt
+preparation, not necessarily a completed call: a tool-owned size limit can
+reject the prompt afterwards, or an existing retry can reuse it. Operational
+calls do not emit this event. Both this event and direct-answer
+`generation.input.prepared` include `conditional_prompts` (active names
+in registry order), `conditional_source_count` (distinct citable physical
+sources, or null for a tool call without conditional opt-in), and
+`conditional_incomplete_coverage`. These fields contain no instruction
+text or source content.
+`generation.input.prepared.history_message_count` counts the actual
+restored user and assistant messages, excluding the system prompt and
+skipped incomplete turns. Its history instruction is present only when
+these messages are restored. Existing LLM input events retain actual token
+counts and, only in content-enabled traces, the complete composed messages. No transcript or checkpoint format
+changes are required. Direct generation also records
+`conditional_answer_guidance` (active names only, in registry order).
+The editable wording is available from the project-type configuration and
+is not duplicated in this event.
+
 ### Project-type metadata
 
 The [identifier schema](configuration.md#canonical-identifiers-and-schemas)

@@ -254,6 +254,8 @@ def _type_config(
             max_hits=4, max_tokens=2000,
         ),
         system_prompt="Project instruction",
+        conditional_prompts=(),
+        conditional_answer_guidance=(),
         code_graph=True,
         answer_guidance=guidance,
         suggestions=(),
