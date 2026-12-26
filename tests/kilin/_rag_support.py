@@ -266,6 +266,7 @@ def _type_config(
         conditional_prompts=(),
         conditional_answer_guidance=(),
         code_graph=True,
+        document_headers=False,
         answer_guidance=guidance,
         suggestions=(),
         suggestion_templates=(),

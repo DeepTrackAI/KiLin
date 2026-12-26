@@ -413,7 +413,7 @@ class TestRAGRetrieval(unittest.TestCase):
         """Report graph operations by available entities, not type IDs."""
 
         session = _session()
-        session.project.profile.type_id = "custom"
+        session.project.profile.type_id = "literature"
         session.chunks = [chunk("indexed")]
         for available in (False, True):
             with self.subTest(available=available):

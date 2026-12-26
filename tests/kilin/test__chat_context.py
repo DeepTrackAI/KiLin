@@ -54,7 +54,6 @@ class TestCompactChatContext(unittest.TestCase):
 
         self.assertEqual(result.text, "")
         self.assertEqual(result.turn_ids, ())
-        self.assertEqual(result.summary_models, ())
         self.assertEqual(result.estimated_tokens, 0)
         self.assertEqual(result.reason, reason)
 
@@ -76,7 +75,6 @@ class TestCompactChatContext(unittest.TestCase):
         saved = deepcopy(turn)
         result = self.build([turn])
         self.assertEqual(result.turn_ids, (1,))
-        self.assertEqual(result.summary_models, ("local/router",))
         self.assertEqual(
             result.text,
             (
@@ -128,7 +126,6 @@ class TestCompactChatContext(unittest.TestCase):
                 self.assertTrue(
                     result.text.endswith("Assistant excerpt: Actual first.")
                 )
-                self.assertEqual(result.summary_models, (None,))
                 self.assertEqual(turn.parameters, previous)
 
     def test_unusable_saved_summary_falls_back_to_original(self):
@@ -160,7 +157,6 @@ class TestCompactChatContext(unittest.TestCase):
                         "Assistant excerpt: Visible first sentence."
                     )
                 )
-                self.assertEqual(result.summary_models, (None,))
 
     def test_absent_representation_preserves_existing_excerpt_limits(self):
         turn = _turn(
@@ -173,7 +169,6 @@ class TestCompactChatContext(unittest.TestCase):
             result.text.splitlines()[-1], "Assistant excerpt: " + "A" * 200
         )
         self.assertNotIn("representation", turn.parameters)
-        self.assertEqual(result.summary_models, (None,))
 
     def test_saved_summary_cannot_resurrect_unusable_answer(self):
         representation = {

@@ -6815,7 +6815,7 @@ class RAGSession:
 
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,
-        *, compare: bool = False, route_scope: bool = False,
+        *, route_scope: bool = False,
         record: dict[str, object] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
@@ -6826,9 +6826,6 @@ class RAGSession:
             Current question, retrieval text and related turns.
         intent: Intent
             Effective ordinary-intent retrieval settings.
-        compare: bool, optional
-            Has no effect: the request alone determines the scope. Defaults
-            to ``False``.
         route_scope: bool, optional
             Let the router model resolve what the words of the request leave
             open, and search the project if a comparison names only one
@@ -8478,7 +8475,7 @@ class RAGSession:
         return merged
 
     def _card_fields(
-        self: RAGSession, path: Path, *, view: SourceView | None = None,
+        self: RAGSession, path: Path,
     ) -> dict[str, str] | None:
         """Return the fields of one source's cards, for tools.
 
@@ -8486,9 +8483,6 @@ class RAGSession:
         ----------
         path: pathlib.Path
             The source's indexed path.
-        view: SourceView | None, optional
-            Restrict metadata to eligible independent document candidates.
-            Defaults to ``None``, for every source.
 
         Returns
         -------
@@ -8500,12 +8494,7 @@ class RAGSession:
 
         """
 
-        if not document_candidate(path) or (
-            view is not None and (path not in view.candidates or not any(
-                item.indexed and item.path == path
-                for item in view.operation.inventory.files
-            ))
-        ):
+        if not document_candidate(path):
             return None
         records = getattr(getattr(self, "source_cards", None), "records", ())
         fields: dict[str, str] = {}
@@ -8724,7 +8713,6 @@ class RAGSession:
         text: str,
         trace_turn_id: str | None = None,
         *,
-        semantic_results: Sequence[SemanticResult] | None = None,
         allowed: frozenset[Path] | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
     ) -> list[HybridResult]:
@@ -8736,11 +8724,6 @@ class RAGSession:
             Text to rank chunks against.
         trace_turn_id: str | None, optional
             Turn identifier for trace events. Defaults to ``None``.
-        semantic_results: Sequence[SemanticResult] | None, optional
-            Complete semantic ranking already computed for this same query
-            and index. ``None`` performs semantic search. This private reuse
-            boundary avoids another model call. Defaults to ``None``.
-
         allowed: frozenset[pathlib.Path] | None, optional
             Exact physical membership, or None for unscoped ranking.
         _query_vectors: dict[str, list[float]] | None, optional
@@ -8765,7 +8748,7 @@ class RAGSession:
             return []
         query_text = self._format_query(text)
         vector = None
-        if semantic_results is None and _query_vectors is not None:
+        if _query_vectors is not None:
             if query_text not in _query_vectors:
                 _query_vectors[query_text] = (
                     self.embedding_session.embed_query(query_text)
@@ -8775,18 +8758,13 @@ class RAGSession:
                     )
                 )
             vector = _query_vectors[query_text]
-        semantic = (
-            semantic_search(
-                scoped.semantic,
-                query_text,
-                self.embedding_session,
-                count=everything,
-                trace_turn_id=trace_turn_id,
-                **({"query_vector": vector} if vector is not None else {}),
-            )
-            if semantic_results is None
-            else [item for item in semantic_results
-                  if allowed is None or item.chunk.path in allowed]
+        semantic = semantic_search(
+            scoped.semantic,
+            query_text,
+            self.embedding_session,
+            count=everything,
+            trace_turn_id=trace_turn_id,
+            **({"query_vector": vector} if vector is not None else {}),
         )
         lexical = lexical_search(scoped.lexical, text, count=everything)
         code = (
@@ -9859,11 +9837,7 @@ class RAGSession:
 
         """
 
-        try:
-            return self._behavior_config().code_graph is True
-        except ValueError:
-            # An unregistered type reads files as text.
-            return False
+        return self._behavior_config().code_graph is True
 
     def _uses_document_headers(self: RAGSession) -> bool:
         """Return whether the project type indexes documents as papers.
@@ -9879,12 +9853,7 @@ class RAGSession:
         type_id = getattr(profile, "type_id", None)
         if type_id is None:
             return False
-        try:
-            definition = self._behavior_config()
-        except ValueError:
-            # An unregistered type has no paper index.
-            return False
-        return bool(getattr(definition, "document_headers", False))
+        return self._behavior_config().document_headers
 
     def _document_infos(
         self: RAGSession, chunks: Sequence[Chunk]

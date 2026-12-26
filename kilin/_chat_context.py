@@ -88,10 +88,6 @@ class CompactChatContext:
         User-side historical data section. Empty when no pair is selected.
     turn_ids: tuple[int, ...]
         Original one-based positions in chronological order.
-    summary_models: tuple[str | None, ...]
-        Saved summary-model provenance, if available, in turn order.
-        None indicates no recorded model provenance for that excerpt.
-        These identifiers are never included in the rendered section.
     omitted_count: int
         Number of positions within the considered policy window not
         rendered, including exclusions, duplicates and unusable pairs.
@@ -109,7 +105,6 @@ class CompactChatContext:
 
     text: str = ""
     turn_ids: tuple[int, ...] = ()
-    summary_models: tuple[str | None, ...] = ()
     omitted_count: int = 0
     estimated_tokens: int = 0
     reason: _Reason = "no_candidates"
@@ -165,7 +160,7 @@ def _compact_pair(
     turn: object,
     number: int,
     project: ProjectType,
-) -> tuple[str, str | None] | None:
+) -> str | None:
     """Read one eligible representation without changing the saved turn.
 
     Parameters
@@ -179,9 +174,9 @@ def _compact_pair(
 
     Returns
     -------
-    tuple[str, str | None] | None
-        Rendered pair and optional saved summary-model provenance, or
-        None when the original turn cannot supply a usable pair.
+    str | None
+        Rendered pair, or None when the original turn cannot supply a usable
+        one.
 
     Notes
     -----
@@ -220,9 +215,7 @@ def _compact_pair(
     if not question or not summary:
         return None
 
-    model = representation.get("summary_model")
-    provenance = model if isinstance(model, str) and model.strip() else None
-    return _render_pair(number, question, summary), provenance
+    return _render_pair(number, question, summary)
 
 
 def build_chat_context(
@@ -324,7 +317,7 @@ def build_chat_context(
 
     blocked = frozenset(excluded_turn_ids) | frozenset(restored_turn_ids)
     remembered = frozenset(memory_turn_uuids)
-    selected: list[tuple[int, str, str | None]] = []
+    selected: list[tuple[int, str]] = []
     section = _HEADER
     budget_limited = False
 
@@ -347,17 +340,16 @@ def build_chat_context(
         identity = getattr(turn, "conversation_turn_uuid", None)
         if isinstance(identity, str) and identity in remembered:
             continue
-        pair = _compact_pair(turn, number, project)
-        if pair is None:
+        rendered = _compact_pair(turn, number, project)
+        if rendered is None:
             continue
-        rendered, model = pair
         candidate = section + "\n\n" + rendered
         if estimate_tokens(overhead_text + candidate) > max_tokens:
             # Try older, shorter pairs rather than truncate this pair or
             # let it prevent all remaining eligible entries from fitting.
             budget_limited = True
             continue
-        selected.append((number, rendered, model))
+        selected.append((number, rendered))
         section = candidate
 
     omitted_count = len(numbers) - len(selected)
@@ -373,11 +365,10 @@ def build_chat_context(
     # Selection is newest first; render in the original order. Reordering
     # preserves the exact character-count estimate and all delimiters.
     selected.reverse()
-    text = "\n\n".join((_HEADER, *(pair[1] for pair in selected)))
+    text = "\n\n".join((_HEADER, *(rendered for _, rendered in selected)))
     return CompactChatContext(
         text=text,
-        turn_ids=tuple(pair[0] for pair in selected),
-        summary_models=tuple(pair[2] for pair in selected),
+        turn_ids=tuple(number for number, _ in selected),
         omitted_count=omitted_count,
         estimated_tokens=estimate_tokens(overhead_text + text),
         reason="selected",

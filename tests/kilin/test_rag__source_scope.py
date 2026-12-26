@@ -911,7 +911,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(set(view.evidence), {self.a, self.si})
         view = self.session._ordinary_source_view(
             ToolRequest("Compare manuscript.md with others", "memory"),
-            intent, compare=True,
+            intent,
         )
         self.assertEqual(view.operation.scope.mode, "preferred")
         self.assertIn(self.b, view.candidates)
@@ -952,7 +952,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 view = self.session._ordinary_source_view(
-                    ToolRequest(question, "memory"), intent, compare=True,
+                    ToolRequest(question, "memory"), intent,
                     route_scope=True,
                 )
                 self.assertEqual(view.operation.policy.purpose, "lookup")
@@ -1027,7 +1027,7 @@ class TestLiveSourceScope(unittest.TestCase):
             view = self.session._ordinary_source_view(
                 ToolRequest(question, question, earlier=(
                     EarlierTurn(1, "Read unrelated.md", (self.b,)),
-                )), intent, compare=True, route_scope=True,
+                )), intent, route_scope=True,
             )
         router.assert_not_called()
         self.assertEqual(view.operation.scope.mode, "restricted")

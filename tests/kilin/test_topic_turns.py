@@ -86,9 +86,9 @@ class TestTurnsOfOneChat(unittest.TestCase):
             ("And why fifteen?", "For the statistics.", 6),
         )
 
-    def _numbers(self, topic, **options):
+    def _numbers(self, topic):
         return [turn.number for _, turn in choose_turns(
-            self.chat, _not_read, topic, **options)]
+            self.chat, _not_read, topic)]
 
     def test_words_of_the_topic(self) -> None:
         self.assertEqual(self._numbers("laser"), [1, 2])
@@ -129,12 +129,16 @@ class TestTurnsOfOneChat(unittest.TestCase):
         self.assertEqual(self._numbers("532 nm"), [1, 2])
 
     def test_at_most_the_best_ones(self) -> None:
-        self.assertEqual(self._numbers("laser", most=1), [2])
-        chat = _chat("Long", *(
-            (f"Laser {number}?", "Yes.") for number in range(1, 10)))
-        self.assertEqual(
-            [turn.number for _, turn in choose_turns(
-                chat, _not_read, "laser")], [4, 5, 6, 7, 8, 9])
+        weaker = [(f"Laser {number}?", "Yes.") for number in range(1, 10)]
+        for turns, best in (
+            (weaker, [4, 5, 6, 7, 8, 9]),
+            ([("We take the laser.", "The laser is new."), *weaker],
+             [1, 6, 7, 8, 9, 10]),
+        ):
+            with self.subTest(best=best):
+                self.assertEqual(
+                    [turn.number for _, turn in choose_turns(
+                        _chat("Long", *turns), _not_read, "laser")], best)
 
     def test_topic_that_does_not_come_up(self) -> None:
         self.assertEqual(
