@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 import unittest
-from unittest.mock import MagicMock, Mock, patch, sentinel
+from unittest.mock import MagicMock, Mock, patch
 from kilin import rag
 from kilin.retrievals import DocumentSelection
 from kilin.retrievals.code_graph import CodeGraph
@@ -46,14 +46,14 @@ class TestRAGRetrieval(unittest.TestCase):
                 ), (),
             )
         mocks["semantic_search"].assert_called_once_with(
-            sentinel.semantic_index,
+            session.indexes.semantic,
             "formatted question",
             session.embedding_session,
             count=8,
             trace_turn_id=None,
         )
         mocks["lexical_search"].assert_called_once_with(
-            sentinel.lexical_index, "question", count=8
+            session.indexes.lexical, "question", count=8
         )
         mocks["code_search"].assert_not_called()
         mocks["hybrid_search"].assert_called_once_with(
@@ -125,9 +125,9 @@ class TestRAGRetrieval(unittest.TestCase):
     def test_retrieval_renumbers_expanded_chunks_and_keeps_cells(self) -> None:
         """Renumber evidence while retaining notebook cell locations."""
         session = _session()
-        session.chunks = [chunk("indexed")]
         first = chunk("a", "first", path="a.py", start=3)
         second = replace(chunk("b", "second", path="b.ipynb"), cell=2)
+        session.chunks = [chunk("indexed"), first, second]
         with _search_patches() as mocks:
             mocks["expand_retrieval_context"].return_value = [
                 first, second
@@ -235,24 +235,6 @@ class TestRAGRetrieval(unittest.TestCase):
         )
         self.assertEqual(evidence[0].path, Path("target.py"))
 
-    def test_empty_scoped_ranking_retains_general_results(self) -> None:
-        """A missing preferred operand does not restrict general results."""
-        session = _session()
-        session.chunks = [chunk("indexed")]
-        general = ranked(chunk("a", path="other.py"))
-        session._rank_everything = Mock()
-        with _search_patches() as mocks:
-            mocks["hybrid_search"].return_value = [general]
-            session._retrieve(
-                "question", scope=[Path("missing.py")],
-                scope_mode="preferred",
-            )
-        session._rank_everything.assert_not_called()
-        self.assertEqual(
-            mocks["expand_retrieval_context"].call_args.args[0],
-            [general],
-        )
-
     def test_multiple_scoped_paths_do_not_focus_ranking(self) -> None:
         """Prioritize multiple preferred paths within a single ranking."""
         session = _session()
@@ -272,22 +254,6 @@ class TestRAGRetrieval(unittest.TestCase):
             mocks["expand_retrieval_context"].call_args.args[0],
             [first, second],
         )
-
-    def test_retrieval_requires_explicit_scope_mode(self) -> None:
-        """Reject omitted or invalid private modes before searching."""
-        session = _session()
-        session.chunks = [chunk("indexed")]
-        with _search_patches() as mocks:
-            with self.assertRaises(TypeError):
-                session._retrieve("question")
-            for mode in (None, "unknown"):
-                with self.subTest(mode=mode), self.assertRaisesRegex(
-                    ValueError, "Unknown source scope mode"
-                ):
-                    session._retrieve("question", scope_mode=mode)
-        mocks["semantic_search"].assert_not_called()
-        mocks["lexical_search"].assert_not_called()
-        session.embedding_session.embed_query.assert_not_called()
 
     def test_retrieval_emits_content_when_tracing_enabled(self) -> None:
         """Attach exact retrieved content when tracing is enabled."""
@@ -342,7 +308,8 @@ class TestRAGRetrieval(unittest.TestCase):
         """Skip document selection when no source chunks are indexed."""
         session = _session()
         session._rank_everything = Mock()
-        self.assertIsNone(session._read_document("question", 1000))
+        self.assertIsNone(session._read_document(
+            "question", 1000, view=session.source_view()))
         session._rank_everything.assert_not_called()
 
     def test_document_selection_delegates_with_token_budget(self) -> None:
@@ -359,13 +326,16 @@ class TestRAGRetrieval(unittest.TestCase):
         with patch.object(
             rag, "read_document", return_value=selection
         ) as read:
-            result = session._read_document("question", 1200, 2,
-                                            trace_turn_id="turn-3")
+            result = session._read_document(
+                "question", 1200, 2, view=session.source_view(),
+                trace_turn_id="turn-3",
+            )
         self.assertIs(result, selection)
         read.assert_called_once_with(
             "question", session.chunks, session.indexes.code_graph,
             session._rank_everything.return_value,
-            max_tokens=1200, top=2,
+            max_tokens=1200, top=2, path=session.chunks[0].path,
+            include_bibliographies=False,
         )
 
     def test_query_format_plain_and_qwen3(self) -> None:

@@ -342,8 +342,7 @@ from kilin.retrievals.requests import (
 )
 from kilin.retrievals._scope import rank_members, scoped_graph, scoped_indexes
 from kilin.source_views import (
-    ScopeMode, SourceGroup, SourceInventory, SourcePolicy, SourceScope,
-    SourceView,
+    SourceGroup, SourceInventory, SourcePolicy, SourceScope, SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
 )
@@ -2451,7 +2450,7 @@ class RAGSession:
             if resolved_guidance or answer_guidance is not None:
                 effective["answer_guidance"] = resolved_guidance
             mode = intent.retrieval_mode
-            if reuse_evidence:
+            if reuse_evidence and intent.tool is None:
                 mode = RETRIEVAL_MODE_REUSE
             if (
                 historical_topic is not None
@@ -2604,14 +2603,14 @@ class RAGSession:
             coverage_notice = ""
             operation_view = None
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
-            live_workspace = isinstance(self.project, QAProject)
             stop_answer = (
                 _TEXTS.NOTHING_TO_REVISE
                 if revision_only and not history_ids
                 else told.text if told is not None else None
             )
             resolution_scope = SourceScope()
-            if intent.tool is None and mode in (
+            # A tool finds its own evidence, so its mode is none of these.
+            if mode in (
                 RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
                 RETRIEVAL_MODE_REUSE,
             ):
@@ -2627,25 +2626,12 @@ class RAGSession:
                     ),
                 )
                 try:
-                    if live_workspace:
-                        operation_view = self._ordinary_source_view(
-                            scope_request, intent,
-                            route_scope=mode == RETRIEVAL_MODE_SEARCH,
-                            record=effective,
-                        )
-                        resolution_scope = operation_view.operation.scope
-                    else:
-                        resolution = resolve_documents(
-                            scope_request, self._ask_router,
-                            list(dict.fromkeys(
-                                chunk.path for chunk in self.chunks
-                            )),
-                            cards=self._card_metadata(),
-                            authors=not intent.prefer_source_code,
-                            route=mode == RETRIEVAL_MODE_SEARCH,
-                        )
-                        effective["source_resolution"] = resolution.record()
-                        resolution_scope = resolution.scope()
+                    operation_view = self._ordinary_source_view(
+                        scope_request, intent,
+                        route_scope=mode == RETRIEVAL_MODE_SEARCH,
+                        record=effective,
+                    )
+                    resolution_scope = operation_view.operation.scope
                     if mode == RETRIEVAL_MODE_DOCUMENT and (
                         len(resolution_scope.paths) > 1
                         or resolution_scope.mode == "preferred"
@@ -2677,23 +2663,14 @@ class RAGSession:
                     data=effective["source_resolution"], turn_id=turn_id,
                 )
             if mode == RETRIEVAL_MODE_REUSE:
-                previous_turns = [self.turns[number - 1]
-                                  for number in source_turns]
-                if operation_view is not None:
-                    previous_turns = self._current_evidence_turns(
-                        previous_turns, operation_view,
-                    )
-                elif resolution_scope.mode == "restricted":
-                    previous_turns = [
-                        replace(turn, evidence=tuple(
-                            item for item in turn.evidence
-                            if item.path in resolution_scope.paths
-                        )) for turn in previous_turns
-                    ]
+                previous_turns = self._current_evidence_turns(
+                    [self.turns[number - 1] for number in source_turns],
+                    operation_view,
+                )
                 evidence = _merge_evidence(
                     [turn.evidence for turn in previous_turns]
                 )
-                if operation_view is not None and not evidence:
+                if not evidence:
                     coverage_notice = _TEXTS.NO_REFERENCES
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
@@ -2712,11 +2689,8 @@ class RAGSession:
                 )
                 # A document the question names, or the one the earlier
                 # turns discussed, limits the search (see ``_retrieve``).
-                # The candidates are the indexed files in index order.
                 source_limits = None
                 source_report: dict[str, object] = {}
-                if intent.grouped and not live_workspace:
-                    raise ValueError("Grouping requires a prepared workspace.")
                 all_sources = asks_for_all_sources(
                     question,
                     allow_implicit_documents=not intent.prefer_source_code,
@@ -2736,7 +2710,6 @@ class RAGSession:
                     or _CHOICE.SEVERAL_DOCUMENTS.search(question)
                 )
                 scope = resolution_scope.paths
-                scope_mode = resolution_scope.mode
                 # The query embedding is shared by initial and wider
                 # hybrid retrieval. Source-first already selects passages
                 # within its full hard budget, so it never widens here.
@@ -2755,30 +2728,15 @@ class RAGSession:
                     status_callback=lambda message: report_phase(
                         ANSWER_PHASE_RETRIEVING, message=message
                     ),
-                    scope=scope,
-                    scope_mode=scope_mode,
-                    **({"view": operation_view} if operation_view is not None
-                       else {}),
+                    view=operation_view,
                     prefer_source_code=intent.prefer_source_code,
                     **(
                         {
                             "source_first": (
-                                source_limits.max_sources,
-                                comparison if operation_view is not None
-                                else source_limits.passages_per_source > 1,
-                            )
-                        }
-                        if getattr(intent, "retrieval_strategy", None)
-                        == RETRIEVAL_STRATEGY_SOURCE_FIRST
-                        else {}
-                    ),
-                    **(
-                        {
+                                source_limits.max_sources, comparison,
+                            ),
                             "source_limits": source_limits,
                             "source_report": source_report,
-                            "include_bibliographies": bibliography_lookup(
-                                question, scope
-                            ),
                         }
                         if source_limits is not None
                         else {}
@@ -2851,14 +2809,11 @@ class RAGSession:
                 ):
                     # Follow-ups keep the sources their earlier answers
                     # cited, whatever intent the router chose.
-                    earlier = [self.turns[number - 1]
-                               for number in related_turns]
-                    if operation_view is not None:
-                        earlier = self._current_evidence_turns(
-                            earlier, operation_view,
-                        )
-                    grouped = (operation_view is not None
-                               and operation_view.operation.policy.grouped)
+                    earlier = self._current_evidence_turns(
+                        [self.turns[number - 1] for number in related_turns],
+                        operation_view,
+                    )
+                    grouped = operation_view.operation.policy.grouped
                     if grouped:
                         selected = _selected_groups(
                             operation_view,
@@ -2876,19 +2831,13 @@ class RAGSession:
                     )
                     effective["related_evidence_count"] = len(evidence) - found
                     effective["evidence_from_turns"] = related_turns
-                if operation_view is None and (
-                    source_limits is not None or paper_request(question)
-                ) and not bibliography_lookup(question, scope):
-                    evidence = tuple(item for item in evidence
-                                     if document_candidate(item.path))
                 if source_limits is not None:
                     # This *final* limit includes context expansion and
                     # related turns; neither can bypass the hard budget.
                     chosen_sources = tuple(
                         source_report.get("selected_sources", ())
                     )
-                    grouped = (operation_view is not None
-                               and operation_view.operation.policy.grouped)
+                    grouped = operation_view.operation.policy.grouped
                     groups = (_selected_groups(operation_view, chosen_sources)
                               if grouped else ())
                     limited = (
@@ -2908,42 +2857,16 @@ class RAGSession:
                     )
                     # Exhaustive mode means *all requested sources*, not
                     # merely those retained by the source-count cap.
-                    if grouped:
-                        requested = (
-                            tuple(group.anchor
-                                  for group in operation_view.groups)
-                            if source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            else tuple(dict.fromkeys(
-                                (*scope, *chosen_sources)
-                            ))
+                    if source_limits.coverage != COVERAGE_EXHAUSTIVE:
+                        requested = tuple(dict.fromkeys(
+                            (*scope, *chosen_sources)
+                        ))
+                    elif grouped:
+                        requested = tuple(
+                            group.anchor for group in operation_view.groups
                         )
-                    elif operation_view is not None:
-                        if source_limits.coverage == COVERAGE_EXHAUSTIVE:
-                            requested = rank_members(operation_view)
-                        else:
-                            requested = tuple(dict.fromkeys(
-                                (*scope, *chosen_sources)
-                            ))
-                    elif source_limits.coverage == COVERAGE_EXHAUSTIVE:
-                        if len(scope) > 1:
-                            requested = tuple(dict.fromkeys(scope))
-                        elif len(scope) == 1 and not (
-                            source_limits.passages_per_source > 1
-                        ):
-                            requested = tuple(scope)
-                        else:
-                            requested = tuple(
-                                dict.fromkeys(
-                                    (*indexed, *self._source_files())
-                                )
-                            )
                     else:
-                        requested = chosen_sources or tuple(scope)
-                    if operation_view is None and not bibliography_lookup(
-                        question, scope
-                    ):
-                        requested = tuple(path for path in requested
-                                          if document_candidate(path))
+                        requested = rank_members(operation_view)
                     unreadable = tuple(
                         path for path in requested if path not in set(indexed)
                     )
@@ -3050,9 +2973,7 @@ class RAGSession:
                     intent.max_tokens,
                     retrieval_count,
                     trace_turn_id=turn_id,
-                    **({"view": operation_view} if operation_view is not None
-                       else {"operands": resolution_scope.paths}
-                       if resolution_scope.paths else {}),
+                    view=operation_view,
                 )
                 if selection is None:
                     evidence = ()
@@ -3062,12 +2983,10 @@ class RAGSession:
                         effective["source_resolution"] = DocumentResolution(
                             "restricted", (selection.path,), selection.reason,
                         ).record(
-                            revision=operation_view.operation.revision
-                            if operation_view is not None else None,
+                            revision=operation_view.operation.revision,
                             index_generation=(
                                 operation_view.operation.inventory
                                 .index_generation
-                                if operation_view is not None else None
                             ),
                         )
                     effective["document"] = {
@@ -6948,18 +6867,15 @@ class RAGSession:
         question: str,
         retrieval_count: int | None = None,
         *,
+        view: SourceView,
         trace_turn_id: str | None = None,
         status_callback: Callable[[str], None] | None = None,
-        scope: Sequence[Path] = (),
         prefer_source_code: bool = False,
         source_first: tuple[int, bool] | None = None,
         source_limits: EvidenceLimits | None = None,
         source_report: dict[str, object] | None = None,
         card_kinds: tuple[str, ...] = (),
-        include_bibliographies: bool | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
-        view: SourceView | None = None,
-        scope_mode: ScopeMode,
     ) -> tuple[Evidence, ...]:
         """Run hybrid retrieval and deterministic context expansion.
 
@@ -6971,15 +6887,14 @@ class RAGSession:
             Positive number of initial results. Explicit context expansion
             may produce more evidence. Defaults to ``None``, which uses the
             project profile.
+        view: SourceView
+            Frozen operation. Only its ranked physical members participate,
+            and the documents that a preferred scope names come first.
         trace_turn_id: str | None, optional
             Turn for the trace events. Defaults to ``None``.
         status_callback: Callable[[str], None] | None, optional
             Receives a short message before and after each search step, for
             progress display. Defaults to ``None``.
-        scope: Sequence[pathlib.Path], optional
-            Explicit operands of the normalized scope. Preferred operands
-            are ranked first; restricted operands limit physical membership
-            when no resolved view is supplied. Defaults to ``()``.
         prefer_source_code: bool, optional
             Let each channel rank ``SOURCE_SEARCH_DEPTH`` times deeper and
             keep its best source-code results (``prefer_source_results``),
@@ -7002,21 +6917,10 @@ class RAGSession:
         card_kinds: tuple[str, ...], optional
             Only these card kinds participate in source-first discovery.
             Empty permits every kind. Defaults to ``()``.
-        include_bibliographies: bool | None, optional
-            Source-first bibliography lookup policy. False excludes
-            bibliography files from the discovery of documents. Defaults to
-            ``None``, which recognizes an explicit bibliography query or
-            scope.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
             across turns. Defaults to ``None``.
-        view: SourceView | None, optional
-            Frozen operation. Only its ranked physical members participate.
-            Defaults to ``None``.
-        scope_mode: ScopeMode
-            Normalized project, preferred or restricted mode. A resolved
-            view supplies the authoritative scope and physical membership.
 
         Returns
         -------
@@ -7029,8 +6933,8 @@ class RAGSession:
         SourceViewConflict
             If the sources or indexes are not those of the view.
         ValueError
-            If the scope mode is unknown, or options for a source-first
-            search are invalid or given without it.
+            If options for a source-first search are invalid or given without
+            it.
 
         Notes
         -----
@@ -7062,8 +6966,6 @@ class RAGSession:
             if status_callback is not None:
                 status_callback(message)
 
-        if scope_mode not in ("project", "preferred", "restricted"):
-            raise ValueError("Unknown source scope mode.")
         if source_first is not None and (
             type(source_first) is not tuple
             or len(source_first) != 2
@@ -7076,22 +6978,15 @@ class RAGSession:
             raise ValueError("Source limits require source_first retrieval.")
         if card_kinds and source_first is None:
             raise ValueError("Card filters require source_first retrieval.")
-        grouped = view is not None and view.operation.policy.grouped
+        grouped = view.operation.policy.grouped
         if grouped and (source_first is None or source_limits is None):
             raise ValueError("Grouped retrieval requires source_first limits.")
-        allowed = None
-        if view is not None:
-            self._check_index_generation(view)
-            scope_mode = view.operation.scope.mode
-            scope = view.operation.scope.paths
-            allowed = frozenset(rank_members(view))
-            # An explicit lookup view is authoritative over lexical cues.
-            include_bibliographies = view.operation.policy.purpose == "lookup"
-        elif scope_mode == "restricted":
-            allowed = frozenset(scope)
-        if grouped and not any(
-            chunk.path in allowed for chunk in self.chunks
-        ):
+        self._check_index_generation(view)
+        scope = view.operation.scope.paths
+        # Only a lookup has bibliographies among its members.
+        allowed = frozenset(rank_members(view))
+        indexed = any(chunk.path in allowed for chunk in self.chunks)
+        if grouped and not indexed:
             # Named/unindexed anchors and exhaustive membership remain
             # visible without embedding a query against an empty index.
             self._source_passages(
@@ -7107,29 +7002,10 @@ class RAGSession:
             )
             report("No indexed group evidence; skipping retrieval")
             return ()
-        if not self.chunks or allowed == frozenset():
+        if not self.chunks or not allowed:
             report("No indexed source passages; skipping retrieval")
             return ()
-        # Keep bibliography lookup distinct from independent discovery.
-        # Filter complete rankings before their channel positions or limits.
-        if include_bibliographies is None:
-            include_bibliographies = bibliography_lookup(question, scope)
-        exclude_bibliographies = (
-            not include_bibliographies
-            and (source_first is not None or paper_request(question))
-        )
-        if exclude_bibliographies and allowed is not None:
-            allowed = frozenset(path for path in allowed
-                                if document_candidate(path))
-        if exclude_bibliographies and (
-            (scope and not any(document_candidate(path) for path in scope))
-            or not any(document_candidate(chunk.path) for chunk in self.chunks)
-        ):
-            report("No eligible independent documents; skipping retrieval")
-            return ()
-        if allowed is not None and not any(
-            chunk.path in allowed for chunk in self.chunks
-        ):
+        if not indexed:
             report("No indexed passages in the source scope")
             return ()
         scoped = scoped_indexes(
@@ -7137,13 +7013,11 @@ class RAGSession:
             self.indexes.code_graph, allowed,
         )
         chunks, graph = scoped.chunks, scoped.code_graph
-        card_paths = {chunk.path for chunk in chunks
-                      if document_candidate(chunk.path)}
-        if view is not None:
-            card_paths.intersection_update(view.candidates)
+        card_paths = {chunk.path for chunk in chunks}.intersection(
+            view.candidates)
         # Preferred operands are prioritized only after all eligible
         # channels have had a chance to contribute their ranks.
-        preferred = scope_mode == "preferred" and bool(scope)
+        preferred = view.operation.scope.mode == "preferred"
         count = retrieval_count or self.project.profile.retrieval_count
         if source_limits is not None:
             count = source_limits.max_passages
@@ -7236,11 +7110,6 @@ class RAGSession:
                     else {}
                 ),
             )
-            if exclude_bibliographies:
-                semantic_results = [
-                    item for item in semantic_results
-                    if document_candidate(item.chunk.path)
-                ]
             semantic = (list(semantic_results) if preferred
                         else keep(semantic_results[:depth]))
         trace.emit(
@@ -7264,16 +7133,10 @@ class RAGSession:
                 question,
                 count=(
                     max(depth, len(chunks))
-                    if (source_first is not None or exclude_bibliographies
-                        or preferred)
+                    if source_first is not None or preferred
                     else depth
                 ),
             )
-            if exclude_bibliographies:
-                lexical_results = [
-                    item for item in lexical_results
-                    if document_candidate(item.chunk.path)
-                ]
             lexical = (list(lexical_results) if preferred
                         else keep(lexical_results[:depth]))
         trace.emit(
@@ -7310,16 +7173,10 @@ class RAGSession:
                     question,
                     count=(
                         max(depth, len(chunks))
-                        if (source_first is not None or exclude_bibliographies
-                        or preferred)
+                        if source_first is not None or preferred
                         else depth
                     ),
                 )
-                if exclude_bibliographies:
-                    code_results = [
-                        item for item in code_results
-                        if document_candidate(item.chunk.path)
-                    ]
                 code = (list(code_results) if preferred
                         else keep(code_results[:depth]))
                 report("Relationship search ranked " f"{len(code)} results")
@@ -7409,7 +7266,6 @@ class RAGSession:
                     and source_limits.coverage == COVERAGE_EXHAUSTIVE
                 ),
                 requested=requested_source_count(question),
-                include_bibliographies=include_bibliographies,
                 **({"view": view} if grouped else {}),
             )
             chosen_source_paths = tuple(
@@ -7501,17 +7357,11 @@ class RAGSession:
             expansion_plan,
             relevance,
         )
-        if source_first is not None and source_limits is not None:
+        if source_limits is not None and not grouped:
             # Expansion must not bypass the selected source set. Group
             # anchors authorize their evidence members, not lookup text.
-            if not grouped:
-                allowed = set(chosen_source_paths)
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        if allowed is not None:
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        if exclude_bibliographies:
-            expanded = [chunk for chunk in expanded
-                        if document_candidate(chunk.path)]
+            allowed = frozenset(chosen_source_paths)
+        expanded = [chunk for chunk in expanded if chunk.path in allowed]
         direct_paths = set(plan.paths) | set(scope)
         direct_ids = {
             chunk.identifier
@@ -7644,8 +7494,7 @@ class RAGSession:
             },
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         self._verify_source_paths(item.path for item in evidence)
         return evidence
 
@@ -7709,7 +7558,7 @@ class RAGSession:
             inspection, inventory = self._source_operation_state()
             validate_source_view(view, inspection, inventory,
                                  view.operation.policy, request.source_scope)
-        elif isinstance(self.project, QAProject):
+        else:
             inspection, inventory = self._source_operation_state()
             lookup = request.include_bibliographies is True or (
                 request.include_bibliographies is None
@@ -7721,13 +7570,7 @@ class RAGSession:
             view = resolve_source_view(
                 inspection, inventory, policy, request.source_scope,
             )
-        elif request.scope:
-            # Path equality is case-insensitive on Windows, whereas the
-            # selected source inventory uses exact portable identities.
-            selected = {path.as_posix() for path in self._source_files()}
-            if not {path.as_posix() for path in request.scope} <= selected:
-                raise ValueError("Source scope contains unselected operands.")
-        grouped = view is not None and view.operation.policy.grouped
+        grouped = view.operation.policy.grouped
         if request.scope_mode == "restricted" and not request.scope:
             coverage = (
                 grouped_coverage_report(view, (), (), (),
@@ -7750,28 +7593,19 @@ class RAGSession:
         evidence = self._retrieve(
             request.query,
             retrieval_count=limits.max_passages,
+            view=view,
             trace_turn_id=trace_turn_id,
-            scope=request.scope,
             source_first=source_first,
             source_limits=(limits if source_first is not None else None),
             source_report=details,
             card_kinds=request.card_kinds,
-            include_bibliographies=request.include_bibliographies,
-            scope_mode=request.scope_mode, view=view,
             **({"_query_vectors": _query_vectors}
                if _query_vectors is not None else {}),
         )
         chosen_sources = tuple(details.get("selected_sources", ()))
-        if view is not None:
-            allowed = set(rank_members(view))
-        elif request.scope_mode == "restricted":
-            allowed = set(request.scope)
-        else:
-            allowed = None
-        if allowed is not None and (
-            any(item.path not in allowed for item in evidence)
-            or not set(chosen_sources) <= allowed
-        ):
+        allowed = set(rank_members(view))
+        if (any(item.path not in allowed for item in evidence)
+                or not set(chosen_sources) <= allowed):
             raise SourceViewConflict("Retrieval exceeded the source view.")
         selected_groups = (_selected_groups(view, chosen_sources)
                            if grouped else ())
@@ -7798,34 +7632,14 @@ class RAGSession:
             sources = chosen_sources
         else:
             sources = tuple(dict.fromkeys(item.path for item in passages))
-        if grouped:
-            requested = (
-                tuple(group.anchor for group in view.groups)
-                if limits.coverage == COVERAGE_EXHAUSTIVE else
-                tuple(dict.fromkeys((*request.scope, *chosen_sources)))
-            )
-        elif view is not None and limits.coverage == COVERAGE_EXHAUSTIVE:
-            requested = rank_members(view)
-        elif limits.coverage == COVERAGE_EXHAUSTIVE:
-            requested = request.scope or tuple(
-                dict.fromkeys(
-                    (
-                        *(item.path for item in self.chunks),
-                        *self._source_files(),
-                    )
-                )
-            )
+        if limits.coverage != COVERAGE_EXHAUSTIVE:
+            requested = tuple(dict.fromkeys((
+                *request.scope, *(chosen_sources if grouped else sources),
+            )))
+        elif grouped:
+            requested = tuple(group.anchor for group in view.groups)
         else:
-            requested = tuple(dict.fromkeys((*request.scope, *sources)))
-        if view is None and (
-            request.strategy == "source_first" or paper_request(request.query)
-        ) and not (
-            request.include_bibliographies is True
-            or (request.include_bibliographies is None
-                and bibliography_lookup(request.query, request.scope))
-        ):
-            requested = tuple(path for path in requested
-                              if document_candidate(path))
+            requested = rank_members(view)
         indexed = {item.path for item in self.chunks}
         candidates = details.get("candidate_sources", ())
         hits = set(final.limits_hit)
@@ -7859,8 +7673,7 @@ class RAGSession:
             data=coverage,
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         return RetrievalResult(tuple(passages), sources, coverage,
                                groups=group_rows, view=view)
 
@@ -8439,15 +8252,14 @@ class RAGSession:
         return [path for path in self._source_files() if path not in known]
 
     def _card_metadata(
-        self: RAGSession, *, view: SourceView | None = None,
+        self: RAGSession, *, view: SourceView,
     ) -> dict[Path, dict[str, str]]:
         """Return each eligible source's card metadata for descriptions.
 
         Parameters
         ----------
-        view: SourceView | None, optional
+        view: SourceView
             Limit discovery to the operation's independent candidates.
-            Defaults to ``None``, for all sources.
 
         Returns
         -------
@@ -8458,16 +8270,15 @@ class RAGSession:
 
         """
 
-        eligible = (None if view is None else {
+        eligible = {
             item.path for item in view.operation.inventory.files
             if item.indexed and item.path in view.candidates
-        })
+        }
         records = getattr(getattr(self, "source_cards", None), "records", ())
         merged: dict[Path, dict[str, str]] = {}
         for record in records or ():
             card = getattr(record.result, "card", None)
-            if (card is None or not document_candidate(card.path)
-                    or (eligible is not None and card.path not in eligible)):
+            if card is None or card.path not in eligible:
                 continue
             fields = merged.setdefault(card.path, {})
             for key, value in card.metadata:
@@ -8531,7 +8342,6 @@ class RAGSession:
         metadata: dict[str, object] | None = None,
         exhaustive: bool = False,
         requested: int = 0,
-        include_bibliographies: bool = False,
         view: SourceView | None = None,
     ) -> list[HybridResult]:
         """Select sources by four-channel RRF, then original passages.
@@ -8568,9 +8378,6 @@ class RAGSession:
         requested: int, optional
             How many sources the question asks about ("the five
             articles"); at least that many are kept. Defaults to ``0``.
-        include_bibliographies: bool, optional
-            Allow bibliography text in explicit lookup. Defaults to False.
-
         view: SourceView | None, optional
             Grouped document operation. Returns the complete ranking of
             selected groups' original evidence for final budget allocation.
@@ -8591,13 +8398,6 @@ class RAGSession:
 
         """
 
-        if not include_bibliographies:
-            semantic = [item for item in semantic
-                        if document_candidate(item.chunk.path)]
-            lexical = [item for item in lexical
-                       if document_candidate(item.chunk.path)]
-            code = [item for item in code
-                    if document_candidate(item.chunk.path)]
         groups = view.groups if view is not None else None
         ranked_sources = source_first_search(
             semantic=semantic,
@@ -8605,8 +8405,9 @@ class RAGSession:
             code=code,
             cards=cards,
             count=max(len(self.chunks), len(cards), len(groups or ()), 1),
-            include_bibliographies=include_bibliographies,
-            **({"groups": groups} if groups is not None else {}),
+            # Only a lookup has passages of bibliographies, and no groups.
+            include_bibliographies=groups is None,
+            groups=groups,
         )
         indexed_paths = {chunk.path for chunk in self.chunks}
         named = list(dict.fromkeys(scope))
@@ -8787,9 +8588,8 @@ class RAGSession:
         max_tokens: int,
         retrieval_count: int | None = None,
         *,
+        view: SourceView,
         trace_turn_id: str | None = None,
-        view: SourceView | None = None,
-        operands: tuple[Path, ...] = (),
     ) -> DocumentSelection | None:
         """Choose one document for a question and select its chunks.
 
@@ -8803,15 +8603,12 @@ class RAGSession:
             How many leading search results decide the dominant file when
             the question names none; None uses the project profile.
             Defaults to ``None``.
-        trace_turn_id: str | None, optional
-            Turn identifier for trace events. Defaults to ``None``.
-
-        view: SourceView | None, optional
+        view: SourceView
             Frozen source scope; only eligible target documents can be
             selected for complete-document reading. Grouped views require
             source-first retrieval, not complete-document reading.
-        operands: tuple[pathlib.Path, ...], optional
-            Exact operands for non-workspace callers without a source view.
+        trace_turn_id: str | None, optional
+            Turn identifier for trace events. Defaults to ``None``.
 
         Returns
         -------
@@ -8832,23 +8629,17 @@ class RAGSession:
 
         """
 
-        if view is not None and view.operation.policy.grouped:
+        if view.operation.policy.grouped:
             raise ValueError("Grouped views require source-first retrieval.")
         trace = getattr(self, "trace", NullTraceLogger())
-        if not self.chunks or (
-            view is None and not bibliography_lookup(question) and not any(
-                document_candidate(chunk.path) for chunk in self.chunks
-            )
-        ):
+        if not self.chunks:
             return None
-        allowed = frozenset(operands) if operands else None
-        if view is not None:
-            self._check_index_generation(view)
-            members = set(rank_members(view))
-            allowed = frozenset((*view.targets, *view.candidates)) & members
-            if not allowed or not any(chunk.path in allowed
-                                      for chunk in self.chunks):
-                return None
+        self._check_index_generation(view)
+        allowed = frozenset((*view.targets, *view.candidates)).intersection(
+            rank_members(view))
+        if not any(chunk.path in allowed for chunk in self.chunks):
+            return None
+        named = view.operation.scope.paths
         scoped = scoped_indexes(
             self.chunks, self.indexes.semantic, self.indexes.lexical,
             self.indexes.code_graph, allowed,
@@ -8860,10 +8651,9 @@ class RAGSession:
             turn_id=trace_turn_id,
         ):
             ranked = self._rank_everything(
-                question, trace_turn_id,
-                **({"allowed": allowed} if allowed is not None else {}),
+                question, trace_turn_id, allowed=allowed,
             )
-            if view is not None and view.operation.scope.mode == "preferred":
+            if view.operation.scope.mode == "preferred":
                 ranked.sort(
                     key=lambda item: item.chunk.path not in view.targets
                 )
@@ -8874,14 +8664,11 @@ class RAGSession:
                 ranked,
                 max_tokens=max_tokens,
                 top=retrieval_count or self.project.profile.retrieval_count,
-                **({"path": view.operation.scope.paths[0]}
-                   if view is not None
-                   and len(view.operation.scope.paths) == 1
-                   else {"path": next(iter(allowed))}
-                   if allowed is not None and len(allowed) == 1 else {}),
-                **({"include_bibliographies":
-                    view.operation.policy.purpose == "lookup"}
-                   if view is not None else {}),
+                path=(named[0] if len(named) == 1
+                      else next(iter(allowed)) if len(allowed) == 1
+                      else None),
+                include_bibliographies=(
+                    view.operation.policy.purpose == "lookup"),
             )
         trace.emit(
             "retrieval.document.selected",
@@ -8893,8 +8680,7 @@ class RAGSession:
             ),
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         if selection is not None:
             self._verify_source_paths((selection.path,))
         return selection

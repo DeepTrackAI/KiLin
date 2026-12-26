@@ -32,6 +32,7 @@ from kilin.project_type import (
     project_type,
 )
 from kilin.retrievals import DocumentSelection
+from kilin.source_views import SourceScope
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 from tests.kilin._llm_fakes import fake_chat
@@ -683,10 +684,9 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 session.ask("Question", use_router=False)
         self.assertEqual(scope.call_args.args[2],
                          (Path("one.py"), Path("two.py")))
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope"],
-                         (Path("one.py"),))
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "restricted")
+        self.assertEqual(
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope("restricted", (Path("one.py"),)))
 
     def test_document_answer_keeps_document_metadata(self) -> None:
         """Retain selected-document provenance and answer parameters."""

@@ -23,6 +23,7 @@ from kilin import rag
 from kilin.chunking import Chunk
 from kilin.project_type import project_type
 from kilin.repository import build_repository_manifest
+from kilin.source_views import SourceScope
 from kilin.tools import ToolRequest
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _intent, _session,
@@ -112,10 +113,10 @@ class TestRAGSourceCoverage(unittest.TestCase):
                     ):
                         answer = session.ask(question, use_router=False)
                 options = mocks.retrieve.call_args.kwargs
-                self.assertEqual(options["scope"], scope)
+                self.assertEqual(
+                    options["view"].operation.scope,
+                    SourceScope("restricted" if scope else "project", scope))
                 self.assertEqual(options["source_limits"].coverage, mode)
-                self.assertEqual(options["scope_mode"],
-                                 "restricted" if scope else "project")
                 data = session.turns[-1].parameters["coverage"]
                 self.assertEqual(data["mode"], mode)
                 self.assertEqual(data.get("specified_source_count", 0), count)

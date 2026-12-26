@@ -28,6 +28,7 @@ from kilin.retrievals.source_cards.index import (
     SourceCardVector,
     SourceCardVectorIndex,
 )
+from kilin.source_views import SourceScope
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import _answer_patches, _intent
 from tests.kilin.retrievals._support import chunk
@@ -251,21 +252,23 @@ class TestSourceFirstRAG(unittest.TestCase):
 
     def test_card_metadata_for_described_documents(self):
         session = fixtures._session()
-        card = SimpleNamespace(
-            path=Path("a.pdf"),
-            metadata=(("title", "BRAPH: graph software"), ("year", "2017")),
-        )
+        session.chunks = [chunk("a", path="a.pdf"), chunk("b", path="b.pdf")]
+        metadata = (("title", "BRAPH: graph software"), ("year", "2017"))
         session.source_cards = SimpleNamespace(records=(
-            SimpleNamespace(result=SimpleNamespace(card=card)),
+            *(SimpleNamespace(result=SimpleNamespace(card=SimpleNamespace(
+                path=Path(path), metadata=metadata)))
+              for path in ("a.pdf", "b.pdf")),
             SimpleNamespace(result=SimpleNamespace(card=None)),
         ))
+        # Only documents that the operation can choose are described.
+        view = session.source_view(
+            scope=SourceScope("restricted", (Path("a.pdf"),)))
         self.assertEqual(
-            session._card_metadata(),
-            {Path("a.pdf"): {"title": "BRAPH: graph software",
-                             "year": "2017"}},
+            session._card_metadata(view=view),
+            {Path("a.pdf"): dict(metadata)},
         )
         session.source_cards = None
-        self.assertEqual(session._card_metadata(), {})
+        self.assertEqual(session._card_metadata(view=view), {})
 
     def test_card_fields_for_tools(self):
         session = fixtures._session()

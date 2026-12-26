@@ -16,9 +16,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import (
-    DEFAULT, MagicMock, Mock, PropertyMock, patch, sentinel,
-)
+from unittest.mock import DEFAULT, MagicMock, Mock, PropertyMock, patch
 from kilin import rag
 from kilin._source_manifest import (
     AcceptedOrganization, OrganizationIdentity, SourceManifest, SourceRole,
@@ -36,7 +34,9 @@ from kilin.project_type import (
     RETRIEVAL_MODE_SEARCH,
     project_type,
 )
-from kilin.retrievals import ContextExpansionPlan, build_lexical_index
+from kilin.retrievals import (
+    ContextExpansionPlan, LexicalIndex, build_lexical_index,
+)
 from kilin.retrievals._scope import rank_members
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.source_cards.index import (
@@ -47,7 +47,9 @@ from kilin.source_eligibility import document_candidate
 from kilin.source_manifest import (
     SourceManifestInspection, SourceManifestSnapshot,
 )
-from kilin.source_views import SourceFileState, SourceInventory
+from kilin.source_views import (
+    SourceFileState, SourceInventory, SourcePolicy, SourceScope,
+)
 from kilin.tools import ToolResult, ToolUse
 from kilin.trace_logging import NullTraceLogger
 from tests.kilin._answering_support import _FakeChat
@@ -194,6 +196,16 @@ class _Session(rag.RAGSession):
             indexed.update(item.path for item in search.return_value)
         return _accepted_sources(dict.fromkeys(indexed, True))
 
+    def _retrieve(self, question, retrieval_count=None, *, view=None,
+                  scope_mode="project", scope=(), lookup=False, **options):
+        """Search in the view of a scope, if the test gives no view."""
+        if view is None:
+            view = self.source_view(
+                SourcePolicy("lookup" if lookup else "document"),
+                SourceScope(scope_mode, tuple(scope)))
+        return super()._retrieve(
+            question, retrieval_count, view=view, **options)
+
     def _index_generation(self):
         """Return the generation of ``_accepted_sources()``."""
         return super()._index_generation() if self._has_folder() else "b" * 64
@@ -278,8 +290,8 @@ def _session(root: Path | None = None) -> rag.RAGSession:
     session._router_session = None
     session.chunks = []
     session.indexes = SimpleNamespace(
-        semantic=sentinel.semantic_index,
-        lexical=sentinel.lexical_index,
+        semantic=rag.SemanticIndex((), ()),
+        lexical=LexicalIndex((), (), {}),
         code_graph=CodeGraph((), ()),
         fingerprint="index-fingerprint",
     )

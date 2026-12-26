@@ -22,7 +22,7 @@ import kilin
 from kilin import rag
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
-from kilin.source_views import SourceViewConflict
+from kilin.source_views import SourceScope, SourceViewConflict
 from kilin.tools import EarlierTurn, ToolRequest
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _intent, _session, _turn, _type_config,
@@ -158,18 +158,15 @@ class TestRAGAuthorScope(unittest.TestCase):
                 scope.assert_called_once()
                 self.assertIs(scope.call_args.kwargs["authors"],
                               not prefer_code)
-                options = mocks.retrieve.call_args.kwargs
+                view = mocks.retrieve.call_args.kwargs["view"]
                 self.assertEqual(
-                    options["scope_mode"],
-                    "project" if prefer_code else "restricted",
-                )
-                self.assertEqual(tuple(options["scope"]),
-                                 () if prefer_code else (self.model_doc,))
-                self.assertIn(path, options["view"].evidence)
+                    view.operation.scope, SourceScope() if prefer_code
+                    else SourceScope("restricted", (self.model_doc,)))
+                self.assertIn(path, view.evidence)
                 self.assertEqual(session.turns[-1].evidence[0].path, path)
                 mocks.retrieve.assert_called_once()
 
-    def test_fallback_followup_uses_recorded_evidence(self):
+    def test_followup_uses_recorded_evidence(self):
         session = _session()
         session.chunks = self.session.chunks
         session.turns = [_turn(
@@ -185,10 +182,9 @@ class TestRAGAuthorScope(unittest.TestCase):
             )
             with patch.object(rag, "resolve_documents", wraps=real_scope):
                 session.ask("How does it handle errors?", use_router=False)
-        self.assertEqual(tuple(mocks.retrieve.call_args.kwargs["scope"]),
-                         (self.hub,))
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "restricted")
+        self.assertEqual(
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope("restricted", (self.hub,)))
         self.assertEqual(session.turns[-1].evidence[0].path, self.hub)
 
 

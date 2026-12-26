@@ -21,6 +21,7 @@ from kilin.answering import RouteDecision
 from kilin.retrievals.evidence_budget import (
     EvidenceLimits, evidence_tokens,
 )
+from kilin.source_views import SourceScope
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import (
     _answer_patches,
@@ -77,11 +78,9 @@ class TestSourceFirstBudget(unittest.TestCase):
                     "framework?", use_router=False,
                 )
         self.assertEqual(
-            mocks.retrieve.call_args.kwargs["scope"],
-            (Path("new.pdf"), Path("old.pdf")),
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope("restricted", (Path("new.pdf"), Path("old.pdf"))),
         )
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "restricted")
         self.assertEqual(session.chat_session.reply.call_count, 1)
 
     def test_oversized_chunks_do_not_bypass_expansion_budget(self):
@@ -162,10 +161,8 @@ class TestSourceFirstBudget(unittest.TestCase):
                     "Summarize all papers", use_router=False
                 )
         self.assertEqual(
-            mocks.retrieve.call_args.kwargs["scope"], ()
-        )
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "project")
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope())
         self.assertIn("1 of 2 requested sources", answer)
 
     def test_bounded_answer_does_not_claim_exhaustive_coverage(self):
