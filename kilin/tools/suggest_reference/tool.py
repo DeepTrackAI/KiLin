@@ -840,7 +840,7 @@ def run(
         request.question, getattr(context, "ask_router", None)
     )
     if name:
-        summary["name"] = name
+        summary["subject"] = name
     summary["statement"] = statement
     if len(_words(statement)) < _config.MIN_WORDS:
         context.done("No statement", evidence_count=0)

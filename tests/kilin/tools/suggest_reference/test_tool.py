@@ -398,7 +398,9 @@ class TestSuggestReferenceRun(unittest.TestCase):
             question="which paper should I cite for BRAPH2?"
         )
         context.ask_router.assert_not_called()
-        self.assertEqual(result.summary["name"], "BRAPH2")
+        # The saved record names the tool, as for every other question.
+        self.assertEqual(result.summary["name"], "suggest_reference")
+        self.assertEqual(result.summary["subject"], "BRAPH2")
         statement = (
             "BRAPH2 (BRAPH 2) was introduced (first presented) in this work."
         )
