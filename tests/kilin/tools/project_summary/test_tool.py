@@ -183,6 +183,61 @@ class TestRun(ProjectReportFixture):
         prompts = [c.args[1] for c in context.ask_model.call_args_list]
         self.assertEqual(sum("Condense" in p for p in prompts), 2)
 
+    def test_model_that_stops_while_writing(self) -> None:
+        def model(system, prompt, tokens):
+            if "Document [3]" in prompt:
+                return "<think>What is it?</think>"
+            if "Document [" in prompt:
+                return _model(system, prompt, tokens)
+            raise RuntimeError("model stopped")
+
+        result, _ = self._run(model=model)
+        self.assertEqual(result.summary["failed"], [3])
+        self.assertTrue(result.answer.startswith("# Lab Overview\n"))
+        self.assertIn("## Themes\n\n(This section could not be written.)",
+                      result.answer)
+        for problem in ("- Themes: model stopped",
+                        "- Start Here: model stopped",
+                        "- headline: model stopped"):
+            self.assertIn(problem, result.answer)
+        self.assertIn("**Study A (G1)**: U-Net [1]", result.answer)
+
+    def test_supplement_belongs_to_its_document(self) -> None:
+        def model(system, prompt, tokens):
+            if "Logical document G1" in prompt:
+                return ("NOTE 1: Segments nuclei [1].\nCHECK A: UNCLEAR\n"
+                        "QUOTE A: NONE\nCHECK B: UNCLEAR\nQUOTE B: NONE")
+            return _model(system, prompt, tokens)
+
+        self.chunks.append(chunk("s", "Extra images.", path="extra.md"))
+        result, context = self._run(
+            model=model, links=(("extra.md", "a.md", "supplement_to"),),
+            roles={"extra.md": "supplementary"},
+            related_evidence=("supplement_to",),
+        )
+        prompts = [c.args[1] for c in context.ask_model.call_args_list]
+        self.assertIn("Extra images.", prompts[0])
+        self.assertIn("3 of 3 selected logical groups", result.answer)
+        self.assertRegex(result.answer, r"- G1: `a\.md`: .*; `extra\.md`: ")
+        self.assertEqual(
+            result.summary["member_coverage"][0]["members"][1]["path"],
+            "extra.md",
+        )
+
+    def test_many_unclear_checks(self) -> None:
+        self.chunks = [chunk(str(n), f"Paper {n}.", path=f"{n:02}.md")
+                       for n in range(1, 13)]
+        result, _ = self._run(model=lambda *_: "nothing to say")
+        self.assertEqual(len(result.summary["uncertain_checks"]), 24)
+        self.assertIn("24 unresolved evidence check(s)", result.answer)
+        self.assertIn("14 more", result.answer)
+
+    def test_document_that_is_not_there(self) -> None:
+        result, context = self._run("write a lab overview of missing.md")
+        self.assertIn("missing.md", result.answer)
+        self.assertIn("source_resolution", result.summary)
+        context.ask_model.assert_not_called()
+
     def test_headline_and_coverage(self) -> None:
         (self.templates / "lab_overview.md").write_text(LAB.replace(
             "## Themes (3-40 words)", "## Themes (3-40 words, all documents)"

@@ -11,9 +11,10 @@ internet. Unknown and malformed metadata must leave search links intact.
 
 from __future__ import annotations
 
+from io import BytesIO
 from unittest import TestCase
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
 from kilin.tools.reference_check import _resolution as resolution
@@ -241,6 +242,31 @@ class TestOfflineReferenceLinks(TestCase):
                 )
         opener.assert_not_called()
 
+    def test_answers_are_bounded_json_objects(self) -> None:
+        for body, message in (
+            (b'{"message": 1}', None), (b"[1]", "Invalid"),
+            (b" " * (resolution._RESPONSE_LIMIT + 1), "too large"),
+        ):
+            with self.subTest(message=message), patch.object(
+                resolution, "build_opener"
+            ) as opener:
+                opened = opener.return_value.open
+                opened.return_value.__enter__.return_value = BytesIO(body)
+                arguments = (
+                    "https://api.crossref.org/works?q=x",
+                    "https://api.crossref.org",
+                    resolution.LookupPermission((1,)),
+                )
+                if message is None:
+                    self.assertEqual(
+                        resolution._json_request(*arguments), {"message": 1}
+                    )
+                    self.assertEqual(opened.call_args.kwargs,
+                                     {"timeout": resolution._TIMEOUT})
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        resolution._json_request(*arguments)
+
     def test_redirects_are_not_followed(self) -> None:
         handler = resolution._NoRedirect()
         self.assertIsNone(handler.redirect_request(
@@ -414,6 +440,28 @@ class TestOnlineReferenceResolution(TestCase):
                     )[4]
                 self.assertEqual(link.kind, "search")
                 self.assertEqual(request.call_count, 1)
+
+    def test_malformed_record_remains_search(self) -> None:
+        for change in (
+            {"title": "Tracking individual particles with microscopy"},
+            {"title": []}, {"title": ["Tracking particles"]},
+            {"author": "Smith"}, {"author": ["Smith"]}, {"author": []},
+            {"published": "2020"}, {"published": {"date-parts": [[]]}},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(resolution._matches(ENTRY, WORK | change))
+        self.assertTrue(resolution._matches(ENTRY, WORK))
+
+    def test_too_many_requests_end_the_lookup(self) -> None:
+        busy = HTTPError("https://api.crossref.org", 429, "busy", {}, None)
+        with patch.object(
+            resolution, "_json_request", side_effect=busy
+        ) as request:
+            links = resolution.resolve_links(
+                {4: ENTRY, 5: ENTRY}, resolution.LookupPermission((4, 5))
+            )
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual({link.kind for link in links.values()}, {"search"})
 
     def test_http_failure_keeps_offline_link(self) -> None:
         with patch.object(

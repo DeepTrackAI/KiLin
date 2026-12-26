@@ -60,6 +60,40 @@ class TestRewrites(WritingCheckFixture):
         self.assertEqual(result.answer,
                          "Line 2 of draft.tex holds no prose to rewrite.")
 
+    def test_rewrite_of_an_unclear_document(self) -> None:
+        files = ("draft.tex", "notes.tex")
+        (self.root / "sources" / "notes.tex").write_text(
+            "\\section{Notes}\nWe tracks cells.\n", encoding="utf-8"
+        )
+        context = self._context(
+            chunks=[chunk(name, "text", path=name) for name in files],
+            source_files=lambda: dict.fromkeys(map(Path, files), 1),
+        )
+        for question, name in (
+            ("rephrase line 6", "draft.tex"),
+            ("rephrase line 6 of missing.tex", "missing.tex"),
+        ):
+            with self.subTest(question=question):
+                result, _ = self._run(question, context)
+                self.assertIn(name, result.answer)
+                self.assertEqual(result.evidence, ())
+        context.ask_model.assert_not_called()
+        context.choose = lambda question, options: 0
+        result, _ = self._run("rephrase line 6", context)
+        self.assertIn("**Rewriting line 6 of draft.tex**", result.answer)
+
+    def test_document_that_was_removed(self) -> None:
+        earlier = (EarlierTurn(
+            1, "check the grammar of old.tex", paths=(Path("old.tex"),),
+            answer="**Writing check of old.tex** (the whole document)",
+        ),)
+        result, context = self._run(
+            "suggest a better phrasing for line 6", earlier=earlier
+        )
+        self.assertEqual(result.evidence, ())
+        self.assertNotIn("draft.tex", result.answer)
+        context.ask_model.assert_not_called()
+
     def test_failed_rewrite_does_not_claim_completion(self) -> None:
         """A failed model request must not report a successful rewrite.
 

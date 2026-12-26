@@ -27,6 +27,7 @@ from kilin.tools import writing_check as tool
 from kilin.tools._registry import TOOL_WRITING_CHECK
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.writing_check._support import (
+    DRAFT,
     WritingCheckFixture,
     _model,
 )
@@ -248,6 +249,50 @@ class TestWritingCheckRun(WritingCheckFixture):
             if "choice" in call.kwargs
         ]
         self.assertEqual(shown[0]["options"][-1], "The whole document")
+
+    def test_whole_document_instead_of_a_missing_section(self) -> None:
+        context = self._context(choose=lambda question, options: (
+            len(options) - 1
+        ))
+        result, _ = self._run("check the discussion section of draft.tex",
+                              context, level="grammar")
+        self.assertEqual(result.summary["scope"], "the whole document")
+        self.assertIn("“the the”", result.answer)
+        context.choose = lambda question, options: None
+        result, _ = self._run("check the discussion section of draft.tex",
+                              context)
+        self.assertIn("no section called", result.answer)
+
+    def test_findings_beyond_the_limit_stay_in_the_report(self) -> None:
+        result, _ = self._run("check the grammar and style of draft.tex",
+                              chat_findings=1)
+        self.assertIn("“the the” → “the”", result.answer)
+        self.assertNotIn("We tracked", result.answer)
+        self.assertRegex(result.answer, r"\b4 more\b")
+        report = (self.root / "outputs" / "draft_writing_check.md")
+        self.assertIn("We tracked", report.read_text(encoding="utf-8"))
+
+    def test_text_in_other_files_is_mentioned(self) -> None:
+        (self.root / "sources" / "draft.tex").write_text(DRAFT.replace(
+            "\\section{Results}", "\\input{methods}\n\\section{Results}"
+        ), encoding="utf-8")
+        result, _ = self._run("check the grammar of draft.tex")
+        self.assertIn("“the the”", result.answer)
+        self.assertIn("only this selected file was checked", result.answer)
+
+    def test_file_that_cannot_be_opened(self) -> None:
+        (self.root / "sources" / "draft.docx").write_bytes(b"no Word file")
+        context = self._context(
+            chunks=[chunk("w", "Methods", path="draft.docx")],
+            source_files=lambda: {Path("draft.docx"): 1},
+        )
+        for question in ("check the grammar of draft.docx",
+                         "rephrase line 1 of draft.docx"):
+            with self.subTest(question=question):
+                result, _ = self._run(question, context)
+                self.assertIn("draft.docx", result.answer)
+                self.assertEqual(result.evidence, ())
+        context.ask_model.assert_not_called()
 
     def test_document_without_sections(self) -> None:
         (self.root / "sources" / "notes.txt").write_text(
