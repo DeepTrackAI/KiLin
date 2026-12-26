@@ -211,7 +211,11 @@ FORMAT: Final[re.Pattern[str]] = re.compile(
     r"|paragraph|report)|in (?:german|english|french|italian|spanish"
     r"|swedish|chinese|simple words|plain english|detail)|briefly"
     r"|for (?:my|our|the|a) (?:supervisor|colleagues?|boss|team"
-    r"|co-authors?|minutes|report)|(?:email|mail|letter|note) to \w+)\b", _I)
+    r"|co-authors?|minutes|report)|(?:email|mail|letter|note) to \w+)\b"
+    # "Summarize this chat for Jonas": the name is no topic.
+    r"|(?:(?<=chat )|(?<=conversation )|(?<=discussion )|(?<=project )"
+    r"|(?<=session ))for (?-i:[A-Z][\w-]*(?: (?:and )?[A-Z][\w-]*)*)[.?!]*$",
+    _I)
 # The beginning of a request for a new text: "Write a paragraph about ...", but
 # not "Write down what we decided".
 WRITES: Final[re.Pattern[str]] = re.compile(
@@ -298,10 +302,11 @@ NOT_SETTLED: Final[tuple[re.Pattern[str], ...]] = tuple(
         r"|couldn't|can't|cannot|did not|didn't|haven't|have not)(?: yet)? "
         r"(?:answer|find|resolve|settle|clarify)",
     ))
-# "What do we still have to decide?".
+# "What do we still have to decide?", "What did we still want to discuss?".
 STILL_TO_DO: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:do|have) {_WHO} still (?:need|have) to\b|\b{_WHO} still "
-    r"(?:need|have) to (?:decide|clarify|answer|settle|discuss)\b", _I)
+    rf"\b(?:did|do|have) {_WHO} still (?:have|need|want) to\b|\b{_WHO} still "
+    r"(?:have|need|want(?:ed)?) to (?:decide|clarify|answer|settle|discuss)"
+    r"\b", _I)
 # "What haven't we answered?", "Which questions are open?".
 NOT_DONE: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:haven't|didn't|have {_WHO} not|did {_WHO} not|have {_WHO} "
@@ -397,7 +402,8 @@ FRAME: Final[frozenset[str]] = frozenset("""
     touched come came up go went gone through cover covered answer answered
     advise advised note noted argument arguments reason reasons plan planned
     want wanted prefer preferred ended using taking use list show give repeat
-    recap summarize summarise summary sum collect write name remind recall
+    bring brought raise raised recap summarize summarise summary sum collect
+    write name remind recall
     back overview outline wrap make prepare draft get see short brief quick
     chat chats conversation conversations session project projects far until
     till date today moment time yesterday week morning afternoon day recently

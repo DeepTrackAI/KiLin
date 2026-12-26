@@ -39,6 +39,7 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "What have we discussed so far in this project?": PROJECT,
             "What have we discussed in all chats?": PROJECT,
             "What have we discussed in the other chats?": OTHER_CHATS,
+            "What did we bring up in the other chats?": OTHER_CHATS,
             "Topics in this chat?": THIS_CHAT,
             "What was our discussion about?": THIS_CHAT,
             "What have we done so far?": THIS_CHAT,
@@ -64,6 +65,8 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "What haven't we discussed yet?": THIS_CHAT,
             "What haven\u2019t we discussed yet?": THIS_CHAT,
             "What do we still have to decide?": THIS_CHAT,
+            "What did we still want to settle?": THIS_CHAT,
+            "What do we still want to discuss?": THIS_CHAT,
             "Open points in this chat?": THIS_CHAT,
             "Which of my questions are not answered?": THIS_CHAT,
             "Which of our questions are open?": THIS_CHAT,
@@ -78,6 +81,9 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "Summarize our conversations in this project.": PROJECT,
             "Summarize the other chats.": OTHER_CHATS,
             "Summarize what we decided.": THIS_CHAT,
+            "Summarize this chat for Jonas.": THIS_CHAT,
+            "Write a summary of our chat for Anna Berg and Lee.": THIS_CHAT,
+            "Recap what we discussed in this project for Prof. Berg.": PROJECT,
             "Summarize our decisions.": THIS_CHAT,
             "Write a summary of this chat.": THIS_CHAT,
         })
@@ -138,6 +144,11 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             ("Which laser did we choose", "laser", "laser"),
             ("Why our choice of the laser?", "laser", "laser"),
             ("Summarize what we said about the laser.", "laser", "laser"),
+            ("What did we decide for Germany?", "Germany", "Germany"),
+            ("What did we still want to settle about the laser?", "laser",
+             "laser"),
+            ("Which questions did we raise about the laser?", "laser",
+             "laser"),
             ("Summarize our discussion of the laser in this chat.", "laser",
              "laser"),
             ("What did we say about Smith's-type lenses?",
@@ -209,6 +220,7 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
             "What did we decide about the laser? Answer in one sentence.",
             "Summarize this chat as a table.",
             "Did we discuss the laser in detail?",
+            "Summarize this chat for Jonas.",
         ):
             with self.subTest(message=message):
                 self.assertTrue(about_chat(message).formatted)
