@@ -15,9 +15,91 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
 _HTML = Path(__file__).resolve().parents[3] / "kilin/gui/web/index.html"
+
+
+class TestMemoryInThePage(PageFixture):
+
+    def test_policy_is_shown_changed_and_saved(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+asked("requestProjectBehavior");
+click("open-models");
+click('.settings-tab[data-tab="memory"]');
+assert.equal(asked("requestProjectBehavior").length, 1);
+send("project_behavior", E.project_behavior);
+const { values } = E.project_behavior.behavior.memory;
+const fields = () => [at("memory-enabled").checked,
+  at("memory-questions").value, at("memory-answers").value,
+  at("memory-exclude-disliked").checked,
+  Number(at("memory-max-hits").value), Number(at("memory-max-tokens").value)];
+const saved = [values.enabled, values.questions, values.answers,
+  values.exclude_disliked_answers, values.max_hits, values.max_tokens];
+assert.deepEqual(fields(), saved);
+enter("memory-max-hits", "3");
+click("save-memory-policy");
+const [request] = asked("saveProjectBehavior");
+assert.deepEqual(request.slice(0, 3), [E.opened.project, "memory", ""]);
+assert.deepEqual(JSON.parse(request[3]), { ...values, max_hits: 3 });
+assert.equal(request[4], E.project_behavior.behavior.revision);
+assert.equal(text("memory-policy-status"), "Saving…");
+""")
+
+    def test_index_is_brought_up_to_date(self) -> None:
+        self.page(r"""
+const { project } = E.opened;
+send("opened", E.opened);
+send("project_behavior", E.project_behavior);
+send("memory_status", E.memory_status);
+assert.match(text("memory-index-status"), /^No memory index yet/);
+for (const [event, data, status] of [
+  ["memory_synced", { changed: true, embedded_count: 3 }, /3 new embeddings/],
+  ["memory_synced", { changed: false }, /already current/],
+  ["memory_sync_failed", { message: "No memory." }, /^No memory\.$/],
+]) {
+  click("sync-memory-index");
+  assert.deepEqual(asked("syncConversationMemory"), [[project]]);
+  send("memory_sync_started", { project });
+  assert.deepEqual([busy, text("memory-index-status")],
+    [true, "Updating conversation memory…"]);
+  // The result of another project is not shown here.
+  send(event, { ...data, project: "/another" });
+  assert.equal(busy, true);
+  send(event, { ...data, project });
+  assert.equal(busy, false);
+  assert.match(text("memory-index-status"), status);
+}
+""")
+
+    def test_rating_and_used_memories_stand_in_the_row_of_a_message(self):
+        """What an answer used is folded, below the answer and not in it."""
+
+        self.page(r"""
+const [turn] = E.opened.turns;
+const uuid = turn.conversation_turn_uuid;
+const reference = { turn_uuid: "a", role: "user", origins: [{
+  conversation_id: E.opened.active_conversation_id, turn_number: 1 }] };
+send("opened", { ...E.opened, turns: [{ ...turn, parameters: {
+  ...turn.parameters, memory_references: [reference] } }] });
+send("conversation_feedback", { ...E.conversation_feedback, entries: {
+  [uuid]: { assistant: { reaction: "liked" } } } });
+const [element] = at("conversation").children;
+const row = element.children.at(-1);
+assert.ok(row.classList.contains("message-actions"));
+const pressed = row.querySelectorAll(".message-feedback").map((button) => [
+  button.getAttribute("aria-pressed"),
+  button.classList.contains("feedback-active")]);
+assert.deepEqual(pressed, [["true", true], ["false", false]]);
+const used = row.querySelector(".memory-provenance-wrapper");
+assert.equal(used.hidden, true);
+assert.equal(element.querySelector(".answer-message").contains(used), false);
+click(row.querySelector(".memory-toggle"));
+assert.equal(used.hidden, false);
+assert.match(text(used), /Turn 1 — Question/);
+""")
 
 
 class TestConversationMemoryFrontend(unittest.TestCase):
@@ -29,26 +111,6 @@ class TestConversationMemoryFrontend(unittest.TestCase):
 
         cls.source = _WEB.read_text(encoding="utf-8")
         cls.html = _HTML.read_text(encoding="utf-8")
-
-    def test_settings_and_protocol_contracts(self) -> None:
-        """Ensure visible fields and engine events retain their exact IDs."""
-
-        for name in (
-            "memory-enabled", "memory-questions", "memory-answers",
-            "memory-max-hits", "memory-max-tokens",
-            "memory-exclude-disliked", "save-memory-policy",
-            "reset-memory-policy", "sync-memory-index",
-            "memory-index-status",
-        ):
-            self.assertIn(f'id="{name}"', self.html)
-        for event in (
-            "conversation_feedback", "message_feedback", "memory_status",
-            "memory_sync_started", "memory_synced", "memory_sync_failed",
-        ):
-            self.assertIn(f'data.event === "{event}"', self.source)
-        self.assertIn('"Earlier conversation memory (not source evidence)"',
-                      self.source)
-        self.assertIn('"intent_memory"', self.source)
 
     def test_selected_feedback_icons_are_filled(self) -> None:
         """Use filled icons only for feedback confirmed as selected."""
@@ -63,10 +125,6 @@ class TestConversationMemoryFrontend(unittest.TestCase):
             "fill: none;",
             styles,
         )
-        self.assertIn('button.classList.toggle("feedback-active", active)',
-                      self.source)
-        self.assertIn('button.setAttribute("aria-pressed", String(active))',
-                      self.source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_feedback_save_and_correlated_acknowledgement(self) -> None:

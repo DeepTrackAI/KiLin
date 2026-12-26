@@ -16,34 +16,46 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
-_HTML = _WEB.with_name("index.html")
-_CSS = _WEB.with_name("styles.css")
+
+
+class TestMemoryMessagesInThePage(PageFixture):
+
+    def test_messages_are_paged_and_excluded(self) -> None:
+        self.page(r"""
+const { project } = E.opened;
+send("opened", E.opened);
+click("open-models");
+click('.settings-tab[data-tab="memory"]');
+assert.deepEqual(asked("requestMemoryMessages"), [[project, 0]]);
+const [message] = E.memory_messages.messages;
+const answered = (more) => send("memory_messages", { ...E.memory_messages,
+  messages: [{ ...message, preview: "What is <b>new</b>?" }], ...more });
+answered({ total: 120 });
+assert.match(text("memory-messages-status"), /^Showing 1–1 of 120/);
+const list = at("memory-messages-list");
+assert.match(text(list), /What is <b>new<\/b>\?/);
+assert.deepEqual([at("memory-previous").disabled, at("memory-next").disabled],
+  [true, false]);
+click("memory-next");
+const [[, offset]] = asked("requestMemoryMessages");
+assert.ok(offset > 0);
+answered({ total: 120, offset });
+assert.equal(at("memory-previous").disabled, false);
+click(list.querySelector("button"));
+const [[request]] = asked("setMemoryExclusion");
+const { turn_uuid, role, excluded } = JSON.parse(request);
+assert.deepEqual([turn_uuid, role, excluded],
+  [message.turn_uuid, message.role, true]);
+""")
 
 
 class TestMemoryManagementFrontend(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = _WEB.read_text(encoding="utf-8")
-
-    def test_controls_events_and_safe_dom_contract(self):
-        html = _HTML.read_text(encoding="utf-8")
-        css = _CSS.read_text(encoding="utf-8")
-        for identifier in (
-            "memory-messages-status", "memory-messages-list",
-            "memory-previous", "memory-next",
-        ):
-            self.assertIn(f'id="{identifier}"', html)
-        for event in ("memory_messages", "memory_exclusion"):
-            self.assertIn(f'data.event === "{event}"', self.source)
-        for slot in ("requestMemoryMessages", "setMemoryExclusion"):
-            self.assertIn(f"bridge.{slot}(", self.source)
-        self.assertIn(".memory-messages-list", css)
-        rendering = extract_function(self.source, "renderMemoryMessages")
-        self.assertNotIn("innerHTML", rendering)
-        self.assertIn("title.textContent", rendering)
-        self.assertIn("preview.textContent", rendering)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
     def test_render_navigation_exclusion_acknowledgement_and_scope(self):

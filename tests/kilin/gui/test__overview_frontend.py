@@ -20,6 +20,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -91,6 +92,62 @@ const turn = (index) => {
   input.checked = !input.checked; input.handlers.change();
 };
 """
+
+
+class TestOverviewFollowsThePage(PageFixture):
+
+    def test_overview_closes_when_a_chat_is_shown(self) -> None:
+        self.page(r"""
+const [chat] = E.opened.conversations;
+const conversations = [chat, { ...chat, conversation_id: "other",
+  name: "Other" }];
+const opened = { ...E.opened, conversations };
+const item = (name) => page.querySelectorAll(".conversation-item").find(
+  (one) => text(one) === name);
+const isOpen = () => shell.classList.contains("overview-open");
+const closes = (show) => {
+  click("open-overview");
+  assert.ok(isOpen());
+  show();
+  assert.equal(isOpen(), false, String(show));
+};
+send("opened", opened);
+closes(() => send("opened", opened));
+closes(() => send("conversation_opened", opened));
+// The chat on screen, also at one of its messages.
+closes(() => click(item(chat.name)));
+closes(() => openMemoryOrigin({ conversation_id: chat.conversation_id,
+  turn_number: 1 }, true));
+// Another chat that is read during an answer, and the way back.
+enter("question", "Why not?");
+click("send");
+closes(() => {
+  click(item("Other"));
+  send("conversation_viewed", { conversation_id: "other", turns: [] });
+});
+closes(() => click(item(chat.name)));
+send("answered", E.answered);
+send("opened", { ...opened, turns: [] });
+closes(() => click("new-chat"));
+""")
+
+    def test_overview_follows_the_chats_while_it_is_open(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+assert.deepEqual(asked("requestOverview"), []);
+click("open-overview");
+const [[request]] = asked("requestOverview");
+const { project, order } = JSON.parse(request);
+assert.equal(project, E.opened.project);
+assert.deepEqual(order,
+  E.opened.conversations.map((chat) => chat.conversation_id));
+send("conversations", E.conversations);
+assert.equal(asked("requestOverview").length, 1);
+setBusy(true);
+setBusy(false);
+settle();
+assert.equal(asked("requestOverview").length, 1);
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -263,30 +320,6 @@ class TestOverviewInThePage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
-
-    def test_showing_a_chat_closes_the_overview(self) -> None:
-        close = "globalThis.kilinOverviewPage?.hide();"
-        for name in ("openEmptyChat", "openMemoryOrigin",
-                     "showReadConversation", "returnToAnswer",
-                     "renderConversations"):
-            with self.subTest(function=name):
-                self.assertIn(close, extract_function(self.source, name))
-        for event in ("opened", "conversation_opened"):
-            with self.subTest(event=event):
-                start = self.source.index(f'data.event === "{event}"')
-                branch = self.source[start : self.source.index(
-                    "data.event ===", start + 1)]
-                # Before the page goes to an answer of that chat.
-                self.assertIn(close, branch)
-                if "highlightMemoryOrigin" in branch:
-                    self.assertLess(branch.index(close),
-                                    branch.index("highlightMemoryOrigin"))
-
-    def test_overview_follows_the_list_of_chats(self) -> None:
-        ask = "globalThis.kilinOverviewPage?.request();"
-        for name in ("setBusy", "renderConversations"):
-            with self.subTest(function=name):
-                self.assertIn(ask, extract_function(self.source, name))
 
     def test_page_has_the_overview_beside_the_chat(self) -> None:
         page = (_WEB / "index.html").read_text(encoding="utf-8")

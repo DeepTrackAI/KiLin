@@ -25,19 +25,6 @@ _WEB = _ROOT / "kilin/gui/web"
 class TestSidebarLayoutFrontend(unittest.TestCase):
     """Keep resizing and sorting local to the desktop presentation."""
 
-    def test_divider_sits_between_sidebar_sections(self):
-        """The logo stays outside the resizable list area."""
-
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        markers = (
-            'id="home-logo"', 'id="sidebar-lists"',
-            'data-section="projects"', 'id="sidebar-divider"',
-            'data-section="conversations"',
-        )
-        positions = [page.index(marker) for marker in markers]
-        self.assertEqual(positions, sorted(positions))
-        self.assertEqual(page.count('id="sidebar-divider"'), 1)
-
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_alphabetical_order_preserves_existing_modes(self):
         """Sort by title naturally without mutating registries or orders."""

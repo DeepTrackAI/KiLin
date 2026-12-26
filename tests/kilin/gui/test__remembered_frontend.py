@@ -16,9 +16,9 @@ import unittest
 
 from tests.kilin.gui._frontend_support import (
     PAGE_DOM,
-    extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -68,6 +68,49 @@ const notes = (node) => node.querySelectorAll(".remembered-note").map(
   (x) => [x.dataset.role, ...x.querySelectorAll("span").map(
     (label) => label.textContent)]);
 """
+
+
+class TestRememberedInTheRows(PageFixture):
+
+    def test_message_is_remembered_from_its_row(self) -> None:
+        """The outline has it then, and its icon takes it back."""
+
+        self.page(r"""
+send("opened", E.opened);
+const [[request]] = asked("requestOutline");
+send("outline", { ...E.outline, ...JSON.parse(request) });
+const icon = () => at(".message-remember");
+assert.equal(icon().title, "Remember this");
+click(icon());
+const [[change]] = asked("changeRemembered");
+const { operation, turn_uuid, role, request_id } = JSON.parse(change);
+assert.deepEqual([operation, turn_uuid, role],
+  ["remember", E.opened.turns[0].conversation_turn_uuid, "user"]);
+const entry = { conversation_id: E.opened.active_conversation_id, turn_uuid,
+  role, number: 1, question: 1, text: "What is RFE?", project: false };
+send("remembered", { project: E.opened.project, request_id, operation,
+  conversation_id: entry.conversation_id, remembered: [entry],
+  forgotten: [], revision: "next" });
+assert.match(text("outline-remembered-list"), /What is RFE\?/);
+assert.notEqual(icon().title, "Remember this");
+setBusy(true);
+assert.ok(icon().disabled);
+setBusy(false);
+click(icon());
+assert.equal(JSON.parse(asked("changeRemembered")[0][0]).operation, "forget");
+""")
+
+    def test_answer_says_what_it_was_asked_to_remember(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+enter("question", "Remember <b>that</b>.");
+click("send");
+send("answered", { ...E.answered, turn: { ...E.answered.turn, parameters: {
+  remembered: { shown: ["Always use <b>metres</b>."] } } } });
+const quote = at("conversation").children.at(-1).querySelector(
+  ".remembered-shown blockquote");
+assert.equal(quote.textContent, "Always use <b>metres</b>.");
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -242,29 +285,6 @@ class TestRememberedInThePage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
-
-    def test_icon_replaces_save_to_memory(self) -> None:
-        actions = extract_function(self.source, "appendFeedbackActions")
-        self.assertIn("kilinRemembered?.icon(turn, role)", actions)
-        for name, function in (
-            ("Save to memory", self.source), ('["save"', actions),
-        ):
-            self.assertNotIn(name, function)
-        # What an earlier version saved stays as it is.
-        self.assertIn("{ ...messageFeedback(turnUuid, role) }",
-                      extract_function(self.source, "setMessageFeedback"))
-
-    def test_page_follows_every_change(self) -> None:
-        self.assertIn("kilinRemembered?.refresh();", extract_function(
-            self.source, "refreshFeedbackControls"))
-        self.assertIn("kilinRemembered?.below(answer, turn);",
-                      extract_function(self.source, "renderAnswer"))
-        for event, call in (("answered", "show(data)"),
-                            ("remembered", "changed(data)")):
-            with self.subTest(event=event):
-                start = self.source.index(f'data.event === "{event}"')
-                self.assertIn(f"kilinRemembered?.{call};", self.source[
-                    start : self.source.index("data.event ===", start + 1)])
 
 
 if __name__ == "__main__":
