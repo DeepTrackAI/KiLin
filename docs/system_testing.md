@@ -225,8 +225,10 @@ comparison = experiment.compare()
 
 The default interaction policy remains `"strict"`. Diagnostic mode explicitly
 authorizes Continue for unmatched model plans and records unconsumed
-historical responses. An intervention abandons the remaining recorded
-responses for that question; these are never reused for another prompt.
+historical responses. If the user chose the quick answer in the recorded plan
+of the same tool, it chooses the quick answer again: the plan's scope or
+wording changed, not the user's choice. An intervention abandons the remaining
+recorded responses for that question; these are never reused for another prompt.
 
 Diagnostic mode also selects a recorded option whose label changed only in
 its trailing parenthesized annotation, such as a document's reason:

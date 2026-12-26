@@ -91,6 +91,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 10,
@@ -113,6 +114,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 10,
@@ -137,6 +139,7 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["attached_to"],
         "mode": "search",
         "strategy": "source_first",
         "max_sources": 10,

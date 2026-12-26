@@ -349,13 +349,18 @@ comparison semantics. Both arrays must refer to the enclosing type's
 relation vocabulary; unknown IDs, duplicates and non-array values are errors.
 Tool-backed intents must omit both fields, even if empty; their policies are
 tool-owned. `reference_check` and `suggest_reference` declare role and
-relation settings in their `tool` objects. The registered tool validates
+relation settings in their `tool` objects, and `find_fact` its relations.
+The registered tool validates
 identifier syntax and its optional policy callback is validated against
 the type vocabulary; project overrides additionally use the accepted
 manifest vocabulary. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
-reviewing ordinary search intents declare `supplement_to` for evidence and
-`bibliography_for` for lookup. Other intents default to empty arrays. These
+reviewing ordinary search intents declare `supplement_to` and the generic
+`attached_to` for evidence, and `bibliography_for` for lookup. The search
+intents of the other bundled types declare `attached_to`, their only
+dependency. A dependent file is not an independent candidate, so without its
+relation it is searched only when the question names it. Other intents default
+to empty arrays. These
 are validated configuration; ordinary search now expands the allowed
 one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its

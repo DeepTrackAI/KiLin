@@ -1207,7 +1207,9 @@ concrete consumer.
 source view before scanning or ranking. Explicit paper-oriented requests
 use independent current document anchors; literal physical lookups retain
 selected dependents, retained versions, and bibliography containers. No
-relationship expansion is implicit in these tools. Exact restrictions
+relationship expansion is implicit in these tools; `find_fact` also reads
+the files linked to its documents by the relations in its `related_evidence`
+setting, unless the question names a dependent file itself. Exact restrictions
 preserve selected but unindexed members as coverage omissions, not negative
 matches. Long-list exports validate their captured view after confirmation.
 

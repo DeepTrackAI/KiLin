@@ -255,6 +255,48 @@ class TestLiveSourceScope(unittest.TestCase):
         context.ask_model.assert_not_called()
         context.rank.assert_not_called()
 
+    def test_evidence_searches_include_attached_files(self):
+        """090 and 180: attached files were never searched.
+
+        calibration.txt is attached to draft.txt, methods.md to
+        observations.md.
+
+        """
+
+        self.edit(*(kilin.RelationEdit(path.as_posix(), self.a.as_posix(),
+                                       "attached_to")
+                    for path in (self.b, self.bib)))
+        self.refresh_state()
+        for name, intents in (
+            ("reviewing", ("question_answering", "compare_sources")),
+            ("literature", ("question_answering", "compare_sources",
+                            "report_generation")),
+            ("writing", ("grounded_writing", "research", "verification")),
+            ("code", ("code_explanation", "code_generation", "debugging")),
+            ("creative_brainstorming", (
+                "evidence_check", "research_context", "grounded_ideation")),
+            ("grounded_brainstorming", (
+                "evidence_check", "research_context", "grounded_ideation",
+                "cross_domain", "challenge_assumptions", "develop_idea")),
+        ):
+            for intent in intents:
+                config = kilin.project_type(name).intents[intent]
+                for question in (
+                    "What calibration checks did we discuss?",
+                    "What calibration checks does manuscript.md describe?",
+                ):
+                    with self.subTest(type=name, intent=intent,
+                                      question=question):
+                        view = self.session._ordinary_source_view(
+                            ToolRequest(question, question), config,
+                        )
+                        self.assertIn(self.b, view.evidence)
+                        self.assertEqual(
+                            self.si in view.evidence,
+                            name in ("reviewing", "literature", "writing"))
+                        self.assertNotIn(self.b, view.candidates)
+                        self.assertNotIn(self.bib, view.evidence)
+
     def test_group_reading_reports_missing_and_unindexed_members(self):
         from kilin.tools._shared.group_reading import choose_group
 

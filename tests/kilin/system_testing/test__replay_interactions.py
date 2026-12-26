@@ -27,11 +27,11 @@ class TestDiagnosticInteractionReplay(unittest.TestCase):
                 "details": [], "items": 4, "batches": 2,
                 "batches_to_run": 2, "quick_items": 1}
 
-    def recorded_plan(self, operation="model"):
+    def recorded_plan(self, operation="model", choice="continue"):
         """Return a correlated recorded proposal and approval."""
         proposal = dict(self.plan(operation), interaction_id="plan",
                         asked=True)
-        decision = {"interaction_id": "plan", "choice": "continue"}
+        decision = {"interaction_id": "plan", "choice": choice}
         return self.operation(
             SimpleNamespace(event_type="tool.plan.proposed",
                             details=proposal),
@@ -77,6 +77,59 @@ class TestDiagnosticInteractionReplay(unittest.TestCase):
                         "plan": self.plan("network")})
         with self.assertRaises(RuntimeError):
             replay.read_command()
+
+    def test_changed_plan_keeps_the_quick_answer(self):
+        """150 Q1: linked files change the scope, not the user's choice."""
+        changed = self.plan(scope="study_a.md (named in the question), "
+                                  "with linked supplement.md")
+        local, network = "model", "network"
+        for operation, recorded, live, expected in (
+            (local, "quick", dict(changed, quick_label="Quick"), "quick"),
+            # The app shows a plan without a label as "Quick sample".
+            (local, "quick", dict(changed, quick_label=""), "quick"),
+            (local, "continue", changed, "continue"),
+            (local, "quick", dict(changed, tool="batch_review"), "continue"),
+            (network, "quick", changed, "continue"),
+        ):
+            with self.subTest(operation=operation, recorded=recorded,
+                              live=live):
+                replay = InteractionReplay("diagnostic")
+                replay.begin(self.recorded_plan(operation, recorded))
+                replay.observe({"event": "answer_phase", "plan": live})
+                self.assertEqual(replay.read_command()["choice"], expected)
+                replay.finish()
+                (field, old, new), = replay.differences
+                self.assertEqual(field, "interaction.diagnostic")
+                self.assertEqual(len(old), 1)
+                self.assertEqual(new["response"]["choice"], expected)
+        strict = InteractionReplay()
+        strict.begin(self.recorded_plan(choice="quick"))
+        strict.observe({"event": "answer_phase", "plan": changed})
+        with self.assertRaisesRegex(RuntimeError, "scope or meaning"):
+            strict.read_command()
+
+    def test_quick_answer_survives_an_omitted_document_choice(self):
+        """The recorded plan counts when the question before it is gone."""
+        choice = {"interaction_id": "choice", "asked": True,
+                  "question": "Which paper?", "options": ["a.md", "b.md"],
+                  "allow_cancel": True}
+        plan = self.recorded_plan(choice="quick").matching(
+            "tool.plan.proposed", "tool.plan.decided")
+        replay = InteractionReplay("diagnostic")
+        replay.begin(self.operation(
+            SimpleNamespace(event_type="tool.choice.proposed",
+                            details=choice),
+            SimpleNamespace(event_type="tool.choice.decided",
+                            details={"interaction_id": "choice",
+                                     "selected_option": "a.md"}),
+            *plan,
+        ))
+        replay.observe({"event": "answer_phase",
+                        "plan": self.plan(scope="a.md")})
+        self.assertEqual(replay.read_command()["choice"], "quick")
+        replay.finish()
+        (_, old, _), = replay.differences
+        self.assertEqual(len(old), 2)
 
     def test_unmatched_network_and_option_remain_strict(self):
         """Never infer network approval or an arbitrary option."""
