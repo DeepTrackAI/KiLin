@@ -166,6 +166,11 @@ def read_source_card_policy(
     SourceCardPolicy
         Resolved core-owned indexing choice.
 
+    Raises
+    ------
+    ValueError
+        If the project type or a saved setting is invalid.
+
     """
 
     if not isinstance(project_type, ProjectType):

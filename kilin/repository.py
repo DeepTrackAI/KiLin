@@ -753,8 +753,8 @@ def build_repository_manifest(
     root = Path(repository_value).expanduser().resolve(strict=True)
     files: dict[str, dict[str, object]] = {}
     for relative in selected_value:
-        # The report is not trusted (issue 42): check every path before
-        # touching the file system, in both modes.
+        # The report is not trusted: check every path before touching the
+        # file system, in both modes.
         if not isinstance(relative, str) or not relative_posix_path(
             relative, portable=_WINDOWS_PATHS
         ):

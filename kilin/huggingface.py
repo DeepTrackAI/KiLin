@@ -300,13 +300,12 @@ def download_model(
 
     Notes
     -----
-    The identifier in this example is a placeholder. The Hub client determines
-    download behavior and may access the network. This wrapper does not load a
-    model or validate backend compatibility.
+    The Hub client determines download behavior and may access the network.
+    This wrapper does not load a model or validate backend compatibility.
 
     Examples
     --------
-    For an actual accessible repository identifier, permit a Hub download:
+    With the identifier of a model repository on the Hub:
 
     >>> import kilin
     >>> path = kilin.download_model("organization/model")

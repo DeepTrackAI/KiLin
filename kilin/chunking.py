@@ -211,12 +211,12 @@ def chunk_source_units(
         Token counter from the selected embedding model. Boundary selection
         assumes approximately monotonic token counts; see module notes.
     target_tokens: int, optional
-        Preferred split size from ``CHUNKING.TARGET_TOKENS`` (currently 500).
+        Preferred split size from ``CHUNKING.TARGET_TOKENS`` (500).
     max_tokens: int, optional
-        Largest chunk, from ``CHUNKING.MAX_TOKENS`` (currently 700).
+        Largest chunk, from ``CHUNKING.MAX_TOKENS`` (700).
     overlap_tokens: int, optional
         Maximum repeated tokens between adjacent chunks, from
-        ``CHUNKING.OVERLAP_TOKENS`` (currently 80).
+        ``CHUNKING.OVERLAP_TOKENS`` (80).
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each top-level source unit with ``current`` and ``total``.
         Defaults to ``None``.
@@ -233,8 +233,9 @@ def chunk_source_units(
 
     Notes
     -----
-    Identifiers now use an unambiguous JSON-array encoding instead of the
-    previous colon-separated encoding. Existing indexes must be rebuilt.
+    The identifier of a chunk is made from its text, location and labels,
+    so any other way to divide the sources makes other identifiers, and the
+    index is built again.
 
     """
 

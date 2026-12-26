@@ -12,9 +12,9 @@ Key Features
 
 Module Structure
 ----------------
-- `SourceSnapshot`: immutable session-local selection and file stamps.
-- `capture_snapshot`: capture a validated physical selection.
-- `verify_content`: verify selected file bytes against accepted digests.
+- ``SourceSnapshot``: immutable session-local selection and file stamps.
+- ``capture_snapshot``: capture a validated physical selection.
+- ``verify_content``: verify selected file bytes against accepted digests.
 
 Examples
 --------
