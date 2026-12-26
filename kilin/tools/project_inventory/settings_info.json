@@ -2,14 +2,14 @@
   "format": "settings-info-v1",
   "settings": {
     "max_listed": {
-      "title": "Maximum listed results",
-      "summary": "Caps the number of matches or items returned in a list.",
-      "description": "A lower cap produces shorter reports even when additional candidates exist in the source."
+      "title": "Maximum listed files",
+      "summary": "Caps how many files the answer lists by name.",
+      "description": "The counts always include all files."
     },
     "max_folders": {
       "title": "Maximum folders",
-      "summary": "Caps how many source folders the inventory lists.",
-      "description": "Shortens inventory output when a project contains many folders."
+      "summary": "Caps how many folders the answer lists.",
+      "description": "Folders are listed with their number of files, the largest first."
     }
   }
 }

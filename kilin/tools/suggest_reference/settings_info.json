@@ -2,59 +2,59 @@
   "format": "settings-info-v1",
   "settings": {
     "files": {
-      "title": "Maximum candidate files",
-      "summary": "Sets how many source files are selected for evaluation.",
-      "description": "Restricts the number of documents considered during candidate discovery."
+      "title": "Maximum judged papers",
+      "summary": "Caps how many papers of the project are judged.",
+      "description": "The model reads the papers that a search ranks best for the statement, and says whether they support it."
     },
     "passages": {
-      "title": "Passage count",
-      "summary": "Sets the number of evidence passages considered.",
-      "description": "Controls how many retrieved passages can contribute to the tool result."
+      "title": "Passages per paper",
+      "summary": "Caps how many passages of each paper are read.",
+      "description": "The passages that a search ranks best for the statement are read."
     },
     "passage_tokens": {
       "title": "Passage token budget",
-      "summary": "Limits tokens devoted to retrieved evidence passages.",
-      "description": "Constrains the amount of passage text supplied for model analysis."
+      "summary": "Limits how much of each paper is read.",
+      "description": "An estimate, in tokens, for all passages of one paper together."
     },
     "quick_files": {
-      "title": "Quick-pass files",
-      "summary": "Limits candidate files scanned in a quick pass.",
-      "description": "Bounds the initial candidate-source search."
+      "title": "Quick-version papers",
+      "summary": "Sets how many papers the quick version judges.",
+      "description": "It judges the best-ranked papers."
     },
     "confirmation": {
       "title": "Confirmation policy",
-      "summary": "Controls when user confirmation is required before a tool runs.",
-      "description": "Depending on the selected policy, the tool may ask before processing large or otherwise costly workloads."
+      "summary": "Controls when the tool shows its plan and asks before it runs.",
+      "description": "always asks each time, never does not ask, and when_large asks for plans above the large workload threshold. The question gives the expected time and offers the full run, a quick version or cancelling."
     },
     "large_batches": {
       "title": "Large workload threshold",
-      "summary": "Sets the batch threshold used by the confirmation policy.",
-      "description": "Used to decide whether a planned multi-batch operation is large enough to request confirmation."
+      "summary": "Sets how many papers may be judged without asking first.",
+      "description": "Used with the confirmation policy when_large: a plan with more papers is shown before it runs."
     },
     "discovery_strategy": {
       "title": "Discovery strategy",
-      "summary": "Selects the retrieval approach used to discover references.",
-      "description": "Changes how the tool identifies likely evidence-bearing documents."
+      "summary": "Selects how papers are found for the statement.",
+      "description": "hybrid ranks a paper by its best passage; source_first ranks the papers themselves, and uses their source cards too."
     },
     "discovery_tokens": {
       "title": "Discovery token budget",
-      "summary": "Sets the token budget for reference discovery.",
-      "description": "Limits the amount of retrieved context considered while searching for plausible references."
+      "summary": "Limits how much text source_first compares.",
+      "description": "An estimate, in tokens, for the passages that decide the ranking of the papers. The strategy hybrid does not use it."
     },
     "candidate_roles": {
       "title": "Publication roles",
-      "summary": "Accepted roles for independent publication candidates.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "summary": "Restricts which files can be suggested.",
+      "description": "Role identifiers of the project. Only a file with one of these roles is suggested. Empty permits all roles."
     },
     "evidence_roles": {
       "title": "Supporting source roles",
-      "summary": "Accepted roles for related scientific evidence.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "summary": "Restricts which files linked to a paper are read.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "related_evidence": {
-      "title": "Supporting relationships",
-      "summary": "One-hop relations permitting supporting passages.",
-      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
+      "title": "Supporting relations",
+      "summary": "Selects the linked files that can support the statement too.",
+      "description": "Relation identifiers of the project, such as supplement_to. Files linked to a paper in this way are read with it. Empty reads only the paper."
     }
   }
 }

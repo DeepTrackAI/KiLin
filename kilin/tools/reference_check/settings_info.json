@@ -3,93 +3,93 @@
   "settings": {
     "max_listed": {
       "title": "Maximum listed results",
-      "summary": "Caps the number of matches or items returned in a list.",
-      "description": "A lower cap produces shorter reports even when additional candidates exist in the source."
+      "summary": "Caps how many references and claims the chat lists of each kind.",
+      "description": "The saved report lists all of them."
     },
     "verify": {
-      "title": "Verify references",
-      "summary": "Controls whether reference evidence is independently checked.",
-      "description": "When enabled, the tool attempts to verify evidence rather than relying only on model-generated claims."
+      "title": "Check claims",
+      "summary": "Controls whether the model checks what the cited works say.",
+      "description": "When it is off, the tool only finds which references are in the project and where the paper cites them."
     },
     "passages": {
-      "title": "Passage count",
-      "summary": "Sets the number of evidence passages considered.",
-      "description": "Controls how many retrieved passages can contribute to the tool result."
+      "title": "Passages per claim",
+      "summary": "Caps how many passages of the cited work are read for a claim.",
+      "description": "The passages that a search ranks best for the claim are read."
     },
     "passage_tokens": {
       "title": "Passage token budget",
-      "summary": "Limits tokens devoted to retrieved evidence passages.",
-      "description": "Constrains the amount of passage text supplied for model analysis."
+      "summary": "Limits how much of the cited work is read for a claim.",
+      "description": "An estimate, in tokens, for all passages of one claim together."
     },
     "retry_passages": {
-      "title": "Retry passages",
-      "summary": "Sets passage count for an additional verification pass.",
-      "description": "An extended retrieval pass can look for more evidence when the initial reference check is inconclusive."
+      "title": "Second-look passages",
+      "summary": "Sets how many further passages a second look reads.",
+      "description": "A claim that comes out as not supported or not found is judged again with the next-ranked passages. Zero turns this off."
     },
     "focus_claims": {
-      "title": "Focus on claims",
-      "summary": "Prioritizes explicit claims for reference checking.",
-      "description": "Concentrates verification work on claims that need evidence."
+      "title": "Ask what each reference is cited for",
+      "summary": "Splits a sentence that cites several references before the search.",
+      "description": "The model first says what each reference is cited for. This only helps to find the passages; the sentence itself is judged."
     },
     "max_checked_claims": {
       "title": "Maximum checked claims",
-      "summary": "Caps the number of claims checked in one operation.",
-      "description": "Controls the maximum scope of claim-by-claim reference review."
+      "summary": "Caps how many claims one check judges.",
+      "description": "Later claims are reported as not checked. The calls that split a sentence and those of a second look do not count."
     },
     "quick_claims": {
-      "title": "Quick-pass claims",
-      "summary": "Limits claims examined during a quick check.",
-      "description": "Keeps the faster checking mode bounded."
+      "title": "Quick-version claims",
+      "summary": "Sets how many claims the quick version judges.",
+      "description": "It judges the first claims of the paper."
     },
     "confirmation": {
       "title": "Confirmation policy",
-      "summary": "Controls when user confirmation is required before a tool runs.",
-      "description": "Depending on the selected policy, the tool may ask before processing large or otherwise costly workloads."
+      "summary": "Controls when the tool shows its plan and asks before it runs.",
+      "description": "always asks each time, never does not ask, and when_large asks for plans above the large workload threshold. The question gives the expected time and offers the full run, a quick version or cancelling."
     },
     "large_batches": {
       "title": "Large workload threshold",
-      "summary": "Sets the batch threshold used by the confirmation policy.",
-      "description": "Used to decide whether a planned multi-batch operation is large enough to request confirmation."
+      "summary": "Sets how many claims may be judged without asking first.",
+      "description": "Used with the confirmation policy when_large: a plan with more claims is shown before it runs."
     },
     "online_lookup": {
       "title": "Online lookup",
-      "summary": "Allows optional lookup of external reference evidence.",
-      "description": "Enabling it permits online source queries when the corresponding service is available; it may contact external resources."
+      "summary": "Offers to look up missing references online after each check.",
+      "description": "When it is off, the tool offers this only when the question asks for links. It always asks before it contacts Crossref and OpenAlex."
     },
     "max_online": {
       "title": "Maximum online lookups",
-      "summary": "Caps the number of online source lookups.",
-      "description": "Limits the external requests that reference checking can attempt."
+      "summary": "Caps how many missing references one lookup sends.",
+      "description": "Applies to each lookup that you confirm."
     },
     "target_roles": {
-      "title": "Citing document roles",
-      "summary": "Accepted roles for selecting the citing anchor.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "title": "Citing paper roles",
+      "summary": "Restricts which files can be the paper that is checked.",
+      "description": "Role identifiers of the project. Only a file with one of these roles is checked. Empty permits all roles."
     },
     "candidate_roles": {
       "title": "Publication roles",
-      "summary": "Accepted roles for independent publication candidates.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "summary": "Restricts which files can be a cited work.",
+      "description": "Role identifiers of the project. References are compared only with files that have one of these roles. Empty permits all roles."
     },
     "evidence_roles": {
       "title": "Supporting source roles",
-      "summary": "Accepted roles for related scientific evidence.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "summary": "Restricts which files linked to a cited work are read.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "lookup_roles": {
-      "title": "Lookup source roles",
-      "summary": "Accepted roles for related bibliography lookup.",
-      "description": "Empty means unrestricted roles. Identifiers must belong to the accepted project organization."
+      "title": "Bibliography file roles",
+      "summary": "Restricts which linked files can hold the bibliography.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "related_evidence": {
-      "title": "Supporting relationships",
-      "summary": "One-hop relations permitting supporting passages.",
-      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
+      "title": "Supporting relations",
+      "summary": "Selects the linked files that can support a claim too.",
+      "description": "Relation identifiers of the project, such as supplement_to. Files linked to a cited work in this way are read with it. Empty reads only the cited work."
     },
     "related_lookup": {
-      "title": "Lookup relationships",
-      "summary": "One-hop relations permitting bibliography lookup.",
-      "description": "Empty disables expansion. Identifiers must belong to the accepted project organization."
+      "title": "Bibliography relations",
+      "summary": "Selects the linked files with the bibliography of a paper.",
+      "description": "Relation identifiers of the project, such as bibliography_for. Empty uses no linked file."
     }
   }
 }

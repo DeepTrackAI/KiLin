@@ -3,23 +3,23 @@
   "settings": {
     "max_tokens": {
       "title": "Maximum overview tokens",
-      "summary": "Limits the estimated evidence tokens across all members.",
-      "description": "One aggregate passage-text budget for the chosen anchor and its permitted evidence, not a separate budget per related file."
+      "summary": "Limits how much of the paper the model reads.",
+      "description": "An estimate, in tokens: one limit for the paper and its linked files together."
     },
     "target_roles": {
       "title": "Target roles",
-      "summary": "Restricts eligible document anchors.",
-      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+      "summary": "Restricts which files can be the paper.",
+      "description": "Role identifiers of the project. Only a file with one of these roles is taken as the paper. Empty permits all roles."
     },
     "evidence_roles": {
       "title": "Related evidence roles",
-      "summary": "Restricts supporting member roles.",
-      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+      "summary": "Restricts which files linked to the paper are read.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "related_evidence": {
       "title": "Related evidence",
-      "summary": "Selects relationships for group reading.",
-      "description": "Accepted relation identifiers. Empty reads only the selected physical document."
+      "summary": "Selects the linked files that are read with the paper.",
+      "description": "Relation identifiers of the project, such as supplement_to. Files linked to the paper in this way are read too. Empty reads only the paper."
     }
   }
 }
