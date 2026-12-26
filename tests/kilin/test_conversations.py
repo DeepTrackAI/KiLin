@@ -703,6 +703,25 @@ class TestStoreSelectionAndCreation(ConversationStoreFixture):
             list(self.store.root.glob(f".{path.name}.*.tmp")), []
         )
 
+    def test_a_new_name_is_never_in_use(self):
+        """After a deletion, count on to the next name that is free."""
+
+        first = self.store.ensure()
+        second = self.store.create()
+        third = self.store.create()
+        self.assertEqual([first.name, second.name, third.name],
+                         [f"Conversation {number}" for number in (1, 2, 3)])
+        self.store.archive(second.conversation_id)
+        self.assertEqual(self.store.create().name, "Conversation 4")
+        self.store.rename(first.conversation_id, "Conversation 5")
+        self.assertEqual(self.store.create().name, "Conversation 6")
+        # A name that is free again can be used; a number is never repeated.
+        newest = self.store.active()
+        self.store.archive(newest.conversation_id)
+        again = self.store.create()
+        self.assertEqual(again.name, newest.name)
+        self.assertEqual(again.number, newest.number + 1)
+
 
 class TestStoreBranching(ConversationStoreFixture):
     """Verify provenance, isolation, and format compatibility of branches."""

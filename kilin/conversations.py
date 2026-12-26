@@ -418,7 +418,7 @@ class ConversationStore:
         name = (
             self._branch_name(parent.name)
             if parent is not None
-            else f"Conversation {len(self._items) + 1}"
+            else self._new_name()
         )
         checkpoint = None
         now = _utc_timestamp()
@@ -1016,6 +1016,24 @@ class ConversationStore:
             candidate = self.root / f"conversation_{timestamp}_{number}.json"
             number += 1
         return candidate
+
+    def _new_name(self) -> str:
+        """Choose a name for an independent conversation.
+
+        Returns
+        -------
+        str
+            ``Conversation <number>``, from the number of conversations that
+            there are. After a deletion this name can still be in use; then
+            it is the next one that is free.
+
+        """
+
+        used = {item.name for item in self._items.values()}
+        number = len(self._items) + 1
+        while f"Conversation {number}" in used:
+            number += 1
+        return f"Conversation {number}"
 
     def _branch_name(self, parent_name: str) -> str:
         """Choose a branch name unused by the current registry.
