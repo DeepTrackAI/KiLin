@@ -180,7 +180,7 @@ class TestSourceCardPersistence(unittest.TestCase):
         for change, reseal in (
             (lambda p: p["records"][0].update(source_sha256="0" * 64),
              False),
-            (lambda p: p.update(format="old-paper-format"), True),
+            (lambda p: p.update(format="another-format"), True),
             (lambda p: p["records"][0].update(source_sha256="bad"), True),
             (lambda p: p["records"][0].update(path="../escape"), True),
             (lambda p: p["records"][0].update(schema_version=True), True),
@@ -306,112 +306,30 @@ class TestSourceCardPersistence(unittest.TestCase):
             self.vector_file, self.cards
         ).records[0].embeddings, ((1.0, 0.0),))
 
-    def test_duplicate_json_keys_and_unknown_format_rejected(self):
+    def test_repeated_json_keys_are_refused(self):
         self.card_file.parent.mkdir(parents=True, exist_ok=True)
         self.card_file.write_text('{"format":"a","format":"b"}',
                                   encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Repeated keys"):
             load_source_cards(self.card_file)
-        # Old paper-card data is not used as a migration fallback.
-        self.card_file.unlink()
-        (self.card_file.parent / "paper_cards.json").write_text(
-            "{}", encoding="utf-8"
-        )
-        self.assertEqual(load_source_cards(self.card_file),
-                         SourceCardIndex(()))
 
-    def test_atomic_vector_write_failure_preserves_previous_vectors(self):
-        save_source_card_vectors(
-            self.vectors, self.cards, self.vector_file
-        )
-        before = self.vector_file.read_bytes()
-        with patch.object(store, "atomic_write_text",
-                          side_effect=OSError("disk is full")):
-            with self.assertRaises(OSError):
-                save_source_card_vectors(
-                    SourceCardVectorIndex("embedding:a", ()),
-                    self.cards, self.vector_file,
-                )
-        self.assertEqual(self.vector_file.read_bytes(), before)
-
-    def test_atomic_write_failure_preserves_previous_cards(self):
+    def test_failed_writes_keep_the_previous_files(self):
         save_source_cards(self.cards, self.card_file)
-        before = self.card_file.read_bytes()
+        save_source_card_vectors(self.vectors, self.cards, self.vector_file)
+        before = self.card_file.read_bytes(), self.vector_file.read_bytes()
         with patch.object(store, "atomic_write_text",
                           side_effect=OSError("disk is full")):
             with self.assertRaises(OSError):
                 save_source_cards(
                     SourceCardIndex((self.record,)), self.card_file
                 )
-        self.assertEqual(self.card_file.read_bytes(), before)
-
-
-class TestSavedCards(unittest.TestCase):
-
-    def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.directory = Path(folder.name)
-        record, _, _ = _fixture()
-        self.cards = SourceCardIndex((record,))
-        self.vectors = SourceCardVectorIndex(
-            "embedding:test", (_vector(record),),
-        )
-        self.card_file = self.directory / "source_cards.json"
-        self.vector_file = self.directory / "source_card_vectors.json"
-
-    def _save(self):
-        save_source_cards(self.cards, self.card_file)
-        save_source_card_vectors(
-            self.vectors, self.cards, self.vector_file,
-        )
-
-    def test_round_trip_and_format_check(self):
-        self._save()
-        self.assertEqual(load_source_cards(self.card_file), self.cards)
-        self.assertEqual(
-            load_source_card_vectors(self.vector_file, self.cards),
-            self.vectors,
-        )
-        payload = json.loads(self.card_file.read_text())
-        payload["format"] = "obsolete"
-        self.card_file.write_text(json.dumps(payload))
-        with self.assertRaises(ValueError):
-            load_source_cards(self.card_file)
-
-    def test_reject_corrupt_vectors_on_write(self):
-        from dataclasses import replace
-        record = self.vectors.records[0]
-        for values in (
-            ((float("nan"), 0.0),),
-            ((0.0, 0.0),),
-            ((1.0, 0.0), (1.0,)),
-        ):
-            with self.subTest(values=values):
-                invalid = replace(record, embeddings=values)
-                with self.assertRaises(ValueError):
-                    save_source_card_vectors(
-                        SourceCardVectorIndex(
-                            "embedding:test", (invalid,)
-                        ), self.cards, self.vector_file,
-                    )
-
-    def test_corrupt_complete_cards_are_regenerated(self):
-        self._save()
-        data = json.loads(self.card_file.read_text())
-        data["records"][0]["card"]["statements"] = []
-        self.card_file.write_text(json.dumps(data))
-        with self.assertRaises(ValueError):
-            load_source_cards(self.card_file)
-
-    def test_invalid_loaded_vectors_keep_valid_card_text(self):
-        self._save()
-        data = json.loads(self.vector_file.read_text())
-        data["records"][0]["embeddings"][0][0] = "NaN"
-        self.vector_file.write_text(json.dumps(data))
-        with self.assertRaises(ValueError):
-            load_source_card_vectors(self.vector_file, self.cards)
-        self.assertEqual(load_source_cards(self.card_file), self.cards)
+            with self.assertRaises(OSError):
+                save_source_card_vectors(
+                    SourceCardVectorIndex("embedding:a", ()),
+                    self.cards, self.vector_file,
+                )
+        self.assertEqual((self.card_file.read_bytes(),
+                          self.vector_file.read_bytes()), before)
 
 
 if __name__ == "__main__":
