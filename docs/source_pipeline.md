@@ -391,11 +391,15 @@ identity of an extraction, the checks before reuse, and the page diagnostics.
 For a PDF the entry holds the mode, the extractor and the OCR packages and
 models beside the hash of the file, and an entry that does not match or is
 damaged is not used. Entries of other formats depend on the hash of the file,
-and those of HTML files also on whether they were read as code. The coordinator
-of the retrieval asks this module and decides about vectors and indexes; it
-reads no page records and loads no OCR package. The summary in the app counts
-the files of the accepted index state. Entries that are missing or stale are
-counted separately and add nothing to the recognized pages.
+and those of HTML files also on whether they were read as code. Some formats
+also have a version of their reader (`_READER_VERSIONS`). It is raised when a
+reader gives another text or other passages for the same file. The next refresh
+then reads all files of this format again and embeds the passages that changed.
+
+The coordinator of the retrieval asks this module and decides about vectors and
+indexes; it reads no page records and loads no OCR package. The summary in the
+app counts the files of the accepted index state. Entries that are missing or
+stale are counted separately and add nothing to the recognized pages.
 
 ## 4. Chunk boundaries and identifiers
 

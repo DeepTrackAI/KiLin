@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kilin import rag
 from kilin.repository import build_repository_manifest
@@ -22,9 +22,11 @@ from kilin.sources import SourceFile
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources import _text_cache as cache
 from kilin.sources._text_cache import _source_extraction_report
+from kilin.sources.extensions import sources_html, sources_py
 from kilin.source_views import SourceViewConflict
 from tests.kilin._ocr_support import _sample_source
-from tests.kilin._rag_support import _session
+from tests.kilin._rag_support import _session, _source_project
+from tests.kilin.retrievals._support import FakeEmbeddings
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -204,6 +206,108 @@ class TestPdfTextCache(unittest.TestCase):
                 self.assertTrue(cache._pdf_cache_current(
                     self.indexes, manifest, identity,
                 ))
+
+
+class TestNewReaders(unittest.TestCase):
+    """Read files again when a new version of KíLín reads them otherwise."""
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        project = _source_project(root)
+        self.session = _session(root)
+        self.session.project = replace(project, profile=replace(
+            project.profile, type_id="reviewing", max_file_bytes=1_000_000,
+            extensions=(".html", ".py", ".txt"),
+        ))
+        self.session._emit_progress = Mock()
+        project.source.mkdir()
+        project.indexes.mkdir()
+        for name, text in (
+            ("notes.txt", "Ordinary notes."),
+            ("page.html", "<h1>One</h1><p>First.</p><h1>Two</h1><p>Second."),
+            ("tool.py", "def same():\n    return 1\n\f\n"
+                        "def cut():\n    return 2\n"),
+        ):
+            (project.source / name).write_text(text, encoding="utf-8")
+
+    def prepare(self):
+        """Prepare the project like after a new start.
+
+        Returns
+        -------
+        tuple[str, list[str], list[str]]
+            Whether the index was reused, files read, and texts embedded.
+
+        """
+
+        embedding = FakeEmbeddings()
+        embedding.model_id = "model"
+        embedding.model_source = "folder"
+        embedding.count_tokens = lambda text: len(text.split())
+        with patch.object(
+            rag, "read_repository_files", wraps=rag.read_repository_files,
+        ) as reader, patch.object(
+            rag, "embedding_model_identity", return_value="weights",
+        ), patch.object(
+            rag, "open_project", return_value=self.session.project,
+        ):
+            self.chunks, _, status, _ = self.session._prepare_retrieval(
+                embedding,
+            )
+        return (
+            status,
+            [name for call in reader.call_args_list
+             for name in call.args[0]["selected_files"]],
+            [text for batch in embedding.calls for text in batch],
+        )
+
+    def test_only_files_with_a_new_reader_are_read_again(self):
+        # An earlier version lost the last words and cut the code wrongly.
+        text = "# One\n\nFirst.\n\n# Two\n"
+        with patch.object(cache, "_READER_VERSIONS", {}), patch.object(
+            sources_html, "page_text", return_value=text,
+        ), patch.object(sources_py, "_renumber_lines"):
+            status, read, embedded = self.prepare()
+            self.assertEqual(status, "rebuilt")
+            self.assertEqual(read, ["notes.txt", "page.html", "tool.py"])
+            self.assertEqual(self.prepare(), ("reused", [], []))
+        earlier = {item.identifier for item in self.chunks}
+        status, read, embedded = self.prepare()
+        self.assertEqual(status, "rebuilt")
+        self.assertEqual(read, ["page.html", "tool.py"])
+        # Passages that come out the same keep their vectors.
+        new = [item for item in self.chunks if item.identifier not in earlier]
+        self.assertEqual(
+            [(item.path.name, item.text) for item in new],
+            [("page.html", "# Two\n\nSecond.\n"),
+             ("tool.py", "def cut():\n    return 2\n")],
+        )
+        self.assertEqual(len(embedded), len(new))
+        self.assertEqual(self.prepare(), ("reused", [], []))
+
+    def test_every_format_with_a_version_needs_a_current_text(self):
+        indexes = self.session.project.indexes
+        for suffix in (*cache._READER_VERSIONS, ".HTML", ".txt", ".tex"):
+            name = "file" + suffix
+            manifest = {"files": {name: {"sha256": "h"}}}
+            entry = cache._source_text_cache_entry(
+                SourceFile(Path(name), "Text."), "h", None,
+            )
+            versioned = "reader" in entry
+            with self.subTest(suffix=suffix):
+                self.assertEqual(versioned, suffix not in (".txt", ".tex"))
+                for saved, current in (
+                    ({name: entry}, True),
+                    ({name: {"sha256": "h", "text": "Text."}}, not versioned),
+                    ({name: {**entry, "reader": 1}}, not versioned),
+                    ({}, not versioned),
+                ):
+                    cache._write_text_cache(indexes, saved)
+                    self.assertEqual(cache._pdf_cache_current(
+                        indexes, manifest, None,
+                    ), current)
 
 
 class TestSourceExtractionReport(unittest.TestCase):

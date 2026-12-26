@@ -63,6 +63,12 @@ if TYPE_CHECKING:
 __all__ = []
 
 _TEXT_CACHE: Final[str] = "source_text.json"
+# Raise the version of a format when its reader gives another text or other
+# passages for the same file: its files are then read again once. A format
+# that is not here has version 1. PDFs have PDF_TEXT_EXTRACTOR.
+_READER_VERSIONS: Final[dict[str, int]] = {
+    ".doc": 2, ".docx": 2, ".html": 2, ".js": 2, ".m": 2, ".py": 2,
+}
 _PDF_SETTINGS: Final[frozenset[str]] = frozenset((
     "pdf_text_extractor", "pdf_ocr_mode", "pdf_ocr_identity",
 ))
@@ -122,6 +128,9 @@ def _source_text_cache_entry(
     """
 
     entry = {"sha256": digest, "text": source.text}
+    version = _READER_VERSIONS.get(source.path.suffix.lower())
+    if version is not None:
+        entry["reader"] = version
     if pdf_identity is not None:
         entry["pdf_identity"] = pdf_identity
     if source.pdf_pages:
@@ -180,7 +189,8 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, object]]:
     -------
     dict[str, dict[str, object]]
         Cached entries containing ``sha256``, ``text`` and optional PDF
-        provenance, keyed by source path. Invalid records are omitted.
+        provenance, keyed by source path. Invalid records are omitted, and
+        those of an earlier version of their reader.
 
     """
 
@@ -192,7 +202,9 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, object]]:
     for name, entry in (data.items() if isinstance(data, dict) else ()):
         if not (isinstance(entry, dict)
                 and isinstance(entry.get("sha256"), str)
-                and isinstance(entry.get("text"), str)):
+                and isinstance(entry.get("text"), str)
+                and entry.get("reader")
+                == _READER_VERSIONS.get(Path(name).suffix.lower())):
             continue
         try:
             if "pdf_pages" in entry:
@@ -392,7 +404,7 @@ def _manifest_files(manifest: Mapping[str, object]) -> Mapping:
 def _pdf_cache_current(
     indexes: Path, manifest: Mapping[str, object], identity: str | None,
 ) -> bool:
-    """Check whether accepted PDFs still have compatible extracted text.
+    """Check whether files whose bytes are the same can be read otherwise now.
 
     Parameters
     ----------
@@ -406,21 +418,22 @@ def _pdf_cache_current(
     Returns
     -------
     bool
-        True when all required extracted text is reusable.
+        False when a PDF has no compatible text, or a file of a format in
+        ``_READER_VERSIONS`` no text from the current version of its reader.
 
     """
 
-    if identity is None:
-        return True
     files = _manifest_files(manifest)
-    selected = _pdf_source_names(files)
-    if not selected:
+    pdfs = _pdf_source_names(files) if identity is not None else set()
+    versioned = {name for name in files
+                 if Path(name).suffix.lower() in _READER_VERSIONS}
+    if not pdfs and not versioned:
         return True
     entries = _read_text_cache(indexes)
-    return all(_cache_entry_matches(
+    return versioned <= entries.keys() and all(_cache_entry_matches(
         entries.get(name, {}), files[name].get("sha256"),
         pdf_identity=identity, require_pages=True,
-    ) for name in selected)
+    ) for name in pdfs)
 
 
 def _source_extraction_report(

@@ -705,9 +705,9 @@ class TestRAGIndexSettings(unittest.TestCase):
         indexes = self.root / "indexes"
         self.assertEqual(rag._read_text_cache(indexes), {})
         rag._write_text_cache(indexes, {
-            "good.py": {"sha256": "hash", "text": "source"},
+            "good.txt": {"sha256": "hash", "text": "source"},
         })
-        self.assertEqual(rag._read_text_cache(indexes)["good.py"]["text"],
+        self.assertEqual(rag._read_text_cache(indexes)["good.txt"]["text"],
                          "source")
         cache = indexes / _TEXT_CACHE
         cache.write_text(json.dumps({
