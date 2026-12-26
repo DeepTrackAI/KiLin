@@ -33,7 +33,8 @@ semantics.
   use normal conversation creation, selection, branching, renaming, deletion,
   reset, feedback, exclusion, memory synchronization and source-card
   regeneration commands. Chats can be kept out of the project overview and
-  taken back in.
+  taken back in, and everything that KíLín is asked to remember can be changed
+  with its buttons.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
   concurrent writers. A committed incomplete model result is a valid recorded
@@ -126,6 +127,10 @@ with a committed checkpoint has the distinct status `committed_with_error`;
 it remains a blocking reference issue but its durable effect is not erased
 from the candidate history. Feedback mutations are checked against their
 recorded revisions and final authoritative state.
+
+[What KíLín remembers](answering_pipeline.md#what-is-remembered) is followed from
+step to step: the messages that asked for it, and every click that changed it.
+The saved file must be the result, word for word.
 
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
@@ -369,11 +374,16 @@ A question about the chat is answered again from the turns of the replay, so its
 change if the answers before it do. A transcript lists the quoted questions by their
 turn numbers.
 
+The replay remembers what its own messages ask for, and repeats the clicks of the
+recording for the corresponding messages. A sentence that was remembered from an
+answer is the one of the new answer. If the recognition has changed, so that
+a message is remembered in another way, the first click on it can stop the replay.
+
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
-feedback, exclusions, chats that are kept out of the project overview, memory
-synchronization, archive operations, selection,
+feedback, exclusions, chats that are kept out of the project overview, changes
+of what KíLín remembers, memory synchronization, archive operations, selection,
 reset, project reopenings and card regeneration are replayed through the
 same engine. Replay calls the engine reset operation directly rather than
 through the desktop command loop. It creates and selects a new registered
@@ -461,6 +471,7 @@ the copy is put back to the moment before the question:
   moment. Conversation memory therefore finds the same earlier turns;
 - the ratings of messages and the messages left out of the memory;
 - the chats that are kept out of the project overview;
+- everything that KíLín was asked to remember until then and that still held;
 - the settings of the project and of the models, and the chat model that was
   loaded;
 - the generated files. A report of the same question gets the same name again.
@@ -522,7 +533,11 @@ source manifests and settings differences. Each matched committed question
 is counted once, including when its turn is inherited in multiple branches.
 A `regenerate` operation also has `regeneration`: for both sides, whether the
 earlier answer depended on chance or on the user, which settings differed from
-it, and which marks of the question were kept.
+it, and which marks of the question were kept. A question has `remembered`: what
+KíLín was asked to remember with it, what the answer was given of the list, and
+whether both are the same. The conversations of `final_state` tell in
+`remembered_equal` whether the same holds in them at the end. A sentence that was
+remembered from an answer may have other words.
 
 ### Metrics and coverage
 
@@ -915,8 +930,8 @@ coverage, behavioral agreement and tool-outcome transitions. A complete
 comparison may still contain review findings. Blocking recording, replay,
 alignment, comparison and requested artifact failures are critical;
 intermediate failed stages in otherwise valid matched commands, incomplete
-tool outcomes, unresolved citations and configuration or behavior changes
-require review. Ordinary text differences, known relocation differences,
+tool outcomes, unresolved citations, other remembered things and configuration
+or behavior changes require review. Ordinary text differences, known relocation differences,
 nonzero-temperature variation with identical recorded inputs and historical
 generator hints are informational. A reproduced limitation is not evidence
 of a new regression, and an incomplete-to-complete transition is not proof

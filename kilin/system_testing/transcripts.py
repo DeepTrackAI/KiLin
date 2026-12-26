@@ -782,7 +782,14 @@ _OPERATIONS = {
     "memory_exclusion": "excluded a message from memory",
     "open_project": "reopened the project",
     "regenerate_source_cards": "regenerated source cards",
+    # Recordings from before the entries have no closer description.
     "remembered": "kept a chat out of the overview, or took it back in",
+    "remembered:keep_out": "kept a chat out of the overview",
+    "remembered:include": "took a chat back into the overview",
+    "remembered:remember": "made KíLín remember a message",
+    "remembered:forget": "removed something that KíLín remembered",
+    "remembered:for_project": "let something remembered hold in the whole "
+                              "project",
     "rename_conversation": "renamed the chat",
     "reset_conversation": "reset the chat",
     "save_llm_settings": "saved model settings",
@@ -794,7 +801,8 @@ _OPERATIONS = {
 _DETAIL_ROWS = (
     ("before", "Before this turn"), ("context", "Earlier turns in context"),
     ("reused", "Evidence from earlier turns"),
-    ("quoted", "Questions quoted or listed"), ("memory", "Memory"),
+    ("quoted", "Questions quoted or listed"),
+    ("remembered", "Remembered"), ("memory", "Memory"),
     ("routing", "Routing"), ("retrieval", "Retrieval"),
     ("coverage", "Coverage"), ("unfinished", "Unfinished parts"),
     ("versions", "Source versions"), ("tool", "Tool results"),
@@ -961,6 +969,36 @@ def _scalars(values: dict, skip: Iterable[str] = ()) -> str:
     return " · ".join(parts)
 
 
+def _remembered_cell(record: dict) -> str:
+    """Tell what KíLín remembered with a turn, and what it knew for it.
+
+    Parameters
+    ----------
+    record: dict
+        ``remembered`` of the saved parameters.
+
+    Returns
+    -------
+    str
+        Each kind on a line of its own, with the words.
+
+    """
+
+    lines = []
+    for key, label in (("made", "remembered now"), ("given", "given"),
+                       ("shown", "shown below the answer")):
+        # What was said with a turn also tells where it holds.
+        words = [(item["text"], item["project"]) if isinstance(item, dict)
+                 else (item, False) for item in record.get(key) or ()]
+        if words:
+            lines.append(_cell(f"{label}: " + "; ".join(
+                f"\u201c{text}\u201d" + project * " (whole project)"
+                for text, project in words)))
+    if record.get("uncited"):
+        lines.append(f"citations removed: {record['uncited']}")
+    return "<br>".join(lines)
+
+
 def _detail_cells(turn: dict | None, index: _TurnIndex,
                   before: str = "") -> dict[str, str]:
     """Format the context, retrieval and generation details of a turn.
@@ -1006,6 +1044,7 @@ def _detail_cells(turn: dict | None, index: _TurnIndex,
         index.numbers[item["turn_uuid"]]
         for item in p.get("chat_references") or ()
         if item.get("turn_uuid") in index.numbers)
+    cells["remembered"] = _remembered_cell(p.get("remembered") or {})
     memory = []
     for item in p.get("memory_references") or ():
         if not isinstance(item, dict) or not item.get("label"):
@@ -1164,7 +1203,8 @@ def _operations_by_turn(operations: Sequence[dict],
                 before.append(_describe_operations(pending))
                 pending = []
         else:
-            pending.append(str(op.get("kind")))
+            pending.append(":".join(str(op[key]) for key in (
+                "kind", "operation") if op.get(key)))
     return before, _describe_operations(pending)
 
 

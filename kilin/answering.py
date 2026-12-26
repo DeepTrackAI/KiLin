@@ -121,6 +121,10 @@ Module Structure
 
     Tell whether a question's wording depends on earlier turns.
 
+- ``states_something``
+
+    Tell whether a sentence only states something.
+
 - ``search_text``
 
     Build the search query from the user's own words.
@@ -203,6 +207,7 @@ __all__ = [
     "search_text",
     "select_history",
     "side_reply",
+    "states_something",
     "strip_thinking",
     "summarize_answer",
     "turn_representation",
@@ -250,6 +255,25 @@ _SHORT_QUESTION_MAX_WORDS: Final[int] = require_default_int(
 # Reference-detection cues are compiled with case-insensitive matching.
 _REFERS_BACK: Final[re.Pattern[str]] = require_default_pattern(
     _ANSWERING_DEFAULTS, "REFERS_BACK_PATTERN", "ANSWERING", flags=re.I
+)
+# A sentence that only tells something: "We use the 532 nm laser.", "The laser
+# is broken." One that wants something, or a part of a sentence, is a request.
+_TELLS: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:ok|okay|yes|no|well|so|also|and|but|now|then|thanks)\b[,.]?\s+)*"
+    r"(?:(?:i|we|he|she|it|they)(?:['\u2019](?:ve|re|m|s|ll))?\s+"
+    r"(?:(?:now|also|always|never|only|just|all|both|have|has|had|will|do"
+    r"|does|did|are|am|is|not)\s+)*+"
+    r"(?!(?:want|need|like|wish|wonder(?:ing)?|hope|expect|ask|require"
+    r"|request|prefer|should|could|would|must|may|might|shall|can(?:not)?"
+    r"|look(?:ing)?|interested|going|curious|(?:un)?sure|forg[eo]t|know"
+    r"|remember|understand|to|(?:an?|one|some|another)\s+(?:questions?"
+    r"|requests?|favou?r))\b|(?:ca|do|did)n['\u2019]t\b)[a-z\d]"
+    r"|(?:the|my|our|their|his|her|its|this|that|these|those|there|all|each"
+    r"|every|both|no|an?)\b"
+    r"(?:(?!\b(?:that|which|who|whose|where|when|if)\b)[^,;:()])*?"
+    r"\s(?:is|are|was|were|has|have|had|does|do|did|will|holds|applies"
+    r"|means|comes|goes|takes|gives|contains|begins|belongs|lasts)\b)",
+    re.I,
 )
 # A tool that works on an earlier answer is not meant by a question that
 # names a file and says nothing about earlier answers ("In Figure 1G of
@@ -1823,6 +1847,25 @@ def refers_back(question: str) -> bool:
     return len(words) <= _SHORT_QUESTION_MAX_WORDS or bool(
         _REFERS_BACK.search(question)
     )
+
+
+def states_something(sentence: str) -> bool:
+    """Tell whether a sentence only states something.
+
+    Parameters
+    ----------
+    sentence: str
+        One sentence of a message.
+
+    Returns
+    -------
+    bool
+        True for "We use the 532 nm laser.", by the wording. False for a
+        question, a request ("We need a table.") and if in doubt.
+
+    """
+
+    return "?" not in sentence and _TELLS.match(sentence) is not None
 
 
 def search_text(

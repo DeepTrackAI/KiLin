@@ -63,6 +63,11 @@ _SETTINGS: Final[tuple[str, ...]] = (
     "chat_model", "retrieval_count", "thinking", "temperature",
     "max_new_tokens", "project_behavior_revision", "source_index_generation",
 )
+# Intents of the answers that KíLín writes without a model, whatever the
+# settings are: from saved turns, and to confirm what it remembers.
+_WITHOUT_MODEL: Final[frozenset[str]] = frozenset((
+    "about_the_chat", "remembering",
+))
 
 _REASONS: Final[dict[str, str]] = {
     "no_answer": "There is no answer to regenerate.",
@@ -140,7 +145,8 @@ class SettingChange:
     ----------
     setting: str
         Its name in the parameters of a saved turn. ``model_settings`` stands
-        for the settings of the answering model in the project.
+        for the settings of the answering model in the project, and
+        ``remembered`` for what the user asked to remember.
     before: object
         Value of the saved answer, or None if it has none.
     after: object
@@ -240,8 +246,7 @@ def compare_answer_settings(
 
     """
 
-    if "about_chat" in saved:
-        # It consists of saved turns, whatever the settings are.
+    if saved.get("intent") in _WITHOUT_MODEL:
         return Regeneration(turn_uuid)
     changes = [
         SettingChange(name, saved.get(name), current.get(name))
@@ -254,6 +259,13 @@ def compare_answer_settings(
     )
     if models[0] != models[1]:
         changes.append(SettingChange("model_settings", *models))
+    # So does what the user asked to remember, as far as it was given.
+    given = tuple(
+        list((values.get("remembered") or {}).get("given") or ())
+        for values in (saved, current)
+    )
+    if given[0] != given[1]:
+        changes.append(SettingChange("remembered", *given))
     return Regeneration(
         turn_uuid,
         random=bool(

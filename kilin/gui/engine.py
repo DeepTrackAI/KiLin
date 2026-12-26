@@ -103,7 +103,7 @@ from kilin.source_card_policy import (
     write_source_card_policy,
 )
 from kilin.atomic_writes import atomic_write_text
-from kilin.gui._outline import outline_data
+from kilin.gui._outline import outline_data, remembered_data
 from kilin.gui._paths import (
     default_workspace_directory,
     gui_install_command,
@@ -216,6 +216,7 @@ from kilin.project import (
     open_project,
 )
 from kilin.project_layout import validate_project_sources
+from kilin.remember_message import remember_message
 from kilin.repository import (
     DEFAULT_EXTENSIONS, _source_access_error, scan_repository,
 )
@@ -492,7 +493,8 @@ class ChatEngine:
     save_message_feedback(request)
         Update one saved question or answer with revision checking.
     change_remembered(request)
-        Keep a chat out of the project overview, or take it back in.
+        Remember a message, change or remove what KíLín remembers, or keep a
+        chat out of the project overview.
     memory_messages(project, offset=0)
         Inspect saved messages and their current memory eligibility.
     memory_summaries(project, request)
@@ -3103,14 +3105,17 @@ class ChatEngine:
             self._send("message_feedback", **response, error=str(error))
 
     def change_remembered(self, request: object) -> None:
-        """Change what is saved about one chat for the project overview.
+        """Change what KíLín remembers, or keep a chat out of the overview.
 
         Parameters
         ----------
         request: object
-            ``project``, ``conversation_id``, the ``operation`` (``keep_out``
-            or ``include``), the ``revision`` that the page shows, and a
-            ``request_id``.
+            ``project``, ``conversation_id``, the ``operation``, the
+            ``revision`` that the page shows, and a ``request_id``.
+            ``keep_out`` and ``include`` concern the chat. ``remember``,
+            ``forget`` and ``for_project`` concern a message and also have
+            its ``turn_uuid`` and ``role``, and the ``number`` of one of its
+            entries, or None for all of them.
 
         Notes
         -----
@@ -3121,45 +3126,80 @@ class ChatEngine:
 
         identity = request if isinstance(request, dict) else {}
         reply = {key: identity.get(key) for key in (
-            "project", "conversation_id", "request_id",
+            "project", "conversation_id", "operation", "request_id",
         )}
+        operation = identity.get("operation")
+        of_message = operation in ("remember", "forget", "for_project")
+        entry = ("turn_uuid", "role", "number") if of_message else ()
         try:
-            if set(identity) != {
-                "project", "conversation_id", "operation", "revision",
-                "request_id",
-            } or identity["operation"] not in ("keep_out", "include"):
+            if (set(identity) != {*reply, "revision", *entry}
+                    or not of_message
+                    and operation not in ("keep_out", "include")
+                    or operation == "remember"
+                    and identity["number"] is not None):
                 raise ValueError("Invalid request about a chat.")
-            self._require_feedback_revision(identity["revision"])
+            chosen = {key: identity[key] for key in entry}
+            revision = identity["revision"]
+            self._require_feedback_revision(revision)
             if self._answering:
                 raise RuntimeError("Finish the current answer first.")
             root = self._memory_project(identity["project"])
+            change = {
+                "operation": operation,
+                "conversation_id": identity["conversation_id"], **chosen,
+            }
             with self.project_trace.span(
                 "gui.conversation.remembered", component="gui_engine",
-                data={
-                    "operation": identity["operation"],
-                    "conversation_id": identity["conversation_id"],
-                    "expected_revision": identity["revision"],
-                },
+                data={**change, "expected_revision": revision},
             ):
-                saved = RememberedStore(root).keep_out(
-                    identity["conversation_id"],
-                    identity["operation"] == "keep_out",
-                    expected_revision=identity["revision"],
-                )
+                store = RememberedStore(root)
+                if operation == "remember":
+                    saved = remember_message(
+                        root, identity["conversation_id"],
+                        chosen["turn_uuid"], chosen["role"],
+                        expected_revision=revision)
+                elif of_message:
+                    saved = (store.forget if operation == "forget"
+                             else store.for_project)(
+                        **chosen, expected_revision=revision)
+                else:
+                    saved = store.keep_out(
+                        identity["conversation_id"], operation == "keep_out",
+                        expected_revision=revision)
                 kept_out = sorted(saved.kept_out)
+                # What this message has now. The words stand in the chat.
+                entries = [{"number": item.number, "project": item.project}
+                           for item in saved.entries if item.key[:2] == (
+                               chosen.get("turn_uuid"), chosen.get("role"))]
                 self.project_trace.emit(
                     "gui.conversation.remembered.saved",
                     component="gui_engine",
-                    data={
-                        "operation": identity["operation"],
-                        "conversation_id": identity["conversation_id"],
-                        "revision": saved.revision, "kept_out": kept_out,
-                    },
+                    data={**change, "revision": saved.revision,
+                          "kept_out": kept_out,
+                          **({"entries": entries} if of_message else {})},
                 )
-            self._send("remembered", **reply, revision=saved.revision,
-                       kept_out=kept_out)
+            self._send("remembered", **reply, kept_out=kept_out, **{
+                "revision": saved.revision,
+                **(self._remembered_here() if of_message else {}),
+            })
         except Exception as error:
             self._send("remembered", **reply, error=str(error))
+
+    def _remembered_here(self) -> dict[str, object]:
+        """Describe what KíLín remembers in the open conversation.
+
+        Returns
+        -------
+        dict[str, object]
+            As from ``remembered_data``. Empty if it cannot be read, because
+            a saved answer has to arrive; the next outline tells why.
+
+        """
+
+        try:
+            return remembered_data(self.session.outline())
+        except Exception:
+            return {}
 
     def memory_messages(
         self, project: str, offset: int = 0
@@ -4796,6 +4836,8 @@ class ChatEngine:
                     turn=_turn_payloads(self.session.turns[-1:])[0],
                     usage=self._usage_totals(),
                     workspace_files=list_project_files(self.session.project),
+                    # The outline follows only after the title of a new chat.
+                    **self._remembered_here(),
                     **({
                         "skipped_source_formats": list(
                             self.session.skipped_source_formats

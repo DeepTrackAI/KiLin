@@ -529,6 +529,7 @@ def _mapped_state(data):
                        ("lineage_equal", "Lineage"),
                        ("turn_prefix_equal", "Mapped turn prefix"),
                        ("kept_out_equal", "Kept out of the overview"),
+                       ("remembered_equal", "What KíLín remembers"),
                        ("feedback_equal", "Feedback")):
         items = (_list(state.get("feedback")) if key == "feedback_equal"
                  else _list(state.get("conversations")))

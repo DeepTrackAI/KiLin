@@ -129,6 +129,38 @@ class TestQuotes(ChatAnswerFixture):
                                       "Laser")
                 self.assertIn(f"\n\n{said}\n\n*These", answer.text)
 
+    def test_statement_without_a_complete_answer(self) -> None:
+        self._save("Laser", [self.laser[0], _turn(
+            2, "We use the 532 nm laser with 25 ms.", "The statement is",
+            "The statement is", completion={"status": "partial"})])
+        answer = self._answer("Which laser did we choose?", "Laser")
+        self.assertIn("> We use the 532 nm laser with 25 ms.\n\n*These",
+                      answer.text)
+        self.assertIn("Every question in this chat was answered.",
+                      self._answer("What is still open?", "Laser").text)
+
+    def test_what_kilin_confirmed(self) -> None:
+        told = "We decided to use the 532 nm laser."
+        self._save("Laser", [self.laser[0], _turn(
+            2, told, f"I'll remember this for this chat: \u201c{told}\u201d",
+            "KíLín remembers it for this chat.", intent="remembering")])
+        question = "Which laser did we decide to use?"
+        store = RememberedStore(self.root)
+        for name in ("Laser", "New"):
+            # Without an entry it is not quoted.
+            self.assertNotIn(told, self._answer(question, name).text)
+        store.remember("conversation_Laser", _uuid(2), "user",
+                       [(told, False)])
+        for name in ("Laser", "New"):
+            with self.subTest(chat=name):
+                self.assertIn(f"> {told}\n\n*Th",
+                              self._answer(question, name).text)
+        # It is no topic of its own, and nothing that is still open.
+        answer = self._answer("What have we discussed?", "Laser")
+        self.assertEqual(answer.numbers, (1,))
+        store.forget(_uuid(2), "user")
+        self.assertNotIn(told, self._answer(question, "Laser").text)
+
     def test_other_chats(self) -> None:
         self._save("Laser", self.laser)
         self._save("Plan", [
@@ -309,10 +341,178 @@ class TestLists(ChatAnswerFixture):
     def test_what_the_saved_turns_do_not_tell(self) -> None:
         self._save("Laser", self.laser)
         for message in ("What have we decided so far?",
+                        "What have we decided in this project?",
                         "What did I ask you to remember?",
                         "Summarize this chat in two sentences."):
             with self.subTest(message=message):
                 self.assertIsNone(self._answer(message, "Laser"))
+
+
+class TestAlwaysRemembered(ChatAnswerFixture):
+
+    GREEN = "We decided to use the 532 nm laser."
+    SHORT = "Always answer in one sentence."
+    PROJECT = "In this project, a pass means three calls."
+
+    def setUp(self) -> None:
+        super().setUp()
+        quiet = {"intent": "remembering", "intent_retrieval_mode": "none"}
+        self._save("Laser", [
+            self.laser[0], _turn(2, self.GREEN, "Noted.", "Noted.", **quiet)])
+        self._save("Bats", [
+            _turn(5, self.PROJECT, "Noted.", "Noted.", **quiet),
+            _turn(6, f"{self.SHORT} Which laser scares them?", "None.",
+                  "No laser does.")], created=2, updated=2)
+        self.store = RememberedStore(self.root)
+        self._remember("Laser", 2, self.GREEN)
+        self._remember("Bats", 5, self.PROJECT, project=True)
+
+    def _remember(self, chat, number, text, *, project=False):
+        self.store.remember(f"conversation_{chat}", _uuid(number), "user",
+                            [(text, project)])
+
+    @staticmethod
+    def _places(answer):
+        return [(item.conversation_id[13:], item.number, item.remembered)
+                for item in answer.references]
+
+    def test_what_was_decided(self) -> None:
+        answer = self._answer("What have we decided so far?", "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "**Always remembered in this chat**",
+            f"- {self.GREEN}\n- {self.PROJECT} *(whole project)*",
+            "*This is what you asked KíLín to remember. "
+            f"{_NOT_SEARCHED}*")))
+        self.assertEqual(self._places(answer),
+                         [("Laser", 2, True), ("Bats", 1, True)])
+        self.assertEqual((answer.where, answer.numbers), ("chat", (2,)))
+        self.assertEqual(answer.references[0].record(), {
+            "conversation_id": "conversation_Laser", "turn_uuid": _uuid(2),
+            "number": 2, "remembered": True})
+        self.assertEqual(answer.activity, "Reading what to remember")
+        self.assertEqual(answer.record()["kind"], "decided")
+        # What holds in the whole project also holds in a new chat.
+        answer = self._answer("What have we decided?")
+        self.assertEqual(self._places(answer), [("Bats", 1, True)])
+        self.store.forget(_uuid(5), "user")
+        self.assertIsNone(self._answer("What have we decided?"))
+
+    def test_wishes_are_no_decisions(self) -> None:
+        for number in (2, 5):
+            self.store.forget(_uuid(number), "user")
+        self._remember("Bats", 6, self.SHORT)
+        self.assertIsNone(self._answer("What have we decided?", "Bats"))
+        answer = self._answer("What did I ask you to remember?", "Bats")
+        self.assertIn(f"\n\n- {self.SHORT}\n\n*This", answer.text)
+        self._remember("Bats", 5, self.PROJECT)
+        self.assertIn(self.SHORT, self._answer(
+            "What have we decided?", "Bats").text)
+
+    def test_decisions_of_the_project(self) -> None:
+        question = "Which decisions have we made in this project?"
+        self._remember("Bats", 6, self.SHORT)
+        answer = self._answer(question, "Laser")
+        self.assertTrue(answer.text.startswith("\n\n".join((
+            "**Always remembered in this project**", f"- {self.PROJECT}",
+            "**Bats**", f"- {self.SHORT}", "**Laser**",
+            f"- {self.GREEN}", "*This is"))))
+        self.assertEqual((answer.where, answer.numbers), ("project", ()))
+        others = self._answer("What have we decided in the other chats?",
+                              "Laser")
+        self.assertNotIn(self.GREEN, others.text)
+        self.assertIn(self.PROJECT, others.text)
+        # A chat that is kept out only keeps what holds everywhere.
+        self.store.keep_out("conversation_Bats")
+        answer = self._answer(question)
+        self.assertNotIn(self.SHORT, answer.text)
+        self.assertEqual(self._places(answer),
+                         [("", 0, True), ("Laser", 2, True)])
+
+    def test_what_is_remembered_about_a_topic(self) -> None:
+        answer = self._answer("What do you remember about the laser?",
+                              "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "**Always remembered about \u201claser\u201d**",
+            f"- {self.GREEN}", "**What was said about \u201claser\u201d**",
+            # The confirmation would only repeat the entry.
+            "**Question 1**", "> Which lasers are there?",
+            "There are two lasers.",
+            f"*These are quotes from this chat. {_NOT_SEARCHED}*")))
+        self.assertEqual(self._places(answer),
+                         [("Laser", 2, True), ("Laser", 1, False)])
+        self.assertEqual(answer.numbers, (1, 2))
+        self.assertEqual(answer.activity, "Quoting 1 question")
+        # Only an entry: the chat says nothing else about it.
+        answer = self._answer("What do you remember about a pass?", "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "**Always remembered about \u201cpass\u201d**",
+            f"- {self.PROJECT} *(whole project)*",
+            f"*This is what you asked KíLín to remember. {_NOT_SEARCHED}*")))
+        self.assertEqual((answer.where, answer.numbers), ("chat", ()))
+        # Only quotes, here from the other chats.
+        answer = self._answer("What do you remember about the laser?")
+        self.assertNotIn("Always remembered", answer.text)
+        self.assertIn(f"> {self.GREEN}", answer.text)
+        self.assertEqual(answer.where, "other_chats")
+        self.assertIsNone(self._answer(
+            "What do you remember about the coffee machine?", "Laser"))
+        # Asked for what was said, a confirmation is quoted as before.
+        answer = self._answer("Which laser did we choose?", "Laser")
+        self.assertNotIn("Always remembered", answer.text)
+        self.assertIn(f"> {self.GREEN}", answer.text)
+
+    def test_summary_begins_with_it(self) -> None:
+        answer = self._answer("Summarize this chat.", "Laser")
+        self.assertTrue(answer.text.startswith("\n\n".join((
+            "**Outline of this chat**", "**Always remembered**",
+            f"- {self.GREEN}\n- {self.PROJECT} *(whole project)*",
+            "**Topics**", "- **Which lasers are there?**"))))
+        self.assertEqual(self._places(answer), [
+            ("Laser", 2, True), ("Bats", 1, True), ("Laser", 1, False)])
+        self.assertEqual(answer.numbers, (1, 2))
+        answer = self._answer("Summarize all chats of this project.")
+        self.assertTrue(answer.text.startswith("\n\n".join((
+            "**Outline of this project**", "**Always remembered**",
+            f"- {self.PROJECT}", "**Bats**", f"- **{self.SHORT}"))))
+        self.assertIn("\n\n".join((
+            "**Laser**", "Always remembered:", f"- {self.GREEN}",
+            "Topics:", "- **Which lasers")), answer.text)
+        self.assertEqual(
+            sum(line.lstrip().startswith("- ")
+                for line in answer.text.splitlines()),
+            len(answer.references))
+        # Other lists stay as they are.
+        self.assertNotIn(self.PROJECT, self._answer(
+            "What have we discussed?", "Laser").text)
+
+    def test_summary_of_a_chat_with_nothing_else(self) -> None:
+        self._save("Only", [_turn(8, self.SHORT, "Noted.",
+                                  intent="remembering")])
+        self._remember("Only", 8, self.SHORT)
+        answer = self._answer("Summarize this chat.", "Only")
+        self.assertEqual(answer.where, "chat")
+        self.assertIn(f"- {self.SHORT}\n\n*This comes from the outline",
+                      answer.text)
+        self.assertNotIn("Topics", answer.text)
+        # An empty chat has nothing of its own.
+        self.assertEqual(self._answer("Summarize this chat.").where,
+                         "project")
+
+    def test_long_list_ends_with_the_latest(self) -> None:
+        self._save("Many", [_turn(number, "Noted.")
+                            for number in range(30, 90) if number % 28])
+        for number in range(30, 65):
+            if number % 28:
+                self._remember("Many", number, f"We decided on {number}.")
+        self._save("More", [_turn(number, "Noted.")
+                            for number in range(90, 140) if number % 28])
+        for number in range(90, 120):
+            if number % 28:
+                self._remember("More", number, f"We decided on {number}.")
+        text = self._answer("What have we decided in this project?").text
+        self.assertEqual(sum(line.startswith("- ")
+                             for line in text.splitlines()), 60)
+        self.assertRegex(text, r"\n\n\d more not listed here\.\n\n\*This")
 
 
 if __name__ == "__main__":

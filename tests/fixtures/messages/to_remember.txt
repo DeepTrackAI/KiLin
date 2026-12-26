@@ -1,0 +1,223 @@
+# Messages that ask to remember something, one on each line.
+
+# The first 50.
+Please remember that our microscope only has a green and a red laser.
+Remember: the deadline for the abstract is 14 February.
+Keep in mind that we can only measure on Tuesdays.
+Don't forget that the second batch was made with a different buffer.
+For this project I want to compare only the methods that run without a GPU.
+In this chat, I want to prepare the talk for the group meeting.
+In this project we want to find out why the particles stick to the glass.
+From now on we will use version 3 of the protocol.
+From now on, please answer in Swedish.
+From today on, all distances are in nanometres.
+Going forward, leave out the greeting.
+Always put the units in square brackets.
+Never change the wording of quotations.
+Please always name the file a number comes from.
+For the rest of this chat, act as if you had not seen the second data set.
+We have decided to leave out the experiments from 2023.
+We agreed that Anna writes the introduction.
+Decision: we publish the data on Zenodo.
+I want you to remember that 'control' means the untreated cells.
+Just so you remember it: the old files are in the folder archive_2.
+Make a note: the lamp has to be replaced in May.
+Please note for later that reviewer 1 wants a power analysis.
+Throughout this project, 'sample' refers to a glass slide and not to a cell.
+It's settled, we go to the conference in Lyon.
+Can you remember that the camera's gain is set to 4?
+When you write to the editor for me, always use a formal tone.
+Save this for later: the best result so far is run 17.
+As a general rule, show me the numbers before the explanation.
+I'd like you to keep using the short form 'SNR' in this project.
+Thanks. From here on we only talk about the second experiment.
+Hi! Please remember that I am writing for biologists, not physicists.
+From now on I only want answers based on the 2024 papers.
+In this project, treat every value without a unit as a typo.
+Remember to mention the funding agency whenever we talk about the acknowledgements.
+We've decided against the second experiment. It takes too long.
+Never use the word 'significant' unless there is a p-value.
+For this chat I need short answers.
+Important: from now on the sample names start with a letter.
+Always answer in the language of my question.
+I decided to call the program BeadFinder.
+In our project the control group has 12 mice, please remember that.
+Do not forget that figure 5 is still missing.
+Until further notice we work with the old calibration.
+Please keep in mind that my co-author doesn't know statistics.
+In this conversation, let's focus on the discussion section.
+Every time you quote a number, add its uncertainty.
+OK, we agreed to submit in May. From now on call that the deadline.
+So remember, the reference sample is number 7.
+We have now settled on a sample size of 40.
+My decision is to leave the title as it is.
+
+# Written later, to measure and extend the rule.
+Please keep in mind that sample 14 was contaminated.
+Remember we only have the microscope until the end of March.
+From now on, call the two groups 'young' and 'old'.
+Always give the standard deviation together with the mean.
+Never round the p-values.
+In this project, the control is the untreated soil.
+For this chat, assume that all temperatures are in Kelvin.
+We decided to drop the third experiment.
+We have agreed on a deadline of 3 May.
+My co-author is Karin Lindqvist, please remember this.
+Could you please always answer in English?
+Can you keep in mind that we don't have access to the cluster?
+In all your answers, put the most important result first.
+Start every answer with a one-line summary.
+Write all answers in simple language.
+Don't use the word 'novel' in this project.
+I'd prefer short answers from now on.
+Answer in French from now on.
+In this conversation, 'the model' always means the kinetic model.
+For the whole project: distances in micrometres, times in seconds.
+Note: the data from Tuesday are not usable.
+Note that figure 3 will be replaced.
+It has been decided that we submit to Optics Express.
+We settled on the 60x objective.
+The final decision is to use version B of the questionnaire.
+Going forward, please cite the page numbers.
+Until I say otherwise, use only paper_a.pdf.
+As long as we work on this chapter, keep the tone informal.
+Every answer should name its source file.
+Your answers should never be longer than five sentences.
+Whenever I ask for a table, give me LaTeX.
+If I ask for a summary, always include the limitations.
+Do not mention the pilot study again.
+From today, the new protocol applies. It is in protocol_v4.md.
+Our camera is the Zyla 4.2. Remember that.
+The samples from March are lost. We decided to repeat them in June.
+Remember: no abbreviations.
+Remember these names: Ana does the staining, Ola does the imaging.
+Please remember my name, it is Tove.
+I want you to always use SI units.
+I would like you to remember that the journal wants at most 4000 words.
+In our conversation, please avoid jargon.
+In this project we call the big vessel 'tank 1'.
+In this project I am only interested in the marine species.
+This project is only about freshwater lakes. Please remember that.
+In this project, Elin does the measurements.
+From now on Pavel is responsible for the figures.
+We've agreed that nobody touches the raw data.
+Let's agree that 'fast' means more than 10 frames per second.
+Let's always use the median instead of the mean.
+All answers in Italian, please.
+Keep your answers short in this chat.
+In future, leave out the page numbers.
+From here on, please treat outliers as missing values.
+Do not forget: the instrument was recalibrated on 12 April.
+You must never change the numbers in my text.
+Please do not use bullet points in this chat.
+Stop using bullet points from now on.
+Thanks! From now on a bit shorter, please.
+Good. Now remember that we use the second threshold, 0.35.
+Remember that I'm writing the thesis in British English. How do I spell 'colour'?
+From now on we count only the living cells. How many were there on day 3?
+Always answer in German. What is the aim of the study?
+We decided to use the blue filter. Does the paper say anything about it?
+In this project, all masses are in milligrams. How heavy was sample 2?
+What is the sampling rate? And remember that we use the new sensor.
+Keep in mind that the lake froze in January. Which months are missing in the data?
+Never use the word 'prove'. Rewrite the first paragraph of the introduction.
+Hi, we decided to include the 2019 data after all.
+OK. The wavelength is settled: 785 nm.
+Can you please remember that the beads are 2 µm in diameter?
+Note to self and to you: the calibration file from Monday is wrong.
+I'm allergic to long introductions, so always skip them.
+We have decided: the paper goes to Physical Review Letters.
+Henceforth, sample A means the one without salt.
+For all my projects, use British English.
+In this project, we work with zebrafish and not with mice.
+In this project all times are local times.
+During this conversation, please pretend to be a sceptical reviewer.
+Keep in mind: the reviewers want the raw data.
+Bear in mind that I have no background in statistics.
+From now on you may use technical terms.
+From now on, whenever you mention a value, give its unit.
+Please make a note that Tuesday's measurement has to be repeated.
+Don't ever change the names of the variables in my code.
+Every time I send you a paragraph, correct only the grammar.
+Remember my preference: short sentences.
+We've finally decided to use Python instead of MATLAB.
+Our decision from yesterday: no more measurements before June.
+It's agreed that Sara presents the results.
+Until further notice, treat run 12 as invalid.
+Answer all my questions in Swedish from now on.
+I want all answers to be in Spanish.
+Your answers must always end with a reference list.
+No answers longer than a paragraph, please.
+Please write every answer as if I were a first-year student.
+As a rule, quote the original sentence before you comment on it.
+For the rest of the project, the reference temperature is 21 °C.
+Remember that there are two versions of the manuscript, and we work on the second.
+In future please use the short names of the samples.
+You should always check the units before you compare two numbers.
+Never cite Wikipedia.
+Always use the Oxford comma, and never write 'data is'.
+In our project, 'the lab' is the one in Uppsala.
+Throughout this chat, 'they' stands for the authors of paper_a.pdf.
+We agreed to call the new method TRACE.
+We decided against using the 2020 data because the sensor was broken.
+So from today on we measure twice a week.
+Please, never translate the names of the species.
+Do remember that the grant ends in December 2027.
+Our budget is 20,000 euros. Please keep that in mind.
+The meeting with the editor is on 7 May, don't forget it.
+Hello! I want you to remember that I work in Gothenburg.
+From now on use tables for numbers. Text only for explanations.
+Going forward we only consider peer-reviewed papers.
+Please remember that the word limit is 250. What is a good first sentence for the abstract?
+We have settled on version 2 of the figure. Can you describe it in one sentence?
+Always use the metric system. How high is the tower?
+In this project the fish are called F1 to F20. Which file lists their weights?
+Remember that Mia left the group. Who is responsible for the staining now?
+Remember that figure 1 is final and must not change.
+Please keep the following in mind: we have only one microscope.
+From this point on, use the names of the new protocol.
+I decided that the thesis gets five chapters.
+We agreed on Monday that the control group stays small.
+Always name the tool you used.
+Never guess a value.
+Never, ever change the order of the authors.
+In this project, "field" means a crop field, not a magnetic field.
+In this project: metres, seconds, kilograms.
+Across the project, dates are written as day/month/year.
+In this chat I'm the reviewer and you are the author.
+In this chat, stick to the first data set.
+Please answer all questions in this chat in German.
+I would like short replies.
+We prefer answers with examples.
+All your answers should be suitable for children.
+End your answers with a question to me.
+When I say 'the table', I always mean table 2.
+Whenever you are unsure, say so.
+Every time a number appears, write its unit.
+If you quote a sentence, always give the page.
+Can you remember to use the abbreviation 'NP' for nanoparticle?
+Could you please never use the word 'delve'?
+One more thing: we decided to leave out figure 7.
+By the way, remember that Tom is on parental leave.
+Thank you! From now on, please call me Ida.
+Decision: no animals.
+New decision: the talk is in English.
+Please note for later: the camera was replaced in week 12.
+Save this for later: threshold 0.7, window 15.
+The deadline is 15 June. Don't forget that.
+We are a small group with little money. Keep that in mind.
+It is settled that we use the open-access option.
+The journal is decided: Soft Matter.
+From today on Omar does the statistics. He is new in the group.
+Starting now, use only the 2025 data.
+As of today the project is called AURORA.
+Do not suggest new experiments in this project.
+We won't use the 2018 data in this project.
+In every answer, name at least one weakness of the study.
+Your replies must be in plain text.
+Never use footnotes; put the remarks in brackets.
+Remember that the camera saturates at 4095. What does calibration.txt say about it?
+From now on, talk about 'particles', not 'beads'. How many particles were tracked?
+We decided to publish the code. Which files belong to it?
+Which laser is the strongest? From now on, please answer with the number first.
+In this project we only trust the measurements from the new sensor. What did it measure in May?

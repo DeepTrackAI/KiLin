@@ -223,6 +223,56 @@ class TestProjectOverview(unittest.TestCase):
         self._save("Laser", [turn])
         self.assertIn("## Laser\n", outline_project(self.root).markdown())
 
+    def _remember(self):
+        """Save two chats that share turns, with entries of three kinds."""
+        self._save("Laser", self.turns)
+        self._save("Branch", [*self.turns, _turn(4, "Which camera?")],
+                   created=2, updated=2)
+        store = RememberedStore(self.root)
+        store.remember("conversation_Laser", _uuid(1), "user", [
+            ("Use metres.", True), ("Two lasers.", False)])
+        store.remember("conversation_Branch", _uuid(4), "user", [
+            ("One camera.", False)])
+        return store
+
+    @staticmethod
+    def _listed(items):
+        return [(item.entry.text, item.name, item.number) for item in items]
+
+    def test_each_entry_is_listed_once(self) -> None:
+        store = self._remember()
+        overview = outline_project(self.root)
+        self.assertEqual(self._listed(overview.remembered),
+                         [("Use metres.", "Laser", 1)])
+        # The turn that both chats share belongs to the oldest one.
+        self.assertEqual(
+            {chat.name: self._listed(chat.outline.remembered)
+             for chat in overview.chats},
+            {"Laser": [("Two lasers.", "Laser", 1)],
+             "Branch": [("One camera.", "Branch", 4)]})
+        self.assertEqual(overview.revision, store.load().revision)
+        text = overview.markdown()
+        self.assertIn("## Always remembered\n\n- Use metres.\n\n## Branch",
+                      text)
+        self.assertIn("**Always remembered**\n\n- One camera.\n\n"
+                      "**Topics**\n\n- **Which camera?**", text)
+
+    def test_what_is_remembered_in_chats_that_are_kept_out(self) -> None:
+        """What holds in the whole project stays, also without its chat."""
+
+        store = self._remember()
+        store.keep_out("conversation_Laser")
+        overview = outline_project(self.root)
+        self.assertEqual(self._listed(overview.remembered),
+                         [("Use metres.", "Branch", 1)])
+        self.assertEqual(
+            self._listed(overview.chats[0].outline.remembered),
+            [("Two lasers.", "Branch", 1), ("One camera.", "Branch", 4)])
+        store.keep_out("conversation_Branch")
+        self.assertEqual(
+            self._listed(outline_project(self.root).remembered),
+            [("Use metres.", "", 0)])
+
 
 if __name__ == "__main__":
     unittest.main()

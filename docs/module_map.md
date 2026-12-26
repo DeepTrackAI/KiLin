@@ -24,7 +24,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | --- | --- | --- | --- |
 | [`kilin/__init__.py`](../kilin/__init__.py) | Expose the package-level KíLín API. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/_chat_context.py`](../kilin/_chat_context.py) | Select and render deterministic bounded same-chat excerpts without inference or persistence. | [Answering pipeline](answering_pipeline.md) | [Compact context tests](../tests/kilin/test__chat_context.py), [Direct answering tests](../tests/kilin/test_rag__compact_context.py) |
-| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Add missing citations to a finished answer by matching its words with the evidence, and correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
+| [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Match the words of a finished answer with its evidence: add missing citations, and remove those behind what the user has settled. Correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
@@ -52,7 +52,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/conversation_memory/__init__.py`](../kilin/conversation_memory/__init__.py) | Keep project conversation memory distinct from research sources. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
 | [`kilin/conversation_memory/models.py`](../kilin/conversation_memory/models.py) | Define durable turn identities and conversation feedback values. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
 | [`kilin/conversation_memory/feedback.py`](../kilin/conversation_memory/feedback.py) | Persist project-local conversation feedback with independent ownership. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
-| [`kilin/conversation_memory/remembered.py`](../kilin/conversation_memory/remembered.py) | Keep what the user decided about the chats of a project. | [Conversation memory](conversation_memory.md) | [Remembered tests](../tests/kilin/conversation_memory/test_remembered.py) |
+| [`kilin/conversation_memory/remembered.py`](../kilin/conversation_memory/remembered.py) | Keep what the user asked KíLín to remember, and which chats the overview leaves out. | [Conversation memory](conversation_memory.md) | [Remembered tests](../tests/kilin/conversation_memory/test_remembered.py) |
 | [`kilin/conversation_memory/index.py`](../kilin/conversation_memory/index.py) | Synchronize independently indexed project conversation messages. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
 | [`kilin/conversation_memory/inspection.py`](../kilin/conversation_memory/inspection.py) | Inspect active conversation messages without embedding or indexing. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/test_inspection.py) |
 | [`kilin/conversation_memory/persistence.py`](../kilin/conversation_memory/persistence.py) | Persist rebuildable conversation-memory vectors and occurrence records. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
@@ -102,6 +102,8 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/test__plugin_versioning.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
+| [`kilin/remember_message.py`](../kilin/remember_message.py) | Remember a message that the user points at. | [Conversation memory](conversation_memory.md#what-the-user-asked-to-remember) | [Message tests](../tests/kilin/test_remember_message.py) |
+| [`kilin/remembering.py`](../kilin/remembering.py) | Confirm what the user asked KíLín to remember, and choose what the prompt of an answer gets of it. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Confirmation and list tests](../tests/kilin/test_remembering.py), [Session tests](../tests/kilin/test_rag__remembering.py), [Prompt tests](../tests/kilin/test_rag__remembered_list.py) |
 | [`kilin/settings_info.py`](../kilin/settings_info.py) | Read and validate shared and tool-owned setting descriptions without GUI dependencies. | [Configuration](configuration.md) | [Metadata tests](../tests/kilin/test_settings_info.py) |
 | [`kilin/project_behavior.py`](../kilin/project_behavior.py) | Resolve and edit validated project-local behavior. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_project_behavior.py) |
 | [`kilin/project_layout.py`](../kilin/project_layout.py) | Plan and materialize a project's core folders and tool resources. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
@@ -270,12 +272,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/writing_check/_review.py`](../kilin/tools/writing_check/_review.py) | Check the grammar and style of one paragraph with the model. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/_scope.py`](../kilin/tools/writing_check/_scope.py) | Choose the part of a document a question asks to check. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/writing_check/tool.py`](../kilin/tools/writing_check/tool.py) | Tool ``writing_check``: check the grammar and style of a document. | [Per-tool README](../kilin/tools/writing_check/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/to_remember.py`](../kilin/to_remember.py) | Recognize what a message asks KíLín to remember, by its wording. | [Answering pipeline](answering_pipeline.md#what-is-remembered) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/tool_settings.py`](../kilin/tool_settings.py) | List and change the tool settings of one KíLín project. | [Configuration](configuration.md) | [Core tests](../tests/kilin/) |
 | [`kilin/system_testing/__init__.py`](../kilin/system_testing/__init__.py) | Expose experiment inspection, validation, replay, and comparison records. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/experiment.py`](../kilin/system_testing/experiment.py) | Represent, inspect, replay, and compare recorded workspaces. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_plugin_provenance.py`](../kilin/system_testing/_plugin_provenance.py) | Decode historical plugin identities and preflight fresh replay requirements. | [Plugin API](PLUGIN_API.md) | [Plugin provenance tests](../tests/kilin/system_testing/test__plugin_provenance.py) |
 | [`kilin/system_testing/replay.py`](../kilin/system_testing/replay.py) | Execute validated chronological commands and map their outcomes. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/questions.py`](../kilin/system_testing/questions.py) | Ask single recorded questions again with the state they had then. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
+| [`kilin/system_testing/_remembered.py`](../kilin/system_testing/_remembered.py) | Follow through a recording what KíLín remembers. | [System testing](system_testing.md) | [Remembered entries tests](../tests/kilin/system_testing/test_replay__remembered.py) |
 | [`kilin/system_testing/_semantic_replay.py`](../kilin/system_testing/_semantic_replay.py) | Validate and compare chronological semantic source organization and bound views. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_replay_sources.py`](../kilin/system_testing/_replay_sources.py) | Plan historical source selections and verify reproduced inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/_filesystem.py`](../kilin/system_testing/_filesystem.py) | Recognize incidental regular filesystem metadata in test inventories. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
@@ -314,11 +318,11 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 
 | Owner | Modules |
 | --- | ---: |
-| Answering pipeline | 16 |
+| Answering pipeline | 18 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 4 |
-| Conversation memory | 9 |
+| Conversation memory | 10 |
 | GUI architecture | 15 |
 | Model management | 21 |
 | Per-tool README | 60 |
@@ -328,14 +332,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
 | Source pipeline | 29 |
-| System testing | 28 |
+| System testing | 29 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 287.**
+**Total production Python modules: 291.**
 
 ## Non-Python resources and UI assets
 

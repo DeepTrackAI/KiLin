@@ -1,5 +1,5 @@
 /**
- * Answers that quote or list earlier questions.
+ * Answers that quote or list earlier questions, and what KíLín remembers.
  *
  * The core puts them together from saved turns and saves a reference for each
  * quote and each list item. This controller makes links of them and offers to
@@ -38,8 +38,11 @@ class ChatAnswers {
     if (!about) return;
     const references = turn.parameters.chat_references || [];
     body.classList.add("chat-answer");
-    if (about.kind === "topic") this.quotes(body, references, turn.answer);
-    else this.lines(body, references, about.kind);
+    if (about.kind === "topic") {
+      // What KíLín always remembers about the topic stands above the quotes.
+      this.lines(body, references.filter((item) => item.remembered), about.kind);
+      this.quotes(body, references.filter((item) => !item.remembered), turn.answer);
+    } else this.lines(body, references, about.kind);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chat-answer-documents";
@@ -123,7 +126,8 @@ class ChatAnswers {
    * Link the items of a list, with what came out of a question below it.
    *
    * @param body Rendered answer.
-   * @param references One reference for each item.
+   * @param references One reference for each item. Something to remember has
+   *   none to go to if its chat is no longer there.
    * @param kind Kind of the question; a summary has further questions below
    *   the first one of each topic.
    */
@@ -135,9 +139,15 @@ class ChatAnswers {
       }
     });
     [...body.querySelectorAll("li")].forEach((line, index) => {
+      const reference = references[index];
       // The renderer puts an empty text before an emphasis.
       const parts = [...line.childNodes].filter(
         (part) => part.nodeName !== "#text" || part.textContent);
+      if (reference?.remembered) {
+        // The user's own words have no outcome.
+        if (reference.number) this.link(line, parts, reference);
+        return;
+      }
       if (kind === "summary" && parts[0]?.nodeName !== "STRONG") {
         line.classList.add("chat-answer-further");
       }
@@ -150,7 +160,7 @@ class ChatAnswers {
         below.append(outcome.join(ANSWER_ARROW), ...parts.slice(place + 1));
         parts.splice(place, parts.length, ...(question ? [question] : []), below);
       }
-      if (references[index]) this.link(line, parts, references[index]);
+      if (reference) this.link(line, parts, reference);
     });
   }
 }

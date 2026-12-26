@@ -438,7 +438,8 @@ class ChatBridge(QObject):
     saveMessageFeedback(request_json)
         Forward a validated feedback write to the backend engine.
     changeRemembered(request_json)
-        Keep a chat out of the project overview, or take it back in.
+        Remember a message, change or remove what KíLín remembers, or keep a
+        chat out of the project overview.
     requestMemoryMessages(project, offset)
         Inspect saved messages and their current memory status.
     requestMemorySummaries(project, request_json)
@@ -1502,12 +1503,13 @@ class ChatBridge(QObject):
 
     @Slot(str)
     def changeRemembered(self, request_json: str) -> None:
-        """Forward a change of what is saved about a chat.
+        """Forward a change of what KíLín remembers, or about a chat.
 
         Parameters
         ----------
         request_json: str
             Serialized project, chat, operation, revision and request number.
+            For an entry also its message and its position there.
 
         """
 

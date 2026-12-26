@@ -36,6 +36,16 @@ const later = () => {
 const panelElement = byId("outline-panel");
 panelElement.scrollTop = 0;
 panelElement.append(byId("outline-list"), byId("outline-missing"));
+// The entries are drawn by a class of their own.
+const shownEntries = [], remembered = {
+  show: (data) => shownEntries.push(data?.revision ?? null),
+  list: (entries, place, open) => entries.map((entry) => {
+    const line = new Node("button");
+    line.textContent = `${entry.text} (${place(entry)})`;
+    line.addEventListener("click", () => open(entry));
+    return line;
+  }),
+};
 """
 
 _PANEL = r"""
@@ -46,6 +56,7 @@ const panel = new globalThis.OutlinePanel(
     chat: () => chat, idle: () => idle, name: () => "My chat",
     question: (text) => text.split("\n\nAttached files:")[0],
     open: (entry) => opened.push(entry.number), copy: (x) => copied.push(x),
+    remembered,
   });
 const entry = (number, question, outcome, status = "answered") => ({
   number, turn_uuid: `t${number}`, question, outcome, status,
@@ -60,6 +71,7 @@ const outline = {
     [entry(6, "Which camera?", "")],
   ],
   not_found: [missing], questions: 5, markdown: "- **What?**",
+  remembered: [], forgotten: [], revision: "r1",
 };
 const reply = (values = {}) => panel.receive({
   request_id: panel.requestId, ...chat, ...outline, ...values });
@@ -212,6 +224,44 @@ assert.deepEqual(byId("outline-list").children, []);
 panel.opened(2); assert.equal(hidden(), true);
 reply(); assert.equal(hidden(), false);
 reply({ error: "The chat is not open." }); assert.equal(hidden(), true);
+""")
+
+    def test_what_is_remembered_stands_first(self) -> None:
+        self._run(r"""
+const list = () => byId("outline-remembered-list").children.map(
+  (x) => x.textContent);
+const none = () => byId("outline-remembered").classList.contains("hidden");
+reply(); assert.deepEqual([none(), list()], [true, []]);
+const entries = [
+  { text: "Use metres.", project: false, question: 4 },
+  { text: "Two lasers.", project: true, question: 0 }];
+reply({ remembered: entries, revision: "r2" });
+assert.deepEqual([none(), list()], [false,
+  ["Use metres. (This chat)", "Two lasers. (Whole project)"]]);
+assert.equal(byId("outline-remembered-count").textContent, "(2)");
+assert.equal(topics().length, 3);
+byId("outline-remembered-list").children[0].click();
+assert.deepEqual(opened, [4]);
+assert.deepEqual(shownEntries, ["r1", "r2"]);
+// A short chat shows only these, and no more than their height.
+const short = () => panelElement.classList.contains("outline-short");
+assert.equal(short(), false);
+reply({ remembered: entries, questions: 1 });
+assert.deepEqual([hidden(), short(), topics().length, list().length],
+  [false, true, 0, 2]);
+assert.equal(byId("outline-count").textContent, "");
+// A change is shown before the next outline arrives, but not in a chat that
+// is only read.
+panel.changed({ remembered: entries.slice(1), forgotten: [], revision: "r3" });
+assert.deepEqual([list().length, shownEntries.at(-1)], [1, "r3"]);
+later(); assert.equal(asked.length, 1);
+panel.changed({ error: "Changed." }); assert.equal(list().length, 1);
+later(); assert.equal(asked.length, 2);
+panel.show({ ...outline, revision: "r4" });
+panel.changed({ remembered: [], forgotten: [], revision: "r5" });
+assert.equal(shownEntries.at(-1), "r4");
+// Another chat is opened: nothing is known about it yet.
+panel.opened(5); assert.deepEqual([shownEntries.at(-1), list()], [null, []]);
 """)
 
     def test_core_is_asked_once_about_several_changes(self) -> None:

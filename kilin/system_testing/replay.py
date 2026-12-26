@@ -35,6 +35,7 @@ from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 
 from ._plugin_provenance import compare_plugins, preflight_plugins
+from ._remembered import entry_marks
 from ._replay_interactions import (
     InteractionReplay, validate_interaction_policy,
 )
@@ -822,27 +823,39 @@ class _Runner:
                  "Feedback mutation differs from the recorded result.")
 
     def _remembered(self, op: TimelineOperation) -> None:
-        """Repeat a decision about a chat with the identities of the replay.
+        """Repeat a click on what KíLín remembers, or on a chat.
 
         Parameters
         ----------
         op: TimelineOperation
-            Command that keeps a chat out or takes it back in.
+            Command with its message or chat, and its saved result.
 
         """
+        request = op.request
         store = RememberedStore(self.workspace)
+        message = {
+            "turn_uuid": self.turns[request["turn_uuid"]],
+            "role": request["role"], "number": request["number"],
+        } if "turn_uuid" in request else {}
         self._call(self.engine.change_remembered, {
             "project": str(self.workspace),
             "conversation_id": self.conversations[
-                op.request["conversation_id"]],
-            "operation": op.request["operation"],
+                request["conversation_id"]],
+            "operation": request["operation"], **message,
             "revision": store.load().revision,
             "request_id": op.start_sequence,
         }, expected="remembered")
         recorded = one(op.events, "gui.conversation.remembered.saved").details
-        _require(store.load().kept_out == {
+        saved = store.load()
+        _require(saved.kept_out == {
             self.conversations[item] for item in recorded["kept_out"]},
             "The decision about the chat differs from the recorded one.")
+        # The words of an answer can differ, but not what is remembered.
+        _require(not message or recorded["entries"] == [
+            mark.result() for mark in entry_marks(saved.entries)
+            if (mark.turn_uuid, mark.role) == (
+                message["turn_uuid"], message["role"])],
+            "What KíLín remembers differs from the recorded result.")
 
     def _semantic_command(self, op: TimelineOperation) -> None:
         """Reissue explicit semantic decisions using live engine identities.

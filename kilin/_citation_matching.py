@@ -13,9 +13,21 @@ Key Features
   included, and no other file fits almost as well.
 - Leave code, tables, headings, questions and unmatched statements alone.
 - Correct a cited passage only if it lacks the statement and another has it.
+- Remove a list of all passages from the end of an answer. It does not tell
+  which statement comes from which passage.
+- Remove the citation of a statement that the user has settled, if the cited
+  passage does not say it, and add none to such a statement.
 
 Module Structure
 ----------------
+- ``remove_passage_list``
+
+    The answer without a list of all passages at its end.
+
+- ``remove_settled_citations``
+
+    The answer without citations for what comes from the user.
+
 - ``citation_start``
 
     First character that may be cited, or None if nothing is to be added.
@@ -27,6 +39,10 @@ Module Structure
 - ``matching_passages``
 
     The passages of statements that already cite one.
+
+- ``statement_terms``
+
+    The words and numbers that two statements are compared by.
 
 Notes
 -----
@@ -52,14 +68,18 @@ from collections.abc import Iterator, Mapping, Sequence
 import math
 from pathlib import Path
 import re
-from typing import Final, Protocol
+from typing import Final, Protocol, TypeAlias
 import unicodedata
 
 from kilin._citation_text import _citation_spans, _prose_blocks
 from kilin.answering import _content_terms
+from kilin.tools._shared.report_numbers import _TENS, _UNITS, _WORD
 from kilin.tools._shared.sentences import _ABBREVIATIONS
 
-__all__ = ["add_missing_citations", "citation_start", "matching_passages"]
+__all__ = [
+    "add_missing_citations", "citation_start", "matching_passages",
+    "remove_passage_list", "remove_settled_citations", "statement_terms",
+]
 
 # Words and numbers that a statement must have to be compared.
 _MIN_TERMS: Final[int] = 3
@@ -72,6 +92,26 @@ _HOLDS: Final[float] = 0.5
 _GAIN: Final[float] = 0.25
 # Passages this close to the best one are equally good. Passages overlap.
 _TIE: Final[float] = 0.05
+# Passages that a list at the end of an answer must name. With fewer ones, all
+# of them can really have been used.
+_LIST_OF_ALL: Final[int] = 5
+# What stands between the numbers of such a list, and before the first one.
+_LIST_SIGNS: Final[str] = " \t\r\n,;.&*+-\u2022"
+# Where the part of a sentence begins that a citation behind it supports:
+# "You decided on twelve sites, while the plan names ten [1]."
+_CLAUSE: Final[re.Pattern[str]] = re.compile(
+    r",?\s+(?=(?:while|whereas|but|although|though|however)\b)|;\s+", re.I)
+# What a removed citation can leave behind: "(see )", "(evidence , )".
+_EMPTY: Final[re.Pattern[str]] = re.compile(
+    r"[ \t]*\((?:see|cf\.?|evidence|citations?|sources?|passages?"
+    r"|ref(?:erence)?s?\.?)?[\s,;:]*\)", re.I)
+# Words of the user that tell how something is remembered, not what, in the
+# form of ``statement_terms``.
+_REMEMBERED: Final[frozenset[str]] = frozenset((
+    "agre", "alway", "chat", "decid", "follow", "forward", "future",
+    "going", "keep", "later", "mind", "never", "note", "project", "remember",
+    "settl", "today",
+))
 # A word divided at the end of a line, as in the text of many PDFs.
 _DIVIDED: Final[re.Pattern[str]] = re.compile(r"(\w)-[ \t]*\n\s*(\w)")
 
@@ -129,6 +169,286 @@ class _Passage(Protocol):
     text: str
 
 
+def remove_passage_list(answer: str, evidence: Sequence[_Passage]) -> str:
+    """Remove a list of all passages from the end of an answer.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+    evidence: Sequence[_Passage]
+        Passages shown for this answer.
+
+    Returns
+    -------
+    str
+        The answer without the lines at its end that hold nothing but the
+        numbers of all passages. Unchanged if there are no such lines, if
+        they name only some of the passages, or if there are few passages.
+
+    Notes
+    -----
+    A list below a title such as "References:" stays, so that no title is left
+    without its list.
+
+    """
+
+    if len(evidence) < _LIST_OF_ALL:
+        return answer
+    spans = list(_citation_spans(answer))
+    text = answer
+    for begin, end in spans:
+        text = text[:begin] + " " * (end - begin) + text[end:]
+    # The first line without any words after the last one with some.
+    start = text.find("\n", len(text.rstrip(_LIST_SIGNS)))
+    kept = answer[:max(start, 0)].rstrip()
+    listed = {
+        number for begin, end in spans if begin >= start
+        for number in re.findall(r"\d+", answer[begin:end])
+    }
+    if (_PUNCTUATION.search(kept)
+            and {str(item.citation) for item in evidence} <= listed):
+        return kept
+    return answer
+
+
+def statement_terms(text: str) -> frozenset[str]:
+    """Return the words and numbers that two statements are compared by.
+
+    Parameters
+    ----------
+    text: str
+        Statement or passage.
+
+    Returns
+    -------
+    frozenset[str]
+        Distinctive words without their usual endings, and all numbers in
+        digits, also those written as words. "One" is not among them: it
+        mostly stands for something else ("the one without ash").
+
+    """
+
+    text = unicodedata.normalize("NFKC", text)
+    numbers = _numbers(text)
+    for match in _WORD.finditer(text):
+        if match[0].lower() != "one":
+            numbers.add(str(
+                _UNITS[match["unit"].lower()] if match["unit"]
+                else _TENS[match["tens"].lower()]
+                + _UNITS.get((match["ones"] or "").lower(), 0)))
+    words = _content_terms(re.sub(r"[_-]", " ", _WORD.sub(" ", text)))
+    return frozenset(
+        re.sub(r"(?<=\w\w\w)(?:ing|ed|es|s)$", "", word.lower())
+        for word in words
+        if not word[0].isdigit()
+    ) | numbers
+
+
+def _counted(text: str, *, closely: bool) -> frozenset[tuple[str, str]]:
+    """Return what the numbers of a text count.
+
+    Parameters
+    ----------
+    text: str
+        Statement or passage.
+    closely: bool
+        Whether to look at the next three words only, and not at the whole
+        sentence of the number.
+
+    Returns
+    -------
+    frozenset[tuple[str, str]]
+        Each number with each of these words: "5" and "night" for "on five
+        clear nights".
+
+    """
+
+    counted = set()
+    for sentence in re.split(r"[.;:!?](?!\d)|\n{2,}", text):
+        words = re.findall(r"\d+(?:[.,]\d+)*|[^\W\d_]+", sentence)
+        around = statement_terms(sentence)
+        for place, word in enumerate(words):
+            if not word[0].isdigit() and not _WORD.fullmatch(word):
+                continue
+            near = statement_terms(" ".join(
+                words[place + 1:place + 4])) if closely else around
+            counted.update((number, term) for term in near
+                           for number in statement_terms(word))
+    return frozenset(counted)
+
+
+# The terms of a text and what its numbers count.
+_Said: TypeAlias = tuple[frozenset[str], frozenset[tuple[str, str]]]
+
+
+def _cited_statements(
+    answer: str,
+) -> Iterator[tuple[str, list[tuple[int, int]]]]:
+    """Find what each citation of an answer stands behind.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+
+    Yields
+    ------
+    tuple[str, list[tuple[int, int]]]
+        The last sentence before some citations, or its part since other
+        ones, and where the citations begin and end. Citations next to each
+        other belong together.
+
+    """
+
+    groups: list[list[tuple[int, int]]] = []
+    for span in _citation_spans(answer):
+        if groups and not answer[groups[-1][-1][1]:span[0]].strip(" ,;\t"):
+            groups[-1].append(span)
+        else:
+            groups.append([span])
+    end, statement = 0, ""
+    for group in groups:
+        begin = max(answer.rfind("\n", 0, group[0][0]) + 1, end)
+        text = answer[begin:group[0][0]]
+        if not re.search(r"\w", text):
+            # A citation on a line of its own belongs to the line before.
+            before = answer[end:begin].rstrip()
+            text = before[before.rfind("\n") + 1:]
+        text = text.rstrip(" .!?*_)\"\u201d")
+        ends = [match.end() for match in _SENTENCE_END.finditer(text)]
+        parts = [part for part in _CLAUSE.split(text[ends[-1]:] if ends
+                                                else text)
+                 if len(statement_terms(part)) > 1]
+        statement = parts[-1] if parts else text or statement
+        yield statement, group
+        end = group[-1][1]
+
+
+def _said(text: str, *, passage: bool = False) -> _Said:
+    """Return what a text says, for a comparison.
+
+    Parameters
+    ----------
+    text: str
+        Statement or passage.
+    passage: bool, optional
+        Whether it is a passage, which may say the same with more words.
+        Defaults to False.
+
+    Returns
+    -------
+    tuple[frozenset[str], frozenset[tuple[str, str]]]
+        Its terms and what its numbers count.
+
+    """
+
+    return statement_terms(text), _counted(text, closely=not passage)
+
+
+def _from_user(
+    statement: _Said, settled: Sequence[_Said], passage: _Said,
+) -> bool:
+    """Tell whether a statement comes from the user and not from a passage.
+
+    Parameters
+    ----------
+    statement: tuple[frozenset[str], frozenset[tuple[str, str]]]
+        Part of an answer in front of a citation.
+    settled: Sequence[tuple[frozenset[str], frozenset[tuple[str, str]]]]
+        What the user has settled.
+    passage: tuple[frozenset[str], frozenset[tuple[str, str]]]
+        The cited passage.
+
+    Returns
+    -------
+    bool
+        True if a number, or what it counts, is in an entry but not in the
+        passage, and no other number is in the passage only. Without such a
+        number the words decide in the same way: more of them have to be in
+        the entry only.
+
+    """
+
+    terms, there = statement[0], passage[0]
+    for entry, counted in settled:
+        entry -= _REMEMBERED
+        own, other = (terms & entry) - there, (terms & there) - entry
+        if (any(term[0].isdigit() for term in own)
+                or (statement[1] & counted) - passage[1]):
+            if not any(term[0].isdigit() for term in other):
+                return True
+        elif len(own) > len(other):
+            return True
+    return False
+
+
+def remove_settled_citations(
+    answer: str, evidence: Sequence[_Passage], settled: Sequence[str],
+) -> tuple[str, int]:
+    """Remove citations behind what the user has settled.
+
+    "You decided to survey twelve sites [1]." is right, but its citation is
+    not if the passage names ten.
+
+    Parameters
+    ----------
+    answer: str
+        Final answer text, without thinking.
+    evidence: Sequence[_Passage]
+        Passages shown for this answer.
+    settled: Sequence[str]
+        What the user asked to remember, except wishes about the answers.
+
+    Returns
+    -------
+    tuple[str, int]
+        The answer without the citations of passages that do not say what
+        stands in front of them although an entry does, and their number.
+
+    """
+
+    if not settled:
+        return answer, 0
+    entries = [_said(entry) for entry in settled]
+    cited = {number for begin, end in _citation_spans(answer)
+             for number in re.findall(r"\d+", answer[begin:end])}
+    passages = {str(item.citation): _said(" ".join(filter(None, (
+        item.path.as_posix(), item.section, item.symbol, item.text,
+    ))), passage=True) for item in evidence if str(item.citation) in cited}
+    removed: list[tuple[int, int, str]] = []
+    count = 0
+    for text, group in _cited_statements(answer):
+        statement = _said(text)
+        for begin, end in group:
+            numbers = re.findall(r"\d+", answer[begin:end])
+            kept = [
+                number for number in numbers
+                if number not in passages
+                or not _from_user(statement, entries, passages[number])
+            ]
+            # "[1-3]" names more passages than it has numbers.
+            if len(kept) < len(numbers) and re.fullmatch(
+                    r"\[[\d\s,]+\]", answer[begin:end]):
+                removed.append((begin, end, ", ".join(kept)))
+                count += len(numbers) - len(kept)
+    for begin, end, kept in reversed(removed):
+        if kept:
+            answer = f"{answer[:begin]}[{kept}]{answer[end:]}"
+            continue
+        front, rest = answer[:begin].rstrip(" \t,"), answer[end:]
+        if front.endswith("\n") and rest.lstrip(" \t")[:1] in ("", "\n"):
+            # The line had nothing else.
+            front, rest = front.rstrip(), rest.lstrip(" \t")
+        opened = front.rfind("(")
+        answer = front + rest
+        if opened >= 0:
+            empty = _EMPTY.match(answer, len(answer[:opened].rstrip(" \t")))
+            if empty:
+                answer = answer[:empty.start()] + answer[empty.end():]
+    return answer, count
+
+
 def citation_start(answer: str, instructions: str = "") -> int | None:
     """Find where an answer lacks citations.
 
@@ -159,7 +479,7 @@ def citation_start(answer: str, instructions: str = "") -> int | None:
 
 def add_missing_citations(
     answer: str, evidence: Sequence[_Passage], *, start: int = 0,
-    min_match: float = 0.5,
+    min_match: float = 0.5, settled: Sequence[str] = (),
 ) -> tuple[str, tuple[tuple[int, float], ...]]:
     """Cite the passages whose words an answer repeats.
 
@@ -174,6 +494,10 @@ def add_missing_citations(
     min_match: float, optional
         Share of a statement's distinctive words and numbers that a passage
         must contain, above 0 and up to 1. Rare words count more.
+    settled: Sequence[str], optional
+        What the user has settled. A statement that has as many words in
+        common with one of these as with any passage stays without a
+        citation. Defaults to an empty tuple.
 
     Returns
     -------
@@ -196,12 +520,17 @@ def add_missing_citations(
         for item in evidence
     ]
     found = Counter(term for terms in passages for term in terms)
+    own = [_terms(entry) for entry in settled]
     # (place, paragraph, position in it, citation, match)
     places: list[tuple[int, int, int, int, float]] = []
     for begin, end, paragraph, position in _statements(answer, start):
         statement = answer[begin:end]
         terms, numbers = _terms(statement), _numbers(statement)
         if len(terms) < _MIN_TERMS:
+            continue
+        shared = max((len(terms & entry) for entry in own), default=0)
+        if shared and shared >= max(
+                (len(terms & passage) for passage in passages), default=0):
             continue
         named = _named_files(statement, evidence)
         total = _weight(terms, found, len(passages))

@@ -30,6 +30,7 @@ import math
 from pathlib import Path
 from typing import Final, TYPE_CHECKING
 
+from kilin.chat import USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.remembered import RememberedStore
 
@@ -247,7 +248,9 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
         "validation_issues": [asdict(issue) for issue in report.issues],
         "validation_warnings": [asdict(w) for w in report.warnings],
         "operations": [{"kind": op.kind, "sequence": op.start_sequence,
-                        "end_sequence": op.end_sequence, "status": op.status}
+                        "end_sequence": op.end_sequence, "status": op.status,
+                        **({"operation": op.request.get("operation")}
+                           if op.kind == "remembered" else {})}
                        for op in report.operations],
         "operation_counts": dict(sorted(Counter(
             op.kind for op in report.operations).items())),
@@ -283,10 +286,13 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
                     names[uid] = ("explicit" if event.event_type ==
                                   "gui.conversation.renamed" else "generated")
         catalog = _catalog(recording)
-        kept_out = RememberedStore(recording.root).load().kept_out
+        remembered = RememberedStore(recording.root).load()
         for item in catalog:
             item["name_origin"] = names.get(item["id"], "unclassified")
-            item["kept_out"] = item["id"] in kept_out
+            item["kept_out"] = item["id"] in remembered.kept_out
+            item["remembered"] = [
+                asdict(entry) for entry in remembered.for_chat(
+                    item["turn_uuids"])]
         feedback = FeedbackStore(recording.root).load()
         counts = [usage(turn) for turn in turns.values()]
         result.update(conversations=catalog, turn_count=len(turns),
@@ -550,6 +556,7 @@ def _question(original: TimelineOperation, replayed: TimelineOperation,
                           "replayed": right.get("finish_reason")},
         "seed": {"original": left.get("seed"),
                  "replayed": right.get("seed")},
+        "remembered": _remembered(left, right),
         "usage": {"original": usage(a), "replayed": usage(b)},
         "interactions": {"original": interaction_records(original),
                          "replayed": interaction_records(replayed)},
@@ -681,6 +688,54 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
     return row
 
 
+def _entry(item: dict, turns: dict[str, str] | None = None) -> tuple:
+    """Describe something remembered, for a comparison.
+
+    Parameters
+    ----------
+    item: dict
+        Entry of a final state.
+    turns: dict[str, str] | None, optional
+        Original-to-replay turn map, for an entry of the original. Defaults
+        to None.
+
+    Returns
+    -------
+    tuple
+        Turn, role, position, whether it holds everywhere, and the words. A
+        sentence of an answer may differ like the answer, so it counts
+        without its words.
+
+    """
+    uuid = item["turn_uuid"]
+    return (uuid if turns is None else turns.get(uuid), item["role"],
+            item["number"], item["project"],
+            item["text"] if item["role"] == USER_ROLE else None)
+
+
+def _remembered(left: dict, right: dict) -> dict:
+    """Compare what two answers knew of what the user asked to remember.
+
+    Parameters
+    ----------
+    left: dict
+        Parameters of the original turn.
+    right: dict
+        Parameters of the replayed turn.
+
+    Returns
+    -------
+    dict
+        Both records, and whether the same entries were made and given. What
+        is shown below an answer follows from its text.
+
+    """
+    sides = [item.get("remembered") or {} for item in (left, right)]
+    return {"original": sides[0] or None, "replayed": sides[1] or None,
+            "equal": all(sides[0].get(key) == sides[1].get(key)
+                         for key in ("made", "given"))}
+
+
 def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
                  turns: dict[str, str]) -> dict:
     """Compare mapped final conversation structure and authoritative ratings.
@@ -725,6 +780,9 @@ def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
                               second["parent_id"]),
             "turn_prefix_equal": mapped == second["turn_uuids"],
             "kept_out_equal": first["kept_out"] == second["kept_out"],
+            "remembered_equal": [
+                _entry(item, turns) for item in first.get("remembered", ())
+            ] == [_entry(item) for item in second.get("remembered", ())],
         })
     for old, new in turns.items():
         first = left["feedback"].get(old, {})

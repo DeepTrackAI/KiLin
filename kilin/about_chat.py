@@ -9,7 +9,7 @@ names. Like the other wordings that KíLín recognizes, these are English ones.
 A question needs one of these signs:
 
 - "we", "I" or "you" with a verb of talking or deciding in the past ("did we
-  choose", "what I asked you"),
+  choose", "what I asked you"), or "what do you remember about",
 - a word for the talk itself with "our", "my", "your" or "this" ("our
   decision", "this chat"),
 - a fixed wording as a whole message, such as "What is still open?".
@@ -287,6 +287,16 @@ _REMEMBER_WHAT: Final[re.Pattern[str]] = re.compile(
 _DO_YOU_REMEMBER: Final[re.Pattern[str]] = re.compile(
     r"\b(?:do|can) you (?:still )?(?:remember|recall) (?:what|which|why"
     rf"|how|if|whether|when) {_WHO}\b(?! asked you| told you)", _I)
+# "What do you remember about the laser?", "What is in your memory about it?"
+_RECALLS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:what (?:else )?(?:do|can|did|should|must|have|will) you|(?:what"
+    r"|everything|all) you) (?:still |already |always |now )*"
+    r"(?:remember(?:ed)?|recall|ke(?:ep|pt) in mind) {about}|\b(?:do|can) "
+    r"you (?:still )?(?:remember|recall) (?:anything|something|what) {about}"
+    r"|\b(?:in|from) your (?:memory|list) {about}".replace(
+        "{about}", r"(?:about|of|on|regarding|concerning)\b"), _I)
+_REMEMBERS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:remember(?:ed)?|recall|(?:in|to) mind|your (?:memory|list))\b", _I)
 # Questions that were not answered, in other words than ``_FIXED``.
 _NOT_SETTLED: Final[tuple[re.Pattern[str], ...]] = tuple(
     re.compile(pattern, _I) for pattern in (
@@ -344,7 +354,8 @@ _FRAME: Final[frozenset[str]] = frozenset("""
     back overview outline wrap make prepare draft get see short brief quick
     chat chats conversation conversations session project projects far until
     till date today moment time yesterday week morning afternoon day recently
-    start beginning if whether remember keep mind many much kind sort type
+    start beginning if whether remember remembered recalled keep kept mind
+    many much kind sort type
     anyway one ones more other others own final original previous main current
     latest whole entire different older any each out off left leave open
     unanswered undecided unresolved detail email mail table text sentences
@@ -398,6 +409,9 @@ class ChatQuestion:
         samples".
     formatted: bool
         Whether it wants a length or a form, such as "in two sentences".
+    remembers: bool
+        Whether it asks what KíLín remembers about the topic, and not only
+        what was said.
 
     """
 
@@ -406,6 +420,7 @@ class ChatQuestion:
     topic: str = ""
     phrase: str = ""
     formatted: bool = False
+    remembers: bool = False
 
 
 def topic_words(text: str) -> list[str]:
@@ -605,6 +620,8 @@ def _asked(text: str) -> tuple[str, list[str]] | None:
         and not _DO_YOU_REMEMBER.search(text)
     ):
         return REMEMBERED, []
+    if words and _RECALLS.search(text):
+        return TOPIC, words
     if not words and _not_answered(text):
         return OPEN, []
     past = next(filter(None, (item.search(text) for item in _PAST)), None)
@@ -687,7 +704,7 @@ def about_chat(message: str) -> ChatQuestion | None:
             # What did we say about "drift"?
             words = topic_words(whole)
             found = (TOPIC, words) if words and found[0] in (
-                TOPIC, COVERED, DECIDED) else None
+                TOPIC, COVERED, DECIDED, REMEMBERED) else None
         if found is None:
             if asks or _ANOTHER_REQUEST.match(text):
                 return None
@@ -697,5 +714,7 @@ def about_chat(message: str) -> ChatQuestion | None:
                      PROJECT if _NAMES_PROJECT.search(text) else THIS_CHAT)
             first = ChatQuestion(
                 kind, where=where, topic=" ".join(words),
-                phrase=_phrase(whole, words), formatted=formatted)
+                phrase=_phrase(whole, words), formatted=formatted,
+                remembers=kind == TOPIC
+                and _REMEMBERS.search(part) is not None)
     return first

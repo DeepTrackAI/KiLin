@@ -329,7 +329,7 @@ rather than building a parallel settings, retry or filesystem subsystem.
 ### Request and context
 
 `ToolRequest` includes the user's question, search-relevant user text,
-optional guidance and referenced earlier turns. `ToolContext` supplies the
+optional guidance, the user's wishes about the answers and referenced earlier turns. `ToolContext` supplies the
 project root; all indexed chunks; the code graph; a ranking callback;
 retrieval count; source-file and unsearchable-file queries; controlled router
 and answering-model calls; streaming output; progress/done callbacks;

@@ -4,7 +4,7 @@ This document describes the implemented conversation-memory core:
 **durable turn identities, authoritative feedback, disliked-answer context
 exclusion, verified historical lookup, and project-local semantic/lexical
 retrieval**. Project/intent policies are defined in
-[Configuration](configuration.md). The desktop GUI exposes Save/Like/Dislike
+[Configuration](configuration.md). The desktop GUI exposes Like/Dislike
 for committed messages, project-wide and intent-specific memory settings,
 explicit exclusion/restore, index status and synchronization; the headless
 core provides the same underlying operations.
@@ -126,21 +126,58 @@ The on-disk schema is strict and has no automatic migration path. Invalid,
 oversized, or symlinked feedback files cause a clear error and are not
 silently reset. Feedback is retained across rebuilds of disposable indexes.
 
+## What the user asked to remember
+
+`memory/remembered.json` has the sentences that KíLín
+[remembers](answering_pipeline.md#what-is-remembered), and the chats that the user keeps
+out of the overview:
+
+```json
+{
+  "format": "conversation-memory-remembered",
+  "kept_out": ["conversation_35c764d28777"],
+  "entries": [
+    {
+      "turn_uuid": "4fb3849d0cb4455a98e14073cbaec047",
+      "role": "user",
+      "number": 1,
+      "text": "From now on, all lengths are in micrometres.",
+      "project": false
+    }
+  ]
+}
+```
+
+An entry belongs to a message, like the feedback: to the question or the answer (`role`)
+of a turn. `number` counts the entries of one message. It holds in every chat that has
+the turn, so a branch keeps it if it keeps the turn; with `project` it holds in all chats,
+also after its own chat is deleted. **The order of the entries is the one in which they
+count:** if two contradict each other, the later one is valid. Without entries, the key
+is left out.
+
+`RememberedStore` in `kilin/conversation_memory/remembered.py` reads and changes the file
+with the same rules as the feedback: created on the first change only, validated
+completely, one lock of its own, atomic replacement, and an optional `expected_revision`.
+It waits up to two seconds for another writer.
+
+| Method | What it does |
+| --- | --- |
+| `load().for_chat(turn_uuids)` | The entries that hold in a chat with these turns |
+| `remember(conversation_id, turn_uuid, role, texts)` | Adds the entries of one message. A message has them only once. At most 40 hold in a chat, with up to 500 characters each |
+| `for_project(turn_uuid, role, number)` | Lets one entry, or without `number` all of a message, hold in the whole project. This counts as saying it again, so it becomes the latest one |
+| `forget(turn_uuid, role, number)` | Removes one entry, or without `number` all of a message |
+
+`remember_message()` in `kilin/remember_message.py` does for a saved message what the icon
+**Remember this** does: of the user's message it keeps what the message asks to remember,
+or else the whole message, and of an answer the one sentence that was saved with it.
+
 ## Chats kept out of the overview
 
 The user can keep a chat out of the
 [overview of the project](answering_pipeline.md#overview-of-a-project).
-`memory/remembered.json` holds the identities of these chats and nothing else:
-
-```json
-{"format": "conversation-memory-remembered", "kept_out": ["conversation_35c764d28777"]}
-```
-
-`RememberedStore` in `kilin/conversation_memory/remembered.py` reads and changes it with
-the same rules as the feedback: created on the first change only, validated completely,
-one lock of its own, atomic replacement, and a revision for `keep_out(...,
-expected_revision=...)`. It only accepts chats that are not deleted. A decision stays when
-its chat is deleted, because the file of the chat can be moved back.
+`RememberedStore.keep_out(conversation_id)` adds it to `kept_out` in the same file. It
+only accepts chats that are not deleted. A decision stays when its chat is deleted,
+because the file of the chat can be moved back.
 
 Keeping a chat out changes only the overview and the answers to questions about the whole
 project. The conversation memory still finds its messages. Exclude them there, or delete
@@ -384,10 +421,13 @@ citation claims.
 
 ## Desktop feedback and memory navigation
 
-The desktop page places **Save**, **Like**, and **Dislike** controls below
-both saved questions and completed answers. An explicit Save is independent
-of Like; Dislike overrides memory selection and, under the project default,
-excludes the paired turn from automatic chat context. Buttons target an
+The desktop page places **Like** and **Dislike** controls below both saved
+questions and completed answers. Dislike overrides memory selection and, under
+the project default, excludes the paired turn from automatic chat context.
+Earlier versions also had **Save**. A saved message keeps its mark and its
+effect here; **Like** selects a message in the same way, and
+[**Remember this**](answering_pipeline.md#what-is-remembered) lets every later
+answer follow it. Buttons target an
 active conversation ID, stable turn UUID and message role, and use the
 feedback store's optimistic revision. They are disabled during answer
 processing and while a write is pending. A stale write does not alter the
@@ -395,7 +435,7 @@ checkpoint: the page reloads authoritative feedback instead. Archiving a
 conversation removes it as a new feedback target, without erasing ratings
 that remain relevant through branches. Selected controls use filled icons;
 unselected controls remain outlined. This reflects confirmed feedback
-without changing the independent Save and reaction values.
+without changing the independent saved and reaction values.
 
 The dedicated **Memory** tab edits global memory policy and displays
 counts from the last saved derived index. Its **Manage remembered messages**
@@ -421,7 +461,7 @@ persists only navigational ``parameters.memory_references`` metadata:
 labels, source turn UUIDs and active conversation/one-based-turn origins.
 It does not persist copied previews or summaries. The answer's action row
 shows a small memory icon and the number of retrieved messages, alongside
-Save, Like, and Dislike. Clicking the icon expands a compact list. The GUI
+Remember this, Like, and Dislike. Clicking the icon expands a compact list. The GUI
 requests current summaries from registered origin conversation traces on
 every expansion, without indexing or model calls. Each origin's saved turn
 position must contain the requested UUID. Answer notes prefer the

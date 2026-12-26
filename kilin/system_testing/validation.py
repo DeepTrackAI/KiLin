@@ -41,9 +41,7 @@ from kilin.conversation_memory.models import (
     MessageFeedback,
     require_turn_uuid,
 )
-from kilin.conversation_memory.remembered import (
-    RememberedSnapshot, RememberedStore,
-)
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.project import _read_project
 from kilin.regeneration import REPLACES_FIELD
 from kilin.llm import read_llm_settings
@@ -56,6 +54,7 @@ from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
 from ._filesystem import is_incidental_metadata
 from ._plugin_provenance import plugin_observations
+from ._remembered import RememberedHistory, entry_marks
 from ._semantic_replay import validate_semantic_history
 from .timeline import (
     QUESTION_KINDS, TimelineOperation, _historical_directory, build_timeline,
@@ -591,7 +590,7 @@ class _ConversationHistory:
     feedback_revision: str = field(
         default_factory=lambda: sha256(b"").hexdigest()
     )
-    remembered: RememberedSnapshot = RememberedSnapshot()
+    remembered: RememberedHistory = field(default_factory=RememberedHistory)
     active: str | None = None
     created: bool = False
 
@@ -969,6 +968,7 @@ class _ConversationHistory:
                  "It is not clear whether the documents were asked for.")
         _question_completion(op, core, committed, stored[0]["parameters"])
         self._replacement(op, item, uid, stored[0]["parameters"])
+        self._said(op, uid, stored[0]["parameters"])
         self.questions[uid] = question
         self.checkpoints.add(checkpoint)
         item.turns.append(uid)
@@ -1017,6 +1017,30 @@ class _ConversationHistory:
             self.ratings[uid, "user"] = marks
             self.feedback_revision = _text(completed.get("feedback_revision"))
 
+    def _said(self, op: TimelineOperation, uid: str,
+              parameters: dict) -> None:
+        """Check what a message asked to remember.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Question or regenerate command.
+        uid: str
+            Identity of its turn.
+        parameters: dict
+            Saved parameters of the turn.
+
+        """
+        made = (parameters.get("remembered") or {}).get("made") or ()
+        saved = op.matching("turn.to_remember.saved")
+        failed = op.matching("turn.to_remember.failed")
+        # A regenerated answer has the entries of the turn that it replaces.
+        _require(len(saved) + len(failed) == int(
+            bool(made) and parameters.get(REPLACES_FIELD) is None),
+            "It is not clear what the message asked to remember.")
+        if saved:
+            self.remembered.said(saved[0].details, uid, made)
+
     def _feedback(self, op: TimelineOperation) -> None:
         """Check feedback mutations against the referenced committed turn.
 
@@ -1056,32 +1080,20 @@ class _ConversationHistory:
         self.feedback_revision = _text(result.get("revision"))
 
     def _remembered(self, op: TimelineOperation) -> None:
-        """Check a decision about a chat of the project overview.
+        """Check a change of what KíLín remembers, or about a chat.
 
         Parameters
         ----------
         op: TimelineOperation
-            Command that keeps a chat out or takes it back in.
+            Command of the user, with its saved result.
 
         """
-        request = op.request
-        chat = request.get("conversation_id")
-        self._known(chat)
-        operation = request.get("operation")
-        _require(operation in ("keep_out", "include"),
-                 "Unknown decision about a chat.")
-        _require(request.get("expected_revision") == self.remembered.revision,
-                 "The decision does not follow the previous one.")
-        result = one(op.events, "gui.conversation.remembered.saved").details
-        kept_out = self.remembered.kept_out - {chat}
-        if operation == "keep_out":
-            kept_out |= {chat}
-        _require(result.get("operation") == operation and
-                 result.get("conversation_id") == chat and
-                 result.get("kept_out") == sorted(kept_out),
-                 "The saved decision differs from the requested one.")
-        self.remembered = RememberedSnapshot(
-            _text(result.get("revision")), kept_out)
+        item = self._known(op.request.get("conversation_id"))
+        if op.request.get("operation") == "remember":
+            _require(op.request.get("turn_uuid") in item.turns,
+                     "The remembered message is not in its chat.")
+        self.remembered.changed(op.request, one(
+            op.events, "gui.conversation.remembered.saved").details)
 
     def generated_title(self, event: TraceEvent) -> None:
         """Apply a generated name as observed state, never as a command.
@@ -1168,9 +1180,13 @@ class _ConversationHistory:
             recording.issue("feedback.state", str(error),
                             "memory/feedback.json")
         try:
-            _require(RememberedStore(recording.root).load() ==
-                     self.remembered, "Final decisions about the chats "
-                     "differ from the recorded ones.")
+            final, expected = (RememberedStore(recording.root).load(),
+                               self.remembered)
+            _require((final.revision, final.kept_out,
+                      entry_marks(final.entries)) == (
+                expected.revision, expected.kept_out, expected.marks),
+                "What KíLín remembers in the end, or the final decisions "
+                "about the chats, differ from the recorded ones.")
         except (ValueError, OSError) as error:
             recording.issue("remembered.state", str(error),
                             "memory/remembered.json")

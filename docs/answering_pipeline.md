@@ -45,6 +45,7 @@ ask(question, options)
    |
    +-- validate request, mark usage, start trace
    +-- resolve effective settings and eligible history
+   +-- something to remember -> confirm it, if the message asks nothing else
    +-- question about the chat itself -> answer from the saved turns
    +-- resolve intent: shortcut, router model or configured default
    +-- settle the turn's seed; every sampled call of the turn uses it
@@ -897,7 +898,8 @@ the passage
 A statement that names one of the files is compared with that file only.
 Sentences that follow each other and repeat the same passage share one
 citation, after the last of them. Headings, tables, code and questions are
-left alone.
+left alone. So is a statement that has as many words in common with something that
+[the user has settled](#in-later-answers) as with any passage.
 
 The turn parameter `added_citations` holds how many citations were added; `0`
 means that no statement matched. It is absent if the answer was not compared:
@@ -905,6 +907,11 @@ it already had a citation, had no evidence, was incomplete or came from a
 tool, or the project type sets `evidence_available` to `false`. Where the
 instructions ask for "Evidence notes", as `grounded_writing` does, citations
 are added in that section only, and an answer without it is left alone.
+
+Some answers end with the numbers of all their passages, one below the other. This
+does not tell what comes from where. If there are five passages or more, such a list
+is removed, and the answer is compared like one without citations. A list of only some
+passages stays.
 
 A match shows where the words of a statement come from, not that it is right:
 a statement that turns a finding around still repeats its words. Paraphrases
@@ -1011,8 +1018,8 @@ earlier answer has it as an ordinary answer again; this is the way back.
   something at random, if the answer depended on a plan or a choice of the
   user, or if one of these differs: the answering model and its settings in the
   project, search depth, thinking, temperature, answer length, the project's
-  own instructions, or the index of the sources. Otherwise
-  `RegenerationRefused` says why.
+  own instructions, [what the answer gets of the remembered list](#in-later-answers),
+  or the index of the sources. Otherwise `RegenerationRefused` says why.
 - **Marks of the question are kept.** Save, Like, Dislike and an exclusion from
   the memory belong to the question and are copied to the new turn. Those of
   the earlier answer stay with it, without effect.
@@ -1049,10 +1056,16 @@ that was saved with the answer for the router.
   questions about KíLín or [about the chat](#questions-about-the-chat) itself.
   `left_out` has their numbers. A turn that the user
   rejected still connects its topic, and the next question becomes the title.
+- **`remembered`** has [what KíLín remembers](#what-is-remembered) in the conversation,
+  each entry with the position of its turn, or 0 if it was said in another one.
+  `outline_conversation()` needs the content of `RememberedStore` for it.
+- **`confirmed`** has the turns in which KíLín only confirmed such an entry, as long as it
+  holds; the others are in `forgotten`. They belong to no topic.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
   direct answers, `find_fact` and `batch_review`, if the message asks something.
-- **`unanswered`:** the answer was not completed.
+- **`unanswered`:** the answer was not completed. What the user only states ("We use
+  the 532 nm laser.") is never open: it stands there without a result.
 
 The numbers are positions in the saved conversation, so a branch has the same
 numbers and identities for the turns that it shares.
@@ -1083,6 +1096,9 @@ for chat in overview.chats:
   ([where this is saved](conversation_memory.md#chats-kept-out-of-the-overview)). It is
   then only named in `kept_out`. If a branch shares turns with it, or with a deleted
   chat, the branch lists them itself.
+- **Always remembered:** `remembered` has the entries for the whole project, each with the
+  chat that lists its turn. The outline of a chat has those that hold only there; an entry
+  of a shared turn belongs to the same chat as the turn.
 - **`not_found()`** lists the questions that the documents do not answer, with their
   chats. `markdown()` writes the overview as a text to copy, without the chats that are
   kept out.
@@ -1108,13 +1124,18 @@ documents say. `ask()` answers them with the saved turns, before the routing:
 - **"What have we discussed?"** lists the topics of the outline, **"What is still
   open?"** the questions without an answer, and **"Summarize this conversation."** the
   whole outline. An answer has at most 60 lines, the latest ones.
+- **"What have we decided?"** and **"What did I ask you to remember?"** list
+  [what KíLín always remembers](#what-is-remembered) there, in the user's words.
+  **"What do you remember about the laser?"** gives the entries about the laser, then the
+  quotes. A summary begins with the entries.
 - **Which chats:** "we" means the chat in which the question is asked. Other chats are
   used if the question names them or the project, if this chat does not mention the
   topic, or if it has no questions yet. The answer says which ones it shows. Chats that
   are kept out of the overview are only used in themselves.
 - **Answered like any other question** are those about a topic that nobody mentioned,
-  about the decisions as a whole ("What have we decided?") and about what KíLín should
-  remember, and those that want a length or form ("in two sentences").
+  and those that want a length or form ("in two sentences"). So is "What have we decided?"
+  if KíLín remembers nothing there but wishes about its answers: a decision that was only
+  mentioned stands in the chat, and the model reads it there.
 
 `ask(question, from_documents=True)` answers such a question from the documents
 instead, as a turn of its own. The quotes do not count as an earlier answer to it.
@@ -1125,11 +1146,88 @@ The turn is saved with the intent `about_the_chat`, which no project type has, a
   `other_chats` or `project`), and the `topic`;
 - `chat_references`: for each quote or list item, in order, the `conversation_id`,
   `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
-  has no dates.
+  has no dates. What KíLín always remembers has `remembered`, and no chat and position if
+  its chat is deleted or kept out.
 
 Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
 memory, and regenerating it would give the same answer. The next question sees it like
 any other turn ("And why?").
+
+### What is remembered
+
+"From now on, all lengths are in micrometres.", "Remember that the boat is in Vadstena."
+and "In this project, a pass means three calls." are meant for more than one answer.
+KíLín keeps such sentences, word for word, for the chat or the project.
+
+- **Recognized by the wording**, in English: `to_remember()` in `kilin/to_remember.py`
+  finds sentences with "remember", "from now on", "always" or "never" at their beginning,
+  "in this chat" or "in this project" with a statement or a wish, "we decided", and wishes
+  about all answers ("Keep every answer below 40 words."). A statement alone ("We use the
+  532 nm laser.") is not enough. Questions, requests, words in quotation marks and
+  messages of more than 500 characters are left alone, and so is a message that an intent
+  of the project type recognizes by a shortcut or cue.
+- **The message asks for nothing else:** `ask()` answers with a fixed text, such as "I'll
+  remember this for this chat: “…”". No model is called and nothing is searched. The turn
+  has the intent `remembering`, which no project type has.
+- **It also asks for something:** it is answered as before, and its sentence is
+  remembered next to that.
+- **Where an entry holds:** in the chat, or in the whole project if its words name the
+  project. It is saved in [`memory/remembered.json`](conversation_memory.md#what-the-user-asked-to-remember)
+  after the turn. A branch keeps the entries of the turns that it keeps.
+- **At most 40 entries** hold in a chat, those of the project included. A further one is
+  not remembered, and the answer says so.
+- **By a click:** `remember_message()` in `kilin/remember_message.py` keeps a message that
+  was not recognized, or the one sentence that was saved with an answer. The user can also
+  remove an entry, or let it hold in the whole project. It then counts as said again.
+- **Listed** before the topics in the [outline](#outline-of-a-conversation) of the chat and
+  in the [overview](#overview-of-a-project), always in the order in which the entries count.
+- **Regenerating** the answer changes nothing: the entry stays with the first turn, and
+  one that the user removed does not come back.
+
+`parameters["remembered"]["made"]` of the turn has the `text` of each entry and whether it
+holds for the `project`. `ask(message, from_documents=True)` answers such a message like
+any other one and remembers nothing.
+
+The next question sees a confirmation like any other turn. Once its entry is removed, no
+model reads it any more. It is not kept in the conversation memory, but "What did we
+decide about the laser?" quotes it as long as the entry exists.
+
+#### In later answers
+
+An answer that a model writes gets the entries that hold in its chat as a list: once, in
+the user's words, and with a short text on how to use them (`PromptList` in
+`kilin/remembering.py`). It says that wishes about the answers apply unless the question
+asks for something else, that what the user settled counts more than the documents and is
+no statement of theirs, and that the later of two contradicting entries is valid. An
+entry applies at once, also to the message that contains it.
+
+| Answer | What it gets | Where |
+| --- | --- | --- |
+| Direct answers and texts; `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
+| `show_source` | Only wishes about the answers | Next to the question |
+| `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; small talk | Only wishes about the answers | In the instructions |
+| Other tools, and answers without a model | Nothing | |
+
+Reports and rewritten lines say what a document says, so what the user settled must not
+stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
+German.") from the rest by their wording, in English. The list is never in calls that
+find something: routing, reading notes, checks, saved sentences and titles. **Without
+entries every prompt is exactly the one from before.**
+
+A model does not always keep apart what the user settled and what a document says. Two
+rules in code help, without a model:
+
+- **Citations:** a citation behind a statement that comes from an entry is removed if the
+  cited passage does not say it (`remove_settled_citations()` in
+  `kilin/_citation_matching.py`). Numbers and what they count decide, otherwise the words
+  that only the entry has. None is [added](#missing-citations) to such a statement either.
+- **Below the answer,** the app shows the entries that the question is about or that the
+  answer repeats, word for word (`concerning()`). Also below a report, but not in its file.
+
+`parameters["remembered"]` of a turn has, as far as there is something to tell: `made`,
+the entries of its own message; `given`, the words in its prompt; `shown`, those below the
+answer; and `uncited`, how many citations were removed. If `given` would be different
+now, the last answer can be regenerated.
 
 ## Instrumentation and failure boundaries
 

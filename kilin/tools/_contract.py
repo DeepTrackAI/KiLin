@@ -243,13 +243,18 @@ class ToolRequest:
         The user's own words a tool may take values from: the question,
         followed by the questions of earlier turns it points back to.
     guidance: str | None, optional
-        Answer guidance (such as a length target) for tools whose answer
-        the model writes. Defaults to ``None``.
+        Answer guidance (such as a length target) and what the user asked
+        KíLín to remember, for tools whose answer the model writes. It
+        belongs next to the question, once. Defaults to ``None``.
     earlier: tuple[EarlierTurn, ...], optional
         The earlier turns the question points back to, newest first,
         including the turns those turns pointed back to ("turn this into a
         briefing" after "summarize that" after "walk me through Smith's
         paper"). Defaults to ``()``.
+    wishes: str, optional
+        Only the user's wishes about the answers, such as their language,
+        for tools that explain what a document says instead of using
+        ``guidance``. Defaults to ``""``.
 
     """
 
@@ -257,6 +262,7 @@ class ToolRequest:
     text: str
     guidance: str | None = None
     earlier: tuple[EarlierTurn, ...] = ()
+    wishes: str = ""
 
 
 class ToolTrace(Protocol):

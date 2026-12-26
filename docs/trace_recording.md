@@ -240,6 +240,15 @@ many of them the answer shows; content traces also have the `topic`. If they ans
 `about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
 `from_documents` if the documents were asked for instead.
 
+A message with something [to remember](answering_pipeline.md#what-is-remembered) adds
+`turn.to_remember.recognized` before the routing: how many `entries` it has, how many of
+them for the `project`, whether it also `asks` for something, and whether they were
+`refused` because the chat has too many. If it asks for nothing else,
+`intent.classification.decided` has the intent `remembering` and the `shortcut`
+`to_remember`, and there is no routing, retrieval or generation. After the turn was saved,
+`turn.to_remember.saved` has the `remembered_revision`, or `turn.to_remember.failed` the
+error.
+
 A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) adds:
 
 | Event | When and what |

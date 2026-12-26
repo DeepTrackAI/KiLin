@@ -82,12 +82,13 @@ class Node {
     return selector.split(", ").some((one) => {
       const excluded = [...one.matchAll(/:not\(\.([\w-]+)\)/g)];
       const simple = one.replace(/:not\(.*?\)/g, "");
-      const index = simple.match(/\[data-turn-index="(\d+)"\]/);
+      const data = [...simple.matchAll(/\[data-([\w-]+)="?([\w-]+)"?\]/g)];
+      const key = (name) => name.replace(/-(\w)/g, (_, x) => x.toUpperCase());
       const tag = simple.match(/^[a-z]\w*/);
       return !excluded.some(([, name]) => has(name))
         && (!tag || tag[0] === this.tag)
         && [...simple.matchAll(/\.([\w-]+)/g)].every(([, x]) => has(x))
-        && (!index || this.dataset.turnIndex === index[1]);
+        && data.every(([, name, value]) => this.dataset[key(name)] === value);
     });
   }
   querySelectorAll(selector) {

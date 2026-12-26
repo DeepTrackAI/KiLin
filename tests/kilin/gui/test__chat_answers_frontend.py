@@ -37,9 +37,10 @@ const show = (text, about, numbers, question = "Which laser?") => {
   const body = new Node("div");
   renderMarkdown(body, text); answer.append(body); item.append(answer);
   const turn = { question, answer: text, parameters: { ...about && {
-    about_chat: { kind: about }, chat_references: numbers.map((number) => ({
-      conversation_id: "chat", turn_uuid: `t${number}`, number,
-      timestamp: about === "topic" ? number : undefined })) } } };
+    about_chat: { kind: about }, chat_references: numbers.map((item) => (
+      typeof item === "object" ? item : {
+        conversation_id: "chat", turn_uuid: `t${item}`, number: item,
+        timestamp: about === "topic" ? item : undefined })) } } };
   answers.show(answer, body, item, turn);
   shown.push({ element: item, turn });
   return { item, answer, body, button: item.querySelector(
@@ -123,6 +124,38 @@ assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
 // A list of open questions has no topics.
 const open = show("- Why? \u2192 No complete answer", "open", [8]).body;
 assert.ok(!open.querySelector(".chat-answer-further"));
+""")
+
+    def test_what_is_remembered_is_linked_as_it_was_said(self) -> None:
+        self._run(r"""
+const said = (number) => ({ conversation_id: number ? "chat" : "",
+  turn_uuid: `t${number}`, number, remembered: true });
+const list = ["**Outline of this chat**", "**Always remembered**", [
+  "- Steps: A \u2192 B.", "- Use metres. *(whole project)*"].join("\n"),
+  "**Topics**", "- **Which laser?** \u2192 532 nm.",
+  "*This comes from the outline of this chat.*"].join("\n\n");
+const { body } = show(list, "summary", [said(2), said(0), 1]);
+const lines = body.querySelectorAll("li");
+assert.deepEqual(lines.map(text), ["Steps: A \u2192 B.",
+  "Use metres. (whole project)", "Which laser?532 nm."]);
+assert.ok(!body.querySelector(".chat-answer-further"));
+// Its chat is no longer there, so it is no link.
+assert.deepEqual(lines.map((x) => Boolean(x.querySelector(
+  ".chat-answer-link"))), [true, false, true]);
+lines[0].querySelector(".chat-answer-link").click();
+assert.deepEqual(opened, [2]);
+assert.deepEqual(body.querySelectorAll(".chat-answer-heading").map(text),
+  ["Always remembered", "Topics"]);
+// Above quotes, whose references come after it.
+const topic = show(["**Always remembered about \u201claser\u201d**",
+  "- We use 532 nm.", quotes].join("\n\n"), "topic", [said(5), 2, 7]).body;
+assert.equal(topic.querySelectorAll("li")[0].querySelectorAll(
+  ".chat-answer-link").length, 1);
+assert.deepEqual(topic.querySelectorAll(".chat-answer-place").map(text),
+  ["Question 2day 2", "This chat, question 7day 7"]);
+opened.length = 0;
+topic.querySelectorAll(".chat-answer-link").forEach((x) => x.click());
+assert.deepEqual(opened, [5, 2, 7]);
 """)
 
     def test_documents_can_be_asked_instead(self) -> None:

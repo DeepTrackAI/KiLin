@@ -144,6 +144,27 @@ class TestMissingCitations(unittest.TestCase):
         )
         self.assertNotIn("added_citations", session.turns[1].parameters)
 
+    def test_list_of_all_passages_is_no_citation(self) -> None:
+        more = tuple(
+            _evidence(number, path="notes.md", text=f"Remark {number}.")
+            for number in range(3, 6))
+        everything = "\n\n" + "\n".join(f"[{item}]" for item in range(1, 6))
+        for text, saved, added in (
+            (ANSWER, CITED, 2),
+            ("Nothing is said about the coffee machine.",
+             "Nothing is said about the coffee machine.", 0),
+            ("The exposure was 81 ms [2].", "The exposure was 81 ms [2].",
+             None),
+        ):
+            with self.subTest(text=text), patch(
+                    f"{__name__}.EVIDENCE", EVIDENCE + more):
+                session = self._session(text + everything)
+                self.assertEqual(self._ask(session), saved)
+                turn = session.turns[-1]
+                self.assertEqual(turn.answer, saved)
+                self.assertEqual(turn.parameters.get("added_citations"),
+                                 added)
+
     def test_answer_that_repeats_no_passage_is_kept(self) -> None:
         """100 Q10 is general knowledge although passages were found."""
 

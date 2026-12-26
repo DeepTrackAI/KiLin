@@ -19,6 +19,10 @@ Module Structure
 
     The turns of a chat or a project that concern a topic.
 
+- ``is_about``
+
+    Whether a text concerns a topic.
+
 - ``passage_about``
 
     A long message shortened to its beginning and the part about the topic.
@@ -47,7 +51,9 @@ from typing import Final
 
 from kilin.about_chat import OTHER_CHATS, THIS_CHAT
 
-__all__ = ["SavedChat", "SavedTurn", "choose_turns", "passage_about"]
+__all__ = [
+    "SavedChat", "SavedTurn", "choose_turns", "is_about", "passage_about",
+]
 
 # Turns that one answer quotes, and characters of a message in it.
 _MOST: Final[int] = 6
@@ -269,6 +275,24 @@ def _share(stems: Sequence[str], words: frozenset[str]) -> float:
     return sum(_is_named(stem, words) for stem in stems) / len(stems)
 
 
+def _enough(stems: Sequence[str]) -> float:
+    """Tell how many words of a topic a text must have.
+
+    Parameters
+    ----------
+    stems: Sequence[str]
+        Words of the topic.
+
+    Returns
+    -------
+    float
+        Share from 0 to 1.
+
+    """
+
+    return 0.34 if len(stems) >= 3 else 0.5
+
+
 def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
     """Tell how much a turn is about a topic.
 
@@ -289,8 +313,8 @@ def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
 
     asked = _share(stems, _words(turn.question))
     answered = _share(stems, _words(turn.answer) | _words(turn.result))
-    enough = max(asked, answered) >= (0.34 if len(stems) >= 3 else 0.5)
-    return 3 * asked + answered if enough else 0.0
+    return (3 * asked + answered
+            if max(asked, answered) >= _enough(stems) else 0.0)
 
 
 def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
@@ -445,6 +469,27 @@ def choose_turns(
         if found:
             return found
     return ()
+
+
+def is_about(text: str, topic: str) -> bool:
+    """Tell whether a text concerns a topic.
+
+    Parameters
+    ----------
+    text: str
+        Something that the user said.
+    topic: str
+        Words that name the topic, as ``about_chat`` returns them.
+
+    Returns
+    -------
+    bool
+        True if the text has enough words of the topic.
+
+    """
+
+    stems = _topic_stems(topic)
+    return bool(stems) and _share(stems, _words(text)) >= _enough(stems)
 
 
 def passage_about(text: str, topic: str, *, longest: int = _LONGEST) -> str:
