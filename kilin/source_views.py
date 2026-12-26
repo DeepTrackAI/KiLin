@@ -555,7 +555,6 @@ def capture_source_inventory(
     ) for path in selected), index_generation)
 
 
-
 def validate_source_policy(
     policy: SourcePolicy, organization: SourceOrganization,
 ) -> None:
@@ -574,20 +573,20 @@ def validate_source_policy(
         If a role or relation is not declared by the organization.
 
     """
-    declaration = organization
     for name in ("target_roles", "candidate_roles", "evidence_roles",
                  "lookup_roles"):
         values = getattr(policy, name)
-        unknown = set(values or ()) - set(declaration.roles)
+        unknown = set(values or ()) - set(organization.roles)
         if unknown:
             raise ValueError(f"Policy {name} has unaccepted roles: "
                              f"{sorted(unknown)}. Adopt or revise settings.")
     unknown = set((*policy.related_evidence, *policy.related_lookup)) - set(
-        declaration.relation_ids
+        organization.relation_ids
     )
     if unknown:
         raise ValueError(f"Policy has unaccepted relations: {sorted(unknown)}."
                          " Adopt or revise settings.")
+
 
 def _operation(
     inspection: SourceManifestInspection, inventory: SourceInventory,

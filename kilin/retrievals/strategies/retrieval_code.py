@@ -379,7 +379,7 @@ def code_search(
             result.chunk.identifier,
         )
     )
-    return results[: min(count, len(results))]
+    return results[:count]
 
 
 def _name_words(text: str) -> str:

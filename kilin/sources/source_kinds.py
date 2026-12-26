@@ -68,6 +68,7 @@ __all__ = [
     "CALLABLE_KINDS",
     "CLASS_KINDS",
     "CODE_KIND_PREFIXES",
+    "CONTEXT_KINDS",
     "METHOD_KINDS",
     "MODULE_CONTEXT_KINDS",
 ]

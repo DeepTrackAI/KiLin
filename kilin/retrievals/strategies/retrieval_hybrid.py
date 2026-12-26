@@ -209,4 +209,4 @@ def hybrid_search(
             result.chunk.identifier,
         )
     )
-    return combined[: min(count, len(combined))]
+    return combined[:count]

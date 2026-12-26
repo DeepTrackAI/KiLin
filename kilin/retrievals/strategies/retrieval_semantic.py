@@ -344,7 +344,7 @@ def semantic_search(
         )
     ]
     ranked.sort(key=lambda result: result.score, reverse=True)
-    return ranked[: min(count, len(ranked))]
+    return ranked[:count]
 
 
 def _semantic_search_numpy(

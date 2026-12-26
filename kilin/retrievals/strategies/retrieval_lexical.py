@@ -315,7 +315,7 @@ def lexical_search(
             result.chunk.identifier,
         )
     )
-    return ranked[: min(count, len(ranked))]
+    return ranked[:count]
 
 
 def _tfidf_vector(

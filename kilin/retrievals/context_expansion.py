@@ -120,10 +120,6 @@ __all__ = [
 
 _WORDS: Final = MESSAGES.document_names
 
-
-# Functions, methods and constructors of every built-in code language.
-_FUNCTION_KINDS = kinds.CALLABLE_KINDS
-
 # Relationship phrases influence deterministic graph-context expansion.
 _RETRIEVAL_DEFAULTS = load_defaults_section("RETRIEVAL")
 _RELATION_PHRASES = require_default_strings(
@@ -193,7 +189,6 @@ SOURCE_SEARCH_RESULTS = require_default_nonnegative_int(
 _SOURCE_SEARCH_OTHERS = require_default_nonnegative_int(
     _RETRIEVAL_DEFAULTS, "SOURCE_SEARCH_OTHERS", "RETRIEVAL"
 )
-_MODULE_CONTEXT_KINDS = kinds.MODULE_CONTEXT_KINDS
 # Dotted code references in prose ("lexical_terms", "kilin.lexical_search").
 _CODE_REFERENCE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_]\w*)*")
 # Words that ask about documentation rather than how the code works.
@@ -203,7 +198,6 @@ _DOCUMENTATION_WORDS = require_default_lowercase_words(
 # Chunk kinds of prose and notebooks: Markdown files, notebook cells
 # (tutorial examples rather than the implementation), plain text, and PDFs.
 _DOCUMENTATION_KIND_PREFIXES = ("markdown_", "notebook_", "text_", "pdf_")
-_CLASS_KINDS = kinds.CLASS_KINDS
 _WORD = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -302,7 +296,8 @@ def plan_context_expansion(
 
     Notes
     -----
-    Recognizes only kinds in _FUNCTION_KINDS and phrases in _RELATION_PHRASES.
+    Recognizes only kinds in ``CALLABLE_KINDS`` and phrases in
+    ``_RELATION_PHRASES``.
     A relationship request requires at least one explicit function match. It
     does not infer arbitrary semantic references.
 
@@ -665,7 +660,8 @@ def _explicit_functions(
     normalized = _remove_path_mentions(normalized, paths)
 
     functions = [
-        entity for entity in graph.entities if entity.kind in _FUNCTION_KINDS
+        entity for entity in graph.entities
+        if entity.kind in kinds.CALLABLE_KINDS
     ]
     # A qualified module (pkg.utils:py) matches the words of its plain
     # name (pkg.utils); a match keeps the entity's full name.
@@ -743,7 +739,7 @@ def _direct_function_neighbors(
     function_names = {
         entity.name
         for entity in graph.entities
-        if entity.kind in _FUNCTION_KINDS
+        if entity.kind in kinds.CALLABLE_KINDS
     }
     targets = set(functions)
     neighbors: set[str] = set()
@@ -1112,7 +1108,7 @@ def _chunks_for_functions(
     entities = {
         entity.name: entity
         for entity in graph.entities
-        if entity.kind in _FUNCTION_KINDS
+        if entity.kind in kinds.CALLABLE_KINDS
     }
     selected: list[Chunk] = []
 
@@ -1325,7 +1321,7 @@ def _ranked_callees(
     function_names = {
         entity.name
         for entity in graph.entities
-        if entity.kind in _FUNCTION_KINDS
+        if entity.kind in kinds.CALLABLE_KINDS
     }
     calls: dict[str, set[str]] = {}
     for relation in graph.relations:
@@ -1391,7 +1387,7 @@ def _explicit_classes(
         sorted(
             entity.name
             for entity in graph.entities
-            if entity.kind in _CLASS_KINDS
+            if entity.kind in kinds.CLASS_KINDS
             and _function_is_named(normalized, entity.name, False)
         )
     )
@@ -1435,7 +1431,7 @@ def _class_methods(
         methods = sorted(
             entity.name
             for entity in graph.entities
-            if entity.kind in _FUNCTION_KINDS
+            if entity.kind in kinds.CALLABLE_KINDS
             and entity.name.startswith(prefix)
             and "." not in entity.name[len(prefix) :]
             and not _is_special_method(entity.name)
@@ -1488,7 +1484,7 @@ def _described_functions(
     question_words = set(_identifier_words(query_text))
     scored: list[tuple[int, int, str]] = []
     for entity in graph.entities:
-        if entity.kind not in _FUNCTION_KINDS or entity.name in exclude:
+        if entity.kind not in kinds.CALLABLE_KINDS or entity.name in exclude:
             continue
         if _is_special_method(entity.name):
             continue
@@ -1526,7 +1522,7 @@ def _bridge_candidates(graph: CodeGraph) -> dict[str, CodeEntity]:
     return {
         entity.name: entity
         for entity in graph.entities
-        if entity.kind in _FUNCTION_KINDS
+        if entity.kind in kinds.CALLABLE_KINDS
         and not _is_test_path(entity.path)
         and not _is_special_method(entity.name)
     }
@@ -1711,7 +1707,7 @@ def _module_functions(
         dict.fromkeys(
             result.chunk.path
             for result in results
-            if result.chunk.kind in _MODULE_CONTEXT_KINDS
+            if result.chunk.kind in kinds.MODULE_CONTEXT_KINDS
             and not _is_test_path(result.chunk.path)
         )
     )
