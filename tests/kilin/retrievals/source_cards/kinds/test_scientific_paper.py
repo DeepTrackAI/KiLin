@@ -125,44 +125,37 @@ class TestScientificPaperKind(unittest.TestCase):
         self.assertEqual(result.reason, "This is a CV.")
         self.assertIsNone(result.card)
 
-    def test_ambiguous_verdicts_are_failures(self):
+    def test_unusable_replies_are_failures(self):
+        empty = dict.fromkeys(CARD_FIELDS, "")
         for reply in (
-            "{}", "not JSON", '{"applicable": "false"}',
+            None, "", "not JSON", "[1, 2]", "{broken", "{}",
+            '{"title": "Only metadata"}',
+            '{"applicable": "false"}',
             '{"applicable": false}',
             '{"applicable": false, "reason": ""}',
             _reply(applicable=False, reason="CV"),
-            _reply(abstract="", aim="", methods="", findings="",
-                   limitations=""),
+            _reply(**empty),
+            _reply(**{**empty, "methods": "Uncited."}),
+            _reply(methods=["wrong type"]),
+            _reply(title=["wrong type"]),
         ):
-            with self.subTest(reply=reply[:35]):
+            with self.subTest(reply=reply):
                 self.assertEqual(
                     self._parse(reply).status, CARD_STATUS_FAILED
                 )
 
     def test_bad_citations_discard_fields_without_partial_acceptance(self):
         result = self._parse(_reply(
+            aim="No citation.",
             methods="Unsupported [2, 999].",
             data="Not valid [1-3].",
             findings="Also unsupported [" + "9" * 100 + "].",
         ))
         self.assertEqual(result.status, CARD_STATUS_VALID)
-        fields = {item.field for item in result.card.statements}
-        self.assertNotIn("methods", fields)
-        self.assertNotIn("data", fields)
-        self.assertNotIn("findings", fields)
-        self.assertIn("limitations", fields)
-
-    def test_metadata_only_or_invalid_values_are_not_cards(self):
-        for reply in (
-            _reply(abstract="", aim="", methods="", findings="",
-                   limitations="", title="Only title"),
-            _reply(methods=["wrong type"]),
-            _reply(title=["wrong type"]),
-        ):
-            with self.subTest(reply=reply[:30]):
-                self.assertEqual(
-                    self._parse(reply).status, CARD_STATUS_FAILED
-                )
+        self.assertEqual(
+            [item.field for item in result.card.statements],
+            ["abstract", "limitations"],
+        )
 
     def test_schema_rejects_unknown_or_duplicate_fields(self):
         card = self._parse(_reply()).card
@@ -305,6 +298,9 @@ class TestScientificPaperKind(unittest.TestCase):
         self.assertEqual(picked, list(chunks))
         self.assertEqual([p.section for p in picked],
                          ["Page 1", "Page 2", "Page 3", "Page 4"])
+        self.assertEqual(
+            card_passages((), "paper.pdf", max_input_tokens=5_000), []
+        )
 
     def test_whole_prompt_budget_and_clipped_first_chunk(self):
         huge = replace(_chunks()[0], text="Methods results " * 2000)
@@ -378,32 +374,6 @@ def _parse(reply, passages=None, *, source=None):
 
 class TestCardPassages(unittest.TestCase):
 
-    def test_reading_order_and_opening_passages(self):
-        pieces = _chunks()
-        selected = card_passages(
-            pieces[::-1], PATH.name, max_input_tokens=9000,
-        )
-        self.assertEqual(
-            [item.identifier for item in selected[:3]],
-            ["first", "second", "third"],
-        )
-
-    def test_budget_keeps_the_first_passage(self):
-        pieces = (
-            Chunk("first", PATH, "word " * 600, 1, 5,
-                  "pdf_page", None, "Page 1"),
-            Chunk("second", PATH, "word " * 600, 1, 5,
-                  "pdf_page", None, "Page 2"),
-        )
-        selected = card_passages(
-            pieces, PATH.name, max_input_tokens=650,
-        )
-        self.assertEqual(selected[0].identifier, "first")
-        self.assertLess(len(selected[0].text), len(pieces[0].text))
-        self.assertEqual(card_passages(
-            [], PATH.name, max_input_tokens=650,
-        ), [])
-
     def test_field_passages_are_found_beyond_the_opening(self):
         pieces = tuple(
             Chunk(f"p{n}", PATH, f"Introduction {n}", 1, 2,
@@ -433,51 +403,11 @@ class TestCardPassages(unittest.TestCase):
 
 class TestParseCard(unittest.TestCase):
 
-    def test_fields_pages_and_citation_checks(self):
-        result = _parse("```json\n" + _reply() + "\n```")
-        self.assertEqual(result.status, CARD_STATUS_VALID)
-        card = result.card
-        values = {item.field: item for item in card.statements}
-        self.assertEqual(values["methods"].chunk_ids, ("second",))
-        self.assertEqual(
-            values["abstract"].chunk_ids, ("first", "third"),
-        )
-        self.assertEqual(dict(card.metadata)["year"], "2026")
-
-    def test_known_title_takes_precedence(self):
+    def test_a_missing_title_is_the_one_of_the_source(self):
         result = _parse(_reply(title=""))
         self.assertEqual(
             dict(result.card.metadata)["title"], _source().title,
         )
-
-    def test_unusable_replies_fail_validation(self):
-        for response in (
-            "", "no json", "[1, 2]", "{broken", "{}",
-            '{"title": "Only metadata"}',
-            _reply(abstract="", aim="", methods="", findings="",
-                   limitations="", data=""),
-        ):
-            with self.subTest(response=response[:50]):
-                self.assertEqual(_parse(response).status,
-                                 CARD_STATUS_FAILED)
-
-    def test_uncited_fields_are_not_used_for_card_search(self):
-        result = _parse(_reply(
-            methods="Unsupported method", findings="Bad [90]",
-        ))
-        self.assertEqual(result.status, CARD_STATUS_VALID)
-        fields = {item.field for item in result.card.statements}
-        self.assertNotIn("methods", fields)
-        self.assertNotIn("findings", fields)
-        self.assertIn("abstract", fields)
-
-    def test_enormous_card_citations_are_ignored_safely(self):
-        citation = "9" * 12000
-        result = _parse(_reply(
-            abstract="", aim="", methods=f"Unsupported [{citation}]",
-            findings="", data="", limitations="",
-        ))
-        self.assertEqual(result.status, CARD_STATUS_FAILED)
 
     def test_non_pdf_sources_can_have_cited_content(self):
         path = Path("notes.md")
