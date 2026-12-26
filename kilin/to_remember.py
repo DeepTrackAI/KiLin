@@ -166,6 +166,25 @@ def _kind(sentence: str) -> str:
         states_something(text) or _WORDS.EXPLAINS.match(text)) else "asks"
 
 
+def _sentences(message: str) -> list[str]:
+    """Split a message into sentences and points of a list.
+
+    Parameters
+    ----------
+    message: str
+        Message as typed.
+
+    Returns
+    -------
+    list[str]
+        Its sentences in order, each on one line.
+
+    """
+
+    return [" ".join(part.split()) for part in _SENTENCE.split(
+        message.strip()) if part.strip()]
+
+
 def to_remember(message: str) -> ToRemember | None:
     """Find what a message asks to remember.
 
@@ -192,8 +211,7 @@ def to_remember(message: str) -> ToRemember | None:
             message.replace("\u2019", "'")):
         # A long message is a text to work on, too.
         return None
-    sentences = [" ".join(part.split()) for part in _SENTENCE.split(
-        message.strip()) if part.strip()]
+    sentences = _sentences(message)
     kinds = [_kind(sentence) for sentence in sentences]
     asked = " ".join(
         sentence for sentence, kind in zip(sentences, kinds)
@@ -211,7 +229,7 @@ def to_remember(message: str) -> ToRemember | None:
         elif kind in ("remember", "besides"):
             # An explanation in front belongs to the first entry, unless the
             # message goes on with a request that may need it.
-            entries.append([*(() if asked or entries else before), sentence])
+            entries.append([*(() if asked else before), sentence])
         elif kind == "tells" and entries:
             entries[-1].append(sentence)
         elif kind == "tells":
@@ -247,9 +265,7 @@ def only_points(message: str) -> bool:
 
     if len(message) > LONGEST_ENTRY:
         return False
-    sentences = [" ".join(part.split()) for part in _SENTENCE.split(
-        message.strip()) if part.strip()]
-    kinds = [(_kind(sentence), sentence) for sentence in sentences]
+    kinds = [(_kind(sentence), sentence) for sentence in _sentences(message)]
     return [kind for kind, _ in kinds if kind] == ["points"] and any(
         kind and _WORDS.KEEP.search(sentence.replace("\u2019", "'"))
         for kind, sentence in kinds)

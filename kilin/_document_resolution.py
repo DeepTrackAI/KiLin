@@ -662,9 +662,9 @@ def resolve_documents(
     # request, e.g. "that comparison across all papers".
     result_back = bool(_WORDS.RESULT_BACK.search(text))
     plural_back = _WORDS.SET_BACK.search(text) if request.earlier else None
-    remaining = _WORDS.RESULT_BACK.sub(" ", text)
-    if plural_back:
-        remaining = _WORDS.SET_BACK.sub(" ", remaining)
+    without_result = _WORDS.RESULT_BACK.sub(" ", text)
+    remaining = (_WORDS.SET_BACK.sub(" ", without_result) if plural_back
+                 else without_result)
     set_back = bool(
         not paths and not back and not _WORDS.ORPHAN_BACK.search(text)
         and (result_back or plural_back)
@@ -680,7 +680,7 @@ def resolve_documents(
     # document is not taken for the comparison's set; then the comparison
     # rules below ask instead.
     if (result_back and paths and request.earlier and not back
-            and _WORDS.ADDITION.search(_WORDS.RESULT_BACK.sub(" ", text))):
+            and _WORDS.ADDITION.search(without_result)):
         earlier = _antecedent(request, known, cards, authors, allow_set=True,
                               comparison=True, first=first)
         if earlier.resolved and len(earlier.paths) > 1:

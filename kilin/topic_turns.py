@@ -515,8 +515,8 @@ def passage_about(text: str, topic: str) -> str:
     if named < _LONGEST * 0.9:
         return _cut(text[:_LONGEST]) + " \u2026"
     half = _LONGEST // 2
-    start = text.index(" ", max(half, named - half // 2)) + 1 \
-        if " " in text[max(half, named - half // 2):named] else named
+    space = text.find(" ", max(half, named - half // 2), named)
+    start = named if space < 0 else space + 1
     part = text[start:start + half]
     end = "" if start + half >= len(text) else " \u2026"
     return (f"{_cut(text[:half])} \u2026 "
