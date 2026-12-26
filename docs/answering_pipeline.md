@@ -45,6 +45,7 @@ ask(question, options)
    |
    +-- validate request, mark usage, start trace
    +-- resolve effective settings and eligible history
+   +-- question about the chat itself -> answer from the saved turns
    +-- resolve intent: shortcut, router model or configured default
    +-- settle the turn's seed; every sampled call of the turn uses it
    +-- select related turns, retrieval mode and search query
@@ -341,7 +342,8 @@ bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.
 When no memory hits or compact excerpts are supplied, the ordinary
 answer prompt is unchanged. For explicit conversation-history
-questions (such as *"Did we discuss optical tweezers?"*), the core selects a
+questions (such as *"Did we discuss optical tweezers?"*) that the saved turns do
+not [answer themselves](#questions-about-the-chat), the core selects a
 non-tool, memory-reading default intent when the routed intent cannot read
 memory, and skips documentary retrieval. It checks eligible indexed saved
 messages lexically, including recent turns that already appear in chat
@@ -384,9 +386,12 @@ Future semantic conversation summaries are a separate feature.
   framing, provenance and other incremental composition overhead. Compact
   excerpts remain explicitly labeled historical data, not project-owned
   behavioral instructions, citable evidence or verified facts.
-- Do not use excerpts for exact/output-only revisions, explicit historical
-  verification, tool-owned answers, routing, query reformulation, or
-  existing summary calls. The current request is placed last when the
+- Do not use excerpts for exact/output-only revisions, for a question about
+  earlier messages that the conversation memory looks up, tool-owned answers,
+  routing, query reformulation, or existing summary calls. With the
+  conversation memory off, such a question gets the excerpts like any other,
+  because nothing else tells the model what was said. The current request is
+  placed last when the
   optional section is present, after final conditional guidance.
 
 Global History settings enable compact context by default with a 512-token
@@ -1041,7 +1046,8 @@ that was saved with the answer for the router.
   topic.
 - **Left out** are turns with a disliked message or one that is excluded from the
   memory, answers that were replaced by a regenerated one, small talk, and
-  questions about KíLín itself. `left_out` has their numbers. A turn that the user
+  questions about KíLín or [about the chat](#questions-about-the-chat) itself.
+  `left_out` has their numbers. A turn that the user
   rejected still connects its topic, and the next question becomes the title.
 - **`not_found`:** the answer says that the documents do not state it. The usual
   English wordings are recognized in the first sentence and in the saved one, for
@@ -1080,6 +1086,50 @@ for chat in overview.chats:
 - **`not_found()`** lists the questions that the documents do not answer, with their
   chats. `markdown()` writes the overview as a text to copy, without the chats that are
   kept out.
+
+### Questions about the chat
+
+"What did we decide about the laser?", "What have we discussed?", "What is still
+open?" and "Summarize this conversation." ask for what was said, not for what the
+documents say. `ask()` answers them with the saved turns, before the routing:
+**without a model, without a document search, and with a last line that says so.**
+
+- **Recognized by the wording**, in English: `about_chat()` in `kilin/about_chat.py`
+  needs "we", "I" or "you" with a verb of talking or deciding, a word for the talk
+  itself ("our discussion", "this chat"), or a fixed wording. Questions about a text,
+  the authors or a measurement stay ordinary ones. So does a message that also asks
+  for something else, and one that an intent of the project type recognizes by a
+  shortcut or cue.
+- **A topic:** the turns in which it came up are quoted, at most six, oldest first. The
+  user's words come first and in full (from 600 characters on, their beginning and the
+  part about the topic), then the sentence that KíLín saved with its answer.
+  `choose_turns()` in `kilin/topic_turns.py` finds them by the words of the topic, by
+  the relations that the routing saved, and by values that the user went on with.
+- **"What have we discussed?"** lists the topics of the outline, **"What is still
+  open?"** the questions without an answer, and **"Summarize this conversation."** the
+  whole outline. An answer has at most 60 lines, the latest ones.
+- **Which chats:** "we" means the chat in which the question is asked. Other chats are
+  used if the question names them or the project, if this chat does not mention the
+  topic, or if it has no questions yet. The answer says which ones it shows. Chats that
+  are kept out of the overview are only used in themselves.
+- **Answered like any other question** are those about a topic that nobody mentioned,
+  about the decisions as a whole ("What have we decided?") and about what KíLín should
+  remember, and those that want a length or form ("in two sentences").
+
+`ask(question, from_documents=True)` answers such a question from the documents
+instead, as a turn of its own. The quotes do not count as an earlier answer to it.
+
+The turn is saved with the intent `about_the_chat`, which no project type has, and with
+
+- `about_chat`: the `kind` of the question, `where` the answer looked (`chat`,
+  `other_chats` or `project`), and the `topic`;
+- `chat_references`: for each quote or list item, in order, the `conversation_id`,
+  `turn_uuid` and `number` of its turn, and for a quote its `timestamp`. The text itself
+  has no dates.
+
+Such a turn is neither listed in outlines nor quoted again nor kept in the conversation
+memory, and regenerating it would give the same answer. The next question sees it like
+any other turn ("And why?").
 
 ## Instrumentation and failure boundaries
 

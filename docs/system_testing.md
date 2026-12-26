@@ -152,6 +152,10 @@ of the question must have moved to the new turn. A refused attempt, or marks tha
 could not be copied, make the recording unsuitable as a reference. Recordings
 without regenerated answers stay valid as they are.
 
+A question [about the chat](answering_pipeline.md#questions-about-the-chat) can be
+asked for the documents instead (`Recorder.ask(..., from_documents=True)`). Its
+request, the core turn and the saved turn must agree on this.
+
 A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
 model/backend/mode's sparse override record. The before/after records must
@@ -360,6 +364,10 @@ answers cannot be repeated.
 A regenerated answer replaces the corresponding answer of the replay, with the
 recorded settings and seed. The replay does not ask again whether the answer can
 differ. What the check of this version finds is recorded and compared.
+
+A question about the chat is answered again from the turns of the replay, so its quotes
+change if the answers before it do. A transcript lists the quoted questions by their
+turn numbers.
 
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch

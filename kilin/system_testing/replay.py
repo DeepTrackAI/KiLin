@@ -630,6 +630,7 @@ class _Runner:
         whatever chose it then. A reference from before seeds has none.
         A regenerated answer replaces the mapped one, also if a changed KíLín
         finds that it could not differ: the replay repeats what was done.
+        "Answer from the documents instead" is an option of the question.
 
         Parameters
         ----------
@@ -663,7 +664,8 @@ class _Runner:
         else:
             settings = deepcopy(explicit)
         command = (self.engine.ask, request["question"])
-        extra = {}
+        extra = ({"from_documents": True}
+                 if request.get("from_documents") else {})
         if op.kind == "regenerate":
             command = (self.engine.regenerate,
                        self.turns[request["replaces_turn_uuid"]])

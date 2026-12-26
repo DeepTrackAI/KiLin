@@ -11,11 +11,85 @@
 const OUTLINE_MIN_QUESTIONS = 3;
 // Characters of a question that are shown: a message can hold a whole text.
 const OUTLINE_QUESTION_LENGTH = 300;
+// Milliseconds that the pointer rests on a line before its box opens.
+const OUTLINE_HOVER_DELAY = 400;
 
 /** Count things in words, such as "1 topic" or "3 topics". Also for the overview. */
 function outlineCount(number, one) {
   return `${number} ${one}${number === 1 ? "" : "s"}`;
 }
+
+/** The whole text of the line under the pointer, in a narrow box next to it. */
+class OutlineHover {
+  /** Start without a box; the first line that is hovered makes it. */
+  constructor() {
+    this.box = null;
+    this.timer = null;
+  }
+
+  /**
+   * Show a text while the pointer rests on a line.
+   *
+   * @param line Element of the line.
+   * @param entry Question of the outline.
+   * @param question Its text.
+   * @param outcome What came out of it, or empty.
+   */
+  attach(line, entry, question, outcome) {
+    line.addEventListener("pointerenter", () => {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.show(line, entry, question, outcome),
+        OUTLINE_HOVER_DELAY);
+    });
+    line.addEventListener("pointerleave", () => this.hide());
+  }
+
+  /** Make the box. A list that scrolls below the pointer closes it. */
+  make() {
+    this.box = document.createElement("div");
+    this.box.className = "outline-hover hidden";
+    // The line itself is read aloud.
+    this.box.setAttribute("aria-hidden", "true");
+    document.body.append(this.box);
+    document.addEventListener("scroll", () => this.hide(), true);
+  }
+
+  /** Fill the box and place it. */
+  show(line, entry, question, outcome) {
+    if (!this.box) this.make();
+    const parts = [["number", `Question ${entry.number}`],
+      ["question", question], ["outcome", outcome]].filter(([, text]) => text);
+    this.box.replaceChildren(...parts.map(([name, text]) => {
+      const part = document.createElement("p");
+      part.className = `outline-hover-${name}`;
+      part.textContent = text;
+      return part;
+    }));
+    this.box.classList.remove("hidden");
+    const place = line.getBoundingClientRect(), size = this.box.getBoundingClientRect();
+    const margin = 12, gap = 8;
+    // Beside the column on the right; below a line that is as wide as the page.
+    const beside = place.left > window.innerWidth / 2;
+    const below = place.bottom + gap;
+    const left = beside ? place.left - size.width - gap : place.left;
+    const top = beside ? place.top
+      : below + size.height <= window.innerHeight - margin ? below
+        : place.top - size.height - gap;
+    const inside = (value, length, limit) => Math.round(
+      Math.max(margin, Math.min(value, limit - length - margin)));
+    this.box.style.left = `${inside(left, size.width, window.innerWidth)}px`;
+    this.box.style.top = `${inside(top, size.height, window.innerHeight)}px`;
+  }
+
+  /** Close the box, also one that would open in a moment. */
+  hide() {
+    clearTimeout(this.timer);
+    this.box?.classList.add("hidden");
+  }
+}
+
+// One box for the outline and the overview.
+const outlineHover = new OutlineHover();
 
 /**
  * The topics of one chat. The first question of a topic is its title; the
@@ -48,6 +122,8 @@ class OutlineList {
    * @param topics Lists of questions, as the core orders them.
    */
   draw(topics) {
+    // The line under the pointer may be gone.
+    outlineHover.hide();
     this.topics = [];
     this.element.replaceChildren();
     for (const entries of topics) this.element.append(this.topic(entries));
@@ -106,8 +182,11 @@ class OutlineList {
     add("outline-question", question);
     const result = add("outline-outcome", outcome);
     // The lines are cut after a few rows.
-    button.title = outcome ? `${question}\n${outcome}` : question;
-    button.addEventListener("click", () => this.page.open(entry));
+    outlineHover.attach(button, entry, question, outcome);
+    button.addEventListener("click", () => {
+      outlineHover.hide();
+      this.page.open(entry);
+    });
     return { entry, button, result };
   }
 

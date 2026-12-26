@@ -240,6 +240,9 @@ def compare_answer_settings(
 
     """
 
+    if "about_chat" in saved:
+        # It consists of saved turns, whatever the settings are.
+        return Regeneration(turn_uuid)
     changes = [
         SettingChange(name, saved.get(name), current.get(name))
         for name in _SETTINGS if saved.get(name) != current.get(name)

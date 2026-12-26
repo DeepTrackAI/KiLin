@@ -1,0 +1,486 @@
+"""Choose the earlier turns that concern a topic, without a model.
+
+"What did we decide about the exposure?" is answered with the turns in which
+the exposure came up. They are found by the words of the topic, by the
+relations that the routing saved, and by the values that the user went on with.
+
+Key Features
+------------
+- The user's own words count most, then KíLín's answers.
+- A statement that goes on with such a turn belongs to it ("Then five."), and
+  so does a later message with a value from its answer ("With 25 ms, how many
+  frames do we get?").
+- If this chat does not mention the topic, the other chats of the project are
+  searched too.
+
+Module Structure
+----------------
+- ``choose_turns``
+
+    The turns of a chat or a project that concern a topic.
+
+- ``passage_about``
+
+    A long message shortened to its beginning and the part about the topic.
+
+- ``SavedTurn``, ``SavedChat``
+
+    What the choice needs to know of a turn and of a chat.
+
+Examples
+--------
+>>> from kilin.topic_turns import SavedChat, SavedTurn, choose_turns
+>>> chat = SavedChat("", "Plan", (
+...     SavedTurn(1, "a", "Which laser?", "The 532 nm laser."),
+...     SavedTurn(2, "b", "How many samples?", "Twelve.")))
+>>> [turn.number for _, turn in choose_turns(chat, list, "laser")]
+[1]
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
+import re
+from typing import Final
+
+from kilin.about_chat import OTHER_CHATS, THIS_CHAT
+
+__all__ = ["SavedChat", "SavedTurn", "choose_turns", "passage_about"]
+
+# Turns that one answer quotes, and characters of a message in it.
+_MOST: Final[int] = 6
+_LONGEST: Final[int] = 600
+# A turn whose user names at least half of the topic's words.
+_STRONG: Final[float] = 1.5
+_GOES_ON: Final[float] = 1.4
+_SAME_VALUE: Final[float] = 1.3
+_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:[-.,][^\W_]+)*")
+_VALUE: Final[re.Pattern[str]] = re.compile(
+    r"\d+(?:[.,]\d+)?\s?(?:nm|\u00b5m|um|mm|cm|m|ms|s|min|h|mw|w|hz|khz|kb"
+    r"|mb|gb|ml|l|mg|g|kg|\u00b0\s?c|k|%|x|\u00d7)(?![\w])", re.I)
+_ONE_WITH_S: Final[frozenset[str]] = frozenset((
+    "atlas", "bias", "canvas", "chaos", "gas", "lens",
+))
+# Units and small words, which would match nearly every turn.
+_SMALL: Final[re.Pattern[str]] = re.compile(
+    r"(?:nm|ms|mw|\u00b5m|um|mm|cm|s|h|%|the|and|for|with)", re.I)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedTurn:
+    """One saved question with its answer.
+
+    Attributes
+    ----------
+    number: int
+        One-based position in its chat.
+    turn_uuid: str
+        Identity of the turn, which a branch keeps.
+    question: str
+        The user's message.
+    answer: str
+        KíLín's answer.
+    result: str
+        Sentence that was saved with the answer. Empty if it only repeats the
+        question.
+    complete: bool
+        Whether the answer is complete.
+    related: tuple[int, ...]
+        Positions of the earlier turns that the routing related it to.
+    timestamp: str
+        UTC time at which it was saved.
+
+    """
+
+    number: int
+    turn_uuid: str
+    question: str
+    answer: str = ""
+    result: str = ""
+    complete: bool = True
+    related: tuple[int, ...] = ()
+    timestamp: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SavedChat:
+    """One chat with the turns that can be quoted.
+
+    Attributes
+    ----------
+    conversation_id: str
+        Identity of the chat; empty for one that is not saved yet.
+    name: str
+        Its name.
+    turns: tuple[SavedTurn, ...]
+        Turns that can be quoted, in their order.
+
+    """
+
+    conversation_id: str
+    name: str
+    turns: tuple[SavedTurn, ...] = ()
+
+
+def _stem(word: str) -> str:
+    """Take the plural ending from a word.
+
+    Parameters
+    ----------
+    word: str
+        Word in any case.
+
+    Returns
+    -------
+    str
+        The same text for one and for several, as for "frame" and "frames".
+        It need not be a word.
+
+    """
+
+    word = word.lower()
+    if word.endswith("ies") and len(word) > 5:
+        return word[:-3] + "y"
+    if (word.endswith("s") and len(word) > 3 and word not in _ONE_WITH_S
+            and not word.endswith(("ss", "us", "is"))):
+        word = word[:-1]
+    return word[:-1] if word.endswith("e") and len(word) > 3 else word
+
+
+def _words(text: str) -> frozenset[str]:
+    """Collect the words of a text.
+
+    Parameters
+    ----------
+    text: str
+        Message or answer.
+
+    Returns
+    -------
+    frozenset[str]
+        Words without plural endings. Single letters are left out.
+
+    """
+
+    return frozenset(_stem(word) for word in _WORD.findall(text)
+                     if len(word) > 1 or word.isdigit())
+
+
+def _topic_stems(topic: str) -> tuple[str, ...]:
+    """Prepare the words of a topic for the search.
+
+    Parameters
+    ----------
+    topic: str
+        Words that name it, as ``about_chat`` returns them.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Words without plural endings; without units and small words, unless
+        nothing else is left.
+
+    """
+
+    stems = tuple(_stem(word) for word in _WORD.findall(topic))
+    return tuple(
+        stem for stem in stems if not _SMALL.fullmatch(stem)) or stems
+
+
+def _is_named(stem: str, words: Collection[str]) -> bool:
+    """Tell whether a text has a word of a topic.
+
+    Parameters
+    ----------
+    stem: str
+        Word of the topic.
+    words: Collection[str]
+        Words of the text.
+
+    Returns
+    -------
+    bool
+        True for the word itself. A longer one also counts with another
+        ending, as in "bleach" and "bleaching".
+
+    """
+
+    begin = stem[:max(min(5, len(stem)), len(stem) - 2)]
+    return stem in words or len(stem) >= 4 and any(
+        word.startswith(begin) for word in words)
+
+
+def _cut(text: str) -> str:
+    """Cut the last word, which may be incomplete, from a part of a text.
+
+    Parameters
+    ----------
+    text: str
+        Part of a longer text.
+
+    Returns
+    -------
+    str
+        Complete words.
+
+    """
+
+    return text.rsplit(None, 1)[0].rstrip(" ,;:")
+
+
+def _values(text: str) -> frozenset[str]:
+    """Collect the numbers with a unit in a text.
+
+    Parameters
+    ----------
+    text: str
+        Message or answer.
+
+    Returns
+    -------
+    frozenset[str]
+        Values without spaces, such as ``532nm``.
+
+    """
+
+    return frozenset(
+        value.replace(" ", "").lower() for value in _VALUE.findall(text))
+
+
+def _share(stems: Sequence[str], words: frozenset[str]) -> float:
+    """Measure how many words of a topic a text has.
+
+    Parameters
+    ----------
+    stems: Sequence[str]
+        Words of the topic.
+    words: frozenset[str]
+        Words of the text.
+
+    Returns
+    -------
+    float
+        Share from 0 to 1.
+
+    """
+
+    return sum(_is_named(stem, words) for stem in stems) / len(stems)
+
+
+def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
+    """Tell how much a turn is about a topic.
+
+    Parameters
+    ----------
+    turn: SavedTurn
+        Turn of the chat.
+    stems: Sequence[str]
+        Words of the topic.
+
+    Returns
+    -------
+    float
+        Three times the share of the topic's words in the user's message plus
+        the share in KíLín's answer. Zero if both have too few of them.
+
+    """
+
+    asked = _share(stems, _words(turn.question))
+    answered = _share(stems, _words(turn.answer) | _words(turn.result))
+    enough = max(asked, answered) >= (0.34 if len(stems) >= 3 else 0.5)
+    return 3 * asked + answered if enough else 0.0
+
+
+def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
+    """Rate the turns of a chat that concern a topic.
+
+    Parameters
+    ----------
+    turns: Sequence[SavedTurn]
+        Turns that can be quoted, in their order.
+    topic: str
+        Words that name the topic.
+
+    Returns
+    -------
+    dict[int, float]
+        Rating by position, higher for the user's own words. Turns that do
+        not concern the topic are missing.
+
+    """
+
+    stems = _topic_stems(topic)
+    if not stems:
+        return {}
+    points = {turn.number: score for turn in turns
+              if (score := _score(turn, stems)) > 0}
+    strong = {number for number, score in points.items() if score >= _STRONG}
+    first = min(strong, default=None)
+    values = frozenset().union(*(
+        _values(turn.answer) for turn in turns if turn.number in strong))
+    for turn in turns:
+        if turn.number in points:
+            continue
+        if (strong.intersection(turn.related)
+                and not turn.question.rstrip().endswith("?")):
+            points[turn.number] = _GOES_ON
+        elif (first is not None and turn.number > first
+                and values & _values(turn.question)):
+            points[turn.number] = _SAME_VALUE
+    return points
+
+
+def _best(
+    chats: Sequence[SavedChat], topic: str, most: int,
+    elsewhere: frozenset[str] = frozenset(),
+) -> tuple[tuple[SavedChat, SavedTurn], ...]:
+    """Choose the best turns of some chats.
+
+    Parameters
+    ----------
+    chats: Sequence[SavedChat]
+        Chats to search.
+    topic: str
+        Words that name the topic.
+    most: int
+        Largest number of turns.
+    elsewhere: frozenset[str], optional
+        Turns that belong to a chat that is not among them. Defaults to none.
+
+    Returns
+    -------
+    tuple[tuple[SavedChat, SavedTurn], ...]
+        Turns with their chats, oldest first. A turn that several chats share
+        belongs to the first one.
+
+    """
+
+    found: dict[str, tuple[float, SavedChat, SavedTurn]] = {}
+    for chat in chats:
+        points = _points(chat.turns, topic)
+        for turn in chat.turns:
+            if turn.number in points and turn.turn_uuid not in elsewhere:
+                found.setdefault(
+                    turn.turn_uuid, (points[turn.number], chat, turn))
+    best = sorted(
+        found.values(), reverse=True,
+        key=lambda item: (item[0], item[2].timestamp, item[2].number))[:most]
+    return tuple((chat, turn) for _, chat, turn in sorted(
+        best, key=lambda item: (item[2].timestamp, item[2].number)))
+
+
+def _mentions(chat: SavedChat, topic: str) -> bool:
+    """Tell whether the user has mentioned a topic in a chat.
+
+    Parameters
+    ----------
+    chat: SavedChat
+        Chat with the turns that can be quoted.
+    topic: str
+        Words that name the topic.
+
+    Returns
+    -------
+    bool
+        True if a message of the user has at least half of these words.
+
+    """
+
+    stems = _topic_stems(topic)
+    return bool(stems) and any(
+        _score(turn, stems) >= _STRONG for turn in chat.turns)
+
+
+def choose_turns(
+    chat: SavedChat, others: Callable[[], Sequence[SavedChat]],
+    topic: str, *, where: str = THIS_CHAT, most: int = _MOST,
+) -> tuple[tuple[SavedChat, SavedTurn], ...]:
+    """Choose the turns that concern a topic.
+
+    Parameters
+    ----------
+    chat: SavedChat
+        The chat in which the question is asked.
+    others: Callable[[], Sequence[SavedChat]]
+        Reads the other chats of the project, oldest first. It is called only
+        if they are needed.
+    topic: str
+        Words that name the topic, as ``about_chat`` returns them.
+    where: str, optional
+        ``chat`` searches the others only if the user has not mentioned the
+        topic in this one; ``project`` searches them all, and
+        ``other_chats`` the others. Defaults to ``chat``.
+    most: int, optional
+        Largest number of turns. Defaults to six.
+
+    Returns
+    -------
+    tuple[tuple[SavedChat, SavedTurn], ...]
+        The best ones with their chats, oldest first, each shared turn once.
+        Empty if the topic does not come up.
+
+    Notes
+    -----
+    Chats in which the user mentions the topic go before those in which only
+    KíLín does.
+
+    """
+
+    if where == THIS_CHAT and _mentions(chat, topic):
+        return _best((chat,), topic, most)
+    there = tuple(others())
+    shared: frozenset[str] = frozenset()
+    if where == THIS_CHAT:
+        shared = frozenset(turn.turn_uuid for turn in chat.turns)
+        tries = ((there, True), ((chat,), False), (there, False))
+    else:
+        chats = there if where == OTHER_CHATS else (chat, *there)
+        tries = ((chats, True), (chats, False))
+    for chats, by_user in tries:
+        found = _best(
+            [item for item in chats if not by_user or _mentions(item, topic)],
+            topic, most, shared if chats is there else frozenset())
+        if found:
+            return found
+    return ()
+
+
+def passage_about(text: str, topic: str, *, longest: int = _LONGEST) -> str:
+    """Shorten a long message without losing what it says about a topic.
+
+    Parameters
+    ----------
+    text: str
+        Message of the user.
+    topic: str
+        Words that name the topic.
+    longest: int, optional
+        Characters up to which a message stays as it is. Defaults to 600.
+
+    Returns
+    -------
+    str
+        The message; or its beginning, followed by the part that names the
+        topic if the beginning does not. An ellipsis marks what is missing.
+
+    """
+
+    text = text.strip()
+    if len(text) <= longest:
+        return text
+    stems = _topic_stems(topic)
+    named = next((
+        word.start() for word in _WORD.finditer(text)
+        if any(_is_named(stem, (_stem(word[0]),)) for stem in stems)
+    ), 0)
+    if named < longest * 0.9:
+        return _cut(text[:longest]) + " \u2026"
+    half = longest // 2
+    start = text.index(" ", max(half, named - half // 2)) + 1 \
+        if " " in text[max(half, named - half // 2):named] else named
+    part = text[start:start + half]
+    end = "" if start + half >= len(text) else " \u2026"
+    return (f"{_cut(text[:half])} \u2026 "
+            f"{_cut(part) if end else part}{end}")

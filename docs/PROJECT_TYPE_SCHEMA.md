@@ -195,7 +195,7 @@ citation mapping and validation remain core-owned.
 | `answer_guidance` | Text or null, defaults to null (inherit). |
 | `history.policy` | `none`, `recent`, or `relevant` (default). |
 | `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
-| `cues` | List of patterns searched in a question after history routing. |
+| `cues` | List of patterns searched in a question after history routing. A matching shortcut or cue also keeps the intent for questions that KíLín would answer [from the chat itself](answering_pipeline.md#questions-about-the-chat), such as "What did we decide about the budget?" in minutes of meetings. |
 | `requires` | List of patterns, at least one of which a question must match for this route to stand. |
 | `needs_text` | List of patterns that name the [texts this intent works on](#intents-that-work-on-a-text). |
 | `thinking` | Boolean or null (default null, inherit); tools require null or omission. |

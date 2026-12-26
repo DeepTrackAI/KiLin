@@ -321,8 +321,11 @@ branch-local turn positions and eligible content/priority rather than raw
 UUIDs or execution timestamps. Truly indistinguishable occurrences may
 resolve to different navigational origins, without changing model context.
 
-An explicit historical request such as *"Did we discuss optical tweezers?"*
-uses a separate conservative path. ``recall_topic()`` recognizes narrowly
+An explicit historical request such as *"Did we discuss optical tweezers?"* is
+answered with [quotes of the saved turns](answering_pipeline.md#questions-about-the-chat),
+with or without this memory. Only if they do not answer it, because nobody mentioned
+the topic or the question wants a certain length or form, it
+uses a separate conservative path here. ``recall_topic()`` recognizes narrowly
 phrased first-person history questions; the system checks distinctive topic
 words against **eligible saved conversation messages in the synchronized
 memory index**. Matching is lexical and does not embed the query. The

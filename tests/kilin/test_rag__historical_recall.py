@@ -1,6 +1,7 @@
 """Test verified historical lookups through the real answering state machine.
 
-No language model or project-source retrieval is needed by these fixtures.
+No language model or project-source retrieval is needed by these fixtures. The
+memory is looked up if the quotes of ``chat_answers`` do not answer a question.
 
 """
 
@@ -71,8 +72,13 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.session.ask(question)
         return mocks, self.session.chat_session.reply.call_args.args[0]
 
+    def _look_up(self, question):
+        """Ask a question that quotes do not answer."""
+        with patch.object(rag, "answer_from_chats", return_value=None):
+            return self._ask(question)
+
     def test_lookup_uses_saved_question_not_source_search(self):
-        mocks, prompt = self._ask("Did we discuss optical tweezers?")
+        mocks, prompt = self._look_up("Did we discuss optical tweezers?")
         mocks.retrieve.assert_not_called()
         self.assertIn("CONVERSATION MEMORY", prompt)
         self.assertIn("optical tweezers", prompt)
@@ -110,7 +116,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         # Ordinary retrieval avoids repeating live chat history, but an
         # explicit historical check must not suppress its matching record.
         self.session.turns = [self.turn]
-        mocks, prompt = self._ask("Did we discuss optical tweezers?")
+        mocks, prompt = self._look_up("Did we discuss optical tweezers?")
         mocks.retrieve.assert_not_called()
         self.assertIn("CONVERSATION MEMORY", prompt)
         self.assertIn("Could we use optical tweezers", prompt)
@@ -119,6 +125,17 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.session.turns[-1].parameters["memory_references"][0]
             ["turn_uuid"], self.turn.conversation_turn_uuid,
         )
+
+    def test_quotes_need_no_lookup(self):
+        with patch.object(
+            self.session, "_behavior_config", return_value=self.config
+        ), _answer_patches(self.session, self.intent) as mocks:
+            answer = self.session.ask("Did we discuss optical tweezers?")
+        mocks.route.assert_not_called()
+        self.session.chat_session.reply.assert_not_called()
+        self.assertIn(f"> {self.turn.question}", answer)
+        self.assertNotIn("historical_lookup",
+                         self.session.turns[-1].parameters)
 
     def test_no_match_means_unverified_not_never_discussed(self):
         mocks, prompt = self._ask("Did we discuss laser cooling?")

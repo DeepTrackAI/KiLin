@@ -260,6 +260,9 @@ turns; `gui/web/outline_panel.js` only draws it:
   The heading of the section stays in view.
 - A click on a line goes to its question and selects the answer, as the page already
   does for a remembered message.
+- The number of a line is that of its question in the chat. A line is cut after three
+  rows; the page draws the whole text in a narrow box of its own (`OutlineHover`) next to
+  the line under the pointer, because the width of a system tooltip cannot be limited.
 - The section is hidden for fewer than three questions.
 
 The **overview of the project** is a page of its own in place of the chat. The icon
@@ -275,6 +278,19 @@ next to "Conversations" opens it, and showing any chat closes it. The
   its chat there, for reading only while an answer is written.
 - The switch "In the overview" sends `change_remembered` to the engine, which records it
   as an operation of the user. It is locked during an answer, like the other marks.
+
+**Answers from the chat itself** ([quotes and lists](answering_pipeline.md#questions-about-the-chat))
+are ordinary answers whose text the core has written. `gui/web/chat_answers.js`
+completes them with the references that are saved with the turn:
+
+- Each quote and each list item is a link to its question. In a branch, the page stays
+  in the branch if the question is there, too. For a chat that was deleted meanwhile it
+  says so.
+- The day of a quote comes from its reference, because the text has no dates. The user's
+  words are shown as they were written, not as Markdown.
+- "Answer from the documents instead" sends the same question once more, with
+  `_from_documents` among its settings and with those of the question box. The answer
+  is a turn of its own, and the button disappears. A draft in the question box stays.
 
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends

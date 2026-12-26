@@ -961,6 +961,12 @@ class _ConversationHistory:
         _require(saved.details.get("seed") ==
                  stored[0]["parameters"].get("seed"),
                  "Recorded seed differs from the saved turn.")
+        # A regenerated answer keeps the wish of the one that it replaces.
+        wanted = {values.get("from_documents", False) for values in (
+            core.details, stored[0]["parameters"],
+            *([request] if op.kind == "ask" else []))}
+        _require(wanted in ({False}, {True}),
+                 "It is not clear whether the documents were asked for.")
         _question_completion(op, core, committed, stored[0]["parameters"])
         self._replacement(op, item, uid, stored[0]["parameters"])
         self.questions[uid] = question

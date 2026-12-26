@@ -133,7 +133,7 @@ paths and source paths remain subject to downstream core validation.
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. |
+| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](answering_pipeline.md#questions-about-the-chat) from the documents instead. |
 | `regenerate` | `turn_uuid` | Answer the last question again and replace this answer, which has to be the last one. The other fields are those of `ask`: the settings of this request count, not those of the earlier answer. |
 | `regeneration` | `request` | Ask whether the last answer can be regenerated: `project`, `conversation_id`, `effort` as for `ask`, and `request_id`. No model is loaded or called. |
 | `outline` | `request` | Ask for the outline of the open chat: `project`, `conversation_id` and `request_id`. No model is loaded or called. |
