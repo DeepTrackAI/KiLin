@@ -271,8 +271,8 @@ integers. `CODE_MAX_DISTANCE`, the nine expansion limits,
 are nonnegative exact integers.
 `RELATION_PHRASES` must be a nonempty list of nonempty, lowercase strings
 without leading or trailing whitespace; entries may contain spaces.
-The original vocabulary is preserved in the JSON, and the code-graph entity
-kinds and source parsing contracts remain defined in Python.
+The code-graph entity kinds and source parsing contracts are defined in
+Python.
 
 ## Settings intentionally defined elsewhere
 
