@@ -338,6 +338,9 @@ class TestProjectTrace(unittest.TestCase):
         self.assertEqual(
             project_trace_directory(path, self.root), self.directory
         )
+        self.assertIsNone(
+            project_trace_directory(self.root / "outputs" / "a.json")
+        )
         with self.assertRaises(ValueError):
             project_trace_directory(self.root / "outside.json", self.root)
 
@@ -470,6 +473,28 @@ class TestProjectTrace(unittest.TestCase):
             ):
                 with self.subTest(event_type=event_type, damaged=name):
                     self.assertIs(compact(damaged), details)
+
+    def test_a_counter_of_another_form_is_refused(self):
+        """Every field has one type; zero is the number before the first."""
+
+        self.counter.mark_incomplete()
+        valid = json.loads(self.counter.path.read_text(encoding="utf-8"))
+        self.assertEqual(valid["last_sequence"], 0)
+        for change in (
+            {"format_version": True}, {"format_version": 2},
+            {"last_sequence": True}, {"last_sequence": -1},
+            {"last_sequence": 1.0}, {"incomplete": 0}, {"more": 1},
+        ):
+            with self.subTest(change=change):
+                text = json.dumps({**valid, **change})
+                self.counter.path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(OSError, "sequence counter"):
+                    self.counter.next()
+                self.assertEqual(
+                    self.counter.path.read_text(encoding="utf-8"), text,
+                )
+        self.counter.path.write_text(json.dumps(valid), encoding="utf-8")
+        self.assertEqual(self.counter.next(), 1)
 
 
 if __name__ == "__main__":

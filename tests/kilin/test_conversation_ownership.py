@@ -266,6 +266,34 @@ with ConversationFileLock(sys.argv[1]) as owner:
         with ConversationFileLock(self.path) as other:
             self.assertTrue(other.holds(self.path))
 
+    @unittest.skipIf(os.name == "nt", "Windows has no such lock and links")
+    def test_only_a_refused_lock_means_another_writer(self) -> None:
+        """Pass on other errors, close the file, and follow no link."""
+
+        import fcntl
+
+        opened = []
+
+        def refuse(descriptor: int, operation: int) -> None:
+            """Fail as a file system without locks does."""
+
+            opened.append(descriptor)
+            raise OSError(errno.ENOLCK, "no locks available")
+
+        lock = ConversationFileLock(self.path)
+        with patch.object(fcntl, "flock", refuse):
+            with self.assertRaisesRegex(OSError, "no locks") as caught:
+                lock.acquire()
+        self.assertNotIsInstance(caught.exception, ConversationLockedError)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+        lock.lock_path.unlink()
+        target = self.path.with_name("target")
+        lock.lock_path.symlink_to(target)
+        with self.assertRaises(OSError):
+            lock.acquire()
+        self.assertFalse(target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

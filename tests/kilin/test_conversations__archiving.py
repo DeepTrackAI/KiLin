@@ -312,6 +312,17 @@ class TestStoreArchiving(ConversationStoreFixture):
             self.store.archive(item.conversation_id)
         self.assertEqual(self.store.active(), item)
 
+    def test_a_chat_without_a_number_can_be_archived(self):
+        """Chats of beta 3 have none; the numbers of the others go on."""
+
+        self._candidate("conversation_unnumbered.json")
+        self.store.ensure()
+        first = self.store.create()
+        self.assertEqual(first.number, 1)
+        self.store.archive("conversation_unnumbered")
+        self.store.archive(first.conversation_id)
+        self.assertEqual(self.store.create().number, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

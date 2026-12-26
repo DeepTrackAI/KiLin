@@ -11,8 +11,10 @@ the reading and writing of one JSON file.
 
 from __future__ import annotations
 
+from functools import partial
 import json
 import unittest
+from uuid import uuid4
 
 from kilin import conversations as module
 from kilin.conversation_ownership import ConversationFileLock
@@ -110,6 +112,12 @@ class TestStoreDiscovery(ConversationStoreFixture):
                          "conversation_valid")
         self.assertEqual(self.store.state_path("conversation_valid"), valid)
         self.assertEqual(len(self.store.conversations()), 1)
+        # A folder is no chat, so there is nothing to report about it.
+        self.assertEqual(
+            {path.stem for path in self.store.discovery_errors()},
+            {"conversation_bad", "conversation_list", "conversation_missing",
+             "conversation_incomplete"},
+        )
 
     def test_discovery_ignores_file_symlinks(self):
         outside = self.base / "outside.json"
@@ -285,6 +293,24 @@ class TestStoreDiscovery(ConversationStoreFixture):
         self.assertEqual(selected.parent_conversation_id, "parent_01")
         self.assertEqual(selected.origin_checkpoint_id, "step:12/xyz")
         self.assertEqual(self.store.state_path(selected), original)
+
+    def test_a_turn_is_looked_for_in_the_present_files(self):
+        """Follow a file that was renamed, and notice one that is gone."""
+
+        item = self.store.create()
+        turn = saved_turn()
+        self._persist(item, resumable_state([turn]))
+        identifier = turn["conversation_turn_uuid"]
+        contains = partial(self.store.contains_turn, item.conversation_id)
+        self.assertTrue(contains(identifier))
+        self.assertFalse(contains(str(uuid4())))
+        self.assertFalse(self.store.contains_turn("not_there", identifier))
+        path = self.store.state_path(item)
+        renamed = path.rename(path.with_name("conversation_renamed.json"))
+        self.assertTrue(contains(identifier))
+        self.assertEqual(self.store.state_path(item), renamed)
+        renamed.unlink()
+        self.assertFalse(contains(identifier))
 
 
 class TestStoreStrictState(ConversationStoreFixture):

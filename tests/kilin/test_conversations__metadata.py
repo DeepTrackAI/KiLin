@@ -56,9 +56,12 @@ class TestStoreMetadata(ConversationStoreFixture):
         item = self.store.create()
         accepted = self.store.rename(item.conversation_id, "x" * 80)
         self.assertEqual(len(accepted.name), 80)
-        for invalid in ("", "   ", "\n\t", "a" * 81):
+        for invalid, message in (
+            ("", "cannot be empty"), ("   ", "cannot be empty"),
+            ("\n\t", "cannot be empty"), ("a" * 81, "80 characters or less"),
+        ):
             with self.subTest(invalid=invalid):
-                with self.assertRaisesRegex(ValueError, "name"):
+                with self.assertRaisesRegex(ValueError, message):
                     self.store.rename(item.conversation_id, invalid)
                 self.assertEqual(self.store.active(), accepted)
         self.assertEqual(self._state(item)["name"], "x" * 80)

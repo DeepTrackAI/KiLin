@@ -602,6 +602,16 @@ class TestWorkspaceValidation(WorkspaceFixture):
         self.assertEqual(outside.read_text(encoding="utf-8"),
                          "kept = True\n")
 
+    def test_a_home_folder_takes_no_sources(self) -> None:
+        """Files of a project that were copied there do not make it one."""
+
+        source = self._file("code.py")
+        self._prepare([])
+        with patch.object(Path, "home", return_value=self.destination):
+            with self.assertRaisesRegex(ValueError, "home or drive root"):
+                workspace.add_project_sources(self.destination, [source])
+        self.assertEqual(list((self.destination / "sources").iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

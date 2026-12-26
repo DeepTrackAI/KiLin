@@ -46,7 +46,7 @@ class TestWorkspaceResource(unittest.TestCase):
                 ValueError, "template tool identifier",
             ):
                 template_resource(Path("format.md"), name)
-        names = ["..", "format.md.", "format.md "]
+        names = ["", "..", "format.md.", "format.md "]
         if os.name != "nt":
             # On Windows these separate a drive or a folder from the name.
             names += ["a:b.md", "a\\b.md"]
