@@ -435,14 +435,20 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. Author-prefix inference (issue 222) matches only
-documents, never code files or notebooks. For stems without digits, a
-candidate counts as an author name when it includes digits ("lee25"),
-starts with a capital letter in a possessive ("Smith's", "SMITH's",
-"McDonald's"), or precedes a document noun ("smith paper", "smith's
-review"). Existing bare-author matching for stems containing digits
-("smith" for `smith2020.pdf`) remains available when inference is enabled;
-it does not establish that a filename actually contains an author and year.
+name `config.py`.
+
+A word that begins a file name names this file only if the question uses it as
+the name of an author (`_names_author`). Ordinary words begin file names too:
+"How does memory decay?" is not about `memory_2019.pdf` alone. Only documents
+are named in this way, never code files or notebooks. The word counts if it
+includes digits ("lee25"), starts with a capital letter in a possessive
+("Smith's", "SMITH's", "McDonald's"), or precedes a document noun ("smith
+paper", "smith's review"). If the file name has a number, as for a year, the
+word also counts if it is one of the authors on the source card, or has a
+capital letter inside a sentence ("What does Smith say?") without being a label
+("Figure 3") or an abbreviation ("DNA"). Some words are never authors: nouns
+for documents ("What does the paper report?", `paper_a.pdf`) and words that
+point to one ("the paper", "our paper", `our_model.pdf`).
 Author candidates must be complete tokens, not parts of numeric,
 underscore-separated, hyphenated, dotted or path-qualified identifiers
 ("model" in `download_model`, `model2024_loader`,
@@ -464,9 +470,10 @@ treated as independent names.
 
 Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
 inference throughout source-scope resolution, including earlier-turn
-questions and fallback search. This prevents incidental words such as
-"model" or "tool's" from selecting unrelated documentation with versioned
-filenames. Explicit paths, filenames, marked stems, source-card descriptions
+questions and fallback search. A name in a question about code ("How does
+Model load it?") then does not select the documentation in
+`model2026_management.md`.
+Explicit paths, filenames, marked stems, source-card descriptions
 and earlier evidence remain available; the accepted source view still
 determines which files are eligible. Other intents and document-oriented
 tools retain the default author-matching behavior. Explicit names affect

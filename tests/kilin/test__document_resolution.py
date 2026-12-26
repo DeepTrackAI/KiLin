@@ -736,6 +736,30 @@ _Q200_9 = ("Revisit our first comparison using study_c.txt too. Identify the "
            "added evidence and retain each study's limits.")
 
 
+class TestAuthors(_SystemTestCase):
+    """A word names a document by its author only if it is used as a name."""
+
+    def test_author_of_the_metadata_needs_no_capital_letter(self):
+        known = _paths("smith2020.pdf", "memory_2019.pdf", "park_notes.md")
+        cards = {path: {"authors": authors} for path, authors in zip(
+            known, ("J. Smith1, A. Kumar2", "S. Rossi", "S. Park"))}
+        for question, name in (
+            ("what does smith say about dyes?", "smith2020.pdf"),
+            ("Smith uses a dye. Which one?", "smith2020.pdf"),
+            ("How does memory decay?", None),
+            # Without a number, the file name can be about anything.
+            ("Which mice were kept in the park?", None),
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(question, known, cards=cards)
+                self.assertEqual(decision.paths, _paths(name) if name else ())
+                self.assertEqual(
+                    decision.status, "restricted" if name else "project")
+                self.assertEqual(
+                    self.decide(question, known)[0].status, "project")
+                router.assert_not_called()
+
+
 class TestComparisonFollowUps(_SystemTestCase):
     """Follow-ups to an earlier comparison and to a set of studies."""
 

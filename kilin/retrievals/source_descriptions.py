@@ -72,7 +72,8 @@ _VERSION_NAME: Final[re.Pattern[str]] = re.compile(
     r"(?P<version>[1-9]\d?)(?!\w)", re.IGNORECASE,
 )
 # The first author of a file name: "smith2017", "smith_nature".
-_STEM_NAME: Final[re.Pattern[str]] = re.compile(r"^[^\W\d_]+(?=[\d_-]|$)")
+_STEM_NAME: Final[re.Pattern[str]] = re.compile(
+    r"^[^\W\d_]{2,}(?=[\d_-]|$)")
 # Behind the first of several authors.
 _BETWEEN_AUTHORS: Final[re.Pattern[str]] = re.compile(
     rf"[,;&]|\s{MESSAGES.common_words.AND}\s", re.IGNORECASE)
@@ -207,8 +208,12 @@ def _resolve_candidates(
 
         """
 
-        return (set(title_words) <= _title_terms(cards[path].get("title", ""))
-                | _author_names(path, cards[path], first=first))
+        card = cards[path]
+        stem = _STEM_NAME.match(path.stem.casefold())
+        return set(title_words) <= (
+            _title_terms(card.get("title", ""))
+            | _author_names(card.get("authors", ""), first=first)
+            | ({stem[0]} if stem else set()))
 
     # A source without a known year may be the one meant, so it stays a
     # candidate for any year and keeps the description ambiguous.
@@ -235,17 +240,13 @@ def _resolve_candidates(
     return fitting
 
 
-def _author_names(
-    path: Path, card: Mapping[str, str], *, first: bool = False,
-) -> set[str]:
-    """Return the names that a paper can be called by.
+def _author_names(authors: str, *, first: bool = False) -> set[str]:
+    """Return the names of the authors of a paper.
 
     Parameters
     ----------
-    path: pathlib.Path
-        The source, whose file name can begin with the first author.
-    card: Mapping[str, str]
-        Its metadata.
+    authors: str
+        Authors as in its metadata.
     first: bool, optional
         Only the first author. Defaults to ``False``.
 
@@ -257,13 +258,10 @@ def _author_names(
 
     """
 
-    authors = card.get("authors", "")
     if first:
         authors = _BETWEEN_AUTHORS.split(authors, maxsplit=1)[0]
-    stem = _STEM_NAME.match(path.stem.casefold())
-    names = ["".join(filter(str.isalpha, token)) for token in _tokens(authors)]
-    return {name for name in (*names, stem[0] if stem else "")
-            if len(name) > 1}
+    names = ("".join(filter(str.isalpha, token)) for token in _tokens(authors))
+    return {name for name in names if len(name) > 1}
 
 
 def _version_prefix(title: str, name: str, version: str) -> bool:

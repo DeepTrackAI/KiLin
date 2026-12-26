@@ -28,9 +28,8 @@ __all__ = [
     "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
     "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
     "IGNORED", "JOINING", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS",
-    "MENTIONS_OF",
-    "NEWEST", "NOTEBOOK_MARKERS", "OLDEST", "POSSESSIVE", "TEST_WORDS",
-    "YEAR_AFTER",
+    "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS", "NO_NAMES", "OLDEST",
+    "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -88,6 +87,15 @@ IGNORED: Final[frozenset[str]] = frozenset(
      "et", "al"}
 )
 
+# Words in front of a document noun that name nobody: "our paper", "in paper
+# 3". Written as a name, some of them are one: "the He paper".
+NO_NAMES: Final[frozenset[str]] = frozenset(
+    "a about all an and any as at be both by do each every for from he her "
+    "his if in into is it its me my no of on one or other our same she so "
+    "some than that the their these they this those to two up us was we were "
+    "what which with you your".split()
+)
+
 # Nouns that mark the word before them as an author ("smith paper").
 DOCUMENT_NOUNS: Final[str] = (
     r"(?:paper|article|study|review|preprint|book|thesis|report|chapter|"
@@ -97,6 +105,23 @@ DOCUMENT_NOUNS: Final[str] = (
 POSSESSIVE: Final[str] = r"(?:'s|\u2019s)"
 # Behind the name of the first author.
 AND_OTHERS: Final[str] = r"\s+et\s+al\.?"
+# A space inside a sentence. A sentence also begins in a new line and behind
+# the mark of a list ("- ", "2) ").
+_INSIDE: Final[str] = (
+    r"(?<=[^\s.?!:#>*\u2022])(?<!^[-\u2013])(?<!\s\s[-\u2013])(?<!\d\))"
+    r"(?<!\b[A-Za-z]\))[^\S\n]+"
+)
+# The name of an author, if it begins with a capital letter: any such word
+# inside a sentence ("What does Smith say?") that is no label ("Figure 3",
+# "Study A") and no abbreviation ("DNA"), and one with others or a year
+# ("Smith et al.", "Smith (2020)").
+NAME: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_INSIDE}[\"'\u201c\u2018(]*"
+    r"(?![^\W\d_]+\s+(?:\d|[A-Z]\b)|[A-Z]+\b)"
+    r"|(?<![\w./-])(?=[^\W\d_]+(?:\s+et\s+al\b|,?\s+\(?(?:19|20)\d\d\b)))"
+    r"(?P<name>[^\W\d_]+)(?![\w/-]|\.+[\w/-])",
+    re.MULTILINE,
+)
 # Behind the name of a file: "the hinton paper" is ``hinton.pdf``.
 DOCUMENT_MARKERS: Final[str] = (
     rf"(?:{DOCUMENT_NOUNS}|documents?(?![a-z]))"

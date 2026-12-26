@@ -136,7 +136,7 @@ class TestRAGAuthorScope(unittest.TestCase):
         self.session.embedding_session.embed_query.assert_not_called()
 
     def test_code_intent_does_not_look_for_authors(self):
-        question = "Explain how the downloaded model files are stored."
+        question = "Explain how Model stores the downloaded files."
         real_scope = rag.resolve_documents
         for prefer_code in (True, False):
             with self.subTest(prefer_code=prefer_code):

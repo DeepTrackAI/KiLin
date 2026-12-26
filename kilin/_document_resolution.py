@@ -44,8 +44,7 @@ import unicodedata
 from kilin.languages import MESSAGES
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
-    _DOCUMENT_SUFFIXES, _MIN_STEM_LENGTH, _cites_author, _explicit_mentions,
-    _names_stem, _starts_stem,
+    _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
 )
 from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
@@ -429,21 +428,17 @@ def _mentions(
         if not overlaps(a, b):
             mentions.append((a, b, tuple(paths), "named"))
     if authors:
-        for match in re.finditer(
-            r"(?<![\w./-])[a-z]{3,}\d*(?![\w/-]|\.+[\w/-])", text
-        ):
+        by_word: dict[str, tuple[Path, ...]] = {}
+        for match in _AUTHOR.finditer(text):
             if overlaps(*match.span()):
                 continue
-            word = match.group()
-            paths = tuple(
-                path for path in known
-                if path.suffix.casefold() in _DOCUMENT_SUFFIXES
-                and (any(c.isdigit() for c in path.stem)
-                     or _cites_author(text, word, question))
-                and _starts_stem(path.stem, {word})
-            )
-            if paths:
-                mentions.append((*match.span(), paths, "named"))
+            word = match[0]
+            if word not in by_word:
+                by_word[word] = tuple(path for path in known if _names_author(
+                    path, word, text, question,
+                    cards.get(path, {}).get("authors", "")))
+            if by_word[word]:
+                mentions.append((*match.span(), by_word[word], "named"))
     mentions += [item for item in unknown if not overlaps(*item[:2])]
     for match in _FILE.finditer(text):
         if (overlaps(*match.span())

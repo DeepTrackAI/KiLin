@@ -40,11 +40,11 @@ class TestDocumentScopeAuthors(unittest.TestCase):
         self.sources = [self.code, self.doc, self.paper]
         self.router = Mock(return_value="ALL")
         self.earlier = (EarlierTurn(
-            1, "Explain how the model is loaded.", paths=(self.code,),
+            1, "Explain how Model loads the files.", paths=(self.code,),
         ),)
 
     def test_current_scope_respects_author_policy(self):
-        request = ToolRequest("Explain the downloaded model files.", "x")
+        request = ToolRequest("Explain what Model says of the files.", "x")
         self.assertEqual(
             document_scope(request, self.router, self.sources),
             ([self.doc], "named in the question"),
