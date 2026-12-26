@@ -14,10 +14,8 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from kilin import project, rag
-from kilin.answering import RouteDecision
 from kilin.system_testing import Experiment, ReplayError
 from kilin.system_testing._comparison_alignment import align
-from tests.kilin._rag_support import _answer_patches, _intent
 from tests.kilin.system_testing import _replay_support as replay_tests
 
 
@@ -304,32 +302,7 @@ class TestComparison(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), before)
 
     def test_real_retrieval_and_evidence_comparison(self):
-        real_ask, real_retrieve = rag.RAGSession.ask, rag.RAGSession._retrieve
-        intent = _intent()
-        decision = RouteDecision(intent.intent_id, True)
-
-        def ask(session, question, **options):
-            session.embedding_session.embed_query.return_value = [1., 0.]
-            session.chat_session.reply.return_value = "Evidence [1]"
-            with _answer_patches(session, intent, decision) as mocks:
-                mocks.retrieve.side_effect = lambda *args, **kw: (
-                    real_retrieve(session, *args, **kw)
-                )
-                mocks.save.side_effect = lambda **kw: (
-                    rag.RAGSession._save_conversation(session, **kw)
-                )
-                with patch.object(rag, "summarize_answer",
-                                  return_value="Summary"), patch.object(
-                    session, "_format_query", side_effect=lambda text: text
-                ):
-                    return real_ask(session, question, **options)
-
-        with patch.object(rag.RAGSession, "ask", ask):
-            self.engine.ask("What is the evidence?")
-            self.assertEqual(self.fixture.fixture.events[-1]["event"],
-                             "answered", self.fixture.fixture.events[-1])
-            self.engine.close()
-            self.experiment.replay()
+        self.fixture._replay_with_evidence()
         result = self.experiment.compare()
         self.assertTrue(result.complete, result.data["alignment"])
         row = next(op for op in result.data["operations"]

@@ -239,6 +239,36 @@ class ReplayFixture(unittest.TestCase):
 
         return patch.object(rag.RAGSession, "ask", ask)
 
+    def _replay_with_evidence(self, *answers):
+        """Replay a question that finds passages and cites the first one."""
+        real_ask, real_retrieve = rag.RAGSession.ask, rag.RAGSession._retrieve
+        intent = _intent()
+        decision = RouteDecision(intent.intent_id, True)
+        replies = iter(answers or ("Evidence [1]", "Evidence [1]"))
+
+        def ask(session, question, **options):
+            session.embedding_session.embed_query.return_value = [1., 0.]
+            session.chat_session.reply.return_value = next(replies)
+            with _answer_patches(session, intent, decision) as mocks:
+                mocks.retrieve.side_effect = lambda *args, **kw: (
+                    real_retrieve(session, *args, **kw)
+                )
+                mocks.save.side_effect = lambda **kw: (
+                    rag.RAGSession._save_conversation(session, **kw)
+                )
+                with patch.object(rag, "summarize_answer",
+                                  return_value="Summary"), patch.object(
+                    session, "_format_query", side_effect=lambda text: text
+                ):
+                    return real_ask(session, question, **options)
+
+        with patch.object(rag.RAGSession, "ask", ask):
+            self.engine.ask("What is the evidence?")
+            self.assertEqual(self.fixture.events[-1]["event"], "answered",
+                             self.fixture.events[-1])
+            self.engine.close()
+            return self.experiment.replay()
+
     def _semantic(self, operation, **fields):
         request = {"project": str(self.engine.session.project.root),
                    "request_id": len(self.fixture.events) + 1,
