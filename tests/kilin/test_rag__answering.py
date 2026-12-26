@@ -564,23 +564,24 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             "extra_searches", session.turns[-1].parameters
         )
 
-    def test_oversize_check_and_zero_searches_skip_model_calls(self) -> None:
-        """Avoid model calls that cannot usefully expand evidence."""
-
-        for zero, oversized in ((True, False), (False, True)):
-            with self.subTest(zero=zero, oversized=oversized):
+    def test_no_model_is_asked_if_nothing_more_can_be_found(self) -> None:
+        for name, searches, most, length in (
+            ("no further search", 0, 40, 1),
+            ("too long to check", 1, 40, 20000),
+            ("no more results allowed", 1, 2, 1),
+        ):
+            with self.subTest(name):
                 session = _session()
-                evidence = _evidence(
-                    text="X" * 20000 if oversized else "X"
-                )
                 with _answer_patches(session, _intent()) as mocks, \
                         patch.object(session, "_ask_check") as ask, \
                         patch.object(rag, "summarize_answer",
                                      return_value=None), \
-                        patch.object(rag, "_EXTRA_SEARCHES",
-                                     0 if zero else 1):
-                    mocks.retrieve.return_value = (evidence,)
-                    session.ask("Which software?", use_router=True)
+                        patch.object(rag, "_EXTRA_SEARCHES", searches), \
+                        patch.object(rag, "_MAX_EXPANDED_RESULTS", most):
+                    mocks.retrieve.return_value = (
+                        _evidence(text="X" * length),)
+                    session.ask("Which software?", retrieval_count=2,
+                                use_router=True)
                 mocks.retrieve.assert_called_once()
                 ask.assert_not_called()
 

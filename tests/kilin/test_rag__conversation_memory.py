@@ -59,6 +59,16 @@ class TestRAGConversationMemory(unittest.TestCase):
         self.earlier_id = earlier.conversation_id
         self.earlier_uuid = history.conversation_turn_uuid
 
+    def test_memory_that_is_switched_off_is_not_read(self):
+        config = replace(self.config, conversation_memory=replace(
+            self.config.conversation_memory, enabled=False))
+        with patch.object(self.session, "_behavior_config",
+                          return_value=config), \
+                patch.object(rag, "synchronize_memory") as synchronize:
+            index = self.session.sync_conversation_memory()
+        self.assertEqual((index.records, index.vectors), ((), {}))
+        synchronize.assert_not_called()
+
     def test_writing_memory_only_independent_of_sources(self):
         FeedbackStore(self.root).update(
             self.earlier_id, self.earlier_uuid,

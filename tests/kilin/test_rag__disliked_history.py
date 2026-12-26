@@ -221,6 +221,13 @@ class TestRAGDislikedHistory(unittest.TestCase):
         self.assertNotIn("REJECTED QUESTION", contents)
         self.assertIn("Good final question", contents)
         self.assertEqual(messages[0]["content"], "instructions")
+        # A session without messages gets the instructions of its type.
+        with patch.object(self.session, "_system_prompt",
+                          return_value="instructions of the type"):
+            messages = self.session._history_without_excluded([])
+        self.assertEqual(messages[0], {
+            "role": "system", "content": "instructions of the type"})
+        self.assertNotIn("REJECTED", repr(messages))
 
     def test_bad_feedback_prevents_prompt_without_migration(self):
         self.feedback.path.write_text("{not valid json}", encoding="utf-8")

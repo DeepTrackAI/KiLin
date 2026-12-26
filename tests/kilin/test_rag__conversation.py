@@ -345,9 +345,13 @@ class TestRAGLifecycle(unittest.TestCase):
         )
         session.trace = MagicMock()
         session._owns_trace = True
-        session.trace.emit.side_effect = OSError("trace event failure")
         session.trace.close.side_effect = OSError("trace close failure")
+        session.project_trace = MagicMock(enabled=True)
+        session._owns_project_trace = True
+        session.project_trace.emit.side_effect = OSError("event failure")
+        session.project_trace.close.side_effect = OSError("project failure")
         owner = MagicMock()
+        owner.release.side_effect = OSError("lock failure")
         session._conversation_ownership = owner
         with self.assertRaisesRegex(OSError, "chat failure") as caught:
             session.close()
@@ -358,8 +362,10 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertEqual(session.trace.close.call_count, 1)
         self.assertIsNone(session._conversation_ownership)
         owner.release.assert_called_once_with()
-        self.assertIn("router failure", str(caught.exception.__notes__))
-        self.assertIn("embedding failure", str(caught.exception.__notes__))
+        for note, failure in zip(caught.exception.__notes__, (
+            "router", "embedding", "event", "trace close", "project", "lock",
+        ), strict=True):
+            self.assertIn(f"'{failure} failure'", note)
         session.close()
         self.assertEqual(session.chat_session.close.call_count, 1)
 
@@ -458,6 +464,20 @@ class TestRAGLifecycle(unittest.TestCase):
         restored.restore_history.assert_called_once_with(
             [{"role": "system", "content": "system"}]
         )
+
+    def test_switch_chat_model_closes_a_replacement_that_fails(self) -> None:
+        session = _session()
+        session.router_model = "different-router"
+        replacement, restored = MagicMock(), MagicMock()
+        replacement.restore_history.side_effect = ValueError("bad history")
+        replacement.close.side_effect = OSError("cannot close")
+        session._new_chat_session = Mock(side_effect=[replacement, restored])
+        with self.assertRaisesRegex(ValueError, "bad history") as caught:
+            session.use_chat_model("other")
+        replacement.close.assert_called_once_with()
+        self.assertEqual(caught.exception.__notes__,
+                         ["Replacement cleanup failed: cannot close"])
+        self.assertIs(session.chat_session, restored)
 
     def test_switch_chat_model_keeps_shared_router_on_failure(self) -> None:
         """Preserve shared router ownership after failed model loading."""
@@ -1054,6 +1074,15 @@ class TestRAGConversationPersistence(unittest.TestCase):
         )
         self.assertEqual(session.chat_session.trace, session.trace)
         self.assertEqual(session.embedding_session.trace, session.trace)
+
+    def test_switch_to_the_same_conversation_keeps_its_lock(self) -> None:
+        session = self.session
+        path = session.conversation_path
+        session.switch_conversation(path, trace=NullTraceLogger())
+        lock = session._conversation_ownership
+        session.switch_conversation(path, trace=NullTraceLogger())
+        self.assertIs(session._conversation_ownership, lock)
+        self.assertTrue(lock.holds(path))
 
     def test_switch_conversation_uses_profile_defaults_without_turns(
         self,

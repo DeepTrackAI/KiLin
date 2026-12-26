@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
+import errno
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,7 @@ from unittest.mock import patch
 from kilin import rag
 from kilin.chunking import Chunk
 from kilin.retrievals.code_graph import CodeGraph
+from kilin.source_views import SourceViewConflict
 from kilin.sources._text_cache import _TEXT_CACHE
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.workspace import (
@@ -154,6 +156,31 @@ class TestRAGSourcePreparation(unittest.TestCase):
         cached = rag._read_text_cache(self.session.project.indexes)
         self.assertEqual(set(cached), {"a.py", "b.py"})
         self.assertIn("return 1", cached["a.py"]["text"])
+
+    def test_file_that_cannot_be_read_any_more(self) -> None:
+        """Leave it out only if somebody is told; a changed one never."""
+        report = self._report()
+        read = Path.read_bytes
+
+        def deny(path):
+            """Refuse one file that the scan has just listed."""
+            if path.name == "a.py":
+                raise PermissionError(errno.EACCES, "denied")
+            return read(path)
+
+        unreadable = []
+        with patch.object(Path, "read_bytes", deny):
+            chunks, _ = self.session._prepare_source(
+                self.embedding, report,
+                on_unreadable=lambda path, error: unreadable.append(path))
+            with self.assertRaises(PermissionError):
+                self.session._prepare_source(self.embedding, report)
+        self.assertEqual({item.path for item in chunks}, {Path("b.py")})
+        self.assertEqual(unreadable, [Path("a.py")])
+        with self.assertRaisesRegex(SourceViewConflict, "changed: a.py"):
+            self.session._prepare_source(
+                self.embedding, report,
+                _expected_hashes={"a.py": {"sha256": "0" * 64}})
 
     def test_html_text_does_not_create_code_graph_links(self) -> None:
         """Preserve code relations but exclude visible HTML examples."""

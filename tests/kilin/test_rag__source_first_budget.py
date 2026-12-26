@@ -203,21 +203,27 @@ class TestSourceFirstBudget(unittest.TestCase):
         self.assertEqual(data["requested_sources"], 2)
         self.assertEqual(data["unindexed_sources"], ["scanned.pdf"])
 
-    def test_source_count_limit_is_reported_from_full_ranking(self):
-        session = _session()
-        original_retrieve = session._retrieve
-        intent = replace(
-            _intent(), retrieval_strategy="source_first",
-            max_sources=1, max_passages=2, evidence_tokens=1000,
-        )
-        with _answer_patches(session, intent) as mocks:
-            mocks.retrieve.side_effect = original_retrieve
-            session.ask("Compare all papers", use_router=False)
-        coverage = session.turns[-1].parameters["coverage"]
-        self.assertIn("sources", coverage["limits_hit"])
-        self.assertEqual(coverage["requested_sources"], 3)
-        self.assertEqual(coverage["represented_sources"], 1)
-        session.embedding_session.embed_query.assert_called_once()
+    def test_limit_that_leaves_out_sources_is_reported(self):
+        for sources, passages, hit, other in (
+            (1, 2, "sources", "passages"), (3, 1, "passages", "sources"),
+        ):
+            with self.subTest(hit=hit):
+                session = _session()
+                original_retrieve = session._retrieve
+                intent = replace(
+                    _intent(), retrieval_strategy="source_first",
+                    max_sources=sources, max_passages=passages,
+                    evidence_tokens=1000,
+                )
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.side_effect = original_retrieve
+                    session.ask("Compare all papers", use_router=False)
+                coverage = session.turns[-1].parameters["coverage"]
+                self.assertIn(hit, coverage["limits_hit"])
+                self.assertNotIn(other, coverage["limits_hit"])
+                self.assertEqual(coverage["requested_sources"], 3)
+                self.assertEqual(coverage["represented_sources"], 1)
+                session.embedding_session.embed_query.assert_called_once()
 
     def test_named_document_comparison_uses_new_per_source_setting(self):
         session = fixtures._session()

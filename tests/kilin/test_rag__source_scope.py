@@ -1513,10 +1513,13 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
         session.embedding_session.embed_query.assert_called_once()
 
-    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+    def ask_grouped(self, question):
+        """Answer from one group of documents, after an earlier answer.
+
+        Return the turn and the function that writes the prompt.
+        """
         session = self.session
-        prior = self.earlier_turn()
-        session.turns = [prior]
+        session.turns = [self.earlier_turn()]
         intent = replace(
             _intent(related=True), retrieval_strategy="source_first",
             grouped=True, max_sources=1, passages_per_source=2,
@@ -1543,9 +1546,22 @@ class TestLiveSourceScope(unittest.TestCase):
             patch.object(rag, "_answer_prompt",
                          wraps=rag._answer_prompt) as prompt,
         ):
-            session.ask("Compare two papers: manuscript.md and unrelated.md",
-                        use_router=False)
-        turn = session.turns[-1]
+            session.ask(question, use_router=False)
+        return session.turns[-1], prompt
+
+    def test_grouped_answer_from_all_documents_counts_the_groups(self):
+        turn, _ = self.ask_grouped("Compare all papers.")
+        coverage = turn.parameters["coverage"]
+        self.assertEqual(coverage["mode"], "exhaustive")
+        self.assertEqual(coverage["requested_groups"], 3)
+        self.assertEqual(coverage["selected_groups"], 1)
+        self.assertFalse(coverage["complete"])
+        self.assertIn("Coverage incomplete", turn.answer)
+
+    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+        session = self.session
+        turn, prompt = self.ask_grouped(
+            "Compare two papers: manuscript.md and unrelated.md")
         coverage = turn.parameters["coverage"]
         self.assertTrue(coverage["grouped"])
         self.assertEqual(coverage["requested_groups"], 2)
