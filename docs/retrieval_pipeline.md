@@ -503,11 +503,13 @@ orders the list; it never chooses. Where nobody can be asked, or the user
 cancels, the answer names the best matches and asks for a file.
 
 A document can also be described instead of named ("the 2017 paper", "the
-BRAPH 2 paper", "the earlier BRAPH framework").
+BRAPH 2 paper", "the Smith paper", "the earlier BRAPH framework").
 `retrievals/source_descriptions.py` matches such a description against the
 source cards: a year against the card's year (or, when the card has none,
 the year an author-year file name starts with), and every other word against
-the card's title; "earlier" or "original" (and "later" or "newer") pick
+the card's title, its authors and the name at the beginning of the file name.
+Among several papers with an author of that name, those with it as the first
+author count. "Earlier" or "original" (and "later" or "newer") pick
 the oldest (or newest) of the papers that fit. Numbered title names such
 as "BRAPH 2" and "BRAPH2" are treated as exact version aliases, not as
 general fuzzy matches. A description resolves only when exactly one paper
@@ -516,8 +518,14 @@ description ambiguous. "This" or "that" before an article, preposition or
 verb ("identify this as a synthetic study") is a pronoun, not the start of
 a description.
 
-A description that fits no paper, like an unknown file name, stops the
-request and asks the user to name the document. Two exceptions apply. In a
+A description that names a paper which is not there ("the Miller paper",
+"the 2011 study") stops the request, like an unknown file name, and asks the
+user to name the document. Other words that fit no title stop nothing,
+because they often name a part of a document or its content: "the ablation
+study", "the full paper", "the abstract of the paper". A name is a word with
+a capital letter, or one with its year ("the lee25 paper"). Software with
+several papers about it ("the BRAPH software") is a topic, not one of them.
+Two exceptions apply to what stops a request. In a
 request for the whole project that is not a comparison ("summarize this
 collection; distinguish the three studies, the KíLín article and its
 supplement"), descriptions name parts of that whole: matched or not, they

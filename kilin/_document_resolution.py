@@ -51,6 +51,7 @@ from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
+_NAMES: Final = MESSAGES.document_names
 _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
@@ -71,6 +72,9 @@ _FILE = re.compile(
     r"(?<![\w./-])[\w./-]+\.(?:pdf|docx?|odt|rtf|tex|md|txt|bib|ipynb)"
     r"(?:[\w/-]+|\.+[\w/-]+)*(?![\w/-])", re.I,
 )
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+# "Lee25" names a paper also in lowercase.
+_NAME_WITH_YEAR = re.compile(r"[^\W\d_]{2,}\d\d")
 
 
 def has_document_antecedent(question: str) -> bool:
@@ -310,6 +314,34 @@ def _normalize(question: str) -> str:
     return unicodedata.normalize("NFC", question.replace("\\", "/").casefold())
 
 
+def _names_document(question: str, phrase: str) -> bool:
+    """Tell whether a description names one document, although none fits it.
+
+    Parameters
+    ----------
+    question: str
+        Actual request, with its capital letters.
+    phrase: str
+        Normalized description.
+
+    Returns
+    -------
+    bool
+        True for a year or a name, which has a capital letter or a year of
+        its own: "the 2017 paper", "the Miller paper", "the lee25 paper".
+        "The ablation study" and "the full paper" can be a part of a
+        document or the only one.
+
+    """
+    return _YEAR.search(phrase) is not None or any(
+        match[0].casefold() == phrase and any(
+            word[0].isupper() or _NAME_WITH_YEAR.match(word)
+            for word in _NAMES.JOINING.split(match["words"])[-1].split())
+        for match in _NAMES.DESCRIPTION.finditer(
+            unicodedata.normalize("NFC", question))
+    )
+
+
 def _mentions(
     question: str, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
@@ -362,19 +394,26 @@ def _mentions(
         return any(a < right and left < b
                    for left, right, _, _ in mentions)
 
-    # Recognize document descriptions before weaker stem/author inference.
+    # Recognize document descriptions before weaker stem/author inference,
+    # but those that fit no source at the end, because the name in them can
+    # be that of a file: "the Smith paper" is smith2020.pdf.
+    unknown = []
     for a, b, paths in sorted(
         _description_mentions(text, cards),
         key=lambda item: (item[0] - item[1], item[0]),
     ):
         phrase = text[a:b]
-        # Generic references to software/frameworks are often topical,
-        # not descriptions of a particular paper.
-        if (not paths and _WORDS.TOPIC_NOUN.search(phrase)
-                and not _WORDS.WHICH_ONE.search(phrase)):
+        # "The BRAPH software" is rather a topic than one of the papers
+        # about it.
+        if overlaps(a, b) or (
+            len(paths) != 1 and _WORDS.TOPIC_NOUN.search(phrase)
+            and not _WORDS.WHICH_ONE.search(phrase)
+        ):
             continue
-        if not overlaps(a, b):
+        if paths:
             mentions.append((a, b, paths, "described"))
+        elif _names_document(question, phrase):
+            unknown.append((a, b, (), "described"))
     stems: dict[tuple[int, int], list[Path]] = {}
     for path in known:
         stem = _normalize(path.stem)
@@ -405,6 +444,7 @@ def _mentions(
             )
             if paths:
                 mentions.append((*match.span(), paths, "named"))
+    mentions += [item for item in unknown if not overlaps(*item[:2])]
     for match in _FILE.finditer(text):
         if (overlaps(*match.span())
                 or _WORDS.ABSENT.search(text[:match.start()])):

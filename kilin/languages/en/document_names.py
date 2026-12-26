@@ -27,7 +27,8 @@ from typing import Final
 __all__ = [
     "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
     "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
-    "IGNORED", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS", "MENTIONS_OF",
+    "IGNORED", "JOINING", "LINKED_CONTENT_WORDS", "LINKED_FILE_WORDS",
+    "MENTIONS_OF",
     "NEWEST", "NOTEBOOK_MARKERS", "OLDEST", "POSSESSIVE", "TEST_WORDS",
     "YEAR_AFTER",
 ]
@@ -44,11 +45,25 @@ _NOT_NOMINAL: Final[str] = (
     r"(?:a|an|the|as|is|was|are|were|be|to|for|with|from|by|into|than"
     r"|like)"
 )
+# Another phrase begins with one of these: "the abstract of the paper" holds
+# no description, and "the methods of the Smith paper" that of "the Smith
+# paper".
+_NEXT_PHRASE: Final[str] = (
+    r"(?:a|an|the|this|that|these|those|my|our|your|his|her|its|their)"
+)
 # "the 2017 paper", "the earlier BRAPH framework", "this deep learning
-# article": a determiner, up to four words, and a document noun.
+# article", "the Smith et al. paper": a determiner, up to four words, and a
+# document noun.
 DESCRIPTION: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:the|that|this)\s+(?!{_NOT_NOMINAL}(?![\w-]))"
-    rf"(?P<words>(?:[\w-]+\s+){{1,4}}?){_NOUN}\b",
+    rf"(?P<words>(?:(?!{_NEXT_PHRASE}\s)(?:[\w-]+|al\.|&)\s+){{1,4}}?)"
+    rf"{_NOUN}\b",
+    re.IGNORECASE,
+)
+# What stands in front of one of these does not name the paper: "the Results
+# of paper 2".
+JOINING: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:about|as|at|between|by|for|from|in|into|of|on|to|with)\s",
     re.IGNORECASE,
 )
 # "the paper from 2017", "that study published in 2019"; not "which
@@ -69,7 +84,8 @@ NEWEST: Final[frozenset[str]] = frozenset(
 # Words that describe no particular source.
 IGNORED: Final[frozenset[str]] = frozenset(
     {"a", "an", "the", "of", "on", "in", "about", "for", "and", "same",
-     "other", "whole", "main", "entire", "one", "two", "both", "each"}
+     "other", "whole", "main", "entire", "one", "two", "both", "each",
+     "et", "al"}
 )
 
 # Nouns that mark the word before them as an author ("smith paper").

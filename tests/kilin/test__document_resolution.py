@@ -594,6 +594,81 @@ class TestUnmatchedMentions(_SystemTestCase):
                 self.assertIn("could not be identified: the braph paper",
                               decision.reason)
 
+    def test_only_a_name_or_a_year_stops_a_request(self):
+        """What a question calls a paper is often a part of one."""
+        cards = {path: {**card, "year": "2026"}
+                 for path, card in _CARDS200.items()}
+        for question, name in (
+            ("Summarize the Miller paper.", "the miller paper"),
+            ("Compare study_a.txt with the lee25 paper.", "the lee25 paper"),
+            ("What does the Miller et al. study find?",
+             "the miller et al. study"),
+            ("Summarize the 2011 paper.", "the 2011 paper"),
+            ("Summarize the paper from 2011.", "the paper from 2011"),
+            ("How does the first BRAPH framework work?",
+             "the first braph framework"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual(decision.status, "unresolved")
+                self.assertIn(f"could not be identified: {name}.",
+                              decision.reason)
+        for question in (
+            "What is the title of the paper?",
+            "Who are the authors of this article?",
+            "Write the abstract of our manuscript.",
+            "Summarize the Results of paper 2.",
+            "Shorten the current manuscript.",
+            "Summarize the full paper.",
+            "What does the ablation study show?",
+            "What does the bleaching paper say?",
+            "How does the BRAPH software work?",
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+        # A file that is named as well is the document.
+        decision, _ = self.decide(
+            "Improve the methods section of our manuscript using "
+            "study_a.txt.", _F200, cards=cards)
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("study_a.txt")))
+
+    def test_name_in_a_description_can_be_that_of_a_file(self):
+        known = _paths("smith2020.pdf", "lee21.pdf", "hinton.pdf",
+                       "notes.txt")
+        for question, names in (
+            ("What does the Smith paper say?", ["smith2020.pdf"]),
+            ("What does the Hinton article say?", ["hinton.pdf"]),
+            ("Compare the Smith paper with the Lee paper.",
+             ["smith2020.pdf", "lee21.pdf"]),
+            ("Compare the methods of the Smith & Lee paper.",
+             ["smith2020.pdf", "lee21.pdf"]),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, known)
+                self.assertEqual((decision.status, set(decision.paths)),
+                                 ("restricted", set(_paths(*names))))
+        decision, _ = self.decide(
+            "Compare the Smith paper with the Miller paper.", known)
+        self.assertEqual((decision.status, decision.paths),
+                         ("unresolved", _paths("smith2020.pdf")))
+
+    def test_software_with_several_papers_is_a_topic(self):
+        cards = {Path(name): {"title": title, "year": year}
+                 for name, title, year in (
+                     ("study_a.txt", "BRAPH: graph software", "2017"),
+                     ("study_b.txt", "BRAPH 2: a framework", "2026"))}
+        for question, status in (
+            ("What can the BRAPH software do?", "project"),
+            ("What can the earlier BRAPH software do?", "restricted"),
+            ("Summarize the BRAPH paper.", "ambiguous"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual(decision.status, status)
+
     def test_file_the_question_calls_missing_is_a_topic(self):
         """140 Q8, after the reference check of article.tex."""
         question = (
