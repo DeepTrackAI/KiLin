@@ -76,12 +76,12 @@ def discover_documents(
         Policy view, known physical identities and identifying metadata.
 
     """
-    if getattr(context, "source_discovery", None) is not None:
+    if context.source_discovery is not None:
         return context.source_discovery(policy)
     services = services or require_source_services(context, policy)
     view = services.view
     cards = {}
-    if getattr(context, "card", None) is not None:
+    if context.card is not None:
         for path in view.candidates:
             fields = context.card(path)
             if isinstance(fields, Mapping):
@@ -102,7 +102,7 @@ def record_resolution(
         Positive or negative documentary interpretation.
 
     """
-    if getattr(context, "record_source_resolution", None) is not None:
+    if context.record_source_resolution is not None:
         context.record_source_resolution(decision)
 
 

@@ -213,6 +213,7 @@ class TestBibliographyEligibility(unittest.TestCase):
 
         context = self._context(self.chunks)
         context.choose = None
+        bind_sources(context)
         selection = choose_document(
             ToolRequest("Summarize a paper", "memory"), context,
             question="Which paper?", example="paper.pdf", paper_only=True,
@@ -234,7 +235,6 @@ class TestBibliographyEligibility(unittest.TestCase):
             self.ranked, max_tokens=1000, top=1,
         )
         self.assertEqual(chosen.path, self.paper.path)
-        bind_sources(context)
         policy = project_summary.source_policies(
             project_summary.parse_settings({}, "test")
         )[0]

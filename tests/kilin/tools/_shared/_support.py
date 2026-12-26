@@ -1,16 +1,20 @@
-"""Small source objects for model-free tool tests.
+"""Small source objects and contexts for model-free tool tests.
 
-Construct immutable in-memory source fragments with realistic provenance.
+Construct immutable in-memory source fragments with realistic provenance,
+and light stand-ins for the context of a tool.
 
 """
 
 from __future__ import annotations
 
+from dataclasses import MISSING, fields
 from pathlib import Path
+from types import SimpleNamespace
 
 from kilin.chunking import Chunk
+from kilin.tools import ToolContext
 
-__all__ = ["bind_sources", "chunk"]
+__all__ = ["bind_sources", "chunk", "tool_context"]
 
 
 def chunk(
@@ -49,8 +53,31 @@ def chunk(
     )
 
 
+def tool_context(**values):
+    """Return a light stand-in for a ``ToolContext``.
+
+    Parameters
+    ----------
+    **values
+        Fields that the test needs. Every other optional field has the
+        default of ``ToolContext``; a required one is missing.
+
+    Returns
+    -------
+    types.SimpleNamespace
+        The context, whose fields the test may change.
+
+    """
+    defaults = {field.name: field.default for field in fields(ToolContext)
+                if field.default is not MISSING}
+    return SimpleNamespace(**defaults | values)
+
+
 def bind_sources(context, *, selected=None, links=(), roles=None):
     """Attach a model-free scoped service to a lightweight test context.
+
+    Optional fields of ``ToolContext`` that the context does not have are
+    added with their defaults.
 
     Parameters
     ----------
@@ -92,7 +119,7 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
     ))
     indexed = {chunk.path for chunk in context.chunks}
     root = Path(getattr(context, "project_root", "/missing"))
-    source = Path(getattr(context, "source_root", root / "sources"))
+    source = Path(getattr(context, "source_root", None) or root / "sources")
     states = []
     for path in paths:
         file = selected_source_file(root, source, path, paths)
@@ -139,8 +166,11 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
                                   card or (lambda path: None), read,
                                   lambda: None)
 
-    if not hasattr(context, "ask_router"):
-        context.ask_router = lambda *args: "ALL"
+    for name, value in vars(
+        tool_context(ask_router=lambda *args: "ALL")
+    ).items():
+        if not hasattr(context, name):
+            setattr(context, name, value)
     context.source_view = bind
     context.source_discovery = lambda policy: (
         resolve_source_view(inspection, inventory, policy), paths, {},

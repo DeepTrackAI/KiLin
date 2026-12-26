@@ -563,7 +563,7 @@ def run(
             from_question=from_question,
         )
         + incomplete_notice(failures),
-        validate=getattr(context, "validate_publication", None),
+        validate=context.validate_publication,
     ) if findings or failures or dropped else None
     summary.update({
         "paragraphs": len(scope.paragraphs),
@@ -1010,9 +1010,8 @@ def _scope(
     found = choose_scope(question, document)
     if isinstance(found, Scope):
         return found
-    choose = getattr(context, "choose", None)
     options = (*found.headings, _WORDS.WHOLE_DOCUMENT)
-    if choose is not None and found.headings:
+    if context.choose is not None and found.headings:
         # Shown on the page before waiting, as every tool's choice is.
         picked = ask_choice(
             f"{found.message} Which part should I check?", options, context,

@@ -832,9 +832,7 @@ def run(
         )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
     # introduces BRAPH2, judged as a statement that it does.
-    statement, name = request_of(
-        request.question, getattr(context, "ask_router", None)
-    )
+    statement, name = request_of(request.question, context.ask_router)
     if name:
         summary["subject"] = name
     summary["statement"] = statement

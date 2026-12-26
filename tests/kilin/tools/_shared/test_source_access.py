@@ -34,15 +34,6 @@ class TestSelectedSourceAccess(unittest.TestCase):
                 context.source_files = lambda: inventory
                 self.assertEqual(selected_paths(context), frozenset(inventory))
 
-    def test_source_inventory_is_required(self) -> None:
-        indexed = SimpleNamespace(path=Path("stale.tex"))
-        for fields in ({}, {"source_files": None}, {"source_files": {}}):
-            with self.subTest(fields=fields):
-                context = SimpleNamespace(chunks=[indexed], **fields)
-                with self.assertRaisesRegex(RuntimeError,
-                                            "ToolContext.source_files"):
-                    selected_paths(context)
-
     def test_only_selected_regular_workspace_files(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"

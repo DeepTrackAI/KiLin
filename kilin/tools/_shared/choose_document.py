@@ -104,8 +104,8 @@ def choose_document(
         Require independent documents even for an explicit bibliography
         operand. Defaults to False (explicit file lookup is permitted).
     services: ToolSourceServices | None, optional
-        Bound target view and ranking service. Defaults to None for
-        existing physical-document consumers.
+        Services bound to the files that may be chosen. Defaults to None:
+        they are bound when the files have to be ranked.
     allow_unindexed: bool, optional
         Include eligible anchors without indexed passages for group reading.
     policy: SourcePolicy | None, optional
@@ -125,21 +125,13 @@ def choose_document(
         purpose="lookup" if bibliography_lookup(request.question)
         and not paper_only else "document",
     )
-    if (services is not None or getattr(context, "source_view", None)
-            or getattr(context, "source_discovery", None)):
-        view, known, cards = discover_documents(context, policy, services)
-        selected = view.operation.inventory.selected
-        sources = list(view.targets)
-        if not allow_unindexed:
-            indexed = {item.path for item in view.operation.inventory.files
-                       if item.indexed}
-            sources = [path for path in sources if path in indexed]
-    else:
-        selected = known = tuple(dict.fromkeys(
-            chunk.path for chunk in context.chunks
-        ))
-        sources = list(selected)
-        cards = {}
+    view, known, cards = discover_documents(context, policy, services)
+    selected = view.operation.inventory.selected
+    sources = list(view.targets)
+    if not allow_unindexed:
+        indexed = {item.path for item in view.operation.inventory.files
+                   if item.indexed}
+        sources = [path for path in sources if path in indexed]
     if paper_only or policy.purpose == "document":
         sources = [path for path in sources if document_candidate(path)]
     resolution = decision or resolve_documents(
@@ -182,9 +174,9 @@ def choose_document(
         ))
         return path, "only eligible document"
     if ranked:
+        services = services or require_source_services(context, policy)
         options = _ranked_options(
-            request, context, eligible, prefer,
-            _ranking(context, policy, services),
+            request, context, eligible, prefer, services.rank,
         )
 
     # Ask rather than choosing an arbitrary document by passage dominance:
@@ -214,45 +206,10 @@ def choose_document(
             f"{_TEXTS.FOR_EXAMPLE.format(example=example)}")
 
 
-def _ranking(
-    context: ToolContext, policy: SourcePolicy,
-    services: ToolSourceServices | None,
-) -> Callable[[str], list[HybridResult]] | None:
-    """Return the ranking service for a choice list.
-
-    Scoped hosts rank within the operation's view, bound only now that a
-    list is needed. A host with only the physical inventory ranks every
-    chunk; the caller keeps only eligible files.
-
-    Parameters
-    ----------
-    context: ToolContext
-        KíLín's services.
-    policy: SourcePolicy
-        Accepted role and purpose restrictions of the operation.
-    services: ToolSourceServices | None
-        Services already bound by the caller, if any.
-
-    Returns
-    -------
-    callable | None
-        ``rank(text)``, or None when a scoped host offers no source view:
-        the list is then not ranked.
-
-    """
-    if services is not None:
-        return services.rank
-    if callable(getattr(context, "source_view", None)):
-        return require_source_services(context, policy).rank
-    if getattr(context, "source_discovery", None) is not None:
-        return None
-    return getattr(context, "rank", None)
-
-
 def _ranked_options(
     request: ToolRequest, context: ToolContext, eligible: list[Path],
     prefer: tuple[str, ...],
-    rank: Callable[[str], list[HybridResult]] | None,
+    rank: Callable[[str], list[HybridResult]],
 ) -> list[tuple[Path, str]]:
     """Return at most four eligible files, the likeliest first.
 
@@ -266,8 +223,8 @@ def _ranked_options(
         Files that may be offered, preferred types first, then by path.
     prefer: tuple[str, ...]
         Preferred file suffixes.
-    rank: callable | None
-        Ranking service, or None to offer files without ranking.
+    rank: Callable[[str], list[HybridResult]]
+        Ranks the passages that may be read for the question.
 
     Returns
     -------
@@ -282,7 +239,7 @@ def _ranked_options(
         counts = Counter(path for path in turn.paths if path in known)
         candidates += [(path, f"used in turn {turn.number}")
                        for path, _ in counts.most_common(2)]
-    top = [result for result in (rank(request.text) if rank else ())
+    top = [result for result in rank(request.text)
            if result.chunk.path in known][:context.retrieval_count]
     preferred = [path for path in eligible if path.suffix.lower() in prefer]
     best = dominant_path(top, preferred or None) or dominant_path(top)

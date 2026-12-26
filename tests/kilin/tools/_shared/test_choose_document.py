@@ -20,7 +20,6 @@ from unittest.mock import Mock
 
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools._contract import EarlierTurn, ToolRequest
-from kilin.tools._shared.choose_document import choose_document
 from kilin.tools._shared.group_reading import choose_group, reading_policy
 from kilin.trace_logging import NullTraceLogger
 from tests.kilin.tools._shared._support import bind_sources, chunk
@@ -47,8 +46,7 @@ def ranking(*hits):
 
 class TestRankedChoice(unittest.TestCase):
 
-    def context(self, files=(BRAPH, STUDY, DIVA), hits=None, choose=0,
-                scoped=True):
+    def context(self, files=(BRAPH, STUDY, DIVA), hits=None, choose=0):
         """Return a model-free tool context over the given files."""
         chunks = [chunk(f"{path.stem}-{i}", f"{path.stem} passage {i}.",
                         path=path.as_posix(), line=10 * i + 1)
@@ -69,8 +67,7 @@ class TestRankedChoice(unittest.TestCase):
             ask_router=Mock(return_value="ALL"),
             record_source_resolution=Mock(),
         )
-        if scoped:
-            bind_sources(context)
+        bind_sources(context)
         return context
 
     def overview(self, context, question=QUESTION, earlier=()):
@@ -137,18 +134,6 @@ class TestRankedChoice(unittest.TestCase):
         self.assertEqual(reading.anchor, DIVA)
         context.choose.assert_not_called()
         context.rank.assert_not_called()
-
-    def test_physical_inventory_host_ranks_its_chunks(self):
-        """A host without scoped services ranks every chunk, as before."""
-        context = self.context(scoped=False)
-        chosen = choose_document(
-            ToolRequest(QUESTION, QUESTION), context, question=CHOICE,
-            example=EXAMPLE, prefer=(".pdf",), paper_only=True,
-        )
-        context.choose.assert_called_once_with(CHOICE, B3_OPTIONS)
-        self.assertEqual(chosen, (
-            BRAPH, "chosen by you (best match for the question)",
-        ))
 
 
 if __name__ == "__main__":

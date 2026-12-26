@@ -36,6 +36,7 @@ from kilin.tools.generate_paper_summary import (
     templates_answer,
     workspace_resources,
 )
+from tests.kilin.tools._shared._support import tool_context
 from tests.kilin.tools.generate_paper_summary._support import (
     TemplateFolderFixture,
 )
@@ -409,7 +410,7 @@ class TestChoosing(_Project):
 class TestListingAndChecking(_Project):
 
     def _run(self, question: str, choose=None):
-        context = SimpleNamespace(
+        context = tool_context(
             project_root=self.root, done=Mock(), progress=Mock(),
             trace=SimpleNamespace(emit=Mock()), trace_turn_id="turn-1",
             choose=choose,
@@ -508,7 +509,7 @@ class TestListingAndChecking(_Project):
             )
             return 1
 
-        context = SimpleNamespace(
+        context = tool_context(
             project_root=self.root,
             done=Mock(),
             progress=progress,

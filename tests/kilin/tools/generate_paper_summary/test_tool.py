@@ -31,6 +31,7 @@ from kilin.tools.generate_paper_summary import (
     workspace_resources,
     _configuration as config,
 )
+from tests.kilin.tools._shared._support import tool_context
 from tests.kilin.tools.generate_paper_summary._support import (
     TemplateFolderFixture,
 )
@@ -192,7 +193,7 @@ class TestGeneratePaperSummary(TemplateFolderFixture):
 
         done = Mock()
         trace = SimpleNamespace(emit=Mock())
-        context = SimpleNamespace(
+        context = tool_context(
             project_root=self.root, done=done, trace=trace,
         )
         request = ToolRequest("Make a paper summary", "Make a paper summary")
@@ -214,7 +215,7 @@ class TestGeneratePaperSummary(TemplateFolderFixture):
         source = SHIPPED_TEMPLATES_DIR / "research_briefing.md"
         (self.folder / source.name).write_bytes(source.read_bytes())
         done = Mock()
-        context = SimpleNamespace(
+        context = tool_context(
             project_root=self.root, done=done, progress=Mock(),
             trace=SimpleNamespace(emit=Mock()),
         )

@@ -21,7 +21,7 @@ from kilin.chunking import Chunk
 from kilin.tools._contract import ToolRequest
 from kilin.tools.generate_paper_summary import SummarySettings
 from kilin.tools.generate_paper_summary.tool import _choose_paper
-from tests.kilin.tools._shared._support import bind_sources
+from tests.kilin.tools._shared._support import bind_sources, tool_context
 
 
 class TestChoosePaper(unittest.TestCase):
@@ -42,7 +42,7 @@ class TestChoosePaper(unittest.TestCase):
         )
         source = Chunk("s1", Path("smith20.pdf"), "Sleep study.", 1, 2,
                        "pdf_page", None, "Page 1")
-        self.context = SimpleNamespace(
+        self.context = tool_context(
             project_root=self.root,
             chunks=[source],
             retrieval_count=8,

@@ -930,7 +930,7 @@ def run(
     # Emit the choice event to the GUI before blocking for its reply.
     chooser = (
         partial(ask_choice, context=context)
-        if getattr(context, "choose", None) is not None
+        if context.choose is not None
         else None
     )
     try:
@@ -1274,7 +1274,7 @@ def run(
     sources.validate()
     saved = save_output_file(
         context.project_root, f"{template.name}_project_report.md", final,
-        validate=getattr(context, "validate_publication", None),
+        validate=context.validate_publication,
     )
     summary.update({
         "report": saved.as_posix(),

@@ -33,6 +33,7 @@ from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
 from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
 from tests.kilin._rag_support import _intent, _session, _turn, _type_config
 from tests.kilin.retrievals._support import chunk
+from tests.kilin.tools._shared._support import tool_context
 
 
 class TestLiveSourceScope(unittest.TestCase):
@@ -186,7 +187,7 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin.tools.suggest_reference import tool
 
         host = ToolSourceHost(self.session, None)
-        context = SimpleNamespace(
+        context = tool_context(
             source_view=host.bind, progress=Mock(), done=Mock(),
             trace=Mock(), trace_turn_id=None, confirm=None,
             ask_router=Mock(return_value="NONE"),
@@ -219,7 +220,7 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin._tool_sources import ToolSourceHost
 
         host = ToolSourceHost(self.session, None)
-        return SimpleNamespace(
+        return tool_context(
             instruct=lambda system, **kwargs: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,

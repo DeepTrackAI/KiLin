@@ -22,7 +22,7 @@ from kilin.tools.generate_paper_summary._report_template import (
     TemplateSection,
 )
 from kilin.workspace_resources import templates_folder
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import chunk, tool_context
 
 
 class TemplateFolderFixture(unittest.TestCase):
@@ -51,7 +51,7 @@ class ReportCompletionFixture(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.context = SimpleNamespace(
+        self.context = tool_context(
             instruct=lambda system: system,
             project_root=self.root, progress=Mock(), done=Mock(),
             trace=SimpleNamespace(emit=Mock()), trace_turn_id="t",

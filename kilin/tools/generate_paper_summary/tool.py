@@ -667,18 +667,9 @@ def _choose_paper(
         path = (qualified or bare)[0]
         # Outputs and sources occupy different namespaces. A second
         # documentary operand must not be discarded by the output shortcut.
-        if (getattr(context, "source_discovery", None) is not None
-                or getattr(context, "source_view", None) is not None):
-            view, known, cards = discover_documents(
-                context, SourcePolicy(purpose="lookup"),
-            )
-            selected = view.operation.inventory.selected
-        else:
-            # Output-only notebook hosts do not need source services.
-            known = selected = tuple(dict.fromkeys(
-                chunk.path for chunk in getattr(context, "chunks", ())
-            ))
-            cards = {}
+        view, known, cards = discover_documents(
+            context, SourcePolicy(purpose="lookup"),
+        )
         if not qualified and any(
             candidate.name.casefold() == path.name.casefold()
             for candidate in known
@@ -694,9 +685,8 @@ def _choose_paper(
                 r"(?!(?:[\w/-]|\.[\w./-]))", " ", remainder,
             )
         other = resolve_documents(
-            ToolRequest(remainder, remainder),
-            getattr(context, "ask_router", lambda *args: "ALL"),
-            known, selected=selected,
+            ToolRequest(remainder, remainder), context.ask_router, known,
+            selected=view.operation.inventory.selected,
             cards=cards, route=False, allow_revision=False,
         )
         if other.status != "project":
@@ -1597,7 +1587,7 @@ def run(
     # before waiting for the callback, and validates the returned index.
     chooser = (
         partial(ask_choice, context=context)
-        if getattr(context, "choose", None) is not None
+        if context.choose is not None
         else None
     )
     try:
@@ -1889,7 +1879,7 @@ def run(
         and (not reference_omissions or has_summary)
     )
     validation_override = False
-    if can_approve and getattr(context, "choose", None) is not None:
+    if can_approve and context.choose is not None:
         validation_override = ask_choice(
             "The report has the following validation warnings:\n\n"
             + "\n".join(f"\u2022 {problem}" for problem in problems)
@@ -1969,7 +1959,7 @@ def run(
     chosen.validate()
     saved = save_output_file(
         context.project_root, path.stem + suffix, file_text,
-        validate=getattr(context, "validate_publication", None),
+        validate=context.validate_publication,
     )
     trace.emit(
         "tool.generate_paper_summary.saved",
@@ -2432,9 +2422,8 @@ def _write_pdf(
                 raise ValueError("The PDF renderer produced an empty file.")
             if validate is not None:
                 validate()
-            publication_check = getattr(context, "validate_publication", None)
-            if publication_check is not None:
-                publication_check()
+            if context.validate_publication is not None:
+                context.validate_publication()
             pdf = publish_output_file(
                 context.project_root, f"{saved.stem}.pdf", staged
             )

@@ -69,19 +69,9 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
         Names authorized for the current project. An available but empty
         inventory remains empty and is not replaced by stale index data.
 
-    Raises
-    ------
-    RuntimeError
-        If the host does not provide a callable source inventory.
-
     """
 
-    inventory = getattr(context, "source_files", None)
-    if not callable(inventory):
-        raise RuntimeError(
-            "Source inventory requires ToolContext.source_files."
-        )
-    return frozenset(inventory())
+    return frozenset(context.source_files())
 
 
 def optional_source_bytes(

@@ -1222,7 +1222,7 @@ def run(
             context.project_root,
             f"{path.stem}_reference_check.md",
             report_markdown(report) + incomplete_notice(failures),
-            validate=getattr(context, "validate_publication", None),
+            validate=context.validate_publication,
         )
         if report.entries
         else None
@@ -1634,7 +1634,7 @@ def _verify(
     rank = cache(rank)
     calls: Counter[str] = Counter()
     attempts: Counter[str] = Counter()
-    read_attempts = getattr(context, "model_attempt_count", None)
+    read_attempts = context.model_attempt_count
 
     def counted_ask(
         system: str, prompt: str, tokens: int | None, *, kind: str

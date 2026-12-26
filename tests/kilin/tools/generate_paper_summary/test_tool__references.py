@@ -144,7 +144,7 @@ class TestUnavailableReferences(ReportCompletionFixture):
                 self.pdf.assert_not_called()
 
     def test_no_choice_callback_does_not_save(self):
-        del self.context.choose
+        self.context.choose = None
         result = self._run()
         self.assertEqual(result.summary["status"], "incomplete")
         self.assertFalse(result.summary["validation_override"])

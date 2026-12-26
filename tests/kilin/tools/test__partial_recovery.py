@@ -34,7 +34,9 @@ from kilin.tools.find_passages import tool as passages_tool
 from kilin.tools.show_source import tool as source_tool
 from kilin.tools.reference_check import tool as reference_tool
 from kilin.tools.suggest_reference import tool as suggest_tool
-from tests.kilin.tools._shared._support import bind_sources, chunk
+from tests.kilin.tools._shared._support import (
+    bind_sources, chunk, tool_context,
+)
 from tests.kilin.tools.reference_check import _support as reference_fixture
 
 
@@ -50,7 +52,7 @@ def _failure():
 def _context(replies):
     """Construct the common plain-callable services for tool tests."""
 
-    return SimpleNamespace(
+    return tool_context(
         instruct=lambda system, **kwargs: system,
         ask_model=Mock(side_effect=replies), progress=Mock(), done=Mock(),
         trace=SimpleNamespace(emit=Mock(), include_content=True),

@@ -658,10 +658,9 @@ def require_source_services(
         If the host does not supply the requested policy and scope.
 
     """
-    bind = getattr(context, "source_view", None)
-    if not callable(bind):
+    if context.source_view is None:
         raise RuntimeError("Scoped access requires ToolContext.source_view.")
-    result = bind(policy, scope)
+    result = context.source_view(policy, scope)
     if not isinstance(result, ToolSourceServices):
         raise RuntimeError("Host did not return scoped source services.")
     operation = result.view.operation

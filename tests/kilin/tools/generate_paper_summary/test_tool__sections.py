@@ -11,12 +11,12 @@ model, PDF renderer or network is needed.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools.generate_paper_summary import tool
+from tests.kilin.tools._shared._support import tool_context
 
 # 120 Q5: "Write a report of study_a.txt using the experimental_protocol
 # template. Use only its reported procedure, results and references, and
@@ -86,7 +86,7 @@ class SectionFixture(unittest.TestCase):
             "experimental_protocol", tool.SHIPPED_TEMPLATES_DIR
         )
         section = next(s for s in template.sections if s.name == name)
-        context = SimpleNamespace(
+        context = tool_context(
             ask_model=Mock(side_effect=replies), progress=Mock(),
             instruct=lambda system: system,
         )
