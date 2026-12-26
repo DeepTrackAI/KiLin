@@ -371,7 +371,7 @@ class TestLiveSourceScope(unittest.TestCase):
             target_roles=("primary",), related_evidence=("supplement_to",),
         ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
         self.assertEqual([e["path"] for e in result.evidence], [self.si])
-        self.assertIn("empty.md (anchor): 0/0", result.answer)
+        self.assertIn("empty.md: no searchable text", result.answer)
         self.assertFalse(result.summary["member_coverage"][0]["complete"])
 
     def test_group_batch_review_uses_one_reading_call_limit(self):
@@ -389,7 +389,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(result.summary["plan"]["batches"], 2)
         self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
         self.assertFalse(result.summary["reading_complete"])
-        self.assertIn("supplement.md (related source): 0/1", result.answer)
+        self.assertIn("supplement.md (linked file): 0 of 1", result.answer)
 
     def test_reviewing_instructions_reach_synthesis_not_notes(self):
         """Apply the saved role boundary to the answer, not to the notes.
@@ -540,7 +540,7 @@ class TestLiveSourceScope(unittest.TestCase):
         pdf.assert_not_called()
         saved = self.project.root / result.summary["saved"]
         self.assertTrue(saved.name.endswith("_summary_partial.md"))
-        self.assertIn("supplement.md (related source): 0/1",
+        self.assertIn("supplement.md (linked file): 0 of 1",
                       saved.read_text(encoding="utf-8"))
 
     def project_report_context(self, template=None):

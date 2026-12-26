@@ -92,8 +92,9 @@ class TestOverview(unittest.TestCase):
                          [*range(opening), 6])
         self.assertFalse(result.summary["reading_complete"])
         notice = result.answer.splitlines()[-1]
-        self.assertIn(f"{opening + 1}/8", notice)
-        self.assertIn(notice.strip("*"), self.context.write.call_args.args[1])
+        self.assertIn(f"{opening + 1} of 8 passages read", notice)
+        self.assertIn(f"{opening + 1}/8 indexed passages read",
+                      self.context.write.call_args.args[1])
 
     def test_files_that_belong_to_the_paper(self) -> None:
         self._bind("scan.pdf")
@@ -105,7 +106,7 @@ class TestOverview(unittest.TestCase):
     def test_passages_that_do_not_fit(self) -> None:
         result = self._run(max_tokens=10)
         self.assertEqual(result.evidence, ())
-        self.assertIn("0/8", result.answer)
+        self.assertIn("0 of 8 passages read", result.answer)
         self.context.write.assert_not_called()
 
     def test_citations_without_a_passage(self) -> None:

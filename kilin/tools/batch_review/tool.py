@@ -413,11 +413,11 @@ def run(
             else 0.0,
             1,
         ),
-        details=(
+        details=tuple(filter(None, (
             f"About {sum(estimate_tokens(t) for t in texts):,} tokens",
-            reading.notice(()),
+            reading.files(),
             f"Model: {context.model_id}",
-        ),
+        ))),
         quick_label=label,
         quick_note=note,
     )
@@ -506,7 +506,7 @@ def run(
         request.question, name, notes, len(runs), request.guidance
     )
     if notice:
-        prompt += "\n\n" + notice
+        prompt += "\n\n" + reading.prompt_notice(read)
     prompt += reading.part_sources(runs, notes)
     if failures:
         prompt += (

@@ -32,7 +32,7 @@ Examples
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -48,6 +48,7 @@ from kilin.tools import (
 )
 from .choose_document import choose_document
 from .document_notes import plan_parts
+from .planning import number_of
 from .search_sources import discover_documents, record_resolution
 
 __all__ = [
@@ -221,7 +222,7 @@ class GroupReading:
         return result
 
     def notice(self, read: Iterable[int]) -> str:
-        """Describe incomplete or multi-file coverage without attribution.
+        """Say in an answer how much was read of each file.
 
         Parameters
         ----------
@@ -231,23 +232,79 @@ class GroupReading:
         Returns
         -------
         str
-            One sentence for the answer; empty for a single file that was
-            read completely.
+            How much of each file, and what that means if only a part was
+            read; empty for a single file that was read completely.
+
+        """
+
+        rows = self.coverage(read)
+        complete = all(row["complete"] for row in rows)
+        if len(rows) == 1 and complete:
+            return ""
+        details = []
+        for row in rows:
+            path = row["path"]
+            if not row["anchor"]:
+                path = _TEXTS.LINKED_FILE.format(path=path)
+            if row["unavailable"]:
+                details.append(_TEXTS.FILE_UNAVAILABLE.format(
+                    path=path, why=_reasons(row)))
+            else:
+                details.append(_TEXTS.PASSAGES_READ.format(
+                    path=path, read=row["read"], passages=row["passages"]))
+        text = _TEXTS.READING_COVERAGE.format(details="; ".join(details))
+        if complete or not any(row["read"] for row in rows):
+            return text
+        return f"{text} {_TEXTS.PARTS_UNREAD}"
+
+    def prompt_notice(self, read: Iterable[int]) -> str:
+        """Say the same as ``notice`` in a prompt.
+
+        Parameters
+        ----------
+        read: Iterable[int]
+            Global indices of successfully processed passages.
+
+        Returns
+        -------
+        str
+            Two sentences; empty for a single file that was read completely.
 
         """
 
         rows = self.coverage(read)
         if len(rows) == 1 and rows[0]["complete"]:
             return ""
-        details = []
-        for row in rows:
-            reasons = ", ".join(row["unavailable"])
-            suffix = f"; {reasons}" if reasons else ""
-            text = (_TEXTS.MAIN_READ if row["anchor"]
-                    else _TEXTS.RELATED_READ).format(
-                path=row["path"], read=row["read"], passages=row["passages"])
-            details.append(f"{text}{suffix}")
-        return _TEXTS.READING_COVERAGE.format(details="; ".join(details))
+        details = "; ".join(
+            f"{row['path']} "
+            f"({'anchor' if row['anchor'] else 'related source'}): "
+            f"{row['read']}/{row['passages']} indexed passages read"
+            + (f"; {', '.join(row['unavailable'])}"
+               if row["unavailable"] else "")
+            for row in rows
+        )
+        return (f"Reading coverage: {details}. Unread or unavailable material "
+                "is not negative evidence.")
+
+    def files(self) -> str:
+        """Name the files of the document in a plan.
+
+        Returns
+        -------
+        str
+            Each file with its number of passages, or why it cannot be read;
+            empty for a document of one file, which the plan names anyway.
+
+        """
+
+        rows = self.coverage(())
+        if len(rows) == 1:
+            return ""
+        return "Files: " + ", ".join(
+            f"{row['path']} "
+            f"({_reasons(row) or number_of(row['passages'], 'passage')})"
+            for row in rows
+        )
 
     def part_sources(
         self, parts: Sequence[Sequence[int]],
@@ -280,6 +337,26 @@ class GroupReading:
         """Reject stale source operations before publishing their results."""
         if self.services is not None:
             self.services.validate()
+
+
+def _reasons(row: Mapping[str, object]) -> str:
+    """Say why nothing of a file could be read.
+
+    Parameters
+    ----------
+    row: Mapping[str, object]
+        The file, as ``GroupReading.coverage`` describes it.
+
+    Returns
+    -------
+    str
+        The reasons, such as "no searchable text"; empty for a file with
+        text.
+
+    """
+
+    return ", ".join(_TEXTS.WHY_UNAVAILABLE[reason]
+                     for reason in row["unavailable"])
 
 
 def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:

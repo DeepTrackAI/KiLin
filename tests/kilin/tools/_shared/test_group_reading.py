@@ -106,16 +106,48 @@ class TestReading(unittest.TestCase):
              extra["complete"]), (False, 1, 2, False),
         )
         self.assertEqual((scan["passages"], scan["complete"]), (0, False))
-        notice = self.reading.notice([0, 1, 2, 3])
-        for name in ("paper.md", "extra.md", "scan.pdf"):
-            self.assertIn(name, notice)
+
+    def test_words_for_the_coverage(self) -> None:
+        self.assertIn(
+            "paper.md: 3 of 3 passages read; extra.md (linked file): 1 of 2 "
+            "passages read; scan.pdf (linked file): no searchable text. What "
+            "is missing here",
+            self.reading.notice([0, 1, 2, 3]),
+        )
+        self.assertIn(
+            "paper.md (anchor): 3/3 indexed passages read; extra.md (related "
+            "source): 1/2 indexed passages read; scan.pdf (related source): "
+            "0/0 indexed passages read; unindexed.",
+            self.reading.prompt_notice([0, 1, 2, 3]),
+        )
+        self.assertEqual(
+            self.reading.files(),
+            "Files: paper.md (3 passages), extra.md (2 passages), scan.pdf "
+            "(no searchable text)",
+        )
+
+    def test_several_files_that_were_read(self) -> None:
+        reading = GroupReading(
+            self.reading.anchor, self.reading.chunks,
+            self.reading.members[:2], (), "named",
+        )
+        self.assertEqual(
+            reading.notice(range(5)),
+            "Reading coverage: paper.md: 3 of 3 passages read; extra.md "
+            "(linked file): 2 of 2 passages read.",
+        )
 
     def test_one_file_that_was_read(self) -> None:
         paper = bind_group(
             _context(), SourcePolicy(), Path("paper.md"), "named"
         )
         self.assertEqual(paper.notice([0, 1, 2]), "")
-        self.assertIn("paper.md", paper.notice([0]))
+        self.assertEqual(paper.prompt_notice([0, 1, 2]), "")
+        self.assertEqual(paper.files(), "")
+        self.assertIn("paper.md: 1 of 3 passages read. What is missing here",
+                      paper.notice([0]))
+        self.assertEqual(paper.notice([]),
+                         "Reading coverage: paper.md: 0 of 3 passages read.")
         self.assertEqual(paper.part_sources([[0, 1, 2]], [(1, ["a"])]), "")
 
     def test_files_of_the_notes(self) -> None:

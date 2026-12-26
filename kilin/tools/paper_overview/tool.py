@@ -318,7 +318,7 @@ def run(
         request.guidance,
     )
     if notice:
-        prompt += "\n\n" + notice
+        prompt += "\n\n" + chosen.prompt_notice(picked)
     answer = context.write(context.instruct(
         system, source_count=len({chunk.path for chunk in chunks}),
         incomplete_coverage=True,

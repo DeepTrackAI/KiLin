@@ -1740,12 +1740,12 @@ def _plan(
         quick_seconds=round(
             _estimate(parts[:1], texts, template), 1
         ),
-        details=(
+        details=tuple(filter(None, (
             f"About {paper_tokens:,} tokens",
-            chosen.notice(()),
+            chosen.files(),
             f"Saved to {OUTPUTS_FOLDER}/{path.stem}_summary.md",
             f"Model: {context.model_id}",
-        ),
+        ))),
     )
 
 
