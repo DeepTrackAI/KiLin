@@ -128,7 +128,7 @@ def destination_path(
         Requested explicit workspace or preferred default path.
     allow_occupied_link: bool, optional
         Preserve a final linked name as an occupied allocation candidate,
-        never following it. Defaults to False for explicit destinations.
+        never following it. Defaults to False.
 
     Returns
     -------
@@ -141,6 +141,8 @@ def destination_path(
         If the path is blank, a home directory, or a filesystem root.
     WorkspaceOccupiedError
         If the final path is a symbolic link or lies inside a project.
+    ProjectAlreadyExistsError
+        If a folder above the destination is a project.
 
     """
 
@@ -323,6 +325,8 @@ def claim_workspace(
         If an explicit destination is occupied or another creator owns it.
     OSError
         If reservation fails for a reason other than a name collision.
+    ProjectAlreadyExistsError
+        If an explicit destination is, or is inside, a project.
 
     Notes
     -----

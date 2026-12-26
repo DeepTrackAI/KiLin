@@ -28,8 +28,8 @@ Module Structure
 
 - ``PROJECT_SOURCES_DIRECTORY``
 
-    Name of the source directory every new project creates, whatever its
-    project type.
+    Name of the folder with the sources of a project, whatever its project
+    type.
 
 - ``templates_folder`` and ``template_resource``
 
@@ -63,8 +63,7 @@ __all__ = [
 
 OUTPUTS_FOLDER: Final[str] = "outputs"
 TEMPLATES_FOLDER: Final[str] = "templates"
-# Every new project keeps its sources here. Existing projects keep the
-# source folder recorded in their profile.ini.
+# Every project keeps its sources here.
 PROJECT_SOURCES_DIRECTORY: Final[str] = "sources"
 
 
@@ -105,7 +104,7 @@ def templates_folder(
     ----------
     project_root: pathlib.Path
         Root of the initialized project workspace.
-    tool_name: str or None, optional
+    tool_name: str | None, optional
         Registered tool identifier; None returns the common parent.
 
     Returns

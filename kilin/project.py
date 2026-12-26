@@ -26,9 +26,9 @@ Key Features
 - **Validated profiles**
 
     Read backend, model, query-format, scan, chunk, retrieval, and generation
-    settings. Require every current core field and the immutable creation
-    provenance captured independently of the editable profile. Missing
-    persisted fields are errors, not requests for creation defaults.
+    settings, and where the project comes from. A missing field is an error and
+    is not replaced by a default; only the PDF policy and the seed may be
+    absent.
 
 - **GUI-independent workspace layout**
 
@@ -96,9 +96,6 @@ Module Structure
 - ``delete_project``
 
     Move a project into the ``.deleted`` folder beside it.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------
@@ -216,9 +213,8 @@ __all__ = [
 # Deleted projects are moved here, beside the projects themselves.
 DELETED_PROJECTS_FOLDER: Final[str] = ".deleted"
 
-# These defaults are used when generating a missing project profile;
-# existing ``profile.ini`` values always take precedence. Older profiles
-# without PDF policy use the fixed automatic fallback.
+# Starting values of a new profile. They never replace a saved value, and a
+# profile without a PDF policy uses ``auto`` whatever the default here is.
 _PROFILE_DEFAULTS = load_defaults_section("PROJECT_PROFILE")
 _PROFILE_OCR_MODE = require_default_string(
     _PROFILE_DEFAULTS, "OCR_MODE", "PROJECT_PROFILE"
@@ -266,7 +262,7 @@ if _PROFILE_OVERLAP_TOKENS >= _PROFILE_TARGET_TOKENS:
         "PROJECT_PROFILE.OVERLAP_TOKENS must be below TARGET_TOKENS."
     )
 
-# Keep INI formatting and ordering unchanged for generated profiles.
+# Text of a new ``profile.ini``.
 _DEFAULT_PROFILE = """[project]
 type_id = {type_id}
 source = {source}
@@ -337,8 +333,9 @@ def _default_profile_text(type_id: ProjectTypeId) -> str:
     Returns
     -------
     str
-        Complete profile text using packaged settings and the project type's
-        source extensions and optional defaults for thinking and temperature.
+        Complete profile text: the packaged settings, and from the project
+        type the file suffixes, the file size limit, thinking, the
+        temperatures and the longest answer.
 
     """
 
@@ -388,7 +385,7 @@ def _default_profile_text(type_id: ProjectTypeId) -> str:
 
 
 def project_type_ids() -> tuple[ProjectTypeId, ...]:
-    """Return available project identifiers without an import-time snapshot.
+    """Return the identifiers of the available project types.
 
     Returns
     -------
@@ -406,7 +403,7 @@ def _require_project_type(type_id: ProjectTypeId, field: str) -> None:
     Parameters
     ----------
     type_id: ProjectTypeId
-        Type requested for creation or read from a saved profile.
+        Type of a new project, or read from a saved profile.
     field: str
         Setting name used for validation diagnostics.
 
@@ -581,54 +578,6 @@ def configure_project(
 class ProjectProfile:
     """Settings loaded from one project's profile.ini.
 
-    Parameters
-    ----------
-    type_id: ProjectTypeId
-        Registered project-type identifier.
-    source: "sources"
-        Canonical project source directory; no other value is supported.
-    extensions: tuple[str, ...]
-        File extensions included during scanning.
-    max_file_bytes: int
-        Largest source file read by KíLín.
-    ocr_mode: {"off", "auto", "force"}
-        PDF extraction policy. Defaults to automatic page recognition.
-    backend: "auto" | "mlx" | "torch"
-        Preferred calculation backend.
-    allow_download: bool
-        Whether Hugging Face may download missing model files.
-    chat_mlx: str
-        Chat model IDs for the two backends.
-    chat_torch: str
-        Chat model IDs for the two backends.
-    embedding_mlx: str
-        Embedding model IDs for the two backends.
-    embedding_torch: str
-        Embedding model IDs for the two backends.
-    query_format: "plain" | "qwen3"
-        Query format expected by the embedding model.
-    target_tokens: int
-        Chunk size settings.
-    max_tokens: int
-        Chunk size settings.
-    overlap_tokens: int
-        Chunk size settings.
-    retrieval_count: int
-        Number of results requested from each retrieval stage.
-    thinking: bool
-        Whether compatible chat templates enable thinking.
-    temperature: float
-        Standard nonthinking temperature (0 to 2).
-    thinking_temperature: float
-        Independent standard thinking temperature (0 to 2).
-    max_new_tokens: int | None
-        Optional maximum generated tokens per answer.
-    block_unrequested_cjk: bool
-        Whether to suppress unsolicited Chinese, Japanese, and Korean
-        script tokens on a best-effort basis, using original user text for
-        permission. Required in every saved profile; the packaged default
-        is used only when creating a new project.
-
     Attributes
     ----------
     type_id: ProjectTypeId
@@ -640,27 +589,28 @@ class ProjectProfile:
     max_file_bytes: int
         Largest source file read by KíLín.
     ocr_mode: {"off", "auto", "force"}
-        PDF extraction policy. Defaults to automatic page recognition.
+        How PDF pages are read: text layer only, recognition where a page needs
+        it, or recognition of every page. Defaults to ``"auto"``.
     backend: "auto" | "mlx" | "torch"
         Preferred calculation backend.
     allow_download: bool
         Whether Hugging Face may download missing model files.
     chat_mlx: str
-        Chat model IDs for the two backends.
+        Answering model for MLX.
     chat_torch: str
-        Chat model IDs for the two backends.
+        Answering model for PyTorch.
     embedding_mlx: str
-        Embedding model IDs for the two backends.
+        Embedding model for MLX.
     embedding_torch: str
-        Embedding model IDs for the two backends.
+        Embedding model for PyTorch.
     query_format: "plain" | "qwen3"
         Query format expected by the embedding model.
     target_tokens: int
-        Chunk size settings.
+        Preferred size of an indexed passage.
     max_tokens: int
-        Chunk size settings.
+        Largest size of an indexed passage.
     overlap_tokens: int
-        Chunk size settings.
+        Text that neighboring passages share.
     retrieval_count: int
         Number of results requested from each retrieval stage.
     thinking: bool
@@ -677,9 +627,9 @@ class ProjectProfile:
         permission. Required in every saved profile; the packaged default
         is used only when creating a new project.
     seed: int | None
-        Seed from which the seeds of the project's turns are calculated.
-        Every new project gets one. None is a default profile, or a project
-        from before projects had a seed.
+        Seed from which the seeds of the project's turns are calculated. Every
+        new project gets one. A default profile has none, and neither has a
+        project that is older than seeds. Defaults to ``None``.
 
     Methods
     -------
@@ -687,13 +637,16 @@ class ProjectProfile:
         Return the chat model configured for one selected backend.
     embedding_model(backend)
         Return the embedding model configured for one selected backend.
+    temperature_for(thinking)
+        Return the temperature for answers with or without thinking.
+    answer_settings()
+        Return the settings of an answer: temperatures, thinking and length.
 
     Notes
     -----
-    Values normally come from the validated INI reader. Direct dataclass
-    construction defaults OCR to automatic and validates the source layout
-    name and OCR policy.
-    Other setting values are validated by the INI reader. Model accessors
+    A profile normally comes from the validated INI reader. Direct
+    construction validates only the source name and the PDF policy, and has
+    defaults only for the PDF policy and the seed. Model accessors
     return the configured MLX value only for backend="mlx" and the PyTorch
     value otherwise. Changes require constructing a new profile; the
     dataclass fields are frozen.
@@ -757,7 +710,15 @@ class ProjectProfile:
         return self.thinking_temperature if thinking else self.temperature
 
     def answer_settings(self) -> dict[str, object]:
-        """Return both standard temperatures and shared answer controls."""
+        """Return both standard temperatures and shared answer controls.
+
+        Returns
+        -------
+        dict[str, object]
+            ``temperature``, ``thinking_temperature``, ``thinking`` and
+            ``max_new_tokens``.
+
+        """
 
         return {
             "temperature": self.temperature,
@@ -826,8 +787,8 @@ class ProjectCreationProvenance:
 
     Notes
     -----
-    These fields are historical evidence, not a request to pin a plugin or
-    require compatibility with a particular runtime.
+    These fields only record what happened. They do not pin a plugin or require
+    a particular version of KíLín.
 
     """
 
@@ -842,21 +803,6 @@ class ProjectCreationProvenance:
 class QAProject:
     """Resolved paths and settings for one KíLín project.
 
-    Parameters
-    ----------
-    root: pathlib.Path
-        Project folder containing profile.ini.
-    source: pathlib.Path
-        Folder containing source material for the selected project type.
-    indexes: pathlib.Path
-        Folder containing reusable retrieval indexes.
-    logs: pathlib.Path
-        Folder containing persistent conversation records.
-    profile: ProjectProfile
-        Parsed project settings.
-    creation_provenance: ProjectCreationProvenance
-        Required recorded origin, captured when the project was created.
-
     Attributes
     ----------
     root: pathlib.Path
@@ -864,9 +810,9 @@ class QAProject:
     source: pathlib.Path
         Folder containing source material for the selected project type.
     indexes: pathlib.Path
-        Folder containing reusable retrieval indexes.
+        Folder with the retrieval indexes, which can be built again.
     logs: pathlib.Path
-        Folder containing persistent conversation records.
+        Folder with the conversations and the diagnostics.
     profile: ProjectProfile
         Parsed project settings.
     creation_provenance: ProjectCreationProvenance
@@ -1071,6 +1017,11 @@ def _prepared_profile(
     tuple[str, ProjectProfile, ProjectCreationProvenance]
         Final profile text, parsed settings, and captured creation identity.
 
+    Raises
+    ------
+    ValueError
+        If a setting is unknown or a value is invalid.
+
     Notes
     -----
     A project that is not given a seed gets a random one, whatever way it is
@@ -1125,6 +1076,18 @@ def _preparing_project(
     ------
     tuple[QAProject, _InitializationJournal]
         Provisional project and rollback journal owned by this attempt.
+
+    Raises
+    ------
+    ProjectAlreadyExistsError
+        If the destination or a folder above it already contains a profile.
+    WorkspaceOccupiedError
+        If the destination contains other files, is a link, or is claimed by
+        another creation.
+    TypeError
+        If ``on_organization`` is not callable.
+    ValueError
+        If the type, a setting or the destination is invalid.
 
     Notes
     -----
@@ -1248,6 +1211,8 @@ def prepare_project_workspace(
         or the source is a filesystem root.
     OSError
         If scanning, exclusive creation, copying, or publication fails.
+    NotADirectoryError
+        If ``source_directory`` is not a folder.
 
     Notes
     -----
@@ -1310,6 +1275,8 @@ def synchronize_project_workspace(
         If source provenance or the managed source layout conflicts.
     OSError
         If the project cannot be opened or synchronization fails.
+    NotADirectoryError
+        If ``source_directory`` is not a folder.
 
     Notes
     -----
@@ -1380,6 +1347,7 @@ def _mirror_target(
     allow_directory: bool, optional
         Permit an ordinary leaf directory during read-only preflight. The
         caller must establish that planned removals own all its contents.
+        Defaults to ``False``.
 
     Returns
     -------
@@ -1478,6 +1446,12 @@ def _plan_snapshot(
     _MirrorPlan
         Checked tracked-file changes and copied-content repairs.
 
+    Raises
+    ------
+    ValueError
+        If a new project already has recorded sources, or an untracked file or
+        folder is in the way of a copy.
+
     """
     snapshot = validate_project_sources(project.root, project.source)
     if saved is None and source_ownership(project.root) is not None:
@@ -1543,9 +1517,9 @@ def _snapshot_content(
     snapshot: pathlib.Path
         Canonical managed source directory.
     profile: ProjectProfile
-        Current selected extensions and maximum file size.
+        Selected extensions and maximum file size.
     tracked: set[str]
-        Owned paths still selected from the current original.
+        Tracked paths that are still selected in the original.
 
     Returns
     -------
@@ -1584,6 +1558,14 @@ def _synchronize_snapshot(
     journal: _InitializationJournal | None
         Fresh-project rollback journal, or None during explicit updates.
 
+    Raises
+    ------
+    ValueError
+        If the record or the files changed after the plan was made.
+    OSError
+        If an original changes while it is copied, or a file cannot be written
+        or removed.
+
     """
     snapshot = project.root / PROJECT_SOURCES_DIRECTORY
     manifest_path = project.root / "source_snapshot.json"
@@ -1600,6 +1582,11 @@ def _synchronize_snapshot(
 
     def persist() -> None:
         """Save the successful portion without claiming failed copies.
+
+        Raises
+        ------
+        ValueError
+            If someone else changed the record.
 
         """
         payload = {**plan.current, "files": completed}
@@ -1716,15 +1703,26 @@ def _read_project(
     directory: str | pathlib.Path
         Existing workspace containing a saved profile.
     require_registered_type: bool
-        Require the current runtime's available project type. False is
-        reserved for read-only project inspection; it still validates
-        the identifier syntax, settings and filesystem layout, but must
-        not initialize the current plugin catalogs.
+        Require that the project type is available. False is for read-only
+        project inspection; it still validates the identifier syntax, settings
+        and filesystem layout, but does not load the plugin catalogs.
 
     Returns
     -------
     QAProject
         Resolved paths and validated saved profile, not an active session.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the project, its profile or its sources folder is missing.
+    NotADirectoryError
+        If the project or its sources entry is not a folder.
+    WorkspaceOccupiedError
+        If the project is still being created.
+    ValueError
+        If a setting, the creation record, the source layout or a managed
+        folder is invalid.
 
     """
 
@@ -1885,8 +1883,8 @@ def _read_profile(
     parser: ConfigParser
         ConfigParser containing the profile sections and values.
     require_registered_type: bool, optional
-        Validate against the live catalog (default). False checks only the
-        identifier grammar, for offline historical inspection.
+        Validate against the live catalog. False checks only the identifier
+        grammar, for inspection without the plugins. Defaults to ``True``.
 
     Returns
     -------
@@ -2033,11 +2031,16 @@ def _validate_pdf_policy(profile: ProjectProfile) -> None:
     profile: ProjectProfile
         Proposed project configuration.
 
+    Raises
+    ------
+    ValueError
+        If the policy is ``force`` and local text recognition is missing.
+
     Notes
     -----
-    Opening existing profiles does not check availability, so a saved
-    force policy remains editable after the optional package is removed.
-    Index preparation also checks availability before any forced OCR.
+    Opening a project does not check availability, so a saved force policy can
+    still be changed after the optional package is removed. Index preparation
+    also checks availability before any forced OCR.
 
     """
 
@@ -2070,9 +2073,9 @@ def _require_creation_application_version(value: object) -> str:
 
     Notes
     -----
-    Historical versions are not compared with the current runtime or the
-    native build limits. Only the canonical stable, beta and RC syntax
-    defined in the versioning policy is required.
+    The version is not compared with the installed one or with the limits of
+    the native builds. Only the canonical stable, beta and RC syntax defined in
+    the versioning policy is required.
 
     """
 
@@ -2089,7 +2092,7 @@ def _require_creation_application_version(value: object) -> str:
 def _read_creation_provenance(
     parser: ConfigParser,
 ) -> ProjectCreationProvenance:
-    """Read historical creation metadata without consulting the catalog.
+    """Read the creation metadata without consulting the catalog.
 
     Parameters
     ----------
@@ -2108,9 +2111,9 @@ def _read_creation_provenance(
 
     Notes
     -----
-    Historical versions need not equal the currently supported versions.
-    Absent or invalid records are rejected without rewriting or replacing
-    them with the active identity.
+    The recorded versions need not equal the installed ones. Absent or invalid
+    records are rejected without rewriting or replacing them with the active
+    identity.
 
     """
 

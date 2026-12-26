@@ -3,17 +3,16 @@
 ``prepare_sources_workspace`` exclusively creates a new project, copies
 selected local inputs into ``sources``, and records origins in
 ``sources.json``, with each copy's size and modification time at import.
-The current ownership format requires explicit source kinds and inventory
-containers. Missing copy stamps remain unknown after partial failures;
-unsupported record generations are rejected without conversion.
-An explicit destination must be nonexistent or empty. Default names are
-allocated without reusing occupied folders, even for identical sources.
-``add_project_sources`` deliberately imports into a saved project, preserving
-existing snapshots unless replacement is explicitly requested. It never
-creates or reconfigures the project. Source names are disambiguated as needed.
-Directory inputs use conservative repository scanning. Individual-file
-inputs bypass scan extension and protected-name filters, while retaining
-size and filesystem checks.
+Each record names the kind of its source and the files copied from it; a copy
+whose import failed halfway may have no stamp. A file of another format
+generation is rejected. An explicit destination must be nonexistent or empty.
+Default names are allocated without reusing occupied folders, even for
+identical sources. ``add_project_sources`` deliberately imports into a saved
+project, preserving existing snapshots unless replacement is explicitly
+requested. It never creates or reconfigures the project. Source names are
+disambiguated as needed. Directory inputs use conservative repository scanning.
+Individual-file inputs bypass scan extension and protected-name filters, while
+retaining size and filesystem checks.
 
 The explicit import API is cumulative: reselecting sources copies their current
 selected files but does not remove old copies merely because the originals
@@ -101,6 +100,18 @@ Module Structure
 
     Apply individual changes, optionally retaining both source versions.
 
+- ``SourceChanges`` and ``SourceAction``
+
+    Found differences by category, and what a caller can do with a file.
+
+- ``SourceVersion``
+
+    One retained version with its path and its digest.
+
+- ``SOURCE_MANIFEST_VERSION``
+
+    Format generation of ``sources.json``.
+
 - ``list_source_versions``
 
     List the separate indexed-source identities of retained versions.
@@ -109,9 +120,6 @@ Module Structure
 
     Preserve explicitly imported files and tracked historical versions during
     RAG source scanning.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------
@@ -544,7 +552,6 @@ def add_project_sources(
     )
 
 
-
 def preview_project_sources(
     project: QAProject, source_paths: Sequence[str | Path], *,
     _skip_unreadable: bool = False,
@@ -829,6 +836,13 @@ def _prepare_sources_workspace(
     QAProject
         Created or deliberately updated project.
 
+    Raises
+    ------
+    NotADirectoryError
+        If the destination is a file.
+    ValueError
+        If the paths, the type, the settings or the selection are invalid.
+
     """
 
     started_at = perf_counter()
@@ -1112,7 +1126,6 @@ def _record_import(
     _write_records(manifest, records)
 
 
-
 def _unique_name(source: Path, used: set[str], root: Path) -> str:
     """Keep the original name unless another source already owns it.
 
@@ -1151,7 +1164,6 @@ def _unique_name(source: Path, used: set[str], root: Path) -> str:
     return name
 
 
-
 def _eligible_file_size(source: Path, max_file_bytes: int) -> bool:
     """Check the size policy shared by source imports and synchronization.
 
@@ -1184,13 +1196,20 @@ def _filter_source_formats(
         explicit imports and retained versions.
     _retain_unreadable: bool, optional
         Preserve safe selected files with inaccessible content for project
-        inventory and indexing. Defaults to False for strict previews.
+        inventory and indexing. Defaults to False.
 
     Returns
     -------
     dict[str, object]
         Scan report with unsupported paths marked skipped and removed from
         the selected paths and byte count. The input is not modified.
+
+    Raises
+    ------
+    ValueError
+        If a selected file is missing, is a link, or lies outside the source.
+    OSError
+        If a file cannot be read and unreadable files are not kept.
 
     Notes
     -----
@@ -1396,6 +1415,7 @@ def _copy_file(
         to False.
     on_create: Callable[[pathlib.Path], None] | None, optional
         Record a prospective new destination before writing its contents.
+        Defaults to ``None``.
 
     Returns
     -------
@@ -1613,6 +1633,12 @@ def _validate_import_paths(
         Tracked regular copies explicitly deleted by this batch before its
         imports. Defaults to None. Untracked files cannot authorize traversal.
 
+    Raises
+    ------
+    ValueError
+        If a path is unsafe, differs from another one only in capitals, lies
+        below a file, or leads through a link.
+
     Notes
     -----
     Canonical and alias checks use the same identity rules as semantic source
@@ -1682,7 +1708,7 @@ def _source_records(
         Current canonical workspace root.
     allow_mirror: bool, optional
         Permit valid mirror ownership for selection, inspection, or explicit
-        local removal. Defaults to False for cumulative import operations.
+        local removal. Defaults to False.
 
     Returns
     -------
@@ -1910,6 +1936,8 @@ def remove_workspace_sources(
     ValueError
         If the project references external sources, an input path is unsafe,
         or a requested snapshot does not exist.
+    TypeError
+        If ``project`` is not a ``QAProject``.
 
     Notes
     -----
@@ -2148,6 +2176,10 @@ def sync_project_sources(
         would overwrite a user-owned snapshot without explicit permission.
     OSError
         If reading, copying, or saving the source inventory fails.
+    TypeError
+        If ``project`` is not a ``QAProject``.
+    FileNotFoundError
+        If the original of a file to import or replace is gone.
 
     Notes
     -----
@@ -2218,6 +2250,7 @@ def sync_project_sources(
     )
     with _reconcile_source_operation(project, active_trace, on_organization):
         modified = False
+
         def persist() -> None:
             """Save the completed portion of this synchronization."""
             if modified:
@@ -2553,6 +2586,8 @@ def _archive_source_version(
     ------
     OSError
         If copying fails or the snapshot changed after planning its version.
+    FileExistsError
+        If something already has the path of the version.
 
     """
 
@@ -2723,6 +2758,11 @@ def _differences(
     list[_Difference]
         Tracked files that differ, and new files, source by source.
 
+    Raises
+    ------
+    OSError
+        If an original folder cannot be read.
+
     Notes
     -----
     Previously imported files are compared by metadata, while new paths
@@ -2843,8 +2883,8 @@ def include_explicit_imports(
         If the source manifest, the scan entries, or the scan's
         selected_files (a list of relative path strings, as produced by
         scan_repository) are malformed or missing. The scan is checked
-        only for a project with managed sources (``sources.json``); for
-        any other project the report is returned as before.
+        only for a project with managed sources (``sources.json``); for any
+        other project the report is returned unchanged.
     OSError
         If an existing source manifest or snapshot cannot be read.
 

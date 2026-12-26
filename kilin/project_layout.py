@@ -1,8 +1,8 @@
 """Plan and materialize a project's core folders and tool resources.
 
 Every project, including one created without the desktop interface, owns
-``indexes/``, ``logs/``, ``outputs/``, and ``templates/``. Project types
-select tools through their intents; each registered tool may declare
+``indexes/``, ``logs/``, ``memory/``, ``outputs/``, and ``templates/``. Project
+types select tools through their intents; each registered tool may declare
 packaged resources for its validated settings. Only those resources are
 installed when a new profile is created. Opening an existing project never
 reinstalls deleted or edited templates. Templates are installed under
@@ -35,6 +35,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``CORE_PROJECT_FOLDERS``
+
+    Names of the folders that every project has besides its sources.
+
 - ``ProjectLayout``
 
     Immutable plan containing a project's required packaged resources.
@@ -50,6 +54,10 @@ Module Structure
 - ``install_project_resources``
 
     Install only missing files listed in a validated project layout.
+
+- ``validate_project_sources``
+
+    Check that the source directory of a project is a real folder.
 
 - ``source_scan_exclusions``
 
@@ -318,8 +326,8 @@ def ensure_project_folders(root: Path) -> None:
 
     Notes
     -----
-    ``templates/`` is always present, including for code projects with no
-    template-using tools. Existing files are not moved or deleted.
+    ``templates/`` is always present, also if no tool of the project uses
+    templates. Existing files are not moved or deleted.
 
     """
 
@@ -384,15 +392,15 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
 def validate_project_sources(
     root: Path, source: Path | None = None,
 ) -> Path:
-    """Validate the single source directory owned by a current project.
+    """Validate the one source directory of a project.
 
     Parameters
     ----------
     root: pathlib.Path
         Existing project directory. Workspace aliases are resolved first.
     source: pathlib.Path | None, optional
-        Previously captured source path to check against the current layout.
-        Ancestor aliases are accepted when the real directory is the same.
+        Source path read earlier, to be compared with the directory as it is
+        now. Ancestor aliases are accepted when the real directory is the same.
         Defaults to None, validating the canonical directory alone.
 
     Returns

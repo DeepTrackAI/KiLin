@@ -392,8 +392,7 @@ def add_project_files(
     Notes
     -----
     No indexing takes place. An existing destination is never followed
-    through a symlink. Directory replacement removes its prior contents,
-    matching the desktop interface's existing behavior.
+    through a symlink. Replacing a directory removes its prior contents.
 
     """
 

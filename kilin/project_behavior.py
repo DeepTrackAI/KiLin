@@ -1,11 +1,11 @@
 """Resolve and edit project-local behavior over packaged project types.
 
 A project stores only differences from the immutable packaged definition in
-``project_behavior.json``. Every effective type passes the existing core
-validator; saving an editor checks revision and validates before atomic
+``project_behavior.json``. Every effective type passes the same validation as a
+packaged one; saving an editor checks the revision and validates before atomic
 replacement. Tool bindings and the profile's settings remain independent.
-Conversation-memory policy is a separate editor scope from source indexing,
-and an intent's ordinary settings and memory policy are saved independently.
+Conversation-memory policy is a separate editor scope from source indexing, and
+an intent's ordinary settings and memory policy are saved independently.
 
 Key Features
 ------------
@@ -20,12 +20,15 @@ Key Features
 
 - **Independent memory configuration**
 
-    Global memory and per-intent policies use separate revision-checked
-    editor scopes, without triggering source reindexing or changing the
-    existing GUI's global and intent editor payloads.
+    Global memory and per-intent policies use separate revision-checked editor
+    scopes, without triggering source reindexing.
 
 Module Structure
 ----------------
+
+- ``PROJECT_BEHAVIOR_FILE``
+
+    Name of the file with the differences in the project's folder.
 
 - ``effective_project_type``
 
@@ -737,7 +740,8 @@ def save_project_behavior(
             values["conditional_answer_guidance"], "Global",
         )
         history = _check_global_history(values["history"])
-        # A caller can leave out the compact context, which then stays.
+        # ``compact_context`` may be missing or incomplete. What is missing
+        # stays as saved; restoring the defaults gives all values.
         default_values = _global_values(defaults)
         current = _merge(default_values, saved["global"]).get(
             "history", {}
@@ -770,7 +774,8 @@ def save_project_behavior(
         _check_keys(values["retrieval"], _RETRIEVAL_FIELDS,
                     "Intent retrieval")
         own = _diff(_intent_values(defaults.intents[intent_id]), values)
-        # The memory of an intent has its own editor and stays as it is.
+        # The memory policy of an intent has its own scope, so saving the
+        # other settings leaves it as it is.
         memory = saved["intents"].get(intent_id, {}).get("memory")
         if memory:
             own["memory"] = memory
