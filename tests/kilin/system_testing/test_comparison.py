@@ -172,6 +172,8 @@ class TestComparison(unittest.TestCase):
         self.assertFalse(result.complete)
         self.assertEqual(result.data["alignment"]["status"],
                          "invalid_recording")
+        self.assertEqual(result.data["alignment"]["reason"],
+                         f"The replay {self.target.name} is not valid.")
         self.assertEqual(result.data["alignment"]["matched_operations"], 0)
         self.assertTrue(result.data["replayed"]["validation_issues"])
         self.assertEqual(result.data["summary"]["questions"], 0)
@@ -182,6 +184,9 @@ class TestComparison(unittest.TestCase):
         self.assertFalse(result.complete)
         self.assertFalse(self.target.exists())
         self.assertFalse(result.data["replayed"]["valid"])
+        self.assertEqual(result.data["alignment"]["reason"],
+                         f"The replay {self.target.name} does not exist.")
+        self.assertIn("does not exist.", result.markdown())
         self.assertIsNone(result.data["files"]["sources"]["changes"])
 
     def test_independent_questions_without_replay(self):

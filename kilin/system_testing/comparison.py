@@ -997,7 +997,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         conversations, turns = matched.conversations, matched.turns
     else:
         status = "invalid_recording"
-        reason = "Both closed workspace recordings must validate."
+        reason = " ".join(
+            f"The {side} {path.name} "
+            + ("is not valid." if path.is_dir() else "does not exist.")
+            for side, path, report in (("original", root, before),
+                                       ("replay", target, after))
+            if not report.valid)
         conversations, turns = {}, {}
     left, right = _workspace(old, before), _workspace(new, after)
     data = {
