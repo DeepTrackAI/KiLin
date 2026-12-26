@@ -29,7 +29,7 @@ _COMPOSED = {
     ("generate_paper_summary", "_write_headline"),
     ("generate_paper_summary", "_write_section"),
     ("paper_overview", "run"),
-    ("project_summary", "ask_writing"),
+    ("project_summary", "write"),
     ("show_source", "run"),
     ("writing_check", "_rewrite"),
 }
