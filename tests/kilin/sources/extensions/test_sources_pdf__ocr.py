@@ -54,19 +54,20 @@ class TestOcrPolicy(unittest.TestCase):
                 FIXTURE, RELATIVE, mode="off"
             )
             native = sources_pdf.read_source_file(FIXTURE, RELATIVE)
-        self.assertEqual(result.source_file.text, "First\nline\fSecond page")
-        self.assertEqual(len(result.pages), 2)
-        self.assertEqual(native, result.source_file)
+        self.assertEqual(result.text, "First\nline\fSecond page")
+        self.assertEqual(len(result.pdf_pages), 2)
+        self.assertEqual(native.text, result.text)
 
     def test_missing_renderer_reports_auto_failure(self) -> None:
         with patch.dict(sys.modules, {"pypdfium2": None}):
             result = sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE)
             with self.assertRaisesRegex(ValueError, "OCR failed on page 1"):
                 sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE, mode="force")
-        self.assertEqual(result.source_file,
-                         sources_pdf.read_source_file(FIXTURE, RELATIVE))
-        self.assertIsNone(result.pages[0].diagnostic)
-        self.assertIsNotNone(result.pages[2].diagnostic)
+        self.assertEqual(
+            result.text, sources_pdf.read_source_file(FIXTURE, RELATIVE).text,
+        )
+        self.assertIsNone(result.pdf_pages[0].diagnostic)
+        self.assertIsNotNone(result.pdf_pages[2].diagnostic)
 
     def test_usable_native_text_requires_no_optional_packages(self) -> None:
         native = "A native scientific paragraph with ordinary text."
@@ -77,9 +78,9 @@ class TestOcrPolicy(unittest.TestCase):
             patch.dict(sys.modules, {"pypdfium2": None, "rapidocr": None}),
         ):
             result = sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE)
-        self.assertEqual(result.source_file.text, native)
-        self.assertEqual(result.pages[0].method, "native")
-        self.assertIsNone(result.pages[0].diagnostic)
+        self.assertEqual(result.text, native)
+        self.assertEqual(result.pdf_pages[0].method, "native")
+        self.assertIsNone(result.pdf_pages[0].diagnostic)
 
     def test_off_reads_the_same_as_the_plain_reader(self) -> None:
         with patch.object(_pdf_ocr, "_make_engine") as engine:
@@ -88,8 +89,9 @@ class TestOcrPolicy(unittest.TestCase):
                 FIXTURE, RELATIVE, mode="off"
             )
         engine.assert_not_called()
-        self.assertEqual(result.source_file, native)
-        self.assertEqual([r.method for r in result.pages], [
+        self.assertEqual((result.path, result.text),
+                         (native.path, native.text))
+        self.assertEqual([r.method for r in result.pdf_pages], [
             "native", "empty", "empty", "native", "native",
         ])
 
@@ -108,20 +110,20 @@ class TestOcrRendering(unittest.TestCase):
         c.assert_called_once()
         self.assertEqual(engine.call_count, 2)
         self.assertEqual(FIXTURE.read_bytes(), before)
-        self.assertEqual([r.page for r in result.pages], list(range(1, 6)))
-        self.assertEqual([r.method for r in result.pages], [
+        self.assertEqual([r.page for r in result.pdf_pages], list(range(1, 6)))
+        self.assertEqual([r.method for r in result.pdf_pages], [
             "native", "empty", "ocr", "ocr", "native",
         ])
-        self.assertEqual(result.pages[2].confidence, 0.91)
-        self.assertAlmostEqual(result.pages[2].render_dpi, 300.0)
-        self.assertEqual(result.pages[2].engine_version, "3.10.0")
-        self.assertTrue(result.pages[2].model_id)
+        self.assertEqual(result.pdf_pages[2].confidence, 0.91)
+        self.assertAlmostEqual(result.pdf_pages[2].render_dpi, 300.0)
+        self.assertEqual(result.pdf_pages[2].engine_version, "3.10.0")
+        self.assertTrue(result.pdf_pages[2].model_id)
         native = sources_pdf.read_source_file(FIXTURE, RELATIVE)
-        pages = result.source_file.text.split("\f")
+        pages = result.text.split("\f")
         self.assertEqual(pages[0], native.text.split("\f")[0])
         self.assertEqual(pages[4], native.text.split("\f")[4])
         self.assertEqual(pages[2:4], ["Recognized scan"] * 2)
-        units = sources_pdf.extract_source_units(result.source_file)
+        units = sources_pdf.extract_source_units(result)
         self.assertEqual([unit.section for unit in units], [
             "Page 1", "Page 3", "Page 4", "Page 5",
         ])
@@ -135,12 +137,12 @@ class TestOcrRendering(unittest.TestCase):
             result = sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE)
         engine.assert_called_once()
         self.assertEqual(
-            result.source_file,
-            sources_pdf.read_source_file(FIXTURE, RELATIVE),
+            result.text,
+            sources_pdf.read_source_file(FIXTURE, RELATIVE).text,
         )
-        self.assertIsNone(result.pages[1].diagnostic)
-        self.assertIn("missing OCR", result.pages[2].diagnostic)
-        self.assertIn("missing OCR", result.pages[3].diagnostic)
+        self.assertIsNone(result.pdf_pages[1].diagnostic)
+        self.assertIn("missing OCR", result.pdf_pages[2].diagnostic)
+        self.assertIn("missing OCR", result.pdf_pages[3].diagnostic)
 
     def test_force_recognizes_every_page(self) -> None:
         engine = Mock(return_value=SimpleNamespace(
@@ -155,9 +157,9 @@ class TestOcrRendering(unittest.TestCase):
             )
         native.assert_not_called()
         self.assertEqual(engine.call_count, 5)
-        self.assertEqual(result.source_file.text.split("\f"),
+        self.assertEqual(result.text.split("\f"),
                          ["OCR replacement"] * 5)
-        self.assertTrue(all(r.method == "ocr" for r in result.pages))
+        self.assertTrue(all(r.method == "ocr" for r in result.pdf_pages))
 
     def test_force_fails_instead_of_falling_back(self) -> None:
         with patch.object(
@@ -170,9 +172,9 @@ class TestOcrRendering(unittest.TestCase):
         engine = Mock(return_value=SimpleNamespace(txts=None, scores=None))
         with patch.object(_pdf_ocr, "_make_engine", return_value=engine):
             result = sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE)
-        self.assertEqual(result.pages[3].method, "native")
-        self.assertEqual(result.pages[2].method, "empty")
-        self.assertIn("no text", result.pages[2].diagnostic)
+        self.assertEqual(result.pdf_pages[3].method, "native")
+        self.assertEqual(result.pdf_pages[2].method, "empty")
+        self.assertIn("no text", result.pdf_pages[2].diagnostic)
 
     def test_unreadable_scan_reports_missing_ocr(self) -> None:
         from pypdf import PdfReader, PdfWriter
@@ -217,10 +219,10 @@ class TestRealOcr(unittest.TestCase):
         ) as download:
             result = sources_pdf.read_pdf_with_ocr(FIXTURE, RELATIVE)
         download.assert_not_called()
-        self.assertEqual(result.pages[2].method, "ocr")
-        self.assertEqual(result.pages[3].method, "ocr")
-        self.assertIn("SCANNED PAGE TEST", result.source_file.text.upper())
-        self.assertIn("LOCAL OCR RECOGNITION", result.source_file.text.upper())
+        self.assertEqual(result.pdf_pages[2].method, "ocr")
+        self.assertEqual(result.pdf_pages[3].method, "ocr")
+        self.assertIn("SCANNED PAGE TEST", result.text.upper())
+        self.assertIn("LOCAL OCR RECOGNITION", result.text.upper())
 
 
 if __name__ == "__main__":

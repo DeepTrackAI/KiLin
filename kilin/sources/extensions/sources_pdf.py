@@ -64,6 +64,7 @@ The packages for recognition are loaded only when a page needs them.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import count
 from pathlib import Path
 import re
@@ -167,7 +168,7 @@ def read_pdf_with_ocr(
     allow_empty: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
     _runtime: _pdf_ocr._OcrRuntime | None = None,
-) -> _pdf_ocr.PdfExtraction:
+) -> SourceFile:
     """Extract PDF text and recognize the pages that need it.
 
     Parameters
@@ -191,8 +192,8 @@ def read_pdf_with_ocr(
 
     Returns
     -------
-    PdfExtraction
-        Source text and separate metadata for every physical page.
+    SourceFile
+        Source text, with metadata for every physical page.
 
     Raises
     ------
@@ -202,8 +203,7 @@ def read_pdf_with_ocr(
 
     Notes
     -----
-    Project indexing retains the metadata for each extracted page.
-    Callers must retain its page metadata when using recognized text.
+    Callers must retain the page metadata when using recognized text.
     Automatic mode preserves native text on OCR failures and records the
     diagnostic. The original PDF is never modified.
 
@@ -222,32 +222,26 @@ def read_pdf_with_ocr(
         raw = clean = [""] * len(reader.pages)
     else:
         raw, clean = _read_native_pages(target, relative_path)
-    pages, metadata = _pdf_ocr._recognize_pages(
+    pages, records = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,
         runtime=_runtime,
     )
     if mode == "off":
-        return _pdf_ocr.PdfExtraction(
-            _source_file_from_pages(relative_path, pages), metadata
+        return replace(
+            _source_file_from_pages(relative_path, pages), pdf_pages=records,
         )
     if not any(page.strip() for page in pages) and not (
         mode == "auto" and allow_empty
     ):
         diagnostic = next(
-            (record.diagnostic for record in metadata if record.diagnostic),
+            (record.diagnostic for record in records if record.diagnostic),
             None,
         )
         message = f"PDF has no extractable text: {relative_path.as_posix()}"
         if diagnostic:
             message += f"; {diagnostic}"
         raise _SourceContentError(message)
-    if mode == "auto" and allow_empty:
-        return _pdf_ocr.PdfExtraction(
-            SourceFile(relative_path, PAGE_BREAK.join(pages)), metadata
-        )
-    return _pdf_ocr.PdfExtraction(
-        _source_file_from_pages(relative_path, pages), metadata
-    )
+    return SourceFile(relative_path, PAGE_BREAK.join(pages), records)
 
 
 def _read_native_pages(

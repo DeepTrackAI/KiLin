@@ -318,11 +318,11 @@ versioned runtime.
 from pathlib import Path
 from kilin.sources.extensions.sources_pdf import read_pdf_with_ocr
 
-result = read_pdf_with_ocr(
+source = read_pdf_with_ocr(
     Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
 )
-print(result.source_file.text)
-for page in result.pages:
+print(source.text)
+for page in source.pdf_pages:
     print(page.page, page.method, page.diagnostic)
 ```
 

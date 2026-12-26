@@ -24,7 +24,6 @@ Key Features
 Module Structure
 ----------------
 
-- ``PdfExtraction``: extracted source and ordered page metadata.
 - ``_OcrRuntime``: lazy, batch-scoped renderer and recognition resources.
 - ``_recognize_pages``: apply the explicit OCR policy to native pages.
 
@@ -35,10 +34,10 @@ Examples
 --------
 >>> from pathlib import Path
 >>> from kilin.sources.extensions import sources_pdf
->>> result = sources_pdf.read_pdf_with_ocr(
+>>> source = sources_pdf.read_pdf_with_ocr(
 ...     Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
 ... )
->>> for page in result.pages:
+>>> for page in source.pdf_pages:
 ...     print(page.page, page.method)
 
 """
@@ -47,7 +46,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
 from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, distribution
 import math
@@ -60,7 +58,6 @@ from typing import TYPE_CHECKING
 from kilin.sources._extraction import (
     OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
 )
-from kilin.sources.sources import SourceFile
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -88,23 +85,6 @@ _MODEL_FILES = (
     ("Rec", "PP-OCRv6_rec_small.onnx",
      "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"),
 )
-
-
-@dataclass(frozen=True, slots=True)
-class PdfExtraction:
-    """Hold extracted text and its physical-page metadata together.
-
-    Parameters
-    ----------
-    source_file: SourceFile
-        Text with the normal form-feed page separators.
-    pages: tuple[PdfPageExtraction, ...]
-        One metadata record per physical page in original order.
-
-    """
-
-    source_file: SourceFile
-    pages: tuple[PdfPageExtraction, ...]
 
 
 class _OcrUnavailable(ValueError):

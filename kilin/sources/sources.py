@@ -73,7 +73,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
@@ -391,7 +391,7 @@ def read_repository_files(
                     from kilin.sources.extensions._pdf_ocr import _OcrRuntime
 
                     pdf_runtime = _OcrRuntime()
-                result = extension.read_pdf_with_ocr(
+                source_file = extension.read_pdf_with_ocr(
                     target, relative_path, mode=pdf_ocr_mode,
                     allow_empty=allow_empty_pdfs,
                     _runtime=pdf_runtime,
@@ -399,9 +399,6 @@ def read_repository_files(
                         report_ocr
                         if ocr_progress_callback is not None else None
                     ),
-                )
-                source_file = replace(
-                    result.source_file, pdf_pages=result.pages,
                 )
             elif reader is not None:
                 source_file = reader(target, relative_path)
