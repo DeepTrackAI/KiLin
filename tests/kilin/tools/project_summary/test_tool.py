@@ -48,6 +48,7 @@ from kilin.tools.project_summary._reduce import (
     clean_citations,
     coverage_problem,
     fitted_headline,
+    fix_prompt,
     support_problem,
     documents_line,
     documents_list,
@@ -732,6 +733,63 @@ Compare the documents, with citations.
         self.assertTrue(report.startswith("# Deep learning for nuclei\n"))
         self.assertIn("and methods reviewed [2].", report)
 
+    def test_rewrites_get_the_notes_of_the_section(self) -> None:
+        (self.templates / "lab_overview.md").write_text(LAB.replace(
+            "## Themes (3-40 words)", "## Themes (10-40 words, all documents)"
+        ))
+        drafts = [
+            "Document 1 segments nuclei and Document 3 classifies cells.",
+            "Nuclei are segmented and cells classified with deep learning.",
+            "Nuclei are segmented [1] and cells classified [3].",
+            "Nuclei are segmented [1], cells classified [3], reviewed [2].",
+            "Deep learning segments nuclei [1] and classifies cells [3], and "
+            "one review covers segmentation methods [2].",
+        ]
+        replies = iter(drafts)
+
+        def model(system, prompt, tokens):
+            if "Section: Themes" in prompt or "has a problem" in prompt:
+                return next(replies)
+            return _model(system, prompt, tokens)
+        result, context = self._run(model=model, repair_attempts=4)
+        prompts = [c.args[1] for c in context.ask_model.call_args_list]
+        draft = next(p for p in prompts if "Section: Themes" in p)
+        notes = draft.split("Notes:\n")[1].split("\n\nWrite only")[0]
+        self.assertEqual(notes.count("\n"), 2)
+        self.assertIn("[2] Reviews segmentation methods.", notes)
+        named, *fixes = [p for p in prompts if "has a problem" in p]
+        # This one needs nothing from the notes.
+        self.assertIn("It names documents", named)
+        self.assertNotIn("Notes:", named)
+        self.assertEqual(len(fixes), 3)
+        for fix, text, problem in zip(fixes, drafts[1:], (
+            "It cites no document", "leaves out [2]", "it should have 10-40",
+        )):
+            with self.subTest(problem=problem):
+                self.assertIn(problem, fix)
+                self.assertIn(
+                    f"Section “Themes”:\n{text}\n\nNotes:\n{notes}\n\n"
+                    "Rewrite the section", fix,
+                )
+        report = (
+            self.root / result.summary["report"]
+        ).read_text(encoding="utf-8")
+        self.assertIn(f"## Themes\n\n{drafts[-1]}", report)
+
+    def test_rewrite_of_condensed_notes_gets_the_condensed_notes(self) -> None:
+        def model(system, prompt, tokens):
+            if "Section: Themes" in prompt:
+                return "Nuclei are segmented and cells are classified."
+            return _model(system, prompt, tokens)
+        with patch.object(_config, "GROUP_TOKENS", 10):
+            _, context = self._run(model=model)
+        prompts = [c.args[1] for c in context.ask_model.call_args_list]
+        self.assertTrue(any("Condense" in p for p in prompts))
+        fix = next(p for p in prompts if "has a problem" in p)
+        self.assertIn(
+            "Notes:\nDeep learning for nuclei [1, 3]. Reviews [2].", fix
+        )
+
     def test_evidence_excerpt_follows_checked_original_quote(self) -> None:
         self.chunks = [
             chunk("first", "Introduction with no dataset details.",
@@ -1345,6 +1403,112 @@ class TestReduce(unittest.TestCase):
                     self.assertEqual(found, "")
         groups = note_groups([(1, "a " * 30), (2, "b"), (3, "c")], 10)
         self.assertEqual([[n for n, _ in g] for g in groups], [[1], [2, 3]])
+
+
+class TestRepairPrompts(unittest.TestCase):
+    """Repairs recorded in the reports of 120 Q7, 150 Q12 and 200 Q10."""
+
+    def setUp(self) -> None:
+        self.sections = {
+            section.name: section
+            for name in ("literature_table", "project_overview")
+            for section in parse_template(
+                (SHIPPED_TEMPLATES_DIR / f"{name}.md").read_text(
+                    encoding="utf-8"
+                ), name, _config.TEMPLATE_RULES,
+            ).sections
+        }
+
+    def test_left_out_document_comes_with_its_note(self) -> None:
+        # 200 Q10. Without this note, the model wrote that [2] "addresses
+        # the ethical implications of AI deployment".
+        content = (
+            "The main themes across the documents include the development of "
+            "private AI assistants [1]. Another set of themes focuses on "
+            "image drift correction [3]. Synthetic data generation and "
+            "fluorescence signal retention are also central [4]. "
+            "Additionally, temperature effects on image drift are discussed "
+            "[5]."
+        )
+        notes = (
+            "[1] The main themes include the development of private AI "
+            "assistants.\n"
+            "[2] Title (SoftwareName: Then a short title).\n"
+            "[3] The main themes include image drift correction.\n"
+            "[4] Main themes include synthetic data generation.\n"
+            "[5] Main themes include synthetic data construction."
+        )
+        problem = coverage_problem(content, [1, 2, 3, 4, 5])
+        self.assertIn("leaves out [2]; include what their notes say", problem)
+        for logical in (False, True):
+            with self.subTest(logical=logical):
+                _, prompt = fix_prompt(
+                    self.sections["Main Themes"], content, problem, notes,
+                    logical=logical,
+                )
+                self.assertIn(f"{content}\n\nNotes:\n{notes}\n\n", prompt)
+                self.assertIn("anything the notes do not say", prompt)
+                self.assertEqual("existing [n] IDs" in prompt, logical)
+
+    def test_named_documents_are_cited_without_the_notes(self) -> None:
+        # 150 Q12. With the notes, the model began each sentence with a
+        # citation, as the notes do, and added a sentence on Study C that
+        # ended with [3]. Study C is document 4.
+        overview = (
+            "The table includes original research documents on ALDER imaging "
+            "calibration, differing in methods, data, and findings. Document "
+            "1 is not a research paper but provides background on "
+            "calibration terminology. Studies 2, 3, and 4 report original "
+            "research, with variations in focus, methodology, and data "
+            "sources, including real measurements and a synthetic fixture "
+            "with fictional data."
+        )
+        problem = citation_problem(overview, 4, True)
+        for logical in (False, True):
+            with self.subTest(logical=logical):
+                _, prompt = fix_prompt(
+                    self.sections["Overview"], overview, problem,
+                    "[1] Background.\n[4] Study C is a synthetic fixture.",
+                    logical=logical,
+                )
+                self.assertEqual(
+                    prompt,
+                    "This report section has a problem: It names documents "
+                    "in the text (\"Document 4\", \"Document [4]\") instead "
+                    "of citing them; cite them as [4] after the statement, "
+                    "without the word Document.\nLength wanted: about 70 "
+                    "words (40-100)\n\nSection “Overview”:\n"
+                    f"{overview}\n\nRewrite it to fix that, keeping its "
+                    "facts and its citations of documents, such as [2] or "
+                    "[1, 4], and adding nothing. Write only the content.",
+                )
+
+    def test_no_example_number_can_be_copied(self) -> None:
+        # 120 Q7 covers three documents. The model copied the example "as
+        # [2] or [1, 4]" onto the four sentences of the scope section.
+        scope = (
+            "The collection explores synthetic image drift correction{}. It "
+            "examines how temperature labels affect apparent drift in "
+            "synthetic recordings{}."
+        )
+        problems = {
+            citation_problem(scope.format("", ""), 3, True): set(),
+            citation_problem(scope.format(" [2]", " [1, 4]"), 3, True):
+            {"[1, 4]"},
+            agreement_problem("The documents agree on image drift [2]."):
+            {"[2]"},
+        }
+        for problem, own in problems.items():
+            with self.subTest(problem=problem):
+                self.assertTrue(problem)
+                _, prompt = fix_prompt(
+                    self.sections["Scope of the Collection"], "", problem, "",
+                )
+                self.assertEqual(
+                    set(re.findall(r"\[\d[\d, ]*\]", prompt)), own
+                )
+                self.assertIn("(no document says anything about this)",
+                              prompt)
 
 
 class TestSharedCitationValidation(unittest.TestCase):

@@ -126,6 +126,19 @@ _SYSTEM: Final[str] = (
     "disagreement. Do not claim that the documents lack something unless "
     "the notes show it."
 )
+_NO_NOTES: Final[str] = "(no document says anything about this)"
+_PHYSICAL_SOURCES: Final[str] = (
+    " Cite the physical sources using their existing [n] IDs."
+    " G labels identify logical documents, not citations."
+    " A shared supplement is not independent confirmation."
+)
+# The problem of a section that names documents. Fixing it takes nothing from
+# the notes (see ``fix_prompt``).
+_NAMES_DOCUMENTS: Final[str] = (
+    "It names documents in the text (\"Document 4\", \"Document [4]\") "
+    "instead of citing them; cite them as [4] after the statement, without "
+    "the word Document."
+)
 # A bracketed citation, and one naming a document in prose ("Document 4",
 # "Documents 1 and 2").
 _BRACKETS = re.compile(r"\[([^\[\]]{1,40})\]")
@@ -382,8 +395,8 @@ def section_prompt(
         + (f" — {template.description}" if template.description else "")
         + f"\n\nSection: {section.name}\nWhat it should say: "
         f"{section.guidance or section.name}\nLength: "
-        f"{_length(section)}\n\nNotes:\n{notes or '(no document says '
-        'anything about this)'}\n\nWrite only the section's content, "
+        f"{_length(section)}\n\nNotes:\n{notes or _NO_NOTES}\n\n"
+        "Write only the section's content, "
         "without its heading. When the notes say nothing about it, say so "
         "in one sentence."
         + (
@@ -392,16 +405,15 @@ def section_prompt(
         )
     )
     if logical:
-        user += (" Cite the physical sources using their existing [n] IDs."
-                 " G labels identify logical documents, not citations."
-                 " A shared supplement is not independent confirmation.")
+        user += _PHYSICAL_SOURCES
     return _SYSTEM, user
 
 
 def fix_prompt(
-    section: TemplateSection, content: str, problem: str
+    section: TemplateSection, content: str, problem: str, notes: str,
+    *, logical: bool = False,
 ) -> tuple[str, str]:
-    """Return the prompts fixing one section's length or form.
+    """Return the prompts fixing one problem of a section.
 
     Parameters
     ----------
@@ -410,23 +422,45 @@ def fix_prompt(
     content: str
         Its content as written.
     problem: str
-        What is wrong (``section_problem``).
+        What is wrong: its length or form, its citations, or documents it
+        leaves out.
+    notes: str
+        The notes the section was written from, as in ``section_prompt``.
+        Without them the model could only invent what a missing document
+        says, which document a statement rests on, or a longer text.
+    logical: bool
+        Distinguish group labels from physical evidence IDs.
 
     Returns
     -------
     tuple[str, str]
         System and user prompt asking for the content rewritten to fit,
-        keeping its facts and citations.
+        keeping its other facts and citations and adding only what the
+        notes say. A section that names documents already says which
+        ones, so the prompt leaves the notes out: the model would copy
+        their "[4] ..." form, with each citation before its statement.
 
     """
 
     user = (
         f"This report section has a problem: {problem}\nLength wanted: "
         f"{_length(section)}\n\nSection “{section.name}”:\n{content}\n\n"
-        "Rewrite it to fix that, keeping its facts and its citations of "
-        "documents, such as [2] or [1, 4], and adding nothing. Write only "
-        "the content."
     )
+    if problem == _NAMES_DOCUMENTS:
+        return _SYSTEM, user + (
+            "Rewrite it to fix that, keeping its facts and its citations of "
+            "documents, such as [2] or [1, 4], and adding nothing. Write "
+            "only the content."
+        )
+    user += (
+        f"Notes:\n{notes or _NO_NOTES}\n\n"
+        "Rewrite the section to fix that, and keep its other facts and "
+        "citations. Take whatever you add, and the numbers you cite, from "
+        "the notes; never add filler or anything the notes do not say. "
+        "Write only the content."
+    )
+    if logical:
+        user += _PHYSICAL_SOURCES
     return _SYSTEM, user
 
 
@@ -601,7 +635,8 @@ def citation_problem(
         A problem for the repair prompt: brackets that are not citations
         of existing documents ("[n1]", "[7]" of 5); documents named in
         prose ("Document 4", "Document [4]") instead of cited; or no
-        citation at all.
+        citation at all. Problems asking for a citation show no example
+        numbers, which the model would copy.
         ``""`` when the citations are valid.
 
     """
@@ -617,20 +652,16 @@ def citation_problem(
                     + f". Use only these read source IDs: {allowed}.")
         return (
             f"It has citations that are not document numbers from 1 to "
-            f"{documents}: {', '.join(dict.fromkeys(invalid))}. Cite "
-            "documents as [2] or [1, 4]."
+            f"{documents}: {', '.join(dict.fromkeys(invalid))}. Cite the "
+            "numbers of the notes these statements rest on instead."
         )
     if _DOCUMENT_WORDS.search(content):
-        return (
-            "It names documents in the text (\"Document 4\", \"Document "
-            "[4]\") instead of citing them; cite them as [4] after the "
-            "statement, without the word Document."
-        )
+        return _NAMES_DOCUMENTS
     if cite and not any(
         _cited(marker, documents) for marker in _BRACKETS.findall(content)
     ):
-        return "It cites no document; cite the documents each statement "\
-            "rests on, as [2] or [1, 4]."
+        return "It cites no document; after each statement, cite in "\
+            "brackets the numbers of the notes it rests on."
     return ""
 
 
@@ -1211,9 +1242,9 @@ def agreement_problem(
                 return (
                     f"“{shown}…” says documents agree or disagree but cites "
                     f"only [{cited[0]}]. An agreement or disagreement needs "
-                    "at least two documents in its citation, such as "
-                    "[1, 4]; describe what one document says without "
-                    "calling it an agreement, or leave it out."
+                    "at least two documents in its citation; describe what "
+                    "one document says without calling it an agreement, or "
+                    "leave it out."
                 )
     return ""
 

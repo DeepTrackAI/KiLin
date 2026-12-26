@@ -26,8 +26,8 @@ of re-implementing them.
    The citation and the reference items are copied by code: the model
    only chooses which reference entries fit, by number.
 5. Check each piece against its limit (``section_problem``) and ask the
-   model to fix exactly that problem; then check the whole report
-   (``check_report``).
+   model to fix exactly that problem; a rewrite that is too long is cut
+   back to its limit. Then check the whole report (``check_report``).
 6. Save it to ``outputs/<paper>_summary.md`` (never overwriting a file),
    where it is never indexed, and to a PDF next to it when the caller
    provides a PDF writer.
@@ -1450,10 +1450,10 @@ def _content(reply: str, section: TemplateSection) -> str:
     Returns
     -------
     str
-        The reply without leading blank lines or lines repeating the
-        section's name (as a heading, in bold, or with a colon). For a
-        labelled line, only the first remaining line, without a repeated
-        label.
+        The reply without leading blank lines, lines repeating the
+        section's name (as a heading, in bold, or with a colon), or the
+        name and a colon in front of the text. For a labelled line, only
+        the first remaining line, without a repeated label.
 
     """
 
@@ -1476,7 +1476,14 @@ def _content(reply: str, section: TemplateSection) -> str:
         )
         return line.strip()
 
-    return "\n".join(lines).strip()
+    # The report prints the heading, so a label would repeat it ("Controls
+    # and Quality Checks: Negative controls included ..."). Without a colon
+    # the name is part of a sentence ("Measurements and Analysis involved
+    # ...") and stays.
+    label = rf"(?:#+\s*)?(\**)\s*{re.escape(section.name)}\s*(?::\s*\1|\1\s*:)"
+    return re.sub(
+        rf"^(?:{label}\s*)+", "", "\n".join(lines).strip(), flags=re.I
+    )
 
 
 def summary_file_text(summary: str, source: Path) -> str:
@@ -2134,10 +2141,33 @@ def _write_section(
     tuple[str, list[str]]
         The content and the problems that were sent for fixing. Each fix
         names the exact problem; a section that is too short also gets the
-        notes, so it can grow with real content. A section still too long
-        after its fixes loses whole trailing sentences.
+        notes, so it can grow with real content. A rewrite that is too long
+        loses whole trailing sentences instead of being sent again, and so
+        does a draft that is too long when no fix is allowed.
 
     """
+
+    def fitted(text: str) -> str:
+        """Cut a section above its word limit back to it.
+
+        Parameters
+        ----------
+        text: str
+            The section's content.
+
+        Returns
+        -------
+        str
+            The content without the trailing sentences above the limit;
+            unchanged within the limits' tolerance.
+
+        """
+
+        if section.words and section_problem(section, text) and (
+            count_words(text) > section.words[1]
+        ):
+            return _trim_words(text, section.words[1])
+        return text
 
     context.progress(f"Writing {section.name}")
     system, prompt = section_prompt(template, section, name, notes, written)
@@ -2168,20 +2198,16 @@ def _write_section(
         system, prompt = fix_prompt(
             section, content, problem, notes if short else None
         )
-        content = _content(
+        # A longer rewrite often overshoots, with the added text at its end.
+        # Asked to shorten it, Qwen3-8B nearly always repeats it unchanged.
+        content = fitted(_content(
             context.ask_model(
                 context.instruct(system), prompt + coverage, None
             ), section
-        )
+        ))
         problem = section_problem(section, content)
 
-    if problem and section.words and (
-        count_words(content) > section.words[1]
-    ):
-        # Too long after its fixes: cut whole trailing sentences.
-        content = _trim_words(content, section.words[1])
-
-    return content, fixes
+    return fitted(content), fixes
 
 
 def _fill_references(
@@ -2432,34 +2458,32 @@ def _fit_total(
     list[tuple[str, str]]
         The sections, in the same order. While the total is over
         ``max_total_words``, the section furthest above the middle of its
-        word range loses its last sentence. Sections are never cut below
-        that middle; reference lists and one-line sections are left alone,
-        so the total can stay over the limit.
+        word range loses its last sentence. A section that would then be
+        outside its limits is passed over, as its last sentence can be
+        longer than what it has to spare. Reference lists and one-line
+        sections are left alone. The total can therefore stay over the
+        limit.
 
     """
 
-    limits = {s.name: s.words for s in template.sections if s.words}
+    prose = {s.name: s for s in template.sections if s.words}
     sections = dict(written)
-    total = sum(count_words(text) for text in sections.values())
-    while total > template.max_total_words:
-        over = [
-            (count_words(text) - sum(limits[name]) // 2, name)
-            for name, text in sections.items()
-            if name in limits
-            and count_words(text) > sum(limits[name]) // 2
-        ]
-        if not over:
+    while sum(map(count_words, sections.values())) > template.max_total_words:
+        spare = sorted((
+            (count_words(text) - sum(prose[name].words) // 2, name)
+            for name, text in sections.items() if name in prose
+        ), reverse=True)
+        for words, name in spare:
+            shorter = _trim_words(
+                sections[name], count_words(sections[name]) - 1
+            )
+            if words > 0 and shorter != sections[name] and (
+                section_problem(prose[name], shorter) is None
+            ):
+                sections[name] = shorter
+                break
+        else:
             break
-
-        _, name = max(over)
-        trimmed = _trim_words(
-            sections[name], count_words(sections[name]) - 1
-        )
-        if trimmed == sections[name]:
-            break
-
-        sections[name] = trimmed
-        total = sum(count_words(text) for text in sections.values())
 
     return [(name, sections[name]) for name, _ in written]
 

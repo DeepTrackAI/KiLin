@@ -279,6 +279,21 @@ failures, invalid citations and incomplete reading cannot be overridden
 by that approval. No invalid result is promoted to a validated report.
 Existing files remain untouched.
 
+## Section text
+
+The template supplies each heading. A reply that repeats the section's name
+loses the repetition, whether it is a heading, a line of its own or a label
+in front of the text ("Controls and Quality Checks: Negative controls
+included ..."). A sentence that starts with the name is kept.
+
+A section outside its word limits is rewritten, at most `REPAIR_ATTEMPTS`
+times; one that is too short also gets the reading notes. A rewrite above the
+maximum is not sent back: it loses whole trailing sentences until it fits.
+
+When the whole report exceeds the template's `max_words`, the sections with the
+most words to spare lose trailing sentences as well, as long as each stays
+within its own limits.
+
 ## Validation warnings
 
 The headline is checked immediately after each model call. The same

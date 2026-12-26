@@ -272,11 +272,15 @@ other documents continue.
   says nothing of "the scope of the collection") is represented by its
   title and its other notes, and the repair names those left out. A
   section with such a problem, or outside its limits, is rewritten up to
-  `REPAIR_ATTEMPTS` times. Then code writes documents still named in the
-  text as citations ("Document 1 and 4 both…" becomes "[1] and [4]
-  both…", only when every number is a document), removes brackets still
-  citing no document, and lists what remains wrong in the report's Check
-  list. In group reports unresolved source attribution after repair withholds
+  `REPAIR_ATTEMPTS` times. Each rewrite gets the notes the section was
+  written from, so what it adds and the numbers it cites come from them.
+  Only one that turns documents named in the text into citations gets the
+  section alone, which already has the numbers.
+  Then code writes documents still named in the text as citations
+  ("Document 1 and 4 both…" becomes "[1] and [4] both…", only when every
+  number is a document), removes brackets still citing no document, and
+  lists what remains wrong in the report's Check list. In group reports
+  unresolved source attribution after repair withholds
   that section rather than retaining a misleading physical citation. An
   agreement needs independent group evidence, and `all documents` coverage
   cannot be established by a shared supplement alone.
