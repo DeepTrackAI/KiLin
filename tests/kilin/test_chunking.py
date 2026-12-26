@@ -22,6 +22,7 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.chunking import Chunk, chunk_source_units
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources.sources import SourceUnit
 
 
@@ -212,6 +213,30 @@ class TestChunkContract(unittest.TestCase):
         )
         for chunk in one:
             self.assertRegex(chunk.identifier, r"\A[0-9a-f]{16}\Z")
+
+    def test_identifiers_of_earlier_versions_stay_valid(self) -> None:
+        """The same passage always gets the same identifier.
+
+        With other identifiers, every saved index would be out of date, and
+        every project would have to be prepared again.
+
+        """
+
+        section = make_unit(
+            "\u00dcber \u03b4\n", path="docs/a b.md", start_line=3, end_line=4,
+            kind="markdown_section", symbol=None, section="R\u00e4ume", cell=2,
+        )
+        page = replace(
+            make_unit("text", path="p.pdf", kind="pdf_page", symbol=None,
+                      section="Page 2"),
+            pdf_extraction=PdfPageExtraction(2, "native"),
+        )
+        self.assertEqual(
+            [chunk.identifier for chunk in chunk_source_units(
+                [section, page], count_tokens=len
+            )],
+            ["723023281cfbc61c", "1894d3859319b9ed"],
+        )
 
     def test_identifiers_include_text_and_provenance(self) -> None:
         """Changing any identity field produces a different identifier."""

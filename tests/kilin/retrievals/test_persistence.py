@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from kilin.chunking import Chunk
 from kilin.retrievals import persistence as rp
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
@@ -27,6 +28,7 @@ from kilin.retrievals.strategies.retrieval_lexical import (
     LexicalIndex,
     build_lexical_index,
 )
+from kilin.sources._extraction import PdfPageExtraction
 from tests.kilin.retrievals._support import chunk
 
 
@@ -114,6 +116,25 @@ class TestPersistentIndexes(_PersistentIndexFixtures):
                          ))
         with self.assertRaises(FrozenInstanceError):
             loaded.fingerprint = "changed"
+
+    def test_passages_of_notebooks_and_pdfs_keep_their_place(self) -> None:
+        """Cells, sections, and how a page was read come back unchanged.
+
+        """
+        chunks = [
+            Chunk("cell", Path("a.ipynb"), "x = 1", 1, 1, "notebook_code",
+                  None, "Setup", 4),
+            Chunk("page", Path("b.pdf"), "Some text", 1, 2, "pdf_page",
+                  None, "Page 2", None, PdfPageExtraction(
+                      2, "ocr", engine_version="3.10", model_id="m",
+                      render_dpi=200.0, confidence=0.9)),
+        ]
+        indexes = rp.prepare_persistent_indexes(
+            SemanticIndex(tuple(chunks), self.semantic.embeddings),
+            build_lexical_index(chunks), self.graph,
+        )
+        rp.save_indexes(indexes, self.target)
+        self.assertEqual(rp.load_indexes(self.target), indexes)
 
     def test_json_contains_expected_index_records(self) -> None:
         """Persist the chunks with the data of both searches.
@@ -743,6 +764,25 @@ class TestLoadedIndexValidation(_PersistentIndexFixtures):
 
 class TestPayloadIntegrity(_PersistentIndexFixtures):
     """Check canonical checksums, model provenance, and integrity."""
+
+    def test_indexes_of_earlier_versions_stay_valid(self) -> None:
+        """The same content always gives the same two digests.
+
+        In another form, no saved index would fit its digests any more, and
+        every project would have to be prepared again.
+
+        """
+
+        indexes = rp.prepare_persistent_indexes(
+            self.semantic,
+            LexicalIndex(tuple(self.chunks), ({"traps": 1.0}, {"é": 0.5}),
+                         {"traps": 1.5, "é": 2.0}),
+            self.graph, embedding_model_identity="model",
+        )
+        rp.save_indexes(indexes, self.target)
+        payload = json.loads(self.target.read_text(encoding="utf-8"))
+        self.assertEqual(payload["fingerprint"][:16], "27130a89d256e577")
+        self.assertEqual(payload["payload_sha256"][:16], "a0f61fb7d3adfc60")
 
     def test_canonical_checksum_ignores_json_key_and_whitespace_order(
         self,
