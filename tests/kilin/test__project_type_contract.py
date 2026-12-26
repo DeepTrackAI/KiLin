@@ -1,6 +1,6 @@
 """Verify project-type identifiers across configuration and core boundaries.
 
-Exercise clean prerelease schemas, relative source conventions, and an
+Exercise the names of the fields, the folder of the sources, and an
 isolated distribution containing no standard project-type definitions.
 Models are never loaded and the package under test is not edited.
 
@@ -110,7 +110,7 @@ class TestProjectTypeContract(unittest.TestCase):
                 self.assertFalse(
                     hasattr(project_type(type_id), "source_directory")
                 )
-        # The folder name is no longer a project-type setting.
+        # A type has no setting for the name of the folder.
         with TemporaryDirectory() as temporary:
             folder = Path(temporary)
             data = _type_data()

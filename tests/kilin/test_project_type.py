@@ -126,9 +126,9 @@ class TestProjectGenerationDefaults(ProjectTypeFixture):
 
 
 class TestConversationMemoryPolicy(ProjectTypeFixture):
-    """Validate the new schema without legacy fallback processing."""
+    """Validate the memory policy, which every type has to give in full."""
 
-    def test_minimal_new_schema_and_intent_defaults(self) -> None:
+    def test_minimal_policy_and_intent_defaults(self) -> None:
         """Memory and disliked history are distinct validated policies."""
 
         item = self._load("defaultmemory", _type_data())
@@ -144,7 +144,7 @@ class TestConversationMemoryPolicy(ProjectTypeFixture):
         self.assertIs(kilin.ConversationMemorySettings,
                       ConversationMemorySettings)
 
-    def test_required_settings_have_no_legacy_fallback(self) -> None:
+    def test_required_settings_have_no_default(self) -> None:
         """Old type documents cannot be loaded as the new format."""
 
         for index, removed in enumerate((

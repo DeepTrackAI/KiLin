@@ -72,9 +72,9 @@ class TestCompactContextDefinition(unittest.TestCase):
 
 
 class TestCompactContextSettings(ProjectBehaviorFixture):
-    """Check persisted sparse overrides, older callers and restore."""
+    """Check saved differences, incomplete edits, and restoring."""
 
-    def test_save_reopen_restore_and_legacy_editor(self):
+    def test_save_reopen_restore_and_incomplete_edit(self):
         from kilin.project_behavior import (
             PROJECT_BEHAVIOR_FILE,
             effective_project_type,

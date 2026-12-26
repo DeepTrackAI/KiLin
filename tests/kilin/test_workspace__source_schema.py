@@ -130,7 +130,7 @@ class TestSourceOwnershipSchema(unittest.TestCase):
                 target = payload if container == "manifest" else (
                     payload["sources"][0]
                 )
-                target["legacy"] = True
+                target["unknown"] = True
                 self._save(payload)
                 self._reject_at_boundaries("workspace source")
 

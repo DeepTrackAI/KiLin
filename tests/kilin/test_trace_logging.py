@@ -702,10 +702,8 @@ class TestTracePersistence(unittest.TestCase):
         )
         self.assertEqual(payload["event_count"], 3)
 
-    def test_reopen_preserves_prior_metadata_without_emitting_mode(
-        self,
-    ) -> None:
-        """Keep prior event metadata without emitting obsolete modes."""
+    def test_reopen_preserves_prior_metadata(self) -> None:
+        """Keep the details of an earlier run, and do not repeat them."""
         first = self._open()
         first.emit("custom.earlier", component="test")
         first.close()
@@ -746,7 +744,7 @@ class TestTracePersistence(unittest.TestCase):
         payload = _payload(self.path)
         conversation = payload["sessions"][CONVERSATION_SESSION_KEY]
         conversation["turns"]["turn_0042"] = {
-            "title": "Legacy", "stages": {}, "turn_id": "legacy"
+            "title": "Saved", "stages": {}, "turn_id": "saved"
         }
         conversation["operations"]["35_saved"] = {"event": {}}
         self.path.write_text(json.dumps(payload), encoding="utf-8")

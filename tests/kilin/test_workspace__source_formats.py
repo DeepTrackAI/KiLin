@@ -46,12 +46,12 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         with ZipFile(self.binary, "w") as archive:
             archive.writestr("ppt/slides/slide1.xml", "<slide/>")
 
-    def _project(self, *, legacy: bool = False):
-        """Build actual ownership records, optionally with legacy bytes."""
+    def _project(self, *, binary: bool = False):
+        """Create a project, optionally with a copy that cannot be read."""
 
-        files = [self.text, self.binary] if legacy else [self.text]
-        if legacy:
-            # Reproduce the old permissive importer only during setup.
+        files = [self.text, self.binary] if binary else [self.text]
+        if binary:
+            # An import refuses such a file, so its check is switched off.
             with patch.object(workspace, "_unsupported_format_reason",
                               return_value=None):
                 return workspace.prepare_sources_workspace(
@@ -135,9 +135,9 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
             )
 
     def test_existing_binary_is_preserved_and_excluded(self) -> None:
-        """Reopen an actual legacy import without rewriting its ownership."""
+        """Open a project with an unreadable copy without changing it."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         project = open_project(project.root)
         manifest = project.root / "sources.json"
         before = manifest.read_bytes()
@@ -206,10 +206,10 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         workspace.sync_project_sources(project, decisions={added: "import"})
         self.assertEqual(len(self._selection(project)["selected_files"]), 2)
 
-    def test_legacy_binary_version_is_preserved_but_not_indexed(self) -> None:
-        """Retain the archived bytes when a legacy source becomes readable."""
+    def test_binary_version_is_preserved_but_not_indexed(self) -> None:
+        """Retain the archived bytes when the original becomes readable."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         before = self.binary.read_bytes()
         self.binary.write_text("A readable text replacement.",
                                encoding="utf-8")
@@ -238,10 +238,10 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_repository_files(report)
 
-    def test_rebuild_reuse_and_trace_of_legacy_workspace(self) -> None:
+    def test_rebuild_reuse_and_trace_with_an_unreadable_copy(self) -> None:
         """Index only the remaining readable data with real RAG code."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         session = _session(project.root)
         session.project = project
         embedding = FakeEmbeddings()

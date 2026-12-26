@@ -27,7 +27,7 @@ class TestProjectTypeFields(ProjectTypeFixture):
 
     def test_conditional_prompts_parse_at_both_scopes(self):
         raw = _type_data()
-        base = self._load("legacy_conditional", raw)
+        base = self._load("unconditional", raw)
         self.assertEqual(base.conditional_prompts, ())
         self.assertEqual(base.intents["explain"].conditional_prompts, ())
         raw["conditional_prompts"] = {

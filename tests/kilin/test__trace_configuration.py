@@ -61,7 +61,7 @@ class TestConfigurationContent(unittest.TestCase):
                                      reference["project"])
         self.assertEqual(full, before)
 
-    def test_obsolete_reference_cannot_be_resolved(self):
+    def test_reference_under_another_name_is_refused(self):
         full = _configuration("original")
         reference = {"configuration_reference": {
             "sequence": 1, "sha256": "0" * 64,

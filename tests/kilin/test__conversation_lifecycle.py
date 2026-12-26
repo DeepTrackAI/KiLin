@@ -383,7 +383,7 @@ class TestCanonicalTracePersistence(unittest.TestCase):
                          ["01_conversation_renamed"])
         self.assertEqual(conversation_state(_read(self.path)), {})
 
-    def test_reject_obsolete_and_malformed_existing_files(self):
+    def test_reject_malformed_existing_files(self):
         canonical = {
             "sessions": {
                 CONVERSATION_SESSION_KEY: new_conversation_session(),
@@ -683,11 +683,11 @@ class TestConversationTraceSelection(unittest.TestCase):
     def test_reset_closed_session_does_not_touch_disk(self):
         session = _session(self.root, NullTraceLogger())
         session._closed = True
-        session.conversation_path.write_text("legacy", encoding="utf-8")
+        session.conversation_path.write_text("damaged", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "closed"):
             session.reset()
         self.assertEqual(
-            session.conversation_path.read_text(encoding="utf-8"), "legacy"
+            session.conversation_path.read_text(encoding="utf-8"), "damaged"
         )
 
     def test_grouped_state_survives_trace_restart(self):
