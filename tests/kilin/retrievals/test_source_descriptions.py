@@ -15,9 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.retrievals.source_descriptions import (
-    _description_mentions, described_sources,
-)
+from kilin.retrievals.source_descriptions import _description_mentions
 
 CARDS = {
     Path("mijalkov17braph.pdf"): {
@@ -41,10 +39,15 @@ CARDS = {
 
 
 def _names(question: str, cards=CARDS) -> list[str]:
-    return [path.name for path in described_sources(question, cards)]
+    """Return the files of the descriptions that fit one file only."""
+
+    found = [files for *_, files in _description_mentions(question, cards)]
+    return list(dict.fromkeys(
+        files[0].name for files in found if len(files) == 1
+    ))
 
 
-class TestDescribedSources(unittest.TestCase):
+class TestDescriptionMentions(unittest.TestCase):
 
     def test_year_and_title_words(self):
         cases = {

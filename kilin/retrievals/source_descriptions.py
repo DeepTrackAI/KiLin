@@ -2,10 +2,9 @@
 
 "The 2017 paper", "the BRAPH 2 paper", "the Smith paper" or "the earlier
 BRAPH framework" can describe indexed documents without naming their files.
-Source cards record each source's title, authors and year; ambiguous
-descriptions do not match.
-Explicit versioned names ("BRAPH 2", "BRAPH2") also resolve when a
-unique source-card title starts with that name.
+Source cards record each source's title, authors and year. Explicit versioned
+names ("BRAPH 2", "BRAPH2") also resolve when a source-card title starts with
+that name.
 
 Key Features
 ------------
@@ -23,7 +22,7 @@ Key Features
 
 - **No guessing**
 
-    Ambiguous or unmatched descriptions resolve to nothing.
+    A description keeps every source that it fits: none, one or several.
 
 - **Determiners, not pronouns**
 
@@ -33,9 +32,9 @@ Key Features
 Module Structure
 ----------------
 
-- ``described_sources``
+- ``_description_mentions``
 
-    Return unambiguous described or version-named sources.
+    Find the descriptions in a question, with the sources that each fits.
 
 Examples
 --------
@@ -44,8 +43,8 @@ Examples
 ...     Path("a.pdf"): {"title": "BRAPH: graph software", "year": "2017"},
 ...     Path("b.pdf"): {"title": "BRAPH 2: a framework", "year": "2026"},
 ... }
->>> described_sources("How does it compare with the 2017 paper?", cards)
-[PosixPath('a.pdf')]
+>>> _description_mentions("How does it compare with the 2017 paper?", cards)
+[(25, 39, (PosixPath('a.pdf'),))]
 
 """
 
@@ -59,7 +58,7 @@ from typing import Final
 from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 
-__all__ = ["described_sources"]
+__all__ = []
 
 _WORDS: Final = MESSAGES.document_names
 
@@ -81,38 +80,6 @@ _BETWEEN_AUTHORS: Final[re.Pattern[str]] = re.compile(
 _STEM_YEAR: Final[re.Pattern[str]] = re.compile(
     r"^[a-z]+(?P<year>\d{4}|\d{2})(?![0-9])"
 )
-
-
-def described_sources(
-    question: str, cards: Mapping[Path, Mapping[str, str]]
-) -> list[Path]:
-    """Return the sources a question describes by year or title.
-
-    Parameters
-    ----------
-    question: str
-        The user's question.
-    cards: Mapping[pathlib.Path, Mapping[str, str]]
-        For each source with a card, its metadata; ``title``, ``authors``
-        and ``year`` are used.
-
-    Returns
-    -------
-    list[pathlib.Path]
-        In question order, each uniquely matched source. Descriptions
-        match card years (or author-year stems), title words and authors,
-        with "earlier" or "newer" selecting a unique oldest or newest paper.
-        Versioned names can match a unique card-title prefix without a
-        document noun; joined and spaced version numbers are equivalent.
-        Uninformative descriptions ("the earlier paper") match nothing.
-
-    """
-
-    found: list[Path] = []
-    for _, _, candidates in _description_mentions(question, cards):
-        if len(candidates) == 1 and candidates[0] not in found:
-            found.append(candidates[0])
-    return found
 
 
 def _description_mentions(

@@ -36,7 +36,7 @@ from kilin.retrievals.source_cards.index import (
 from kilin.retrievals.source_cards.kinds.scientific_paper import (
     ScientificPaperKind,
 )
-from kilin.retrievals.source_descriptions import described_sources
+from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.retrievals.strategies.retrieval_semantic import SemanticResult
 from kilin.retrievals.strategies.retrieval_sources import source_first_search
@@ -261,9 +261,10 @@ class TestBibliographyEligibility(unittest.TestCase):
         self.assertEqual(search_source_cards(
             session.source_card_vectors, [1.0, 0.0], count=1,
         ), ())
-        self.assertEqual(described_sources("The 2020 paper", {
+        mentions = _description_mentions("The 2020 paper", {
             self.bib.path: {"title": "Memory", "year": "2020"},
-        }), [])
+        })
+        self.assertEqual([files for *_, files in mentions], [()])
         self.assertEqual(suggestion_files(self.chunks, prefer_code=False),
                          ("paper.pdf",))
         only = [self.bib, self.bbl]
