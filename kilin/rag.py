@@ -4711,9 +4711,9 @@ class RAGSession:
         selected = [name for name in selected if name in hashes]
         reader_options = ({"_on_unreadable": reject}
                           if on_unreadable is not None else {})
-        # A PDF can change its extracted representation without changing
-        # its physical bytes. Never reuse a pre-OCR or differently extracted
-        # PDF text entry, or chunks derived from it.
+        # The text of a file can change while its bytes do not, as when the
+        # pages of a PDF are recognized. An earlier text is not used then,
+        # and neither are the chunks that were made from it.
         pdf_names = _pdf_source_names(selected)
         if pdf_names and pdf_identity is None:
             pdf_identity = _pdf_text_cache_identity(pdf_ocr_mode)
@@ -4727,7 +4727,7 @@ class RAGSession:
             ):
                 continue
             reused[name] = _source_from_text_cache(Path(name), entry)
-        for name in pdf_names - reused.keys():
+        for name in set(selected) - reused.keys():
             cached_chunks.pop(Path(name), None)
         # Only files without reusable text are passed on to the reader.
         report = {
