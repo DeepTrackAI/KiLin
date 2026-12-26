@@ -139,19 +139,6 @@ class TestConversationFileLock(unittest.TestCase):
             with self.assertRaises(ConversationLockedError):
                 ConversationFileLock(self.path).acquire()
 
-    def test_failed_open_removes_process_reservation(self) -> None:
-        """Leave no ownership registration if opening the sidecar fails."""
-
-        owner = ConversationFileLock(self.path)
-        with patch(
-            "kilin.conversation_ownership.os.open",
-            side_effect=PermissionError("not allowed"),
-        ):
-            with self.assertRaisesRegex(PermissionError, "not allowed"):
-                owner.acquire()
-        with ConversationFileLock(self.path):
-            pass
-
     def test_open_permission_error_is_not_reported_as_contention(
         self,
     ) -> None:

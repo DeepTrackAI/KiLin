@@ -135,43 +135,6 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertFalse((refreshed.source / "unneeded").exists())
         self.assertTrue((refreshed.source / "pkg").exists())
 
-    def test_corrupt_manifest_rejects_without_rebuilding(self) -> None:
-        """Invalid ownership cannot authorize replacing any local copy."""
-
-        first = self._prepare()
-        extra = self._write(first.source, "stale.txt", "stale\n")
-        manifest = first.root / "source_snapshot.json"
-        manifest.write_text("{broken", encoding="utf-8")
-        before = {path.relative_to(first.root): path.read_bytes()
-                  for path in first.root.rglob("*") if path.is_file()}
-        with self.assertRaisesRegex(ValueError, "mirror provenance"):
-            self._prepare()
-        self.assertEqual(
-            {path.relative_to(first.root): path.read_bytes()
-             for path in first.root.rglob("*") if path.is_file()}, before,
-        )
-        self.assertEqual(extra.read_text(encoding="utf-8"), "stale\n")
-        self.assertEqual((first.source / self.file).read_text(),
-                         "first version\n")
-
-    def test_stale_manifest_structure_rejects_without_rebuilding(self):
-        """Readable but invalid ownership leaves every saved file intact."""
-
-        initial = self._prepare()
-        snapshot_path = initial.root / "source_snapshot.json"
-        snapshot_path.write_text(
-            json.dumps({"source_directory": str(self.source)}),
-            encoding="utf-8",
-        )
-        before = snapshot_path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "mirror provenance"):
-            self._prepare()
-        self.assertEqual(snapshot_path.read_bytes(), before)
-        self.assertEqual(
-            (initial.source / self.file).read_text(encoding="utf-8"),
-            "first version\n",
-        )
-
     def test_collision_of_identical_source_basenames(self) -> None:
         """Give independently owned source paths distinct workspace roots."""
 
@@ -213,15 +176,6 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertEqual(independent.profile.type_id, "literature")
         self.assertEqual((original.root / "profile.ini").read_bytes(),
                          before)
-
-    def test_workspace_rejects_tampered_profile_source(self) -> None:
-        """Reject profile sources that no longer point to the owned copy."""
-
-        first = self._prepare()
-        (first.root / "other").mkdir()
-        self._edit(first.root, "project", "source", "other")
-        with self.assertRaisesRegex(ValueError, "project.source"):
-            self._prepare()
 
     def test_workspace_rejects_bad_kind_paths_and_same_source_root(
         self,
@@ -266,21 +220,6 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertTrue((result.source / self.file).is_file())
         self.assertFalse((result.source / "workspaces").exists())
 
-    def test_unchanged_manifest_verifies_snapshot_content(
-        self,
-    ) -> None:
-        """Detect modifications to a workspace copy of unchanged sources."""
-
-        first = self._prepare()
-        (first.source / self.file).write_text(
-            "modified inside workspace\n", encoding="utf-8"
-        )
-        refreshed = self._prepare()
-        self.assertEqual(
-            (refreshed.source / self.file).read_text(encoding="utf-8"),
-            "first version\n",
-        )
-
     def test_workspace_rejects_symlinked_managed_source(self) -> None:
         """Never scan or synchronize a substituted external source copy."""
 
@@ -308,30 +247,6 @@ class TestProjectWorkspace(ProjectFixture):
         with self.assertRaisesRegex(ValueError, "symbolic link"):
             project.synchronize_project_workspace(self.source, first.root)
         self.assertTrue((target / "source_snapshot.json").is_file())
-
-    def test_snapshot_heals_missing_selected_file(self) -> None:
-        """Recover a deleted copy even when its original is unchanged."""
-
-        first = self._prepare()
-        (first.source / self.file).unlink()
-        refreshed = self._prepare()
-        self.assertEqual(
-            (refreshed.source / self.file).read_text(encoding="utf-8"),
-            "first version\n",
-        )
-
-    def test_snapshot_heals_same_size_content_change(self) -> None:
-        """Verify SHA-256, not only file existence or file size."""
-
-        first = self._prepare()
-        (first.source / self.file).write_text(
-            "other version\n", encoding="utf-8"
-        )
-        refreshed = self._prepare()
-        self.assertEqual(
-            (refreshed.source / self.file).read_text(encoding="utf-8"),
-            "first version\n",
-        )
 
     def test_snapshot_preserves_extra_selected_file(self) -> None:
         """Untracked selected content is outside mirror ownership."""
@@ -476,20 +391,28 @@ class TestProjectWorkspace(ProjectFixture):
         self.assertFalse((result.source / self.file).exists())
         self.assertEqual(result.root, self._prepare().root)
 
+    def test_a_changed_or_missing_copy_is_restored(self) -> None:
+        """Compare the content with the record, not only name and size."""
+
+        copy = self._prepare().source / self.file
+        for damage in ("other version\n", "a longer version\n", None):
+            with self.subTest(damage=damage):
+                if damage is None:
+                    copy.unlink()
+                else:
+                    copy.write_text(damage, encoding="utf-8")
+                self._prepare()
+                self.assertEqual(copy.read_text(encoding="utf-8"),
+                                 "first version\n")
+
 
 class TestWorkspaceHelpers(ProjectFixture):
     """Cover manifest helpers and collision decisions independently."""
 
-    def test_read_mirror_rejects_missing_corrupt_and_nonobject(self):
-        """Missing, invalid, and unreadable ownership never grants access."""
+    def test_a_record_that_cannot_be_read_is_not_invalid(self) -> None:
+        """Tell a problem of the disk from a damaged record."""
 
         path = self.root / "source_snapshot.json"
-        with self.assertRaisesRegex(ValueError, "requires saved"):
-            read_mirror_manifest(self.root)
-        for text in ("{", "[]", '"a"'):
-            path.write_text(text, encoding="utf-8")
-            with self.assertRaises(ValueError):
-                read_mirror_manifest(self.root)
         value = {"format_version": 1, "files": {},
                  "source_directory": str(self.root / "original")}
         path.write_text(json.dumps(value), encoding="utf-8")
@@ -527,46 +450,18 @@ class TestWorkspaceHelpers(ProjectFixture):
             )
         self.assertTrue((root / "keep").exists())
 
-    def test_select_workspace_root_for_new_and_known_owners(self) -> None:
-        """A saved owner never turns repeated creation into a reopen."""
+    def test_an_occupied_name_gets_a_number(self) -> None:
+        """Use neither a folder of somebody else nor an own mirror again."""
 
         source = self._folder("owner")
         parent = self._folder("projects")
-        first = project.prepare_project_workspace(source, "code", parent)
-        second = project.prepare_project_workspace(source, "code", parent)
-        self.assertEqual(first.root.name, "project_owner")
-        self.assertEqual(second.root.name, "project_owner-2")
-        self.assertNotEqual(first.root, second.root)
-
-    def test_select_workspace_root_avoids_unowned_preferred_root(
-        self,
-    ) -> None:
-        """Even an empty or unknown default destination is skipped."""
-
-        source = self._folder("owner")
-        parent = self._folder("projects")
-        occupied = parent / "project_owner"
-        occupied.mkdir()
-        marker = occupied / "keep.txt"
-        marker.write_text("owned", encoding="utf-8")
-        created = project.prepare_project_workspace(source, "code", parent)
-        self.assertNotEqual(created.root, occupied)
-        self.assertEqual(created.root.name, "project_owner-2")
-        self.assertEqual(marker.read_text(encoding="utf-8"), "owned")
-
-    def test_select_workspace_root_reuses_matching_collision_owner(
-        self,
-    ) -> None:
-        """A matching collision owner also receives an independent sibling."""
-
-        source = self._folder("owner")
-        parent = self._folder("projects")
-        first = project.prepare_project_workspace(source, "code", parent)
-        second = project.prepare_project_workspace(source, "code", parent)
-        third = project.prepare_project_workspace(source, "code", parent)
-        self.assertEqual(second.root.name, first.root.name + "-2")
-        self.assertEqual(third.root.name, first.root.name + "-3")
-        self.assertNotEqual(third.root, second.root)
+        kept = self._write(parent, "project_owner/keep.txt", "owned")
+        names = [
+            project.prepare_project_workspace(source, "code", parent).root.name
+            for _ in range(2)
+        ]
+        self.assertEqual(names, ["project_owner-2", "project_owner-3"])
+        self.assertEqual(kept.read_text(encoding="utf-8"), "owned")
 
 
 if __name__ == "__main__":

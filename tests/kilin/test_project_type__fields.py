@@ -285,57 +285,6 @@ class TestProjectTypeFields(ProjectTypeFixture):
                 with self.assertRaisesRegex(ValueError, field):
                     self._load(f"list{index}", data)
 
-    def test_extension_validation(self) -> None:
-        """Require a nonempty suffix list and preserve lowercase output."""
-
-        for index, values in enumerate(
-            ([], "py", ["py"], ["."], [".py", ""])
-        ):
-            with self.subTest(values=values):
-                data = _type_data()
-                data["extensions"] = values
-                with self.assertRaisesRegex(ValueError, "extensions|suffix"):
-                    self._load(f"suffix{index}", data)
-        data = _type_data()
-        data["extensions"] = [".PY", ".Md"]
-        self.assertEqual(
-            self._load("uppercase", data).extensions,
-            (".py", ".md"),
-        )
-
-    def test_extensions_use_repository_scanner_grammar(
-        self,
-    ) -> None:
-        """Reject wildcard patterns that the repository scanner rejects."""
-
-        data = _type_data()
-        data["extensions"] = [".py*"]
-        with self.assertRaisesRegex(ValueError, "suffix|extensions"):
-            self._load("wildcard", data)
-
-    def test_normalized_extension_duplicates_are_removed(self) -> None:
-        """Deduplicate equivalent suffixes using the scanner's grammar."""
-
-        data = _type_data()
-        data["extensions"] = [".PY", ".py", ".tar.GZ", ".TAR.gz"]
-        self.assertEqual(
-            self._load("deduplicated", data).extensions,
-            (".py", ".tar.gz"),
-        )
-
-    def test_invalid_literal_extension_patterns(self) -> None:
-        """Reject unsafe suffixes before scanning a project."""
-
-        for index, extension in enumerate((
-            ".py*", ".pdf?", ".py/file", ".py file", ".py\\ext",
-            ".", ".py!", ".py;",
-        )):
-            with self.subTest(extension=extension):
-                data = _type_data()
-                data["extensions"] = [extension]
-                with self.assertRaisesRegex(ValueError, "suffix"):
-                    self._load(f"unsafe-suffix{index}", data)
-
     def test_positive_file_size_requires_integer_not_boolean(self) -> None:
         """Do not interpret booleans or numeric strings as byte counts."""
 
@@ -587,6 +536,22 @@ class TestProjectTypeFields(ProjectTypeFixture):
                 data["generation"] = {field: value}
                 with self.assertRaisesRegex(ValueError, message):
                     self._load(f"badlimit{index}", data)
+
+    def test_extensions_are_checked_and_normalized(self) -> None:
+        """Take literal suffixes as the scanner does, and each one once."""
+
+        data = _type_data()
+        for index, values in enumerate((
+            [], "py", ["py"], ["."], [".py", ""], [".py*"], [".pdf?"],
+            [".py/file"], [".py\\file"], [".py file"], [".py!"], [".py;"],
+        )):
+            with self.subTest(values=values):
+                data["extensions"] = values
+                with self.assertRaisesRegex(ValueError, "extensions|suffix"):
+                    self._load(f"suffix{index}", data)
+        data["extensions"] = [".PY", ".Md", ".py", ".tar.GZ", ".TAR.gz"]
+        self.assertEqual(self._load("normalized", data).extensions,
+                         (".py", ".md", ".tar.gz"))
 
 
 if __name__ == "__main__":

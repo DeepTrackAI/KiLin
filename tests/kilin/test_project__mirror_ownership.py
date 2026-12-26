@@ -92,6 +92,8 @@ class TestMirrorOwnership(unittest.TestCase):
     def test_invalid_provenance_fields_preserve_all_saved_data(self):
         valid = read_mirror_manifest(self.mirror.root)
         invalid = [
+            "{broken", "[]", '"a"',
+            {"source_directory": str(self.original)},
             {key: value for key, value in valid.items()
              if key != "source_directory"},
             {**valid, "original": str(self.original)},
@@ -103,7 +105,9 @@ class TestMirrorOwnership(unittest.TestCase):
         ]
         for value in invalid:
             with self.subTest(value=value):
-                self.manifest.write_text(json.dumps(value))
+                self.manifest.write_text(
+                    value if isinstance(value, str) else json.dumps(value)
+                )
                 self.assert_rejected_unchanged("mirror|manifest")
 
     def test_unsafe_duplicate_or_overlapping_file_paths_are_rejected(self):

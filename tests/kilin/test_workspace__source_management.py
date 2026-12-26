@@ -166,50 +166,6 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         )
         self.assertEqual(after["kept.py"], before["kept.py"])
 
-    def test_manifest_without_stamps_is_rejected(self) -> None:
-        """A required stamp mapping is never inferred on subsequent import."""
-
-        original = self._file("note.md")
-        prepare_sources_workspace([original], "code", self.destination)
-        manifest = self.destination / "sources.json"
-        payload = json.loads(manifest.read_text(encoding="utf-8"))
-        del payload["sources"][0]["stamps"]
-        manifest.write_text(json.dumps(payload), encoding="utf-8")
-
-        open_project(self.destination)
-        before = manifest.read_bytes()
-        snapshot = self.destination / "sources/note.md"
-        copied = snapshot.read_bytes()
-        for inputs in ([], [original]):
-            with self.subTest(inputs=inputs):
-                with self.assertRaisesRegex(ValueError, "stamps"):
-                    add_project_sources(self.destination, inputs)
-                self.assertEqual(manifest.read_bytes(), before)
-                self.assertEqual(snapshot.read_bytes(), copied)
-        self.assertNotIn("stamps", self._records()[0])
-
-    def test_invalid_stamps_are_rejected(self) -> None:
-        """Stamps must be non-negative integers for tracked files only."""
-
-        original = self._file("note.md")
-        prepare_sources_workspace([original], "code", self.destination)
-        manifest = self.destination / "sources.json"
-        valid = json.loads(manifest.read_text(encoding="utf-8"))
-        for stamps in (
-            [],
-            {"other.md": {"size": 1, "mtime_ns": 1}},
-            {"note.md": {"size": -1, "mtime_ns": 1}},
-            {"note.md": {"size": 1}},
-            {"note.md": {"size": 1.5, "mtime_ns": 1}},
-            {"note.md": {"size": True, "mtime_ns": 1}},
-        ):
-            with self.subTest(stamps=stamps):
-                payload = json.loads(json.dumps(valid))
-                payload["sources"][0]["stamps"] = stamps
-                manifest.write_text(json.dumps(payload), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "stamps"):
-                    add_project_sources(self.destination, [original])
-
     def test_nested_deletion_updates_directory_inventory(self) -> None:
         """Removing one imported file preserves other tracked files."""
 

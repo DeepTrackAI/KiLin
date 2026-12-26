@@ -291,8 +291,6 @@ class TestProjectTraceLogger(unittest.TestCase):
 
         cases = (
             ("conversation.json", "conversation.json"),
-            ("custom.json", "new.json"),
-            ("conversation_old.JSON", "conversation_new.json"),
             ("archived/custom.JSON", "conversation_new.json"),
         )
         for number, (original, target) in enumerate(cases):

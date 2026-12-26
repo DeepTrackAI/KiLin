@@ -109,25 +109,13 @@ class TestProjectTrace(unittest.TestCase):
             self.counter.next()
         self.assertEqual(self.counter.path.read_bytes(), before)
 
-    def test_missing_counter_with_archived_trace(self):
-        """Archived events prevent sequence reuse after counter loss."""
-
-        archive = self.directory / "archived"
-        archive.mkdir()
-        trace = archive / "conversation_old.json"
-        trace.write_text(
-            json.dumps({"sequence_scope": "project"}), encoding="utf-8"
-        )
-        with self.assertRaisesRegex(OSError, "counter is missing"):
-            self.counter.next()
-        self.assertFalse(self.counter.path.exists())
-
     def test_missing_counter_recognizes_custom_trace_names(self):
         """Do not restart numbering for any supported managed JSON name."""
 
         names = (
             "conversation.json", "custom.json", "conversation_old.JSON",
-            "archived/custom.JSON", "../exports/custom.json",
+            "archived/conversation_old.json", "archived/custom.JSON",
+            "../exports/custom.json",
         )
         for number, name in enumerate(names):
             with self.subTest(name=name):

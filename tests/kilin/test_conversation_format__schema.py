@@ -374,6 +374,28 @@ class TestConversationStateSchema(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     fmt.validate_conversation_turn(turns[0])
 
+    def test_registration_values_are_checked(self):
+        identifiers = (
+            False, 123, [], {}, "", " ", "bad id", "bad/id", "bad\nline",
+            "_leading", "-leading", "name.with.dot",
+        )
+        for field, values in (
+            ("conversation_id", (None, *identifiers)),
+            ("parent_conversation_id", identifiers),
+            ("name", (None, False, 0, [], {}, "", "   ", "x" * 81)),
+            ("origin_checkpoint_id", (False, 2, [], {}, "")),
+            ("origin_turn_count", (False, True, -1, 1.5, "2", [], {})),
+            ("created_at_utc", (None, "2026-10-10")),
+            ("updated_at_utc", (None, "2026-10-10")),
+        ):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self._reject_unchanged(
+                        conversation_metadata(**{field: value})
+                    )
+        state = conversation_metadata(name="x" * 80, origin_turn_count=0)
+        self.assertIs(fmt.validate_conversation_state(state), state)
+
 
 class TestStrictConversationJson(unittest.TestCase):
     """Reject parser ambiguity before any reader chooses one interpretation."""

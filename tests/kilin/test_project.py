@@ -184,36 +184,6 @@ class TestProjectInitialization(ProjectFixture):
                         result.source, result.root / PROJECT_SOURCES_DIRECTORY
                     )
 
-    def test_existing_source_folders_require_canonical_layout(self) -> None:
-        """Reject retired source folders without moving any user data."""
-
-        for folder in ("documents", "repository", "original-name", "sources"):
-            with self.subTest(folder=folder):
-                directory = self._profile(f"saved-{folder}", source=folder)
-                paper = self._write(directory / folder, "a.md", "text")
-                before = {
-                    p.relative_to(directory): p.read_bytes()
-                    for p in directory.rglob("*") if p.is_file()
-                }
-                entries = sorted(str(p) for p in directory.rglob("*"))
-                if folder == "sources":
-                    opened = project.open_project(directory)
-                    self.assertEqual(opened.source, directory / "sources")
-                    self.assertEqual(opened.profile.source, "sources")
-                else:
-                    with self.assertRaisesRegex(ValueError, "project.source"):
-                        project.open_project(directory)
-                self.assertEqual(paper.read_text(encoding="utf-8"), "text")
-                self.assertEqual(
-                    before, {
-                        p.relative_to(directory): p.read_bytes()
-                        for p in directory.rglob("*") if p.is_file()
-                    },
-                )
-                self.assertEqual(
-                    entries, sorted(str(p) for p in directory.rglob("*"))
-                )
-
     def test_initialize_is_idempotent_and_preserves_existing_profile(
         self,
     ) -> None:
@@ -272,23 +242,27 @@ class TestProjectInitialization(ProjectFixture):
             project.open_project(directory)
 
     def test_open_rejects_noncanonical_source_spellings(self) -> None:
-        """A different path spelling cannot redirect the project source."""
+        """Neither another folder nor another spelling redirects a project."""
 
         source = self._folder("external")
-        external_file = self._write(source, "a.py", "external = True")
+        self._write(source, "a.py", "external = True")
         for index, value in enumerate((
-            ".", "./sources", "sources/", "sources/../sources",
+            "documents", ".", "./sources", "sources/", "sources/../sources",
             "Sources", "sources\\", str(source), "C:\\sources",
         )):
             with self.subTest(source=value):
                 directory = self._profile(f"invalid-{index}", source=value)
-                profile = directory / "profile.ini"
-                before = profile.read_bytes()
+                self._write(directory / "documents", "a.md", "text")
+                before = {
+                    path: path.read_bytes() if path.is_file() else None
+                    for path in self.root.rglob("*")
+                }
                 with self.assertRaisesRegex(ValueError, "project.source"):
                     project.open_project(directory)
-                self.assertEqual(profile.read_bytes(), before)
-                self.assertEqual(external_file.read_text(), "external = True")
-                self.assertFalse((source / "profile.ini").exists())
+                self.assertEqual(before, {
+                    path: path.read_bytes() if path.is_file() else None
+                    for path in self.root.rglob("*")
+                })
 
     def test_source_links_are_rejected_without_writes(self) -> None:
         """Resolve neither a symlink nor a junction as project sources."""

@@ -49,36 +49,6 @@ class TestProjectProfileValidation(ProjectFixture):
         with self.assertRaisesRegex(ValueError, "project.source"):
             replace(default, source="repository")
 
-    def test_direct_profile_requires_explicit_cjk_setting(self) -> None:
-        """Require the CJK field when constructing profiles directly."""
-
-        settings = asdict(project.default_project_profile("code"))
-        del settings["block_unrequested_cjk"]
-        with self.assertRaisesRegex(TypeError, "block_unrequested_cjk"):
-            project.ProjectProfile(**settings)
-        for value in (False, True):
-            with self.subTest(value=value):
-                profile = project.ProjectProfile(
-                    **settings, block_unrequested_cjk=value,
-                )
-                self.assertIs(profile.block_unrequested_cjk, value)
-
-    def test_direct_profile_requires_explicit_thinking_temperature(
-        self,
-    ) -> None:
-        """Require the thinking temperature even in direct construction."""
-
-        settings = asdict(project.default_project_profile("code"))
-        del settings["thinking_temperature"]
-        with self.assertRaisesRegex(TypeError, "thinking_temperature"):
-            project.ProjectProfile(**settings)
-        for value in (0.0, 1.25, 2.0):
-            with self.subTest(value=value):
-                profile = project.ProjectProfile(
-                    **settings, thinking_temperature=value,
-                )
-                self.assertEqual(profile.thinking_temperature, value)
-
     def test_missing_required_sections_and_options(self) -> None:
         """Identify missing INI keys using section-qualified errors."""
 
@@ -143,16 +113,6 @@ class TestProjectProfileValidation(ProjectFixture):
             with self.assertRaisesRegex(ValueError, error):
                 project.open_project(root)
 
-    def test_extensions_are_normalized_on_read(self) -> None:
-        """Strip whitespace and lowercase each configured source suffix."""
-
-        root = self._profile("extensions")
-        self._edit(root, "project", "extensions", " .PY, .Md,, ")
-        self.assertEqual(
-            project.open_project(root).profile.extensions,
-            (".py", ".md"),
-        )
-
     def test_invalid_chunk_sizing_rules(self) -> None:
         """Require positive chunks and bounded overlap."""
 
@@ -195,73 +155,20 @@ class TestProjectProfileValidation(ProjectFixture):
         parsed = project.open_project(root).profile
         self.assertFalse(parsed.allow_download)
         self.assertTrue(parsed.thinking)
-        for index, option in enumerate(("thinking", "allow_download")):
-            root = self._profile(f"badbool{index}")
-            section = "generation" if option == "thinking" else "models"
-            self._edit(root, section, option, "possibly")
-            with self.assertRaisesRegex(ValueError, "true or false"):
-                project.open_project(root)
-
-    def test_cjk_blocking_setting_is_required(self) -> None:
-        """Keep explicit true and false values; reject an absent flag."""
-
-        root = self._profile("cjk")
-        text = (root / "profile.ini").read_text(encoding="utf-8")
-        self.assertIn("block_unrequested_cjk = true", text)
-        self.assertTrue(
-            project.open_project(root).profile.block_unrequested_cjk
-        )
-        self._edit(root, "generation", "block_unrequested_cjk", "false")
-        self.assertFalse(
-            project.open_project(root).profile.block_unrequested_cjk
-        )
-        self._edit(root, "generation", "block_unrequested_cjk", None)
-        path = root / "profile.ini"
-        before = path.read_bytes()
-        for read in (
-            lambda: project.open_project(root),
-            lambda: project._read_project(root, require_registered_type=False),
-            lambda: project.configure_project(root, {"temperature": 0.4}),
+        for section, option in (
+            ("models", "allow_download"), ("generation", "thinking"),
+            ("generation", "block_unrequested_cjk"),
         ):
-            with self.subTest(read=read):
-                with self.assertRaisesRegex(
-                    ValueError, "generation.block_unrequested_cjk",
-                ):
-                    read()
-                self.assertEqual(path.read_bytes(), before)
-        self._edit(root, "generation", "block_unrequested_cjk", "possibly")
-        with self.assertRaisesRegex(ValueError, "true or false"):
-            project.open_project(root)
-
-    def test_generation_temperature_boundaries(self) -> None:
-        """Allow zero/positive temperatures and reject negative/invalid."""
-
-        for index, temperature in enumerate(("0", "0.125", "2")):
-            root = self._profile(f"tempvalid{index}")
-            self._edit(root, "generation", "temperature", temperature)
-            self.assertEqual(
-                project.open_project(root).profile.temperature,
-                float(temperature),
-            )
-        for index, (value, error) in enumerate((
-            ("-0.1", "cannot be negative"),
-            ("oops", "must be a number"),
-        )):
-            root = self._profile(f"tempbad{index}")
-            self._edit(root, "generation", "temperature", value)
-            with self.assertRaisesRegex(ValueError, error):
-                project.open_project(root)
-
-    def test_nonfinite_temperature_is_rejected(self) -> None:
-        """Reject NaN and infinity before initializing a chat backend."""
-
-        for index, value in enumerate((
-            "nan", "NaN", "inf", "+Infinity", "-inf",
-        )):
-            with self.subTest(value=value):
-                root = self._profile(f"nonfinite-temperature{index}")
-                self._edit(root, "generation", "temperature", value)
-                with self.assertRaisesRegex(ValueError, "must be finite"):
+            with self.subTest(option=option):
+                root = self._profile(f"wrong-{option}")
+                before = getattr(project.open_project(root).profile, option)
+                self._edit(root, section, option, str(not before).lower())
+                self.assertIs(
+                    getattr(project.open_project(root).profile, option),
+                    not before,
+                )
+                self._edit(root, section, option, "possibly")
+                with self.assertRaisesRegex(ValueError, "true or false"):
                     project.open_project(root)
 
     def test_invalid_extension_is_rejected_on_profile_read(self) -> None:
@@ -275,16 +182,6 @@ class TestProjectProfileValidation(ProjectFixture):
                 self._edit(root, "project", "extensions", extension)
                 with self.assertRaisesRegex(ValueError, "extensions"):
                     project.open_project(root)
-
-    def test_profile_extensions_normalize_and_deduplicate(self) -> None:
-        """Profiles use the same normalized suffixes as project types."""
-
-        root = self._profile("duplicate-extensions")
-        self._edit(root, "project", "extensions", ".PY, .py, .tar.GZ")
-        self.assertEqual(
-            project.open_project(root).profile.extensions,
-            (".py", ".tar.gz"),
-        )
 
     def test_max_new_tokens_accepts_none_or_positive_integer(self) -> None:
         """Parse optional generation limits without negative values."""
@@ -303,22 +200,6 @@ class TestProjectProfileValidation(ProjectFixture):
             self._edit(root, "generation", "max_new_tokens", raw)
             with self.assertRaisesRegex(ValueError, "positive or none"):
                 project.open_project(root)
-
-    def test_both_temperatures_end_at_two(self) -> None:
-        """Accept the largest value, and name the setting beyond it."""
-
-        for name in ("temperature", "thinking_temperature"):
-            with self.subTest(name=name):
-                root = self._profile(f"largest-{name}")
-                self._edit(root, "generation", name, "2")
-                self.assertEqual(
-                    getattr(project.open_project(root).profile, name), 2,
-                )
-                self._edit(root, "generation", name, "2.01")
-                with self.assertRaisesRegex(
-                    ValueError, f"generation.{name} must not exceed 2",
-                ):
-                    project.open_project(root)
 
     def test_direct_profile_checks_the_pdf_policy(self) -> None:
         """Construction refuses what the profile would refuse."""
@@ -342,6 +223,56 @@ class TestProjectProfileValidation(ProjectFixture):
         self._edit(root, "project", "type_id", "Not valid")
         with self.assertRaisesRegex(ValueError, "Invalid project.type_id"):
             project._read_project(root, require_registered_type=False)
+
+    def test_direct_profile_has_no_hidden_defaults(self) -> None:
+        """Two later settings must be given like all the others."""
+
+        settings = asdict(project.default_project_profile("code"))
+        for name in ("block_unrequested_cjk", "thinking_temperature"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(TypeError, name):
+                    project.ProjectProfile(**{
+                        key: value for key, value in settings.items()
+                        if key != name
+                    })
+
+    def test_extensions_are_normalized(self) -> None:
+        """Strip, use lower case, and keep each suffix once."""
+
+        root = self._profile("extensions")
+        self._edit(root, "project", "extensions",
+                   " .PY, .Md,, .py, .tar.GZ ")
+        self.assertEqual(
+            project.open_project(root).profile.extensions,
+            (".py", ".md", ".tar.gz"),
+        )
+
+    def test_temperatures_are_from_zero_to_two(self) -> None:
+        """Accept both ends, and say what is wrong beyond them."""
+
+        root = self._profile("temperatures")
+        for name in ("temperature", "thinking_temperature"):
+            for value in ("0", "0.125", "2"):
+                with self.subTest(name=name, value=value):
+                    self._edit(root, "generation", name, value)
+                    self.assertEqual(
+                        getattr(project.open_project(root).profile, name),
+                        float(value),
+                    )
+            for value, message in (
+                ("-0.1", "cannot be negative"),
+                ("2.01", "must not exceed 2"),
+                ("oops", "must be a number"),
+                ("NaN", "must be finite"), ("+Infinity", "must be finite"),
+                ("-inf", "must be finite"),
+            ):
+                with self.subTest(name=name, value=value):
+                    self._edit(root, "generation", name, value)
+                    with self.assertRaisesRegex(
+                        ValueError, f"generation.{name} {message}",
+                    ):
+                        project.open_project(root)
+            self._edit(root, "generation", name, "1")
 
 
 class TestConfigureProject(ProjectFixture):

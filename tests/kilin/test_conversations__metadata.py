@@ -52,19 +52,6 @@ class TestStoreMetadata(ConversationStoreFixture):
         self.assertEqual(self._state(item)["turns"], turns)
         self.assertEqual(self._state(item)["checkpoint_id"], "unchanged")
 
-    def test_touch_rejects_noncanonical_session_without_rewriting(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        payload = self._saved(path)
-        session = payload["sessions"].pop(CONVERSATION_SESSION_KEY)
-        payload["sessions"]["prior_conversation"] = session
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.store.touch(item.conversation_id)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(self.store.active(), item)
-
     def test_rename_name_limits(self):
         item = self.store.create()
         accepted = self.store.rename(item.conversation_id, "x" * 80)
@@ -114,39 +101,6 @@ class TestStoreMetadata(ConversationStoreFixture):
         self.assertEqual(self.store.active(), item)
         self.assertEqual(set(self.store.root.iterdir()), before)
 
-    def test_touch_rejects_corrupted_json_without_changing_registry(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        path.write_text("not json", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.store.touch(item.conversation_id)
-        self.assertEqual(self.store.active(), item)
-        self.assertEqual(path.read_text(encoding="utf-8"), "not json")
-
-    def test_touch_rejects_invalid_state_container(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        path.write_text(json.dumps({"sessions": []}), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            self.store.touch(item.conversation_id)
-        self.assertEqual(self.store.active(), item)
-
-    def test_touch_rejects_conflicting_canonical_slot_without_writing(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        payload = self._saved(path)
-        payload["sessions"][CONVERSATION_SESSION_KEY] = {
-            "category": "runtime", "important": "keep",
-        }
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        before = path.read_bytes()
-
-        with self.assertRaisesRegex(ValueError, "reserved session"):
-            self.store.touch(item.conversation_id)
-
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(self.store.active(), item)
-
     def test_touch_and_rename_persist_across_new_store(self):
         item = self.store.create()
         renamed = self.store.rename(item.conversation_id, "Reopened")
@@ -155,6 +109,34 @@ class TestStoreMetadata(ConversationStoreFixture):
         selected = reopened.ensure()
         self.assertEqual(selected.name, "Reopened")
         self.assertEqual(selected.conversation_id, item.conversation_id)
+
+    def test_a_damaged_file_is_refused_and_stays_as_it_is(self):
+        item = self.store.create()
+        path = self.store.state_path(item)
+        text = path.read_text(encoding="utf-8")
+        session = self._saved(path)["sessions"][CONVERSATION_SESSION_KEY]
+        count = '"origin_turn_count": null'
+        for damaged, message in (
+            ("not json", "invalid"),
+            (json.dumps({"sessions": []}), "invalid"),
+            (json.dumps({"sessions": {"other_key": session}}), "invalid"),
+            (json.dumps({"sessions": {CONVERSATION_SESSION_KEY: {
+                "category": "runtime", "important": "keep",
+            }}}), "reserved session"),
+            (text.replace(count, f'"origin_turn_count": 3, {count}'),
+             "Repeated keys"),
+        ):
+            path.write_text(damaged, encoding="utf-8")
+            for change in (
+                self.store.touch,
+                lambda identifier: self.store.rename(identifier, "Other"),
+            ):
+                with self.subTest(damaged=damaged[:60], change=change):
+                    with self.assertRaisesRegex(ValueError, message):
+                        change(item.conversation_id)
+                    self.assertEqual(path.read_text(encoding="utf-8"),
+                                     damaged)
+                    self.assertEqual(self.store.active(), item)
 
 
 class TestStoreFileOwnership(ConversationStoreFixture):

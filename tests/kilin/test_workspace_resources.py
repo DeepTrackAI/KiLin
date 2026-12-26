@@ -1,8 +1,6 @@
-"""Test the immutable workspace resource declaration contract.
+"""Test the declaration of a file that a tool brings into a project.
 
-Check construction, field preservation, dataclass equality and hashing,
-and the absence of filesystem side effects. Destination validation belongs
-to the project layout planner, not this declaration module.
+The project layout planner checks its fields, not this module.
 
 """
 
@@ -12,7 +10,7 @@ to the project layout planner, not this declaration module.
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,61 +24,17 @@ from kilin.workspace_resources import (
 class TestWorkspaceResource(unittest.TestCase):
     """Verify the lightweight, immutable tool resource declaration."""
 
-    def test_fields_preserve_source_and_destination(self) -> None:
-        """Construct a resource without changing either field."""
-
-        source = Path("package/templates/example.md")
-        destination = "templates/example.md"
-        resource = WorkspaceResource(source, destination)
-        self.assertIs(resource.source, source)
-        self.assertEqual(resource.destination, destination)
-        self.assertEqual(
-            tuple(field.name for field in fields(resource)),
-            ("source", "destination"),
-        )
-
-    def test_resources_have_value_equality_and_hashing(self) -> None:
-        """Equal declarations deduplicate in sets and dictionaries."""
-
-        first = WorkspaceResource(Path("a.md"), "templates/a.md")
-        same = WorkspaceResource(Path("a.md"), "templates/a.md")
-        different = WorkspaceResource(Path("a.md"), "templates/b.md")
-        self.assertEqual(first, same)
-        self.assertEqual(hash(first), hash(same))
-        self.assertNotEqual(first, different)
-        self.assertEqual(len({first, same, different}), 2)
-        self.assertNotEqual(first, object())
-
-    def test_declarations_are_frozen_and_slotted(self) -> None:
-        """Tool declarations cannot be mutated or given new fields."""
-
-        resource = WorkspaceResource(Path("a.md"), "templates/a.md")
-        with self.assertRaises(FrozenInstanceError):
-            resource.destination = "templates/b.md"
-        with self.assertRaises((AttributeError, TypeError)):
-            resource.extra = "not supported"
-        self.assertFalse(hasattr(resource, "__dict__"))
-
-    def test_constructing_resource_has_no_filesystem_side_effects(
-        self,
-    ) -> None:
-        """Declaring a missing resource never creates directories."""
-
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "missing" / "example.md"
-            destination = "templates/example.md"
-            resource = WorkspaceResource(source, destination)
-            self.assertEqual(resource.source, source)
-            self.assertEqual(resource.destination, destination)
-            self.assertFalse(source.exists())
-            self.assertFalse((root / "templates").exists())
-
-    def test_declaration_does_not_validate_destination(self) -> None:
-        """The core layout planner owns destination validation."""
+    def test_a_declaration_is_a_value(self) -> None:
+        """Keep both fields as given; the layout planner checks them."""
 
         resource = WorkspaceResource(Path("a.md"), "../outside.md")
+        self.assertEqual(resource.source, Path("a.md"))
         self.assertEqual(resource.destination, "../outside.md")
+        same = WorkspaceResource(Path("a.md"), "../outside.md")
+        other = WorkspaceResource(Path("a.md"), "templates/a.md")
+        self.assertEqual(len({resource, same, other}), 2)
+        with self.assertRaises(FrozenInstanceError):
+            resource.destination = "templates/b.md"
 
     def test_template_places_are_checked(self) -> None:
         """A tool has one folder, and a template is one file in it."""

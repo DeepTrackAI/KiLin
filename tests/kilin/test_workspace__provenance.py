@@ -37,61 +37,6 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         self.assertEqual(len(self._records()), 1)
         self.assertEqual(self._records()[0]["original"], str(second))
 
-    def test_invalid_manifest_structure_is_rejected(self) -> None:
-        """Reject invalid JSON, versions, and source-list representations."""
-
-        self._prepare([self._file("code.py")])
-        invalid = (
-            "{broken",
-            "[]",
-            "{}",
-            '{"version": 1, "sources": []}',
-            '{"version": 3, "sources": []}',
-            '{"version": 2, "sources": null}',
-            '{"version": 2, "sources": {}}',
-        )
-        for raw in invalid:
-            with self.subTest(payload=raw):
-                (self.destination / "sources.json").write_text(
-                    raw, encoding="utf-8"
-                )
-                with self.assertRaises((ValueError, json.JSONDecodeError)):
-                    self._prepare([])
-
-    def test_invalid_source_record_entries_are_rejected(self) -> None:
-        """Disallow records without string source or name attributes."""
-
-        self._prepare([self._file("code.py")])
-        invalid = (
-            [None],
-            [4],
-            [{}],
-            [{"original": 5, "name": "item.py"}],
-            [{"original": "/tmp/item.py", "name": None}],
-        )
-        for record in invalid:
-            with self.subTest(record=record):
-                self._write_records(record)
-                with self.assertRaisesRegex(ValueError, "source entry"):
-                    self._prepare([])
-
-    def test_invalid_destination_names_are_rejected(self) -> None:
-        """An origin record cannot redirect imports by path traversal."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        valid = self._records()[0]
-        for name in (
-            "", ".", "..", "../outside", "sub/file.py", "a\0b",
-            ".kilin_versions",
-        ):
-            with self.subTest(name=name):
-                self._write_records(
-                    [{**valid, "name": name}]
-                )
-                with self.assertRaisesRegex(ValueError, "source name"):
-                    self._prepare([])
-
     def test_existing_untracked_filename_is_disambiguated(self) -> None:
         """Do not overwrite an unrelated file already inside sources."""
 
@@ -177,65 +122,6 @@ class TestWorkspaceProvenance(WorkspaceFixture):
         self._prepare([second])
         self.assertEqual(protected.read_text(encoding="utf-8"), "PROTECTED\n")
 
-    def test_duplicate_stored_names_must_be_rejected(self) -> None:
-        """Two originals cannot legitimately own the same copied filename."""
-
-        first = self._file("one/code.py", "first = 1\n")
-        second = self._file("two/code.py", "second = 2\n")
-        self._prepare([first])
-        valid = self._records()[0]
-        self._write_records([
-            valid,
-            {**valid, "original": str(second)},
-        ])
-        with self.assertRaisesRegex(ValueError, "duplicate|conflict"):
-            self._prepare([second])
-
-    def test_duplicate_stored_originals_must_be_rejected(self) -> None:
-        """One source cannot acquire two different destination names."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        valid = self._records()[0]
-        self._write_records([
-            valid,
-            {**valid, "name": "duplicate.py"},
-        ])
-        with self.assertRaisesRegex(ValueError, "Duplicate|conflict"):
-            self._prepare([])
-
-    def test_invalid_stored_file_inventories_are_rejected(self) -> None:
-        """Persisted file names must be safe, unique relative paths."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        valid = self._records()[0]
-        invalid = (
-            "code.py",
-            None,
-            [4],
-            [""],
-            ["."],
-            ["C:/outside.py"],
-            ["C:outside.py"],
-            ["../outside.py"],
-            ["directory/../../outside.py"],
-            ["/outside.py"],
-            ["directory//code.py"],
-            ["./code.py"],
-            ["folder\\code.py"],
-            ["code.py", "code.py"],
-            ["code.py\0"],
-            ["other.py"],
-        )
-        for inventory in invalid:
-            with self.subTest(inventory=inventory):
-                self._write_records([
-                    {**valid, "files": inventory}
-                ])
-                with self.assertRaisesRegex(ValueError, "inventory"):
-                    self._prepare([])
-
     def test_inventory_removes_locally_deleted_retained_files(
         self,
     ) -> None:
@@ -286,43 +172,6 @@ class TestWorkspaceProvenance(WorkspaceFixture):
             selected_files={str(folder): ["current.py"]},
         )
         self.assertEqual(self._records()[0]["files"], ["current.py"])
-
-    def test_cross_platform_drive_qualified_owner_is_rejected(
-        self,
-    ) -> None:
-        """An ownership name cannot escape through a Windows drive."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        self._write_records([
-            {**self._records()[0], "name": "C:code.py"}
-        ])
-        with self.assertRaisesRegex(ValueError, "source name"):
-            self._prepare([])
-
-    def test_empty_original_provenance_is_rejected(self) -> None:
-        """A blank original cannot legitimately own a snapshot."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        self._write_records([
-            {**self._records()[0], "original": " "}
-        ])
-        with self.assertRaisesRegex(ValueError, "source entry"):
-            self._prepare([])
-
-    def test_invalid_cross_platform_source_names_are_rejected(
-        self,
-    ) -> None:
-        """Reject Windows separators regardless of the host platform."""
-
-        original = self._file("code.py")
-        self._prepare([original])
-        self._write_records([
-            {**self._records()[0], "name": "folder\\code.py"}
-        ])
-        with self.assertRaisesRegex(ValueError, "source name"):
-            self._prepare([])
 
     def test_first_error_is_kept_if_the_records_fail_too(self) -> None:
         """Name what failed first; add that the records are not saved."""

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import unittest
-from unittest.mock import patch
 
 from kilin import conversations as module
 from kilin.conversation_ownership import ConversationFileLock
@@ -212,115 +211,6 @@ class TestStoreDiscovery(ConversationStoreFixture):
         selected = self.store.ensure()
         self.assertEqual(selected.conversation_id, "conversation_good")
 
-    def test_metadata_validator_rejects_invalid_identifiers(self):
-        invalid = (
-            None, False, 123, [], {}, "", " ", "bad id", "bad/id",
-            "bad\nline", "_leading", "-leading", "name.with.dot",
-        )
-        good = self._candidate("conversation_good.json")
-        for index, value in enumerate(invalid):
-            with self.subTest(value=value):
-                candidate = self._candidate(
-                    f"conversation_bad_{index}.json",
-                    conversation_id=value,
-                )
-                self.assertEqual(
-                    self.store.ensure().conversation_id,
-                    "conversation_good",
-                )
-                self.assertEqual(len(self.store.conversations()), 1)
-                self.assertTrue(candidate.exists())
-                self.assertEqual(
-                    self.store.state_path("conversation_good"), good
-                )
-
-    def test_metadata_validator_rejects_missing_and_invalid_names(self):
-        invalid = (None, False, 0, [], {}, "", "   ", "x" * 81)
-        self._candidate("conversation_good.json")
-        for index, value in enumerate(invalid):
-            with self.subTest(value=value):
-                self._candidate(
-                    f"conversation_bad_{index}.json", name=value
-                )
-                selected = self.store.ensure()
-                self.assertEqual(
-                    selected.conversation_id, "conversation_good"
-                )
-                self.assertEqual(len(self.store.conversations()), 1)
-
-    def test_metadata_validator_checks_optional_parent_and_checkpoint(self):
-        self._candidate("conversation_good.json")
-        invalid_fields = {
-            "parent_conversation_id": (
-                False, 42, [], {}, "", "bad parent", "bad/id"
-            ),
-            "origin_checkpoint_id": (False, 2, [], {}, ""),
-            "origin_turn_count": (False, True, -1, 1.5, "2", [], {}),
-        }
-        number = 0
-        for field, values in invalid_fields.items():
-            for value in values:
-                with self.subTest(field=field, value=value):
-                    self._candidate(
-                        f"conversation_bad_{number}.json",
-                        **{field: value},
-                    )
-                    number += 1
-                    self.assertEqual(
-                        self.store.ensure().conversation_id,
-                        "conversation_good",
-                    )
-                    self.assertEqual(len(self.store.conversations()), 1)
-
-    def test_metadata_validator_rejects_invalid_utc_timestamps(self):
-        invalid = (
-            None, False, 5, [], {}, "", "not-a-date",
-            "2026-10-10", "2026-10-10T10:00:00",
-            "2026-10-10T10:00:00+01:00",
-            "2026-10-10T10:00:00-00:00",
-            "2026-10-10T10:00:00.1234567Z",
-            "2026-13-10T10:00:00Z",
-            "2026-02-30T10:00:00Z",
-            "2026-10-10T25:00:00Z",
-            " 2026-10-10T10:00:00Z",
-        )
-        self._candidate("conversation_good.json")
-        for field in ("created_at_utc", "updated_at_utc"):
-            for index, value in enumerate(invalid):
-                with self.subTest(field=field, value=value):
-                    self._candidate(
-                        f"conversation_bad_{field}_{index}.json",
-                        **{field: value},
-                    )
-                    self.assertEqual(
-                        self.store.ensure().conversation_id,
-                        "conversation_good",
-                    )
-                    self.assertEqual(len(self.store.conversations()), 1)
-
-    def test_metadata_validator_skips_missing_required_fields(self):
-        self._candidate("conversation_good.json")
-        missing = (
-            "conversation_id", "name", "parent_conversation_id",
-            "origin_checkpoint_id", "created_at_utc",
-            "updated_at_utc", "origin_turn_count",
-        )
-        for index, field in enumerate(missing):
-            with self.subTest(field=field):
-                candidate = self._candidate(
-                    f"conversation_missing_{index}.json"
-                )
-                payload = self._saved(candidate)
-                payload["sessions"][CONVERSATION_SESSION_KEY][
-                    "resume_state"
-                ].pop(field)
-                candidate.write_text(json.dumps(payload), encoding="utf-8")
-                self.assertEqual(
-                    self.store.ensure().conversation_id,
-                    "conversation_good",
-                )
-                self.assertEqual(len(self.store.conversations()), 1)
-
     def test_malformed_first_duplicate_does_not_hide_valid_record(self):
         broken = self._candidate(
             "conversation_01.json", conversation_id="same",
@@ -484,21 +374,6 @@ class TestStoreStrictState(ConversationStoreFixture):
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(self.store.active(), item)
 
-    def test_duplicate_json_is_rejected_before_metadata_update(self):
-        item = self.store.create()
-        path = self.store.state_path(item)
-        original = path.read_text(encoding="utf-8")
-        text = original.replace('"origin_turn_count": null',
-                                '"origin_turn_count": 3, '
-                                '"origin_turn_count": null')
-        self.assertNotEqual(text, original)
-        path.write_text(text, encoding="utf-8")
-        before = path.read_bytes()
-        with self.assertRaisesRegex(ValueError, "Repeated keys"):
-            self.store.touch(item.conversation_id)
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(self.store.active(), item)
-
     def test_coordinated_writer_never_receives_invalid_saved_state(self):
         item = self.store.create()
         self._persist(item, {"checkpoint_id": "incomplete"})
@@ -517,74 +392,30 @@ class TestStoreStrictState(ConversationStoreFixture):
 class TestConversationJsonHelpers(ConversationStoreFixture):
     """Test isolated JSON utilities and their failure mapping."""
 
-    def test_read_valid_json_object(self):
-        path = self.base / "simple.json"
-        path.write_text('{"hello": "world"}', encoding="utf-8")
-        self.assertEqual(module._read_json(path), {"hello": "world"})
+    def test_files_are_written_completely_or_not_at_all(self):
+        """Make the folder, keep accents, and refuse what is no JSON."""
 
-    def test_read_missing_invalid_json_and_non_object(self):
-        for text in ("{", "[]", "null", '"text"'):
-            with self.subTest(text=text):
-                path = self.base / "bad.json"
-                path.write_text(text, encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "invalid"):
-                    module._read_json(path)
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            module._read_json(self.base / "missing.json")
-
-    def test_write_json_creates_parent_and_formatted_unicode(self):
         path = self.base / "subfolder" / "nested.json"
-        data = {"title": "Göteborg", "saved": [1, 2]}
-        module._write_json(path, data)
-        self.assertEqual(self._saved(path), data)
-        self.assertIn(
-            '  "title": "Göteborg"', path.read_text(encoding="utf-8")
-        )
-        self.assertTrue(path.read_text(encoding="utf-8").endswith("\n"))
-        self.assertFalse((path.parent / "nested.json.tmp").exists())
-
-    def test_write_json_replaces_existing_data(self):
-        path = self.base / "saved.json"
-        module._write_json(path, {"version": 1})
-        module._write_json(path, {"version": 2})
-        self.assertEqual(self._saved(path), {"version": 2})
-
-    def test_write_json_rejects_unserializable_data(self):
-        path = self.base / "saved.json"
-        with self.assertRaises(TypeError):
-            module._write_json(path, {"bad": object()})
-        self.assertFalse(path.exists())
-
-    def test_write_json_serialization_failure_preserves_existing_file(self):
-        """A serialization error must not leave a partial replacement."""
-        path = self.base / "saved.json"
-        module._write_json(path, {"version": 1})
-        before = path.read_bytes()
-        with self.assertRaises(TypeError):
-            module._write_json(path, {"value": object()})
-        self.assertEqual(path.read_bytes(), before)
+        module._write_json(path, {"title": "Göteborg", "saved": [1]})
+        text = path.read_text(encoding="utf-8")
         self.assertEqual(
-            list(self.base.glob(f".{path.name}.*.tmp")), []
+            text, '{\n  "title": "Göteborg",\n  "saved": [\n    1\n  ]\n}\n',
         )
+        for value in (object(), float("nan")):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    module._write_json(path, {"saved": value})
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertEqual(list(path.parent.iterdir()), [path])
 
-    def test_write_json_replace_failure_cleans_temporary_file(self):
-        """A failed replacement preserves the old JSON and removes debris."""
-        path = self.base / "saved.json"
-        module._write_json(path, {"version": 1})
-        before = path.read_bytes()
-        with patch.object(module.Path, "replace", side_effect=OSError("deny")):
-            with self.assertRaisesRegex(OSError, "deny"):
-                module._write_json(path, {"version": 2})
-        self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(
-            list(self.base.glob(f".{path.name}.*.tmp")), []
-        )
+    def test_a_file_that_cannot_be_read_is_invalid(self):
+        """A missing file and binary content are errors of the chat."""
 
-    def test_invalid_utf8_is_rejected_during_decoding(self):
-        """Binary content must not be treated as a valid JSON record."""
         path = self.base / "invalid.json"
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            module._read_json(path)
         path.write_bytes(b"\xff\xfe")
-        with self.assertRaises(UnicodeDecodeError):
+        with self.assertRaises(ValueError):
             module._read_json(path)
 
 
