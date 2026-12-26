@@ -1,4 +1,4 @@
-"""Provide minimal comparison reports and trace events for analysis tests.
+"""Provide minimal reports, recordings and trace events without files.
 
 Each constructor supplies independent data for metric and diagnostic tests
 without reading or modifying recorded experimental results.
@@ -6,6 +6,7 @@ without reading or modifying recorded experimental results.
 """
 
 from copy import deepcopy
+from types import SimpleNamespace
 
 from kilin.system_testing.traces import TraceEvent
 
@@ -29,3 +30,24 @@ def _event(sequence, kind, details, *, exact=None, duration=None):
         metadata["duration_ms"] = duration
     return TraceEvent("trace.json", str(sequence), metadata, details,
                       exact or {})
+
+
+def recording(workspace, kinds, *, valid=True):
+    """Construct a minimal validated-report double for policy tests."""
+    ops, events = [], []
+    for i, kind in enumerate(kinds, 1):
+        request = {"reason": "resume"} if kind == "open_project" else {}
+        ops.append(SimpleNamespace(kind=kind, request=request,
+                                   status="completed", start_sequence=i,
+                                   end_sequence=i))
+        events.append(SimpleNamespace(sequence=i, event_type=kind,
+                                      path="project.json", metadata={},
+                                      details={}, exact_content=None))
+
+    def check():
+        if not valid:
+            raise ValueError("Invalid recording")
+
+    return SimpleNamespace(workspace=workspace.resolve(), valid=valid,
+                           event_count=len(events), events=events,
+                           operations=ops, raise_for_errors=check)
