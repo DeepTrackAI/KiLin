@@ -49,7 +49,15 @@ class TestOutputCheck(unittest.TestCase):
                 expected=expected, template="popular_science_summary",
                 require_valid=True)
 
-        self.assertFalse(any(s.startswith("REVIEW:") for s in check(summary)))
+        self.assertEqual(check(summary), [
+            f"Q02: verified generate_paper_summary output {expected}.",
+            "Q02: no PDF output reported (Markdown checked)."])
+        pdf = "outputs/paper_summary.pdf"
+        self.assertEqual(check({**summary, "saved_pdf": pdf})[1],
+                         "REVIEW: Q02: reported PDF is missing.")
+        (self.original / pdf).write_bytes(b"%PDF")
+        self.assertEqual(check({**summary, "saved_pdf": pdf})[1],
+                         f"Q02: verified reported PDF file {pdf}.")
         for change in (dict(valid=False), dict(status="incomplete"),
                        dict(name="writing_check"), dict(saved=None),
                        dict(template="other")):

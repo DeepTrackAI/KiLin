@@ -31,17 +31,6 @@ from tests.kilin.system_testing._replay_support import (
 class TestExperiment(ExperimentFixture):
     """Validate producer output rather than a hand-invented trace schema."""
 
-    def assertInvalid(self, code, experiment=None):
-        experiment = experiment or self.experiment
-        report = experiment.validate()
-        self.assertFalse(report.valid)
-        self.assertIn(code, {issue.code for issue in report.issues},
-                      report.issues)
-        with self.assertRaises(InvalidRecordingError) as raised:
-            experiment.timeline()
-        self.assertFalse(raised.exception.report.valid)
-        return report
-
     def test_complete_reference_and_read_only_inspection(self):
         self.fixture._record_complete_lifecycle()
         before = _snapshot(self.root)
@@ -706,22 +695,6 @@ class TestExperiment(ExperimentFixture):
         except OSError:
             self.skipTest("Symbolic links are unavailable.")
         self.assertInvalid("source.link")
-
-    def _change(self, path, event_type, change):
-        data = json.loads(path.read_text(encoding="utf-8"))
-
-        def visit(value):
-            if isinstance(value, dict):
-                if value.get("event", {}).get("event_type") == event_type:
-                    change(value)
-                    return True
-                return any(visit(child) for child in value.values())
-            if isinstance(value, list):
-                return any(visit(child) for child in value)
-            return False
-
-        self.assertTrue(visit(data), event_type)
-        path.write_text(json.dumps(data), encoding="utf-8")
 
 
 if __name__ == "__main__":

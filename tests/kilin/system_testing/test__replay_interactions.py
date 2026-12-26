@@ -131,6 +131,47 @@ class TestDiagnosticInteractionReplay(unittest.TestCase):
         (_, old, _), = replay.differences
         self.assertEqual(len(old), 2)
 
+    def test_recorded_approval_counts_for_the_same_plan(self):
+        """Allow other estimates of local work, and no other meaning."""
+        for operation, choice, changes, reason in (
+            ("model", "continue", {"items": 5, "batches": 3}, None),
+            ("model", "continue", {"scope": "one file"}, "plan"),
+            ("model", "quick", {"quick_label": "Other"},
+             "Quick-plan meaning changed"),
+            ("network", "continue", {"items": 5},
+             "Network approval scope changed"),
+        ):
+            with self.subTest(operation=operation, changes=changes):
+                replay = InteractionReplay()
+                replay.begin(self.recorded_plan(operation, choice))
+                replay.observe({"event": "answer_phase",
+                                "plan": {**self.plan(operation), **changes}})
+                if reason is not None:
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        replay.read_command()
+                    # A question that failed stays failed.
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        replay.finish()
+                    continue
+                self.assertEqual(replay.read_command(), {
+                    "action": "plan_choice", "choice": "continue"})
+                replay.finish()
+                self.assertEqual(replay.differences, [
+                    ("plan.items", 4, 5), ("plan.batches", 2, 3)])
+
+    def test_two_prompts_at_a_time_and_an_unanswered_one(self):
+        """Stop where the order of prompts and responses is unclear."""
+        replay = InteractionReplay()
+        prompt = {"event": "answer_phase", "plan": self.plan()}
+        replay.begin(self.recorded_plan())
+        replay.observe(prompt)
+        with self.assertRaisesRegex(RuntimeError, "not reproduced"):
+            replay.finish()
+        replay.begin(self.recorded_plan())
+        replay.observe(prompt)
+        with self.assertRaisesRegex(RuntimeError, "Overlapping"):
+            replay.observe(prompt)
+
     def test_unmatched_network_and_option_remain_strict(self):
         """Never infer network approval or an arbitrary option."""
         for field, prompt in (("plan", self.plan("network")),

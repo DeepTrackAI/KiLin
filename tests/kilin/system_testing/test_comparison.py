@@ -4,11 +4,14 @@
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
 import json
 import re
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from kilin import project, rag
 from kilin.answering import RouteDecision
@@ -112,6 +115,50 @@ class TestComparison(unittest.TestCase):
                          "failed")
         self.assertIsNone(result.data["summary"]["embedding_cosine"]["mean"])
         self.assertIn("Not cached", result.markdown())
+
+    def test_wrong_requests_are_refused(self):
+        self.engine.close()
+        file = self.target.with_name("file")
+        file.write_text("", encoding="utf-8")
+        for destination, options, reason in (
+            (None, {"embedding_model": " "}, "Choose an explicit embedding"),
+            (None, {"embedding_backend": "cloud"}, "embedding backend"),
+            (None, {"embedding_revision": 1}, "model revision"),
+            (None, {"embedding_revision": "main"},
+             "requires an evaluation model"),
+            (" ", {}, "Choose a replay workspace"),
+            (self.experiment.workspace, {}, "separate sibling"),
+            (self.target / "inner", {}, "separate sibling"),
+            (file, {}, "must be directories"),
+        ):
+            with self.subTest(destination=destination, options=options):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.experiment.compare(destination, **options)
+
+    def test_report_is_displayed_in_a_notebook_and_printed_elsewhere(self):
+        self.engine.close()
+        comparison = self.experiment.compare()
+        notebook = SimpleNamespace(
+            Markdown=lambda text: ("markdown", text), display=Mock())
+        for modules, displayed in (
+            ({"IPython": SimpleNamespace(get_ipython=lambda: object()),
+              "IPython.display": notebook}, True),
+            ({"IPython": SimpleNamespace(get_ipython=lambda: None),
+              "IPython.display": notebook}, False),
+            ({"IPython": None}, False),
+        ):
+            with self.subTest(modules=modules):
+                notebook.display.reset_mock()
+                with (patch.dict("sys.modules", modules),
+                      redirect_stdout(StringIO()) as output):
+                    comparison.display()
+                self.assertEqual(
+                    output.getvalue(),
+                    "" if displayed else comparison.markdown() + "\n")
+                self.assertEqual(
+                    notebook.display.call_args_list,
+                    [call(("markdown", comparison.markdown()))]
+                    if displayed else [])
 
     def test_failed_partial_replay_has_diagnostics_not_fabricated_pairs(self):
         self.fixture.fixture._ask("First")

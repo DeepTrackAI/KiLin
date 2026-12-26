@@ -124,6 +124,50 @@ class TestGeneration(unittest.TestCase):
         self.assertEqual(second["question"], first["question"])
         self.assertEqual(second["hints"], ["Expected text: unseen-term"])
 
+    def test_recipe_moves_the_project_and_opens_it_again(self):
+        fixture = replay_fixtures.ReplayFixture()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+
+        def record(recorder):
+            recorder.open()
+            recorder.ask("Q01", "What is saved?")
+            chat = recorder.active_id()
+            recorder.rename()
+            self.assertEqual(recorder.directory, self.staged.with_name(
+                "recipe_relocated_recording"))
+            self.assertFalse(self.staged.exists())
+            recorder.engine.close()
+            recorder.resume(chat)
+            recorder.ask("Q02", "And now?", intent="another",
+                         require=("plan",), source_names=("a.pdf",))
+
+        with fixture._model():
+            recorder, report = self.generate(record, operations=[
+                "create_project", "ask", "close_project",
+                "open_project", "close_project",
+                "open_project", "ask", "close_project"])
+        self.assertTrue(report.valid, report.issues)
+        self.assertEqual(recorder.directory, self.original)
+        intent = recorder.results[1]["intent"]
+        self.assertEqual(recorder.results[1]["hints"], [
+            "Expected evidence file: a.pdf",
+            f"Expected intent another; observed {intent}",
+            "Planned plan interaction not exercised"])
+
+    def test_unexpected_history_is_not_published(self):
+        fixture = replay_fixtures.ReplayFixture()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+        with fixture._model(), self.assertRaisesRegex(
+                RuntimeError, "Unexpected command history"):
+            self.generate(lambda recorder: recorder.open())
+        self.assertFalse(self.original.exists())
+        self.assertFalse(receipt_path(self.original).exists())
+        self.assertTrue(self.staged.is_dir())
+
     def test_existing_paths_refuse_before_engine_construction(self):
         for path in (self.original, self.workspaces / "recipe_replay",
                      self.staged,
@@ -253,6 +297,44 @@ class TestGeneration(unittest.TestCase):
                                       "options": ["A1", "A2"]})
         with self.assertRaisesRegex(RuntimeError, "Unapproved choice"):
             recorder.read_command()
+        recorder.options = {"Which?": "B"}
+        recorder.prompt = ("choice", {"question": "Which?",
+                                      "options": ["A1", "A2", "B"]})
+        self.assertEqual(recorder.read_command(), {
+            "action": "plan_choice", "choice": "option:2"})
+        self.assertEqual(recorder.responses, [
+            ("plan", "local", "quick"), ("choice", "Which?", "B")])
+        recorder.prompt = ("plan", {"tool": "other"})
+        with self.assertRaisesRegex(RuntimeError, "Unapproved plan"):
+            recorder.read_command()
+        # Each question has one answer.
+        with self.assertRaisesRegex(RuntimeError, "without a prompt"):
+            recorder.read_command()
+
+    def test_command_fails_with_what_the_engine_reported(self):
+        with patch("kilin.gui.engine.ChatEngine"):
+            recorder = Recorder(self.staged, self.staged, "writing",
+                                self.settings)
+        plan = {"event": "answer_phase", "phase": "processing",
+                "plan": {"tool": "local"}}
+        for events, reason in (
+            ([{"event": "error", "message": "No model."}], "No model"),
+            ([{"event": "outline", "error": "No chat."}], "No chat"),
+            ([{"event": "answer_cancelled"}], "answer_cancelled"),
+            # A question that nobody answered, and two at the same time.
+            ([plan, {"event": "answered"}], "local"),
+            ([plan, plan], "Overlapping interaction prompts"),
+            ([{"event": "opened"}],
+             "Missing acknowledgement: answered"),
+        ):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    recorder.call(lambda given=events: [
+                        recorder.observe(event) for event in given],
+                        expected="answered")
+        # An earlier failure does not count for the next command.
+        recorder.call(lambda: recorder.observe({"event": "answered"}),
+                      expected="answered")
 
 
 if __name__ == "__main__":
