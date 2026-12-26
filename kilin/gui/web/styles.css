@@ -386,20 +386,29 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .project-settings svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .project-settings:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .conversation-delete:hover:not(:disabled) { color: #a4473d; background: rgb(164 71 61 / 10%); }
-.workspace-panel, .references-panel { min-width: 0; padding: 24px 16px; }
-.workspace-panel { border-bottom: 1px solid var(--line); }
-/* The divider splits the column; each panel scrolls on its own. */
+.workspace-panel, .outline-panel, .references-panel { min-width: 0; padding: 24px 16px; }
+.workspace-panel, .outline-panel { border-bottom: 1px solid var(--line); }
+/* The dividers split the column: Workspace and the part below it, which the
+   outline and References share. Each panel scrolls on its own. */
 .workspace-panel { flex: 0 0 var(--workspace-share, 50%); min-height: 0; overflow: auto; }
+.side-lower { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+.outline-panel { flex: 0 0 var(--outline-share, 60%); min-height: 0; overflow: auto; }
 .references-panel { flex: 1 1 0; min-height: 0; overflow: auto; }
-/* A folded panel takes only its heading; the other gets the rest. */
-.workspace-panel:has(> details:not([open])) { flex: none; }
-.references-panel:has(> details:not([open])) { flex: none; }
-.side-panels:has(> .references-panel > details:not([open])) .workspace-panel { flex: 1 1 0; }
-.side-panels:has(> aside > details:not([open])) .side-divider { display: none; }
+:where(.side-panels:has(.outline-panel:not(.hidden))) .workspace-panel { flex-basis: var(--workspace-share, 30%); }
+/* A folded panel takes only its heading; the others get the rest. */
+:where(.side-lower:has(> .references-panel > details:not([open]))) .outline-panel { flex: 1 1 0; }
+.workspace-panel:has(> details:not([open])), .outline-panel:has(> details:not([open])), .references-panel:has(> details:not([open])) { flex: none; }
+.side-panels:not(:has(.side-lower > aside:not(.hidden) > details[open])) .side-lower { flex: none; }
+.side-panels:not(:has(.side-lower > aside:not(.hidden) > details[open])) .workspace-panel { flex: 1 1 0; }
+/* No divider next to a folded panel. */
+.side-panels:has(> .workspace-panel > details:not([open])) > .side-divider,
+.side-panels:not(:has(.side-lower > aside:not(.hidden) > details[open])) > .side-divider,
+.side-lower:has(> .outline-panel.hidden) > .side-divider,
+.side-lower:has(> aside > details:not([open])) > .side-divider { display: none; }
 .side-divider { position: relative; z-index: 1; flex: none; height: 7px; margin: -4px 0 -3px; cursor: row-resize; touch-action: none; }
 .side-divider::after { content: ""; position: absolute; right: 0; left: 0; top: 3px; height: 1px; background: transparent; transition: background 0.15s; }
 .side-divider:hover::after, .side-divider.dragging::after { top: 2px; height: 2px; background: var(--focus); }
-.workspace-panel summary, .references-panel summary { color: var(--text); cursor: pointer; font-size: 16px; font-weight: 650; }
+.workspace-panel summary, .outline-panel summary, .references-panel summary { color: var(--text); cursor: pointer; font-size: 16px; font-weight: 650; }
 /* The panel scrolls, so the tree is as tall as the divider allows. */
 .workspace-panel .file-tree { font-size: 13px; line-height: 1.45; }
 .workspace-panel .tree-folder summary, .workspace-panel .tree-file { font-size: 13px; font-weight: 400; }
@@ -412,6 +421,30 @@ input:focus, select:focus, textarea:focus { border-color: var(--focus); box-shad
 .context-menu { position: fixed; z-index: 1001; min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 12px 30px rgb(25 36 44 / 18%); }
 .context-menu button { display: block; width: 100%; min-height: 30px; padding: 5px 9px; border: 0; border-radius: 6px; color: var(--text); background: transparent; font-size: 13px; font-weight: 400; text-align: left; }
 .context-menu button:hover, .context-menu button:focus-visible { background: var(--highlight); }
+/* The outline of the chat. The first question of a topic is its title; the
+   others are listed below it while the topic is open. */
+.outline-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 8px; }
+.outline-heading .hint { margin: 0; }
+.outline-heading button { flex: none; min-height: 26px; padding: 2px 8px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 12px; font-weight: 500; }
+.outline-heading button:hover, .outline-heading button:focus-visible { color: var(--text); background: var(--hover); }
+.outline-topic { margin: 0 0 2px; }
+.outline-topic.open { margin-bottom: 10px; }
+.outline-line { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0 6px; width: 100%; min-height: 0; padding: 4px 6px; border: 0; border-radius: 8px; color: var(--text); background: transparent; font-size: 13px; font-weight: 400; line-height: 1.4; text-align: left; }
+.outline-line:hover, .outline-line:focus-visible { background: var(--highlight); }
+.outline-line.here { background: var(--selected); }
+.outline-number { color: var(--muted); font-size: 11px; line-height: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+.outline-question, .outline-outcome { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.outline-outcome { grid-column: 2; color: var(--muted); font-size: 12px; }
+.outline-outcome:empty { display: none; }
+/* The sign that opens a topic stands in the column of the numbers. */
+.outline-first { position: relative; }
+.outline-first .outline-number { visibility: hidden; }
+.outline-first .outline-question { font-weight: 650; }
+.outline-toggle { position: absolute; z-index: 1; top: 2px; left: 4px; width: 24px; min-height: 22px; padding: 0; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 11px; font-weight: 400; }
+.outline-toggle::before { content: "\25B8"; }
+.open .outline-toggle::before { content: "\25BE"; }
+.outline-toggle:hover, .outline-toggle:focus-visible { color: var(--text); background: var(--hover); }
+.outline-missing p { margin: 16px 0 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .references-panel .hint { margin: 12px 0 18px; overflow-wrap: anywhere; }
 .references-panel .reference-statistics { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .reference-entry { margin: 0 0 10px; }
@@ -485,6 +518,9 @@ button:disabled { opacity: .62; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .answer-phase-detail { color: var(--muted); background: none; animation: none; } }
 .answer-message.typing::after, .answer-message.streaming::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -2px; background: var(--control); animation: typing-caret .8s steps(1) infinite; }
 .turn.failed .answer-message { color: #9c3936; }
+/* What an answer had written before Stop. It is not saved. */
+.turn.stopped > .answer-message { margin-bottom: 4px; color: var(--muted); }
+.stopped-note { margin: 0 0 12px; color: var(--muted); font-size: 12px; font-weight: 650; }
 @keyframes typing-caret { 50% { opacity: 0; } }
 .message-actions { display: flex; align-items: center; gap: 6px; min-height: 26px; margin-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
 .message-actions.feedback-selected { opacity: 1; }
@@ -714,7 +750,7 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
   .setup-brand-wordmark { margin: 0 auto; background-position: center; }
   .setup-brand .intro { margin: 0 auto; }
   .side-panels { max-height: none; border-left: 0; border-top: 1px solid var(--line); }
-  .sidebar-open .side-panels { display: block; height: auto; overflow: visible; }
+  .sidebar-open .side-panels, .side-lower { display: block; height: auto; overflow: visible; }
   .side-divider { display: none; }
   .workspace-panel .file-tree { max-height: 38vh; overflow: auto; }
   .workspace { padding: 14px 18px 18px; }
@@ -732,7 +768,7 @@ button.question-attachment:hover, button.question-attachment:focus-visible { bor
 .composer-disabled button, .composer-disabled textarea { cursor: not-allowed; }
 .activity-heading { padding-right: 75px; }
 .answer-limit-notice { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--control); background: var(--surface-soft); color: var(--muted); font-size: 13px; white-space: normal; }
-.conversation-scroll { scroll-padding-bottom: 24px; }
+.conversation-scroll { scroll-padding: 12px 0 24px; }
 .answer-message { overflow-wrap: anywhere; }
 
 .model-id-input { width: 100%; min-width: 0; padding: 4px 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text); }

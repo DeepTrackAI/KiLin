@@ -16,6 +16,7 @@ Key Features
   about KíLín itself.
 - Questions that the documents do not answer, and answers that were not
   completed, can be listed by themselves.
+- The outline can be written as a text to copy.
 
 Module Structure
 ----------------
@@ -73,6 +74,24 @@ __all__ = [
 ANSWERED: Final[str] = "answered"
 NOT_FOUND: Final[str] = "not_found"
 UNANSWERED: Final[str] = "unanswered"
+# What stands in place of the saved sentence.
+_OUTCOMES: Final[dict[str, str]] = {
+    NOT_FOUND: "Not found in the documents",
+    UNANSWERED: "No complete answer",
+}
+# Characters of a question in the written outline. A message can hold a whole
+# text to work on.
+_WRITTEN_QUESTION: Final[int] = 200
+# Markdown in the beginning of an answer, where no model wrote the sentence.
+_EMPHASIS: Final[re.Pattern[str]] = re.compile(
+    r"(?P<mark>\*\*\*|\*\*|~~)(?=\S)(?P<text>.+?)(?<=\S)(?P=mark)"
+    r"|(?<![\w*])\*(?=[^\s*])(?P<one>[^*]+?)(?<=[^\s*])\*(?![\w*])"
+    r"|(?P<ticks>`+)(?P<code>[^`]+)(?P=ticks)"
+    r"|!?\[(?P<label>[^\[\]]*)\]\([^()\s]*\)"
+)
+_LINE_MARK: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:#{1,6}\s+|[-*+\u2022]\s+|>\s*)+"
+)
 
 # Tools that look for one answer in the documents, like a direct answer.
 _ANSWERING_TOOLS: Final[frozenset[str]] = frozenset((
@@ -123,9 +142,9 @@ class OutlineEntry:
     question: str
         The question as the user wrote it.
     result: str
-        The sentence saved with the answer; an ellipsis marks one that was
-        saved in part. Empty if it only repeats the question, as for "We use
-        the 532 nm laser.".
+        The sentence saved with the answer, without Markdown; an ellipsis
+        marks one that was saved in part. Empty if it only repeats the
+        question, as for "We use the 532 nm laser.".
     status: "answered" | "not_found" | "unanswered"
         ``not_found`` if the answer says that the documents do not state it,
         ``unanswered`` if there is no complete answer.
@@ -137,6 +156,37 @@ class OutlineEntry:
     question: str
     result: str
     status: str = ANSWERED
+
+    @property
+    def outcome(self) -> str:
+        """Tell in a few words what came out of the question.
+
+        Returns
+        -------
+        str
+            The result, or that the documents do not state it, or that there
+            is no complete answer.
+
+        """
+
+        return _OUTCOMES.get(self.status, self.result)
+
+    def written(self) -> str:
+        """Write the question on one line, for a text to copy.
+
+        Returns
+        -------
+        str
+            The question without line breaks and Markdown, and at most its
+            beginning if it is long.
+
+        """
+
+        text = _without_marks(self.question)
+        if len(text) <= _WRITTEN_QUESTION:
+            return text
+        kept = text[:_WRITTEN_QUESTION].rsplit(" ", 1)[0]
+        return kept.rstrip(" ,;:") + "\u2026"
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +253,72 @@ class ConversationOutline:
             key=lambda entry: entry.number,
         ))
 
+    @property
+    def questions(self) -> int:
+        """Count the questions of all topics.
+
+        Returns
+        -------
+        int
+            Questions in the outline, without those that were left out.
+
+        """
+
+        return sum(len(topic.entries) for topic in self.topics)
+
+    def markdown(self) -> str:
+        """Write the outline as a Markdown list.
+
+        Returns
+        -------
+        str
+            A line for each topic with its first question, the further
+            questions below it, and what came out of each. At the end, the
+            questions that the documents do not answer. Empty without topics.
+
+        """
+
+        lines = []
+        for topic in self.topics:
+            for position, entry in enumerate(topic.entries):
+                question = entry.written()
+                lines.append(
+                    ("  - " + question if position else f"- **{question}**")
+                    + (f" \u2192 {entry.outcome}" if entry.outcome else "")
+                )
+        missing = self.with_status(NOT_FOUND)
+        if missing:
+            lines += ["", f"**{_OUTCOMES[NOT_FOUND]}**", ""]
+            lines += [f"- {entry.written()}" for entry in missing]
+        return "\n".join(lines)
+
+
+def _without_marks(text: str) -> str:
+    """Take Markdown and line breaks out of a text that is quoted on a line.
+
+    Parameters
+    ----------
+    text: str
+        Question, or a sentence saved with an answer.
+
+    Returns
+    -------
+    str
+        The words alone. Underscores stay, because ``__init__`` and
+        ``trial_plan.md`` are names, and so do single signs, as in ``2 * 3``.
+
+    """
+
+    text = " ".join(filter(None, (
+        _LINE_MARK.sub("", line).strip() for line in text.splitlines()
+    )))
+    return " ".join(_EMPHASIS.sub(
+        lambda match: next(
+            match[name] for name in ("text", "one", "code", "label")
+            if match[name] is not None
+        ), text,
+    ).split())
+
 
 def _tool(parameters: Mapping[str, object]) -> object:
     """Name the tool that answered a turn.
@@ -234,15 +350,15 @@ def _result(turn: SimpleNamespace) -> str:
     Returns
     -------
     str
-        Complete sentence, or the saved part with an ellipsis. Empty if it
-        only repeats the question.
+        Complete sentence, or the saved part with an ellipsis, without
+        Markdown. Empty if it only repeats the question.
 
     """
 
     saved = _stored_representation(turn, 1)
     complete = saved.get("full_summary")
     if isinstance(complete, str) and complete.strip():
-        return complete
+        return _without_marks(complete)
     text = str(saved["summary"])
     if _repeat_key(text) == _repeat_key(turn.question):
         return ""
@@ -250,7 +366,7 @@ def _result(turn: SimpleNamespace) -> str:
     # only the part that fits into its prompt. The first sentence of an answer
     # can be a whole list, so it is not completed from there.
     full = len(text) == _REPRESENTATION_MAX_CHARACTERS
-    return text + "\u2026" if full else text
+    return _without_marks(text) + ("\u2026" if full else "")
 
 
 def _status(turn: SimpleNamespace, result: str) -> str:

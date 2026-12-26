@@ -247,6 +247,20 @@ the page only starts and shows it:
   positions, such as in references, are those of the saved chat.
 - After Stop or an error, the earlier answer is shown as before.
 
+The **Outline** of a chat stands between Workspace and References. The
+[core](answering_pipeline.md#outline-of-a-conversation) makes it from the saved
+turns; `gui/web/outline_panel.js` only draws it:
+
+- The page asks for it with `outline` whenever the engine becomes idle or the user
+  marks a message, and `ChatBridge.viewConversation()` adds it to a chat that is only
+  read. `gui/_outline.py` writes both.
+- The first question of a topic is its title. Only the topic of the selected answer
+  shows its other questions, unless the user opened or closed a topic. Selecting an
+  answer marks its line and scrolls the section to it; scrolling the chat does not.
+- A click on a line goes to its question and selects the answer, as the page already
+  does for a remembered message.
+- The section is hidden for fewer than three questions.
+
 While an answer runs, another chat can be read: the busy engine is not
 asked, `ChatBridge.viewConversation()` reads the chat's saved file and sends
 `conversation_viewed`, and the page shows it read-only, keeping the running
@@ -268,8 +282,9 @@ the page reloads settings and can resume the prior conversation, not the
 interrupted generation. The [Stop and restart protocol](gui_protocol.md#errors-stop-and-restart)
 owns the command, terminal events, grace period and exact resume-ID behavior.
 
-The UI may show a remembered partial answer after Stop, but such display
-state does not imply a committed `ConversationTurn`. Normal desktop window
+The UI may show a remembered partial answer after Stop, in gray and with the
+line "Interrupted, not saved" below it, but such display state does not imply
+a committed `ConversationTurn`. Normal desktop window
 closure or application exit ends the child's command input and allows the
 engine to close its active project and trace loggers. An unresponsive child
 is still killed after a bounded wait; closure is not a separate multi-file

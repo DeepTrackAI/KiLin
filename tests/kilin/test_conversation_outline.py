@@ -208,6 +208,56 @@ class TestConversationOutline(unittest.TestCase):
         turn = _turn(1, "We use the red laser.", "We use the red laser!")
         self.assertEqual(self._outline([turn]).topics[0].entries[0].result, "")
 
+    def test_results_have_no_markdown(self) -> None:
+        for saved, expected in (
+            # 260 Q3: the beginning of an answer, without a sentence.
+            ("**calibration.txt**\n- The 532 nm laser is one of three.",
+             "calibration.txt The 532 nm laser is one of three."),
+            ("## Result\n> The *red* laser, `laser_2`, fits.",
+             "Result The red laser, laser_2, fits."),
+            ("See [the plan](trial_plan.md) for 2 * 3 * 4 samples.",
+             "See the plan for 2 * 3 * 4 samples."),
+            ("__init__ reads trial_plan.md; **open", "__init__ reads "
+             "trial_plan.md; **open"),
+        ):
+            with self.subTest(saved=saved):
+                turn = _turn(1, "Which laser?")
+                representation = turn["parameters"]["representation"]
+                for name in ("summary", "full_summary"):
+                    representation[name] = saved
+                    entry = self._outline([turn]).topics[0].entries[0]
+                    self.assertEqual(entry.result, expected)
+
+    def test_outline_as_a_text_to_copy(self) -> None:
+        pasted = "Correct my text:\n\n" + "Lasers are **very** bright. " * 20
+        turns = [
+            _turn(1, "Which lasers are there?", summary="There are three."),
+            _turn(2, "Which one fits the *dye*?", related=[1],
+                  summary="The red one."),
+            _turn(3, "Which dye is used?", "The paper does not state it."),
+            _turn(4, "We use the red laser.", "We use the red laser."),
+            _turn(5, pasted, completion={"status": "incomplete"}),
+        ]
+        outline = self._outline(turns)
+        text = outline.markdown()
+        beginning = "Correct my text: " + "Lasers are very bright. " * 20
+        self.assertEqual(text.splitlines(), [
+            "- **Which lasers are there?** \u2192 There are three.",
+            "  - Which one fits the dye? \u2192 The red one.",
+            "- **Which dye is used?** \u2192 Not found in the documents",
+            "- **We use the red laser.**",
+            f"- **{beginning[:200].rsplit(' ', 1)[0]}\u2026** "
+            "\u2192 No complete answer",
+            "",
+            "**Not found in the documents**",
+            "",
+            "- Which dye is used?",
+        ])
+        self.assertEqual(outline.questions, 5)
+        self.assertEqual(self._outline(turns[:2]).markdown().count("\n"), 1)
+        self.assertEqual(self._outline([]).markdown(), "")
+        self.assertEqual(self._outline([]).questions, 0)
+
     def test_loaded_turns_and_records_are_alike_and_unchanged(self) -> None:
         records = [_turn(1, "Which lasers are there?"),
                    _turn(2, "Which one fits?")]

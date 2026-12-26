@@ -2,8 +2,8 @@
 
 This tool converts one paper into a structured Markdown report using a
 project-owned template. It reads a paper in parts, collects notes, writes
-sections, checks their structure and length, and saves the report to the
-project's `outputs/` directory. The model can still make factual errors:
+sections, checks their structure, length and numbers, and saves the report to
+the project's `outputs/` directory. The model can still make factual errors:
 validation checks structure, not scientific correctness.
 
 Bibliography containers (`.bib` and `.bbl`) are excluded from paper
@@ -159,6 +159,26 @@ silicon. Model-speed calibration is a separate concern.
 | --- | --- | --- |
 | `LIMIT_TOLERANCE` | 0.1 | Permitted fractional deviation from word-count limits, but not item limits; finite fraction from 0 to 1. |
 | `MIN_TOTAL_WORDS` | 50 | Smallest allowed template `max_words` front-matter value; positive integer. |
+
+## Numbers that the document does not contain
+
+A template asks for findings, also of a study plan that has none, and a model
+then tends to invent measured values. So every number of the headline and of
+the sections written from notes is looked up in the passages of the document
+(`kilin/tools/_shared/report_numbers.py`, no model). A section with other
+numbers is sent for fixing with the reading notes, as a section of the wrong
+length is (`REPAIR_ATTEMPTS`). Numbers that stay become a validation warning:
+the user is asked before the report is saved, and the saved file names them. A
+partial report names them without asking.
+
+A number counts as known if the document has it as a word, rounded to at least
+two digits, as a share or a percentage, or in a unit 1,000 times larger or
+smaller. Whole numbers up to ten, passage citations, list numbers and exponents
+are not checked.
+
+What this does not do: a correct value that the model calculated itself, such
+as a difference, is named as well, and an invented statement without a number
+is not found.
 
 ## Report formatting and PDF output
 

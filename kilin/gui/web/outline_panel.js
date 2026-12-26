@@ -1,0 +1,308 @@
+/**
+ * The outline of a chat: its topics, and what came out of each question.
+ *
+ * The core makes the outline from the saved turns. These controllers ask for
+ * it, draw it, and mark the selected answer. They never group, filter or
+ * recognize anything themselves.
+ */
+"use strict";
+
+// A chat with fewer questions is as short as its outline.
+const OUTLINE_MIN_QUESTIONS = 3;
+// Characters of a question that are shown: a message can hold a whole text.
+const OUTLINE_QUESTION_LENGTH = 300;
+
+/** Count things in words, such as "1 topic" or "3 topics". */
+function outlineCount(number, one) {
+  return `${number} ${one}${number === 1 ? "" : "s"}`;
+}
+
+/**
+ * The topics of one chat. The first question of a topic is its title; the
+ * others stand below it while the topic is open.
+ */
+class OutlineList {
+  /**
+   * Draw into an element of the page.
+   *
+   * @param element Element that belongs to this list alone.
+   * @param page What the lines need from the page: ``question(text)`` gives a
+   *   question without its attached files; ``open(entry)`` goes to an answer.
+   */
+  constructor(element, page) {
+    this.element = element;
+    this.page = page;
+    // Position of the selected answer, from 1, and the topics that the user
+    // opened or closed.
+    this.selected = 0;
+    this.toggled = new Map();
+    this.topics = [];
+  }
+
+  /**
+   * Draw topics in place of the earlier ones.
+   *
+   * @param topics Lists of questions, as the core orders them.
+   */
+  draw(topics) {
+    this.topics = [];
+    this.element.replaceChildren();
+    for (const entries of topics) this.element.append(this.topic(entries));
+    this.refresh();
+  }
+
+  /**
+   * Draw one topic.
+   *
+   * @param entries Its questions, in order.
+   * @returns The new element.
+   */
+  topic(entries) {
+    const box = document.createElement("div");
+    box.className = "outline-topic";
+    const row = document.createElement("div");
+    row.className = "outline-first";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "outline-toggle";
+    const lines = entries.map((entry) => this.line(entry, entry.outcome));
+    const topic = { id: entries[0].turn_uuid, box, toggle, lines };
+    toggle.addEventListener("click", () => {
+      this.toggled.set(topic.id, !this.isOpen(topic));
+      this.refresh();
+    });
+    row.append(toggle, lines[0].button);
+    box.append(row, ...lines.slice(1).map((line) => line.button));
+    this.topics.push(topic);
+    return box;
+  }
+
+  /**
+   * Draw one question. A click goes to its answer.
+   *
+   * @param entry Question of the outline.
+   * @param outcome What stands below it, or empty for the question alone.
+   * @returns The entry with its new elements.
+   */
+  line(entry, outcome) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "outline-line";
+    const add = (name, text) => {
+      const part = document.createElement("span");
+      part.className = name;
+      part.textContent = text;
+      button.append(part);
+      return part;
+    };
+    add("outline-number", String(entry.number));
+    let question = this.page.question(entry.question).replace(/\s+/g, " ").trim();
+    if (question.length > OUTLINE_QUESTION_LENGTH) {
+      question = `${question.slice(0, OUTLINE_QUESTION_LENGTH).trimEnd()}…`;
+    }
+    add("outline-question", question);
+    const result = add("outline-outcome", outcome);
+    // The lines are cut after a few rows.
+    button.title = outcome ? `${question}\n${outcome}` : question;
+    button.addEventListener("click", () => this.page.open(entry));
+    return { entry, button, result };
+  }
+
+  /** Find the drawn topic with an answer. */
+  topicOf(number) {
+    return this.topics.find((topic) => topic.lines.some((line) => line.entry.number === number));
+  }
+
+  /** Tell whether a topic shows all its questions. */
+  isOpen(topic) {
+    return this.toggled.get(topic.id)
+      ?? topic.lines.some((line) => line.entry.number === this.selected);
+  }
+
+  /**
+   * Mark the answer that is selected in the chat and open its topic.
+   *
+   * @param number Position of the answer, from 1; 0 for none.
+   */
+  select(number) {
+    const topic = this.topicOf(number);
+    // Opened again when the reading comes back to it.
+    if (topic && topic !== this.topicOf(this.selected)) this.toggled.delete(topic.id);
+    this.selected = number;
+    this.refresh();
+  }
+
+  /** Open and mark without drawing anew, so that the focus stays. */
+  refresh() {
+    for (const topic of this.topics) {
+      const open = this.isOpen(topic), count = topic.lines.length;
+      const action = open ? "Close this topic" : "Open this topic";
+      topic.box.classList.toggle("open", open);
+      topic.toggle.setAttribute("aria-expanded", String(open));
+      topic.toggle.setAttribute("aria-label", action);
+      topic.toggle.title = action;
+      topic.lines.forEach((line, position) => {
+        line.button.classList.toggle("hidden", position > 0 && !open);
+        const here = line.entry.number === this.selected;
+        line.button.classList.toggle("here", here);
+        if (here) line.button.setAttribute("aria-current", "true");
+        else line.button.removeAttribute("aria-current");
+      });
+      topic.lines[0].result.textContent = open ? topic.lines[0].entry.outcome
+        : count > 1 ? outlineCount(count, "question") : "";
+    }
+  }
+}
+
+/** The section of the right column with the outline of the chat on screen. */
+class OutlinePanel {
+  /**
+   * Connect the section to the page.
+   *
+   * @param bridge Qt web channel object.
+   * @param page What the panel needs from the page, besides what its lines
+   *   need: ``chat()`` gives ``project`` and ``conversation_id`` of the open
+   *   chat; ``idle()`` whether the engine can be asked; ``name()`` the name
+   *   of the chat on screen; ``copy(text)`` fills the clipboard.
+   */
+  constructor(bridge, page) {
+    this.bridge = bridge;
+    this.page = page;
+    this.requestId = 0;
+    this.timer = null;
+    // Of the open chat, and of the one read while an answer is generated.
+    this.outline = null;
+    this.read = null;
+    this.reading = false;
+    this.list = new OutlineList(this.element("outline-list"), page);
+    this.element("outline-copy").addEventListener("click", () => this.copy());
+  }
+
+  /** Find a fixed element of the section. */
+  element(id) { return document.getElementById(id); }
+
+  /** Ask for the outline of the open chat; several changes ask once. */
+  request() {
+    clearTimeout(this.timer);
+    if (!this.page.idle()) return;
+    this.timer = setTimeout(() => {
+      if (!this.page.idle()) return;
+      this.bridge.requestOutline(JSON.stringify({
+        ...this.page.chat(), request_id: ++this.requestId,
+      }));
+    }, 100);
+  }
+
+  /**
+   * Accept the reply to the latest request for the open chat.
+   *
+   * @param data The ``outline`` event.
+   */
+  receive(data) {
+    const chat = this.page.chat();
+    if (data.request_id !== this.requestId || data.project !== chat.project
+        || data.conversation_id !== chat.conversation_id) return;
+    this.outline = data.error ? null : data;
+    if (!this.reading) this.draw();
+  }
+
+  /**
+   * Another chat is open. The section keeps its place until the reply.
+   *
+   * @param turns Number of its saved turns.
+   */
+  opened(turns) {
+    this.outline = null;
+    this.reading = false;
+    this.clear();
+    if (turns < OUTLINE_MIN_QUESTIONS) this.element("outline-panel").classList.add("hidden");
+  }
+
+  /**
+   * Show the outline of a chat that is only read.
+   *
+   * @param outline Its outline, or null if it could not be made.
+   */
+  show(outline) {
+    this.read = outline;
+    this.reading = true;
+    this.list.toggled.clear();
+    this.draw();
+  }
+
+  /** Back in the open chat, where an answer may have been completed. */
+  returned() {
+    this.reading = false;
+    this.list.toggled.clear();
+    this.draw();
+    this.request();
+  }
+
+  /** Take the lines away, for example of a chat that is closed. */
+  clear() {
+    this.list.toggled.clear();
+    this.list.draw([]);
+    this.element("outline-missing").replaceChildren();
+    this.element("outline-count").textContent = "";
+  }
+
+  /** Draw the outline of the chat on screen. */
+  draw() {
+    const outline = this.reading ? this.read : this.outline;
+    const shown = Boolean(outline) && outline.questions >= OUTLINE_MIN_QUESTIONS;
+    this.element("outline-panel").classList.toggle("hidden", !shown);
+    if (!shown) {
+      this.clear();
+      return;
+    }
+    this.element("outline-count").textContent = `${outlineCount(outline.topics.length, "topic")}`
+      + ` · ${outlineCount(outline.questions, "question")}`;
+    this.list.draw(outline.topics);
+    const missing = this.element("outline-missing");
+    missing.replaceChildren();
+    if (outline.not_found.length) {
+      const heading = document.createElement("p");
+      heading.textContent = "Not found in the documents";
+      missing.append(heading, ...outline.not_found.map(
+        (entry) => this.list.line(entry, "").button));
+    }
+    this.reveal();
+  }
+
+  /**
+   * Mark the answer that is selected in the chat.
+   *
+   * @param number Position of the answer, from 1; 0 for none.
+   */
+  select(number) {
+    const box = this.list.topicOf(number)?.box;
+    const top = box?.getBoundingClientRect().top;
+    this.list.select(number);
+    if (!box) return;
+    // A topic that closes above this one does not move it.
+    this.element("outline-panel").scrollTop += box.getBoundingClientRect().top - top;
+    this.reveal();
+  }
+
+  /** Scroll the section, not the chat, to the marked line. */
+  reveal() {
+    const panel = this.element("outline-panel");
+    const line = panel.querySelector(".outline-line.here");
+    if (!line) return;
+    const place = line.getBoundingClientRect(), view = panel.getBoundingClientRect();
+    if (place.top < view.top) panel.scrollTop -= view.top - place.top + 8;
+    else if (place.bottom > view.bottom) panel.scrollTop += place.bottom - view.bottom + 8;
+  }
+
+  /** Copy the outline as text, under the name of the chat. */
+  copy() {
+    const outline = this.reading ? this.read : this.outline;
+    if (!outline) return;
+    this.page.copy(`# ${this.page.name()}\n\n${outline.markdown}\n`);
+    const button = this.element("outline-copy");
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = "Copy outline"; }, 1500);
+  }
+}
+
+globalThis.OutlinePanel = OutlinePanel;

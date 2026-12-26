@@ -794,6 +794,15 @@ explicitly **not scientific source citations** and do not alter evidence
 previews or source citation numbers. A branch retaining the same turn UUID
 can share feedback and provide another active memory origin.
 
+From three questions on, **Outline** in the side panels shows what the chat was
+about: its topics and, in the topic that is being read, every question with one
+sentence on what came out of it. Click a line to go to that question. The sign
+before a topic opens or closes it without leaving the answer. Questions that the
+documents do not answer are listed again at the end. **Copy outline** copies the
+outline as text. It comes from the saved turns, without calling a model:
+the [core](../../docs/answering_pipeline.md#outline-of-a-conversation) tells what
+belongs to it. Answers that you dislike leave it at once.
+
 Clicking an answer selects its evidence when the side panels are visible;
 selecting text does not change the current reference. The References panel
 identifies the selected answer as ``Turn N`` followed by its full saved

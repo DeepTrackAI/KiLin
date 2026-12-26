@@ -63,6 +63,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/gui/__init__.py`](../kilin/gui/__init__.py) | Provide the optional KíLín graphical-interface package. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/__main__.py`](../kilin/gui/__main__.py) | Start the optional GUI when invoked as ``python -m kilin.gui``. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_activation.py`](../kilin/gui/_activation.py) | Ask for KíLín's passkey before the desktop window first opens. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
+| [`kilin/gui/_outline.py`](../kilin/gui/_outline.py) | Give the page the outline of a conversation. | [GUI architecture](gui_architecture.md) | [Outline event tests](../tests/kilin/gui/test__outline.py) |
 | [`kilin/gui/_paths.py`](../kilin/gui/_paths.py) | Resolve user-owned GUI data paths without importing Qt. | [GUI architecture](gui_architecture.md) | [GUI tests](../tests/kilin/gui/) |
 | [`kilin/gui/_plugin_management.py`](../kilin/gui/_plugin_management.py) | Translate application-level plugin management into correlated protocol replies. | [GUI architecture](gui_architecture.md) | [Plugin protocol tests](../tests/kilin/gui/test_engine__plugins.py) |
 | [`kilin/gui/_reference_preview.py`](../kilin/gui/_reference_preview.py) | Reuse verified extracted text for interactive reference previews. | [GUI architecture](gui_architecture.md) | [Reference preview tests](../tests/kilin/gui/test__reference_preview.py) |
@@ -180,6 +181,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/_shared/__init__.py`](../kilin/tools/_shared/__init__.py) | Private services shared by registered KíLín tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/author_year.py`](../kilin/tools/_shared/author_year.py) | Find author-year citations and resolve them to reference-list entries. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_author_year.py) |
 | [`kilin/tools/_shared/report_headlines.py`](../kilin/tools/_shared/report_headlines.py) | Generate and repair report headlines with a bounded model-call budget. | [Tool extension contracts](extension_interfaces.md) | [Headline tests](../tests/kilin/tools/_shared/test_report_headlines.py) |
+| [`kilin/tools/_shared/report_numbers.py`](../kilin/tools/_shared/report_numbers.py) | Find numbers in a report that its source document does not contain. | [Tool extension contracts](extension_interfaces.md) | [Number tests](../tests/kilin/tools/_shared/test_report_numbers.py) |
 | [`kilin/tools/_shared/report_selection.py`](../kilin/tools/_shared/report_selection.py) | Discover tool-owned report templates, resolve qualified requests, select templates and build dynamic routing cues using owner-specific policies. | [Tool extension contracts](extension_interfaces.md) | [Template namespace tests](../tests/kilin/test_project_layout__template_namespaces.py), [Report selection tests](../tests/kilin/tools/_shared/test_report_selection.py) |
 | [`kilin/tools/_shared/report_templates.py`](../kilin/tools/_shared/report_templates.py) | Read Markdown report templates and check reports against them. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_shared/citations.py`](../kilin/tools/_shared/citations.py) | Validate bounded passage citations for document tools, and link those written as words. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/_shared/test_citations.py) |
@@ -312,7 +314,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Configuration | 7 |
 | Conversation ownership | 4 |
 | Conversation memory | 8 |
-| GUI architecture | 14 |
+| GUI architecture | 15 |
 | Model management | 21 |
 | Per-tool README | 60 |
 | Plugin API | 9 |
@@ -322,13 +324,13 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Source manifest | 5 |
 | Source pipeline | 29 |
 | System testing | 28 |
-| Tool extension contracts | 30 |
+| Tool extension contracts | 31 |
 | Tool packages | 2 |
 | Trace architecture | 4 |
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 280.**
+**Total production Python modules: 282.**
 
 ## Non-Python resources and UI assets
 

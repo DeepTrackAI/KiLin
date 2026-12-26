@@ -4944,6 +4944,7 @@ function setBusy(value, message = "") {
   document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch").forEach((item) => { item.disabled = value || !ready; });
   refreshFeedbackControls();
   requestRegeneration();
+  globalThis.kilinOutlinePanel?.request();
   showMemoryPolicy();
   byId("home-logo").disabled = value;
   byId("new-project").disabled = value;
@@ -5083,6 +5084,7 @@ function clearSourcePreview() {
 function clearReferences() {
   selectedTurn?.classList.remove("selected");
   selectedTurn = null;
+  globalThis.kilinOutlinePanel?.select(0);
   byId("references-for").textContent = "Select an answer to see its sources.";
   byId("references-list").replaceChildren();
   clearSourcePreview();
@@ -5160,6 +5162,7 @@ function selectTurn(item, turn, citation = null) {
   selectedTurn?.classList.remove("selected");
   selectedTurn = item;
   item.classList.add("selected");
+  globalThis.kilinOutlinePanel?.select(Number(item.dataset.turnIndex) + 1);
   clearSourcePreview();
   const evidence = turn.evidence || [];
   const { labels, cited } = labelsForTurn(turn);
@@ -5396,7 +5399,7 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
 }
 
 /**
- * Highlight the destination saved turn after a referenced chat opens.
+ * Highlight or select the destination saved turn after a referenced chat opens.
  */
 function highlightMemoryOrigin() {
   if (!memoryNavigation) return;
@@ -5405,7 +5408,10 @@ function highlightMemoryOrigin() {
   const place = `[data-turn-index="${memoryNavigation.turnNumber - 1}"]`;
   const target = conversation.querySelector(
     `.turn:not(.pending):not(.stopped)${place}, .earlier-answer${place}`);
-  if (target) {
+  if (target && memoryNavigation.select) {
+    selectTurn(target, shownTurns.get(target).turn);
+    target.scrollIntoView({ block: "start" });
+  } else if (target) {
     if (target.matches(".earlier-answer")) target.open = true;
     conversation.querySelectorAll(".memory-origin-highlight").forEach(
       (item) => item.classList.remove("memory-origin-highlight"));
@@ -5416,10 +5422,13 @@ function highlightMemoryOrigin() {
 }
 
 /**
- * Navigate to one currently active origin of a retrieved memory.
+ * Navigate to one currently active origin of a retrieved memory, or to an
+ * answer of an outline.
  * @param origin Saved conversation ID and one-based turn number.
+ * @param select Whether to select the answer and show it from its question
+ *   on, instead of highlighting it in the middle of the page.
  */
-function openMemoryOrigin(origin) {
+function openMemoryOrigin(origin, select = false) {
   if (!bridge || !origin || !Number.isSafeInteger(origin.turn_number)
       || origin.turn_number < 1) return;
   const candidate = lastConversationData?.conversations?.find((item) =>
@@ -5428,6 +5437,7 @@ function openMemoryOrigin(origin) {
   memoryNavigation = {
     conversationId: origin.conversation_id,
     turnNumber: origin.turn_number,
+    select,
   };
   if (origin.conversation_id === (reading?.id || activeConversationId)) {
     highlightMemoryOrigin();
@@ -6136,6 +6146,8 @@ function receiveFeedbackSave(data) {
       project: data.project, revision: data.revision, entries: data.entries,
     };
     if (status) status.textContent = "Saved.";
+    // A disliked answer leaves the outline.
+    globalThis.kilinOutlinePanel?.request();
   }
   refreshFeedbackControls();
 }
@@ -6320,6 +6332,7 @@ function receiveMemoryExclusion(data) {
       entries: data.entries,
     };
     refreshFeedbackControls();
+    globalThis.kilinOutlinePanel?.request();
   }
   requestMemoryMessages(memoryMessagesRequestedOffset);
 }
@@ -6909,8 +6922,9 @@ function readConversation(item) {
  *
  * @param turns Saved turns from ``conversation_viewed``, or null when the
  *   chat could not be read.
+ * @param outline Their outline, or null.
  */
-function showReadConversation(turns) {
+function showReadConversation(turns, outline = null) {
   if (!reading.live) {
     reading.live = [...conversation.childNodes];
     reading.scroll = conversationScroll.scrollTop;
@@ -6918,6 +6932,7 @@ function showReadConversation(turns) {
   }
   conversation.replaceChildren();
   clearReferences();
+  globalThis.kilinOutlinePanel?.show(outline);
   let used = 0;
   if (turns) {
     used = addTurns(turns);
@@ -6950,6 +6965,7 @@ function returnToAnswer() {
   renderConversations(lastConversationData);
   updateSendButton();
   requestRegeneration();
+  globalThis.kilinOutlinePanel?.returned();
 }
 
 /**
@@ -6986,8 +7002,8 @@ function askKilin(title, message, action, other = "") {
 /**
  * Keep the text an answer had generated when the user pressed Stop.
  *
- * A stopped answer is never saved; it stays on screen, marked as stopped,
- * until the user opens another chat.
+ * A stopped answer is never saved; it stays on screen, in gray and marked as
+ * interrupted, until the user opens another chat.
  *
  * @param current The pending turn that was stopped.
  */
@@ -7009,6 +7025,11 @@ function keepStoppedTurn(current) {
   current.item.classList.remove("pending");
   current.item.classList.add("stopped");
   current.answer.classList.remove("answer-phase", "streaming");
+  // The text looks like an answer and can end anywhere: say what it is there.
+  const note = document.createElement("p");
+  note.className = "stopped-note";
+  note.textContent = "Interrupted, not saved";
+  current.answer.after(note);
   // Keep the steps it went through, ending with the Stop, like "Took …".
   const record = {
     elapsed_ms: elapsed,
@@ -8525,6 +8546,7 @@ function onEvent(raw) {
     showConversations(true);
     conversation.replaceChildren();
     clearReferences();
+    globalThis.kilinOutlinePanel?.opened(data.turns.length);
     renderConversations(data);
     const used = addTurns(data.turns);
     restoreStoppedTurn();
@@ -8581,6 +8603,7 @@ function onEvent(raw) {
     renderAttachments();
     conversation.replaceChildren();
     clearReferences();
+    globalThis.kilinOutlinePanel?.opened(data.turns.length);
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
     const used = addTurns(data.turns);
@@ -8644,6 +8667,8 @@ function onEvent(raw) {
     // The core copied the marks of a question that was answered again.
     if (data.turn.parameters?.replaces_turn_uuid) requestMemoryState();
     else bridge?.requestMemoryStatus(openProjectPath);
+  } else if (data.event === "outline") {
+    globalThis.kilinOutlinePanel?.receive(data);
   } else if (data.event === "regeneration") {
     receiveRegeneration(data);
   } else if (data.event === "project_behavior") {
@@ -8687,7 +8712,7 @@ function onEvent(raw) {
   } else if (data.event === "tool_settings") {
     renderToolSettings(data);
   } else if (data.event === "conversation_viewed") {
-    if (reading?.id === data.conversation_id) showReadConversation(data.turns);
+    if (reading?.id === data.conversation_id) showReadConversation(data.turns, data.outline);
   } else if (data.event === "answer_cancelled") {
     // Stopped cleanly: nothing was saved, and the project stays open.
     resumeAfterStop = false;
@@ -9701,6 +9726,18 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
       globalThis.kilinVersionPanel.applicationVersion(version);
     });
   }
+  if (globalThis.OutlinePanel) {
+    globalThis.kilinOutlinePanel = new globalThis.OutlinePanel(bridge, {
+      chat: () => ({ project: openProjectPath, conversation_id: activeConversationId }),
+      idle: () => ready && !busy && !reading && Boolean(lastSavedTurn()),
+      name: () => byId("topbar-chat-name").textContent,
+      question: (text) => splitAttached(text).question,
+      open: (entry) => openMemoryOrigin({
+        conversation_id: reading?.id || activeConversationId, turn_number: entry.number,
+      }, true),
+      copy: copyToClipboard,
+    });
+  }
   if (globalThis.SourceOrganizationPanel) {
     globalThis.kilinSourceOrganizationPanel = new globalThis.SourceOrganizationPanel(
       bridge, () => busy, setBusy, () => ready ? openProjectPath : "", askKilin,
@@ -9879,6 +9916,24 @@ function setWorkspaceShare(share) {
   panels.style.setProperty("--workspace-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
 }
 
+const OUTLINE_SHARE_LIMITS = [20, 80];
+
+/**
+ * Apply a remembered or dragged Outline height, within its limits.
+ *
+ * @param share Requested percentage of the part below Workspace, which the
+ *   outline shares with References; null restores the default split.
+ */
+function setOutlineShare(share) {
+  const panels = byId("side-lower");
+  if (share === null) {
+    panels.style.removeProperty("--outline-share");
+    return;
+  }
+  const [min, max] = OUTLINE_SHARE_LIMITS;
+  panels.style.setProperty("--outline-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
+}
+
 const PROJECTS_SHARE_LIMITS = [15, 85];
 
 /**
@@ -9965,5 +10020,7 @@ function bindRowDivider(divider, panels, property, storageKey, setShare, onFinis
 bindRowDivider(sideDivider, document.querySelector(".side-panels"),
   "--workspace-share", "kilin-workspace-share", setWorkspaceShare,
   syncSourceDropTarget);
+bindRowDivider(byId("outline-divider"), byId("side-lower"),
+  "--outline-share", "kilin-outline-share", setOutlineShare);
 bindRowDivider(byId("sidebar-divider"), byId("sidebar-lists"),
   "--projects-share", "kilin-projects-share", setProjectsShare);

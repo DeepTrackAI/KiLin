@@ -94,6 +94,10 @@ function, or class (`names_code` in `context_expansion.py`). For ordinary
 prose, it would match common words to identifiers and introduce noise.
 Graph structure and chunk provenance must agree: a stale graph can misdirect
 named-function context even when semantic vectors remain readable.
+Several names can be equally near to the question, such as a MATLAB function
+and its file of the same name. The more specific name counts, then the first
+in the alphabet, so that a question gets its passages in the same order in
+every process.
 The `code_graph_format` index marker invalidates old graphs whenever the
 selected project sources can supply Python, MATLAB, notebook, JavaScript,
 R, or HTML-as-code relationships, unless graph building is disabled. It

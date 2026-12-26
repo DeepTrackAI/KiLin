@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
+from kilin.source_views import UnavailableMember
 from kilin.tools import ToolRequest
 from kilin.tools._shared.group_reading import GroupReading
 from kilin.tools._shared.outputs import save_output_file
@@ -154,6 +155,75 @@ class TestReportCompletion(ReportCompletionFixture):
         self.assertTrue(result.summary["validation_override"])
         self.assertFalse(result.summary["valid"])
         self.assertIn("Summary has 1 words", self.save.call_args.args[2])
+
+    def test_unknown_numbers_are_an_approvable_warning(self):
+        # 216 Q9: the plan has no results, the template asks for findings.
+        self.section.return_value = (
+            "In water, the diffusion coefficient was measured at 1.2 [1].", [],
+        )
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        problem = "Summary names numbers that paper.md does not contain: 1.2."
+        self.context.choose.assert_called_once()
+        self.assertIn(problem, self.context.choose.call_args.args[0])
+        self.assertTrue(result.summary["validation_override"])
+        self.assertFalse(result.summary["valid"])
+        self.assertEqual(result.summary["problems"], [problem])
+        name, text = self.save.call_args.args[1:3]
+        self.assertEqual(name, "paper_summary_with_warnings.md")
+        self.assertIn(f"- {problem}", text)
+
+    def test_unknown_numbers_without_approval_are_not_saved(self):
+        self.section.return_value = ("The result was 1.2 at the end.", [])
+        for choose in (Mock(return_value=None), None):
+            with self.subTest(choose=choose):
+                self.context.choose = choose
+                result = self._run()
+                self.assertEqual(result.summary["status"], "incomplete")
+                self.assertIn("does not contain: 1.2.", result.answer)
+        self.save.assert_not_called()
+
+    def test_unknown_number_in_the_headline_is_a_warning(self):
+        self.template = replace(self.template, headline_characters=40)
+        self.stack.enter_context(patch.object(
+            tool, "choose_template", return_value=self.template
+        ))
+        self.context.ask_model = Mock(return_value="Crowding costs 35 %")
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.assertEqual(result.summary["problems"], [
+            "The headline names numbers that paper.md does not contain: 35."
+        ])
+
+    def test_partial_report_names_unknown_numbers_without_asking(self):
+        self.stack.enter_context(patch.object(
+            tool, "_choose_paper", return_value=GroupReading(
+                Path("paper.md"), (chunk("1", "Supported observation."),),
+                (Path("paper.md"),),
+                (UnavailableMember(Path("supplement.md"), "unindexed"),),
+                "named", False,
+            ),
+        ))
+        self.section.return_value = ("The result was 1.2 at the end.", [])
+        self.context.choose = Mock(return_value=0)
+        result = self._run()
+        self.context.choose.assert_not_called()
+        self.assertFalse(result.summary["valid"])
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertIn(
+            "> Summary names numbers that paper.md does not contain: 1.2.",
+            self.save.call_args.args[2],
+        )
+
+    def test_numbers_of_the_document_are_no_warning(self):
+        self.stack.enter_context(patch.object(
+            tool, "_choose_paper", return_value=GroupReading(
+                Path("paper.md"), (chunk("1", "It was 1.2 at 37 °C."),),
+                (Path("paper.md"),), (), "named", False,
+            ),
+        ))
+        self.section.return_value = ("The result was 1.2 at 37 °C [1].", [])
+        self.assertTrue(self._run().summary["valid"])
 
     def test_declined_warning_does_not_save(self):
         self.section.return_value = ("Short", [])

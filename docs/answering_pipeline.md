@@ -1051,6 +1051,10 @@ that was saved with the answer for the router.
 The numbers are positions in the saved conversation, so a branch has the same
 numbers and identities for the turns that it shares.
 
+`entry.outcome` is what a page shows for a question: its result, "Not found in the
+documents" or "No complete answer". The text is without Markdown, which only the
+beginning of an answer has. `markdown()` writes the whole outline as a list to copy.
+
 ## Instrumentation and failure boundaries
 
 Trace spans cover routing, retrieval, model loading and generation; content
