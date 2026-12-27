@@ -400,7 +400,7 @@ def read_table(
         raise UnclearTableError("few cells")
     if header:
         floor = base(body[0].words) + 0.5 * size
-        table.insert(0, _Header(header, columns, page.rules, floor).texts())
+        table.insert(0, _Header(header, columns, page.pieces, floor).texts())
     beside = [
         *(sum(map(bool, columns.cells(line)[0])) for line in header),
         *(line.filled() for line in body),
@@ -1342,7 +1342,8 @@ class _Header:
         -------
         bool
             True if the next text of this column has the same middle, or both
-            begin where the cells of the column do.
+            begin at the same place. Then this one either does not go beyond
+            its column, or the cells of the column begin there too.
 
         """
 
@@ -1360,4 +1361,7 @@ class _Header:
         ) < _SAME_MIDDLE or (
             left is not None and abs(start - left) < _SAME_START
             and abs(other_start - left) < _SAME_START
+        ) or (
+            abs(start - other_start) < _SAME_START
+            and end <= self.columns.edges[column + 1]
         )

@@ -772,9 +772,9 @@ class Columns:
         Returns
         -------
         list[tuple[list[Word], int]]
-            Words with their column. They are divided at a wide space and at a
-            printed line, and at a usual space if all of them stand as the
-            cells of their columns then.
+            Words with their column. They are divided at a printed line; at a
+            wide space if each part stands above the cells of a column then;
+            and at a usual space if each part stands as these cells do.
 
         """
 
@@ -784,9 +784,32 @@ class Columns:
         ):
             return tight
         parts = self._divided(words, height, _WIDE_SPACE)
-        if len(parts) == 1:
-            return [(words, self.column(words))]
-        return parts
+        if not all(
+            self._stands_above(part, column) for part, column in parts
+        ):
+            parts = self._divided(words, height, float("inf"))
+        return parts if len(parts) > 1 else [(words, self.column(words))]
+
+    def _stands_above(self, words: Line, column: int) -> bool:
+        """Tell whether a heading stands above the cells of a column.
+
+        Parameters
+        ----------
+        words: list[Word]
+            The heading.
+        column: int
+            The column.
+
+        Returns
+        -------
+        bool
+            True if a part of it does, or if the column has no cells.
+
+        """
+
+        cells = self.extents[column]
+        start, end = span(words)
+        return cells is None or start < cells[1] and end > cells[0]
 
     def _divided(
         self, words: Line, height: float, least: float,

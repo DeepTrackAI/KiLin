@@ -87,6 +87,14 @@ class TestPrintedPage(unittest.TestCase):
             with self.subTest(shapes=name):
                 self.assertEqual(len(_read(shapes=shapes).rules), 2)
 
+    def test_pieces_with_a_small_gap(self) -> None:
+        page = _read(shapes=[
+            (72, 700, 110, 700), (110.5, 700, 150, 700), (153, 700, 300, 700),
+        ])
+        self.assertEqual([rule[1:] for rule in page.rules], [(72, 300)])
+        self.assertEqual([piece[1:] for piece in page.pieces],
+                         [(72, 150), (153, 300)])
+
     def test_vertical_lines(self) -> None:
         page = _read(shapes=[
             (100, 600, 100, 650), (100, 651, 100, 700), (103, 600, 103, 700),

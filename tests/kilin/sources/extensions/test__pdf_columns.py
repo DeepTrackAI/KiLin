@@ -210,8 +210,10 @@ class TestColumns(unittest.TestCase):
     def test_headings_of_the_columns(self) -> None:
         for words, headings in (
             ([("Low", 60), ("dose", 78)], [(["Low", "dose"], 1)]),
-            # A wide space at a strip, and a usual one if both fit.
-            ([("Low", 60), ("High", 95)], [(["Low"], 1), (["High"], 2)]),
+            # A wide space at a strip if both stand above the cells of a
+            # column, and a usual one if they stand as the cells do.
+            ([("Low", 60), ("High", 105)], [(["Low"], 1), (["High"], 2)]),
+            ([("Low", 60), ("High", 95)], [(["Low", "High"], 1)]),
             ([("Low-dosage", 60), ("High", 113)],
              [(["Low-dosage", "High"], 1)]),
             ([("Low-dosages", 60), ("High", 120)],

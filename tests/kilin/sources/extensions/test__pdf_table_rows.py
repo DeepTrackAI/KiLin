@@ -223,20 +223,33 @@ class TestHeaders(unittest.TestCase):
         ]))
 
     def test_headings_of_groups_above_a_line(self) -> None:
-        """Do not take a line without the first column for the end."""
+        """Give them the columns above their own piece of the line."""
 
         lefts = (72, 160, 240, 320, 400)
+        below = [("Dye", "low", "high", "low", "high")]
         rows = [(*row, *row[1:]) for row in ROWS[1:]]
-        table, = tables_of(
-            [CAPTION, (188, 700, "Dose of it"), (347, 700, "Time of it"),
-             *set_rows([("Dye", "low", "high", "low", "high")], 684,
-                       lefts=lefts), *set_rows(rows, 664, lefts=lefts)],
-            [*lines(712, 678, 610), (125, 696, 480, 696)],
-        )
-        self.assertEqual(table, written([
-            ("Dye", "Dose of it low", "Dose of it high", "Time of it low",
-             "Time of it high"), *rows,
-        ]))
+        for name, line in {
+            "one line, but not over the first column": [(125, 696, 480, 696)],
+            "two pieces with a small gap": [
+                (155, 696, 316, 696), (319.8, 696, 480, 696),
+            ],
+        }.items():
+            # One heading stands in the middle, or both where a group begins.
+            for dose, time in ((188, 347), (160, 320)):
+                if len(line) == 1 and dose == 160:
+                    continue
+                with self.subTest(line=name, dose=dose):
+                    table, = tables_of(
+                        [CAPTION, (dose, 700, "Dose of it"),
+                         (time, 700, "Time of it"),
+                         *set_rows(below, 684, lefts=lefts),
+                         *set_rows(rows, 664, lefts=lefts)],
+                        [*lines(712, 678, 610), *line],
+                    )
+                    self.assertEqual(table, written([
+                        ("Dye", "Dose of it low", "Dose of it high",
+                         "Time of it low", "Time of it high"), *rows,
+                    ]))
 
     def test_an_edge_of_a_shaded_area_inside_of_the_header(self) -> None:
         """Do not take it for the end, as a line would be."""
@@ -261,6 +274,40 @@ class TestHeaders(unittest.TestCase):
             ("", "Low", "High", ""),
             ("Dye", "(n = 12)", "(n = 14)", "P < 0.05"), *rows,
         ]))
+
+    def test_a_heading_in_two_lines_that_begin_at_the_same_place(self) -> None:
+        """Do not take its first line for a heading over three columns."""
+
+        words = [
+            CAPTION, (250, 698, "Very long"), (72, 688, "Dye"),
+            (160, 688, "low"), (250, 688, "time of it all"),
+            (362, 688, "high"), *(
+                word for number, (name, low, high) in enumerate(ROWS[1:])
+                for word in set_rows([(name, low, high, low)],
+                                     660 - 16 * number,
+                                     lefts=(72, 160, 258, 362))
+            ),
+        ]
+        table, = tables_of(words, FRAME)
+        self.assertEqual(table.splitlines()[0].split(" | "),
+                         ["Dye", "low", "Very long time of it all", "high"])
+
+    def test_a_heading_with_a_wide_space(self) -> None:
+        """Divide it only where each part stands above a value."""
+
+        for start, header in (
+            (270, ["Dye", "N", "(V - I) mean"]),
+            (210, ["Dye", "N (V", "- I) mean"]),
+        ):
+            with self.subTest(start=start):
+                table, = tables_of([
+                    CAPTION, (72, 690, "Dye"), (190, 690, "N"),
+                    (start, 690, "(V"), (start + 15, 690, "- I) mean"),
+                    *set_rows(ROWS[1:], 660, lefts=(
+                        72, 200, 330 if start == 270 else 232)),
+                ], FRAME)
+                self.assertEqual(
+                    table.splitlines()[0].split(" | "), header)
 
     def test_header_above_the_first_line(self) -> None:
         """Read it whole, also if its last heading is wider than the rows."""

@@ -69,6 +69,7 @@ _MOST_LINES: Final[int] = 8000
 _MOST_AREAS: Final[int] = 2000
 # Pieces of one line can have a gap, and a little difference in their height.
 _GAP: Final[float] = 4
+_TOUCHING: Final[float] = 1
 _SAME_HEIGHT: Final[float] = 1.2
 # Two lines that are closer than this are a double line.
 _DOUBLE: Final[float] = 4.5
@@ -208,7 +209,11 @@ class PrintedPage:
     text_boxes: tuple[tuple[TextLine, ...], ...]
         The lines of its text boxes, in reading order.
     rules: tuple[Rule, ...]
-        Its horizontal lines, from the top. A double line is one line.
+        Its horizontal lines, from the top. A double line is one line, and so
+        are pieces with a small gap between them.
+    pieces: tuple[Rule, ...]
+        The same lines, with each piece that does not touch another one for
+        itself.
     uprights: tuple[Upright, ...]
         Its vertical lines, from the left.
     areas: tuple[Box, ...]
@@ -220,6 +225,7 @@ class PrintedPage:
     bounds: Box
     text_boxes: tuple[tuple[TextLine, ...], ...]
     rules: tuple[Rule, ...]
+    pieces: tuple[Rule, ...]
     uprights: tuple[Upright, ...]
     areas: tuple[Box, ...]
 
@@ -269,8 +275,8 @@ def printed_page(page: LTPage) -> PrintedPage:
             text_boxes.append(tuple(lines))
     thin, areas = _drawn(page)
     return PrintedPage(
-        Box(*page.bbox), tuple(text_boxes), _rules(thin), _uprights(thin),
-        _joined_areas(areas),
+        Box(*page.bbox), tuple(text_boxes), _rules(thin, _GAP),
+        _rules(thin, _TOUCHING), _uprights(thin), _joined_areas(areas),
     )
 
 
@@ -414,13 +420,15 @@ def joined_spans(
     return joined
 
 
-def _rules(thin: list[Box]) -> tuple[Rule, ...]:
+def _rules(thin: list[Box], gap: float) -> tuple[Rule, ...]:
     """Put the pieces of horizontal lines together.
 
     Parameters
     ----------
     thin: list[Box]
         Thin boxes.
+    gap: float
+        The largest distance between two pieces of a line.
 
     Returns
     -------
@@ -445,7 +453,7 @@ def _rules(thin: list[Box]) -> tuple[Rule, ...]:
     for rule in sorted((
         Rule(sum(piece.y for piece in level) / len(level), start, end)
         for level in levels
-        for start, end in joined_spans(piece[1:] for piece in level)
+        for start, end in joined_spans((piece[1:] for piece in level), gap)
     ), key=lambda rule: -rule.y):
         twin = next((
             index for index in range(len(rules) - 1, -1, -1)
