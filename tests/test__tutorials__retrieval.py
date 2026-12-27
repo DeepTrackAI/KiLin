@@ -212,6 +212,28 @@ class TestRetrievalTutorials(unittest.TestCase):
             },
         )
 
+    def test_persistent_indexes(self) -> None:
+        root = self._root(*RETRIEVAL)
+
+        run = self._run(110, root)
+
+        names = run.names
+        self.assertEqual(
+            names["saved_path"], root / "sandbox/indexes/kilin.json",
+        )
+        self.assertFalse(names["changed_index_is_current"])
+        self.assertTrue(names["model_identity"])
+        # The fingerprint does not know the model; its identity does.
+        other = kilin.prepare_persistent_indexes(
+            names["semantic_index"], names["lexical_index"],
+            names["code_graph"], embedding_model_identity="another model",
+        )
+        self.assertEqual(other.fingerprint, names["indexes"].fingerprint)
+        self.assertNotEqual(
+            other.embedding_model_identity,
+            names["loaded_indexes"].embedding_model_identity,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
