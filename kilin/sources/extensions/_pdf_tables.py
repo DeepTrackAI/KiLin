@@ -649,12 +649,6 @@ class _PageTables:
             top, left, right = max(
                 starts, key=lambda rule: (rule.y, rule.x1 - rule.x0)
             )
-            for area in sorted(self.page.areas):
-                # Shaded areas can stand side by side.
-                if abs(area.x0 - right) < 4 and (
-                    area.y0 - 2 < top <= area.y1 + 25
-                ):
-                    right = area.x1
         else:
             # No line at all, as in a scan: it is as wide as the text.
             top = min(line.box.y0 for line in caption.lines)

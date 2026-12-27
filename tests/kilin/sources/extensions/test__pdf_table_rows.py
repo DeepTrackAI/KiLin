@@ -361,6 +361,23 @@ class TestRows(unittest.TestCase):
                 text = tables_of([CAPTION, *set_rows(ROWS), *notes], shapes)
                 self.assertEqual(text, [written(ROWS)])
 
+    def test_notes_in_two_columns_below_the_rows(self) -> None:
+        rows = [("Dye", "Low", "High", "Mean", "Error"), *(
+            (f"Dye {n}", f"{n}.25", f"{n}.75", f"{n}.50", "0.05")
+            for n in range(12)
+        )]
+        words = [CAPTION, *set_rows(rows, lefts=(72, 150, 220, 290, 360)), *(
+            word for height in (480, 468) for word in (
+                (72, height, "a The dyes were measured on two"),
+                (250, height, "b The room was warm on the last"),
+            )
+        )]
+        # The last line stands above the notes, or higher.
+        for height in (492, 668):
+            with self.subTest(line=height):
+                table, = tables_of(words, lines(706, 684, height, 460))
+                self.assertEqual(table, written(rows))
+
 
 class TestRefusedTables(unittest.TestCase):
 

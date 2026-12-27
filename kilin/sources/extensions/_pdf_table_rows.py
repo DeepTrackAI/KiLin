@@ -666,30 +666,25 @@ def _without_notes(
 
     """
 
+    is_text = [
+        line.one_text or _is_running_text(line.words, columns)
+        for line in lines
+    ]
     end = max((
         index for index, line in enumerate(lines, start=1)
         if not line.one_text and line.filled() > 1
     ), default=0)
-    while end > 1 and _is_running_text(lines[end - 1].words, columns) and any(
+    while end > 1 and is_text[end - 1] and any(
         line.part != lines[end - 1].part for line in lines[:end]
     ):
-        first = next(
-            index for index, line in enumerate(lines)
-            if line.part == lines[end - 1].part
-        )
-        rest = lines[first:]
-        if sum(
-            _is_running_text(line.words, columns) for line in rest
-        ) < 0.5 * len(rest):
-            break
-        end = first
+        end -= 1
     # The last cells can have more lines of print. A note is further away.
     nearest = min((
         base(line.words) - base(below.words)
         for line, below in pairwise(lines[:end])
     ), default=0)
     while (
-        0 < end < len(lines) and not lines[end].one_text
+        0 < end < len(lines) and not is_text[end]
         and lines[end].part == lines[end - 1].part
         and base(lines[end - 1].words) - base(lines[end].words)
         < max(1.05 * nearest, _NOTE_DISTANCE * columns.size)
