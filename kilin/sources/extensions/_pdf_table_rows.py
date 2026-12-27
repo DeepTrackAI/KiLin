@@ -81,6 +81,13 @@ _OPEN_ENDS: Final[tuple[str, ...]] = ("–", "-", "−", "±", ",", "(", "to")
 _BEGINS_INSIDE: Final[re.Pattern[str]] = re.compile(
     r"[(±]|\[(?![^\]]*\]\w)"
 )
+# A name also goes on with a whole line in brackets, or with a small letter, if
+# less than this part of the names in the table begins so. Other texts of the
+# line have to stand below a few words then.
+_IN_ONE_BRACKET: Final[re.Pattern[str]] = re.compile(r"\([^()]{3,}\)$")
+_SMALL_LETTERS: Final[re.Pattern[str]] = re.compile(r"[a-z]{3}")
+_MOST_SMALL: Final[float] = 0.25
+_FEW_WORDS: Final[int] = 3
 
 # What is no table. The parts are those of its words, lines and width.
 _FEWEST_WORDS: Final[int] = 6
@@ -741,11 +748,20 @@ class _Rows:
         parts: dict[int, list[_TableLine]] = {}
         for line in lines:
             parts.setdefault(line.part, []).append(line)
-        # Parts with several rows: more than one line with a name and a number.
+        # Whether the names begin with capital letters.
+        names = [line.cells[0] for line in lines if line.cells[0]]
+        self.capitals = sum(map(_is_small, names)) < _MOST_SMALL * len(names)
+        # Parts with several rows: more than one line with a name and a number
+        # that does not stand in brackets.
         self.several = {
             number for number, part in parts.items() if sum(
-                bool(line.cells[0]) and any(map(is_number, line.cells[1:]))
-                for line in part
+                bool(line.cells[0])
+                and not (self.capitals and _is_small(line.cells[0]))
+                and any(
+                    is_number(cell)
+                    and not _BEGINS_INSIDE.match(words_text(cell))
+                    for cell in line.cells[1:]
+                ) for line in part
             ) > 1
         }
         # Whether a printed line stands between the rows.
@@ -760,12 +776,7 @@ class _Rows:
             int(_USUAL_DISTANCE * len(in_order))
         ] if in_order else 0
         self.far = _FAR[0] * usual + _FAR[1]
-        named = [
-            index for index, line in enumerate(lines)
-            if index and line.cells[0] and line.part == lines[index - 1].part
-        ]
-        # Whether the rows stand apart from each other.
-        self.apart = sum(map(self._is_far, named)) >= max(2, 0.5 * len(named))
+        self.apart = self._stand_apart()
         # Whether the later lines of a name begin further to the right.
         self.hanging = any(
             one.cells[0] and other.cells[0] and one.part == other.part
@@ -773,6 +784,32 @@ class _Rows:
             and self._is_indented(other, one.cells[0][0].x0)
             and not any(other.cells[1:])
             for index, (one, other) in enumerate(pairwise(lines), start=1)
+        )
+
+    def _stand_apart(self) -> bool:
+        """Tell whether the rows stand apart from each other.
+
+        Returns
+        -------
+        bool
+            True if most lines with a name stand further from the line above
+            than those of one cell, or if the lines that do so have more cells
+            than all others.
+
+        """
+
+        inside = [
+            index for index in range(1, len(self.lines))
+            if self.lines[index].part == self.lines[index - 1].part
+        ]
+        far = {index for index in inside if self._is_far(index)}
+        named = {index for index in inside if self.lines[index].cells[0]}
+        most = max((
+            self.lines[index].filled() for index in inside if index not in far
+        ), default=0)
+        return len(far & named) >= max(2, 0.5 * len(named)) or (
+            len(far) >= 2
+            and all(self.lines[index].filled() > most for index in far)
         )
 
     def _is_far(self, index: int) -> bool:
@@ -812,6 +849,33 @@ class _Rows:
         name = line.cells[0]
         return bool(name) and (
             name[0].x0 > left + _INDENTED * self.columns.size
+        )
+
+    def _reads_on(self, line: _TableLine, before: Cells) -> bool:
+        """Tell whether the texts of a line read on from those above it.
+
+        Parameters
+        ----------
+        line: _TableLine
+            The line.
+        before: list[list[Word]]
+            The cells of the row above it.
+
+        Returns
+        -------
+        bool
+            True if it has only a name, which stands in brackets, or if all of
+            its texts begin with a small letter, unlike the names of this
+            table. Texts beside a name have to stand below a few words then.
+
+        """
+
+        only_name = not any(line.cells[1:])
+        if only_name and _IN_ONE_BRACKET.match(words_text(line.cells[0])):
+            return True
+        return self.capitals and all(
+            _is_small(cell) and (only_name or len(above) >= _FEW_WORDS)
+            for cell, above in zip(line.cells, before) if cell
         )
 
     def texts(self) -> list[list[str]]:
@@ -909,7 +973,10 @@ class _Rows:
         fresh = any(
             new and not old for new, old in zip(line.cells, before)
         )
-        if not fresh and (not name or indented and before[0]):
+        if not fresh and (not name or before[0] and (
+            indented or not _is_whole(before[0])
+            or self._reads_on(line, before)
+        )):
             return True
         return (
             self.apart and not (name and not before[0])
@@ -940,6 +1007,24 @@ def _is_whole(words: Line) -> bool:
         and text.count("[") <= text.count("]")
         and not text.endswith(_OPEN_ENDS)
     )
+
+
+def _is_small(words: Line) -> bool:
+    """Tell whether a text begins with a word in small letters.
+
+    Parameters
+    ----------
+    words: list[Word]
+        The text.
+
+    Returns
+    -------
+    bool
+        True for "years", but not for "p = 0.05".
+
+    """
+
+    return bool(_SMALL_LETTERS.match(words[0].text))
 
 
 def _has_several_numbers(cell: Cells) -> bool:

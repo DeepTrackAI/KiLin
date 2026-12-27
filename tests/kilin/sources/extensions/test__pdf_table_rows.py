@@ -261,19 +261,19 @@ class TestRows(unittest.TestCase):
         words = [
             CAPTION, *set_rows(ROWS[:1]),
             (72, 672, "Red dye"), (200, 672, "1.25"), (300, 672, "2.50"),
-            (72, 660, "from the sea"), (200, 660, "in water,"),
-            (300, 660, "in oil,"), (200, 648, "cold"), (300, 648, "warm"),
+            (72, 660, "Sea water"), (200, 660, "(1.15,"),
+            (300, 660, "in oil,"), (200, 648, "1.35)"), (300, 648, "warm"),
             (72, 628, "Blue dye"), (200, 628, "3.75"), (300, 628, "4.50"),
             (72, 616, "of the sky"),
-            (72, 596, "Green dye"), (200, 596, "5.25"), (300, 596, "6.50"),
+            (72, 596, "Green dye"), (200, 596, "0.75"), (300, 596, "in oil,"),
+            (72, 584, "extract"), (200, 584, "in water"), (300, 584, "5.50"),
         ]
-        table, = tables_of(words, lines(706, 684, 642, 610, 590))
+        table, = tables_of(words, lines(706, 684, 642, 610, 578))
         self.assertEqual(table, written([
             ROWS[0],
-            ("Red dye from the sea", "1.25 in water, cold",
-             "2.50 in oil, warm"),
+            ("Red dye Sea water", "1.25 (1.15, 1.35)", "2.50 in oil, warm"),
             ("Blue dye of the sky", "3.75", "4.50"),
-            ("Green dye", "5.25", "6.50"),
+            ("Green dye extract", "0.75 in water", "in oil, 5.50"),
         ]))
 
     def test_rows_of_a_group_between_two_lines(self) -> None:
@@ -310,6 +310,57 @@ class TestRows(unittest.TestCase):
         table, = tables_of(
             [CAPTION, *set_rows(rows, step=12)], lines(706, 684, 610))
         self.assertEqual(table, written(rows))
+
+    def test_a_name_that_goes_on_in_the_next_line(self) -> None:
+        """Join its lines if a sign shows that they belong together."""
+
+        others = [*ROWS[2:], ("Black", "7.25", "8.50")]
+        for sign, first, second, joined in (
+            ("a hyphen", ("Red deep-", "1.25", "2.50"), ("Water dye",),
+             ("Red deep-Water dye", "1.25", "2.50")),
+            ("an open bracket", ("Red (Sea", "1.25", "2.50"), ("Water) dye",),
+             ("Red (Sea Water) dye", "1.25", "2.50")),
+            ("a small letter", ("Red dye of", "It was dark", "2.50"),
+             ("the sea", "but not warm"),
+             ("Red dye of the sea", "It was dark but not warm", "2.50")),
+            ("a small letter and no value", ("Red", "1.25", "2.50"), ("dye",),
+             ("Red dye", "1.25", "2.50")),
+            ("a whole line in brackets", ("Red", "1.25", "2.50"),
+             ("(From the sea)",), ("Red (From the sea)", "1.25", "2.50")),
+        ):
+            with self.subTest(sign=sign):
+                self._check(
+                    [(0, row) for row in (ROWS[0], first, second, *others)],
+                    [ROWS[0], joined, *others],
+                )
+
+    def test_names_with_small_letters_that_are_rows(self) -> None:
+        """Expect a text of several words above, and capitals elsewhere."""
+
+        for rows in (
+            [ROWS[0], ("Red", "dark", "warm"), ("acid", "clear", "cold"),
+             *ROWS[2:], ("Black", "7.25", "8.50")],
+            [("dye", "low", "high"), ("red dye of the sea", "1.25", "2.50"),
+             ("others", "", ""), ("blue dye of the sky", "3.75", "4.50"),
+             ("green", "5.25", "6.50")],
+        ):
+            with self.subTest(names=rows[1][0]):
+                self._check([(0, row) for row in rows], rows)
+
+    def test_names_of_several_lines_in_rows_that_stand_apart(self) -> None:
+        printed, rows = [(0, ROWS[0])], [ROWS[0]]
+        for name, low, high in ROWS[1:]:
+            printed += [
+                (8, (f"{name} dye;", low, high)),
+                (0, ("Kept in a room", "Clear in")),
+                (0, ("Below the sea", "Water")),
+                (0, ("All the time",)),
+            ]
+            rows.append((
+                f"{name} dye; Kept in a room Below the sea All the time",
+                f"{low} Clear in Water", high,
+            ))
+        self._check(printed, rows, lines(706, 684, 500))
 
     def test_a_value_that_goes_on_in_the_next_line(self) -> None:
         rows = [ROWS[0], *((name, f"{low} (0.01–", f"{high} (0.02–")
