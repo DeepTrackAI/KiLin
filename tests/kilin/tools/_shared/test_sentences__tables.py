@@ -8,8 +8,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import unittest
 
+from kilin.chunking import chunk_source_units
+from kilin.sources._tables import with_table_parts
+from kilin.sources.sources import SourceUnit
 from kilin.tools._shared.sentences import split_sentences
 from tests.kilin.tools._shared._pdf_support import pdf_chunk
 from tests.kilin.tools._shared._support import chunk
@@ -91,6 +95,28 @@ class TestRowsOfTables(unittest.TestCase):
             chunk("b", "x is the age of the mice.", line=9),
         ])
         self.assertEqual(found[-1].text, "x is the age of the mice.")
+
+    def test_note_that_goes_on_below_the_part_with_the_table(self) -> None:
+        text = (
+            f"Table 1. Age.\n\n{TABLE}\nThe age of all of the mice in this "
+            "table is given in weeks, and that of the rats\n\nin months.\n\n"
+            + "The mice were small, and the rats were large. " * 9
+        )
+        page = with_table_parts(SourceUnit(
+            Path("a.pdf"), text, start_line=1,
+            end_line=len(text.splitlines()), kind="pdf_page",
+            section="Page 3",
+        ))
+        passages = chunk_source_units(
+            [page], count_tokens=lambda text: len(text.split()),
+            target_tokens=60, max_tokens=90, overlap_tokens=0,
+        )
+        self.assertEqual(len(passages), 2)
+        self.assertIn(
+            "The age of all of the mice in this table is given in weeks, and "
+            "that of the rats in months.",
+            [sentence.text for sentence in split_sentences(passages)],
+        )
 
     def test_rows_of_a_markdown_table(self) -> None:
         found = split_sentences([chunk(

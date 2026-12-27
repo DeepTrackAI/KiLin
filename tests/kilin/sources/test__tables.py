@@ -1,4 +1,4 @@
-"""Test how tables are found in the text of a source.
+"""Test how tables are written as text, and found again in it.
 
 The text has a line for each row, as the readers of KíLín write it, or is a
 Markdown file with tables of its author.
@@ -11,9 +11,17 @@ Markdown file with tables of its author.
 
 from __future__ import annotations
 
+from pathlib import Path
+import re
 import unittest
 
-from kilin.sources._tables import find_tables
+from kilin.chunking import chunk_source_units
+from kilin.sources._tables import (
+    find_tables,
+    table_text,
+    with_table_parts,
+)
+from kilin.sources.sources import SourceUnit
 
 TABLE = """Variable | Control | Treated
 Women |  |
@@ -43,6 +51,165 @@ def _rows(text: str) -> list[list[tuple[str, str]]]:
         [(row.text, row.header) for row in table.rows]
         for table in find_tables(text)
     ]
+
+
+def _count(text: str) -> int:
+    """Count tokens as many models do for numbers.
+
+    Parameters
+    ----------
+    text: str
+        A text.
+
+    Returns
+    -------
+    int
+        One for each digit and sign, and for up to five letters.
+
+    """
+
+    return len(re.findall(r"\d|[^\w\s]|[^\W\d_]{1,5}|_", text))
+
+
+def _unit(text: str) -> SourceUnit:
+    """Return the page of a PDF with a text.
+
+    Parameters
+    ----------
+    text: str
+        The text.
+
+    Returns
+    -------
+    SourceUnit
+        The page.
+
+    """
+
+    return SourceUnit(Path("a.pdf"), text, 1, len(text.splitlines()),
+                      "pdf_page", section="Page 1")
+
+
+class TestTableText(unittest.TestCase):
+
+    def test_all_cells_of_each_row(self) -> None:
+        self.assertEqual(
+            table_text([["Dye", " low\ndose ", "P(a | b)"], ["", " "],
+                        ["Red", "", "5 |"], ["", "7"], ["Blue"]]),
+            "Dye | low dose | P(a|b)\nRed |  | 5|\n | 7 |\nBlue |  |\n",
+        )
+
+    def test_parts_of_a_long_table(self) -> None:
+        title = "Table 1. " + "Doses of all the dyes in our rooms, " * 5
+        rows = [["Dye", "low", "high"]]
+        for group in ("Warm", "Cold"):
+            rows.append([group])
+            rows += [[f"{group} {n}", f"{n}.5", f"{n}.7"] for n in range(90)]
+        text = table_text(rows, title)
+        parts = text.split("\n\n")
+        self.assertGreater(len(parts), 3)
+        self.assertEqual(parts[0].splitlines()[:2],
+                         ["Dye | low | high", "Warm |  |"])
+        start = ("Table 1. Doses of all the dyes in our rooms, Doses of all "
+                 "the dyes in our rooms, Doses of …")
+        for part in parts[1:]:
+            lines = part.splitlines()
+            self.assertEqual(lines[:2], [start, "Dye | low | high"])
+            self.assertLessEqual(_count(part), 600)
+        # Every row has its group, and stands there once.
+        found = [
+            (row.text, row.header)
+            for table in find_tables(text) for row in table.rows
+            if row.text[-1].isdigit()
+        ]
+        self.assertEqual(found, [
+            (" | ".join(row), f"Dye | low | high / {row[0].split()[0]}")
+            for row in rows if len(row) > 2 and row[1] != "low"
+        ])
+
+    def test_caption_counts_for_the_first_part(self) -> None:
+        rows = [["Dye", "Dose"], *([f"Dye {n}", f"{n}"] for n in range(99))]
+        short, long = (
+            table_text(rows, title).split("\n\n")[0].count("\n")
+            for title in ("Table 1. Doses", "Table 1. " + "dose " * 150)
+        )
+        self.assertGreater(short, long)
+
+    def test_rows_without_a_name_stay_with_the_one_above(self) -> None:
+        rows = [["Dye", "Dose"]]
+        for number in range(60):
+            rows += [[f"Dye {number}", "1.25"], ["", "2.25"], ["", "3.25"]]
+        parts = table_text(rows, "Table 1").split("\n\n")
+        self.assertGreater(len(parts), 1)
+        for part in parts[1:]:
+            self.assertRegex(part, r"^Table 1 …\nDye \| Dose\nDye \d+ \| 1")
+        # Too many of them would leave almost nothing in the part before.
+        rows = [["Dye", "Dose"], ["Red", "1.25"], *[["", "2.25"]] * 200]
+        first = table_text(rows).split("\n\n")[0]
+        self.assertGreater(first.count("\n"), 50)
+
+
+class TestTableParts(unittest.TestCase):
+
+    def test_text_without_a_table_stays_whole(self) -> None:
+        for text in ("One.\n\nTwo.\n", "Nature | Vol 1\n\nOne.\n", ""):
+            unit = _unit(text)
+            self.assertIs(with_table_parts(unit), unit)
+
+    def test_table_with_its_caption_and_note(self) -> None:
+        before = "We measured all dyes in the dark, and again in light." * 5
+        after = "The results show no difference between the rooms." * 5
+        note = "Doses are the mean of three measurements in one room."
+        table = "Dye | low | high\n" + "Red | 1.75 | 2.75\n" * 5
+        text = (f"{before}\n\nTable 1. Doses.\n\n{table}\n{note}\n\n{after}"
+                "\n\n12\n")
+        parts = with_table_parts(_unit(text)).children
+        # The number of the page is no part of its own.
+        self.assertEqual([part.text.strip() for part in parts], [
+            before, f"Table 1. Doses.\n\n{table}\n{note}", f"{after}\n\n12",
+        ])
+        # They have all lines, also the empty ones between them.
+        self.assertEqual("".join(part.text for part in parts), text)
+        lines = text.splitlines(keepends=True)
+        for part in parts:
+            self.assertEqual(
+                "".join(lines[part.start_line - 1:part.end_line]), part.text)
+
+    def test_what_stays_outside_of_the_table(self) -> None:
+        table = "Dye | low | high\n" + "Red | 1.75 | 2.75\n" * 5
+        long = "This paragraph is much longer than a caption or a note. " * 20
+        words = "The next caption or text " * 9
+        for above, below in (
+            (long, long), ("Text above.", f"Table 2. {words}"),
+        ):
+            with self.subTest(below=below[:20]):
+                parts = with_table_parts(
+                    _unit(f"{above}\n\n{table}\n{below}\n")
+                ).children
+                self.assertEqual(parts[-1].text.strip(), below.strip())
+                self.assertEqual(
+                    parts[-2].text.strip(),
+                    (table if above == long else f"{above}\n\n{table}")
+                    .strip(),
+                )
+
+    def test_every_passage_of_a_long_table_has_the_header(self) -> None:
+        rows = [["Dye", "low", "high"]] + [
+            [f"Dye {n}", f"{n}.25", f"{n}.75"] for n in range(150)
+        ]
+        title = "Table 1. Doses of all dyes."
+        text = (f"We measured the dyes.\n\n{title}\n\n"
+                f"{table_text(rows, title)}\nThey did not differ.\n")
+        passages = chunk_source_units(
+            [with_table_parts(_unit(text))], count_tokens=_count,
+            target_tokens=500, max_tokens=700, overlap_tokens=80,
+        )
+        self.assertGreater(len(passages), 3)
+        for passage in passages:
+            self.assertIn("Table 1. Doses of all dyes.", passage.text)
+            self.assertIn("\nDye | low | high\nDye ", passage.text)
+        self.assertEqual(
+            sum(passage.text.count(".75") for passage in passages), 150)
 
 
 class TestFindTables(unittest.TestCase):

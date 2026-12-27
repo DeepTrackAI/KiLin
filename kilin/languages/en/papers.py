@@ -31,7 +31,8 @@ __all__ = [
     "CARD_QUERIES", "CITED_THINGS", "CRITICAL_WORDS", "NAMED_HEADING",
     "NOT_NAMES", "OF", "ORGANIZATION_LINKS", "ORGANIZATION_SMALL_WORDS",
     "ORGANIZATION_WORDS", "PAGE_NUMBER", "PLACEHOLDER_TITLE",
-    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "THE", "UNDATED",
+    "PLACES_IN_A_WORK", "REFERENCES_HEADING", "TABLE_CAPTION", "THE",
+    "UNDATED",
 ]
 
 # Section names that stand alone on their line, optionally numbered.
@@ -64,6 +65,14 @@ PAGE_NUMBER: Final[re.Pattern[str]] = re.compile(
 CAPTION: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Table|Scheme|Box)\.?\s*"
     r"[A-Z]?\d+[a-z]?\s*[.:|]"
+)
+# How the caption of a table begins, where a table stands beside it: "Table
+# 1.", "TABLE IV", "Extended Data Table 2 |", "Table S3". TeX can print the
+# letters of "TABLE" apart.
+TABLE_CAPTION: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:(?:Extended Data|Supplementary|Supplemental|Suppl\."
+    r"|Appendix)\s+)?(?:Table|TABLE|Tab\.|T\s?A\s?B\s?L\s?E)\s*"
+    r"(?:S?\d+|[IVX]+|[A-Z]\d+)\b"
 )
 
 # The heading that starts a reference list, also for a supplementary or
