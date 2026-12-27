@@ -40,7 +40,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from kilin.sources.sources import SourceFile, SourceUnit, _source_unit
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = ["extract_source_units"]
 
@@ -70,36 +70,18 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """
 
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
-    headings = [
-        (index, match.group("kind").lower(), match.group("key").strip())
-        for index, line in enumerate(lines, 1)
-        if (match := _ENTRY.match(line)) is not None
-    ]
-    if not headings:
-        unit = _source_unit(
-            source_file.path, lines, 1, len(lines), kind="bib_text"
-        )
-        return [unit] if unit is not None else []
-    units = []
-    if headings[0][0] > 1:
-        initial = _source_unit(
-            source_file.path, lines, 1, headings[0][0] - 1,
-            kind="bib_preamble",
-        )
-        if initial is not None:
-            units.append(initial)
-    for index, (start, kind, key) in enumerate(headings):
-        end = (
-            headings[index + 1][0] - 1
-            if index + 1 < len(headings) else len(lines)
-        )
-        unit = _source_unit(
-            source_file.path, lines, start, end,
-            kind="bib_definition" if kind in _NONREFERENCES else "bib_entry",
-            symbol=key or None, section=kind,
-        )
-        if unit is not None:
-            units.append(unit)
-    return units
+    entries = []
+    for number, line in enumerate(lines, start=1):
+        match = _ENTRY.match(line)
+        if match is None:
+            continue
+        kind = match.group("kind").lower()
+        entries.append((number, {
+            "kind": "bib_definition" if kind in _NONREFERENCES
+            else "bib_entry",
+            "symbol": match.group("key").strip() or None,
+            "section": kind,
+        }))
+    return _marked_units(source_file.path, lines, entries, {
+        "kind": "bib_preamble" if entries else "bib_text",
+    })

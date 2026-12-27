@@ -69,6 +69,8 @@ _KEYWORDS: Final[frozenset[str]] = frozenset(
     {"if", "for", "while", "switch", "catch", "function", "return", "with"}
 )
 _COMMENT: Final[re.Pattern[str]] = re.compile(r"^\s*(?://|/\*|\*)")
+# Characters at which ``str.splitlines`` ends a line.
+_LINE_ENDS: Final[str] = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 _REGEX_PREFIX_WORDS: Final[frozenset[str]] = frozenset(
@@ -92,7 +94,7 @@ _REGEX_PREFIX_WORDS: Final[frozenset[str]] = frozenset(
 
 
 def _mask(chars: list[str], start: int, end: int) -> None:
-    """Replace a non-code span with spaces, retaining line endings.
+    """Replace a non-code span with spaces, so that all lines stay lines.
 
     Parameters
     ----------
@@ -106,7 +108,7 @@ def _mask(chars: list[str], start: int, end: int) -> None:
     """
 
     for position in range(start, end):
-        if chars[position] not in "\r\n":
+        if chars[position] not in _LINE_ENDS:
             chars[position] = " "
 
 

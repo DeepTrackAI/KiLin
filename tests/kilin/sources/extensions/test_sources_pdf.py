@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -20,6 +21,10 @@ from unittest.mock import Mock, patch
 from kilin.sources.sources import SourceFile
 
 try:
+    from pdfminer.layout import (
+        LAParams, LTLayoutContainer, LTTextBoxHorizontal, LTTextGroup,
+    )
+    from pypdf.errors import PdfReadError
     from kilin.sources.extensions import sources_pdf
 except ModuleNotFoundError as error:
     if error.name not in {"pdfminer", "pypdf"}:
@@ -94,6 +99,38 @@ class TestPdfReading(unittest.TestCase):
         self.assertEqual([unit.text for unit in units],
                          ["First\n", "Third\n"])
 
+    def test_boxes_at_equal_distances_keep_one_order(self) -> None:
+        """Read a table of equal cells in the same order each time.
+
+        The cells are made in another order each time, so that they lie at
+        other places in the memory.
+
+        """
+
+        def read(chance: random.Random) -> list[int]:
+            made, memory = list(range(9)), []
+            chance.shuffle(made)
+            cells = [None] * 9
+            for number in made:
+                memory.append(bytearray(chance.randrange(5000)))
+                cells[number] = LTTextBoxHorizontal()
+            for number, cell in enumerate(cells):
+                row, column = divmod(number, 3)
+                x, y = 30 * column, 80 - 20 * row
+                cell.set_bbox((x, y, x + 20, y + 10))
+            order = LTLayoutContainer((0, 0, 100, 100)).group_textboxes(
+                LAParams(), cells,
+            )
+            while len(order) < len(cells):
+                order = [part for item in order for part in (
+                    item if isinstance(item, LTTextGroup) else [item]
+                )]
+            return [cells.index(cell) for cell in order]
+
+        orders = [read(random.Random(seed)) for seed in range(40)]
+        self.assertEqual(sorted(orders[0]), list(range(9)))
+        self.assertEqual(orders, orders[:1] * 40)
+
     def test_unparsable_layout_falls_back_to_plain_text(self) -> None:
         """Use pypdf when the layout parser raises an exception."""
 
@@ -146,7 +183,8 @@ class TestPdfReading(unittest.TestCase):
     def test_reader_os_and_pdf_errors_are_translated(self) -> None:
         """Report unreadable PDFs as ValueError with source provenance."""
 
-        for error in (OSError("read"), sources_pdf.PdfReadError("bad")):
+        for error in (OSError("read"), PdfReadError("bad"),
+                      TypeError("not a dictionary")):
             with self.subTest(error=type(error).__name__):
                 with patch.object(
                     sources_pdf, "PdfReader", side_effect=error
@@ -186,15 +224,18 @@ class TestPdfReading(unittest.TestCase):
     def test_plain_text_extraction_error_is_translated(self) -> None:
         """Expose pypdf page extraction failures as ValueError."""
 
-        page = SimpleNamespace(
-            extract_text=Mock(side_effect=sources_pdf.PdfReadError("bad"))
-        )
-        reader = SimpleNamespace(is_encrypted=False, pages=[page])
-        with (
-            patch.object(sources_pdf, "PdfReader", return_value=reader),
-            patch.object(sources_pdf, "_layout_pages", return_value=None),
-        ):
-            with self.assertRaisesRegex(ValueError, "Cannot extract PDF"):
+        for error in (PdfReadError("bad"), KeyError("/Font"),
+                      TypeError("not a dictionary")):
+            page = SimpleNamespace(extract_text=Mock(side_effect=error))
+            reader = SimpleNamespace(is_encrypted=False, pages=[page])
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(sources_pdf, "PdfReader", return_value=reader),
+                patch.object(sources_pdf, "_layout_pages", return_value=None),
+                self.assertRaisesRegex(
+                    ValueError, "Cannot extract PDF.*paper.pdf"
+                ),
+            ):
                 sources_pdf.read_source_file(
                     Path("paper.pdf"), Path("paper.pdf")
                 )

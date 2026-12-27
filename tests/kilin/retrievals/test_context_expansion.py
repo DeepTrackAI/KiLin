@@ -49,56 +49,24 @@ class TestContextExpansionPlanning(unittest.TestCase):
             ),
         )
 
-    def test_javascript_method_uses_the_same_word_guard_as_python(
+    def test_method_names_can_be_ordinary_words_in_every_language(
         self,
     ) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity("web.App.reply", "js_method", Path("web/app.js")),
-            ),
-            relations=(),
-        )
-        ordinary = context_expansion.plan_context_expansion(
-            "I need a reply to the user.", graph
-        )
-        named = context_expansion.plan_context_expansion(
-            "Explain the reply method.", graph
-        )
-        self.assertEqual(ordinary.functions, ())
-        self.assertEqual(named.functions, ("web.App.reply",))
-
-    def test_r_method_has_the_same_plain_word_guard(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.Store.reply', 'r_method', Path('r/store.R')),
-            ),
-            relations=(),
-        )
-        ordinary = context_expansion.plan_context_expansion(
-            'I need a reply to the user.', graph
-        )
-        named = context_expansion.plan_context_expansion(
-            'Explain the reply method.', graph
-        )
-        self.assertEqual(ordinary.functions, ())
-        self.assertEqual(named.functions, ('r.Store.reply',))
-
-    def test_r_script_context_bridges_to_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.main', 'source_file', Path('r/main.R')),
-                CodeEntity('r.main.run', 'r_function', Path('r/main.R')),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk('header', path='r/main.R', kind='r_script')
-        )
-        plan = context_expansion.plan_context_expansion(
-            'What does this source provide?', graph, (header,)
-        )
-        self.assertIn('r.main.run', plan.related_functions)
-        self.assertIn('module functions', plan.signals)
+        for name, kind, path in (
+            ("web.App.reply", "js_method", "web/app.js"),
+            ("r.Store.reply", "r_method", "r/store.R"),
+            ("m.Store.reply", "matlab_method", "m/Store.m"),
+        ):
+            graph = CodeGraph((CodeEntity(name, kind, Path(path)),), ())
+            with self.subTest(kind=kind):
+                ordinary = context_expansion.plan_context_expansion(
+                    "I need a reply to the user.", graph
+                )
+                named = context_expansion.plan_context_expansion(
+                    "Explain the reply method.", graph
+                )
+                self.assertEqual(ordinary.functions, ())
+                self.assertEqual(named.functions, (name,))
 
     def test_dotted_r_function_requires_the_complete_name(self) -> None:
         graph = CodeGraph(
@@ -133,41 +101,27 @@ class TestContextExpansionPlanning(unittest.TestCase):
         )
         self.assertEqual([item.identifier for item in found], ['dotted'])
 
-    def test_r_script_bridges_to_dotted_top_level_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity('r.main', 'source_file', Path('r/main.R')),
-                CodeEntity('r.main.read.data', 'r_function',
-                           Path('r/main.R')),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk('header', path='r/main.R', kind='r_script')
-        )
-        plan = context_expansion.plan_context_expansion(
-            'What does this source provide?', graph, (header,)
-        )
-        self.assertIn('r.main.read.data', plan.related_functions)
-
-    def test_javascript_module_context_bridges_to_functions(self) -> None:
-        graph = CodeGraph(
-            entities=(
-                CodeEntity("web.app", "source_file", Path("web/app.js")),
-                CodeEntity(
-                    "web.app.start", "js_function", Path("web/app.js")
-                ),
-            ),
-            relations=(),
-        )
-        header = ranked(
-            chunk("header", path="web/app.js", kind="js_module_context")
-        )
-        plan = context_expansion.plan_context_expansion(
-            "What does the source module provide?", graph, (header,)
-        )
-        self.assertIn("web.app.start", plan.related_functions)
-        self.assertIn("module functions", plan.signals)
+    def test_the_start_of_a_file_leads_to_its_functions(self) -> None:
+        for name, kind, path, header in (
+            ("web.app.start", "js_function", "web/app.js",
+             "js_module_context"),
+            ("r.main.run", "r_function", "r/main.R", "r_script"),
+            ("r.main.read.data", "r_function", "r/main.R", "r_script"),
+            ("m.tools.start", "matlab_function", "m/tools.m",
+             "matlab_file_context"),
+        ):
+            module = path.partition(".")[0].replace("/", ".")
+            graph = CodeGraph(
+                (CodeEntity(module, "source_file", Path(path)),
+                 CodeEntity(name, kind, Path(path))), ()
+            )
+            with self.subTest(name=name):
+                plan = context_expansion.plan_context_expansion(
+                    "What does this source provide?", graph,
+                    (ranked(chunk("header", path=path, kind=header)),),
+                )
+                self.assertEqual(plan.related_functions, (name,))
+                self.assertIn("module functions", plan.signals)
 
     def test_no_explicit_match_gives_none_signal(self) -> None:
         """Unrecognized prose must not invent a file or function reference.
@@ -793,6 +747,59 @@ class TestContextExpansionPlanning(unittest.TestCase):
             context_expansion.plan_context_expansion(question, graph, ()),
         )
 
+    def test_a_limit_of_zero_switches_one_way_off(self) -> None:
+        """Each limit removes what its own way added, and nothing else.
+
+        """
+        ways = {
+            "_CALLEE_EXPANSION_MAX": "pkg.m.prepare",
+            "_CALLEE_EXPANSION_DEPTH": "pkg.m.prepare",
+            "_CLASS_METHOD_EXPANSION_MAX": "pkg.lock.Lock.release",
+            "_NAME_WORD_EXPANSION_MAX": "pkg.text.page_title",
+            "_TEST_SUBJECT_EXPANSION_MAX": "pkg.sub.tested",
+            "_MODULE_FUNCTION_EXPANSION_MAX": "pkg.mod.part",
+            "_DOCUMENTATION_NAME_EXPANSION_MAX": "pkg.lex.lexical_terms",
+        }
+        kinds = {
+            **dict.fromkeys(ways.values(), "python_function"),
+            "pkg.lock.Lock.release": "python_method",
+            "pkg.lock.Lock": "python_class",
+            "pkg.mod": "source_file",
+            "pkg.m.run": "python_function",
+            "tests.test_sub.test_it": "python_function",
+        }
+        graph = CodeGraph(
+            entities=tuple(
+                CodeEntity(name, kind, Path(*name.split(".")[:2])
+                           .with_suffix(".py"))
+                for name, kind in kinds.items()
+            ),
+            relations=(
+                CodeRelation("pkg.m.run", "calls", "pkg.m.prepare"),
+                CodeRelation("tests.test_sub.test_it", "calls",
+                             "pkg.sub.tested"),
+            ),
+        )
+        results = [
+            ranked(chunk("t", path="tests/test_sub.py", symbol="test_it")),
+            ranked(chunk("h", path="pkg/mod.py",
+                         kind="python_module_context")),
+            ranked(chunk("g", "Use `lexical_terms`.", path="docs/a.md",
+                         kind="markdown_section")),
+        ]
+        question = "How does `run` use `Lock` for its page titles?"
+
+        def related() -> set[str]:
+            return set(context_expansion.plan_context_expansion(
+                question, graph, results,
+            ).related_functions)
+
+        self.assertEqual(related(), set(ways.values()))
+        for limit, name in ways.items():
+            with self.subTest(limit=limit), \
+                    patch.object(context_expansion, limit, 0):
+                self.assertEqual(related(), set(ways.values()) - {name})
+
     def test_large_module_adds_only_functions_sharing_words(self) -> None:
         """A module with many functions adds those matching the question.
 
@@ -1122,10 +1129,10 @@ class TestRetrievalExpansion(unittest.TestCase):
 
 
 class TestContextExpansionExports(unittest.TestCase):
-    """Require the new public names without legacy routing aliases."""
+    """Check that the package and KíLín export the same names."""
 
     def test_public_names(self) -> None:
-        """Export the new API through both package namespaces.
+        """Both name spaces give the functions of this module.
 
         """
         import kilin
@@ -1145,8 +1152,6 @@ class TestContextExpansionExports(unittest.TestCase):
                     namespace.expand_retrieval_context,
                     context_expansion.expand_retrieval_context,
                 )
-                self.assertFalse(hasattr(namespace, "RetrievalPlan"))
-                self.assertFalse(hasattr(namespace, "plan_retrieval"))
 
 
 if __name__ == "__main__":

@@ -287,12 +287,10 @@ from .regeneration import Regeneration, RegenerationRefused
 from .repository import (
     build_repository_manifest,
     compare_repository_manifests,
-    detect_repository_changes,
     scan_repository,
 )
 from .retrievals.requests import SourceGroupCoverage, group_coverage
 from .retrievals import (
-    DOCUMENT_REASON_CHOICES,
     DOCUMENT_REASON_NAMED_FILE,
     DOCUMENT_REASON_NAMED_FUNCTION,
     DOCUMENT_REASON_SEARCH,
@@ -501,7 +499,6 @@ __all__ = [
     "create_llm",
     "describe_llm",
     "inspect_llm_settings",
-    "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",
     "extract_source_units",
@@ -532,7 +529,6 @@ __all__ = [
     "read_source_card_generation_settings",
     "DocumentSelection",
     "DocumentReason",
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",

@@ -2,9 +2,11 @@
 
 The fixture ``fixtures/sample.doc`` is a small Word 97-2003 file with a
 title, accented and Greek letters, a line starting with ``#``, a two-row
-table, and a link. Protected and pre-1997 files are made by changing a few
-bytes of a copy. The tests also cover files whose name does not match their
-format, field codes, and that passages keep line ranges that can be cited.
+table, and a link. ``fixtures/notes.doc``, written with LibreOffice, has
+footnotes and an endnote. Protected and pre-1997 files are made by changing a
+few bytes of a copy. The tests also cover files whose name does not match
+their format, field codes, and that passages keep line ranges that can be
+cited.
 
 """
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 from importlib import import_module
 from pathlib import Path
 import shutil
+import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -39,6 +42,7 @@ except ModuleNotFoundError as error:
     sources_docx = None
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample.doc"
+NOTES = FIXTURE.with_name("notes.doc")
 SAMPLE_TEXT = (
     "Study title\n\n"
     "First paragraph with café and naïve — “quotes”, α and β.\n\n"
@@ -129,6 +133,50 @@ class TestDocReading(unittest.TestCase):
         source = sources_doc.read_source_file(path, Path("renamed.doc"))
         self.assertEqual(source.text, "# Methods\n\nWe slept.\n")
 
+    def test_notes_stand_below_the_line_with_their_mark(self) -> None:
+        """Read the notes, and count them as Word does."""
+
+        source = sources_doc.read_source_file(NOTES, Path("notes.doc"))
+        self.assertEqual(source.text.split("\n\n"), [
+            "Light and dyes",
+            "Footnote 1: Written in Göteborg.",
+            "The angle \U0001d6fc is small.",
+            "Dyes bleach in light. The cause is oxygen.",
+            "Footnote 2: Smith J., Dyes (2020), p. 5. See also Lee (2021).",
+            "Endnote 1: Not in water.",
+            "Red | 5 mg",
+            "Footnote 3: In the dark.",
+            "Blue | 9 mg",
+            "Last line.*",
+            "Footnote: * The mark of the author.",
+            "Footnote 4: # No heading.\n",
+        ])
+
+    def test_other_ways_of_counting_give_no_numbers(self) -> None:
+        """Number notes only when they are counted from 1 to the end."""
+
+        body, notes = "One.\x02 Two.\x02\r", "\x02 A\r\x02 B\r\r"
+        marks = struct.pack("<3I2H", 4, 10, len(body), 1, 1)
+        texts = struct.pack("<4I", 0, 4, 8, 9)
+        # The last two bits say where the count begins again, the others
+        # give the first number.
+        for rule, labels in (
+            (1 << 2, ["Footnote 1", "Footnote 2"]),
+            (1 << 2 | 1, ["Footnote"] * 2), (1 << 2 | 2, ["Footnote"] * 2),
+            (3 << 2, ["Footnote"] * 2),
+        ):
+            table = marks + texts + struct.pack("<2H", 0, rule)
+            places = [(0, 0)] * 48
+            places[2] = (0, len(marks))
+            places[3] = (len(marks), len(texts))
+            places[31] = (len(marks + texts), 4)
+            with self.subTest(rule=rule):
+                self.assertEqual(sources_doc._note_lines(
+                    (body + notes).encode("utf-16-le"), table,
+                    (0, 0, 0, len(body), len(notes), 0, 0, 0, 0), places,
+                ), [(4, f"{labels[0]}: \x02 A "),
+                    (10, f"{labels[1]}: \x02 B ")])
+
     def test_field_codes_are_dropped(self) -> None:
         """Keep what a field shows, also for a field inside another one."""
 
@@ -147,6 +195,42 @@ class TestDocReading(unittest.TestCase):
             ["one", "two", "three non-breaking optional"],
         )
 
+    def test_marks_without_a_field_do_not_hide_text(self) -> None:
+        """Ignore the end or the middle of a field that never began."""
+
+        self.assertEqual(sources_doc._blocks("one\x14 two\x15 three\r"),
+                         ["one two three"])
+
+    def test_text_with_one_byte_for_a_letter(self) -> None:
+        """Read the short form that Word uses for most Western text.
+
+        The table of the pieces comes after records about the format, and
+        each piece has its own form.
+
+        """
+
+        short, long = "Café – ", "αβγ\r"
+        word = b"\0" * 8 + short.encode("cp1252") + long.encode("utf-16-le")
+        after = 8 + len(short)
+        pieces = struct.pack(
+            "<3I", 0, len(short), len(short) + len(long),
+        ) + struct.pack("<HIH", 0, 0x40000000 | 8 * 2, 0) + struct.pack(
+            "<HIH", 0, after, 0,
+        )
+        table = b"\x02" + struct.pack("<I", len(pieces)) + pieces
+        formats = b"".join(b"\x01" + struct.pack("<H", len(record)) + record
+                           for record in (b"\x02bold", b"\x02"))
+        for records in (table, formats + table):
+            with self.subTest(size=len(records)):
+                self.assertEqual(
+                    sources_doc._stored_text(word, records),
+                    (short + long).encode("utf-16-le"),
+                )
+        for records in (b"", formats, b"\x03" + table):
+            with self.subTest(records=records), \
+                    self.assertRaisesRegex(ValueError, "No piece table"):
+                sources_doc._stored_text(word, records)
+
     def test_damaged_file_is_rejected_clearly(self) -> None:
         """Report a file that is not a Word document by its name."""
 
@@ -156,6 +240,12 @@ class TestDocReading(unittest.TestCase):
             ValueError, "Cannot read Word file.*broken.doc"
         ):
             sources_doc.read_source_file(path, Path("broken.doc"))
+        # An Office container whose text does not begin as Word writes it.
+        path = self._changed_copy(0x00, 0x00)
+        with self.assertRaisesRegex(
+            ValueError, "Cannot read Word file.*changed.doc"
+        ):
+            sources_doc.read_source_file(path, Path("changed.doc"))
 
     def test_protected_file_is_named(self) -> None:
         """Say that a file is password-protected instead of misreading it."""

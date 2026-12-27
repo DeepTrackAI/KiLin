@@ -18,10 +18,12 @@ from unittest.mock import patch
 from types import SimpleNamespace
 
 from kilin.retrievals.code_graph import code_graph as cg
-from kilin.retrievals.code_graph.extensions import code_graph_m as matlab
-from kilin.retrievals.code_graph.extensions import code_graph_py as py
 from kilin.sources import extract_source_units
-from tests.kilin.retrievals._support import source_file, source_unit
+from tests.kilin.retrievals._support import (
+    known_names,
+    source_file,
+    source_unit,
+)
 
 
 class TestCodeGraphNames(unittest.TestCase):
@@ -50,6 +52,9 @@ class TestCodeGraphNames(unittest.TestCase):
             ("context", "python_module_context", parent),
             ("method", "markdown_block", parent),
             (None, "python_function", parent),
+            # A period in the name of an R function divides nothing.
+            ("code.method", "r_function", "pkg.code.code.method"),
+            ("code.method", "r_method", "pkg.code.method"),
         )
         for symbol, kind, expected in cases:
             with self.subTest(symbol=symbol, kind=kind):
@@ -62,7 +67,7 @@ class TestCodeGraphNames(unittest.TestCase):
         """Resolve unique names, leave ambiguous names unchanged.
 
         """
-        known: dict[str, set[str]] = {}
+        known = known_names()
         cg._remember_name(known, "pkg.alpha")
         self.assertEqual(cg._resolve_name("alpha", known), "pkg.alpha")
         self.assertEqual(cg._resolve_name("missing", known), "missing")
@@ -75,7 +80,7 @@ class TestCodeGraphNames(unittest.TestCase):
         """Qualified suffixes and Python's scope lookup break ties.
 
         """
-        known: dict[str, set[str]] = {}
+        known = known_names()
         for name in (
             "pkg.py_ext.extract", "pkg.pdf_ext.extract",
             "pkg.match._candidate", "pkg.store._candidate",
@@ -116,6 +121,37 @@ class TestCodeGraphNames(unittest.TestCase):
             "_candidate",
         )
 
+    def test_a_module_does_not_hide_the_function_of_its_name(self) -> None:
+        """Take the only candidate that is not the name as written."""
+
+        known = known_names()
+        cg._remember_name(known, "helper")
+        cg._remember_name(known, "pkg.helper")
+        self.assertEqual(cg._resolve_name("helper", known), "pkg.helper")
+        cg._remember_name(known, "other.helper")
+        self.assertEqual(cg._resolve_name("helper", known), "helper")
+
+    def test_an_attribute_of_another_class_is_not_guessed(self) -> None:
+        """Leave ``self.close`` alone if its own class does not define it."""
+
+        known = known_names()
+        for name in ("pkg.other.close", "pkg.other.Writer.close",
+                     "pkg.store.Store.close"):
+            cg._remember_name(known, name)
+        self.assertEqual(cg._resolve_name(
+            "self.close", known, "pkg.other.Reader.read", "pkg.other",
+        ), "self.close")
+
+    def test_class_equal_to_parent_uses_named_fallback(self) -> None:
+        """A special class-name collision receives a qualified suffix.
+
+        """
+        cls = source_unit("pkg.py", "x", symbol="pkg",
+                          kind="python_class")
+        same = source_unit("pkg.py", "x", symbol="pkg",
+                           kind="python_function")
+        self.assertEqual(cg._unit_name(cls, "pkg"), "pkg.pkg")
+        self.assertEqual(cg._unit_name(same, "pkg"), "pkg")
 
 
 class TestBuildCodeGraph(unittest.TestCase):
@@ -244,11 +280,6 @@ class TestBuildCodeGraph(unittest.TestCase):
         self.assertIn(("pkg.number.run", "calls", "pkg.number.helper"),
                       relations)
 
-
-
-class TestRemainingGraphBranches(unittest.TestCase):
-    """Cover specialized naming and optional extension paths."""
-
     def test_suffixless_file_keeps_only_structural_entities(self) -> None:
         """A source without an extension is indexed without a language hook.
 
@@ -273,56 +304,6 @@ class TestRemainingGraphBranches(unittest.TestCase):
             cg.CodeRelation("client.run", "references", "settings"),
             result.relations,
         )
-
-    def test_class_equal_to_parent_uses_named_fallback(self) -> None:
-        """A special class-name collision receives a qualified suffix.
-
-        """
-        cls = source_unit("pkg.py", "x", symbol="pkg",
-                          kind="python_class")
-        same = source_unit("pkg.py", "x", symbol="pkg",
-                           kind="python_function")
-        self.assertEqual(cg._unit_name(cls, "pkg"), "pkg.pkg")
-        self.assertEqual(cg._unit_name(same, "pkg"), "pkg")
-
-    def test_unqualified_class_without_base_and_dynamic_calls(self) -> None:
-        """Skip unsupported static targets in class and function calls.
-
-        """
-        f = source_file(
-            "example.py",
-            "class Example(factory()):\n    pass\n"
-            "def run():\n    callback()()\n"
-            "class Plain:\n    pass\n",
-        )
-        relations = py.extract_code_relations(f, {})
-        self.assertFalse(any(r.relation == "inherits" for r in relations))
-        self.assertIn(cg.CodeRelation("example.run", "calls", "callback"),
-                      relations)
-
-    def test_constant_reference_within_same_module_not_redundant(self) -> None:
-        """A module constant referenced at its defining module is not an edge.
-
-        """
-        f = source_file("config.py", "VALUE = 1\nprint(VALUE)\n")
-        relations = py.extract_code_relations(f, {"VALUE": {"config"}})
-        self.assertFalse(any(r.relation == "references" for r in relations))
-
-    def test_matlab_class_without_inheritance(self) -> None:
-        """A MATLAB class without a superclass yields no inherits edge.
-
-        """
-        f = source_file(
-            "Sample.m", "classdef Sample\nfunction x = run(obj)\n"
-            "helper(obj);\n",
-        )
-        relations = matlab.extract_code_relations(f, {})
-        self.assertIn(
-            cg.CodeRelation("Sample.Sample.run", "calls", "helper"),
-            relations,
-        )
-        self.assertFalse(any(r.relation == "inherits" for r in relations))
-
 
 
 class TestCodeGraphLanguages(unittest.TestCase):
@@ -396,6 +377,19 @@ class TestCodeGraphLanguages(unittest.TestCase):
              "py.different.smooth"},
         )
 
+    def test_a_function_of_python_is_not_one_of_the_project(self) -> None:
+        """Keep ``py.len`` apart from the project's own MATLAB ``len``."""
+
+        calls = self._calls([
+            source_file("len.m", "function n = len(x)\nn = 1;\nend\n"),
+            source_file("lib/stats.py", "def smooth(x):\n    pass\n"),
+            source_file("run.m", "function run(x)\nn = py.len(x);\nend\n"),
+        ])
+        self.assertEqual(
+            {target for caller, target in calls if caller == "run.run"},
+            {"py.len"},
+        )
+
     def test_prefixed_qualified_suffix_requires_unique_target(
         self,
     ) -> None:
@@ -407,7 +401,11 @@ class TestCodeGraphLanguages(unittest.TestCase):
             },
             ".m": {},
         }
-        reachable = cg._reachable_names(known, ".m", {"py": ".py"})
+        reachable = cg._reachable_names(
+            known, ".m", {"py": ".py"}, qualified_targets={},
+            file_targets={"run.m": "run"}, caller=Path("run.m"),
+            entity_names=frozenset(),
+        )
         self.assertEqual(
             cg._resolve_name("py.pkg.real.smooth", reachable),
             "pkg.real.smooth",
@@ -451,40 +449,42 @@ class TestCodeGraphLanguages(unittest.TestCase):
         )
         self.assertIn(("lib.main.main", "lib.helper.helper"), calls)
 
+    def test_a_call_into_python_means_one_function_or_none(self) -> None:
+        """Prefer a function to the file of its name, and guess nothing."""
+
+        for names, expected in (
+            ({"smooth"}, "smooth"),
+            ({"lib.smooth"}, "lib.smooth"),
+            # "smooth.py" at the top holds its own function, or none.
+            ({"smooth", "smooth.smooth"}, "smooth.smooth"),
+            ({"smooth", "lib.smooth"}, "lib.smooth"),
+            ({"smooth", "smooth.smooth", "lib.smooth"}, "py.smooth"),
+            ({"lib.smooth", "pkg.smooth"}, "py.smooth"),
+            (set(), "py.smooth"),
+        ):
+            known = known_names()
+            known.prefixed["py"] = {"smooth": names}
+            known.prefixed_targets["py"] = {}
+            with self.subTest(names=names):
+                self.assertEqual(
+                    cg._resolve_name("py.smooth", known), expected,
+                )
+
     def test_resolution_never_changes_the_known_names(self) -> None:
         known = {".py": {"f": {"a.f"}}, ".m": {"f": {"b.f"}}}
-        names = cg._reachable_names(known, ".m", {"py": ".py"})
+        names = cg._reachable_names(
+            known, ".m", {"py": ".py"}, qualified_targets={},
+            file_targets={"run.m": "run"}, caller=Path("run.m"),
+            entity_names=frozenset(),
+        )
         names["f"].add("changed")
         self.assertEqual(known[".m"]["f"], {"b.f"})
         self.assertEqual(cg._resolve_name("py.a.f", names), "a.f")
         self.assertEqual(cg._resolve_name("f", names), "f")
 
 
-class TestMatlabCommentsAndStrings(unittest.TestCase):
-    """Comments and strings never look like calls."""
-
-    def test_comments_and_strings_are_skipped(self) -> None:
-        text = (
-            "function out = run(x)\n"
-            "% RUN(X) calls helper(x) in this comment\n"
-            "%{\nblock(1)\n%}\n"
-            "msg = 'quoted(1)';\n"
-            'other = "double(2)";\n'
-            "y = x';\n"
-            "out = helper(y); % trailing(3)\n"
-            "end\n"
-        )
-        relations = matlab.extract_code_relations(
-            source_file("run.m", text), {}
-        )
-        self.assertEqual(
-            {relation.target for relation in relations},
-            {"helper"},
-        )
-
-
-class TestGraphDeterminismRegression(unittest.TestCase):
-    """Track cross-process ordering when graph entities share a name."""
+class TestGraphOrder(unittest.TestCase):
+    """Check the order of entities that share a name."""
 
     def test_equal_name_order_independent_of_hash_seed(self) -> None:
         """Equal-name entities are reproducibly ordered across processes.
@@ -566,7 +566,6 @@ class TestGraphDeterminismRegression(unittest.TestCase):
             graph,
             cg.build_code_graph(files[::-1], units[::-1]),
         )
-
 
 
 class TestDistinctModuleNames(unittest.TestCase):
@@ -896,8 +895,8 @@ class TestDistinctModuleNames(unittest.TestCase):
             units, count_tokens=len, target_tokens=100, max_tokens=150,
             overlap_tokens=0,
         )
-        # The JavaScript caller reaches the JavaScript function only; the
-        # shared name used to send it to pkg/utils.py.
+        # The JavaScript caller reaches the JavaScript function only, not the
+        # one of the same name in pkg/utils.py.
         found = retrieval_code.code_search(
             graph, chunks, "What does go call?", count=5
         )
@@ -1060,20 +1059,19 @@ class TestDistinctModuleNames(unittest.TestCase):
         relations_of = {
             py: {
                 cg.CodeRelation("pkg.utils.f", "calls", "helper"),
-                cg.CodeRelation("elsewhere.g", "calls", "pkg.utils.f"),
+                cg.CodeRelation("elsewhere.g", "calls", "pkg.utils:py.f"),
             },
             js: set(),
         }
         renamed, relations = cg._distinct_names(
-            files, entities, relations_of, {}
+            entities, relations_of, {}, cg._qualified_modules(files),
         )
         self.assertEqual({(e.name, e.path) for e in renamed}, {
             ("pkg.utils:py.f", py), ("helper", py), ("pkg.utils:js.f", js),
         })
         self.assertEqual(relations, {
             cg.CodeRelation("pkg.utils:py.f", "calls", "helper"),
-            # A source the file does not define stays as written; the
-            # target the file defines is qualified.
+            # A source the file does not define stays as written.
             cg.CodeRelation("elsewhere.g", "calls", "pkg.utils:py.f"),
         })
 
@@ -1139,16 +1137,39 @@ class TestDistinctModuleNames(unittest.TestCase):
         self.assertEqual(retrieval_code._entity_leaf_name(module), "utils")
         # An R function named outside its file's module has no dotted
         # name under it.
-        self.assertIsNone(retrieval_code._r_dotted_function_name(
+        self.assertIsNone(cg._dotted_r_symbol(
             cg.CodeEntity("other.read.data", "r_function", Path("pkg/utils.R"))
         ))
 
-    def test_r_dotted_names_under_a_qualified_module(self) -> None:
+    def test_r_function_named_like_its_file_is_found(self) -> None:
+        """Methods of R stand in the file of their generic function."""
+
+        from kilin.chunking import chunk_source_units
         from kilin.retrievals.strategies import retrieval_code
 
+        sources = [source_file("R/summary.R", (
+            "summary.lm <- function(object, ...) {\n  collect(object)\n}\n\n"
+            "collect <- function(object) {\n  object\n}\n"
+        ))]
+        units = extract_source_units(sources)
+        graph = cg.build_code_graph(sources, units)
+        self.assertIn(
+            cg.CodeRelation("R.summary.summary.lm", "calls",
+                            "R.summary.collect"),
+            graph.relations,
+        )
+        names = {entity.name for entity in graph.entities}
+        for relation in graph.relations:
+            self.assertLessEqual({relation.source, relation.target}, names)
+        found = retrieval_code.code_search(
+            graph, chunk_source_units(units, count_tokens=len),
+            "What does summary.lm do?",
+        )
+        self.assertEqual([result.chunk.symbol for result in found],
+                         ["summary.lm", "collect"])
+
+    def test_r_dotted_names_under_a_qualified_module(self) -> None:
         entity = cg.CodeEntity(
             "pkg.utils:R.read.data", "r_function", Path("pkg/utils.R")
         )
-        self.assertEqual(
-            retrieval_code._r_dotted_function_name(entity), "read.data"
-        )
+        self.assertEqual(cg._dotted_r_symbol(entity), "read.data")

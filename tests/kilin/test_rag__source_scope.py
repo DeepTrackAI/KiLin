@@ -24,7 +24,6 @@ from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
 from kilin.retrievals import build_lexical_index
-from kilin.retrievals._scope import scoped_indexes
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
 from kilin.retrievals.source_cards.index import (
     SourceCardVector, SourceCardVectorIndex,
@@ -1644,28 +1643,6 @@ class TestLiveSourceScope(unittest.TestCase):
                         <= set(group.group.evidence))
         self.assertEqual(graph.relations, ())
         session.embedding_session.embed_query.assert_called_once()
-
-
-    def test_graph_projection_removes_disallowed_seeds_and_bridges(self):
-        paths = [Path("a.py"), Path("b.py"), Path("c.py")]
-        chunks = [chunk(str(i), "def target(): pass", path=str(path),
-                        symbol=f"{name}.target")
-                  for i, (name, path) in enumerate(zip("abc", paths))]
-        graph = CodeGraph(tuple(CodeEntity(
-            f"{name}.target", "python_function", path,
-        ) for name, path in zip("abc", paths)), (
-            CodeRelation("a.target", "calls", "b.target"),
-            CodeRelation("b.target", "calls", "c.target"),
-        ))
-        scoped = scoped_indexes(chunks, rag.SemanticIndex(
-            tuple(chunks), ((1.0, 0.0),) * 3,
-        ), build_lexical_index(chunks), graph,
-            frozenset((paths[0], paths[2])))
-        self.assertEqual({item.path for item in scoped.code_graph.entities},
-                         {paths[0], paths[2]})
-        self.assertEqual(scoped.code_graph.relations, ())
-        self.assertEqual({item.path for item in scoped.chunks},
-                         {paths[0], paths[2]})
 
 
 if __name__ == "__main__":

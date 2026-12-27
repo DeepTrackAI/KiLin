@@ -143,8 +143,8 @@ class TestSourceIntegration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not UTF-8"):
             read_repository_files(report)
 
-    def test_incomplete_report_is_currently_accepted_by_reader(self) -> None:
-        """Record the current reader contract pending policy review."""
+    def test_files_of_an_incomplete_report_are_read(self) -> None:
+        """The reader takes the selected files; a scan decides which."""
 
         report = scan_repository(
             self.root, include_paths=["docs/guide.rst"]

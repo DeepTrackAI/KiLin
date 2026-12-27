@@ -41,9 +41,6 @@ Module Structure
 
     One loaded embedding model and tokenizer.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -62,6 +59,7 @@ The local model must support the selected backend's embedding path.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import gc
 from hashlib import sha256
 from importlib import import_module
@@ -345,54 +343,14 @@ class EmbeddingSession:
                 turn_id=trace_turn_id,
             )
 
+        embed = (
+            self._embed_mlx if self.backend == BACKEND_MLX
+            else self._embed_torch
+        )
         self._last_embedding_input_token_counts = None
         calculation_started_at = perf_counter()
-
-        def calculate() -> list[list[float]]:
-            """Run one backend call and validate its vectors.
-
-            Returns
-            -------
-            list[list[float]]
-                Validated vectors, in the same order as the closed-over input
-                texts.
-
-            Notes
-            -----
-            This nested helper selects the backend and performs vector checks.
-            It uses the surrounding operation identifiers and does not own
-            session cleanup.
-
-            """
-
-            if self.backend == BACKEND_MLX:
-                if not self.trace.enabled:
-                    vectors = self._embed_mlx(checked)
-                else:
-                    vectors = self._embed_mlx(
-                        checked,
-                        operation_id=(
-                            operation_id if record_details else None
-                        ),
-                        trace_turn_id=trace_turn_id,
-                        record_trace=record_details,
-                    )
-            else:
-                if not self.trace.enabled:
-                    vectors = self._embed_torch(checked)
-                else:
-                    vectors = self._embed_torch(
-                        checked,
-                        operation_id=(
-                            operation_id if record_details else None
-                        ),
-                        trace_turn_id=trace_turn_id,
-                        record_trace=record_details,
-                    )
-            return _check_vectors(vectors, len(checked))
-
-        if record_details:
-            with self.trace.span(
+        with (
+            self.trace.span(
                 "embedding.calculate",
                 component="embeddings",
                 data={
@@ -401,10 +359,17 @@ class EmbeddingSession:
                     "text_count": len(checked),
                 },
                 turn_id=trace_turn_id,
-            ):
-                checked_vectors = calculate()
-        else:
-            checked_vectors = calculate()
+            )
+            if record_details else nullcontext()
+        ):
+            checked_vectors = _check_vectors(
+                embed(
+                    checked,
+                    operation_id=operation_id if record_details else None,
+                    trace_turn_id=trace_turn_id,
+                ),
+                len(checked),
+            )
         calculation_duration_ms = (
             perf_counter() - calculation_started_at
         ) * 1000
@@ -596,7 +561,6 @@ class EmbeddingSession:
         *,
         operation_id: str | None = None,
         trace_turn_id: str | None = None,
-        record_trace: bool = True,
     ) -> list[list[float]]:
         """Calculate normalized MLX vectors.
 
@@ -605,14 +569,11 @@ class EmbeddingSession:
         texts: list[str]
             Checked input text.
         operation_id: str | None, optional
-            Optional identifier linking token preparation to the enclosing
-            embedding operation. Defaults to ``None``.
+            Embedding operation in the trace. ``None``, the default, records
+            no tokens.
         trace_turn_id: str | None, optional
             Optional identifier associating trace events with one conversation
             turn. Defaults to ``None``.
-        record_trace: bool, optional
-            Whether this backend call should construct detailed embedding/token
-            trace data, subject to sink settings. Defaults to ``True``.
 
         Returns
         -------
@@ -628,33 +589,7 @@ class EmbeddingSession:
             truncation=False,
             return_tensors="np",
         )
-        if self.trace.enabled and record_trace:
-            token_counts = inputs["attention_mask"].sum(axis=1).tolist()
-            self._last_embedding_input_token_counts = token_counts
-            token_data: dict[str, object] = {
-                "operation_id": operation_id,
-                "input_token_counts": token_counts,
-                "input_token_count": sum(token_counts),
-            }
-            if self.trace.include_token_ids:
-                token_data.update(
-                    {
-                        "input_ids_artifact": self.trace.artifact(
-                            f"{operation_id}-input-token-ids",
-                            inputs["input_ids"].tolist(),
-                        ),
-                        "attention_mask_artifact": self.trace.artifact(
-                            f"{operation_id}-attention-mask",
-                            inputs["attention_mask"].tolist(),
-                        ),
-                    }
-                )
-            self.trace.emit(
-                TRACE_EVENT_EMBEDDING_TOKENS_PREPARED,
-                component="embeddings",
-                data=token_data,
-                turn_id=trace_turn_id,
-            )
+        self._trace_tokens(inputs, operation_id, trace_turn_id)
         outputs = self._model(
             mx.array(inputs["input_ids"]),
             attention_mask=mx.array(inputs["attention_mask"]),
@@ -671,7 +606,6 @@ class EmbeddingSession:
         *,
         operation_id: str | None = None,
         trace_turn_id: str | None = None,
-        record_trace: bool = True,
     ) -> list[list[float]]:
         """Calculate normalized PyTorch vectors.
 
@@ -680,14 +614,11 @@ class EmbeddingSession:
         texts: list[str]
             Checked input text.
         operation_id: str | None, optional
-            Optional identifier linking token preparation to the enclosing
-            embedding operation. Defaults to ``None``.
+            Embedding operation in the trace. ``None``, the default, records
+            no tokens.
         trace_turn_id: str | None, optional
             Optional identifier associating trace events with one conversation
             turn. Defaults to ``None``.
-        record_trace: bool, optional
-            Whether this backend call should construct detailed embedding/token
-            trace data, subject to sink settings. Defaults to ``True``.
 
         Returns
         -------
@@ -703,35 +634,7 @@ class EmbeddingSession:
             truncation=False,
             return_tensors="pt",
         ).to(self.device)
-        if self.trace.enabled and record_trace:
-            token_counts = (
-                inputs["attention_mask"].detach().cpu().sum(dim=1).tolist()
-            )
-            self._last_embedding_input_token_counts = token_counts
-            token_data: dict[str, object] = {
-                "operation_id": operation_id,
-                "input_token_counts": token_counts,
-                "input_token_count": sum(token_counts),
-            }
-            if self.trace.include_token_ids:
-                token_data.update(
-                    {
-                        "input_ids_artifact": self.trace.artifact(
-                            f"{operation_id}-input-token-ids",
-                            inputs["input_ids"].detach().cpu().tolist(),
-                        ),
-                        "attention_mask_artifact": self.trace.artifact(
-                            f"{operation_id}-attention-mask",
-                            inputs["attention_mask"].detach().cpu().tolist(),
-                        ),
-                    }
-                )
-            self.trace.emit(
-                TRACE_EVENT_EMBEDDING_TOKENS_PREPARED,
-                component="embeddings",
-                data=token_data,
-                turn_id=trace_turn_id,
-            )
+        self._trace_tokens(inputs, operation_id, trace_turn_id)
         with torch.inference_mode():
             hidden = self._model(**inputs).last_hidden_state
             mask = inputs["attention_mask"]
@@ -754,6 +657,50 @@ class EmbeddingSession:
             vectors = torch.nn.functional.normalize(vectors, p=2, dim=1)
 
         return vectors.cpu().tolist()
+
+    def _trace_tokens(
+        self: EmbeddingSession,
+        inputs: Any,
+        operation_id: str | None,
+        trace_turn_id: str | None,
+    ) -> None:
+        """Record how many tokens each text has, and which, if asked for.
+
+        Parameters
+        ----------
+        inputs: Any
+            Result of the tokenizer, with NumPy arrays or PyTorch tensors.
+        operation_id: str | None
+            Embedding operation in the trace; ``None`` records nothing.
+        trace_turn_id: str | None
+            Conversation turn of the operation, if any.
+
+        """
+
+        if not self.trace.enabled or operation_id is None:
+            return
+        attention_mask = inputs["attention_mask"].tolist()
+        token_counts = [sum(row) for row in attention_mask]
+        self._last_embedding_input_token_counts = token_counts
+        data: dict[str, object] = {
+            "operation_id": operation_id,
+            "input_token_counts": token_counts,
+            "input_token_count": sum(token_counts),
+        }
+        if self.trace.include_token_ids:
+            data["input_ids_artifact"] = self.trace.artifact(
+                f"{operation_id}-input-token-ids",
+                inputs["input_ids"].tolist(),
+            )
+            data["attention_mask_artifact"] = self.trace.artifact(
+                f"{operation_id}-attention-mask", attention_mask
+            )
+        self.trace.emit(
+            TRACE_EVENT_EMBEDDING_TOKENS_PREPARED,
+            component="embeddings",
+            data=data,
+            turn_id=trace_turn_id,
+        )
 
 
 def _model_source(

@@ -52,10 +52,6 @@ Module Structure
 
     Compare two repository content manifests.
 
-- ``detect_repository_changes``
-
-    Detect added, removed, or modified selected repository files.
-
 - ``normalize_extensions``
 
     Validate and normalize literal file suffixes across the configuration
@@ -64,9 +60,6 @@ Module Structure
 - ``scan_repository``
 
     Preview files selected from a local repository without reading them.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Module settings
 ---------------
@@ -102,8 +95,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import errno
 import os
-from hashlib import sha256
-import json
+from hashlib import file_digest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
@@ -132,7 +124,6 @@ from kilin.repository_reason_codes import (
 __all__ = [
     "build_repository_manifest",
     "compare_repository_manifests",
-    "detect_repository_changes",
     "normalize_extensions",
     "scan_repository",
 ]
@@ -753,8 +744,8 @@ def build_repository_manifest(
     root = Path(repository_value).expanduser().resolve(strict=True)
     files: dict[str, dict[str, object]] = {}
     for relative in selected_value:
-        # The report is not trusted (issue 42): check every path before
-        # touching the file system, in both modes.
+        # The report is not trusted: check every path before touching the
+        # file system, in both modes.
         if not isinstance(relative, str) or not relative_posix_path(
             relative, portable=_WINDOWS_PATHS
         ):
@@ -781,15 +772,13 @@ def build_repository_manifest(
             checked = os.lstat(path)
             if not stat.S_ISREG(checked.st_mode):
                 raise OSError(replaced)
-            digest = sha256()
             with path.open("rb") as stream:
                 before = os.fstat(stream.fileno())
                 if _RELIABLE_FILE_IDS and (before.st_dev, before.st_ino) != (
                     checked.st_dev, checked.st_ino,
                 ):
                     raise OSError(replaced)
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
+                digest = file_digest(stream, "sha256")
                 after = os.fstat(stream.fileno())
         except OSError as error:
             if _on_unreadable is None or not _source_access_error(error):
@@ -875,151 +864,6 @@ def compare_repository_manifests(
         "removed": removed,
         "modified": modified,
     }
-
-
-
-def _load_repository_manifest(
-    manifest: str | Path | dict[str, object] | None,
-) -> dict[str, object] | None:
-    """Load a repository manifest supplied as a path or mapping.
-
-    Parameters
-    ----------
-    manifest: str | pathlib.Path | dict[str, object] | None
-        Saved manifest mapping or JSON file. A missing path is treated as no
-        saved manifest, which means every currently selected file is new.
-
-    Returns
-    -------
-    dict[str, object] | None
-        Loaded manifest, or ``None`` when no saved manifest exists.
-
-    Raises
-    ------
-    ValueError
-        If the argument is neither a mapping nor a usable path, an existing
-        path is not a file, or decoded JSON is not an object.
-    json.JSONDecodeError
-        If an existing file contains invalid JSON.
-    OSError
-        If the manifest file cannot be opened or read.
-
-    Notes
-    -----
-    A dictionary is returned as supplied without copying or validating its
-    manifest records. Relative paths use the current working directory. A
-    nonexistent path and None both return None.
-
-    """
-
-    if manifest is None:
-        return None
-    if isinstance(manifest, dict):
-        return manifest
-    if not isinstance(manifest, (str, Path)) or not str(manifest).strip():
-        raise ValueError("manifest must be a manifest mapping or JSON path.")
-
-    path = Path(manifest).expanduser()
-    if not path.exists():
-        return None
-    if not path.is_file():
-        raise ValueError(f"Manifest path is not a file: {path}")
-
-    with path.open("r", encoding="utf-8") as stream:
-        loaded = json.load(stream)
-    if not isinstance(loaded, dict):
-        raise ValueError("Repository manifest JSON must contain an object.")
-    return loaded
-
-
-def detect_repository_changes(
-    repository: str | Path,
-    saved_manifest: str | Path | dict[str, object] | None,
-    *,
-    extensions: list[str] | tuple[str, ...] = DEFAULT_EXTENSIONS,
-    include_paths: list[str] | tuple[str, ...] = (),
-    exclude_paths: list[str] | tuple[str, ...] = (),
-    max_file_bytes: int = 1_048_576,
-    max_entries: int = 10_000,
-) -> dict[str, object]:
-    """Detect added, removed, or modified selected repository files.
-
-    This is the standalone convenience function for checking whether a
-    repository still matches a previously saved source manifest. It does not
-    modify the repository or the saved manifest.
-
-    Parameters
-    ----------
-    repository: str | pathlib.Path
-        Local source directory. Absolute paths are used directly; relative
-        paths are resolved against repository.PROJECT_ROOT, the parent of the
-        installed package directory.
-    saved_manifest: str | pathlib.Path | dict[str, object] | None
-        Previously saved manifest mapping or JSON file path, or None. A missing
-        path means no baseline, not an empty versioned manifest. Relative
-        manifest paths use the process working directory.
-    extensions: list[str] | tuple[str, ...], optional
-        Literal filename suffixes with optional leading periods. They are
-        normalized to lowercase and matched against lowercase names. An empty
-        sequence selects no files. Defaults to ``DEFAULT_EXTENSIONS``.
-    include_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths limiting the selection. An empty sequence
-        permits all otherwise eligible paths. No glob patterns are accepted.
-        Defaults to ``()``.
-    exclude_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths excluded before inclusion checks. Excluded
-        directories are not traversed. Defaults to ``()``.
-    max_file_bytes: int, optional
-        Maximum selected-file size in bytes; an exact positive integer. Files
-        exactly at the limit are allowed. Defaults to ``1048576``.
-    max_entries: int, optional
-        Maximum encountered directory entries, including skipped files and
-        directories. Exceeding the bound aborts without returning a partial
-        report. Defaults to ``10000``.
-
-    Returns
-    -------
-    dict[str, object]
-        ``matches`` plus ``added``, ``removed``, and ``modified`` paths.
-
-    Raises
-    ------
-    ValueError
-        If scan settings or manifest records are invalid, or the entry limit is
-        exceeded.
-    OSError
-        If required roots, selected files, or manifest files cannot be
-        accessed.
-    json.JSONDecodeError
-        If the saved manifest file is not valid JSON.
-
-    Notes
-    -----
-    The wrapper scans and hashes all currently selected files. An incomplete
-    scan raises ValueError rather than reporting inaccessible files as removed.
-    Use the same selection settings as the saved baseline to compare the same
-    scope. None or a missing manifest always means matches=False.
-
-    Examples
-    --------
-    >>> import kilin
-    >>> changes = kilin.detect_repository_changes(
-    ...     "/path/to/repository", "/path/to/repository_manifest.json",
-    ... )
-
-    """
-
-    report = scan_repository(
-        repository,
-        extensions=extensions,
-        include_paths=include_paths,
-        exclude_paths=exclude_paths,
-        max_file_bytes=max_file_bytes,
-        max_entries=max_entries,
-    )
-    current = build_repository_manifest(report)
-    saved = _load_repository_manifest(saved_manifest)
-    return compare_repository_manifests(saved, current)
 
 
 def _manifest_files(

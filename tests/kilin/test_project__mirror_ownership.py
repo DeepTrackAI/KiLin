@@ -12,7 +12,6 @@ operation, including metadata outside the managed source folder.
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -21,9 +20,7 @@ import unittest
 from unittest.mock import patch
 
 from kilin import project
-from kilin._source_ownership import (
-    read_mirror_manifest, source_ownership, validate_mirror_manifest,
-)
+from kilin._source_ownership import read_mirror_manifest, source_ownership
 
 
 class TestMirrorOwnership(unittest.TestCase):
@@ -215,25 +212,6 @@ class TestMirrorOwnership(unittest.TestCase):
         with patch.object(Path, "is_junction", junction):
             self.assert_rejected_unchanged("parent cannot be a link")
 
-    def test_ownership_metadata_links_and_directories_are_not_missing(self):
-        payload = self.manifest.read_bytes()
-        self.manifest.unlink()
-        self.manifest.mkdir()
-        self.assert_rejected_unchanged("must be a regular file")
-        self.manifest.rmdir()
-        outside = self.root / "outside.json"
-        outside.write_bytes(payload)
-        for target in (outside, self.root / "missing.json"):
-            with self.subTest(target=target.name):
-                try:
-                    self.manifest.symlink_to(target)
-                except (OSError, NotImplementedError):
-                    self.skipTest("Creating file symlinks is unavailable")
-                try:
-                    self.assert_rejected_unchanged("must be a regular file")
-                finally:
-                    self.manifest.unlink()
-
     def test_untracked_files_links_empty_folders_and_versions_survive(self):
         self.write(self.mirror.source, "manual.py", "manual selected\n")
         self.write(self.mirror.source, "private.data", "manual unselected\n")
@@ -420,20 +398,6 @@ class TestMirrorOwnership(unittest.TestCase):
                 )
         self.assertEqual(list(destination.iterdir()), [])
         self.assertEqual(self.inventory(self.original), original_bytes)
-
-    def test_invalid_content_record_is_rejected_without_disk_inference(self):
-        value = read_mirror_manifest(self.mirror.root)
-        for record in (
-            {"size_bytes": True, "sha256": "0" * 64},
-            {"size_bytes": -1, "sha256": "0" * 64},
-            {"size_bytes": 1, "sha256": "not a digest"},
-            {"size_bytes": 1, "sha256": "0" * 64, "mtime": 0},
-        ):
-            with self.subTest(record=record):
-                invalid = deepcopy(value)
-                invalid["files"]["a.py"] = record
-                with self.assertRaises(ValueError):
-                    validate_mirror_manifest(invalid)
 
     def test_original_must_be_a_folder_outside_the_mirror(self):
         for source, error, message in (

@@ -43,6 +43,7 @@ from typing import Final
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources import source_kinds as kinds
@@ -121,7 +122,7 @@ def _opens_declaration_body(text: str, start: int) -> bool:
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return code relationships found in one JavaScript source file.
 
@@ -129,7 +130,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         JavaScript source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve short names.
 
     Returns

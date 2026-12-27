@@ -41,6 +41,7 @@ from kilin.query_formats import format_qwen3_query
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals import (
     CodeGraph,
+    SemanticIndex,
     build_code_graph,
     build_lexical_index,
     build_semantic_index,
@@ -125,6 +126,72 @@ class TestRetrievalEndToEnd(unittest.TestCase):
                 matrix=semantic_matrix(loaded.semantic),
             )
             self.assertTrue(search)
+
+
+class TestQuestionsWithFewSharedWords(unittest.TestCase):
+    """Rank by meaning what the word search cannot rank."""
+
+    def setUp(self) -> None:
+        """Index eight chunks, two of them with the word "this".
+
+        """
+        # The order by meaning. By identifier, it would be another one.
+        self.by_meaning = "fedcbagh"
+        chunks = tuple(
+            chunk(name, "This is a table." if name in "gh" else "Leaf stress")
+            for name in self.by_meaning
+        )
+        self.semantic = SemanticIndex(chunks, tuple(
+            (1.0 - number / 10, number / 10) for number in range(len(chunks))
+        ))
+        self.lexical = build_lexical_index(chunks)
+
+    def order(self, question: str, count: int, *, complete: bool) -> str:
+        """Return the names of the chunks, the best one first.
+
+        Parameters
+        ----------
+        question: str
+            Text for the word search.
+        count: int
+            Number of results of each search.
+        complete: bool
+            Whether these are all results.
+
+        Returns
+        -------
+        str
+            Names of the ranked chunks.
+
+        """
+        results = hybrid_search(
+            semantic=semantic_search(
+                self.semantic, question, Mock(), count=count,
+                query_vector=[1.0, 0.0],
+            ),
+            lexical=lexical_search(self.lexical, question, count=count),
+            count=8,
+            complete=complete,
+        )
+        return "".join(result.chunk.identifier for result in results)
+
+    def test_a_question_without_shared_words_follows_the_meaning(self):
+        for count, complete in ((3, False), (8, True)):
+            with self.subTest(complete=complete):
+                self.assertEqual(
+                    self.order("Fotosyntes?", count, complete=complete),
+                    self.by_meaning[:count],
+                )
+
+    def test_a_common_word_does_not_decide_the_whole_order(self):
+        # Among the best few, both searches have the same say.
+        self.assertEqual(
+            self.order("Summarize this", 3, complete=False), "fgehd",
+        )
+        # Of all chunks, the best by meaning stays first.
+        order = self.order("Summarize this", 8, complete=True)
+        self.assertEqual(order[0], "f")
+        self.assertEqual(order.replace("g", "").replace("h", ""), "fedcba")
 
 
 class TestNativeTorchEmbeddingRetrieval(unittest.TestCase):

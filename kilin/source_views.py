@@ -20,6 +20,7 @@ Module Structure
 - ``capture_source_inventory`` and ``resolve_source_view``: pure services.
 - ``validate_source_view`` and ``read_source_bytes``: consistency checks.
 - ``validate_source_policy``: accepted-vocabulary validation.
+- ``SourceViewConflict``: the sources are not those of the view any more.
 
 Examples
 --------
@@ -79,6 +80,11 @@ def _paths(values: tuple[Path, ...], where: str) -> None:
     where: str
         Diagnostic location.
 
+    Raises
+    ------
+    ValueError
+        If the value is no tuple of canonical paths, or a path is repeated.
+
     """
     if type(values) is not tuple or any(
         not isinstance(path, Path) for path in values
@@ -100,6 +106,11 @@ def _ids(values: tuple[str, ...], where: str) -> None:
     where: str
         Diagnostic location.
 
+    Raises
+    ------
+    ValueError
+        If the value is no tuple of identifiers, or one is repeated.
+
     """
     if type(values) is not tuple:
         raise ValueError(f"{where} requires a tuple of identifiers.")
@@ -118,6 +129,11 @@ def _digest(value: str, where: str) -> None:
         Candidate hexadecimal digest.
     where: str
         Diagnostic location.
+
+    Raises
+    ------
+    ValueError
+        If the value is no lowercase SHA-256.
 
     """
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -484,7 +500,7 @@ def capture_source_inventory(
     indexed: Collection[Path],
     index_generation: str,
 ) -> SourceInventory:
-    """Capture physical identities from the existing index-state inventory.
+    """Capture physical identities from the saved state of the index.
 
     Parameters
     ----------
@@ -503,6 +519,13 @@ def capture_source_inventory(
     SourceInventory
         Immutable physical snapshot; new selected files without index
         identities remain visible but unavailable for verified reads.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the index has files that are not selected.
+    ValueError
+        If the saved index state or a path is invalid.
 
     """
     files = index_state.get("files")
@@ -532,7 +555,6 @@ def capture_source_inventory(
     ) for path in selected), index_generation)
 
 
-
 def validate_source_policy(
     policy: SourcePolicy, organization: SourceOrganization,
 ) -> None:
@@ -551,20 +573,20 @@ def validate_source_policy(
         If a role or relation is not declared by the organization.
 
     """
-    declaration = organization
     for name in ("target_roles", "candidate_roles", "evidence_roles",
                  "lookup_roles"):
         values = getattr(policy, name)
-        unknown = set(values or ()) - set(declaration.roles)
+        unknown = set(values or ()) - set(organization.roles)
         if unknown:
             raise ValueError(f"Policy {name} has unaccepted roles: "
                              f"{sorted(unknown)}. Adopt or revise settings.")
     unknown = set((*policy.related_evidence, *policy.related_lookup)) - set(
-        declaration.relation_ids
+        organization.relation_ids
     )
     if unknown:
         raise ValueError(f"Policy has unaccepted relations: {sorted(unknown)}."
                          " Adopt or revise settings.")
+
 
 def _operation(
     inspection: SourceManifestInspection, inventory: SourceInventory,
@@ -587,6 +609,14 @@ def _operation(
     -------
     SourceOperation
         Consistent frozen generation, or an actionable conflict.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the root or the selection has changed.
+    ValueError
+        If an argument is invalid, or the scope names files that are not
+        selected.
 
     """
     if not inspection.binding_matches:
@@ -657,6 +687,14 @@ def resolve_source_view(
     -------
     SourceView
         Immutable targets, independent candidates and physical memberships.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the root or the selection has changed.
+    ValueError
+        If the policy uses an undeclared role or relation, or a named file
+        cannot be a target under it.
 
     Notes
     -----

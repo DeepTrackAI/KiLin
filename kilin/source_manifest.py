@@ -18,12 +18,16 @@ Key Features
 
 Module Structure
 ----------------
-- Manifest records and snapshots expose saved and active organization.
+- ``SourceManifestSnapshot`` is the saved state, and
+  ``SourceManifestInspection`` adds which sources are there now.
 - ``RoleEdit``, ``RelationEdit`` and ``ResolveSourceEdit`` describe edits.
 - ``initialize_source_manifest`` establishes accepted settings.
 - ``read_source_manifest`` and ``inspect_source_manifest`` do not write.
-- ``preview_source_manifest`` and ``apply_source_manifest`` edit one batch.
-- ``refresh_source_manifest`` reconciles an actual source-operation outcome.
+- ``preview_source_manifest`` and ``apply_source_manifest`` edit one batch,
+  with ``SourceManifestPreview`` and ``SourceManifestResult``.
+- ``refresh_source_manifest`` reconciles an actual source-operation outcome,
+  reported as ``SourceLifecycleResult``.
+- ``SourceManifestConflict``: another writer, or a preview that is stale.
 
 Examples
 --------
@@ -342,6 +346,11 @@ def _regular_entry(path: Path, *, missing: bool = False) -> None:
     missing: bool, optional
         Permit an absent entry, but never a dangling link.
 
+    Raises
+    ------
+    ValueError
+        If the entry is a link, has several names, or is no regular file.
+
     """
     try:
         metadata = path.lstat()
@@ -366,6 +375,13 @@ def _read_manifest_file(path: Path) -> SourceManifestSnapshot:
     -------
     SourceManifestSnapshot
         Validated saved state and original-byte digest.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the project has no source manifest.
+    ValueError
+        If the file is unsafe, too large or not a valid manifest.
 
     """
     try:
@@ -405,6 +421,11 @@ def _serialize(manifest: SourceManifest) -> str:
     str
         Canonical UTF-8 JSON text ending in a newline.
 
+    Raises
+    ------
+    ValueError
+        If the state is invalid or exceeds the size limit.
+
     """
     data = manifest_data(manifest)
     parse_manifest(data)
@@ -413,6 +434,36 @@ def _serialize(manifest: SourceManifest) -> str:
     if len(text.encode("utf-8")) > _MAX_BYTES:
         raise ValueError("Semantic source manifest exceeds the size limit.")
     return text
+
+
+def _publish(
+    path: Path, manifest: SourceManifest, *, create: bool = False,
+) -> SourceManifestSnapshot:
+    """Write a manifest and return what a reader of the file would get.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Canonical manifest path.
+    manifest: SourceManifest
+        State in the order of the file, as ``reconcile_discovery`` returns it.
+    create: bool, optional
+        Refuse to replace a file. Defaults to ``False``.
+
+    Returns
+    -------
+    SourceManifestSnapshot
+        The state with the checksum of its text.
+
+    """
+    text = _serialize(manifest)
+    if create:
+        atomic_create_text(path, text)
+    else:
+        atomic_write_text(path, text)
+    return SourceManifestSnapshot(
+        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    )
 
 
 def _current_project(project: QAProject) -> QAProject:
@@ -466,6 +517,12 @@ def _selected(project: QAProject) -> tuple[str, ...]:
     -------
     tuple[str, ...]
         Safe selected paths, including recorded explicit imports and versions.
+
+    Raises
+    ------
+    ValueError
+        If the scan is incomplete, or a selected path is repeated, linked,
+        unsafe or missing.
 
     """
     from kilin.workspace import include_explicit_imports
@@ -525,7 +582,6 @@ def _retained_versions(
     return tuple(sorted(names.intersection(selected)))
 
 
-
 def _accepted(project: QAProject) -> AcceptedOrganization:
     """Capture today's installed type only during explicit acceptance.
 
@@ -538,6 +594,11 @@ def _accepted(project: QAProject) -> AcceptedOrganization:
     -------
     AcceptedOrganization
         Declarations, exact origin and detector implementation identities.
+
+    Raises
+    ------
+    ValueError
+        If no installed project type with a version has this identifier.
 
     """
     type_id = project.profile.type_id
@@ -604,10 +665,8 @@ def _initialize_during_creation(
 
     """
     manifest, discovery, selected = _initial_manifest(project, revision=0)
-    text = _serialize(manifest)
-    atomic_create_text(project.root / SOURCE_MANIFEST_FILE, text)
-    snapshot = SourceManifestSnapshot(
-        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    snapshot = _publish(
+        project.root / SOURCE_MANIFEST_FILE, manifest, create=True,
     )
     return SourceLifecycleResult(
         _inspection(project, snapshot, selected), manifest.files,
@@ -617,7 +676,7 @@ def _initialize_during_creation(
 
 @contextmanager
 def _write_owner(path: Path) -> Iterator[None]:
-    """Reuse the stable existing cross-process file ownership protocol.
+    """Own the manifest with the same kind of lock as a saved chat.
 
     Parameters
     ----------
@@ -628,6 +687,13 @@ def _write_owner(path: Path) -> Iterator[None]:
     ------
     None
         Exclusive cooperating writer ownership.
+
+    Raises
+    ------
+    SourceManifestConflict
+        If another process owns the manifest.
+    ValueError
+        If the manifest or its lock is a link or no regular file.
 
     """
     _regular_entry(path, missing=True)
@@ -723,13 +789,9 @@ def initialize_source_manifest(
             return SourceManifestResult(_read_manifest_file(path), False)
         current = _current_project(project)
         manifest, discovery, _ = _initial_manifest(current, revision=1)
-        text = _serialize(manifest)
-        atomic_create_text(path, text)
-        snapshot = SourceManifestSnapshot(
-            parse_manifest(manifest_data(manifest)),
-            sha256(text.encode("utf-8")).hexdigest(),
+        return _notify(
+            _publish(path, manifest, create=True), None, trace, discovery,
         )
-        return _notify(snapshot, None, trace, discovery)
 
 
 def read_source_manifest(project: QAProject) -> SourceManifestSnapshot:
@@ -841,6 +903,11 @@ def _mapping(values: Mapping[str, str] | None) -> tuple[tuple[str, str], ...]:
     tuple[tuple[str, str], ...]
         Immutable sorted mappings.
 
+    Raises
+    ------
+    ValueError
+        If a value is no mapping, or has invalid identifiers.
+
     """
     if values is None:
         return ()
@@ -873,6 +940,12 @@ def _change_settings(
     -------
     SourceManifest
         Proposed settings with all old assignments and links accounted for.
+
+    Raises
+    ------
+    ValueError
+        If a role or relation in use is not mapped, a mapping names an unknown
+        one, or an automatic link would change its rule.
 
     """
     old = manifest.organization.declaration
@@ -951,6 +1024,14 @@ def _propose(
     -------
     SourceManifest
         Candidate state without an incremented revision.
+
+    Raises
+    ------
+    SourceManifestConflict
+        If the saved root is not the ``sources`` folder of the project.
+    ValueError
+        If an edit is unknown, names a file that is not selected or not active,
+        or uses an undeclared role or relation.
 
     """
     declaration = manifest.organization.declaration
@@ -1068,6 +1149,14 @@ def _preview(
     -------
     SourceManifestPreview
         Reproducible proposal, not a write.
+
+    Raises
+    ------
+    SourceManifestConflict
+        If the saved root is not the ``sources`` folder of the project.
+    ValueError
+        If options contradict each other, an edit is invalid, or the result
+        breaks a rule of the graph.
 
     """
     if any(type(flag) is not bool for flag in (
@@ -1271,20 +1360,21 @@ def _commit_preview(
     SourceManifestResult
         Durable outcome, including any notification failure.
 
+    Raises
+    ------
+    SourceManifestConflict
+        If the manifest, the selection or the links found are no longer those
+        of the preview.
+
     """
     before = preview.before.snapshot
     if not preview.changed:
         return SourceManifestResult(before, False, discovery=preview.discovery)
-    text = _serialize(preview.after)
     # Protect against exact-byte changes made by noncooperating writers.
     if _read_manifest_file(path) != before:
         raise SourceManifestConflict("Source manifest changed; preview again.")
-    atomic_write_text(path, text)
-    snapshot = SourceManifestSnapshot(
-        preview.after, sha256(text.encode("utf-8")).hexdigest(),
-    )
-    return _notify(snapshot, before, trace, preview.discovery,
-                   event_type=event_type)
+    return _notify(_publish(path, preview.after), before, trace,
+                   preview.discovery, event_type=event_type)
 
 
 def refresh_source_manifest(
@@ -1406,6 +1496,11 @@ def _reconcile_source_operation(
     ------
     None
         Physical operation, including its provenance updates.
+
+    Raises
+    ------
+    TypeError
+        If the observer is not callable.
 
     """
     if callback is not None and not callable(callback):

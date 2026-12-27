@@ -19,6 +19,7 @@ from kilin.retrievals.source_cards import (
     CARD_STATUS_FAILED,
     CARD_STATUS_NOT_APPLICABLE,
     CardStatement,
+    SourceCard,
     SourceCardRegistry,
     SourceCardResult,
 )
@@ -26,11 +27,13 @@ from kilin.retrievals.source_cards.index import (
     IndexedSourceCard,
     SourceCardIndex,
     SourceCardVectorIndex,
+    card_digest,
     plan_source_card_updates,
     plan_source_card_vectors,
     prepare_source_card_index,
     prepare_source_card_vectors,
     search_source_cards,
+    search_text_digest,
 )
 from tests.kilin.retrievals.source_cards._support import (
     HASH,
@@ -67,6 +70,21 @@ class TestCardIndex(unittest.TestCase):
                 (self.record,), {self.source.path: self.source},
                 (), {self.source.path: HASH}, self.registry,
             )
+
+    def test_digests_of_earlier_versions_stay_valid(self):
+        """With other digests, all saved cards and vectors would be lost."""
+
+        card = SourceCard(
+            Path("a/b.pdf"), "scientific_paper", 1, 1, "a" * 64,
+            (("title", "\u00dcber \u03b4"),),
+            (CardStatement("aim", "To see.", ("c1", "c2")),),
+            "model", "settings",
+        )
+        self.assertEqual(card_digest(card)[:16], "6a37aead4a8d3860")
+        self.assertEqual(
+            search_text_digest(("\u00dcber \u03b4", "two"))[:16],
+            "ad2e9388b3f84274",
+        )
 
     def test_records_have_unique_composite_keys(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):

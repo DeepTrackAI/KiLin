@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Fourteen editable SVG schematics illustrate implemented KíLín components,
+Fifteen editable SVG schematics illustrate implemented KíLín components,
 execution paths and ownership boundaries. Each figure belongs to one
 technical reference. The diagrams complement the documented contracts;
 they do not describe unimplemented capabilities.
@@ -31,6 +31,7 @@ necessarily a normal part of an offline RAG operation.
 | [workspace-ownership.svg](figures/workspace-ownership.svg) | [Project workspaces](project_workspaces.md) | What is packaged, user-wide, or per-project? |
 | [source-ingestion.svg](figures/source-ingestion.svg) | [Source pipeline](source_pipeline.md) | How do selection, imports and chunks differ? |
 | [retrieval-indexes.svg](figures/retrieval-indexes.svg) | [Retrieval](retrieval_pipeline.md) | How does three-channel hybrid passage retrieval work? |
+| [source-first-retrieval.svg](figures/source-first-retrieval.svg) | [Retrieval](retrieval_pipeline.md) | How are documents chosen before passages, and within which limits? |
 | [message-ways.svg](figures/message-ways.svg) | [Answering](answering_pipeline.md) | Which messages need no model, and what answers the others? |
 | [answer-sequence.svg](figures/answer-sequence.svg) | [Answering](answering_pipeline.md) | Which stages precede a committed answer? |
 | [citation-checks.svg](figures/citation-checks.svg) | [Answering](answering_pipeline.md) | What happens to the citations of an answer? |
@@ -41,11 +42,6 @@ necessarily a normal part of an offline RAG operation.
 | [conversation-ownership.svg](figures/conversation-ownership.svg) | [Conversation ownership](conversation_ownership.md) | How do locks and atomic checkpoints interact? |
 | [earlier-messages.svg](figures/earlier-messages.svg) | [Conversation memory](conversation_memory.md) | How does what was said reach a later answer? |
 | [trust-boundaries.svg](figures/trust-boundaries.svg) | [Security](security.md) | What remains untrusted or potentially external? |
-
-The retrieval-indexes figure depicts the three-channel `hybrid` path.
-Four-channel `source_first` retrieval additionally ranks persisted source
-cards at the source level, then selects original passages; see the
-[retrieval reference](retrieval_pipeline.md#four-channel-source-first-retrieval-and-evidence-budgets).
 
 The illustrations intentionally omit some implementation detail to remain
 legible. In particular, the answering sequence summarizes optional paths

@@ -4,8 +4,8 @@ The packaged JSON resource owns the wire-format identifiers emitted by the
 repository scanner and consumed by the desktop interface. The file is
 validated once at import time. The public mapping is immutable, and named
 constants provide readable values for Python consumers. The GUI sends the
-same mapping to JavaScript through its existing settings event, avoiding a
-second hard-coded vocabulary in the frontend.
+same mapping to JavaScript in its settings event, so the frontend has no
+vocabulary of its own.
 
 Key Features
 ------------

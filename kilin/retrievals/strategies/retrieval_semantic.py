@@ -48,9 +48,6 @@ Module Structure
 
     Stack one index's embeddings into a single numpy array.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -147,11 +144,11 @@ def build_semantic_index(
     embedding_session: EmbeddingSession
         Loaded embedding model used to make document vectors.
     batch_size: int | None, optional
-        Number of chunks embedded per model call. ``None`` preserves the
-        previous all-at-once behavior. Defaults to ``None``.
+        Number of chunks embedded per model call. ``None``, the default,
+        embeds all of them in one call.
     progress_callback: Callable[[int, int], None] | None, optional
-        optional Called after each embedding batch with ``current`` and
-        ``total``. Defaults to ``None``.
+        Called after each embedding batch with ``current`` and ``total``.
+        Defaults to ``None``.
     texts: list[str] | None, optional
         Text embedded for each chunk, such as the chunk text with its file
         path in front. ``None`` embeds the chunk texts. Defaults to
@@ -344,7 +341,7 @@ def semantic_search(
         )
     ]
     ranked.sort(key=lambda result: result.score, reverse=True)
-    return ranked[: min(count, len(ranked))]
+    return ranked[:count]
 
 
 def _semantic_search_numpy(

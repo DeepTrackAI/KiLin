@@ -46,7 +46,7 @@ from tests.kilin.retrievals.source_cards._support import (
 
 class TestProjectOcrPolicy(unittest.TestCase):
 
-    def test_new_and_older_profiles_default_to_auto(self):
+    def test_profiles_without_a_mode_read_scans(self):
         with TemporaryDirectory() as folder:
             root = Path(folder) / "project"
             project = initialize_project(root, "code")

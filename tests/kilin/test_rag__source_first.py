@@ -61,10 +61,17 @@ class TestSourceFirstRAG(unittest.TestCase):
         session = _session()
         with patch.object(
             rag, "lexical_search", wraps=rag.lexical_search
-        ) as lexical:
+        ) as lexical, patch.object(
+            rag, "hybrid_search", wraps=rag.hybrid_search
+        ) as hybrid:
             session._retrieve("memory", source_limits=_limits(2))
         self.assertEqual(
             lexical.call_args.kwargs["count"], len(session.chunks)
+        )
+        # The best few passages, then all of them for the chosen sources.
+        self.assertEqual(
+            [call.kwargs["complete"] for call in hybrid.call_args_list],
+            [False, True],
         )
         session.embedding_session.embed_query.assert_called_once()
 

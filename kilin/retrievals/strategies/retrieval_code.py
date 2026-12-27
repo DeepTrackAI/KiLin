@@ -37,9 +37,6 @@ Module Structure
 
     Find chunks for explicitly named and related code entities.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -61,6 +58,8 @@ from kilin.defaults import (
 from kilin.retrievals.code_graph.code_graph import (
     CodeEntity,
     CodeGraph,
+    _dotted_r_symbol,
+    _names_dotted_symbol,
     module_names,
     plain_name,
 )
@@ -94,8 +93,8 @@ _OPERATOR_DUNDERS: dict[str, tuple[str, ...]] = {
     "//": ("__floordiv__", "__rfloordiv__"),
     "==": ("__eq__",),
     "!=": ("__ne__",),
-    "<=": ("__le__", "__rle__"),
-    ">=": ("__ge__", "__rge__"),
+    "<=": ("__le__",),
+    ">=": ("__ge__",),
     "&": ("__and__", "__rand__"),
     "|": ("__or__", "__ror__"),
     "^": ("__xor__", "__rxor__"),
@@ -104,8 +103,8 @@ _OPERATOR_DUNDERS: dict[str, tuple[str, ...]] = {
     "*": ("__mul__", "__rmul__"),
     "/": ("__truediv__", "__rtruediv__"),
     "%": ("__mod__", "__rmod__"),
-    "<": ("__lt__", "__rlt__"),
-    ">": ("__gt__", "__rgt__"),
+    "<": ("__lt__",),
+    ">": ("__gt__",),
     "~": ("__invert__",),
 }
 # Reflected dunders (the second name for any operator with two): only
@@ -196,12 +195,13 @@ def resolve_code_entities(
         raise ValueError("query_text must be non-empty text.")
 
     query_words = _name_words(query_text)
+    text = query_text.casefold()
     word_matches = [
         entity
         for entity in graph.entities
         if (
-            _r_dotted_name_matches(query_text, entity)
-            if _r_dotted_function_name(entity) is not None
+            _names_dotted_symbol(text, entity)
+            if _dotted_r_symbol(entity) is not None
             else _contains_whole_words(
                 query_words, _name_words(_entity_leaf_name(entity))
             )
@@ -232,35 +232,6 @@ def resolve_code_entities(
     return matches
 
 
-def _r_dotted_function_name(entity: CodeEntity) -> str | None:
-    """Return a dotted R function's full unqualified symbol, if present.
-
-    Parameters
-    ----------
-    entity: CodeEntity
-        Graph entity and its source path.
-
-    Returns
-    -------
-    str | None
-        R function name including its internal periods, or None for
-        other entities and ordinary function names.
-
-    """
-
-    if entity.kind != "r_function":
-        return None
-    # The module may be qualified by its file type (pkg.utils:R).
-    prefix = next((
-        f"{module}." for module in module_names(entity.path)
-        if entity.name.startswith(f"{module}.")
-    ), None)
-    if prefix is None:
-        return None
-    symbol = entity.name[len(prefix):]
-    return symbol if "." in symbol else None
-
-
 def _entity_leaf_name(entity: CodeEntity) -> str:
     """Return the identifier used to rank an entity's query match.
 
@@ -278,40 +249,8 @@ def _entity_leaf_name(entity: CodeEntity) -> str:
 
     # A qualified module (pkg.utils:py) matches the words of its plain name.
     return (
-        _r_dotted_function_name(entity)
+        _dotted_r_symbol(entity)
         or plain_name(entity).rsplit(".", 1)[-1]
-    )
-
-
-def _r_dotted_name_matches(query_text: str, entity: CodeEntity) -> bool:
-    """Match a dotted R function only as a complete code identifier.
-
-    Parameters
-    ----------
-    query_text: str
-        Question text, before word normalization removes periods.
-    entity: CodeEntity
-        R function entity with a dotted identifier.
-
-    Returns
-    -------
-    bool
-        Whether the full R name or its module-qualified form
-        (``pkg.utils.read.data``) is named.
-
-    """
-
-    symbol = _r_dotted_function_name(entity)
-    if symbol is None:
-        return False
-    text = query_text.casefold()
-    return any(
-        re.search(
-            rf"(?<![A-Za-z0-9_.]){re.escape(name.casefold())}"
-            r"(?![A-Za-z0-9_.])",
-            text,
-        ) is not None
-        for name in (symbol, plain_name(entity))
     )
 
 
@@ -341,7 +280,7 @@ def code_search(
         ``5``.
     max_distance: int, optional
         Nonnegative exact integer bounding undirected graph hops from matched
-        seeds. Defaults to ``RETRIEVAL.CODE_MAX_DISTANCE`` (currently 1).
+        seeds. Defaults to ``RETRIEVAL.CODE_MAX_DISTANCE`` (1).
 
     Returns
     -------
@@ -437,7 +376,7 @@ def code_search(
             result.chunk.identifier,
         )
     )
-    return results[: min(count, len(results))]
+    return results[:count]
 
 
 def _name_words(text: str) -> str:
@@ -527,7 +466,9 @@ def _contains_whole_words(query_words: str, name_words: str) -> bool:
 
     """
 
-    if not name_words:
+    # Most names of a project are not in a question. Looking for the plain
+    # text first avoids a new pattern for each of them.
+    if not name_words or name_words not in query_words:
         return False
     return (
         re.search(
@@ -600,8 +541,6 @@ def _chunk_symbol_matches(entity: str, chunk: Chunk) -> bool:
 
     """
 
-    if chunk.symbol is None:
-        return False
     if chunk.kind == "r_function":
         return entity in {
             f"{module}.{chunk.symbol}" for module in module_names(chunk.path)

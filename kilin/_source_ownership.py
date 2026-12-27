@@ -8,12 +8,13 @@ Missing metadata is distinct from an invalid or unsafe existing entry.
 Key Features
 ------------
 - Read-only ownership classification without inferring an owner's identity.
-- Strict mirror provenance using the existing repository content format.
+- Strict mirror provenance in the content format of ``kilin.repository``.
 
 Module Structure
 ----------------
 - ``source_ownership`` checks metadata entries and mutual exclusion.
-- ``read_mirror_manifest`` validates the complete single-folder inventory.
+- ``read_mirror_manifest`` and ``validate_mirror_manifest`` check the
+  complete single-folder inventory, from the disk or from a new scan.
 
 Examples
 --------

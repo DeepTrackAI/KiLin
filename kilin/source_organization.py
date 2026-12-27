@@ -71,6 +71,11 @@ def _identifier(value: object, where: str) -> str:
     str
         Valid identifier; whitespace and case are never normalized.
 
+    Raises
+    ------
+    ValueError
+        If the value is no such identifier.
+
     """
     if not isinstance(value, str) or not _ID_PATTERN.fullmatch(value):
         raise ValueError(
@@ -249,6 +254,11 @@ def _object(value: object, fields: tuple[str, ...], where: str) -> dict:
     -------
     dict
         Checked object; required fields are checked by the caller.
+
+    Raises
+    ------
+    ValueError
+        If the value is no object or has an unknown field.
 
     """
     if not isinstance(value, dict):

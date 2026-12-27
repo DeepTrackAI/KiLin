@@ -11,8 +11,13 @@ Key Features
 
 Module Structure
 ----------------
-- Immutable records represent the accepted vocabulary, assignments and links.
+- ``SourceManifest`` holds the accepted state: ``SourceRoot``,
+  ``AcceptedOrganization`` with ``OrganizationIdentity``, ``SourceRole``,
+  ``SourceRelation`` with ``RelationKey``, and ``UnresolvedSource``.
 - ``parse_manifest`` and ``manifest_data`` own the disk representation.
+- ``canonical_path``, ``check_aliases``, ``root_binding`` and
+  ``relation_key`` check paths, the root and links.
+- ``active_roles`` and ``active_relations`` keep what is available now.
 
 Examples
 --------
@@ -235,6 +240,11 @@ def _exact(value: object, fields: str, where: str) -> dict:
     dict
         Checked object.
 
+    Raises
+    ------
+    ValueError
+        If the value is no object or has other fields.
+
     """
     if not isinstance(value, dict) or set(value) != set(fields.split()):
         raise ValueError(f"Invalid fields in {where}; expected {fields}.")
@@ -260,6 +270,11 @@ def _bounded(value: object, kind: type, limit: int, where: str) -> object:
     object
         Checked collection.
 
+    Raises
+    ------
+    ValueError
+        If the value has another type or too many items.
+
     """
     if type(value) is not kind or len(value) > limit:
         raise ValueError(f"Invalid or excessive {where} (limit {limit}).")
@@ -283,6 +298,11 @@ def _text(value: object, where: str, limit: int = 4096) -> str:
     str
         Unmodified text.
 
+    Raises
+    ------
+    ValueError
+        If the text is empty, too long, or has control characters.
+
     """
     if not isinstance(value, str) or not value or any(
         unicodedata.category(char) in ("Cc", "Cs") for char in value
@@ -304,6 +324,11 @@ def canonical_path(value: object) -> str:
     str
         Validated path.
 
+    Raises
+    ------
+    ValueError
+        If the path is not canonical.
+
     """
     name = _text(value, "source path")
     if not relative_posix_path(name, portable=True):
@@ -318,6 +343,11 @@ def check_aliases(paths: object) -> None:
     ----------
     paths: Iterable[str]
         Canonical path spellings; identical paths may repeat as references.
+
+    Raises
+    ------
+    ValueError
+        If two paths, or folders of them, would be the same on another system.
 
     """
     spellings: dict[str, str] = {}
@@ -347,6 +377,11 @@ def root_binding(value: object) -> SourceRoot:
     SourceRoot
         Validated binding to the project's ``sources`` directory.
 
+    Raises
+    ------
+    ValueError
+        If the root is not the ``sources`` folder of the project.
+
     """
     raw = _exact(value, "base path", "source_root")
     if raw["base"] != "project" or raw["path"] != "sources":
@@ -366,6 +401,11 @@ def _identity(value: object) -> OrganizationIdentity:
     -------
     OrganizationIdentity
         Validated historical identity.
+
+    Raises
+    ------
+    ValueError
+        If a field of the project type is invalid.
 
     """
     raw = _exact(value, (
@@ -394,6 +434,12 @@ def _organization(value: object) -> AcceptedOrganization:
     -------
     AcceptedOrganization
         Validated accepted settings.
+
+    Raises
+    ------
+    ValueError
+        If the vocabulary is invalid or incomplete, or the detectors do not fit
+        the rules.
 
     """
     raw = _exact(value, (
@@ -445,6 +491,12 @@ def relation_key(
     -------
     RelationKey
         Validated edge key, even if its syntactically valid ID is unknown.
+
+    Raises
+    ------
+    ValueError
+        If a file is linked to itself, or the saved ends of an association are
+        in the wrong order.
 
     """
     first, second = canonical_path(source), canonical_path(target)
@@ -523,6 +575,11 @@ def _check_graph(manifest: SourceManifest) -> None:
     manifest: SourceManifest
         Structurally decoded state, including inactive records.
 
+    Raises
+    ------
+    ValueError
+        If the dependencies contain a cycle.
+
     """
     paths = {item.path for item in manifest.files}
     kinds = {r.id for r in manifest.organization.declaration.relation_types
@@ -561,6 +618,11 @@ def parse_manifest(value: object) -> SourceManifest:
     -------
     SourceManifest
         Structurally valid immutable state.
+
+    Raises
+    ------
+    ValueError
+        If the format, a field, a path or a link is invalid or repeated.
 
     """
     raw = _exact(value, (

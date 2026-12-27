@@ -159,13 +159,14 @@ jobs:
       - name: Test PDF extraction and offline recognition
         run: >-
           uv run --no-sync python -m pytest -q
-          tests/kilin/sources/extensions/test_sources_pdf__unit.py
+          tests/kilin/sources/test__extraction.py
+          tests/kilin/sources/test__text_cache.py
+          tests/kilin/sources/extensions/test__pdf_ocr.py
+          tests/kilin/sources/extensions/test_sources_pdf.py
           tests/kilin/sources/extensions/test_sources_pdf__integration.py
           tests/kilin/sources/extensions/test_sources_pdf__ocr.py
           tests/kilin/test__ocr_provenance.py
           tests/kilin/test__ocr_project.py
           tests/kilin/test__ocr_progress.py
-          tests/kilin/test__ocr_cache_boundary.py
           tests/kilin/test__ocr_tool_boundary.py
-          tests/kilin/test__ocr_diagnostics.py
           tests/kilin/gui/test__pdf_ocr_diagnostics.py

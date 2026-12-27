@@ -1,8 +1,7 @@
-"""Unit tests for repository change detection and saved manifests.
+"""Unit tests for the changes between a saved manifest and the files now.
 
 Run the complete scan, hash, and compare workflow on disposable repositories.
-Saved manifests are supplied as mappings or local JSON files; no network or
-external repository is used.
+No network or external repository is used.
 
 """
 
@@ -14,8 +13,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
-import json
-import os
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -51,16 +48,13 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         return target
 
     def _changes(
-        self,
-        saved: dict[str, object] | str | Path | None = None,
-        **settings: object,
+        self, saved: dict[str, object] | None, **settings: object,
     ) -> dict[str, object]:
-        """Compare current content to a baseline or explicit manifest."""
+        """Compare the files as they are now with a saved manifest."""
 
-        if saved is None:
-            saved = self.baseline
-        return repository.detect_repository_changes(
-            self.root, saved, **settings
+        report = repository.scan_repository(self.root, **settings)
+        return repository.compare_repository_manifests(
+            saved, repository.build_repository_manifest(report),
         )
 
     def test_unchanged_source_matches_baseline(self) -> None:
@@ -68,7 +62,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
 
         before = deepcopy(self.baseline)
         self.assertEqual(
-            self._changes(),
+            self._changes(self.baseline),
             {"matches": True, "added": [], "removed": [],
              "modified": []},
         )
@@ -79,7 +73,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
 
         self._write("z-new.py", "new = 1\n")
         self._write("a-new.py", "new = 2\n")
-        report = self._changes()
+        report = self._changes(self.baseline)
         self.assertFalse(report["matches"])
         self.assertEqual(report["added"], ["a-new.py", "z-new.py"])
         self.assertEqual(report["removed"], [])
@@ -90,7 +84,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
 
         (self.root / "src/helper.py").unlink()
         (self.root / "README.md").unlink()
-        report = self._changes()
+        report = self._changes(self.baseline)
         self.assertEqual(report["removed"], ["README.md", "src/helper.py"])
         self.assertEqual(report["added"], [])
         self.assertEqual(report["modified"], [])
@@ -99,7 +93,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         """Identify edits using hashes even when file size is unchanged."""
 
         self._write("src/main.py", "x = 9\n")
-        report = self._changes()
+        report = self._changes(self.baseline)
         self.assertEqual(report["modified"], ["src/main.py"])
         self.assertEqual(report["added"], [])
         self.assertEqual(report["removed"], [])
@@ -110,7 +104,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         (self.root / "src/helper.py").unlink()
         self._write("other.py", "z = 8\n")
         self._write("src/new.py", "n = 1\n")
-        report = self._changes()
+        report = self._changes(self.baseline)
         self.assertEqual(report, {
             "matches": False,
             "added": ["src/new.py"],
@@ -124,7 +118,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         self._write("ignore.bin", "new binary value")
         self._write(".env", "FAKE_SECRET=changed")
         self._write("another.jpeg", "not selected")
-        report = self._changes()
+        report = self._changes(self.baseline)
         self.assertTrue(report["matches"])
         self.assertEqual(report["added"], [])
         self.assertEqual(report["modified"], [])
@@ -163,7 +157,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
     ) -> None:
         """Compare selected paths without implicitly remapping scopes."""
 
-        report = self._changes(extensions=[".py"])
+        report = self._changes(self.baseline, extensions=[".py"])
         self.assertFalse(report["matches"])
         self.assertEqual(report["removed"], ["README.md"])
         self.assertEqual(report["added"], [])
@@ -171,7 +165,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
     def test_missing_baseline_is_not_a_match(self) -> None:
         """Differentiate no saved manifest from an empty existing baseline."""
 
-        report = repository.detect_repository_changes(self.root, None)
+        report = self._changes(None)
         self.assertFalse(report["matches"])
         self.assertEqual(report["added"], sorted(
             self.baseline["files"]
@@ -182,85 +176,15 @@ class TestRepositoryChangeDetection(unittest.TestCase):
     def test_missing_baseline_is_not_a_match_for_empty_selection(self) -> None:
         """Flag a missing baseline even when there are no selected files."""
 
-        options = {"extensions": []}
-        result = repository.detect_repository_changes(
-            self.root, None, **options
-        )
         self.assertEqual(
-            result, {"matches": False, "added": [], "removed": [],
-                     "modified": []}
+            self._changes(None, extensions=[]),
+            {"matches": False, "added": [], "removed": [], "modified": []},
         )
         empty = {"format_version": 1, "files": {}}
         self.assertEqual(
-            repository.detect_repository_changes(self.root, empty, **options),
+            self._changes(empty, extensions=[]),
             {"matches": True, "added": [], "removed": [], "modified": []},
         )
-
-    def test_missing_manifest_file_behaves_like_none(self) -> None:
-        """Do not create a missing saved-manifest file during detection."""
-
-        missing = Path(self.temporary_directory.name) / "missing.json"
-        report = self._changes(missing)
-        self.assertFalse(report["matches"])
-        self.assertEqual(report["added"], sorted(self.baseline["files"]))
-        self.assertFalse(missing.exists())
-
-    def test_saved_json_file_matches_dictionary_baseline(self) -> None:
-        """Read an existing JSON manifest as a complete saved baseline."""
-
-        path = Path(self.temporary_directory.name) / "saved.json"
-        path.write_text(json.dumps(self.baseline), encoding="utf-8")
-        self.assertEqual(self._changes(path), self._changes(self.baseline))
-        self._write("src/main.py", "x = 9\n")
-        report = self._changes(path)
-        self.assertEqual(report["modified"], ["src/main.py"])
-        self.assertFalse(report["matches"])
-
-    def test_relative_saved_manifest_path_uses_working_directory(
-        self,
-    ) -> None:
-        """Resolve a relative saved-manifest path against the process cwd."""
-
-        path = Path(self.temporary_directory.name) / "saved.json"
-        path.write_text(json.dumps(self.baseline), encoding="utf-8")
-        # A relative saved path is based on cwd, not PROJECT_ROOT.
-        original = Path.cwd()
-        try:
-            os.chdir(self.temporary_directory.name)
-            changes = self._changes("saved.json")
-        finally:
-            os.chdir(original)
-        self.assertTrue(changes["matches"])
-
-    def test_existing_directory_is_not_a_saved_manifest(self) -> None:
-        """Reject a directory instead of treating it as an absent baseline."""
-
-        with self.assertRaisesRegex(ValueError, "not a file"):
-            self._changes(self.root)
-
-    def test_invalid_manifest_arguments(self) -> None:
-        """Reject non-path values and whitespace-only manifest paths."""
-
-        for invalid in ("", "  ", 123, [], True):
-            with self.subTest(invalid=invalid):
-                with self.assertRaises(ValueError):
-                    self._changes(invalid)
-
-    def test_invalid_manifest_json_rejected(self) -> None:
-        """Propagate JSON parsing errors without treating them as missing."""
-
-        path = Path(self.temporary_directory.name) / "corrupt.json"
-        path.write_text("{bad JSON", encoding="utf-8")
-        with self.assertRaises(json.JSONDecodeError):
-            self._changes(path)
-
-    def test_saved_manifest_json_must_contain_an_object(self) -> None:
-        """Require a top-level mapping before comparing saved records."""
-
-        path = Path(self.temporary_directory.name) / "array.json"
-        path.write_text("[]", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "must contain an object"):
-            self._changes(path)
 
     def test_invalid_saved_manifest_version_propagates(self) -> None:
         """Reject an unsupported schema version during comparison."""
@@ -268,55 +192,6 @@ class TestRepositoryChangeDetection(unittest.TestCase):
         invalid = {"format_version": 99, "files": {}}
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             self._changes(invalid)
-
-    def test_invalid_scan_settings_propagate(self) -> None:
-        """Propagate invalid selection settings during change detection."""
-
-        with self.assertRaises(ValueError):
-            self._changes(include_paths=["../unsafe"])
-        with self.assertRaises(ValueError):
-            self._changes(max_entries=0)
-
-    def test_detect_wrapper_forwards_all_selection_arguments(self) -> None:
-        """Pass selection limits to scan and compare the resulting manifest."""
-
-        report = {
-            "repository": str(self.root), "complete": True,
-            "selected_files": [],
-        }
-        manifest = {"format_version": 1, "files": {}}
-        expected = {"matches": True, "added": [], "removed": [],
-                    "modified": []}
-        settings = {
-            "extensions": [".py"],
-            "include_paths": ["src"],
-            "exclude_paths": ["src/helper.py"],
-            "max_file_bytes": 123,
-            "max_entries": 40,
-        }
-        with (
-            patch.object(repository, "scan_repository", return_value=report)
-            as scan,
-            patch.object(
-                repository, "build_repository_manifest", return_value=manifest
-            ) as build,
-            patch.object(
-                repository, "_load_repository_manifest", return_value=manifest
-            ) as load,
-            patch.object(
-                repository, "compare_repository_manifests",
-                return_value=expected,
-            ) as compare,
-        ):
-            result = repository.detect_repository_changes(
-                self.root, self.baseline, **settings
-            )
-
-        self.assertIs(result, expected)
-        scan.assert_called_once_with(self.root, **settings)
-        build.assert_called_once_with(report)
-        load.assert_called_once_with(self.baseline)
-        compare.assert_called_once_with(manifest, manifest)
 
     def test_incomplete_scan_prevents_change_reporting(self) -> None:
         """Never classify inaccessible source files as removed."""
@@ -327,7 +202,7 @@ class TestRepositoryChangeDetection(unittest.TestCase):
             repository, "scan_repository", return_value=report
         ):
             with self.assertRaisesRegex(ValueError, "incomplete"):
-                self._changes()
+                self._changes(self.baseline)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``OLE_SIGNATURE``
+
+    How the content of an old Word file begins.
+
 - ``read_word_metadata``
 
     Return the document title and author when the stored properties exist.
@@ -42,11 +46,12 @@ from pathlib import Path
 from typing import Final
 
 __all__ = [
+    "OLE_SIGNATURE",
     "read_word_metadata",
 ]
 
-# Word OLE and OOXML containers are identified independently of suffixes.
-_OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+# First bytes of an old Word file (.doc), whatever its name says.
+OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _WORD_SUFFIXES: Final[frozenset[str]] = frozenset({".doc", ".docx"})
 
 
@@ -77,12 +82,12 @@ def read_word_metadata(
     try:
         if original is None:
             with file.open("rb") as handle:
-                signature = handle.read(len(_OLE_SIGNATURE))
+                signature = handle.read(len(OLE_SIGNATURE))
         else:
-            signature = original[:len(_OLE_SIGNATURE)]
+            signature = original[:len(OLE_SIGNATURE)]
         source = BytesIO(original) if original is not None else str(file)
 
-        if signature == _OLE_SIGNATURE:
+        if signature == OLE_SIGNATURE:
             import olefile
 
             with olefile.OleFileIO(source) as document:

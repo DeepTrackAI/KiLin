@@ -63,7 +63,7 @@ class TestRAGRetrieval(unittest.TestCase):
         )
         mocks["code_search"].assert_not_called()
         mocks["hybrid_search"].assert_called_once_with(
-            semantic=[], lexical=[], code=[], count=8
+            semantic=[], lexical=[], code=[], count=8, complete=False
         )
         session._format_query.assert_called_once_with("question")
 
@@ -307,6 +307,9 @@ class TestRAGRetrieval(unittest.TestCase):
                 "question", 2, scope=[Path("a.py"), Path("b.py")],
                 scope_mode="preferred",
             )
+        self.assertIs(
+            mocks["hybrid_search"].call_args.kwargs["complete"], True
+        )
         session._rank_everything.assert_not_called()
         self.assertEqual(
             mocks["expand_retrieval_context"].call_args.args[0],
@@ -360,8 +363,10 @@ class TestRAGRetrieval(unittest.TestCase):
         })
         self.assertEqual(mocks["lexical_search"].call_args.kwargs,
                          {"count": 2})
-        self.assertEqual(mocks["hybrid_search"].call_args.kwargs["count"],
-                         2)
+        self.assertEqual(mocks["hybrid_search"].call_args.kwargs, {
+            "semantic": [], "lexical": [], "code": [], "count": 2,
+            "complete": True,
+        })
         session.indexes.code_graph = graph("f")
         with _search_patches() as mocks:
             session._rank_everything("question")

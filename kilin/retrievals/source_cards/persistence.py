@@ -6,11 +6,11 @@ payload checksum; each vector group also records the digest of its own card
 and the exact search texts embedded. This permits incremental reuse after
 partial updates without trusting stale vectors from a previous card version.
 
-Files are atomically replaced one at a time using the existing core writer.
-There is no cross-file transaction or inter-process writer coordination.
-If indexing stops between writes, card content remains readable and vector
-groups inconsistent with that content are discarded on load. A missing card
-file represents an empty content index; a missing vector file provides no
+Files are replaced one at a time with ``atomic_write_text``. There is no
+cross-file transaction or inter-process writer coordination. If indexing
+stops between writes, card content remains readable and vector groups
+inconsistent with that content are discarded on load. A missing card file
+represents an empty content index; a missing vector file provides no
 reusable vectors.
 
 Key Features
@@ -52,7 +52,6 @@ SourceCardIndex(records=())
 
 from __future__ import annotations
 
-from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -63,6 +62,8 @@ from kilin.retrievals.source_cards.index import (
     SourceCardIndex,
     SourceCardVector,
     SourceCardVectorIndex,
+    _card_to_data,
+    _digest,
     card_digest,
     prepare_source_card_vectors,
 )
@@ -114,8 +115,6 @@ def save_source_cards(index: SourceCardIndex, path: str | Path) -> Path:
 
     if not isinstance(index, SourceCardIndex):
         raise ValueError("Expected a SourceCardIndex.")
-    # Revalidate even if a caller constructed a modified frozen record.
-    SourceCardIndex(index.records)
     payload = {
         "format": _CARD_FORMAT,
         "records": [
@@ -281,19 +280,17 @@ def load_source_card_vectors(
         )
     except (TypeError, KeyError, AttributeError) as error:
         raise ValueError("Stored source-card vectors are invalid.") from error
-    owners = {record.key: record for record in cards.records}
-    kept = []
-    for entry in index.records:
-        owner = owners.get(entry.key)
-        if (
-            owner is not None
-            and owner.result.card is not None
-            and entry.card_sha256 == card_digest(owner.result.card)
-        ):
-            kept.append(entry)
-    return SourceCardVectorIndex(
-        index.embedding_model_identity, tuple(kept)
+    digests = {
+        record.key: card_digest(record.result.card)
+        for record in cards.records if record.result.card is not None
+    }
+    kept = tuple(
+        entry for entry in index.records
+        if entry.card_sha256 == digests.get(entry.key)
     )
+    if len(kept) == len(index.records):
+        return index
+    return SourceCardVectorIndex(index.embedding_model_identity, kept)
 
 
 def _record_to_data(entry: IndexedSourceCard) -> dict[str, object]:
@@ -325,38 +322,6 @@ def _record_to_data(entry: IndexedSourceCard) -> dict[str, object]:
         **({"extraction_sha256": entry.extraction_sha256}
            if entry.extraction_sha256 is not None else {}),
         "card": _card_to_data(result.card) if result.card else None,
-    }
-
-
-def _card_to_data(card: SourceCard) -> dict[str, object]:
-    """Serialize one card, preserving statement-level provenance.
-
-    Parameters
-    ----------
-    card: SourceCard
-        Validated card.
-
-    Returns
-    -------
-    dict[str, object]
-        Complete source-card content with no embedding vectors.
-
-    """
-
-    return {
-        "path": card.path.as_posix(),
-        "kind": card.kind,
-        "schema_version": card.schema_version,
-        "validation_version": card.validation_version,
-        "source_sha256": card.source_sha256,
-        "metadata": [list(pair) for pair in card.metadata],
-        "statements": [
-            {"field": stmt.field, "text": stmt.text,
-             "chunk_ids": list(stmt.chunk_ids)}
-            for stmt in card.statements
-        ],
-        "model_id": card.model_id,
-        "generation_settings": card.generation_settings,
     }
 
 
@@ -411,6 +376,11 @@ def _card_from_data(value: object) -> SourceCard:
     SourceCard
         Card content, including original chunk citations.
 
+    Raises
+    ------
+    ValueError
+        If a field is missing, unknown or not of the saved form.
+
     """
 
     _fields(value, {
@@ -461,6 +431,11 @@ def _vector_from_data(value: object) -> SourceCardVector:
     SourceCardVector
         Immutable vector group for structural and numerical validation.
 
+    Raises
+    ------
+    ValueError
+        If a field is missing or unknown, or the vectors are no arrays.
+
     """
 
     _fields(value, {
@@ -498,7 +473,7 @@ def _write(path: str | Path, payload: dict[str, object]) -> Path:
     """
 
     target = Path(path).expanduser().resolve()
-    sealed = {**payload, "payload_sha256": _checksum(payload)}
+    sealed = {**payload, "payload_sha256": _digest(payload)}
     text = json.dumps(
         sealed, sort_keys=True, ensure_ascii=False, allow_nan=False,
         indent=2,
@@ -549,7 +524,7 @@ def _read(path: str | Path, expected_format: str) -> dict | None:
     saved = payload.get("payload_sha256")
     body = {key: value for key, value in payload.items()
             if key != "payload_sha256"}
-    if not isinstance(saved, str) or saved != _checksum(body):
+    if saved != _digest(body):
         raise ValueError("Saved source-card index checksum is invalid.")
     return payload
 
@@ -573,25 +548,3 @@ def _fields(value: object, required: set[str]) -> None:
 
     if not isinstance(value, dict) or set(value) != required:
         raise ValueError("Saved source-card fields are invalid.")
-
-
-def _checksum(value: dict[str, object]) -> str:
-    """Hash a canonical JSON payload without its checksum field.
-
-    Parameters
-    ----------
-    value: dict[str, object]
-        File payload without its integrity field.
-
-    Returns
-    -------
-    str
-        SHA-256 of the canonical JSON encoding.
-
-    """
-
-    text = json.dumps(
-        value, sort_keys=True, ensure_ascii=False, allow_nan=False,
-        separators=(",", ":"),
-    )
-    return sha256(text.encode("utf-8")).hexdigest()

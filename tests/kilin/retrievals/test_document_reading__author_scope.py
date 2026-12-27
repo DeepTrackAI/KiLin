@@ -1,9 +1,4 @@
-"""Exercise complete author tokens without losing explicit file names.
-
-These regression tests protect the author-matching fallback against code
-identifiers while retaining the established literature naming behavior.
-
-"""
+"""Check that names of authors select documents, and names in code do not."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring

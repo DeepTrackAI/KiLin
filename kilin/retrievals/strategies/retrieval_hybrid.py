@@ -24,6 +24,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``RankedResult``
+
+    What a result of any channel must have: its chunk.
+
 - ``HybridResult``
 
     One chunk ranked across retrieval channels.
@@ -110,6 +114,7 @@ def hybrid_search(
     code: Sequence[RankedResult] = (),
     count: int = 5,
     rank_constant: int = _DEFAULT_RRF_RANK_CONSTANT,
+    complete: bool = False,
 ) -> list[HybridResult]:
     """Fuse ranked retrieval lists without comparing unlike raw scores.
 
@@ -125,7 +130,11 @@ def hybrid_search(
         Maximum number of combined results. Defaults to ``5``.
     rank_constant: int, optional
         Reciprocal Rank Fusion smoothing constant, from
-        ``RETRIEVAL.RRF_RANK_CONSTANT`` (currently 60).
+        ``RETRIEVAL.RRF_RANK_CONSTANT`` (60).
+    complete: bool, optional
+        Whether the rankings hold every chunk that they found, rather than
+        only the best ones. Then the chunks that ``lexical`` leaves out share
+        the middle one of its remaining positions. Defaults to ``False``.
 
     Returns
     -------
@@ -144,6 +153,10 @@ def hybrid_search(
     subsequent ranks. All channels have equal weight; original scores are
     ignored. Final ties use the chunk identifier, and channels are stored in
     sorted order.
+
+    Among the best few chunks, one without a word of the query gets nothing
+    from the lexical channel. In a complete ranking, that would put every
+    chunk with such a word, even "this", before all others.
 
     """
 
@@ -173,6 +186,15 @@ def hybrid_search(
                 rank_constant + rank
             )
 
+    if complete:
+        unmatched = [
+            identifier for identifier, found in channels.items()
+            if "lexical" not in found
+        ]
+        middle = len(chunks) - (len(unmatched) - 1) / 2
+        for identifier in unmatched:
+            scores[identifier] += 1.0 / (rank_constant + middle)
+
     combined = [
         HybridResult(
             score=score,
@@ -187,4 +209,4 @@ def hybrid_search(
             result.chunk.identifier,
         )
     )
-    return combined[: min(count, len(combined))]
+    return combined[:count]

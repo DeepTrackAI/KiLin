@@ -3,7 +3,7 @@
 A card kind owns deterministic preliminary eligibility and content validation.
 The registry validates the common card structure and its exact chunk-level
 provenance before delegating to the kind. It does not generate cards or
-construct retrieval indexes. The initial built-in kind is scientific_paper.
+construct retrieval indexes. KíLín registers one kind, scientific_paper.
 
 Project types select registered identifiers rather than arbitrary Python
 import paths. The scientific-paper kind is registered explicitly and used by
@@ -62,7 +62,7 @@ from kilin.retrievals.source_cards.models import (
     SourceDescriptor,
     _check_descriptor,
     _check_identifier,
-    _check_path,
+    _check_versions,
     validate_source_card,
 )
 
@@ -103,7 +103,7 @@ class SourceCardKind(Protocol):
         Parameters
         ----------
         source: SourceDescriptor
-            Existing source identity and extraction information.
+            Source identity and extraction information.
 
         Returns
         -------
@@ -179,10 +179,7 @@ class SourceCardRegistry:
 
         identifier = getattr(kind, "identifier", None)
         _check_identifier(identifier, "card kind")
-        for name in ("schema_version", "validation_version"):
-            version = getattr(kind, name, None)
-            if type(version) is not int or version < 1:
-                raise ValueError(f"{name} must be a positive integer.")
+        _check_versions(kind)
         if not callable(getattr(kind, "precheck", None)) or not callable(
             getattr(kind, "validate", None)
         ):
@@ -250,9 +247,6 @@ class SourceCardRegistry:
 
         """
 
-        if not isinstance(source, SourceDescriptor):
-            raise ValueError("Expected a SourceDescriptor.")
-        _check_path(source.path)
         _check_descriptor(source)
         allowed = self.get(identifier).precheck(source)
         if type(allowed) is not bool:
@@ -274,7 +268,7 @@ class SourceCardRegistry:
         source: SourceDescriptor
             Source to which this card must belong.
         chunks: Sequence[Chunk]
-            Existing source chunks permitted as provenance.
+            Source chunks permitted as provenance.
 
         Raises
         ------

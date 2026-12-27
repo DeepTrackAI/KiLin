@@ -69,6 +69,14 @@ class TestLatexExtraction(unittest.TestCase):
         )
         self.assertEqual("".join(unit.text for unit in units), text)
 
+    def test_document_marks_in_comments_do_not_count(self) -> None:
+        text = ("% \\begin{document}\n\\section{One}\n"
+                "% \\end{document}\n\\section{Two}\nText.\n")
+        units = _units(text, "chapter3.tex")
+        self.assertEqual([unit.section for unit in units],
+                         [None, "One", "Two"])
+        self.assertEqual("".join(unit.text for unit in units), text)
+
     def test_commented_and_verbatim_commands_are_not_sections(self) -> None:
         text = (
             "% \\section{Commented}\n"
@@ -82,6 +90,17 @@ class TestLatexExtraction(unittest.TestCase):
             [unit.section for unit in units], [None, "Real"]
         )
         self.assertEqual(units[1].start_line, 6)
+
+    def test_an_example_on_one_line_hides_only_itself(self) -> None:
+        text = (
+            "\\begin{verbatim}\\section{No}\\end{verbatim}\n"
+            "\\section{Yes}\nText.\n"
+        )
+        self.assertEqual([unit.section for unit in _units(text)],
+                         [None, "Yes"])
+        _, _, headings = sources_tex.latex_headings(text)
+        self.assertEqual([(heading.title, heading.number)
+                          for heading in headings], [("Yes", "1")])
 
     def test_section_names_are_plain_words(self) -> None:
         for source, name in (
@@ -157,6 +176,23 @@ class TestLatexExtraction(unittest.TestCase):
         )
         self.assertIsNone(sources_tex.latex_title("% \\title{Old}\nText"))
         self.assertIsNone(sources_tex.latex_title("\\title{}"))
+        # A brace after a line break ends the title; "\\}" is a sign in it.
+        for source, title in (
+            (r"One \\ of {two}\\", "One of two"),
+            (r"One \\[2mm] of two", "One of two"),
+            (r"Set \{a\} here", "Set {a} here"),
+            (r"Materials \& Methods: 5\% of a\_b",
+             "Materials & Methods: 5% of a_b"),
+            (r"15\,nm at Fig.\ 2", "15 nm at Fig. 2"),
+            (r'Schr{\"o}dinger, na\"{\i}ve, Fran\c{c}ois, \v Sm\'{\i}d',
+             "Schrödinger, naïve, François, Šmíd"),
+            (r"S\o ren, Stra{\ss}e, \AA ngstr\"om, \L{}\'od\'z",
+             "Søren, Straße, Ångström, Łódź"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    sources_tex.latex_title(f"\\title{{{source}}}"), title
+                )
         self.assertEqual(
             sources_tex.latex_title(
                 "Text % \\title{Wrong}\n\\title{Actual title}\n"

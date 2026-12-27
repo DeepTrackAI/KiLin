@@ -127,20 +127,10 @@ class FakeTensor:
 
         return FakeTensor(self.values, device=device)
 
-    def detach(self) -> FakeTensor:
-        """Return the same values without gradient tracking."""
-
-        return self
-
     def cpu(self) -> FakeTensor:
         """Return a CPU-labeled tensor."""
 
         return self.to("cpu")
-
-    def sum(self, *, dim: int) -> FakeTensor:
-        """Sum values along a specified dimension."""
-
-        return FakeTensor(self.values.sum(axis=dim), device=self.device)
 
     def tolist(self) -> list[object]:
         """Convert the underlying values to Python lists."""
@@ -816,7 +806,7 @@ class TestEmbeddingOperations(EmbeddingTestCase):
             session, "_embed_torch", return_value=vectors
         ) as embed:
             result = session.embed_documents(texts)
-        embed.assert_called_once_with(texts)
+        self.assertEqual(embed.call_args.args, (texts,))
         self.assertEqual(result, vectors)
         self.assertEqual(texts[0], "  first\n")
 
@@ -831,7 +821,7 @@ class TestEmbeddingOperations(EmbeddingTestCase):
             patch.object(session, "_embed_torch") as torch,
         ):
             self.assertEqual(session.embed_documents(["text"]), [[1.0, 0.0]])
-        mlx.assert_called_once_with(["text"])
+        self.assertEqual(mlx.call_args.args, (["text"],))
         torch.assert_not_called()
 
     def test_query_does_not_inject_instructions(self) -> None:
@@ -844,7 +834,7 @@ class TestEmbeddingOperations(EmbeddingTestCase):
         ) as embed:
             result = session.embed_query(query)
         self.assertEqual(result, [0.0, 1.0])
-        embed.assert_called_once_with([query])
+        self.assertEqual(embed.call_args.args, ([query],))
 
     def test_invalid_queries_are_rejected(self) -> None:
         """Reject empty, whitespace-only, and non-string queries."""
@@ -916,26 +906,11 @@ class TestEmbeddingTracing(EmbeddingTestCase):
         ) as embed:
             self.assertEqual(session.embed_documents(["text"]), [[1.0, 0.0]])
         embed.assert_called_once_with(
-            ["text"],
-            operation_id=None,
-            trace_turn_id=None,
-            record_trace=False,
+            ["text"], operation_id=None, trace_turn_id=None
         )
         self.assertEqual(trace.find("embedding.input.prepared"), [])
         self.assertEqual(trace.find("embedding.output.completed"), [])
         self.assertEqual(len(trace.spans), 1)
-
-    def test_disabled_trace_uses_simple_backend_call(self) -> None:
-        """Avoid detailed backend arguments when tracing is disabled."""
-
-        trace = FakeTrace(enabled=False)
-        session = self.make_session(trace=trace)
-        with patch.object(
-            session, "_embed_torch", return_value=[[1.0, 0.0]]
-        ) as embed:
-            session.embed_documents(["text"], purpose="query")
-        embed.assert_called_once_with(["text"])
-        self.assertEqual(len(trace.find("embedding.input.prepared")), 1)
 
     def test_query_trace_records_hashes_without_raw_content(self) -> None:
         """Record hashes and vector digests with content capture disabled."""
@@ -955,7 +930,6 @@ class TestEmbeddingTracing(EmbeddingTestCase):
             ["private question"],
             operation_id="embedding-1",
             trace_turn_id="turn-3",
-            record_trace=True,
         )
         input_event = trace.find("embedding.input.prepared")[0]
         self.assertEqual(input_event["turn_id"], "turn-3")
@@ -1076,24 +1050,6 @@ class TestEmbeddingTracing(EmbeddingTestCase):
         self.assertAlmostEqual(result["duration_ms"], 12.345)
         self.assertAlmostEqual(
             result["data"]["calculation_duration_ms"], 12.345
-        )
-
-    def test_mlx_tracing_uses_same_dispatch_contract(self) -> None:
-        """Forward operation metadata to the MLX embedding path."""
-
-        trace = FakeTrace()
-        session = self.make_session(backend="mlx", trace=trace)
-        with patch.object(
-            session, "_embed_mlx", return_value=[[1.0, 0.0]]
-        ) as embed:
-            session.embed_documents(
-                ["text"], purpose="query", trace_turn_id="turn-2"
-            )
-        embed.assert_called_once_with(
-            ["text"],
-            operation_id="embedding-1",
-            trace_turn_id="turn-2",
-            record_trace=True,
         )
 
 
@@ -1335,7 +1291,6 @@ class TestBackendEmbedding(EmbeddingTestCase):
                 ["first", "second"],
                 operation_id="operation-7",
                 trace_turn_id="turn-1",
-                record_trace=True,
             )
         self.assertEqual(session._last_embedding_input_token_counts, [3, 2])
         events = trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED)
@@ -1362,7 +1317,7 @@ class TestBackendEmbedding(EmbeddingTestCase):
         with patch.object(
             embeddings, "import_module", return_value=torch
         ):
-            session._embed_torch(["first", "second"])
+            session._embed_torch(["first", "second"], operation_id="one")
         self.assertEqual(len(trace.find(
             TRACE_EVENT_EMBEDDING_TOKENS_PREPARED
         )), 1)
@@ -1379,7 +1334,7 @@ class TestBackendEmbedding(EmbeddingTestCase):
         with patch.object(
             embeddings, "import_module", return_value=torch
         ):
-            session._embed_torch(["first", "second"], record_trace=False)
+            session._embed_torch(["first", "second"])
         self.assertEqual(
             trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
         )
@@ -1396,7 +1351,7 @@ class TestBackendEmbedding(EmbeddingTestCase):
         with patch.object(
             embeddings, "import_module", return_value=torch
         ):
-            session._embed_torch(["first", "second"])
+            session._embed_torch(["first", "second"], operation_id="one")
         self.assertEqual(
             trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
         )
@@ -1497,56 +1452,6 @@ class TestBackendEmbedding(EmbeddingTestCase):
         self.assertEqual(trace.artifacts[0][1], inputs["input_ids"].tolist())
         self.assertEqual(
             trace.artifacts[1][1], inputs["attention_mask"].tolist()
-        )
-
-    def test_mlx_fake_sink_can_decline_token_artifacts(self) -> None:
-        """Honor a fake sink that declines token-array recording."""
-
-        trace = FakeTrace()
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"])
-        self.assertEqual(len(trace.find(
-            TRACE_EVENT_EMBEDDING_TOKENS_PREPARED
-        )), 1)
-        self.assertEqual(trace.artifacts, [])
-
-    def test_mlx_trace_is_suppressed_for_documents(self) -> None:
-        """Skip detailed MLX tracing when requested by the caller."""
-
-        trace = FakeTrace(include_token_ids=True)
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"], record_trace=False)
-        self.assertEqual(
-            trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
-        )
-        self.assertEqual(trace.artifacts, [])
-
-    def test_mlx_disabled_sink_skips_token_trace(self) -> None:
-        """Skip token tracing when the trace sink is disabled."""
-
-        trace = FakeTrace(enabled=False, include_token_ids=True)
-        session = self.make_session(backend="mlx", trace=trace)
-        inputs, mx, model = self.make_mlx_inputs()
-        session._model = model
-        session._tokenizer = Mock(return_value=inputs)
-        with patch.object(
-            embeddings, "import_module", return_value=mx
-        ):
-            session._embed_mlx(["first", "second"])
-        self.assertEqual(
-            trace.find(TRACE_EVENT_EMBEDDING_TOKENS_PREPARED), []
         )
 
 

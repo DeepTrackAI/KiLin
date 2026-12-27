@@ -309,6 +309,26 @@ class TestRAGSourcePreparation(unittest.TestCase):
         )
         self.assertTrue(any("999" in value.text for value in updated))
 
+    def test_file_without_a_valid_text_gets_new_chunks(self) -> None:
+        """Keep the saved chunks only of files whose text is kept."""
+        a, b = Path("a.py"), Path("b.py")
+        chunks, _ = self.session._prepare_source(
+            self.embedding, report=self._report()
+        )
+        earlier = {path: [replace(value, text="Read otherwise.")
+                          for value in chunks if value.path == path]
+                   for path in (a, b)}
+        indexes = self.session.project.indexes
+        rag._write_text_cache(indexes, {
+            "b.py": rag._read_text_cache(indexes)["b.py"],
+        })
+        updated, _ = self.session._prepare_source(
+            self.embedding, report=self._report(), cached_chunks=earlier,
+        )
+        self.assertEqual(updated, [
+            *(value for value in chunks if value.path == a), *earlier[b],
+        ])
+
     def test_removed_sources_are_pruned_from_text_cache(self) -> None:
         """Remove cached text for files no longer in the repository."""
         self.session._prepare_source(self.embedding, report=self._report())
@@ -685,9 +705,9 @@ class TestRAGIndexSettings(unittest.TestCase):
         indexes = self.root / "indexes"
         self.assertEqual(rag._read_text_cache(indexes), {})
         rag._write_text_cache(indexes, {
-            "good.py": {"sha256": "hash", "text": "source"},
+            "good.txt": {"sha256": "hash", "text": "source"},
         })
-        self.assertEqual(rag._read_text_cache(indexes)["good.py"]["text"],
+        self.assertEqual(rag._read_text_cache(indexes)["good.txt"]["text"],
                          "source")
         cache = indexes / _TEXT_CACHE
         cache.write_text(json.dumps({

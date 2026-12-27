@@ -14,8 +14,8 @@ Key Features
 - **Explicit exhaustive intent**
 
     Distinguish quantified documents from quantified entities and numeric
-    document subsets. Use the existing code preference to resolve otherwise
-    ambiguous pronouns conservatively.
+    document subsets. With ``prefer_source_code``, an ambiguous pronoun does
+    not count as documents.
 
 Module Structure
 ----------------

@@ -27,9 +27,9 @@ Key Features
 
 - **Token budget**
 
-    Token counts are estimated using the configured characters-per-token
-    heuristic (initially four for English text with Qwen3 tokenizers), so
-    no tokenizer is loaded.
+    Token counts are estimated with the configured number of characters per
+    token (four, for English text with Qwen3 tokenizers), so no tokenizer
+    is loaded.
 
 - **Source order**
 
@@ -43,10 +43,6 @@ Module Structure
   ``DOCUMENT_REASON_SEARCH``
 
     Canonical string values for why a document was chosen.
-
-- ``DOCUMENT_REASON_CHOICES``
-
-    Ordered collection of the document reasons.
 
 - ``DocumentReason``
 
@@ -108,7 +104,6 @@ from kilin.retrievals.source_descriptions import _author_names
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 
 __all__ = [
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",
@@ -129,11 +124,6 @@ DocumentReason: TypeAlias = Literal[
 DOCUMENT_REASON_NAMED_FUNCTION: Final[DocumentReason] = "named_function"
 DOCUMENT_REASON_NAMED_FILE: Final[DocumentReason] = "named_file"
 DOCUMENT_REASON_SEARCH: Final[DocumentReason] = "search"
-DOCUMENT_REASON_CHOICES: Final[tuple[DocumentReason, ...]] = (
-    DOCUMENT_REASON_NAMED_FUNCTION,
-    DOCUMENT_REASON_NAMED_FILE,
-    DOCUMENT_REASON_SEARCH,
-)
 
 # Token estimation and filename heuristics; the estimate was originally
 # calibrated on a paper with Qwen3 (107,912 chars and 26,986 tokens).

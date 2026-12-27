@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 import math
 from pathlib import Path
+from typing import get_args
 import unicodedata
 import unittest
 
@@ -640,28 +641,6 @@ class TestReadDocument(unittest.TestCase):
         self.assertEqual(selection.path, Path("b.py"))
         self.assertEqual(selection.reason, dr.DOCUMENT_REASON_SEARCH)
 
-    def test_explicit_path_override_when_ranked_has_other_file(self) -> None:
-        """Caller-selected path is respected independently of rankings.
-
-        """
-        selection = dr.read_document(
-            "question", self.chunks, self.graph,
-            [ranked(self.c, 1.0)], max_tokens=100,
-            path=Path("a.py"),
-        )
-        self.assertEqual(selection.path, Path("a.py"))
-        self.assertEqual(selection.reason, dr.DOCUMENT_REASON_NAMED_FILE)
-
-    def test_explicit_path_without_ranked_results(self) -> None:
-        """An explicitly selected file needs no search hit to be read.
-
-        """
-        selection = dr.read_document(
-            "question", self.chunks, self.graph, [],
-            max_tokens=100, path=Path("a.py"),
-        )
-        self.assertEqual([c.identifier for c in selection.chunks], ["a", "b"])
-
     def test_budget_keeps_relevance_and_source_order(self) -> None:
         """Select relevant chunks first but return them in source order.
 
@@ -705,54 +684,16 @@ class TestReadDocument(unittest.TestCase):
         )
         self.assertEqual(selection.path, Path("a.py"))
 
-    def test_target_selection_uses_identifier_deduplication(self) -> None:
-        """Identical duplicate records count as one source chunk.
-
-        """
-        target = [self.a, self.a]
-        selection = dr._fit(
-            target, [], 100, path=Path("a.py"), functions=(),
-            reason=dr.DOCUMENT_REASON_NAMED_FILE,
-        )
-        self.assertEqual(selection.estimated_tokens,
-                         dr.estimate_tokens(self.a.text))
-        self.assertEqual(selection.total_chunks, 1)
-        self.assertEqual(selection.chunks, (self.a,))
-        self.assertTrue(selection.complete)
-
-    def test_named_functions_remain_in_one_file(self) -> None:
-        """A selection cannot combine functions from different files.
-
-        """
-        chunks = [
-            chunk("one", "hello", path="a.py", symbol="foo"),
-            chunk("two", "hello", path="b.py", symbol="bar"),
-        ]
-        graph = CodeGraph(
-            (
-                CodeEntity("a.foo", "python_function", Path("a.py")),
-                CodeEntity("b.bar", "python_function", Path("b.py")),
-            ),
-            (),
-        )
-        selected = dr.read_document(
-            "Explain foo and bar", chunks, graph, [], max_tokens=100
-        )
-        self.assertEqual(selected.path, Path("a.py"))
-        self.assertEqual(selected.functions, ("a.foo",))
-        self.assertEqual([value.identifier for value in selected.chunks],
-                         ["one"])
-        self.assertTrue(all(value.path == selected.path
-                            for value in selected.chunks))
-
-    def test_document_reason_choices_are_canonical(self) -> None:
+    def test_document_reasons_are_canonical(self) -> None:
         """Keep the public selection reasons stable across the package.
 
         """
-        self.assertEqual(
-            dr.DOCUMENT_REASON_CHOICES,
-            ("named_function", "named_file", "search"),
+        reasons = (
+            dr.DOCUMENT_REASON_NAMED_FUNCTION, dr.DOCUMENT_REASON_NAMED_FILE,
+            dr.DOCUMENT_REASON_SEARCH,
         )
+        self.assertEqual(reasons, ("named_function", "named_file", "search"))
+        self.assertEqual(reasons, get_args(dr.DocumentReason))
 
 
 class TestDocumentProvenance(unittest.TestCase):

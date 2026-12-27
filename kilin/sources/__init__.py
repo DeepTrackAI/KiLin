@@ -2,8 +2,9 @@
 
 This package separates selected file reading from text-unit extraction.
 ``SourceFile`` stores repository-relative text, and ``SourceUnit`` adds
-structural provenance for downstream chunking. Suffix-specific hooks provide
-Python, MATLAB, Markdown, notebook, PDF, Word, and plain-text handling.
+structural provenance for downstream chunking. Suffix-specific hooks read
+Python, MATLAB, JavaScript, R, JSON, HTML, Markdown, LaTeX, BibTeX,
+notebooks, PDF, Word, and plain text.
 
 Key Features
 ------------
