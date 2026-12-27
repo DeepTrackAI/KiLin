@@ -21,7 +21,8 @@ Module Structure
 
 Notes
 -----
-The form needs ``ipywidgets``, which KíLín does not install.
+The form needs ``ipywidgets``. A source checkout has it in its dependency group
+``dev``; the package does not install it.
 
 Examples
 --------
