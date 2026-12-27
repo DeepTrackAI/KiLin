@@ -266,6 +266,7 @@ from kilin.conversation_ownership import (
     ConversationFileLock,
     conversation_write_ownership,
 )
+from kilin.conversations import ConversationStore
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
 from kilin._settled_citations import (
     remove_settled_citations, remove_user_marks,
@@ -9968,24 +9969,15 @@ class RAGSession:
 
         Notes
         -----
-        None allocates a timestamped name beneath logs/traces. Filename
-        selection is not a reservation; exclusive ownership must be acquired
-        before the resulting record is read or modified.
+        None chooses a timestamped name beneath logs/traces that no saved or
+        open conversation has. Filename selection is not a reservation;
+        exclusive ownership must be acquired before the resulting record is
+        read or modified.
 
         """
 
         if conversation_path is None:
-            directory = self.project.logs / "traces"
-            timestamp = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H-%M-%S"
-            )
-            candidate = directory / f"conversation_{timestamp}.json"
-            number = 2
-            while candidate.exists():
-                candidate = directory / (
-                    f"conversation_{timestamp}_{number}.json"
-                )
-                number += 1
+            candidate = ConversationStore(self.project.root)._new_path()
         else:
             candidate = Path(conversation_path).expanduser()
             if not candidate.is_absolute():
