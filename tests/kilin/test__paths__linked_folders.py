@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin._paths import linked_folder_message
+from kilin._paths import linked_folder_message, workspace_child_path
 from kilin._trace_project import (
     ProjectTraceSequence, project_trace_directory, write_project_trace,
 )
@@ -98,6 +98,14 @@ class ProjectFolderCases:
             self.refused(self.papers / name,
                          lambda: open_project(self.papers),
                          lambda: ensure_project_folders(self.papers))
+
+    def test_path_through_a_linked_folder(self) -> None:
+        inside = "logs/traces/project.json"
+        self.assertEqual(workspace_child_path(self.papers, inside),
+                         self.papers / inside)
+        self.link(self.papers / "logs")
+        with self.assertRaisesRegex(ValueError, "Linked workspace path"):
+            workspace_child_path(self.papers, inside)
 
     def test_project_itself_and_the_deleted_projects(self) -> None:
         original = self.root / "original"
