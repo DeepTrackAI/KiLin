@@ -55,7 +55,9 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import (
+    Callable, Container, Iterator, Mapping, Sequence,
+)
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
@@ -370,11 +372,11 @@ class ConversationStore:
         records parent/checkpoint identity and the number of turns kept. A
         branch that keeps fewer turns omits the parent's checkpoint fields,
         which describe all of its turns. Trace operations are not copied. Every
-        new conversation, a branch included, gets the next free number of the
-        project. The new filename avoids existing paths and retained lock
-        companions at the moment it is chosen; each candidate is locked and
-        checked before creation. A collision detected after selection raises
-        rather than overwriting.
+        new conversation, a branch included, gets a free name and the next free
+        number of the project. The new filename avoids existing paths and
+        retained lock companions at the moment it is chosen; each candidate is
+        locked and checked before creation. A collision detected after
+        selection raises rather than overwriting.
 
         """
 
@@ -383,24 +385,7 @@ class ConversationStore:
         parent = (
             self._require(branch_from) if branch_from is not None else None
         )
-        name = (
-            self._branch_name(parent.name)
-            if parent is not None
-            else self._new_name()
-        )
-        now = _utc_timestamp()
-        item = ConversationInfo(
-            conversation_id=f"conversation_{uuid4().hex[:12]}",
-            name=name,
-            parent_conversation_id=(
-                parent.conversation_id if parent is not None else None
-            ),
-            origin_checkpoint_id=None,
-            created_at_utc=now,
-            updated_at_utc=now,
-            origin_turn_count=None,
-            number=self._next_number(),
-        )
+        item = self._new_item(parent)
         path = self._new_path()
         copied_state: dict[str, object] = {}
         if parent is not None:
@@ -794,7 +779,7 @@ class ConversationStore:
                                 path.name, message)
 
     def _saved_files(
-        self, errors: dict[Path, str],
+        self, errors: dict[Path, str], skipped: Container[Path] = (),
     ) -> Iterator[tuple[Path, ConversationInfo, dict[str, object]]]:
         """Read and validate the conversation files, one after the other.
 
@@ -803,6 +788,8 @@ class ConversationStore:
         errors: dict[pathlib.Path, str]
             Gets the files that are left out because they are invalid, with
             the reasons.
+        skipped: Container[pathlib.Path], optional
+            Files that are not read. Defaults to none.
 
         Yields
         ------
@@ -813,7 +800,8 @@ class ConversationStore:
 
         seen: set[str] = set()
         for path in sorted(self.root.glob("conversation_*.json")):
-            if path.is_symlink() or not path.is_file():
+            if (path in skipped or path.is_symlink()
+                    or not path.is_file()):
                 continue
             try:
                 record = validate_conversation_payload(_read_json(path))
@@ -959,8 +947,55 @@ class ConversationStore:
                 state_writer(changes)
             self._items[item.conversation_id] = item
 
-    def _next_number(self) -> int:
+    def _new_item(
+        self, parent: ConversationInfo | None = None,
+    ) -> ConversationInfo:
+        """Describe a new conversation, without writing it.
+
+        Parameters
+        ----------
+        parent: ConversationInfo | None, optional
+            Conversation that it branches from. Defaults to ``None``, for an
+            independent one.
+
+        Returns
+        -------
+        ConversationInfo
+            Metadata with a new identifier, and with a name and a number that
+            no conversation of the project has.
+
+        Notes
+        -----
+        Conversations that are not in the registry count too: another session
+        can have saved them after the last scan, or there was none yet. Only
+        their files are read.
+
+        """
+
+        chats = [*self._items.values(), *(
+            item for _, item, _ in self._saved_files(
+                {}, frozenset(self._paths.values())))]
+        now = _utc_timestamp()
+        return ConversationInfo(
+            conversation_id=f"conversation_{uuid4().hex[:12]}",
+            name=(self._new_name(chats) if parent is None
+                  else self._branch_name(parent.name, chats)),
+            parent_conversation_id=(
+                None if parent is None else parent.conversation_id),
+            origin_checkpoint_id=None,
+            created_at_utc=now,
+            updated_at_utc=now,
+            origin_turn_count=None,
+            number=self._next_number(chats),
+        )
+
+    def _next_number(self, chats: Sequence[ConversationInfo]) -> int:
         """Return the number for a new conversation.
+
+        Parameters
+        ----------
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
 
         Returns
         -------
@@ -978,7 +1013,7 @@ class ConversationStore:
             ), default=0)
         return 1 + max((
             self._highest_deleted,
-            *(item.number or 0 for item in self._items.values()),
+            *(item.number or 0 for item in chats),
         ))
 
     def _new_path(self) -> Path:
@@ -1009,8 +1044,14 @@ class ConversationStore:
             number += 1
         return candidate
 
-    def _new_name(self) -> str:
+    @staticmethod
+    def _new_name(chats: Sequence[ConversationInfo]) -> str:
         """Choose a name for an independent conversation.
+
+        Parameters
+        ----------
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
 
         Returns
         -------
@@ -1021,19 +1062,24 @@ class ConversationStore:
 
         """
 
-        used = {item.name for item in self._items.values()}
-        number = len(self._items) + 1
+        used = {item.name for item in chats}
+        number = len(chats) + 1
         while f"Conversation {number}" in used:
             number += 1
         return f"Conversation {number}"
 
-    def _branch_name(self, parent_name: str) -> str:
-        """Choose a branch name unused by the current registry.
+    @staticmethod
+    def _branch_name(
+        parent_name: str, chats: Sequence[ConversationInfo],
+    ) -> str:
+        """Choose a name for a branch.
 
         Parameters
         ----------
         parent_name: str
             Display name of the parent conversation.
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
 
         Returns
         -------
@@ -1045,7 +1091,7 @@ class ConversationStore:
         """
 
         name = _BRANCH_PREFIX_PATTERN.sub("", parent_name, count=1)
-        used = {item.name for item in self._items.values()}
+        used = {item.name for item in chats}
         number = 1
         while True:
             label = "Branch" if number == 1 else f"Branch {number}"

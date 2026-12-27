@@ -63,7 +63,8 @@ an independent conversation and records the retained turn count for a branch.
 A registered conversation can also have a `number`, a positive exact integer.
 The store gives the next one (1, 2, 3 …) to every conversation it creates,
 branches included, and never gives a number twice in a project: those of
-deleted conversations stay taken. The number never changes, whatever happens
+deleted conversations stay taken, and conversations that another session has
+saved meanwhile count too. The number never changes, whatever happens
 to the name, the file or the order of the conversations, because the
 [seeds of its turns](model_management.md#seeds-of-projects-and-turns) are
 calculated from it. Conversations from earlier versions have none and are not
