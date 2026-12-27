@@ -667,7 +667,8 @@ class TestProjectLayout(unittest.TestCase):
                            ("file", lambda: target.write_text("mine"))):
             with self.subTest(name), patch.object(Path, "open", taken):
                 if name == "folder":
-                    with self.assertRaisesRegex(ValueError, "is not a file"):
+                    # Windows says "permission denied", not "file exists".
+                    with self.assertRaises((ValueError, PermissionError)):
                         install_project_resources(root, layout)
                     target.rmdir()
                 else:
