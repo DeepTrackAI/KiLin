@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import kilin
+from kilin.sources.extensions import _pdf_ocr
 
 from tests._tutorial_support import TutorialRun, run_tutorial, tutorial_root
 
@@ -87,6 +88,52 @@ class TestRetrievalTutorials(unittest.TestCase):
                 self.assertEqual(skipped[name], reason)
         scan = inspect.signature(kilin.scan_repository)
         self.assertEqual(scan.parameters["max_entries"].default, 10_000)
+
+    def test_source_structure(self) -> None:
+        run = self._run(60, self._root(
+            "kilin/repository.py",
+            "tests/kilin/sources/extensions/fixtures/ocr_mixed.pdf",
+        ))
+
+        self.assertEqual(
+            {unit.symbol for unit in run.names["function_units"]},
+            {
+                name for name, _ in inspect.getmembers(
+                    kilin.repository, inspect.isfunction,
+                )
+                if getattr(kilin.repository, name).__module__
+                == "kilin.repository"
+            },
+        )
+        if _pdf_ocr._ocr_available():
+            self.assertEqual(
+                [page.method for page in run.names["pdf_file"].pdf_pages],
+                ["native", "empty", "ocr", "ocr", "native"],
+            )
+            # The blank page has a record of its own, but no chunk.
+            self.assertEqual(
+                {
+                    chunk.pdf_extraction.page
+                    for chunk in run.names["pdf_chunks"]
+                },
+                {1, 3, 4, 5},
+            )
+
+    def test_embeddings(self) -> None:
+        run = self._run(70, self._root("kilin/repository.py"))
+
+        chunks = run.names["selected_chunks"]
+        symbols = [chunk.symbol for chunk in chunks]
+        self.assertIn("scan_repository", symbols)
+        self.assertEqual(len(symbols), len(set(symbols)))
+        for chunk in chunks:
+            self.assertIn(f"def {chunk.symbol}(", chunk.text)
+        ranking = run.names["ranked_chunks"]
+        self.assertEqual(
+            {chunk.symbol for _, chunk in ranking}, set(symbols),
+        )
+        scores = [score for score, _ in ranking]
+        self.assertEqual(scores, sorted(scores, reverse=True))
 
 
 if __name__ == "__main__":
