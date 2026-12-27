@@ -128,7 +128,7 @@ class TestEngineModelTransitions(unittest.TestCase):
         trace = (
             self.engine.project_trace if project else self.engine.active_trace
         )
-        return trace.readable_path.read_text(
+        return trace.output_path.read_text(
             encoding="utf-8"
         )
 

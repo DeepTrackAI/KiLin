@@ -671,7 +671,7 @@ class ChatEngine:
             )
             self._send(
                 "trace_ready",
-                trace_path=str(conversation_trace.readable_path),
+                trace_path=str(conversation_trace.output_path),
                 scope="conversation",
                 conversation_id=conversation.conversation_id,
             )
@@ -856,7 +856,7 @@ class ChatEngine:
         Notes
         -----
         Records the traceback through the active sink and sends an error event
-        containing the readable trace path when available. A failure while
+        with the path of the trace file, if there is one. A failure while
         tracing or emitting this error can propagate.
 
         """
@@ -880,8 +880,8 @@ class ChatEngine:
             "error",
             message=message,
             trace_path=(
-                str(trace.readable_path)
-                if trace.readable_path is not None
+                str(trace.output_path)
+                if trace.output_path is not None
                 else None
             ),
             **event_fields,

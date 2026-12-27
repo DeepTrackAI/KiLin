@@ -149,7 +149,6 @@ class TestTraceLoggerEvents(unittest.TestCase):
         """Persist startup metadata, events, and exactly one close event."""
         logger = self._logger()
         self.assertEqual(logger.output_path, self.path)
-        self.assertEqual(logger.readable_path, self.path)
         self.assertTrue(self.path.is_file())
         logger.emit("custom.ready", component=" custom ", data={"ok": 1})
         logger.close()

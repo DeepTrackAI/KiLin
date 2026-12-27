@@ -428,10 +428,10 @@ class TestConfigurationContentResolution(unittest.TestCase):
                                       scope="conversation")
         self.fixture._emit(logger)
         logger.close()
-        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        payload = json.loads(logger.output_path.read_text("utf-8"))
         node, = _nodes(payload)
         node["details"] = deepcopy(_nodes(self.original)[-1]["details"])
-        logger.readable_path.write_text(json.dumps(payload), encoding="utf-8")
+        logger.output_path.write_text(json.dumps(payload), encoding="utf-8")
         before = _snapshot(self.fixture.root)
         recording = read_recording(self.fixture.root)
         self.assertIn("configuration.reference",

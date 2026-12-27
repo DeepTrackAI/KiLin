@@ -119,11 +119,11 @@ class TestSemanticReferenceResolution(unittest.TestCase):
                                  name="conversation_a.json")
         self.fixture._emit(logger, writer.APPLIED)
         logger.close()
-        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        payload = json.loads(logger.output_path.read_text("utf-8"))
         node, = writer.semantic_nodes(payload)
         compact = writer.semantic_nodes(self.original)[1]
         node["details"] = deepcopy(compact["details"])
-        logger.readable_path.write_text(json.dumps(payload), "utf-8")
+        logger.output_path.write_text(json.dumps(payload), "utf-8")
         recording = read_recording(fixture.root)
         self.assertIn("semantic_snapshot.reference",
                       {issue.code for issue in recording.issues})

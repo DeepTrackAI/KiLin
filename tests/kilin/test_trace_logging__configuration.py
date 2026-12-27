@@ -231,7 +231,7 @@ class TestConfigurationRecording(ConfigurationRecordingFixture):
         self._emit(conversation)
         conversation.close()
         stored = _observations(json.loads(
-            conversation.readable_path.read_text("utf-8")
+            conversation.output_path.read_text("utf-8")
         ))
         self.assertEqual([node["details"] for node in stored],
                          [self.config, self.config])
@@ -247,7 +247,7 @@ class TestConfigurationRecording(ConfigurationRecordingFixture):
         try:
             self._emit(with_logger)
             stored = _observations(json.loads(
-                with_logger.readable_path.read_text("utf-8")
+                with_logger.output_path.read_text("utf-8")
             ))
             self.assertEqual(stored[0]["details"], self.config)
         finally:

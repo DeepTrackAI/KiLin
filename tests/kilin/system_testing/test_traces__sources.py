@@ -122,13 +122,13 @@ class TestSourceReferenceResolution(unittest.TestCase):
         full = writer_tests.observation(SCAN)
         self.fixture._emit(logger, SCAN, full)
         logger.close()
-        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        payload = json.loads(logger.output_path.read_text("utf-8"))
         node, = writer_tests.observations(payload, SCAN)
         first = writer_tests.observations(self.original, SCAN)[0]
         for field in SOURCE_SNAPSHOT_FIELDS[SCAN]:
             node["details"].pop(field)
         node["details"][REFERENCE] = writer_tests.reference_for(first)
-        logger.readable_path.write_text(json.dumps(payload), "utf-8")
+        logger.output_path.write_text(json.dumps(payload), "utf-8")
         self._assert_invalid()
 
 
