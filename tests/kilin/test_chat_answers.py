@@ -25,7 +25,6 @@ from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_outline import outline_conversation
 from kilin.conversations import ConversationStore
 from kilin.project import initialize_project
-from kilin.project_behavior import effective_project_type
 from tests.kilin._conversation_support import (
     conversation_metadata, resumable_state, saved_turn,
 )
@@ -93,8 +92,7 @@ class ChatAnswerFixture(unittest.TestCase):
             if info.name == name:
                 turns, identity = saved, info.conversation_id
         return answer_from_chats(
-            about_chat(message), self.root, turns,
-            effective_project_type(self.root), conversation_id=identity)
+            about_chat(message), self.root, turns, conversation_id=identity)
 
 
 class TestQuotes(ChatAnswerFixture):
@@ -271,8 +269,7 @@ class TestLists(ChatAnswerFixture):
         self._save("Laser", self.laser)
         answer = self._answer("Summarize this conversation.", "Laser")
         outline = outline_conversation(
-            self.laser, effective_project_type(self.root),
-            FeedbackStore(self.root).load())
+            self.laser, FeedbackStore(self.root).load())
         self.assertIn(f"**Outline of this chat**\n\n{outline.markdown()}\n\n",
                       answer.text)
         # The question that the documents do not answer is listed twice.

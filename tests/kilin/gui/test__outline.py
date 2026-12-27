@@ -117,7 +117,6 @@ class TestSavedOutline(_ProjectFixture):
 
     def test_chat_can_be_shown_without_its_outline(self) -> None:
         self.assertIsNone(saved_outline(self.root, None))
-        self.assertIsNone(saved_outline(self.root / "other", self.turns))
         (self.root / "memory" / "feedback.json").write_text(
             "{", encoding="utf-8")
         self.assertIsNone(saved_outline(self.root, self.turns))

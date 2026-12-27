@@ -28,7 +28,7 @@ class TestReplacedTurns(unittest.TestCase):
             ([], set()), ([{}], set()), ([{}, {}], set()),
             ([{}, new], {1}), ([{}, new, new], {1, 2}),
             ([{}, {}, new, {}, {}, new], {2, 5}),
-            ([{}, {REPLACES_FIELD: None}], set()),
+            ([{}, {REPLACES_FIELD: None}], set()), ([new, {}], set()),
         ):
             with self.subTest(parameters=parameters):
                 self.assertEqual(replaced_turns(parameters), numbers)
@@ -80,6 +80,16 @@ class TestAnotherAnswer(unittest.TestCase):
         state = self._compare()
         self.assertEqual(state, Regeneration("a"))
         self.assertEqual(state.reason, "same_answer")
+
+    def test_answer_without_a_model_stays_the_same(self):
+        for intent, reason in (("about_the_chat", "same_answer"),
+                               ("remembering", "same_answer"),
+                               ("question_answering", None)):
+            with self.subTest(intent=intent):
+                state = self._compare(
+                    {"intent": intent, "sampled_calls": 2},
+                    {"temperature": 0.7})
+                self.assertEqual(state.reason, reason)
 
     def test_chance_or_the_user_had_a_part(self):
         for saved in ({"sampled_calls": 2}, {"random_choices": True},

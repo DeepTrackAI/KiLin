@@ -1,7 +1,7 @@
 """Exercise physical source provenance without model inference.
 
-These regression tests use identical excerpts on different PDF pages and
-verify the metadata used by retrieval, prompting, persistence, and previews.
+The tests use identical excerpts on different PDF pages and verify the
+metadata used by retrieval, prompting, persistence, and previews.
 
 """
 
@@ -116,7 +116,7 @@ class TestEvidenceProvenance(unittest.TestCase):
         self.assertNotEqual(_exact_evidence_identity(first),
                             _exact_evidence_identity(second))
 
-    def test_known_page_and_legacy_turn_round_trip(self) -> None:
+    def test_evidence_with_and_without_a_page_round_trips(self) -> None:
         known = rag.Evidence(**_chunk_evidence(_chunk(7), 1))
         unknown = replace(known, citation=2, page=None)
         data = rag._turn_to_data(_turn(evidence=(known, unknown)))

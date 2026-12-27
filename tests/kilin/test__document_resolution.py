@@ -1,4 +1,4 @@
-"""Regression tests for documentary operands, not retrieval ranking."""
+"""Test which documents a question means, before anything is searched."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
@@ -64,6 +64,9 @@ class TestDocumentResolution(unittest.TestCase):
              "preferred", (self.b,)),
             ("Compare strengths and weaknesses within B.pdf.",
              "restricted", (self.b,)),
+            # The file that is written is not one to read.
+            ("Compare B.pdf and C.pdf and write the result to A.pdf.",
+             "restricted", (self.b, self.c)),
             ("Compare B.pdf with the same criteria as before.",
              "restricted", (self.b,)),
         )
@@ -208,7 +211,7 @@ class TestDocumentResolution(unittest.TestCase):
                 self.assertEqual(decision.status, "project")
         self.router.assert_not_called()
 
-    def test_legacy_partial_comparison_is_not_a_single_antecedent(self):
+    def test_comparison_with_one_known_document_is_no_single_antecedent(self):
         prior = (EarlierTurn(
             1, "Compare A.pdf with the 2017 paper", (self.a,),
         ),)
@@ -350,6 +353,47 @@ _T190 = EarlierTurn(
 )
 _Q130_2 = ("What maintenance interval is reported for ALDER in the linked "
            "supplement?")
+
+
+class TestMessages(_SystemTestCase):
+
+    def test_refused_request_tells_what_to_do(self):
+        known = _paths("a.pdf", "b/c.pdf", "d/c.pdf")
+        for question, options, message in (
+            ("Compare a.pdf with another paper.", {},
+             "The comparison refers to a document that could not be "
+             "identified. Please name the document(s) to use."),
+            ("Read x.pdf.", {},
+             "A named or described source could not be identified: x.pdf. "
+             "Please name the document(s) to use."),
+            ("Read c.pdf.", {},
+             "A source mention identifies multiple files. Please specify the "
+             "exact relative filename. Possible files: b/c.pdf, d/c.pdf."),
+            ("Read a.pdf.", {"selected": known[1:]},
+             "Source a.pdf is no longer selected. Re-select or name an "
+             "available source."),
+            ("Read a.pdf.", {"eligible": known[1:]},
+             "Source a.pdf is not eligible for this operation. Re-select or "
+             "name an available source."),
+            ("Summarize that paper.", {"earlier": (
+                EarlierTurn(1, "Read x.pdf."),)},
+             "Turn 1 names a document that could not be identified. Please "
+             "name the document(s) to use."),
+            ("What do both papers say?", {"earlier": (EarlierTurn(
+                1, "Compare them.", known, source_resolution=_saved(
+                    "restricted", "a.pdf", "b/c.pdf", "d/c.pdf")),)},
+             "The earlier turn is about another number of documents. Please "
+             "name the document(s) to use."),
+            ("Rewrite the previous answer.",
+             {"earlier": (EarlierTurn(1, "Read a.pdf.", known[:1]),)},
+             "This request concerns the previous answer, not sources."),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, known, **options)
+                self.assertEqual(decision.message(), message)
+                with self.assertRaises(DocumentResolutionError) as caught:
+                    decision.scope()
+                self.assertEqual(str(caught.exception), message)
 
 
 class TestUnanchoredFollowUps(_SystemTestCase):
@@ -594,6 +638,81 @@ class TestUnmatchedMentions(_SystemTestCase):
                 self.assertIn("could not be identified: the braph paper",
                               decision.reason)
 
+    def test_only_a_name_or_a_year_stops_a_request(self):
+        """What a question calls a paper is often a part of one."""
+        cards = {path: {**card, "year": "2026"}
+                 for path, card in _CARDS200.items()}
+        for question, name in (
+            ("Summarize the Miller paper.", "the miller paper"),
+            ("Compare study_a.txt with the lee25 paper.", "the lee25 paper"),
+            ("What does the Miller et al. study find?",
+             "the miller et al. study"),
+            ("Summarize the 2011 paper.", "the 2011 paper"),
+            ("Summarize the paper from 2011.", "the paper from 2011"),
+            ("How does the first BRAPH framework work?",
+             "the first braph framework"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual(decision.status, "unresolved")
+                self.assertIn(f"could not be identified: {name}.",
+                              decision.reason)
+        for question in (
+            "What is the title of the paper?",
+            "Who are the authors of this article?",
+            "Write the abstract of our manuscript.",
+            "Summarize the Results of paper 2.",
+            "Shorten the current manuscript.",
+            "Summarize the full paper.",
+            "What does the ablation study show?",
+            "What does the bleaching paper say?",
+            "How does the BRAPH software work?",
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+        # A file that is named as well is the document.
+        decision, _ = self.decide(
+            "Improve the methods section of our manuscript using "
+            "study_a.txt.", _F200, cards=cards)
+        self.assertEqual((decision.status, decision.paths),
+                         ("restricted", _paths("study_a.txt")))
+
+    def test_name_in_a_description_can_be_that_of_a_file(self):
+        known = _paths("smith2020.pdf", "lee21.pdf", "hinton.pdf",
+                       "notes.txt")
+        for question, names in (
+            ("What does the Smith paper say?", ["smith2020.pdf"]),
+            ("What does the Hinton article say?", ["hinton.pdf"]),
+            ("Compare the Smith paper with the Lee paper.",
+             ["smith2020.pdf", "lee21.pdf"]),
+            ("Compare the methods of the Smith & Lee paper.",
+             ["smith2020.pdf", "lee21.pdf"]),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, known)
+                self.assertEqual((decision.status, set(decision.paths)),
+                                 ("restricted", set(_paths(*names))))
+        decision, _ = self.decide(
+            "Compare the Smith paper with the Miller paper.", known)
+        self.assertEqual((decision.status, decision.paths),
+                         ("unresolved", _paths("smith2020.pdf")))
+
+    def test_software_with_several_papers_is_a_topic(self):
+        cards = {Path(name): {"title": title, "year": year}
+                 for name, title, year in (
+                     ("study_a.txt", "BRAPH: graph software", "2017"),
+                     ("study_b.txt", "BRAPH 2: a framework", "2026"))}
+        for question, status in (
+            ("What can the BRAPH software do?", "project"),
+            ("What can the earlier BRAPH software do?", "restricted"),
+            ("Summarize the BRAPH paper.", "ambiguous"),
+        ):
+            with self.subTest(question=question):
+                decision, _ = self.decide(question, _F200, cards=cards)
+                self.assertEqual(decision.status, status)
+
     def test_file_the_question_calls_missing_is_a_topic(self):
         """140 Q8, after the reference check of article.tex."""
         question = (
@@ -635,6 +754,19 @@ class TestUnmatchedMentions(_SystemTestCase):
             ("Summarize the missing file notes.pdf.", "notes.pdf"),
             ("Compare article.tex with si_additions.bib.",
              "si_additions.bib"),
+            ("What does CONTRIBUTING.md say about tests?", "contributing.md"),
+            ("What is written in changes.txt?", "changes.txt"),
+            ("Give me the abstract of lee.pdf.", "lee.pdf"),
+            ("According to spec.pdf, what should it load?", "spec.pdf"),
+            ("Based on lee.pdf, write an introduction.", "lee.pdf"),
+            ("Is there an error in chapter2.tex?", "chapter2.tex"),
+            ("Write a summary of lee.pdf.", "lee.pdf"),
+            ("Write a reply to reviewer2.docx.", "reviewer2.docx"),
+            ("Read `lee.pdf`!", "lee.pdf"),
+            ('Read this: "Annual report.pdf"', "report.pdf"),
+            ("We have report.pdf. Summarize it.", "report.pdf"),
+            ("lee.pdf: what is the main result?", "lee.pdf"),
+            ("Has article.tex the same results as lee.pdf?", "lee.pdf"),
         ):
             with self.subTest(question=question):
                 decision, _ = self.decide(question, _F140)
@@ -643,6 +775,210 @@ class TestUnmatchedMentions(_SystemTestCase):
                     ("unresolved", "A named or described source could not "
                      f"be identified: {name}."),
                 )
+
+
+class TestUseOfDocuments(_SystemTestCase):
+    """A request can name a document without asking for what is in it."""
+
+    known = _paths("smith2020.pdf", "lee21.pdf", "draft.docx", "main.py",
+                   "loader.py", "config.toml", "README.md")
+    cards = {path: {"title": title, "authors": authors}
+             for path, title, authors in zip(known, (
+                 "Dyes in water", "Noise of cameras"), ("J. Smith", "M. Lee"))}
+
+    def check(self, questions, status, *names, tool=None, earlier=()):
+        """Check a session, and a tool that reads documents."""
+        for question in questions:
+            for widen, expected in ((True, status), (False, tool or status)):
+                with self.subTest(question=question, widen=widen):
+                    decision, _ = self.decide(
+                        question, self.known, earlier, cards=self.cards,
+                        widen=widen)
+                    self.assertEqual(decision.status, expected)
+                    self.assertEqual(
+                        {path.name for path in decision.paths},
+                        set() if expected == "project" else set(names))
+
+    def test_unknown_file_that_the_request_does_not_ask_to_read(self):
+        self.check((
+            "Which function writes report.pdf?",
+            "Where is results.txt saved?",
+            "What does the program do with input.txt?",
+            "Explain the line open('output.txt', 'w').",
+            "Why do I get FileNotFoundError: data.txt?",
+            "Change the output file from output.txt to results.txt.",
+            "How can I convert notes.md to notes.pdf in Python?",
+            "Is log.txt written while the program runs?",
+            "The folder must have a Licence.txt file.",
+            "Write a function that reads data.txt and returns a list.",
+            "Write a CONTRIBUTING.md.",
+            "Write a summary of all papers to summary.md.",
+            "Save a table of all methods as table.md.",
+            # "It" is the folder or the program.
+            "The program writes log.txt to a folder. Why is it slow?",
+            # A statement, and a text to work on.
+            "The data are in archive.txt. It is large.",
+            "Improve this sentence: The values are in results.txt.",
+            "Proofread this.\n\nIn methods.pdf, the laser is described.",
+            'Shorten: "The protocol is described in protocol.pdf."',
+        ), "project")
+        self.check((
+            "How does main.py create summary.md?",
+            "main.py crashes if input.txt has no header. Why?",
+        ), "restricted", "main.py")
+
+    def test_documents_that_are_left_out(self):
+        self.check((
+            "Summarize all papers except lee21.pdf.",
+            "Summarize all papers except the Lee paper.",
+            "Summarize all papers except the Miller paper.",
+            "Compare all papers, but not lee21.pdf and draft.docx.",
+            "What do the papers other than lee21.pdf say about noise?",
+            "Ignore draft.docx. What do the papers say about noise?",
+            "Write an abstract. Do not cite lee21.pdf.",
+        ), "project")
+        self.check((
+            "Use smith2020.pdf instead of lee21.pdf.",
+            "Summarize smith2020.pdf, not lee21.pdf.",
+        ), "restricted", "smith2020.pdf")
+
+    def test_those_who_cite_or_use_a_document_are_searched(self):
+        questions = (
+            "Which papers cite the {} paper?", "Who cites the {} paper?",
+            "Does my draft cite the {} paper?",
+            "Is the {} paper mentioned anywhere?",
+            "How often has the {} paper been cited?",
+            "Where should I cite the {} paper?",
+            "Find papers discussing the {} paper.",
+        )
+        self.check([question.format("Lee") for question in questions],
+                   "preferred", "lee21.pdf", tool="project")
+        self.check(("Who cites the Lee paper? How does it differ from "
+                    "ours?",), "preferred", "lee21.pdf", tool="project")
+        # A cited paper need not be there.
+        self.check([question.format("Miller") for question in questions],
+                   "project")
+        # It is cited, but no longer selected.
+        decision, _ = self.decide(
+            "Which papers cite the Lee paper?", self.known, cards=self.cards,
+            selected=self.known[:1], widen=True)
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
+        self.check(("Where is loader.py used?", "Which modules import "
+                    "loader.py?", "What happens if I change loader.py?"),
+                   "preferred", "loader.py", tool="project")
+        self.check(("Write a README.md for this project.",),
+                   "preferred", "README.md", tool="project")
+        # The other one tells whether it cites them.
+        self.check(("Does draft.docx cite the Lee paper?",),
+                   "restricted", "draft.docx", "lee21.pdf")
+        self.check(("Does draft.docx cite the Miller paper?",),
+                   "restricted", "draft.docx")
+        self.check((
+            "Discuss the Lee paper.", "Can you discuss the Lee paper?",
+            "What does the Lee paper cite?",
+            "What is cited in the Lee paper?",
+            "We cite the Lee paper for this. Is it right?",
+        ), "restricted", "lee21.pdf")
+
+    def test_request_that_needs_other_documents_too(self):
+        self.check((
+            "Do our results agree with the Lee paper?",
+            "What does lee21.pdf say, and what do the other papers say?",
+            "Which papers use the same camera as lee21.pdf?",
+            "Which papers support the claims of the Lee paper?",
+            "Find papers similar to lee21.pdf.",
+            "Is the result of lee21.pdf confirmed by others?",
+            "Use lee21.pdf to improve my introduction.",
+            "Do these papers agree with lee21.pdf?",
+            "Summarize the project, above all lee21.pdf.",
+            "Does lee21.pdf agree with previous work?",
+            "Does lee21.pdf use the same camera as our experiment?",
+            "Does lee21.pdf leave out any of our results?",
+            "Do lee21.pdf and the later notes give the same exposure?",
+            "Does any source before lee21.pdf state a temperature?",
+            "Is there anything about noise outside lee21.pdf?",
+            "Check the numbers in lee21.pdf against the protocol.",
+            "Which papers of the project does lee21.pdf not cite?",
+            "Frame 3 is left out in lee21.pdf. How many remain? Cite both "
+            "files.",
+        ), "preferred", "lee21.pdf", tool="restricted")
+        self.check((
+            "Find a source for the first sentence of draft.docx.",
+            "Which papers should I cite in draft.docx?",
+        ), "preferred", "draft.docx", tool="restricted")
+        self.check(("Is README.md up to date with the code?",),
+                   "preferred", "README.md", tool="restricted")
+        # The named one has the answer.
+        self.check((
+            "Which studies does lee21.pdf review?",
+            "Give me an overview of lee21.pdf for my thesis.",
+            "List all papers in lee21.pdf.",
+            "What do the papers cited in lee21.pdf measure?",
+            "Summarize the Lee paper for my talk.",
+        ), "restricted", "lee21.pdf")
+        self.check(("What are our results in draft.docx?",),
+                   "restricted", "draft.docx")
+
+    def test_each_step_of_a_request(self):
+        """Behind "Read A", "the functions" are those of A."""
+        self.check((
+            "Read main.py and list the functions.",
+            "Open main.py. Which functions are never called?",
+            "main.py: which files does it write?",
+            "For main.py, list the classes and functions.",
+            "Read main.py and explain the code.",
+            "Which function reads the data? Use main.py.",
+            "List the functions that main.py defines.",
+        ), "restricted", "main.py")
+        self.check((
+            "Read draft.docx and check the sources.",
+            "Look at draft.docx and shorten our introduction.",
+            "In draft.docx, what are our main results?",
+            "What does draft.docx say about our results?",
+            "Which earlier studies does draft.docx cite?",
+            "What is the first result of draft.docx, and which other results "
+            "are there?",
+            "What temperature does draft.docx report in both parts?",
+            "Summarize draft.docx and list our main results.",
+            "Read draft.docx. What is the aim? What are our main results?",
+        ), "restricted", "draft.docx")
+        # Others can be needed in a later step, or in an earlier one.
+        self.check((
+            "Read lee21.pdf and find other papers on noise.",
+            "Read lee21.pdf and tell me which papers support it.",
+            "Summarize lee21.pdf. Do our results agree?",
+            "Summarize lee21.pdf. What do the papers say about noise?",
+            "What does lee21.pdf report, and what did we find?",
+            "What does lee21.pdf report, and why? What did we find?",
+            "What temperature does lee21.pdf report, and how many runs did "
+            "the original experiment need?",
+            "For each paper, tell me whether it agrees with lee21.pdf.",
+        ), "preferred", "lee21.pdf", tool="restricted")
+        self.check((
+            "Summarize lee21.pdf and draft.docx. Cite both files.",
+            "Read draft.docx. Does the paper by Lee support it?",
+        ), "restricted", "lee21.pdf", "draft.docx")
+
+    def test_reference_to_an_earlier_document_beside_a_named_one(self):
+        turns = [(EarlierTurn(
+            1, "Compare them.", _paths(*names),
+            source_resolution=_saved("restricted", *names)),)
+            for names in (("smith2020.pdf",), ("smith2020.pdf", "draft.docx"))]
+        self.check(("Does it cite lee21.pdf?", "Which papers does it cite?"),
+                   "restricted", "smith2020.pdf", earlier=turns[0])
+        self.check(("Do our results agree with it?", "Which papers cite it?",
+                    "Is this paper cited anywhere?"), "preferred",
+                   "smith2020.pdf", tool="restricted", earlier=turns[0])
+        # "It" is the Lee paper.
+        self.check(("Is lee21.pdf cited anywhere? What does it show?",),
+                   "preferred", "lee21.pdf", tool="project",
+                   earlier=turns[0])
+        self.check(("Do both papers cite lee21.pdf?", "Do both papers agree?"),
+                   "restricted", "smith2020.pdf", "draft.docx",
+                   earlier=turns[1])
+        self.check(("Do our results agree with both papers?",), "preferred",
+                   "smith2020.pdf", "draft.docx", tool="restricted",
+                   earlier=turns[1])
 
 
 # KiLinSystemTests 200, chat 1: a comparison, then a report on one study.
@@ -659,6 +995,34 @@ _T200_2 = EarlierTurn(
 )
 _Q200_9 = ("Revisit our first comparison using study_c.txt too. Identify the "
            "added evidence and retain each study's limits.")
+
+
+class TestAuthors(_SystemTestCase):
+    """A word names a document by its author only if it is used as a name."""
+
+    def test_author_of_the_metadata_can_be_written_in_small_letters(self):
+        """Only if the question has no capital letter at all."""
+        known = _paths("smith2020.pdf", "memory_2019.pdf", "park_notes.md",
+                       "young18.pdf")
+        cards = {path: {"authors": authors} for path, authors in zip(
+            known, ("J. Smith1, A. Kumar2", "S. Rossi", "S. Park", "T. Young"),
+            strict=True)}
+        for question, name in (
+            ("what does smith say about dyes?", "smith2020.pdf"),
+            ("Smith uses a dye. Which one?", "smith2020.pdf"),
+            ("Are the young mice faster?", None),
+            ("How does memory decay?", None),
+            # Without a number, the file name can be about anything.
+            ("Which mice were kept in the park?", None),
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(question, known, cards=cards)
+                self.assertEqual(decision.paths, _paths(name) if name else ())
+                self.assertEqual(
+                    decision.status, "restricted" if name else "project")
+                self.assertEqual(
+                    self.decide(question, known)[0].status, "project")
+                router.assert_not_called()
 
 
 class TestComparisonFollowUps(_SystemTestCase):
@@ -689,8 +1053,8 @@ class TestComparisonFollowUps(_SystemTestCase):
         decision, _ = self.decide(_Q200_9, _F200, (_T200_2,))
         self.assertEqual(
             (decision.status, decision.reason),
-            ("unresolved",
-             "The comparison has an unresolved second operand."),
+            ("unresolved", "The comparison refers to a document that could "
+             "not be identified."),
         )
 
     def test_comparison_reference_prefers_comparison_turns(self):
@@ -727,6 +1091,208 @@ class TestComparisonFollowUps(_SystemTestCase):
         )
         self.assertEqual((decision.status, decision.paths),
                          ("restricted", _F020))
+
+    def test_what_documents_are_compared_with(self):
+        """Only a document that is not named stops a comparison."""
+        known = _paths("smith2020.pdf", "lee21.pdf", "draft.md")
+        one, two = _paths("smith2020.pdf"), _paths("smith2020.pdf",
+                                                   "lee21.pdf")
+        for status, paths, questions in (
+            # Anything else can be anywhere in the project.
+            ("preferred", one, (
+                "Compare our results with smith2020.pdf.",
+                "Compare our results to the Smith paper.",
+                "Compare the draft against the file smith2020.pdf and tell "
+                "me what is missing.",
+                "Our approach versus smith2020.pdf?",
+                "How do our results differ from smith2020.pdf?",
+                "What is the difference between our results and the Smith "
+                "paper?",
+                "Compare smith2020.pdf with our results.",
+                "Compare smith2020.pdf and our results.",
+                "Compare the Smith paper to previous work.",
+                "How does smith2020.pdf differ from the usual approach?",
+                "Compare the method of smith2020.pdf with the usual one.",
+                "Read smith2020.pdf and compare it with our results.",
+                "Explain the Smith paper. How does it differ from the usual "
+                "approach?",
+                "Read smith2020.pdf and compare the method with ours.",
+                "Read smith2020.pdf and compare our results with it.",
+                "Compare smith2020.pdf with fluorescence.",
+                "Compare smith2020.pdf with the first draft.",
+            )),
+            ("preferred", two, (
+                "Compare smith2020.pdf and lee21.pdf with our results.",
+                "Compare smith2020.pdf with lee21.pdf and the literature.",
+                "Compare our results with smith2020.pdf and lee21.pdf.",
+                "Compare smith2020.pdf and lee21.pdf with the usual "
+                "approach.",
+            )),
+            # A part of the document, or an instruction.
+            ("restricted", one, (
+                "Compare the strengths and weaknesses of the Smith paper.",
+                "Compare the values in smith2020.pdf.",
+                "Compare the values in smith2020.pdf from 2019 to 2021.",
+                "Compare the abstract of smith2020.pdf with its conclusion.",
+                "Compare the abstract of smith2020.pdf with the conclusion.",
+                "How does Figure 1 of smith2020.pdf differ from Figure 2?",
+                "How do the values in Table 1 of the Smith paper differ from "
+                "those in Table 2?",
+                "Compare the first experiment in smith2020.pdf with the "
+                "second one.",
+                "Read smith2020.pdf and compare the two dyes.",
+                "Compare the dyes in smith2020.pdf and explain it to a "
+                "student.",
+                "Compare the two dyes in smith2020.pdf and list the limits.",
+                "Compare all studies in smith2020.pdf.",
+                "What is the difference between the dyes according to "
+                "smith2020.pdf?",
+                "Agree with smith2020.pdf.",
+            )),
+            ("restricted", two, (
+                "Compare smith2020.pdf and lee21.pdf and list the methods.",
+                "Read smith2020.pdf and compare it with lee21.pdf.",
+                "Summarize the Smith paper. How does it differ from the Lee "
+                "paper?",
+                "Read smith2020.pdf. How does the paper by Lee differ from "
+                "it?",
+                "Explain the method of the Smith paper and compare it with "
+                "the method of the Lee paper.",
+                "Compare smith2020.pdf with lee21.pdf and explain how it "
+                "differs.",
+                "Compare smith2020.pdf and lee21.pdf and save it as x.md.",
+                "Compare smith2020.pdf with lee21.pdf with regard to cost.",
+                "Compare smith2020.pdf and lee21.pdf with a clear focus on "
+                "noise.",
+                "Compare smith2020.pdf and lee21.pdf to find the newer one.",
+                "What are the differences between smith2020.pdf and "
+                "lee21.pdf and their causes?",
+            )),
+            ("restricted", (known[0], known[2]), (
+                "Compare draft.md with the Smith paper.",
+            )),
+            # A document, but not which one.
+            ("unresolved", one, (
+                "Compare smith2020.pdf with another paper.",
+                "Compare smith2020.pdf and an unknown article.",
+                "Read smith2020.pdf and compare it with another paper.",
+                "Compare these studies with smith2020.pdf.",
+            )),
+            ("unresolved", two, (
+                "Compare smith2020.pdf and lee21.pdf with some other paper.",
+            )),
+        ):
+            for question in questions:
+                with self.subTest(question=question):
+                    decision, router = self.decide(
+                        question, known, widen=True)
+                    self.assertEqual(decision.status, status)
+                    self.assertEqual(set(decision.paths), set(paths))
+                    router.assert_not_called()
+                    # A tool that reads documents takes the named ones alone.
+                    decision, _ = self.decide(question, known)
+                    self.assertEqual(
+                        decision.status,
+                        "restricted" if status == "preferred" else status)
+                    self.assertEqual(set(decision.paths), set(paths))
+
+    def test_what_earlier_documents_are_compared_with(self):
+        known = _paths("a.pdf", "b.pdf", "c.pdf", "d.pdf")
+        for before, question, status, number in (
+            (1, "Compare it with b.pdf and list the methods.",
+             "restricted", 2),
+            (1, "What is the difference between it and b.pdf?",
+             "restricted", 2),
+            (1, "How does it compare with the literature?", "preferred", 1),
+            (1, "Compare it with b.pdf and our results.", "preferred", 2),
+            (1, "Compare it with another paper.", "unresolved", 1),
+            (2, "Compare both papers with regard to cost.", "restricted", 2),
+            (2, "Compare both papers with our results.", "preferred", 2),
+            (2, "Compare both papers with another paper.", "unresolved", 2),
+            (2, "Compare both papers with c.pdf.", "restricted", 3),
+            (3, "Compare these papers with d.pdf.", "restricted", 4),
+            # Two are meant, but three were compared.
+            (3, "Compare both papers with d.pdf.", "unresolved", None),
+            # The named ones are meant, not the earlier ones.
+            (2, "Compare these papers: c.pdf and d.pdf.", "restricted", 2),
+            (2, "Compare the methods in c.pdf too.", "restricted", 1),
+            (1, "Read c.pdf and compare it with d.pdf.", "restricted", 2),
+            (1, "Read c.pdf and compare it with our results.",
+             "preferred", None),
+            # Without anything else, the earlier one is meant as well.
+            (1, "Read c.pdf and tell me how it differs.", "restricted", 2),
+            (1, "Read c.pdf and compare it with that paper.",
+             "restricted", 2),
+            (1, "Compare c.pdf with it.", "restricted", 2),
+        ):
+            with self.subTest(question=question, before=before):
+                names = [path.name for path in known[:before]]
+                turn = EarlierTurn(1, "Compare them.", known[:before],
+                                   source_resolution=_saved(
+                                       "restricted", *names))
+                decision, router = self.decide(
+                    question, known, (turn,), widen=True)
+                self.assertEqual(decision.status, status)
+                if number is not None:
+                    self.assertEqual(len(decision.paths), number)
+                if status == "preferred" and number == before:
+                    self.assertEqual(decision.reason, "named in turn 1")
+                router.assert_not_called()
+
+    def test_words_for_the_documents_of_an_earlier_turn(self):
+        known = _paths("a.pdf", "b.pdf", "c.pdf", "d.pdf")
+        for question, status, fitting in (
+            ("What do both papers say?", "restricted", (2,)),
+            ("What do these papers have in common?", "restricted", (2, 3)),
+            ("What do the two papers have in common?", "restricted", (2,)),
+            ("Compare these 3 studies.", "restricted", (3,)),
+            ("Which of the two is newer?", "restricted", (2,)),
+            ("Which of the three uses a dye?", "restricted", (3,)),
+            ("Do both agree?", "restricted", (2, 3)),
+            ("Compare the two papers with d.pdf.", "restricted", (2,)),
+            ("Do our results agree with the two papers?", "preferred", (2,)),
+            # Not documents, or not the earlier ones.
+            ("How do the two methods differ?", "", ()),
+            ("Is it both fast and cheap?", "", ()),
+            ("Compare two papers.", "", ()),
+        ):
+            for number in (2, 3):
+                names = [path.name for path in known[:number]]
+                turn = EarlierTurn(1, "Compare them.", known[:number],
+                                   source_resolution=_saved(
+                                       "restricted", *names))
+                with self.subTest(question=question, number=number):
+                    decision, _ = self.decide(
+                        question, known, (turn,), widen=True)
+                    found = decision.paths[:number] == known[:number]
+                    if number in fitting:
+                        self.assertEqual((decision.status, found),
+                                         (status, True))
+                    else:
+                        self.assertFalse(decision.resolved and found)
+
+    def test_comparison_without_a_document_searches_the_project(self):
+        for question in (
+            "How does Raman scattering compare with fluorescence?",
+            "Compare load_data with read_data.",
+            "Compare our results with the literature.",
+            "Compare the results with the others.",
+            "Connect the findings on noise to a different field, with "
+            "evidence.",
+        ):
+            with self.subTest(question=question):
+                decision, router = self.decide(question, _F200, widen=True)
+                self.assertEqual(
+                    (decision.status, decision.paths), ("project", ()))
+                router.assert_not_called()
+        # After a question about a document, the router tells whether it is
+        # still meant, as for any other question.
+        for reply, status in (("ALL", "project"), ("SAME", "restricted")):
+            decision, router = self.decide(
+                "Compare the red light with the green one.", _F200,
+                (_T200_2,), reply=reply)
+            self.assertEqual(decision.status, status)
+            router.assert_called_once()
 
     def test_named_file_against_all_studies_is_preferred(self):
         """200 Q3, the first turn of a new chat."""

@@ -27,7 +27,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Match the words of a finished answer with its evidence: add missing citations, and correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
-| [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
+| [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__evidence_provenance__structure.py) |
 | [`kilin/_instructions.py`](../kilin/_instructions.py) | Compose immutable request-local behavioral instructions for answering and selected tool operations. | [Answering pipeline](answering_pipeline.md) | [Instruction tests](../tests/kilin/test__instructions.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_json.py`](../kilin/_json.py) | Refuse JSON files that repeat a key. | [Conversation ownership](conversation_ownership.md) | [JSON tests](../tests/kilin/test__json.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
@@ -44,9 +44,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_source_sync.py`](../kilin/_source_sync.py) | Capture physical source identity and verify accepted evidence bytes. | [Source pipeline](source_pipeline.md) | [Synchronization tests](../tests/kilin/test_rag__source_synchronization.py) |
 | [`kilin/about_chat.py`](../kilin/about_chat.py) | Recognize questions about the conversation itself, by their wording. | [Answering pipeline](answering_pipeline.md) | [Recognition tests](../tests/kilin/test_about_chat.py) |
 | [`kilin/answer_timeline.py`](../kilin/answer_timeline.py) | Record lightweight, persistent timing for an answered conversation turn. | [Answering pipeline](answering_pipeline.md) | [Timeline tests](../tests/kilin/test_answer_timeline.py) |
-| [`kilin/answering.py`](../kilin/answering.py) | Route questions by intent and select conversation history. | [Answering pipeline](answering_pipeline.md) | [Core tests](../tests/kilin/) |
+| [`kilin/answering.py`](../kilin/answering.py) | Route questions by intent and select conversation history. | [Answering pipeline](answering_pipeline.md) | [Routing and history tests](../tests/kilin/test_answering.py), [Completion tests](../tests/kilin/test_answering__completion.py) |
 | [`kilin/atomic_writes.py`](../kilin/atomic_writes.py) | Replace or exclusively publish text files atomically. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
-| [`kilin/chat.py`](../kilin/chat.py) | Keep independent conversation history and settings while borrowing an LLM. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/chat.py`](../kilin/chat.py) | Keep independent conversation history and settings while borrowing an LLM. | [Model management](model_management.md) | [Conversation tests](../tests/kilin/test_chat.py), [Shared model tests](../tests/kilin/test_chat__llm.py) |
 | [`kilin/chat_answers.py`](../kilin/chat_answers.py) | Answer questions about the chat and the project from the saved turns. | [Answering pipeline](answering_pipeline.md) | [Answer tests](../tests/kilin/test_chat_answers.py), [Session tests](../tests/kilin/test_rag__about_chat.py) |
 | [`kilin/chunking.py`](../kilin/chunking.py) | Split source units into token-budgeted retrieval chunks. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/cli.py`](../kilin/cli.py) | Launch KíLín's optional graphical interface from the command line. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
@@ -92,15 +92,16 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/languages/en/common_words.py`](../kilin/languages/en/common_words.py) | Common words, abbreviations and endings of English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/document_choice.py`](../kilin/languages/en/document_choice.py) | Recognize in English which documents a message means. | [Languages](languages.md) | [Resolution tests](../tests/kilin/test__document_resolution.py) |
 | [`kilin/languages/en/document_names.py`](../kilin/languages/en/document_names.py) | Recognize in English how a message names a document. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
+| [`kilin/languages/en/document_use.py`](../kilin/languages/en/document_use.py) | Recognize in English what a request does with the documents it names. | [Languages](languages.md) | [Resolution tests](../tests/kilin/test__document_resolution.py) |
 | [`kilin/languages/en/number_words.py`](../kilin/languages/en/number_words.py) | Numbers and dates that are written as words in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/papers.py`](../kilin/languages/en/papers.py) | Recognize the parts of an English paper and its citations. | [Languages](languages.md) | [Tool tests](../tests/kilin/tools/_shared/) |
 | [`kilin/languages/en/reports.py`](../kilin/languages/en/reports.py) | Name reports, templates and lists of references in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/routing.py`](../kilin/languages/en/routing.py) | Tell in English whether a message asks for something, and for what. | [Languages](languages.md) | [Core tests](../tests/kilin/) |
 | [`kilin/languages/en/to_remember.py`](../kilin/languages/en/to_remember.py) | Recognize in English what KíLín is asked to remember. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_to_remember.py) |
 | [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [LLM tests](../tests/kilin/llm/) |
-| [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Backend tests](../tests/kilin/llm/test__backends.py) |
+| [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Backend tests](../tests/kilin/llm/test__backends.py), [Loading tests](../tests/kilin/llm/test__backends__loading.py), [Generation tests](../tests/kilin/llm/test__backends__generation.py), [Context tests](../tests/kilin/llm/test__backends__context.py) |
 | [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/llm/test__core.py) |
-| [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Helper tests](../tests/kilin/llm/test__helpers.py), [Language tests](../tests/kilin/test_chat__language_policy.py) |
+| [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Helper tests](../tests/kilin/llm/test__helpers.py), [Script tests](../tests/kilin/llm/test__helpers__scripts.py) |
 | [`kilin/llm/_inspection.py`](../kilin/llm/_inspection.py) | Inspect model settings and merge explicit editor changes without loading weights. | [Model management](model_management.md) | [Inspection tests](../tests/kilin/llm/test__inspection.py) |
 | [`kilin/llm/_preferences.py`](../kilin/llm/_preferences.py) | Persist sparse model/backend/mode overrides in each project. | [Model management](model_management.md) | [Preference tests](../tests/kilin/llm/test__preferences.py) |
 | [`kilin/llm/_profiles.py`](../kilin/llm/_profiles.py) | Describe built-in model families and shared metadata inspection. | [Model management](model_management.md) | [Profile tests](../tests/kilin/llm/test__profiles.py) |
@@ -132,7 +133,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/source_views.py`](../kilin/source_views.py) | Resolve immutable operation views of accepted source organization. | [Retrieval pipeline](retrieval_pipeline.md#source-views-and-operation-snapshots) | [Source-view tests](../tests/kilin/test_source_views.py) |
 | [`kilin/query_formats.py`](../kilin/query_formats.py) | Define the supported embedding-query formats and Qwen3 query formatter. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/question_suggestions.py`](../kilin/question_suggestions.py) | Write suggested questions about a project's own sources. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_question_suggestions.py) |
-| [`kilin/rag.py`](../kilin/rag.py) | Coordinate retrieval, chat generation, and resumable project conversations. | [Answering pipeline](answering_pipeline.md) | [Core tests](../tests/kilin/) |
+| [`kilin/rag.py`](../kilin/rag.py) | Coordinate retrieval, chat generation, and resumable project conversations. | [Answering pipeline](answering_pipeline.md) | [Session tests](../tests/kilin/test_rag.py), [Answer tests](../tests/kilin/test_rag__answering.py), [Index tests](../tests/kilin/test_rag__index.py), [Other session tests](../tests/kilin/) |
 | [`kilin/regeneration.py`](../kilin/regeneration.py) | Tell which answers were replaced and whether another one can come out. | [Answering pipeline](answering_pipeline.md) | [Regeneration tests](../tests/kilin/test_regeneration.py) |
 | [`kilin/repository.py`](../kilin/repository.py) | Select local source files and compare content manifests. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
 | [`kilin/repository_reason_codes.py`](../kilin/repository_reason_codes.py) | Load canonical repository-selection reasons shared with the GUI. | [Source pipeline](source_pipeline.md) | [Core tests](../tests/kilin/) |
@@ -171,7 +172,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/retrievals/strategies/retrieval_lexical.py`](../kilin/retrievals/strategies/retrieval_lexical.py) | Build and query a sparse TF-IDF index over retrieval chunks. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
 | [`kilin/retrievals/strategies/retrieval_semantic.py`](../kilin/retrievals/strategies/retrieval_semantic.py) | Build and query an embedding-based chunk index. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
 | [`kilin/retrievals/strategies/retrieval_sources.py`](../kilin/retrievals/strategies/retrieval_sources.py) | Rank sources across four channels, then select original passages. | [Retrieval pipeline](retrieval_pipeline.md) | [Retrieval tests](../tests/kilin/retrievals/) |
-| [`kilin/runtime.py`](../kilin/runtime.py) | Choose backend and device names without loading inference models. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/runtime.py`](../kilin/runtime.py) | Choose backend and device names without loading inference models. | [Model management](model_management.md) | [Runtime tests](../tests/kilin/test_runtime.py) |
 | [`kilin/source_card_policy.py`](../kilin/source_card_policy.py) | Resolve core-owned source-card indexing policy for one project. | [Configuration](configuration.md) | [Policy tests](../tests/kilin/test_source_card_policy.py) |
 | [`kilin/source_eligibility.py`](../kilin/source_eligibility.py) | Distinguish bibliography containers from independent document candidates. | [Source pipeline](source_pipeline.md) | [Eligibility tests](../tests/kilin/test__bibliography_eligibility.py) |
 | [`kilin/sources/__init__.py`](../kilin/sources/__init__.py) | Expose source-file records and structured source extraction. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
@@ -381,7 +382,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Conversation ownership | 5 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
-| Languages | 19 |
+| Languages | 20 |
 | Model management | 21 |
 | Per-tool README | 88 |
 | Plugin API | 9 |
@@ -397,7 +398,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 351.**
+**Total production Python modules: 352.**
 
 ## Non-Python resources and UI assets
 

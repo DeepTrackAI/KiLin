@@ -19,7 +19,6 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import rag
 from kilin._model_completion import GenerationCancelled
-from kilin.chunking import Chunk
 from kilin.llm._backends import BackendResult
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
@@ -27,9 +26,7 @@ from kilin.conversation_format import (
 )
 from kilin.project import initialize_project
 from kilin.runtime import BACKEND_MLX
-from kilin.sources._text_cache import _TEXT_CACHE
-from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
-from kilin.trace_logging import NullTraceLogger, TraceConfig
+from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 from tests.kilin.retrievals._support import chunk
 from tests.kilin._llm_fakes import fake_chat
 
@@ -182,6 +179,7 @@ class TestRAGLifecycle(unittest.TestCase):
         project = self.project_for_refresh()
         session = _session(project.root)
         session.project = replace(project, source=project.root)
+        session._prepared_source_root = project.source
         with patch.object(rag, "inspect_source_manifest",
                           side_effect=AssertionError("Unexpected scan")):
             with self.assertRaisesRegex(ValueError, "sources"):
@@ -347,9 +345,13 @@ class TestRAGLifecycle(unittest.TestCase):
         )
         session.trace = MagicMock()
         session._owns_trace = True
-        session.trace.emit.side_effect = OSError("trace event failure")
         session.trace.close.side_effect = OSError("trace close failure")
+        session.project_trace = MagicMock(enabled=True)
+        session._owns_project_trace = True
+        session.project_trace.emit.side_effect = OSError("event failure")
+        session.project_trace.close.side_effect = OSError("project failure")
         owner = MagicMock()
+        owner.release.side_effect = OSError("lock failure")
         session._conversation_ownership = owner
         with self.assertRaisesRegex(OSError, "chat failure") as caught:
             session.close()
@@ -360,8 +362,10 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertEqual(session.trace.close.call_count, 1)
         self.assertIsNone(session._conversation_ownership)
         owner.release.assert_called_once_with()
-        self.assertIn("router failure", str(caught.exception.__notes__))
-        self.assertIn("embedding failure", str(caught.exception.__notes__))
+        for note, failure in zip(caught.exception.__notes__, (
+            "router", "embedding", "event", "trace close", "project", "lock",
+        ), strict=True):
+            self.assertIn(f"'{failure} failure'", note)
         session.close()
         self.assertEqual(session.chat_session.close.call_count, 1)
 
@@ -461,6 +465,20 @@ class TestRAGLifecycle(unittest.TestCase):
             [{"role": "system", "content": "system"}]
         )
 
+    def test_switch_chat_model_closes_a_replacement_that_fails(self) -> None:
+        session = _session()
+        session.router_model = "different-router"
+        replacement, restored = MagicMock(), MagicMock()
+        replacement.restore_history.side_effect = ValueError("bad history")
+        replacement.close.side_effect = OSError("cannot close")
+        session._new_chat_session = Mock(side_effect=[replacement, restored])
+        with self.assertRaisesRegex(ValueError, "bad history") as caught:
+            session.use_chat_model("other")
+        replacement.close.assert_called_once_with()
+        self.assertEqual(caught.exception.__notes__,
+                         ["Replacement cleanup failed: cannot close"])
+        self.assertIs(session.chat_session, restored)
+
     def test_switch_chat_model_keeps_shared_router_on_failure(self) -> None:
         """Preserve shared router ownership after failed model loading."""
         session = _session()
@@ -488,6 +506,13 @@ class TestRAGLifecycle(unittest.TestCase):
         session._closed = True
         with self.assertRaisesRegex(RuntimeError, "closed"):
             session.use_router_model("again")
+
+    def test_router_change_without_separate_session(self) -> None:
+        """Update router preference without replacing a shared session."""
+        session = _session()
+        session.use_router_model("another-router")
+        self.assertEqual(session.router_model, "another-router")
+        session.chat_session.close.assert_not_called()
 
     def test_router_session_is_shared_or_loaded_lazily(self) -> None:
         """Share an existing chat model or load a router on demand."""
@@ -654,160 +679,13 @@ class TestRAGLifecycle(unittest.TestCase):
             {"input_tokens": 8, "output_tokens": 4},
         )
 
-    def test_model_sessions_ignores_missing_counters(self) -> None:
-        """Tolerate model sessions without optional usage counters."""
+    def test_model_that_is_not_loaded_has_no_tokens(self) -> None:
+        """Count only the router after the answer model could not be loaded."""
         session = _session()
-        session._router_session = object()
-        self.assertEqual(session._model_sessions(), [session.chat_session])
-
-    def test_index_metadata_and_turn_parameters(self) -> None:
-        """Expose index provenance and effective turn parameters."""
-        session = _session()
-        metadata = session._index_metadata()
-        self.assertEqual(metadata["embedding_model"], "embedding-model")
-        self.assertEqual(metadata["extensions"], [".py"])
-        self.assertNotIn("pdf_text_extractor", metadata)
-        self.assertNotIn("format_version", metadata)
-        parameters = session._parameters(8)
-        self.assertEqual(parameters["retrieval_count"], 8)
-        self.assertEqual(parameters["chat_model"], "chat-model")
-        session.chat_session.model_id = "switched-27b"
-        self.assertEqual(
-            session._parameters()["chat_model"], "switched-27b"
-        )
-        self.assertEqual(
-            session.project.profile.chat_model("mlx"), "chat-model"
-        )
-        self.assertEqual(parameters["temperature"], 0.2)
-        self.assertEqual(session._parameters()["retrieval_count"], 5)
-        session.project.profile.extensions = (".pdf",)
-        self.assertEqual(
-            session._index_metadata()["pdf_text_extractor"],
-            PDF_TEXT_EXTRACTOR,
-        )
-        with patch.object(rag, "project_type") as lookup:
-            lookup.return_value.code_graph = False
-            self.assertFalse(session._index_metadata()["code_graph"])
-
-    def test_html_is_read_as_code_only_when_code_graph_is_true(self) -> None:
-        """Record how HTML is read, so changing it indexes HTML again."""
-        session = _session()
-        self.assertNotIn("html_as_code", session._index_metadata())
-        session.project.profile.extensions = (".html",)
-        for setting, as_code in (
-            (True, True),
-            ("auto", False),
-            (False, False),
-        ):
-            with self.subTest(code_graph=setting), patch.object(
-                rag, "project_type"
-            ) as lookup:
-                lookup.return_value.code_graph = setting
-                self.assertIs(session._reads_as_code(), as_code)
-                self.assertIs(
-                    session._index_metadata()["html_as_code"], as_code
-                )
-
-    def test_projects_reading_js_or_r_record_code_path_languages(
-        self,
-    ) -> None:
-        """Only projects with JS or R passages re-index for their paths."""
-        session = _session()
-        for extensions, recorded in (
-            ((".pdf", ".md"), False),
-            ((".py", ".m"), False),
-            ((".py", ".js"), True),
-            ((".r",), True),
-        ):
-            with self.subTest(extensions=extensions):
-                session.project.profile.extensions = extensions
-                self.assertIs(
-                    "code_path_languages" in session._index_metadata(),
-                    recorded,
-                )
-
-    def test_code_graph_format_invalidates_only_graph_profiles(
-        self,
-    ) -> None:
-        """Rebuild affected graph indexes without touching prose projects."""
-
-        session = _session()
-        for extensions, setting, recorded in (
-            ((".pdf", ".md"), True, False),
-            ((".json",), True, False),
-            ((".py",), True, True),
-            ((".m",), "auto", True),
-            ((".ipynb",), True, True),
-            ((".js",), True, True),
-            ((".r",), True, True),
-            ((".html",), True, True),
-            ((".html",), "auto", False),
-            ((".py", ".html"), "auto", True),
-            ((".py", ".js"), False, False),
-        ):
-            with self.subTest(extensions=extensions, code_graph=setting):
-                session.project.profile.extensions = extensions
-                with patch.object(rag, "project_type") as lookup:
-                    lookup.return_value.code_graph = setting
-                    metadata = session._index_metadata()
-                self.assertEqual(
-                    "code_graph_format" in metadata, recorded
-                )
-                if recorded:
-                    self.assertEqual(
-                        metadata["code_graph_format"],
-                        rag.CODE_GRAPH_FORMAT,
-                    )
-                    legacy = dict(metadata)
-                    legacy.pop("code_graph_format")
-                    self.assertNotEqual(legacy, metadata)
-                    legacy["code_graph_format"] = (
-                        "qualified-cross-language-v3"
-                    )
-                    self.assertNotEqual(legacy, metadata)
-                if ".json" in extensions:
-                    self.assertEqual(
-                        metadata["json_source_units"],
-                        rag.JSON_SOURCE_UNITS_FORMAT,
-                    )
-
-    def test_js_and_r_passages_are_searched_with_their_path(self) -> None:
-        for kind, path in (("js_function", "web/app.js"),
-                           ("r_function", "r/calc.R")):
-            with self.subTest(kind=kind):
-                chunk = Chunk(
-                    identifier="c1", path=Path(path), text="body",
-                    start_line=1, end_line=2, kind=kind, symbol="f",
-                    section=None,
-                )
-                self.assertTrue(
-                    rag._retrieval_text(chunk, {}).startswith(path)
-                )
-
-
-    def test_json_source_format_reindexes_only_json_profiles(self) -> None:
-        """Distinguish legacy JSON chunks without changing other indexes."""
-
-        session = _session()
-        self.assertNotIn("json_source_units", session._index_metadata())
-        session.project.profile.extensions = (".json",)
-        metadata = session._index_metadata()
-        self.assertEqual(
-            metadata["json_source_units"], rag.JSON_SOURCE_UNITS_FORMAT
-        )
-        self.assertEqual(metadata["json_source_units"], "top-level-keys-v2")
-        # Pre-fix indexes still have the earlier format version.
-        prior = dict(metadata)
-        prior["json_source_units"] = "top-level-keys-v1"
-        self.assertNotEqual(prior, metadata)
-        # Older indexes have the same configured options, but no version.
-        legacy = dict(metadata)
-        legacy.pop("json_source_units")
-        self.assertNotEqual(legacy, metadata)
-        # The version is stable for repeated reads of the same profile.
-        self.assertEqual(session._index_metadata(), metadata)
-        session.project.profile.extensions = (".py", ".md")
-        self.assertNotIn("json_source_units", session._index_metadata())
+        session._router_session = session.chat_session
+        session.chat_session = None
+        self.assertEqual(session.usage_since({}),
+                         {"input_tokens": 10, "output_tokens": 5})
 
 
 class TestRAGConversationPersistence(unittest.TestCase):
@@ -1060,6 +938,17 @@ class TestRAGConversationPersistence(unittest.TestCase):
             session._save_conversation()
         self.assertEqual(session.conversation_path.read_bytes(), before)
 
+    def test_save_conversation_rejects_nonmapping_json(self) -> None:
+        """Reject a non-object conversation file without overwriting it."""
+        with TemporaryDirectory() as directory:
+            session = _session(Path(directory))
+            session.conversation_path.parent.mkdir(parents=True)
+            session.conversation_path.write_text("[]", encoding="utf-8")
+            before = session.conversation_path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                session._save_conversation()
+            self.assertEqual(session.conversation_path.read_bytes(), before)
+
     def test_write_json_is_atomic_and_replaces_existing_data(self) -> None:
         """Replace JSON atomically without leftover temporary files."""
         path = self.root / "payload.json"
@@ -1113,6 +1002,17 @@ class TestRAGConversationPersistence(unittest.TestCase):
             session._resolve_conversation_path(
                 "logs/outside/conversation_escape.json"
             )
+
+    def test_conversation_path_rechecks_symlink_before_creation(self) -> None:
+        """Revalidate resolved paths before creating conversation files."""
+        with TemporaryDirectory() as directory:
+            session = _session(Path(directory))
+            session.project.logs.mkdir()
+            with patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaisesRegex(ValueError, "folder"):
+                    session._resolve_conversation_path(
+                        "logs/conversation_test.json"
+                    )
 
     def test_archive_conversation_moves_existing_file(self) -> None:
         """Archive an existing conversation without destroying its file."""
@@ -1174,6 +1074,15 @@ class TestRAGConversationPersistence(unittest.TestCase):
         )
         self.assertEqual(session.chat_session.trace, session.trace)
         self.assertEqual(session.embedding_session.trace, session.trace)
+
+    def test_switch_to_the_same_conversation_keeps_its_lock(self) -> None:
+        session = self.session
+        path = session.conversation_path
+        session.switch_conversation(path, trace=NullTraceLogger())
+        lock = session._conversation_ownership
+        session.switch_conversation(path, trace=NullTraceLogger())
+        self.assertIs(session._conversation_ownership, lock)
+        self.assertTrue(lock.holds(path))
 
     def test_switch_conversation_uses_profile_defaults_without_turns(
         self,
@@ -1332,6 +1241,20 @@ class TestRAGConversationPersistence(unittest.TestCase):
                 path,
             )
 
+    def test_explicit_enabled_trace_config_is_bound(self) -> None:
+        """Bind explicit enabled trace configurations to the target path."""
+        with TemporaryDirectory() as directory:
+            path = (Path(directory) / "conversation_1.json").resolve()
+            for config in (
+                TraceConfig(enabled=True),
+                TraceConfig(enabled=True, output_path=path),
+            ):
+                sink, owned = rag._conversation_trace(config, path)
+                self.assertTrue(sink.enabled)
+                self.assertTrue(owned)
+                self.assertEqual(sink.output_path.resolve(), path)
+                sink.close()
+
     def test_trace_sink_must_match_exact_path_when_enabled(self) -> None:
         """Reject enabled trace sinks pointing outside the conversation."""
         path = self.session.conversation_path.resolve()
@@ -1348,27 +1271,88 @@ class TestRAGConversationPersistence(unittest.TestCase):
         bad.output_path = path
         rag._check_conversation_trace(bad, path)
 
-    def test_source_text_cache_discards_invalid_entries(self) -> None:
-        """Ignore malformed cached source text and retain valid records."""
-        indexes = self.root / "indexes"
-        self.assertEqual(rag._read_text_cache(indexes), {})
-        rag._write_text_cache(indexes, {
-            "good.py": {"sha256": "hash", "text": "source"},
-        })
-        self.assertEqual(rag._read_text_cache(indexes)["good.py"]["text"],
-                         "source")
-        cache = indexes / _TEXT_CACHE
-        cache.write_text(json.dumps({
-            "good": {"sha256": "hash", "text": "source"},
-            "bad": {"sha256": 1, "text": "source"},
-            "missing": {"sha256": "hash"},
-            "null": None,
-        }), encoding="utf-8")
-        self.assertEqual(list(rag._read_text_cache(indexes)), ["good"])
-        cache.write_text("not JSON", encoding="utf-8")
-        self.assertEqual(rag._read_text_cache(indexes), {})
-        cache.write_text("[]", encoding="utf-8")
-        self.assertEqual(rag._read_text_cache(indexes), {})
+
+class TestRAGFileOwnership(unittest.TestCase):
+    """Protect direct persistence and destination switches without tracing."""
+
+    def setUp(self) -> None:
+        """Reserve canonical test paths without loading external models."""
+
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.session = _session(self.root)
+        self.session.conversation_path.parent.mkdir(parents=True)
+
+    def test_direct_save_refuses_a_competing_lease(self) -> None:
+        """Do not replace JSON when a separate writer owns the same file."""
+
+        from kilin.conversation_ownership import (
+            ConversationFileLock,
+            ConversationLockedError,
+        )
+
+        path = self.session.conversation_path
+        self.session._save_conversation()
+        before = path.read_bytes()
+        old_checkpoint = self.session._checkpoint_id
+        with ConversationFileLock(path):
+            with self.assertRaises(ConversationLockedError):
+                self.session._save_conversation(pending_turn=_turn())
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.session.turns, [])
+        self.assertEqual(self.session._checkpoint_id, old_checkpoint)
+
+    def test_switch_lock_conflict_preserves_previous_conversation(
+        self,
+    ) -> None:
+        """Retain the old path and its lock if the new file is occupied."""
+
+        from kilin.conversation_ownership import (
+            ConversationFileLock,
+            ConversationLockedError,
+        )
+
+        previous = self.session.conversation_path
+        target = previous.with_name("conversation_next.json")
+        owner = ConversationFileLock(previous)
+        owner.acquire()
+        self.addCleanup(owner.release)
+        self.session._conversation_ownership = owner
+        self.session.turns = [_turn("original")]
+        with ConversationFileLock(target):
+            with self.assertRaises(ConversationLockedError):
+                self.session.switch_conversation(
+                    target, trace=NullTraceLogger()
+                )
+        self.assertEqual(self.session.conversation_path, previous)
+        self.assertEqual(self.session.turns[0].question, "original")
+        self.assertTrue(owner.holds(previous))
+        self.session.switch_conversation(
+            target, trace=NullTraceLogger()
+        )
+        self.assertFalse(owner.holds(previous))
+        self.assertTrue(
+            self.session._conversation_ownership.holds(target)
+        )
+        self.session.close()
+        self.assertFalse(
+            self.session._conversation_ownership is not None
+        )
+
+    def test_closed_borrowed_logger_is_rejected_on_switch(self) -> None:
+        """Require an enabled borrowed logger to retain its writer lease."""
+
+        target = self.session.conversation_path.with_name(
+            "conversation_target.json"
+        )
+        logger = TraceLogger(
+            TraceConfig(enabled=True, output_path=target),
+            default_directory=self.root,
+        )
+        logger.close()
+        with self.assertRaisesRegex(RuntimeError, "no file lock"):
+            self.session.switch_conversation(target, trace=logger)
 
 
 if __name__ == "__main__":

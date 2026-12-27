@@ -75,7 +75,7 @@ from kilin.remembering import ListedEntry
 from kilin.to_remember import is_wish
 from kilin.project_type import (
     HISTORY_POLICY_RELEVANT, RETRIEVAL_MODE_NONE, RETRIEVAL_STRATEGY_HYBRID,
-    Intent, ProjectType,
+    Intent,
 )
 
 __all__ = [
@@ -265,8 +265,7 @@ class ChatAnswer:
 
 def _saved_chat(
     conversation_id: str, name: str, turns: Sequence[object],
-    project: ProjectType, ratings: FeedbackSnapshot,
-    remembered: RememberedSnapshot,
+    ratings: FeedbackSnapshot, remembered: RememberedSnapshot,
 ) -> SavedChat:
     """Collect the turns of a chat that can be quoted.
 
@@ -278,8 +277,6 @@ def _saved_chat(
         Its name.
     turns: Sequence[object]
         All its turns, as saved records or as loaded turns.
-    project: ProjectType
-        Effective project type.
     ratings: FeedbackSnapshot
         The user's marks.
     remembered: RememberedSnapshot
@@ -298,7 +295,7 @@ def _saved_chat(
         name: getattr(turn, name) for name in (
             "answer", "parameters", "timestamp", "conversation_turn_uuid")
     } for turn in turns]
-    outline = outline_conversation(turns, project, ratings, remembered)
+    outline = outline_conversation(turns, ratings, remembered)
     entries = [
         *(entry for topic in outline.topics for entry in topic.entries
           if about_chat(entry.question) is None
@@ -322,8 +319,7 @@ def _saved_chat(
 
 def _other_chats(
     project_directory: str | Path, conversation_id: str,
-    project: ProjectType, ratings: FeedbackSnapshot,
-    remembered: RememberedSnapshot,
+    ratings: FeedbackSnapshot, remembered: RememberedSnapshot,
 ) -> list[SavedChat]:
     """Read the other chats of a project.
 
@@ -333,8 +329,6 @@ def _other_chats(
         Root of the KíLín workspace.
     conversation_id: str
         The chat that is not wanted.
-    project: ProjectType
-        Effective project type.
     ratings: FeedbackSnapshot
         The user's marks.
     remembered: RememberedSnapshot
@@ -355,8 +349,8 @@ def _other_chats(
         and info.conversation_id not in remembered.kept_out
     ), key=lambda item: (_parse_utc_timestamp(item[0].created_at_utc),
                          item[0].conversation_id))
-    return [_saved_chat(info.conversation_id, info.name, turns, project,
-                        ratings, remembered) for info, turns in saved]
+    return [_saved_chat(info.conversation_id, info.name, turns, ratings,
+                        remembered) for info, turns in saved]
 
 
 def _references(entries: Sequence[ListedEntry]) -> list[ChatReference]:
@@ -752,8 +746,7 @@ def _listed(
 
 def answer_from_chats(
     question: ChatQuestion, project_directory: str | Path,
-    turns: Sequence[object], project: ProjectType, *,
-    conversation_id: str = "",
+    turns: Sequence[object], *, conversation_id: str = "",
 ) -> ChatAnswer | None:
     """Answer a question about the chat or the project from saved turns.
 
@@ -765,8 +758,6 @@ def answer_from_chats(
         Root of the KíLín workspace.
     turns: Sequence[object]
         Turns of the chat in which it is asked.
-    project: ProjectType
-        Effective project type.
     conversation_id: str, optional
         Identity of this chat. Defaults to an empty text for one that is not
         saved yet.
@@ -795,7 +786,7 @@ def answer_from_chats(
     remembered = RememberedStore(project_directory).load()
     where = question.where
     here = OverviewChat(conversation_id, "", "", outline_conversation(
-        turns, project, ratings, remembered))
+        turns, ratings, remembered))
     if question.kind in (DECIDED, REMEMBERED):
         return _always_remembered(
             question, conversation_id,
@@ -805,12 +796,11 @@ def answer_from_chats(
             item for _, group in _entries(where, project_directory, here)
             for item in group if is_about(item.entry.text, question.topic)
         ) if question.remembers else ()
-        chat = _saved_chat(
-            conversation_id, "", turns, project, ratings, remembered)
+        chat = _saved_chat(conversation_id, "", turns, ratings, remembered)
         found = [(origin, turn) for origin, turn in choose_turns(
             chat, lambda: _other_chats(
-                project_directory, conversation_id, project, ratings,
-                remembered), question.topic, where=where)
+                project_directory, conversation_id, ratings, remembered),
+            question.topic, where=where)
             if not entries or not _only_says(turn, entries)]
         return (_quoted(question, chat, found, entries)
                 if found or entries else None)

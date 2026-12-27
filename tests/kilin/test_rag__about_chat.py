@@ -227,7 +227,7 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
         self.assertEqual(
             [[entry.number for entry in topic.entries]
              for topic in outline_conversation(
-                 self.session.turns, _type_config(self.intent),
+                 self.session.turns,
                  rag.FeedbackStore(self.root).load()).topics],
             [[1], [2, 4]])
 

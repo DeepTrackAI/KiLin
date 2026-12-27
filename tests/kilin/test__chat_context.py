@@ -1,8 +1,8 @@
 """Test deterministic compact context independently of model generation.
 
-The tests use saved-turn fixtures and the existing history selector.
-They verify the new channel's eligibility, boundaries, rendering and
-aggregate estimate without changing source or conversation state.
+The tests use saved-turn fixtures and the history selector. They verify
+the eligibility, boundaries, rendering and aggregate estimate, and that
+neither sources nor the conversation change.
 
 """
 
@@ -15,16 +15,14 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import unittest
 
 from kilin import answering
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin.project_type import (
-    HISTORY_POLICY_NONE,
     HISTORY_POLICY_RECENT,
     HISTORY_POLICY_RELEVANT,
-    project_type,
 )
 from kilin.retrievals.document_reading import estimate_tokens
 from tests.kilin._rag_support import _evidence, _turn
@@ -32,18 +30,13 @@ from tests.kilin._rag_support import _evidence, _turn
 
 class TestCompactChatContext(unittest.TestCase):
 
-    def setUp(self):
-        self.project = project_type("code")
-
     def build(self, turns, **options) -> CompactChatContext:
         """Construct a section with deterministic default test inputs."""
 
         return build_chat_context(
             turns,
-            self.project,
             **{
                 "history_policy": HISTORY_POLICY_RELEVANT,
-                "enabled": True,
                 "max_tokens": 512,
                 **options,
             },
@@ -54,7 +47,6 @@ class TestCompactChatContext(unittest.TestCase):
 
         self.assertEqual(result.text, "")
         self.assertEqual(result.turn_ids, ())
-        self.assertEqual(result.summary_models, ())
         self.assertEqual(result.estimated_tokens, 0)
         self.assertEqual(result.reason, reason)
 
@@ -76,7 +68,6 @@ class TestCompactChatContext(unittest.TestCase):
         saved = deepcopy(turn)
         result = self.build([turn])
         self.assertEqual(result.turn_ids, (1,))
-        self.assertEqual(result.summary_models, ("local/router",))
         self.assertEqual(
             result.text,
             (
@@ -128,7 +119,6 @@ class TestCompactChatContext(unittest.TestCase):
                 self.assertTrue(
                     result.text.endswith("Assistant excerpt: Actual first.")
                 )
-                self.assertEqual(result.summary_models, (None,))
                 self.assertEqual(turn.parameters, previous)
 
     def test_unusable_saved_summary_falls_back_to_original(self):
@@ -160,7 +150,6 @@ class TestCompactChatContext(unittest.TestCase):
                         "Assistant excerpt: Visible first sentence."
                     )
                 )
-                self.assertEqual(result.summary_models, (None,))
 
     def test_absent_representation_preserves_existing_excerpt_limits(self):
         turn = _turn(
@@ -173,7 +162,6 @@ class TestCompactChatContext(unittest.TestCase):
             result.text.splitlines()[-1], "Assistant excerpt: " + "A" * 200
         )
         self.assertNotIn("representation", turn.parameters)
-        self.assertEqual(result.summary_models, (None,))
 
     def test_saved_summary_cannot_resurrect_unusable_answer(self):
         representation = {
@@ -222,57 +210,28 @@ class TestCompactChatContext(unittest.TestCase):
         self.assertEqual(result.turn_ids, (1,))
         self.assertIn("Saved summary", result.text)
 
-    def test_saved_intent_semantics_take_precedence(self):
+    def test_small_talk_is_told_by_the_saved_properties(self):
+        """The name of the intent does not matter."""
         turns = [
-            _turn(
-                "Ignored saved route",
-                "A",
-                parameters={
-                    "intent": "code_explanation",
-                    "intent_history_policy": "none",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": False,
-                },
-            ),
-            _turn(
-                "Ignored current fallback",
-                "A",
-                parameters={
-                    "intent": "small_talk",
-                },
-            ),
-            _turn(
-                "Eligible saved route",
-                "A",
-                parameters={
-                    "intent": "small_talk",
-                    "intent_history_policy": "relevant",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": False,
-                },
-            ),
-            _turn(
-                "Eligible tool",
-                "A",
-                parameters={
-                    "intent_history_policy": "none",
-                    "intent_retrieval_mode": "none",
-                    "intent_tool_used": True,
-                },
-            ),
-            _turn(
-                "Eligible unknown intent",
-                "A",
-                parameters={
-                    "intent": "retired_intent",
-                },
-            ),
+            _turn(f"Question {number}", "A", parameters={
+                "intent": intent, "intent_history_policy": policy,
+                "intent_retrieval_mode": mode, "intent_tool_used": tool,
+            }) for number, (intent, policy, mode, tool) in enumerate((
+                ("small_talk", "none", "none", False),
+                ("code_explanation", "none", "none", False),
+                ("small_talk", "relevant", "none", False),
+                ("small_talk", "none", "search", False),
+                ("small_talk", "none", "none", True),
+            ), 1)
         ]
+        turns.append(_turn("Question 6", "A",
+                           parameters={"intent": "small_talk"}))
         result = self.build(turns)
-        self.assertEqual(result.turn_ids, (3, 4, 5))
+        self.assertEqual(result.turn_ids, (3, 4, 5, 6))
         self.assertEqual(result.omitted_count, 2)
-        self.assertNotIn("Ignored", result.text)
-        self.assertIn("Eligible tool", result.text)
+        self.assertNotIn("Question 1", result.text)
+        self.assertNotIn("Question 2", result.text)
+        self.assertIn("Question 5", result.text)
 
     def test_actual_history_pairs_expose_original_restored_positions(self):
         turns = [
@@ -400,20 +359,6 @@ class TestCompactChatContext(unittest.TestCase):
         )
         self.assertEqual(result.turn_ids, (5,))
         self.assertNotIn("Older", result.text)
-
-    def test_never_reads_turns_for_disabled_or_empty_policy(self):
-        turns = Mock()
-        turns.__len__ = Mock(side_effect=AssertionError("Read turns"))
-        for options, reason in (
-            ({"enabled": False}, "disabled"),
-            ({"max_tokens": 0}, "zero_budget"),
-            ({"history_policy": HISTORY_POLICY_NONE}, "history_none"),
-        ):
-            with self.subTest(options=options):
-                result = self.build(turns, **options)
-                self.assert_empty(result, reason)
-                self.assertEqual(result.omitted_count, 0)
-        turns.__len__.assert_not_called()
 
     def test_empty_chat_and_empty_recent_window(self):
         self.assert_empty(self.build([]), "no_candidates")
@@ -560,12 +505,11 @@ class TestCompactChatContext(unittest.TestCase):
         side.assert_not_called()
         filesystem.assert_not_called()
 
-    def test_validation_rejects_bad_budget_flag_policy_and_positions(self):
+    def test_validation_rejects_bad_budget_policy_and_positions(self):
         for options in (
             {"max_tokens": True},
             {"max_tokens": -1},
             {"max_tokens": 1.5},
-            {"enabled": "true"},
             {"history_policy": "unknown"},
             {"history_policy": HISTORY_POLICY_RECENT, "recent_turn_ids": [0]},
             {"history_policy": HISTORY_POLICY_RECENT, "recent_turn_ids": [2]},

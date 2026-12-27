@@ -17,13 +17,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from kilin.llm import GenerationSettings
+from kilin.llm import GenerationSettings, _backends
 from kilin.llm._backends import (
     BackendResult, BackendRuntime, CallState, TorchBackend, load_backend,
 )
 from kilin.trace_logging import (
     NullTraceLogger, TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS,
 )
+from tests.kilin._llm_fakes import fake_chat as _session
 
 
 class TestTorchBackendReturns(unittest.TestCase):
@@ -244,3 +245,39 @@ class TestNativeTorchBackend(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertIs(config.suppress_tokens, native)
         self.assertEqual(config.suppress_tokens, [0])
+
+
+class TestCleanup(unittest.TestCase):
+    """Release the memory of the device that a model used."""
+
+    def test_device_specific_cleanup(self) -> None:
+        """Clear caches only for supported accelerator devices."""
+
+        for backend, device, method in (
+            ("torch", "cpu", None),
+            ("torch", "cuda", "cuda.empty_cache"),
+            ("torch", "mps", "mps.empty_cache"),
+            ("mlx", "metal", "clear_cache"),
+        ):
+            with self.subTest(backend=backend, device=device):
+                session = _session(backend=backend, native_cleanup=True)
+                session.llm._runtime.device = device
+                backend_module = Mock()
+                with (
+                    patch.object(
+                        _backends, "import_module", return_value=backend_module
+                    ) as imported,
+                    patch.object(_backends.gc, "collect"),
+                ):
+                    session.close()
+                    session.llm.close()
+                if method is None:
+                    imported.assert_not_called()
+                else:
+                    imported.assert_called_once_with(
+                        "mlx.core" if backend == "mlx" else "torch"
+                    )
+                    target = backend_module
+                    for part in method.split("."):
+                        target = getattr(target, part)
+                    target.assert_called_once_with()

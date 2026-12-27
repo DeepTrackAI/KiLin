@@ -1,9 +1,9 @@
 """Construct bounded, request-local excerpts of the current chat.
 
 Compact context is historical data, not current documentary evidence,
-behavioral instructions or retrieved conversation memory. Selection uses
-the existing saved turn representations and history eligibility; it never
-summarizes with a model or writes back to the conversation.
+behavioral instructions or retrieved conversation memory. The excerpts are
+the representations that are saved with the turns; no model writes a
+summary here, and nothing is written back to the conversation.
 
 Key Features
 ------------
@@ -29,9 +29,9 @@ Build a section after the direct-answer coordinator has resolved the
 authoritative policy and deduplication identities::
 
     context = build_chat_context(
-        turns, config, history_policy="relevant", enabled=True,
-        max_tokens=512, restored_turn_ids=restored_ids,
-        excluded_turn_ids=exclusions, memory_turn_uuids=memory_ids,
+        turns, config, history_policy="relevant", max_tokens=512,
+        restored_turn_ids=restored_ids, excluded_turn_ids=exclusions,
+        memory_turn_uuids=memory_ids,
     )
 
 The caller must still check actual template and context-window capacity.
@@ -54,19 +54,14 @@ from kilin.answering import (
 )
 from kilin.project_type import (
     HISTORY_POLICY_CHOICES,
-    HISTORY_POLICY_NONE,
     HISTORY_POLICY_RECENT,
     HistoryPolicy,
-    ProjectType,
 )
 from kilin.retrievals.document_reading import estimate_tokens
 
 __all__ = ["CompactChatContext", "build_chat_context"]
 
 _Reason = Literal[
-    "disabled",
-    "zero_budget",
-    "history_none",
     "no_candidates",
     "no_eligible_turns",
     "budget_exhausted",
@@ -88,10 +83,6 @@ class CompactChatContext:
         User-side historical data section. Empty when no pair is selected.
     turn_ids: tuple[int, ...]
         Original one-based positions in chronological order.
-    summary_models: tuple[str | None, ...]
-        Saved summary-model provenance, if available, in turn order.
-        None indicates no recorded model provenance for that excerpt.
-        These identifiers are never included in the rendered section.
     omitted_count: int
         Number of positions within the considered policy window not
         rendered, including exclusions, duplicates and unusable pairs.
@@ -109,7 +100,6 @@ class CompactChatContext:
 
     text: str = ""
     turn_ids: tuple[int, ...] = ()
-    summary_models: tuple[str | None, ...] = ()
     omitted_count: int = 0
     estimated_tokens: int = 0
     reason: _Reason = "no_candidates"
@@ -161,11 +151,7 @@ def _render_pair(number: int, question: str, summary: str) -> str:
     )
 
 
-def _compact_pair(
-    turn: object,
-    number: int,
-    project: ProjectType,
-) -> tuple[str, str | None] | None:
+def _compact_pair(turn: object, number: int) -> str | None:
     """Read one eligible representation without changing the saved turn.
 
     Parameters
@@ -174,14 +160,12 @@ def _compact_pair(
         Committed turn with its original question, answer and parameters.
     number: int
         Original one-based position of this turn in the active branch.
-    project: ProjectType
-        Effective project configuration for historical intent fallback.
 
     Returns
     -------
-    tuple[str, str | None] | None
-        Rendered pair and optional saved summary-model provenance, or
-        None when the original turn cannot supply a usable pair.
+    str | None
+        Rendered pair, or None when the original turn cannot supply a usable
+        one.
 
     Notes
     -----
@@ -202,7 +186,7 @@ def _compact_pair(
         or not isinstance(answer, str)
         or not isinstance(parameters, dict)
         or not isinstance(parameters.get("completion", {}), dict)
-        or _ignores_conversation(turn, project)
+        or _ignores_conversation(turn)
         or _history_answer(turn) is None
     ):
         return None
@@ -220,17 +204,13 @@ def _compact_pair(
     if not question or not summary:
         return None
 
-    model = representation.get("summary_model")
-    provenance = model if isinstance(model, str) and model.strip() else None
-    return _render_pair(number, question, summary), provenance
+    return _render_pair(number, question, summary)
 
 
 def build_chat_context(
     turns: Sequence[object],
-    project: ProjectType,
     *,
     history_policy: HistoryPolicy,
-    enabled: bool,
     max_tokens: int,
     recent_turn_ids: Sequence[int] = (),
     restored_turn_ids: Collection[int] = frozenset(),
@@ -244,19 +224,17 @@ def build_chat_context(
     ----------
     turns: Sequence[object]
         Only committed turns in the active branch, in original order.
-    project: ProjectType
-        Effective project configuration for historical intent fallback.
     history_policy: HistoryPolicy
         Current resolved history policy. Relevant may include earlier
         turns regardless of standalone classification; recent is
-        restricted to the already resolved window; none excludes all.
-    enabled: bool
-        Whether this optional context channel is enabled.
+        restricted to the already resolved window. The caller asks for no
+        excerpts if the policy is none.
     max_tokens: int
         Validated nonnegative aggregate estimated token budget.
     recent_turn_ids: Sequence[int], optional
-        Existing recent window from ``select_history``. Used only for
-        recent policy, without widening or backfilling the window.
+        Recent window from ``select_history``. Used only for the recent
+        policy, without widening or backfilling the window. Defaults to
+        ``()``.
     restored_turn_ids: Collection[int], optional
         Original positions of exact question/answer pairs actually
         restored for the consumer, not merely selected history IDs.
@@ -281,8 +259,8 @@ def build_chat_context(
     Raises
     ------
     ValueError
-        If the enable flag, budget, history policy or a recent-turn
-        position is invalid.
+        If the budget, history policy or a recent-turn position is
+        invalid.
 
     Notes
     -----
@@ -292,19 +270,10 @@ def build_chat_context(
 
     """
 
-    if type(enabled) is not bool:
-        raise ValueError("Compact context enabled must be boolean.")
     if type(max_tokens) is not int or max_tokens < 0:
         raise ValueError("Compact context budget must be nonnegative.")
     if history_policy not in HISTORY_POLICY_CHOICES:
         raise ValueError("Invalid compact context history policy.")
-
-    if not enabled:
-        return CompactChatContext(reason="disabled")
-    if max_tokens == 0:
-        return CompactChatContext(reason="zero_budget")
-    if history_policy == HISTORY_POLICY_NONE:
-        return CompactChatContext(reason="history_none")
 
     # Recent uses the existing eligible window even if some of those
     # turns were not restored or are unsuitable as compact excerpts.
@@ -323,7 +292,7 @@ def build_chat_context(
 
     blocked = frozenset(excluded_turn_ids) | frozenset(restored_turn_ids)
     remembered = frozenset(memory_turn_uuids)
-    selected: list[tuple[int, str, str | None]] = []
+    selected: list[tuple[int, str]] = []
     section = _HEADER
     budget_limited = False
 
@@ -346,17 +315,16 @@ def build_chat_context(
         identity = getattr(turn, "conversation_turn_uuid", None)
         if isinstance(identity, str) and identity in remembered:
             continue
-        pair = _compact_pair(turn, number, project)
-        if pair is None:
+        rendered = _compact_pair(turn, number)
+        if rendered is None:
             continue
-        rendered, model = pair
         candidate = section + "\n\n" + rendered
         if estimate_tokens(overhead_text + candidate) > max_tokens:
             # Try older, shorter pairs rather than truncate this pair or
             # let it prevent all remaining eligible entries from fitting.
             budget_limited = True
             continue
-        selected.append((number, rendered, model))
+        selected.append((number, rendered))
         section = candidate
 
     omitted_count = len(numbers) - len(selected)
@@ -372,11 +340,10 @@ def build_chat_context(
     # Selection is newest first; render in the original order. Reordering
     # preserves the exact character-count estimate and all delimiters.
     selected.reverse()
-    text = "\n\n".join((_HEADER, *(pair[1] for pair in selected)))
+    text = "\n\n".join((_HEADER, *(rendered for _, rendered in selected)))
     return CompactChatContext(
         text=text,
-        turn_ids=tuple(pair[0] for pair in selected),
-        summary_models=tuple(pair[2] for pair in selected),
+        turn_ids=tuple(number for number, _ in selected),
         omitted_count=omitted_count,
         estimated_tokens=estimate_tokens(overhead_text + text),
         reason="selected",

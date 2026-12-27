@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 import math
 from pathlib import Path
+import unicodedata
 import unittest
 
 from kilin.defaults import load_defaults_section
@@ -89,7 +90,7 @@ class TestDocumentPathMatching(unittest.TestCase):
             [Path("papers/smith2020.pdf"), Path("papers/smith2024.pdf")],
         )
         self.assertEqual(
-            dr.named_paths("lee25 paper", self.paths, authors=True),
+            dr.named_paths("Summarize lee25.", self.paths, authors=True),
             [Path("papers/lee25networks.pdf")],
         )
 
@@ -121,10 +122,112 @@ class TestDocumentPathMatching(unittest.TestCase):
                     [Path("papers/smith_review.pdf")],
                 )
         self.assertEqual(
-            dr.named_paths("How does the smith method work?", paths,
+            dr.named_paths("How does the Smith method work?", paths,
                            authors=True),
             [Path("papers/smith2020.pdf")],
         )
+
+    def test_ordinary_words_are_no_authors(self) -> None:
+        """A file name can begin with a word of the question."""
+        paths = [Path(name) for name in (
+            "memory_2019.pdf", "results2.md", "paper1.pdf", "paper2.pdf",
+            "document_a.pdf", "figure1.md", "review1.docx", "study_a.txt",
+        )]
+        for question, names in (
+            ("How does memory decay?", ()),
+            ("How does memory decay in Paris?", ()),
+            ("Memory decays with time. Why?", ()),
+            ("Memory decays. How does memory recover?", ()),
+            ("What are the results?", ()),
+            ("Which paper measures the diffusion coefficient?", ()),
+            ("What does the paper report about noise?", ()),
+            ("What does the Paper report about noise?", ()),
+            ("Which document reports the noise?", ()),
+            ("What does Figure 3 show?", ()),
+            ("Study A enrolled 40 patients.", ()),
+            ("In our study, Study A comes first.", ()),
+            ("Review the abstract.", ()),
+            ("What does the memory paper say?", ("memory_2019.pdf",)),
+            ("What does Memory say about noise?", ("memory_2019.pdf",)),
+            ("Compare paper1 with paper2.", ("paper1.pdf", "paper2.pdf")),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
+
+    def test_words_that_name_nobody(self) -> None:
+        """No determiner is an author, and "a review" is no known file."""
+        paths = [Path(name) for name in (
+            "the_role_of_noise.pdf", "our_model.pdf", "in_vivo.pdf",
+            "one_shot2020.pdf", "review.docx", "noise2021.pdf",
+        )]
+        for question, names in (
+            ("Summarize the paper.", ()),
+            ("Improve our paper.", ()),
+            ("What is shown in paper 3?", ()),
+            ("Is there one paper about lasers?", ()),
+            ("Write a review article about lasers.", ()),
+            ("Write a short review article about lasers.", ()),
+            ("Is there a noise paper?", ()),
+            ("Summarize the review article.", ("review.docx",)),
+            ("Compare a draft with the review article.", ("review.docx",)),
+            ("Write a summary of review article.", ("review.docx",)),
+            ("Summarize the noise paper.", ("noise2021.pdf",)),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
+
+    def test_short_names_and_names_with_accents(self) -> None:
+        paths = [Path(name) for name in (
+            "li2019.pdf", "he2016.pdf", "m\u00fcller_2020.pdf",
+            unicodedata.normalize("NFD", "bj\u00f6rk21.pdf"))]
+        for question, position in (
+            ("Summarize the Li paper.", 0), ("What does Li say?", 0),
+            ("What does He say about residual networks?", 1),
+            ("Summarize the He et al. paper.", 1),
+            ("What does he say about residual networks?", None),
+            ("Summarize the M\u00fcller paper.", 2),
+            ("Does M\u00fcller agree?", 2), ("Does Bj\u00f6rk agree?", 3),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [] if position is None else [paths[position]])
+
+    def test_authors_written_as_names(self) -> None:
+        paths = [Path(name) for name in (
+            "smith2020.pdf", "lee21.pdf", "park_review.pdf", "dna_2019.pdf")]
+        for question, names in (
+            ("What does Smith say about dyes?", ("smith2020.pdf",)),
+            ("Compare Smith with Lee.", ("smith2020.pdf", "lee21.pdf")),
+            ('Is "Smith" right?', ("smith2020.pdf",)),
+            ("According to Lee, what limits the force?", ("lee21.pdf",)),
+            ("Smith et al. use a dye. Which one?", ("smith2020.pdf",)),
+            ("Smith (2020) uses a dye. Which one?", ("smith2020.pdf",)),
+            ("Summarize Smith 2020.", ("smith2020.pdf",)),
+            ("Compare the models \u2013 Smith and Lee.",
+             ("smith2020.pdf", "lee21.pdf")),
+            ("Compare:\n- Smith 2020\n- Lee et al.",
+             ("smith2020.pdf", "lee21.pdf")),
+            # Any first word has a capital letter.
+            ("Smith uses a dye. Which one?", ()),
+            ("Check this:\n- Smith uses a dye\n  - Lee uses none", ()),
+            ("Check this\nSmith uses a dye\n2) Lee uses none", ()),
+            # An abbreviation needs the noun.
+            ("How does DNA bind?", ()),
+            ("What does the DNA paper say?", ("dna_2019.pdf",)),
+            ("What does smith say about dyes?", ()),
+            # Without a year, the noun is needed.
+            ("What does Park say?", ()),
+            ("What does the park paper say?", ("park_review.pdf",)),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
 
     def test_author_names_never_select_code_files(self) -> None:
         """Words read as author names do not limit the search to code.
@@ -306,11 +409,15 @@ class TestDocumentPathMatching(unittest.TestCase):
         """Do not match author prefixes inside unrelated words.
 
         """
-        self.assertFalse(dr._starts_stem("smithsonian", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith_data", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith2025", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith", {"smith"}))
-        self.assertFalse(dr._starts_stem("smith25", {"other"}))
+        for stem, named in (
+            ("smithsonian", False), ("smith_data", True), ("smith-data", True),
+            ("smith2025", True), ("smith", True), ("other25", False),
+        ):
+            with self.subTest(stem=stem):
+                paths = [Path(f"{stem}.pdf")]
+                self.assertEqual(
+                    dr.named_paths("the smith paper", paths, authors=True),
+                    paths if named else [])
 
     def test_named_paths_keeps_input_order(self) -> None:
         """Multiple file-name matches preserve the candidate path ordering.

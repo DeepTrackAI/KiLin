@@ -41,29 +41,29 @@ __all__ = [
     "READING_FAILED", "READING_PART", "RELATED_READ", "REPEATED",
     "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
     "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
-    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_ADDITION", "UNCLEAR_COMPARISON",
-    "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WITHOUT_TEXT",
+    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT",
+    "UNKNOWN_SOURCE", "WITHOUT_TEXT",
 ]
 
 # When a question does not tell which documents it means: first the reason,
 # then what the user can do.
 NO_EARLIER_DOCUMENT: Final[str] = "No unambiguous earlier document was found."
 SEVERAL_DOCUMENTS: Final[str] = "Turn {number} concerns several documents."
-UNKNOWN_DOCUMENT: Final[str] = "Turn {number} names an unresolved document."
+UNKNOWN_DOCUMENT: Final[str] = (
+    "Turn {number} names a document that could not be identified."
+)
 UNKNOWN_SOURCE: Final[str] = (
     "A named or described source could not be identified: {names}."
 )
 SEVERAL_FILES: Final[str] = "A source mention identifies multiple files."
 NOT_SELECTED: Final[str] = "Source {names} is no longer selected."
 NOT_ELIGIBLE: Final[str] = "Source {names} is not eligible for this operation."
-UNCLEAR_ADDITION: Final[str] = (
-    "The comparison has an unresolved additional operand."
-)
 OTHER_NUMBER: Final[str] = (
-    "The earlier source set does not match the requested set."
+    "The earlier turn is about another number of documents."
 )
-UNCLEAR_SECOND: Final[str] = "The comparison has an unresolved second operand."
-UNCLEAR_COMPARISON: Final[str] = "The comparison operands are unclear."
+UNCLEAR_SECOND: Final[str] = (
+    "The comparison refers to a document that could not be identified."
+)
 NO_DOCUMENT: Final[str] = "The document is unspecified."
 SELECT_SOURCE: Final[str] = "Re-select or name an available source."
 NAME_ONE: Final[str] = "Please specify the exact relative filename."
@@ -140,16 +140,17 @@ NO_EVIDENCE: Final[str] = (
     "sources."
 )
 NO_REFERENCES: Final[str] = (
-    "No previous references match the current source view and indexed "
-    "content. Search again for evidence."
+    "The passages cited before cannot be used for this answer, for example "
+    "because a file has changed. Please ask for a new search of the files."
 )
+# Documents with the files that are linked to them, such as a supplement.
 GROUPS_INCOMPLETE: Final[str] = (
-    "Coverage incomplete: original anchor evidence represents {represented} "
-    "of {requested} requested logical documents. Supporting passages do not "
-    "establish that an unrepresented anchor was read."
+    "Not all documents were read: this answer uses {represented} of "
+    "{requested}. A passage from a supplement does not mean that its paper "
+    "was read."
 )
 PARTS_OMITTED: Final[str] = (
-    "Some physical evidence members were omitted or unavailable."
+    "Some linked files were left out or could not be read."
 )
 SOURCES_INCOMPLETE: Final[str] = (
     "Coverage incomplete: evidence was included from {represented} of "

@@ -20,19 +20,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import rag
-from kilin.project_type import RETRIEVAL_MODE_DOCUMENT
+from kilin._model_completion import GenerationCancelled
 from kilin.retrievals import DocumentSelection
-from kilin.retrievals.code_graph import CodeGraph
 from kilin.runtime import BACKEND_MLX
-from kilin.trace_logging import TraceConfig
-from tests.kilin.retrievals._support import FakeEmbeddings, chunk, ranked
+from tests.kilin.retrievals._support import chunk, ranked
 
 from tests.kilin._rag_support import (
     _answer_patches,
     _evidence,
     _intent,
     _session,
-    _source_project,
     _turn,
 )
 
@@ -100,6 +97,26 @@ class TestCitationIdentifierValidation(unittest.TestCase):
                 ]
                 emitted.append(normalizer.finish())
                 self.assertEqual("".join(emitted), expected)
+
+    def test_brackets_that_hold_no_citation_stay(self) -> None:
+        """Release a bracket as soon as it cannot become a citation."""
+        long = "[" + "x" * 300 + " source 1]"
+        for text, expected in (
+            ("[a [source 3] b", "[a [3] b"),
+            ("[a `[source 1]` b] [source 2]", "[a `[source 1]` b] [2]"),
+            (f"{long} [source 2]", f"{long} [2]"),
+            # Up to three spaces may stand before the marks of a code block.
+            ("   ~~~\n[source 1]\n   ~~~\n[source 2]",
+             "   ~~~\n[source 1]\n   ~~~\n[2]"),
+            ("    ~~~\n[source 1]", "    ~~~\n[1]"),
+        ):
+            for size in (1, 2, len(text)):
+                with self.subTest(text=text[:20], fragment_size=size):
+                    normalizer = rag._CitationNormalizer()
+                    pieces = [normalizer.feed(text[start:start + size])
+                              for start in range(0, len(text), size)]
+                    self.assertEqual(
+                        "".join((*pieces, normalizer.finish())), expected)
 
     def test_saved_answer_has_numbered_citations(self) -> None:
         """The saved answer, which clients link, has plain numbers."""
@@ -183,7 +200,7 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
             rag._answer_prompt("how are you?", (), "  Be brief.  "),
             "how are you?\n\nBe brief.",
         )
-        for guidance in (None, "  ", 10):
+        for guidance in (None, "  "):
             self.assertEqual(
                 rag._answer_prompt("question", (), guidance), "question"
             )
@@ -212,7 +229,6 @@ class TestRAGEvidenceHelpers(unittest.TestCase):
         self.assertTrue(prompt.endswith("requests:\nExplain this"))
         self.assertNotIn("(None)", prompt)
         self.assertNotIn("cell=3", prompt)
-        self.assertNotIn("Short.", rag._answer_prompt("Q", evidence, 3))
 
     def test_answer_prompt_covers_each_document_asked_about(self) -> None:
         """Ask for each source in turn for questions about several."""
@@ -617,12 +633,38 @@ class TestRAGProgress(unittest.TestCase):
 class TestRAGAnswerValidation(unittest.TestCase):
     """Reject invalid answer requests before retrieval or generation."""
 
-    def test_closed_session_rejects_questions(self) -> None:
-        """Reject new questions after the RAG session is closed."""
+    def test_closed_session_does_nothing(self) -> None:
         session = _session()
         session._closed = True
-        with self.assertRaisesRegex(RuntimeError, "closed"):
-            session.ask("Question")
+        for name, *arguments in (
+            ("ask", "Question"), ("ensure_sources_current",),
+            ("question_suggestions",), ("refresh_source_cards",),
+            ("refresh_source_metadata",), ("refresh_sources", None),
+            ("regenerate", "turn"),
+            ("regenerate_source_cards",), ("reset",),
+            ("sync_conversation_memory",), ("use_chat_model", "model"),
+            ("welcome_prompts",),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    RuntimeError, r"^This RAG session is closed\.$",
+                ):
+                    getattr(rag.RAGSession, name)(session, *arguments)
+
+    def test_stopped_question_is_not_answered(self) -> None:
+        """Look at the Stop button before and after the look at the files."""
+        for before in (True, False):
+            with self.subTest(before=before):
+                session = _session()
+                answers = iter((before, True))
+                with patch.object(
+                    session, "ensure_sources_current", return_value=None,
+                ) as look, self.assertRaises(GenerationCancelled):
+                    session.ask("Question",
+                                stop_requested=lambda: next(answers))
+                self.assertEqual(look.call_count, not before)
+                session.chat_session.reply.assert_not_called()
+                self.assertEqual(session.turns, [])
 
     def test_empty_and_nonstring_questions_are_rejected(self) -> None:
         """Validate question types and nonblank content before work."""
@@ -707,6 +749,8 @@ class TestRAGSessionConstruction(unittest.TestCase):
                 [chunk("a")], sentinel.indexes, "rebuilt", {"added": []}
             )
         ) as prepared, patch.object(
+            rag.RAGSession, "_validate_source_snapshot"
+        ), patch.object(
             rag.RAGSession, "_load_conversation", return_value=state
         ) as loaded:
             chat.return_value.llm = llm.return_value
@@ -1047,68 +1091,6 @@ class TestRAGSessionConstruction(unittest.TestCase):
         mocks.trace.close.assert_called_once()
         mocks.chat.assert_not_called()
 
-
-class TestRAGAdditionalBranches(unittest.TestCase):
-    """Cover optional trace content and metadata-preserving fallbacks."""
-
-    def test_trace_includes_question_in_turn_span(self) -> None:
-        """Include exact question text in the detailed turn metadata."""
-        session = _session()
-        session.trace = MagicMock()
-        session.trace.include_content = True
-        with _answer_patches(session, _intent()):
-            session.ask("Private question", use_router=False)
-        call_span = [
-            item for item in session.trace.span.call_args_list
-            if item.args[0] == "turn"
-        ][0]
-        self.assertEqual(call_span.kwargs["data"]["question"],
-                         "Private question")
-
-    def test_document_override_records_effective_query(self) -> None:
-        """Record the effective query used for document retrieval."""
-        session = _session()
-        with _answer_patches(
-            session, _intent(RETRIEVAL_MODE_DOCUMENT)
-        ) as mocks:
-            session.ask("Read file", retrieval_query="  a.py  ",
-                        use_router=False)
-        self.assertEqual(session.turns[-1].parameters["retrieval_query"],
-                         "a.py")
-        self.assertEqual(mocks.read.call_args.args[0], "a.py")
-
-    def test_router_change_without_separate_session(self) -> None:
-        """Update router preference without replacing a shared session."""
-        session = _session()
-        session.use_router_model("another-router")
-        self.assertEqual(session.router_model, "another-router")
-        session.chat_session.close.assert_not_called()
-
-    def test_save_conversation_rejects_nonmapping_json(self) -> None:
-        """Reject a non-object conversation file without overwriting it."""
-        with TemporaryDirectory() as directory:
-            session = _session(Path(directory))
-            session.conversation_path.parent.mkdir(parents=True)
-            session.conversation_path.write_text("[]", encoding="utf-8")
-            before = session.conversation_path.read_bytes()
-            with self.assertRaisesRegex(ValueError, "invalid"):
-                session._save_conversation()
-            self.assertEqual(session.conversation_path.read_bytes(), before)
-
-    def test_explicit_enabled_trace_config_is_bound(self) -> None:
-        """Bind explicit enabled trace configurations to the target path."""
-        with TemporaryDirectory() as directory:
-            path = (Path(directory) / "conversation_1.json").resolve()
-            for config in (
-                TraceConfig(enabled=True),
-                TraceConfig(enabled=True, output_path=path),
-            ):
-                sink, owned = rag._conversation_trace(config, path)
-                self.assertTrue(sink.enabled)
-                self.assertTrue(owned)
-                self.assertEqual(sink.output_path.resolve(), path)
-                sink.close()
-
     def test_constructor_does_not_close_caller_owned_trace_on_error(
         self,
     ) -> None:
@@ -1137,120 +1119,6 @@ class TestRAGAdditionalBranches(unittest.TestCase):
                 with self.assertRaises(OSError):
                     rag.RAGSession(root)
             trace.close.assert_not_called()
-
-
-class TestRAGDefensiveFallbacks(unittest.TestCase):
-    """Exercise guards for invalid cached vectors and changed source sets."""
-
-    def setUp(self) -> None:
-        """Create isolated state and arrange test-specific fixtures."""
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
-        self.session = _session(self.root)
-        self.session.project = _source_project(self.root)
-        self.session.project.indexes.mkdir()
-        self.session.project.source.mkdir()
-        self.embedding = FakeEmbeddings()
-        self.embedding.model_id = "embedding"
-        self.embedding.model_source = "resolved-source"
-        self.current = chunk("id", "alpha beta", path="a.py")
-        metadata = {
-            **self.session._index_metadata(),
-            "embedding_model_source": "resolved-source",
-            "embedding_model_identity": "model-hash",
-        }
-        (self.session.project.indexes / "settings.json").write_text(
-            json.dumps(metadata), encoding="utf-8"
-        )
-        state_path = self.session.project.indexes / "index_source_state.json"
-        state_path.write_text(
-            json.dumps({"selected_files": ["a.py"], "files": {}}),
-            encoding="utf-8",
-        )
-
-    @contextmanager
-    def _prepared_index(self, stored: object):
-        """Provide an unchanged configuration with modified source files."""
-        report = {
-            "repository": str(self.session.project.source),
-            "complete": True,
-            "selected_files": ["a.py"],
-            "entries": [],
-        }
-        changes = {
-            "matches": False, "added": [], "modified": [],
-            "removed": ["obsolete.py"],
-        }
-        with patch.object(
-            rag, "scan_repository", return_value=report
-        ), patch.object(
-            rag, "build_repository_manifest", return_value={
-                "selected_files": ["a.py"], "files": {},
-            }
-        ), patch.object(
-            rag, "compare_repository_manifests", return_value=changes
-        ), patch.object(
-            rag, "embedding_model_identity", return_value="model-hash"
-        ), patch.object(
-            rag, "load_indexes", return_value=stored
-        ), patch.object(
-            self.session, "_prepare_source", return_value=(
-                [self.current], CodeGraph((), ())
-            )
-        ) as source:
-            yield source
-
-    def test_invalid_cached_vectors_force_reembedding(self) -> None:
-        """Recompute embeddings when cached vectors are invalid."""
-        bad = SimpleNamespace(
-            embedding_model_identity="model-hash",
-            semantic=SimpleNamespace(
-                chunks=(self.current,),
-                embeddings=((float("nan"), 1.0),),
-            ),
-        )
-        with self._prepared_index(bad):
-            chunks, _, status, _ = self.session._prepare_retrieval(
-                self.embedding
-            )
-        self.assertEqual(status, "rebuilt")
-        self.assertEqual(chunks, [self.current])
-        self.assertEqual(self.embedding.calls, [["a.py\n\nalpha beta"]])
-
-    def test_removed_file_vectors_are_not_reused(self) -> None:
-        """Exclude vectors belonging to source files that were removed."""
-        obsolete = chunk("old", "obsolete", path="obsolete.py")
-        saved = SimpleNamespace(
-            embedding_model_identity="model-hash",
-            semantic=SimpleNamespace(
-                chunks=(self.current, obsolete),
-                embeddings=((1.0, 2.0), (3.0, 4.0)),
-            ),
-        )
-        with self._prepared_index(saved) as source:
-            chunks, indexes, status, _ = self.session._prepare_retrieval(
-                self.embedding
-            )
-        self.assertEqual(status, "rebuilt")
-        self.assertEqual(chunks, [self.current])
-        self.assertEqual(self.embedding.calls, [])
-        self.assertEqual(
-            source.call_args.kwargs["cached_chunks"],
-            {Path("a.py"): [self.current]},
-        )
-        self.assertEqual(indexes.semantic.embeddings, ((1.0, 2.0),))
-
-    def test_conversation_path_rechecks_symlink_before_creation(self) -> None:
-        """Revalidate resolved paths before creating conversation files."""
-        with TemporaryDirectory() as directory:
-            session = _session(Path(directory))
-            session.project.logs.mkdir()
-            with patch.object(Path, "is_symlink", return_value=True):
-                with self.assertRaisesRegex(ValueError, "folder"):
-                    session._resolve_conversation_path(
-                        "logs/conversation_test.json"
-                    )
 
 
 if __name__ == "__main__":

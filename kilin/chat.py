@@ -8,7 +8,8 @@ Key Features
 ------------
 - Keep independent histories over a shared loaded model.
 - Resolve conversation and call settings without mutating the shared LLM.
-- Retain live usage, cancellation, and the established trace contract.
+- Count the tokens, check for cancellation and trace the calls of each
+  conversation on its own.
 - Generate side-call results without temporarily replacing conversation state.
 
 Module Structure
@@ -279,9 +280,14 @@ class ChatSession:
         ----------
         root: pathlib.Path
             Project directory containing the profile and optional overrides.
-        settings: mapping of str to object
+        settings: Mapping[str, object]
             Nonthinking ``temperature``, ``thinking_temperature``, thinking
             preference and shared ``max_new_tokens`` from the profile.
+
+        Raises
+        ------
+        ValueError
+            If a value is invalid.
 
         Notes
         -----
@@ -582,12 +588,16 @@ class ChatSession:
         IncompleteModelResponse
             If repetition detection stopped this call. The rejected result
             remains available as ``last_result`` without a history commit.
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If the message is empty or a setting is invalid.
 
         Notes
         -----
         Failures before a result leave history unchanged. History is committed
-        before the final output trace, preserving the established trace-error
-        boundary. Cancellation propagates and never commits an answer.
+        before the final output trace, so an answer stays in it even if the
+        trace fails. Cancellation propagates and never commits an answer.
 
         """
 
@@ -687,6 +697,13 @@ class ChatSession:
         GenerationResult
             Immutable result, also retained as this wrapper's last_result.
 
+        Raises
+        ------
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If a message or a setting is invalid.
+
         Notes
         -----
         This is the side-call path for tools and bounded internal operations.
@@ -764,6 +781,13 @@ class ChatSession:
         -------
         GenerationResult
             Runtime output for this invocation.
+
+        Raises
+        ------
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If a message or a setting is invalid.
 
         """
 

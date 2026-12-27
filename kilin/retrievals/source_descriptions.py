@@ -1,18 +1,20 @@
 """Resolve papers a question describes instead of naming.
 
-"The 2017 paper", "the BRAPH 2 paper" or "the earlier BRAPH framework"
-can describe indexed documents without naming their files. Source cards
-record each source's title and year; ambiguous descriptions do not match.
+"The 2017 paper", "the BRAPH 2 paper", "the Smith paper" or "the earlier
+BRAPH framework" can describe indexed documents without naming their files.
+Source cards record each source's title, authors and year; ambiguous
+descriptions do not match.
 Explicit versioned names ("BRAPH 2", "BRAPH2") also resolve when a
 unique source-card title starts with that name.
 
 Key Features
 ------------
 
-- **Year and title words**
+- **Year, title words and authors**
 
     "The 2017 paper" matches the card year; "the BRAPH 2 paper" matches
-    every word against the card title.
+    every word against the card title, and "the Smith paper" against its
+    authors and the beginning of the file name.
 
 - **Earlier and later**
 
@@ -69,6 +71,12 @@ _VERSION_NAME: Final[re.Pattern[str]] = re.compile(
     r"(?<!\w)(?P<name>[a-z][a-z_-]{2,})[\s-]*"
     r"(?P<version>[1-9]\d?)(?!\w)", re.IGNORECASE,
 )
+# The first author of a file name: "smith2017", "smith_nature".
+_STEM_NAME: Final[re.Pattern[str]] = re.compile(
+    r"^[^\W\d_]{2,}(?=[\d_-]|$)")
+# Behind the first of several authors.
+_BETWEEN_AUTHORS: Final[re.Pattern[str]] = re.compile(
+    rf"[,;&]|\s{MESSAGES.common_words.AND}\s", re.IGNORECASE)
 # An author-year file name: "smith2017", "patil25deep".
 _STEM_YEAR: Final[re.Pattern[str]] = re.compile(
     r"^[a-z]+(?P<year>\d{4}|\d{2})(?![0-9])"
@@ -85,15 +93,15 @@ def described_sources(
     question: str
         The user's question.
     cards: Mapping[pathlib.Path, Mapping[str, str]]
-        For each source with a card, its metadata; ``title`` and ``year``
-        are used.
+        For each source with a card, its metadata; ``title``, ``authors``
+        and ``year`` are used.
 
     Returns
     -------
     list[pathlib.Path]
         In question order, each uniquely matched source. Descriptions
-        match card years (or author-year stems) and title words, with
-        "earlier" or "newer" selecting a unique oldest or newest paper.
+        match card years (or author-year stems), title words and authors,
+        with "earlier" or "newer" selecting a unique oldest or newest paper.
         Versioned names can match a unique card-title prefix without a
         document noun; joined and spaced version numbers are equivalent.
         Uninformative descriptions ("the earlier paper") match nothing.
@@ -182,13 +190,43 @@ def _resolve_candidates(
         return None
 
     known = {path: _year(path, card) for path, card in cards.items()}
+
+    def named(path: Path, *, first: bool = False) -> bool:
+        """Tell whether the title or the authors have all words.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            A source with a card.
+        first: bool, optional
+            Only the first author counts. Defaults to ``False``.
+
+        Returns
+        -------
+        bool
+            True if no word is missing.
+
+        """
+
+        card = cards[path]
+        stem = _STEM_NAME.match(path.stem.casefold())
+        return set(title_words) <= (
+            _title_terms(card.get("title", ""))
+            | _author_names(card.get("authors", ""), first=first)
+            | ({stem[0]} if stem else set()))
+
     # A source without a known year may be the one meant, so it stays a
     # candidate for any year and keeps the description ambiguous.
     fitting = [
-        path for path, card in cards.items()
+        path for path in cards
         if all(known[path] in (None, int(year)) for year in years)
-        and set(title_words) <= _title_terms(card.get("title", ""))
+        and named(path)
     ]
+    if len(fitting) > 1:
+        # The paper of Smith and Lee is "the Smith paper", even if Smith has
+        # also written one with Jones as the first author.
+        fitting = [path for path in fitting
+                   if named(path, first=True)] or fitting
     if len(fitting) > 1 and order is not None:
         dated = [
             (known[path], path) for path in fitting
@@ -200,6 +238,30 @@ def _resolve_candidates(
             same = [item for item in dated if item[0] == pick[0]]
             fitting = [pick[1]] if len(same) == 1 else fitting
     return fitting
+
+
+def _author_names(authors: str, *, first: bool = False) -> set[str]:
+    """Return the names of the authors of a paper.
+
+    Parameters
+    ----------
+    authors: str
+        Authors as in its metadata.
+    first: bool, optional
+        Only the first author. Defaults to ``False``.
+
+    Returns
+    -------
+    set[str]
+        Lowercase words of two or more letters, without the numbers of
+        affiliations.
+
+    """
+
+    if first:
+        authors = _BETWEEN_AUTHORS.split(authors, maxsplit=1)[0]
+    names = ("".join(filter(str.isalpha, token)) for token in _tokens(authors))
+    return {name for name in names if len(name) > 1}
 
 
 def _version_prefix(title: str, name: str, version: str) -> bool:

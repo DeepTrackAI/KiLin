@@ -78,6 +78,55 @@ class TestDescribedSources(unittest.TestCase):
             ["tiunn26braph2.pdf"],
         )
 
+    def test_authors_and_the_beginning_of_the_file_name(self):
+        cards = {
+            Path("a.pdf"): {
+                "title": "Bleaching of dyes", "year": "2020",
+                "authors": "Jane Smith1,2 and Paul de la Cruz-Rossi*",
+            },
+            Path("b.pdf"): {
+                "title": "Optical tweezers", "year": "2021",
+                "authors": "M. Lee, J. Smith & K. Berg",
+            },
+            Path("jones_nature.pdf"): {"title": "Water", "authors": ""},
+        }
+        for description, expected in (
+            # Smith is also the second author of b.pdf.
+            ("the Smith paper", "a.pdf"),
+            ("the smith et al. article", "a.pdf"),
+            ("the 2020 Smith paper", "a.pdf"),
+            ("the Smith bleaching paper", "a.pdf"),
+            ("the Cruz-Rossi study", "a.pdf"),
+            ("the Berg paper", "b.pdf"),
+            ("the Lee and Smith paper", "b.pdf"),
+            ("the Lee & Smith paper", "b.pdf"),
+            ("the methods of the Lee paper", "b.pdf"),
+            ("the Jones manuscript", "jones_nature.pdf"),
+            ("the 2021 Smith paper", "b.pdf"),
+            ("the J paper", None), ("the nature paper", None),
+        ):
+            with self.subTest(description=description):
+                self.assertEqual(
+                    _names(f"Summarize {description}.", cards),
+                    [expected] if expected else [])
+        cards[Path("c.pdf")] = {"title": "Lenses", "authors": "A. Smith"}
+        self.assertEqual(_names("Summarize the Smith paper.", cards), [])
+
+    def test_description_ends_where_the_next_phrase_begins(self):
+        for question, spans in (
+            ("Write the abstract of the paper.", []),
+            ("Improve the methods section of our manuscript.", []),
+            ("Compare the draft with the DIVA paper.", ["the DIVA paper"]),
+            ("What is the aim of this deep article?",
+             ["this deep article"]),
+            ("Explain the quality of life study.",
+             ["the quality of life study"]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    [question[a:b] for a, b, _ in
+                     _description_mentions(question, CARDS)], spans)
+
     def test_versioned_title_spelling_is_exact_and_unambiguous(self):
         for question in (
             "Summarize the BRAPH2 paper.",

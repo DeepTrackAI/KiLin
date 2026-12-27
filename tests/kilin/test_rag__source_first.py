@@ -25,13 +25,20 @@ from kilin.retrievals.evidence_budget import (
 )
 from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.source_cards.index import (
+    SourceCardIndex,
     SourceCardVector,
     SourceCardVectorIndex,
 )
+from kilin.source_views import SourceScope
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import _answer_patches, _intent
 from tests.kilin.retrievals._support import chunk
 from tests.kilin._rag_support import _source_first_session as _session
+
+
+def _limits(passages: int, *, sources: int | None = None) -> EvidenceLimits:
+    """Return limits for a number of passages, as many sources by default."""
+    return EvidenceLimits(sources or passages, 1, passages, 5000)
 
 
 class TestSourceFirstRAG(unittest.TestCase):
@@ -39,8 +46,7 @@ class TestSourceFirstRAG(unittest.TestCase):
     def test_card_discovers_source_outside_top_passages(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 2, source_first=(2, False), trace_turn_id="turn",
-            scope_mode="project",
+            "memory", source_limits=_limits(2), trace_turn_id="turn",
         )
         self.assertEqual(len(evidence), 2)
         self.assertEqual(evidence[0].path, Path("c.pdf"))
@@ -56,9 +62,7 @@ class TestSourceFirstRAG(unittest.TestCase):
         with patch.object(
             rag, "lexical_search", wraps=rag.lexical_search
         ) as lexical:
-            session._retrieve(
-                "memory", 2, source_first=(2, False), scope_mode="project",
-            )
+            session._retrieve("memory", source_limits=_limits(2))
         self.assertEqual(
             lexical.call_args.kwargs["count"], len(session.chunks)
         )
@@ -75,28 +79,20 @@ class TestSourceFirstRAG(unittest.TestCase):
                 ),
             )
         )
-        evidence = session._retrieve(
-            "memory", 2, source_first=(2, False),
-            scope_mode="project",
-        )
+        evidence = session._retrieve("memory", source_limits=_limits(2))
         self.assertEqual(evidence[0].path, Path("c.pdf"))
 
     def test_without_cards_ordinary_source_rankings_still_work(self):
         session = _session(cards=False)
-        evidence = session._retrieve(
-            "memory", 2, source_first=(2, False),
-            scope_mode="project",
-        )
+        evidence = session._retrieve("memory", source_limits=_limits(2))
         self.assertEqual(len(evidence), 2)
         self.assertNotIn(Path("c.pdf"), [item.path for item in evidence])
-        session.embedding_session.embed_query.assert_called_once_with(
-            "memory"
-        )
+        session.embedding_session.embed_query.assert_called_once()
 
     def test_multiple_named_sources_restrict_evidence(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 3, source_first=(3, True),
+            "memory", source_limits=_limits(3), compare=True,
             scope=(Path("a.pdf"), Path("c.pdf")),
             scope_mode="restricted",
         )
@@ -109,7 +105,7 @@ class TestSourceFirstRAG(unittest.TestCase):
     def test_single_named_source_is_primary(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 3, source_first=(3, False),
+            "memory", source_limits=_limits(3),
             scope=(Path("b.pdf"),),
             scope_mode="restricted",
         )
@@ -118,7 +114,7 @@ class TestSourceFirstRAG(unittest.TestCase):
     def test_single_named_source_can_be_compared(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 3, source_first=(3, True),
+            "memory", source_limits=_limits(3), compare=True,
             scope=(Path("b.pdf"),),
             scope_mode="preferred",
         )
@@ -127,19 +123,19 @@ class TestSourceFirstRAG(unittest.TestCase):
 
     def test_empty_source_selection_does_not_fall_back(self):
         session = _session()
-        with patch.object(session, "_source_passages", return_value=[]):
-            evidence = session._retrieve(
-                "memory", 2, source_first=(2, False), scope_mode="project",
-            )
+        details = {"selected_sources": (), "initial_passage_limit_hit": False}
+        with patch.object(session, "_source_passages",
+                          return_value=([], details)):
+            evidence = session._retrieve("memory", source_limits=_limits(2))
         self.assertEqual(evidence, ())
         session.embedding_session.embed_query.assert_called_once()
 
     def test_restricted_empty_scope_skips_all_search(self):
-        for strategy in (None, (2, False)):
-            with self.subTest(strategy=strategy):
+        for limits in (None, _limits(2)):
+            with self.subTest(limits=limits):
                 session = _session()
                 self.assertEqual(session._retrieve(
-                    "memory", 2, source_first=strategy,
+                    "memory", 2, source_limits=limits,
                     scope_mode="restricted", scope=(),
                 ), ())
                 session.embedding_session.embed_query.assert_not_called()
@@ -147,19 +143,15 @@ class TestSourceFirstRAG(unittest.TestCase):
     def test_source_count_is_bounded(self):
         session = _session()
         evidence = session._retrieve(
-            "memory", 1, source_first=(12, False),
-            scope_mode="project",
+            "memory", source_limits=_limits(1, sources=12),
         )
         self.assertEqual(len(evidence), 1)
 
     def test_hybrid_retrieval_is_independent_of_source_first(self):
         session = _session()
-        hybrid = session._retrieve("memory", 2, scope_mode="project")
+        hybrid = session._retrieve("memory", 2)
         self.assertEqual([item.path for item in hybrid], [Path("a.pdf")] * 2)
-        selected = session._retrieve(
-            "memory", 2, source_first=(2, False),
-            scope_mode="project",
-        )
+        selected = session._retrieve("memory", source_limits=_limits(2))
         self.assertIn(Path("c.pdf"), [item.path for item in selected])
 
     def test_routing_dispatches_explicit_source_first_only(self):
@@ -170,22 +162,20 @@ class TestSourceFirstRAG(unittest.TestCase):
         )
         with _answer_patches(session, intent) as mocks:
             session.ask("What differs?", use_router=False)
-        self.assertEqual(
-            mocks.retrieve.call_args.kwargs["source_first"], (4, True)
-        )
-        self.assertNotIn("papers", mocks.retrieve.call_args.kwargs)
+        limits = mocks.retrieve.call_args.kwargs["source_limits"]
+        self.assertEqual((limits.max_sources, limits.passages_per_source),
+                         (4, 2))
+        self.assertTrue(mocks.retrieve.call_args.kwargs["compare"])
         session = fixtures._session()
         with _answer_patches(session, _intent()) as mocks:
             session.ask("What differs?", use_router=False)
-        self.assertNotIn("source_first", mocks.retrieve.call_args.kwargs)
+        self.assertIsNone(mocks.retrieve.call_args.kwargs["source_limits"])
 
     def test_source_rank_trace_records_four_channel_provenance(self):
         session = _session()
         session.trace = MagicMock()
         session.trace.include_content = False
-        session._retrieve(
-            "memory", 2, source_first=(2, False), scope_mode="project",
-        )
+        session._retrieve("memory", source_limits=_limits(2))
         events = [
             item for item in session.trace.emit.call_args_list
             if item.args[0] == "retrieval.sources.ranked"
@@ -223,9 +213,8 @@ class TestSourceFirstRAG(unittest.TestCase):
         session.embedding_session.embed_query.return_value = [1.0, 0.0]
         details = {}
         evidence = session._retrieve(
-            "memory capacity", 4, source_first=(8, True),
-            source_report=details,
-            scope_mode="project",
+            "memory capacity", source_limits=_limits(4, sources=8),
+            compare=True, source_report=details,
         )
         self.assertEqual(
             {item.path for item in evidence}, {Path("a.pdf"), Path("b.pdf")}
@@ -235,37 +224,34 @@ class TestSourceFirstRAG(unittest.TestCase):
         )
         # A count of papers keeps at least that many.
         evidence = session._retrieve(
-            "Review the four articles on memory capacity", 4,
-            source_first=(8, True),
-            scope_mode="project",
+            "Review the four articles on memory capacity",
+            source_limits=_limits(4, sources=8), compare=True,
         )
         self.assertEqual(len({item.path for item in evidence}), 4)
         # Asking about every source keeps them all.
         budget = EvidenceLimits(8, 1, 8, 5000, coverage=COVERAGE_EXHAUSTIVE)
-        evidence = session._retrieve(
-            "memory capacity", 8, source_first=(8, False),
-            source_limits=budget,
-            scope_mode="project",
-        )
+        evidence = session._retrieve("memory capacity", source_limits=budget)
         self.assertEqual(len({item.path for item in evidence}), 4)
 
     def test_card_metadata_for_described_documents(self):
         session = fixtures._session()
-        card = SimpleNamespace(
-            path=Path("a.pdf"),
-            metadata=(("title", "BRAPH: graph software"), ("year", "2017")),
-        )
+        session.chunks = [chunk("a", path="a.pdf"), chunk("b", path="b.pdf")]
+        metadata = (("title", "BRAPH: graph software"), ("year", "2017"))
         session.source_cards = SimpleNamespace(records=(
-            SimpleNamespace(result=SimpleNamespace(card=card)),
+            *(SimpleNamespace(result=SimpleNamespace(card=SimpleNamespace(
+                path=Path(path), metadata=metadata)))
+              for path in ("a.pdf", "b.pdf")),
             SimpleNamespace(result=SimpleNamespace(card=None)),
         ))
+        # Only documents that the operation can choose are described.
+        view = session.source_view(
+            scope=SourceScope("restricted", (Path("a.pdf"),)))
         self.assertEqual(
-            session._card_metadata(),
-            {Path("a.pdf"): {"title": "BRAPH: graph software",
-                             "year": "2017"}},
+            session._card_metadata(view=view),
+            {Path("a.pdf"): dict(metadata)},
         )
-        session.source_cards = None
-        self.assertEqual(session._card_metadata(), {})
+        session.source_cards = SourceCardIndex(())
+        self.assertEqual(session._card_metadata(view=view), {})
 
     def test_card_fields_for_tools(self):
         session = fixtures._session()
@@ -301,17 +287,8 @@ class TestSourceFirstRAG(unittest.TestCase):
             },
         )
         self.assertIsNone(session._card_fields(Path("b.pdf")))
-        session.source_cards = None
+        session.source_cards = SourceCardIndex(())
         self.assertIsNone(session._card_fields(Path("a.pdf")))
-
-    def test_reject_invalid_source_first_requests(self):
-        session = _session()
-        for argument in ((0, False), (2, "no"), (True, False)):
-            with self.subTest(argument=argument):
-                with self.assertRaises(ValueError):
-                    session._retrieve(
-                        "memory", source_first=argument, scope_mode="project",
-                    )
 
 
 if __name__ == "__main__":

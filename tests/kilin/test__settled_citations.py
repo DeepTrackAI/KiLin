@@ -127,6 +127,14 @@ class TestRemoveSettledCitations(unittest.TestCase):
              "The cubes are tested after three days."),
         ), settled=("We agreed to test the cubes after 3, 7 and 28 days.",))
 
+    def test_number_without_a_word_beside_it(self) -> None:
+        """Any other word that both have in common is enough."""
+        self._check((
+            ("The threshold for the detector is 0.35 [1].",
+             "The threshold for the detector is 0.35."),
+            "In the open field, it was 0.35 [1].",
+        ), settled=("Threshold of the detector: 0.35.",))
+
     def test_number_that_stands_for_something_else(self) -> None:
         # The words are all in the plan, but not together.
         self._check((
@@ -139,6 +147,15 @@ class TestRemoveSettledCitations(unittest.TestCase):
         ), evidence=(_passage(1, "test_plan.md", (
             "## Mixes\n\nFour mixes are planned, with 0 %, 10 %, 20 % and "
             "30 % of ash. The mix without ash is the reference.")),))
+        # Another passage has all the words, but there five is that of teams.
+        answer = "Every site is recorded on five nights"
+        plan = _passage(1, "plan.md", "Every site is recorded on 8 nights.")
+        for text, expected in (
+            ("Five teams record every site at night.", f"{answer}."),
+            ("They recorded every site on five nights.", f"{answer} [1]."),
+        ):
+            self._check(((f"{answer} [1].", expected),), evidence=(
+                plan, _passage(2, "teams.md", text)))
 
     def test_several_citations(self) -> None:
         # The forester does it every Monday: passage 2 has a part of this.

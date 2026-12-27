@@ -196,7 +196,7 @@ def _html_as_code(kind: str | None) -> bool | None:
     -------
     bool | None
         True for raw markup, False for extracted document text, or None
-        when the original mode is not established.
+        when the kind does not tell the mode.
 
     """
 
@@ -292,8 +292,8 @@ def _format_location(
         location = " | ".join((path_label, *labels))
     else:
         location = f"{path_label}:{lines}"
-    # Some earlier tools used section labels as the symbol. Do not display
-    # these twice. Real code symbols retain their existing representation.
+    # Saved evidence can have its section as the symbol too; it is shown
+    # once.
     if (symbol and symbol != section
             and not (suffix == ".pdf" and
                      _page_from_section(path, symbol) is not None)):
@@ -362,7 +362,7 @@ def _has_structural_location(item: _Passage) -> bool:
     -------
     bool
         Whether a section, local coordinate or extracted-text mode matters
-        beyond ordinary file lines. Simple text keeps its existing format.
+        beyond ordinary file lines.
 
     """
 
@@ -411,9 +411,9 @@ def _coordinate_identity(item: _Passage) -> tuple:
 
     Notes
     -----
-    Keep the established coordinate-only behavior for file-wide text.
-    For page-local or cell-local sources retain exact text as well, so
-    missing or repeated coordinates cannot discard distinct passages.
+    Lines that count through a whole file identify a passage. Lines that
+    count inside a page or cell do not, so the exact text and the other
+    coordinates belong to the identity there.
 
     """
 

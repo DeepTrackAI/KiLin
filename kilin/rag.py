@@ -9,12 +9,15 @@ user prompt. Returned ``Evidence`` records identify the supplied excerpts;
 the module checks citation identifiers against the supplied evidence
 without attempting to judge whether claims are scientifically supported.
 
-When routing is required, a router chat model assigns the question one of
+A request to remember something is confirmed, and a question about the chat
+or the project itself is answered with the saved turns, without retrieval.
+Every other question is routed: a router chat model assigns it one of
 the project type's configured intents. Its model is selected from the
 explicit ``router_model`` argument, the saved project setting, or the
 packaged backend default, in that order. It shares the answering session
 when the model identifiers match; otherwise it loads a separate session
 on demand.
+
 The intent's configuration, not the router, then selects the history policy,
 the retrieval mode (search, one document, reused evidence, or none), and
 optionally a tool that writes the answer itself. An unusable router reply
@@ -33,8 +36,9 @@ The shared project trace retains its activation and ownership through
 conversation switches. Failed initialization closes loaded models even when
 the final readiness diagnostics or progress callback raise.
 
-History and expanded evidence are not summarized for the answering prompt.
-Compact representations of eligible answers support subsequent routing.
+No model summarizes history or evidence for the answering prompt. Shortened
+earlier answers serve the routing and, if there is room, the optional
+excerpts of turns that are not sent as history (``kilin._chat_context``).
 Source-first intents enforce hard passage and estimated evidence-token budgets
 after expansion and related-turn additions. These budgets do not cover chat
 history or guarantee exact model context-token accounting. Explicit cleanup
@@ -120,11 +124,15 @@ Module Structure
 
 - ``ProgressEvent``
 
-    One structured progress update emitted while opening a RAG session.
+    One structured progress update emitted while sources are prepared.
 
 - ``RAGSession``
 
     A loaded project, reusable indexes, models, and conversation.
+
+- ``SourceMetadataRefresh``
+
+    Accepted roles and links of the sources, with new example questions.
 
 Private helpers implement the normalization, validation, and bookkeeping
 used by these operations; they are not added to the package-level API.
@@ -157,6 +165,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from functools import partial
 from hashlib import sha256
+from itertools import chain
 import json
 from math import isfinite
 from pathlib import Path
@@ -166,9 +175,9 @@ import re
 import sys
 from threading import RLock
 from time import perf_counter
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal, NamedTuple, TypeAlias
 
-from kilin._citation_text import count_citation_placeholders
+from kilin._citation_text import cited_numbers, count_citation_placeholders
 from kilin._chat_context import CompactChatContext, build_chat_context
 from kilin._instructions import InstructionContext, history_provenance
 from kilin.languages import MESSAGES
@@ -268,7 +277,7 @@ from kilin.project_behavior import (
     effective_project_type,
 )
 from kilin.model_settings import read_router_model, validate_model_id
-from kilin.llm import GenerationResult, LLM, create_llm, read_llm_settings
+from kilin.llm import LLM, create_llm, read_llm_settings
 from kilin.llm._core import _CompactContextPreflight
 from kilin.project_layout import (
     source_scan_exclusions, validate_project_sources,
@@ -285,6 +294,7 @@ from kilin.repository_reason_codes import (
     SELECTION_REASON_UNSUPPORTED_SOURCE_FORMAT,
 )
 from kilin.project_type import (
+    ConversationMemorySettings,
     HISTORY_POLICY_NONE,
     Intent,
     HISTORY_POLICY_RECENT,
@@ -334,8 +344,7 @@ from kilin.retrievals.requests import (
 )
 from kilin.retrievals._scope import rank_members, scoped_graph, scoped_indexes
 from kilin.source_views import (
-    ScopeMode, SourceGroup, SourceInventory, SourcePolicy, SourceScope,
-    SourceView,
+    SourceGroup, SourceInventory, SourcePolicy, SourceScope, SourceView,
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
 )
@@ -548,9 +557,9 @@ RETRIEVAL_TEXT_FORMAT: Final[str] = "code-path-and-module-summary-v1"
 # Languages whose passages are searched with their file path; recorded in
 # the index of projects that read JavaScript or R.
 CODE_PATH_LANGUAGES: Final[str] = "python-matlab-js-r"
-# Code-graph semantics are independent of retrieval text and source-unit
-# formats. Invalidate graphs built before files sharing a module name, such
-# as pkg/utils.py and pkg/utils.js, got distinct names (issue 188).
+# How the code graph is built, independent of the retrieval text and the
+# source units; a change rebuilds saved indexes. Files that share a module
+# name, such as pkg/utils.py and pkg/utils.js, have distinct names in it.
 CODE_GRAPH_FORMAT: Final[str] = "qualified-cross-language-v4"
 _GRAPH_SOURCE_EXTENSIONS: Final[frozenset[str]] = frozenset(
     {".py", ".ipynb", ".m", ".js", ".r"}
@@ -595,12 +604,6 @@ _CITATION_MIN_MATCH: Final[float] = require_default_number(
 )
 if _CITATION_MIN_MATCH > 1:
     raise ValueError("RAG.CITATION_MIN_MATCH cannot exceed 1.")
-# A citation group in an answer, such as "[2]" or "[1, 3]".
-_CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
-    r"\[(\d+(?:\s*,\s*\d+)*)\]"
-)
-# The separator between numbers inside one citation group.
-_CITATION_SEPARATOR: Final[re.Pattern[str]] = re.compile(r"\s*,\s*")
 
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
@@ -842,6 +845,50 @@ def _numbered_citations(answer: str) -> str:
     return normalizer.feed(answer) + normalizer.finish()
 
 
+class _FoundEvidence(NamedTuple):
+    """What a search has found for an answer.
+
+    Attributes
+    ----------
+    evidence: tuple[Evidence, ...]
+        Passages, numbered from one.
+    groups: tuple[SourceGroupCoverage, ...]
+        Groups of sources to which they belong, if sources are grouped.
+    notice: str
+        What the passages do not cover, for the user. Empty if there is
+        nothing to say.
+    guidance: str
+        What the model is told because of it.
+
+    """
+
+    evidence: tuple[Evidence, ...]
+    groups: tuple[SourceGroupCoverage, ...] = ()
+    notice: str = ""
+    guidance: str = ""
+
+
+def _record_resolution(
+    parameters: dict[str, object], decision: DocumentResolution,
+) -> None:
+    """Replace the decision about documents that is saved with an answer.
+
+    Parameters
+    ----------
+    parameters: dict[str, object]
+        Settings and details of the answer, changed in place.
+    decision: DocumentResolution
+        New decision, made for the same state of the sources.
+
+    """
+
+    previous = parameters.get("source_resolution", {})
+    parameters["source_resolution"] = decision.record(
+        revision=previous.get("semantic_revision"),
+        index_generation=previous.get("index_generation"),
+    )
+
+
 def _invalid_citations(
     answer: str, evidence: Sequence[Evidence]
 ) -> tuple[int | str, ...]:
@@ -857,9 +904,7 @@ def _invalid_citations(
     Returns
     -------
     tuple[int | str, ...]
-        Invalid identifiers, in first-occurrence order without duplicates.
-        Extremely long identifiers stay strings to avoid conversion limits.
-        An answer without citation groups produces an empty tuple.
+        Invalid numbers of ``cited_numbers()``, in the order of the answer.
 
     Notes
     -----
@@ -868,69 +913,14 @@ def _invalid_citations(
 
     """
 
-    answer = strip_thinking(answer)
-    if "[" not in answer:
-        return ()
     available = {item.citation for item in evidence}
-    invalid: dict[int | str, None] = {}
-    for group in _CITATION_GROUP.findall(answer):
-        for text in _CITATION_SEPARATOR.split(group):
-            # Python limits integer conversion of enormous digit strings.
-            # Such groups cannot refer to the small evidence identifiers.
-            normalized = text.lstrip("0") or "0"
-            number: int | str = (
-                normalized if len(normalized) > 15 else int(normalized)
-            )
-            if number not in available:
-                invalid[number] = None
-    return tuple(invalid)
+    return tuple(number for number in cited_numbers(strip_thinking(answer))
+                 if number not in available)
 
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
     """One source chunk supplied to the chat model.
-
-    Parameters
-    ----------
-    citation: int
-        One-based citation number used in the answer prompt.
-    path: pathlib.Path
-        Source path relative to the configured source folder.
-    start_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
-    end_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
-    symbol: str | None
-        Function, class, or section name when available.
-    text: str
-        Exact retrieved source text.
-    cell: int | None, optional
-        One-based notebook cell number, when this evidence came from a
-        ``.ipynb`` source. None for every other source type. Required to tell
-        two notebook cells apart when they happen to share the same local
-        start_line/end_line range. Defaults to ``None``.
-    context_role: "direct" | "related" | "alternative" | None, optional
-        Retrieval provenance: a requested target, supporting context, or an
-        unresolved name-match alternative. ``None`` denotes unclassified
-        evidence. Persisted records explicitly store this field, including
-        a null value for unclassified evidence. Defaults to ``None``.
-    page: int | None, optional
-        One-based physical PDF page. None when unavailable or not a PDF.
-        Defaults to ``None``.
-    kind: str | None, optional
-        Source-unit kind, including the reading mode where applicable.
-        Defaults to ``None`` when unknown.
-    section: str | None, optional
-        Original source-unit section or heading. Defaults to ``None``.
-    pdf_extraction: PdfPageExtraction | None, optional
-        Recorded extraction metadata for the cited PDF page.
-        Defaults to ``None`` when the extraction method is unknown.
 
     Attributes
     ----------
@@ -939,40 +929,39 @@ class Evidence:
     path: pathlib.Path
         Source path relative to the configured source folder.
     start_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
+        First line, counted from one: inside the cell of a notebook, inside
+        the page of a PDF, and otherwise inside the file.
     end_line: int
-        One-based source line range. For a notebook cell (``cell`` is not
-        None), these are local to that cell -- every cell starts at line 1 --
-        not a position in the underlying ``.ipynb`` file, which has no
-        meaningful line numbering a Jupyter reader would recognize.
+        Last line, counted in the same way.
     symbol: str | None
         Function, class, or section name when available.
     text: str
         Exact retrieved source text.
     cell: int | None
-        One-based notebook cell number, when this evidence came from a
-        ``.ipynb`` source. None for every other source type. Required to tell
-        two notebook cells apart when they happen to share the same local
-        start_line/end_line range.
+        One-based notebook cell number. None for every other source type.
+        Defaults to ``None``.
     context_role: "direct" | "related" | "alternative" | None
-        Retrieval provenance, not an assessment of factual correctness.
+        Retrieval provenance: a requested target, supporting context, or an
+        unresolved name-match alternative. It does not assess whether the text
+        is correct. ``None`` denotes unclassified evidence, which saved
+        records state as null. Defaults to ``None``.
     page: int | None
-        Physical PDF page, not a printed page label or citation number.
+        One-based physical PDF page, not a printed page label. None when
+        unavailable or not a PDF. Defaults to ``None``.
     kind: str | None
-        Original unit kind or the coordinate kind of a raw-document tool.
+        Source-unit kind, including the reading mode where applicable, or the
+        coordinate kind of a tool that reads raw documents. Defaults to
+        ``None`` when unknown.
     section: str | None
-        Original section label, not a model-generated heading.
+        Original source-unit section or heading. Defaults to ``None``.
     pdf_extraction: PdfPageExtraction | None
-        Original page extraction metadata, when recorded.
+        Recorded extraction metadata for the cited PDF page. Defaults to
+        ``None`` when the extraction method is unknown.
 
     Notes
     -----
-    Line numbers refer to extractor coordinates. Notebook lines are
-    cell-local; PDF lines are page-local. The page and cell fields identify
-    those coordinate systems independently of the answer citation number.
+    Two cells of a notebook, or two pages of a PDF, can have the same line
+    range. Only ``cell`` and ``page`` tell them apart.
 
     """
 
@@ -992,31 +981,7 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class ProgressEvent:
-    """One structured progress update emitted while opening a RAG session.
-
-    Parameters
-    ----------
-    stage: str
-        Stable machine-readable stage name for notebook or GUI clients.
-    percent: float
-        Approximate overall session-preparation progress from 0 to 100.
-    message: str
-        Short human-readable description of the current work.
-    current: int | None, optional
-        Optional item counts when a stage has a meaningful count. Defaults to
-        ``None``.
-    total: int | None, optional
-        Optional item counts when a stage has a meaningful count. Defaults to
-        ``None``.
-    remaining: int | None, optional
-        Number of items still remaining in the current counted stage. Defaults
-        to ``None``.
-    elapsed_seconds: float | None, optional
-        Elapsed time for the current counted stage. Defaults to ``None``.
-    eta_seconds: float | None, optional
-        Estimated seconds remaining for the current counted stage. This is an
-        estimate based on the average throughput observed so far. Defaults to
-        ``None``.
+    """One structured progress update emitted while sources are prepared.
 
     Attributes
     ----------
@@ -1027,16 +992,16 @@ class ProgressEvent:
     message: str
         Short human-readable description of the current work.
     current: int | None
-        Optional item counts when a stage has a meaningful count.
+        Finished items of a counted stage. Defaults to ``None``.
     total: int | None
-        Optional item counts when a stage has a meaningful count.
+        All items of a counted stage. Defaults to ``None``.
     remaining: int | None
-        Number of items still remaining in the current counted stage.
+        Unfinished items of a counted stage. Defaults to ``None``.
     elapsed_seconds: float | None
-        Elapsed time for the current counted stage.
+        Elapsed time for the current counted stage. Defaults to ``None``.
     eta_seconds: float | None
-        Estimated seconds remaining for the current counted stage. This is an
-        estimate based on the average throughput observed so far.
+        Estimated seconds remaining for the current counted stage, from the
+        average throughput observed so far. Defaults to ``None``.
 
     """
 
@@ -1061,25 +1026,6 @@ class ConversationTurn:
     The record stores what was supplied and generated; it does not certify
     answer correctness or citation grounding.
 
-    Parameters
-    ----------
-    timestamp: str
-        UTC time in ISO 8601 form.
-    question: str
-        Original user question.
-    answer: str
-        Chat-model response.
-    evidence: tuple[Evidence, ...]
-        Source chunks supplied for this answer.
-    parameters: dict[str, object]
-        Exact project and model settings used for this turn.
-    timeline: AnswerTimeline | None, optional
-        Core-measured activities and elapsed time before the checkpoint.
-        None for a turn without a recorded timeline. Defaults to ``None``.
-    conversation_turn_uuid: str, optional
-        Stable UUID4 allocated when this completed turn is constructed and
-        persisted with the checkpoint. Preserved by branching.
-
     Attributes
     ----------
     timestamp: str
@@ -1087,15 +1033,17 @@ class ConversationTurn:
     question: str
         Original user question.
     answer: str
-        Chat-model response.
+        Answer as it was shown, written by a model, a tool or KíLín itself.
     evidence: tuple[Evidence, ...]
         Source chunks supplied for this answer.
     parameters: dict[str, object]
         Exact project and model settings used for this turn.
     timeline: AnswerTimeline | None
-        Persisted execution timeline when available.
+        Core-measured activities and elapsed time before the checkpoint.
+        Defaults to ``None`` for a turn without a recorded timeline.
     conversation_turn_uuid: str
-        Unique persistent identifier of this completed turn.
+        Stable UUID4, allocated when the completed turn is constructed, saved
+        with it and preserved by branching.
 
     Notes
     -----
@@ -1154,8 +1102,8 @@ class RAGSession:
     conversation_path: str | pathlib.Path | None, optional
         Optional conversation_*.json path under project logs. Relative paths
         start at the project root; None chooses a new path under logs/traces.
-        When tracing is enabled, writes go through the sink, so configure its
-        output path consistently with this path. Defaults to ``None``.
+        An enabled trace writes to the same file; another output path is
+        rejected. Defaults to ``None``.
     router_model: str | None, optional
         Chat model that classifies each question's intent. None uses the
         saved project router or core router default. Defaults to ``None``.
@@ -1212,8 +1160,18 @@ class RAGSession:
         Release both models while keeping indexes and logs on disk.
     refresh_sources(project)
         Reconcile metadata and update physical retrieval indexes.
+    ensure_sources_current()
+        Refresh the sources if files changed since the last preparation.
     refresh_source_metadata()
         Inspect current semantics and refresh suggestions without inference.
+    refresh_source_cards()
+        Write missing or outdated source cards.
+    regenerate_source_cards()
+        Write all source cards again.
+    source_view(policy, scope)
+        Resolve which sources an operation may use.
+    sync_conversation_memory()
+        Bring the index of the conversation memory up to date.
     outline()
         Outline the active conversation without calling a model.
     use_chat_model(model_id)
@@ -1249,18 +1207,47 @@ class RAGSession:
     resumable state can contain complete source excerpts and conversations.
     Source-first retrieval enforces passage and estimated evidence-token
     budgets. Completion and citation-ID checks do not verify the semantic
-    support of claims. Conversation history is not compressed automatically;
-    routing can use compact answer summaries. Close explicitly to release
-    owned resources.
+    support of claims. Close explicitly to release owned resources.
 
     """
 
     project: QAProject
     backend: SelectedBackend
     index_status: str
+    turns: list[ConversationTurn]
+
+    # What a session has before its project is open. ``_initialize()`` fills
+    # it step by step, so that also what cleans up after a failure can read
+    # all of it.
+    progress_callback: ProgressCallback | None = None
+    trace: TraceSink = NullTraceLogger()
+    project_trace: TraceSink | None = None
+    _owns_trace: bool = False
+    _owns_project_trace: bool = False
+    _conversation_ownership: ConversationFileLock | None = None
+    _checkpoint_id: str | None = None
+    embedding_session: EmbeddingSession | None = None
+    chat_session: ChatSession | None = None
+    router_model: str | None = None
+    _router_session: ChatSession | None = None
+    source_cards: SourceCardIndex | None = None
+    source_card_vectors: SourceCardVectorIndex | None = None
     skipped_source_formats: tuple[str, ...] = ()
     source_read_failures: tuple[dict[str, str], ...] = ()
-    turns: list[ConversationTurn]
+    # The files as they were when the index was made, and the checks of an
+    # answer that they are still the same.
+    _source_snapshot: SourceSnapshot | None = None
+    _current_index_source_state: dict[str, object] | None = None
+    _previous_index_source_state: dict[str, object] | None = None
+    _prepared_index_metadata: dict[str, object] | None = None
+    _prepared_source_root: Path | None = None
+    _source_refresh_failed: bool = False
+    _frozen_source_state: (
+        tuple[SourceManifestInspection, SourceInventory] | None
+    ) = None
+    _verified_source_paths: set[str] | None = None
+    _content_verified: tuple | None = None
+    _content_scope: bool = False
 
     def __init__(
         self: RAGSession,
@@ -1318,9 +1305,6 @@ class RAGSession:
 
         """
 
-        self._conversation_ownership: ConversationFileLock | None = None
-        self._owns_trace = False
-        self._owns_project_trace = False
         try:
             self._initialize(
                 project_directory,
@@ -1333,7 +1317,7 @@ class RAGSession:
         except BaseException as error:
             ownership = self._conversation_ownership
             try:
-                if getattr(self, "_owns_trace", False):
+                if self._owns_trace:
                     try:
                         self.trace.close()
                     except BaseException as cleanup_error:
@@ -1402,12 +1386,6 @@ class RAGSession:
         self._progress_last_emit: dict[str, float] = {}
         self._progress_last_trace_percent: dict[str, float] = {}
         self.project = open_project(project_directory)
-        self._source_snapshot = None
-        self._source_refresh_failed = False
-        self._frozen_source_state = None
-        self._verified_source_paths = None
-        self._content_verified = None
-        self._content_scope = False
         _source_records(self.project.root, allow_mirror=True)
         self.conversation_path = self._resolve_conversation_path(
             conversation_path
@@ -1528,8 +1506,7 @@ class RAGSession:
                     or source_changes.get("removed")):
                 self._trace_external_sources(
                     "open", organization, changes=source_changes,
-                    before=getattr(self, "_previous_index_source_state",
-                                   None),
+                    before=self._previous_index_source_state,
                     semantic_before=previous_semantics,
                 )
             self._emit_progress(
@@ -1590,7 +1567,6 @@ class RAGSession:
             self.source_changes = source_changes
             self.turns = turns
             self.router_model = resolved_router_model
-            self._router_session: ChatSession | None = None
             # Keep the pool with its passages and router model. A GUI read
             # of saved words does not cache an empty fallback as a generated
             # pool.
@@ -1651,16 +1627,15 @@ class RAGSession:
 
         """
 
-        return getattr(
-            self, "project_trace", getattr(self, "trace", NullTraceLogger())
-        )
+        return (self.trace if self.project_trace is None
+                else self.project_trace)
 
     def _flush_project_diagnostics(self: RAGSession) -> None:
         """Publish pending project events without changing conversation I/O.
 
         The shared project sink may be caller-owned. Publication is not
-        closure. Standalone sessions may use a conversation-only sink;
-        leave its existing publication policy unchanged.
+        closure. A sink that belongs to one conversation, as in standalone
+        sessions, decides itself when it publishes.
 
         """
 
@@ -1715,7 +1690,7 @@ class RAGSession:
         """
 
         model = self.embedding_session
-        previous = getattr(model, "trace", self.trace)
+        previous = model.trace
         model.trace = self._project_diagnostics()
         try:
             yield
@@ -1795,7 +1770,7 @@ class RAGSession:
                 data=asdict(event),
             )
             self._progress_last_trace_percent[stage] = float(percent)
-        callback = getattr(self, "progress_callback", None)
+        callback = self.progress_callback
         if callback is not None:
             callback(event)
 
@@ -1917,10 +1892,12 @@ class RAGSession:
         earlier turns, or skipped. An intent with a tool lets the tool write
         the answer instead of the answering model.
 
-        A question about the chat or the project itself, such as "What did we
-        decide about the laser?", is recognized before the routing and
-        answered with the saved turns, without a model; see
-        ``kilin.chat_answers``. If they do not tell anything about it, it is
+        What a message asks to remember is saved with its turn; see
+        ``kilin.to_remember``. If it asks for nothing else, KíLín confirms
+        it without a model. A question about the chat or the project itself,
+        such as "What did we decide about the laser?", is recognized before
+        the routing too and answered with the saved turns, without a model;
+        see ``kilin.chat_answers``. If they tell nothing about it, it is
         answered like any other question.
 
         Parameters
@@ -1990,13 +1967,13 @@ class RAGSession:
             including routing and tools. Once it returns True the answer
             ends with ``GenerationCancelled`` and nothing is saved. Defaults
             to ``None``.
-        on_organization: callable or None, optional
-            Observer of automatic source reconciliation before answering.
-            Defaults to None.
-        on_sources_synchronized: callable or None, optional
-            Notified after an automatic source refresh succeeds, including
-            completed indexing. Not called for unchanged sources. Defaults
-            to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` of an automatic source
+            reconciliation before answering. Defaults to ``None``.
+        on_sources_synchronized: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` after an automatic source
+            refresh succeeds, including completed indexing. Not called for
+            unchanged sources. Defaults to ``None``.
         seed: int | None, optional
             Seed of this turn, from 0 to 2**63 - 1. It determines every
             random choice of the turn: the seed saved with an answer repeats
@@ -2017,7 +1994,7 @@ class RAGSession:
         Returns
         -------
         str
-            Grounded chat-model answer.
+            The answer, as it is saved with the turn.
 
         Raises
         ------
@@ -2025,10 +2002,14 @@ class RAGSession:
             If ``stop_requested`` returned True before the turn was saved.
         RuntimeError
             If the session is closed.
+        SourceViewConflict
+            If the sources cannot be brought up to date, or change while the
+            question is answered.
+        TypeError
+            If an observer of the sources is not callable.
         ValueError
-            If the question is empty.
-            Also if an optional argument has the wrong type or value,
-            ``reuse_evidence`` is True before any answered turn, or
+            If the question is empty, another argument has a wrong type or
+            value, ``reuse_evidence`` is True before any answered turn, or
             ``replaces`` does not name the last turn and its question.
 
         Notes
@@ -2099,22 +2080,19 @@ class RAGSession:
                 "replaces must name the last turn, with the same question."
             )
 
-        checking_sources = getattr(self, "_source_snapshot", None) is not None
-        if checking_sources and stop_requested is not None:
-            if stop_requested():
-                raise GenerationCancelled("Stopped by the user.")
+        if stop_requested is not None and stop_requested():
+            raise GenerationCancelled("Stopped by the user.")
         with self._flush_project_diagnostics_on_error():
             outcome = self.ensure_sources_current(
                 on_organization=on_organization,
             )
         # Hand the content check just made to this answer's operation only.
-        verified_content = getattr(self, "_content_verified", None)
+        verified_content = self._content_verified
         self._content_verified = None
         if outcome is not None and on_sources_synchronized is not None:
             on_sources_synchronized(outcome)
-        if checking_sources and stop_requested is not None:
-            if stop_requested():
-                raise GenerationCancelled("Stopped by the user.")
+        if stop_requested is not None and stop_requested():
+            raise GenerationCancelled("Stopped by the user.")
         timeline_recorder = _AnswerTimelineRecorder()
         # Worker progress callbacks can arrive concurrently. Keep the
         # reported, traced, and stored activity order identical.
@@ -2189,7 +2167,7 @@ class RAGSession:
         # Every model this answer may call checks the same Stop request.
         for session in (
             self.chat_session,
-            getattr(self, "_router_session", None),
+            self._router_session,
         ):
             if session is not None:
                 session.stop_requested = stop_requested
@@ -2198,7 +2176,7 @@ class RAGSession:
         committed_messages = [
             dict(message) for message in self.chat_session.messages
         ]
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         turn_id = trace.new_id(f"turn-{len(self.turns) + 1:04d}")
         history_roles = [
             str(message.get("role", ""))
@@ -2270,10 +2248,7 @@ class RAGSession:
                 )
 
             effective = self._parameters(retrieval_count)
-            if getattr(self, "_source_snapshot", None) is not None:
-                effective["source_index_generation"] = (
-                    self._index_generation()
-                )
+            effective["source_index_generation"] = self._index_generation()
             type_id = effective.get("project_type_id")
             if isinstance(type_id, str):
                 identity = _project_type_identity(type_id)
@@ -2338,11 +2313,13 @@ class RAGSession:
                 replaced | told_before
                 | self._excluded_history_turns(self.turns, config=config)
             )
-            route_options: dict[str, object] = (
-                {"excluded_turn_ids": excluded_turn_ids}
-                if excluded_turn_ids
-                else {}
+            last_eligible = next(
+                (number for number in range(len(self.turns), 0, -1)
+                 if number not in excluded_turn_ids), None,
             )
+            route_options: dict[str, object] = {
+                "excluded_turn_ids": excluded_turn_ids,
+            }
             if replaces is not None or told_before:
                 # What the router reads ends where it ended before, or a
                 # question asked twice in a row is not recognized as such.
@@ -2513,7 +2490,7 @@ class RAGSession:
             if resolved_guidance or answer_guidance is not None:
                 effective["answer_guidance"] = resolved_guidance
             mode = intent.retrieval_mode
-            if reuse_evidence:
+            if reuse_evidence and intent.tool is None:
                 mode = RETRIEVAL_MODE_REUSE
             if (
                 historical_topic is not None
@@ -2568,16 +2545,12 @@ class RAGSession:
                 and is_output_revision(question)
             )
             if revision_only:
-                previous = next((
-                    number for number in range(len(self.turns), 0, -1)
-                    if number not in excluded_turn_ids
-                ), None)
-                if previous is not None:
-                    history_ids = sorted(set((*history_ids, previous)))
+                previous = () if last_eligible is None else (last_eligible,)
+                history_ids = sorted({*history_ids, *previous})
                 mode = RETRIEVAL_MODE_NONE
                 effective["source_resolution"] = DocumentResolution(
                     "output_only", reason="answer revision",
-                    antecedents=(previous,) if previous else (),
+                    antecedents=previous,
                 ).record()
 
             evidence: tuple[Evidence, ...] = ()
@@ -2585,19 +2558,10 @@ class RAGSession:
             if mode == RETRIEVAL_MODE_REUSE:
                 # Reuse the related turns' evidence, or the last turn's
                 # when the router related none.
-                candidates = list(decision.related_turn_ids) or [
-                    next(
-                        (
-                            number
-                            for number in range(len(self.turns), 0, -1)
-                            if number not in excluded_turn_ids
-                        ),
-                        0,
-                    )
-                ]
                 source_turns = [
                     number
-                    for number in candidates
+                    for number in decision.related_turn_ids or (
+                        last_eligible or 0,)
                     if 0 < number <= len(self.turns)
                     and number not in excluded_turn_ids
                     and self.turns[number - 1].evidence
@@ -2666,48 +2630,33 @@ class RAGSession:
             coverage_notice = ""
             operation_view = None
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
-            live_workspace = isinstance(self.project, QAProject)
             stop_answer = (
                 _TEXTS.NOTHING_TO_REVISE
                 if revision_only and not history_ids
                 else told.text if told is not None else None
             )
             resolution_scope = SourceScope()
-            if intent.tool is None and mode in (
+            # A tool finds its own evidence, so its mode is none of these.
+            if mode in (
                 RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
                 RETRIEVAL_MODE_REUSE,
             ):
                 scope_request = ToolRequest(
                     question, question,
                     earlier=self._earlier_turns(
-                        replace(decision, refers_back=True),
+                        replace(decision, refers_back=(
+                            decision.refers_back
+                            or has_document_antecedent(question))),
                         excluded_turn_ids=excluded_turn_ids,
-                    ) if has_document_antecedent(
-                        question,
-                    ) else self._earlier_turns(
-                        decision, excluded_turn_ids=excluded_turn_ids,
                     ),
                 )
                 try:
-                    if live_workspace:
-                        operation_view = self._ordinary_source_view(
-                            scope_request, intent,
-                            route_scope=mode == RETRIEVAL_MODE_SEARCH,
-                            record=effective,
-                        )
-                        resolution_scope = operation_view.operation.scope
-                    else:
-                        resolution = resolve_documents(
-                            scope_request, self._ask_router,
-                            list(dict.fromkeys(
-                                chunk.path for chunk in self.chunks
-                            )),
-                            cards=self._card_metadata(),
-                            authors=not intent.prefer_source_code,
-                            route=mode == RETRIEVAL_MODE_SEARCH,
-                        )
-                        effective["source_resolution"] = resolution.record()
-                        resolution_scope = resolution.scope()
+                    operation_view = self._ordinary_source_view(
+                        scope_request, intent,
+                        route_scope=mode == RETRIEVAL_MODE_SEARCH,
+                        record=effective,
+                    )
+                    resolution_scope = operation_view.operation.scope
                     if mode == RETRIEVAL_MODE_DOCUMENT and (
                         len(resolution_scope.paths) > 1
                         or resolution_scope.mode == "preferred"
@@ -2724,38 +2673,25 @@ class RAGSession:
                     operation_view = None
                     if (effective.get("source_resolution", {}).get("status")
                             != resolution.status):
-                        previous_record = effective.get(
-                            "source_resolution", {}
-                        )
-                        effective["source_resolution"] = resolution.record(
-                            revision=previous_record.get("semantic_revision"),
-                            index_generation=previous_record.get(
-                                "index_generation"
-                            ),
-                        )
+                        _record_resolution(effective, resolution)
                     effective["retrieval_mode"] = mode
                 trace.emit(
                     "retrieval.document_resolution", component="retrieval",
                     data=effective["source_resolution"], turn_id=turn_id,
                 )
+            all_sources = asks_for_all_sources(
+                question,
+                allow_implicit_documents=not intent.prefer_source_code,
+            )
             if mode == RETRIEVAL_MODE_REUSE:
-                previous_turns = [self.turns[number - 1]
-                                  for number in source_turns]
-                if operation_view is not None:
-                    previous_turns = self._current_evidence_turns(
-                        previous_turns, operation_view,
-                    )
-                elif resolution_scope.mode == "restricted":
-                    previous_turns = [
-                        replace(turn, evidence=tuple(
-                            item for item in turn.evidence
-                            if item.path in resolution_scope.paths
-                        )) for turn in previous_turns
-                    ]
+                previous_turns = self._current_evidence_turns(
+                    [self.turns[number - 1] for number in source_turns],
+                    operation_view,
+                )
                 evidence = _merge_evidence(
                     [turn.evidence for turn in previous_turns]
                 )
-                if operation_view is not None and not evidence:
+                if not evidence:
                     coverage_notice = _TEXTS.NO_REFERENCES
                 effective["evidence_reused"] = True
                 effective["evidence_from_turns"] = source_turns
@@ -2766,340 +2702,23 @@ class RAGSession:
                     reused=True,
                 )
             elif mode == RETRIEVAL_MODE_SEARCH:
-                if search_text != question:
-                    effective["retrieval_query"] = search_text
-                report_phase(
-                    ANSWER_PHASE_RETRIEVING,
-                    message="Retrieving evidence",
+                found = self._search_evidence(
+                    question, search_text,
+                    intent=intent,
+                    decision=decision,
+                    view=operation_view,
+                    all_sources=all_sources,
+                    read_further=use_router,
+                    excluded_turn_ids=excluded_turn_ids,
+                    turn_id=turn_id,
+                    report_phase=report_phase,
+                    parameters=effective,
                 )
-                # A document the question names, or the one the earlier
-                # turns discussed, limits the search (see ``_retrieve``).
-                # The candidates are the indexed files in index order.
-                source_limits = None
-                source_report: dict[str, object] = {}
-                if intent.grouped and not live_workspace:
-                    raise ValueError("Grouping requires a prepared workspace.")
-                all_sources = asks_for_all_sources(
-                    question,
-                    allow_implicit_documents=not intent.prefer_source_code,
-                )
-                if (intent.retrieval_strategy
-                        == RETRIEVAL_STRATEGY_SOURCE_FIRST):
-                    source_limits = intent.source_limits()
-                    if all_sources:
-                        source_limits = replace(
-                            source_limits, coverage=COVERAGE_EXHAUSTIVE
-                        )
-                # One matched document is not enough for a comparison: the
-                # other one may be unresolved. Wording tells it, not a model.
-                comparison = bool(
-                    intent.intent_id == "compare_sources"
-                    or _CHOICE.COMPARES.search(question)
-                    or _CHOICE.SEVERAL_DOCUMENTS.search(question)
-                )
-                scope = resolution_scope.paths
-                scope_mode = resolution_scope.mode
-                # The query embedding is shared by initial and wider
-                # hybrid retrieval. Source-first already selects passages
-                # within its full hard budget, so it never widens here.
-                query_vectors: dict[str, list[float]] = {}
-                search = partial(
-                    self._retrieve,
-                    search_text,
-                    **(
-                        {"_query_vectors": query_vectors}
-                        if source_limits is None
-                        and use_router
-                        and _EXTRA_SEARCHES
-                        else {}
-                    ),
-                    trace_turn_id=turn_id,
-                    status_callback=lambda message: report_phase(
-                        ANSWER_PHASE_RETRIEVING, message=message
-                    ),
-                    scope=scope,
-                    scope_mode=scope_mode,
-                    **({"view": operation_view} if operation_view is not None
-                       else {}),
-                    prefer_source_code=intent.prefer_source_code,
-                    **(
-                        {
-                            "source_first": (
-                                source_limits.max_sources,
-                                comparison if operation_view is not None
-                                else source_limits.passages_per_source > 1,
-                            )
-                        }
-                        if getattr(intent, "retrieval_strategy", None)
-                        == RETRIEVAL_STRATEGY_SOURCE_FIRST
-                        else {}
-                    ),
-                    **(
-                        {
-                            "source_limits": source_limits,
-                            "source_report": source_report,
-                            "include_bibliographies": bibliography_lookup(
-                                question, scope
-                            ),
-                        }
-                        if source_limits is not None
-                        else {}
-                    ),
-                )
-                page = effective["retrieval_count"]
-                evidence = search(page)
-                # The answer may rank just below the first page. When the
-                # answering model says the passages found do not answer,
-                # read further down the same ranking of the user's words.
-                searches = 0
-                # Source-first already uses its complete source and
-                # passage budget, so asking for more results cannot help.
-                # Hybrid searches can widen within a separate hard cap.
-                while (
-                    use_router
-                    and source_limits is None
-                    and searches < _EXTRA_SEARCHES
-                    and evidence
-                ):
-                    next_count = min(
-                        page * (searches + 2),
-                        max(page, _MAX_EXPANDED_RESULTS),
-                    )
-                    if next_count <= page * (searches + 1):
-                        break
-                    texts = [_located_text(item) for item in evidence]
-                    if (
-                        passages_answer(
-                            question,
-                            texts,
-                            self._ask_check,
-                            max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
-                        )
-                        is not False
-                    ):
-                        break
-                    searches += 1
-                    report_phase(
-                        ANSWER_PHASE_RETRIEVING,
-                        message="Searching further",
-                    )
-                    wider = search(next_count)
-                    trace.emit(
-                        "retrieval.search_again",
-                        component="rag",
-                        data={
-                            "round": searches,
-                            "retrieval_count": next_count,
-                            "evidence_count": len(wider),
-                        },
-                        turn_id=turn_id,
-                    )
-                    if len(wider) <= len(evidence):
-                        break  # The ranking has nothing further to add.
-                    evidence = wider
-                if searches:
-                    effective["extra_searches"] = searches
-                found = len(evidence)
-                related_turns = [
-                    number
-                    for number in decision.related_turn_ids
-                    if 0 < number <= len(self.turns)
-                    and number not in excluded_turn_ids
-                ]
-                if (
-                    intent.include_related_evidence
-                    and related_turns
-                    and not decision.another_way
-                ):
-                    # Follow-ups keep the sources their earlier answers
-                    # cited, whatever intent the router chose.
-                    earlier = [self.turns[number - 1]
-                               for number in related_turns]
-                    if operation_view is not None:
-                        earlier = self._current_evidence_turns(
-                            earlier, operation_view,
-                        )
-                    grouped = (operation_view is not None
-                               and operation_view.operation.policy.grouped)
-                    if grouped:
-                        selected = _selected_groups(
-                            operation_view,
-                            source_report.get("selected_sources", ()),
-                        )
-                        members = {path for group in selected
-                                   for path in group.evidence}
-                        earlier = [replace(turn, evidence=tuple(
-                            item for item in turn.evidence
-                            if item.path in members
-                        )) for turn in earlier]
-                    evidence = _add_related_evidence(
-                        evidence, earlier,
-                        **({"exact_identity": True} if grouped else {}),
-                    )
-                    effective["related_evidence_count"] = len(evidence) - found
-                    effective["evidence_from_turns"] = related_turns
-                if operation_view is None and (
-                    source_limits is not None or paper_request(question)
-                ) and not bibliography_lookup(question, scope):
-                    evidence = tuple(item for item in evidence
-                                     if document_candidate(item.path))
-                if source_limits is not None:
-                    # This *final* limit includes context expansion and
-                    # related turns; neither can bypass the hard budget.
-                    chosen_sources = tuple(
-                        source_report.get("selected_sources", ())
-                    )
-                    grouped = (operation_view is not None
-                               and operation_view.operation.policy.grouped)
-                    groups = (_selected_groups(operation_view, chosen_sources)
-                              if grouped else ())
-                    limited = (
-                        allocate_group_evidence(
-                            evidence, source_limits, groups,
-                        ) if grouped else allocate_evidence(
-                            evidence, source_limits,
-                            priority_sources=chosen_sources,
-                        )
-                    )
-                    evidence = tuple(
-                        replace(item, citation=index)
-                        for index, item in enumerate(limited.items, 1)
-                    )
-                    indexed = tuple(
-                        dict.fromkeys(item.path for item in self.chunks)
-                    )
-                    # Exhaustive mode means *all requested sources*, not
-                    # merely those retained by the source-count cap.
-                    if grouped:
-                        requested = (
-                            tuple(group.anchor
-                                  for group in operation_view.groups)
-                            if source_limits.coverage == COVERAGE_EXHAUSTIVE
-                            else tuple(dict.fromkeys(
-                                (*scope, *chosen_sources)
-                            ))
-                        )
-                    elif operation_view is not None:
-                        if source_limits.coverage == COVERAGE_EXHAUSTIVE:
-                            requested = rank_members(operation_view)
-                        else:
-                            requested = tuple(dict.fromkeys(
-                                (*scope, *chosen_sources)
-                            ))
-                    elif source_limits.coverage == COVERAGE_EXHAUSTIVE:
-                        if len(scope) > 1:
-                            requested = tuple(dict.fromkeys(scope))
-                        elif len(scope) == 1 and not (
-                            source_limits.passages_per_source > 1
-                        ):
-                            requested = tuple(scope)
-                        else:
-                            requested = tuple(
-                                dict.fromkeys(
-                                    (*indexed, *self._source_files())
-                                )
-                            )
-                    else:
-                        requested = chosen_sources or tuple(scope)
-                    if operation_view is None and not bibliography_lookup(
-                        question, scope
-                    ):
-                        requested = tuple(path for path in requested
-                                          if document_candidate(path))
-                    unreadable = tuple(
-                        path for path in requested if path not in set(indexed)
-                    )
-                    raw_hits = source_report.get("budget_limits_hit", ())
-                    # A source omitted before passage selection must still
-                    # be attributed to the limit that excluded it.
-                    candidates = source_report.get("candidate_sources", ())
-                    source_hits: list[str] = []
-                    if len(candidates) > len(chosen_sources):
-                        if len(chosen_sources) >= source_limits.max_sources:
-                            source_hits.append("sources")
-                        if (not grouped and len(chosen_sources)
-                                >= source_limits.max_passages):
-                            source_hits.append("passages")
-                    hits = tuple(
-                        dict.fromkeys(
-                            (*raw_hits, *source_hits, *limited.limits_hit)
-                        )
-                    )
-                    if grouped:
-                        coverage, answer_groups = grouped_coverage_report(
-                            operation_view, evidence, groups, requested,
-                            mode=source_limits.coverage, limits_hit=hits,
-                        )
-                    else:
-                        coverage = coverage_report(
-                            requested, evidence, mode=source_limits.coverage,
-                            unavailable=unreadable, limits_hit=hits,
-                        )
-                    represented = (coverage["represented_anchors"] if grouped
-                                   else len({item.path for item in evidence}))
-                    specified = requested_source_count(question)
-                    if specified:
-                        coverage["specified_source_count"] = specified
-                        coverage["specified_count_met"] = (
-                            represented >= specified
-                        )
-                    effective["coverage"] = coverage
-                    effective["evidence_limits"] = asdict(source_limits)
-                    trace.emit(
-                        "retrieval.coverage",
-                        component="retrieval",
-                        data=coverage,
-                        turn_id=turn_id,
-                    )
-                    if grouped and (coverage["missing_anchors"] or (
-                        source_limits.coverage == COVERAGE_EXHAUSTIVE
-                        and not coverage["complete"]
-                    )):
-                        coverage_notice = _TEXTS.GROUPS_INCOMPLETE.format(
-                            represented=represented,
-                            requested=coverage["requested_groups"])
-                        if not coverage["physical_complete"]:
-                            coverage_notice += f" {_TEXTS.PARTS_OMITTED}"
-                    elif (
-                        source_limits.coverage == COVERAGE_EXHAUSTIVE
-                        and not coverage["complete"]
-                    ):
-                        coverage_notice = _TEXTS.SOURCES_INCOMPLETE.format(
-                            represented=coverage["represented_sources"],
-                            requested=coverage["requested_sources"])
-                        if coverage["unindexed_sources"]:
-                            coverage_notice += f" {_TEXTS.WITHOUT_TEXT}"
-                    if specified and not coverage["specified_count_met"]:
-                        shortfall = _TEXTS.FEWER_SOURCES.format(
-                            specified=specified, represented=represented)
-                        if coverage_notice:
-                            coverage_notice += " " + shortfall
-                        else:
-                            coverage_notice = _TEXTS.INCOMPLETE.format(
-                                what=shortfall[0].lower() + shortfall[1:])
-                    # A file-level coverage count does not establish an
-                    # exhaustive inventory of the entities inside it.
-                    if (intent.intent_id == "report_generation"
-                            and {"passages", "tokens"}.intersection(
-                                coverage["limits_hit"]
-                            )):
-                        content_note = _TEXTS.CONTENT_LIMITED
-                        coverage_notice = " ".join(filter(None, (
-                            coverage_notice, content_note,
-                        )))
-                        resolved_guidance = " ".join(filter(None, (
-                            resolved_guidance,
-                            content_note,
-                            "Report only the represented items and do not "
-                            "claim complete coverage.",
-                        )))
-                        effective["answer_guidance"] = resolved_guidance
-                report_phase(
-                    ANSWER_PHASE_EVIDENCE_READY,
-                    message=f"{found} references found",
-                    evidence_count=len(evidence),
-                    related_count=len(evidence) - found,
-                )
+                evidence, answer_groups, coverage_notice, guidance = found
+                if guidance:
+                    resolved_guidance = " ".join(filter(None, (
+                        resolved_guidance, guidance)))
+                    effective["answer_guidance"] = resolved_guidance
             elif mode == RETRIEVAL_MODE_DOCUMENT:
                 if search_text != question:
                     effective["retrieval_query"] = search_text
@@ -3112,26 +2731,16 @@ class RAGSession:
                     intent.max_tokens,
                     retrieval_count,
                     trace_turn_id=turn_id,
-                    **({"view": operation_view} if operation_view is not None
-                       else {"operands": resolution_scope.paths}
-                       if resolution_scope.paths else {}),
+                    view=operation_view,
                 )
                 if selection is None:
                     evidence = ()
                 else:
                     evidence = _document_evidence(selection)
                     if resolution_scope.mode == "project":
-                        effective["source_resolution"] = DocumentResolution(
+                        _record_resolution(effective, DocumentResolution(
                             "restricted", (selection.path,), selection.reason,
-                        ).record(
-                            revision=operation_view.operation.revision
-                            if operation_view is not None else None,
-                            index_generation=(
-                                operation_view.operation.inventory
-                                .index_generation
-                                if operation_view is not None else None
-                            ),
-                        )
+                        ))
                     effective["document"] = {
                         **_document_data(selection),
                         "max_tokens": intent.max_tokens,
@@ -3156,23 +2765,13 @@ class RAGSession:
                 and mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT,
                              RETRIEVAL_MODE_REUSE)
                 and (resolution_scope.mode != "project"
-                     or paper_request(question)
-                     or asks_for_all_sources(
-                         question,
-                         allow_implicit_documents=(
-                             not intent.prefer_source_code
-                         ),
-                     ))
+                     or paper_request(question) or all_sources)
             ):
                 stop_answer = _TEXTS.NO_EVIDENCE
-                previous_record = effective.get("source_resolution", {})
-                effective["source_resolution"] = DocumentResolution(
+                _record_resolution(effective, DocumentResolution(
                     "unavailable", resolution_scope.paths,
                     "No current searchable evidence.",
-                ).record(
-                    revision=previous_record.get("semantic_revision"),
-                    index_generation=previous_record.get("index_generation"),
-                )
+                ))
                 coverage_notice = ""
             self._verify_source_paths(item.path for item in evidence)
             if operation_view is not None:
@@ -3215,119 +2814,15 @@ class RAGSession:
                 and config.conversation_memory.enabled
                 and intent.memory_read
             ):
-                memory_started = perf_counter()
-                report_phase(
-                    ANSWER_PHASE_MEMORY_RETRIEVING,
-                    message="Retrieving conversation memories",
-                )
-                memory_index = self.sync_conversation_memory(
-                    trace_turn_id=turn_id
-                )
                 memory_recall_checked = historical_topic is not None
-                previously_shown = frozenset(
-                    self.turns[number - 1].conversation_turn_uuid
-                    for number in history_ids
-                )
-                memory_hits = search_memory(
-                    question,
-                    memory_index,
-                    self.embedding_session,
-                    max_hits=config.conversation_memory.max_hits,
-                    max_tokens=config.conversation_memory.max_tokens,
-                    # A historical check must include saved turns already
-                    # in the current chat; otherwise an existing discussion
-                    # can be falsely reported as absent from project memory.
-                    excluded_uuids=(
-                        frozenset()
-                        if memory_recall_checked
-                        else previously_shown
-                    ) | ({replaces} if replaces is not None else set()),
-                    query_text=self._format_memory_query(
-                        historical_topic or question
-                    ),
-                    recall_topic=historical_topic,
-                )
-                memory_count = len(memory_hits)
-                memory_turn_count = len(
-                    {hit.record.turn_uuid for hit in memory_hits}
-                )
-                memory_duration_ms = round(
-                    (perf_counter() - memory_started) * 1000, 3
-                )
-                result_label = (
-                    f"{memory_count} conversation "
-                    f"{'memory' if memory_count == 1 else 'memories'} "
-                    "retrieved"
-                )
-                if memory_count:
-                    result_label += (
-                        f" from {memory_turn_count} "
-                        f"{'turn' if memory_turn_count == 1 else 'turns'}"
-                    )
-                report_phase(
-                    ANSWER_PHASE_MEMORY_READY,
-                    message=result_label,
-                    memory_hit_count=memory_count,
-                    memory_turn_count=memory_turn_count,
-                    historical_lookup=memory_recall_checked,
-                    duration_ms=memory_duration_ms,
-                )
-                if memory_hits:
-                    # Navigational provenance is not documentary Evidence.
-                    # Store only navigational identities with the answer.
-                    # The GUI reads current summaries from origin traces.
-                    effective["memory_references"] = [
-                        {
-                            "label": f"M{number}",
-                            "turn_uuid": hit.record.turn_uuid,
-                            "role": hit.record.role,
-                            "origins": [
-                                {
-                                    "conversation_id": origin.conversation_id,
-                                    "turn_number": origin.turn_number,
-                                }
-                                for origin in hit.record.origins
-                            ],
-                        }
-                        for number, hit in enumerate(memory_hits, start=1)
-                    ]
-                trace.emit(
-                    "conversation_memory.retrieved",
-                    component="rag",
-                    data={
-                        "memory_hit_count": memory_count,
-                        "historical_lookup": memory_recall_checked,
-                        "memory_turn_count": memory_turn_count,
-                        "duration_ms": memory_duration_ms,
-                        "selected_memories": [
-                            {
-                                "label": f"M{number}",
-                                "turn_uuid": hit.record.turn_uuid,
-                                "role": hit.record.role,
-                                "origins": [
-                                    {
-                                        "conversation_id": (
-                                            origin.conversation_id
-                                        ),
-                                        "turn_number": (origin.turn_number),
-                                    }
-                                    for origin in hit.record.origins
-                                ],
-                                "relevance": hit.relevance,
-                                "score": hit.score,
-                                "matched": hit.matched,
-                                "turn_score": hit.turn_score,
-                            }
-                            for number, hit in enumerate(memory_hits, start=1)
-                        ],
-                        "memory_token_estimate": estimate_tokens(
-                            render_memory_hits(memory_hits)
-                        ),
-                        "source_evidence_count": len(evidence),
-                        "source_and_memory_separate": True,
-                        "new_embeddings": memory_index.embedded_count,
-                    },
+                memory_hits = self._recall_memories(
+                    question, historical_topic, config.conversation_memory,
+                    history_ids=history_ids,
+                    replaces=replaces,
+                    evidence_count=len(evidence),
                     turn_id=turn_id,
+                    report_phase=report_phase,
+                    parameters=effective,
                 )
 
             self._validate_frozen_sources()
@@ -3345,11 +2840,7 @@ class RAGSession:
                     intent.tool,
                     question,
                     decision,
-                    **(
-                        {"excluded_turn_ids": excluded_turn_ids}
-                        if excluded_turn_ids
-                        else {}
-                    ),
+                    excluded_turn_ids=excluded_turn_ids,
                     trace_turn_id=turn_id,
                     report_phase=report_phase,
                     confirm_callback=confirm_callback,
@@ -3442,15 +2933,28 @@ class RAGSession:
                     if memory_hits or memory_recall_checked
                     else ""
                 )
-                system_prompt = (
-                    history_provenance(
+                def compose_system(*, compact: bool) -> str:
+                    """Write the system instruction for this input.
+
+                    Parameters
+                    ----------
+                    compact: bool
+                        Whether the input has excerpts of earlier turns.
+
+                    Returns
+                    -------
+                    str
+                        Instructions, with how to read what follows them.
+
+                    """
+
+                    return history_provenance(
                         base_system,
                         full_history=bool(messages),
-                        compact=False,
+                        compact=compact,
                         evidence=bool(evidence),
-                    )
-                    + memory_policy
-                )
+                    ) + memory_policy
+
                 prepare_prompt = partial(
                     _answer_prompt,
                     question,
@@ -3466,133 +2970,24 @@ class RAGSession:
                         *(text for _, text in active_guidance),
                         *filter(None, (remembered.question,)),
                     ),
-                    **({"groups": answer_groups} if answer_groups else {}),
+                    groups=answer_groups,
                 )
-                prompt = prepare_prompt()
-                compact = CompactChatContext()
-                preflight = _CompactContextPreflight("not_attempted")
-                settings = config.compact_context
-                # Relevant can reach older committed turns. Recent never
-                # extends the exact window; a revision needs the original
-                # wording rather than excerpts, and so does a question that
-                # is looked up in the conversation memory.
-                if not settings.enabled:
-                    compact_reason = "disabled"
-                elif settings.max_tokens == 0:
-                    compact_reason = "zero_budget"
-                elif intent.history_policy == HISTORY_POLICY_NONE:
-                    compact_reason = "history_none"
-                elif (
-                    revision_only
-                    or effective.get("source_resolution", {}).get("status")
-                    == "output_only"
-                ):
-                    compact_reason = "output_only"
-                elif effective.get("historical_lookup"):
-                    compact_reason = "historical_lookup"
-                elif not self.turns:
-                    compact_reason = "no_candidates"
-                elif len(pairs) == len(self.turns) or (
-                    intent.history_policy == HISTORY_POLICY_RECENT
-                    and recent_ids
-                    and set(recent_ids).issubset(n for n, _, _ in pairs)
-                ):
-                    compact_reason = "no_eligible_turns"
-                    compact = CompactChatContext(
-                        omitted_count=(
-                            len(recent_ids)
-                            if intent.history_policy == HISTORY_POLICY_RECENT
-                            else len(self.turns)
-                        ),
-                        reason="no_eligible_turns",
-                    )
-                else:
-                    candidate_system = (
-                        history_provenance(
-                            base_system,
-                            full_history=bool(messages),
-                            compact=True,
-                            evidence=bool(evidence),
-                        )
-                        + memory_policy
-                    )
-                    # Count even the guard, separators and repeated current
-                    # request. Use a one-character stand-in for the section
-                    # to derive the composer-specific character overhead.
-                    overhead = (
-                        len(candidate_system)
-                        - len(system_prompt)
-                        + len(prepare_prompt(compact_context="x"))
-                        - len(prompt)
-                        - 1
-                    )
-                    compact = build_chat_context(
-                        self.turns,
-                        config,
-                        history_policy=intent.history_policy,
-                        enabled=settings.enabled,
-                        max_tokens=settings.max_tokens,
-                        recent_turn_ids=recent_ids,
-                        restored_turn_ids=tuple(n for n, _, _ in pairs),
-                        excluded_turn_ids=excluded_turn_ids,
-                        memory_turn_uuids=frozenset(
+                system_prompt, prompt, compact_context = (
+                    self._add_compact_context(
+                        compose_system,
+                        prepare_prompt,
+                        messages,
+                        config=config,
+                        intent=intent,
+                        parameters=effective,
+                        restored=frozenset(n for n, _, _ in pairs),
+                        recent=recent_ids,
+                        excluded=excluded_turn_ids,
+                        remembered=frozenset(
                             hit.record.turn_uuid for hit in memory_hits
                         ),
-                        overhead_text=" " * max(0, overhead),
                     )
-                    compact_reason = compact.reason
-                    if compact.text:
-                        candidate_prompt = prepare_prompt(
-                            compact_context=compact.text
-                        )
-                        check_compact = getattr(
-                            self.chat_session,
-                            "_preflight_compact_context",
-                            None,
-                        )
-                        preflight = _CompactContextPreflight(
-                            "preflight_unavailable"
-                        )
-                        if callable(check_compact):
-                            try:
-                                preflight = check_compact(
-                                    [
-                                        {
-                                            "role": SYSTEM_ROLE,
-                                            "content": system_prompt,
-                                        },
-                                        *messages,
-                                        {"role": USER_ROLE, "content": prompt},
-                                    ],
-                                    [
-                                        {
-                                            "role": SYSTEM_ROLE,
-                                            "content": candidate_system,
-                                        },
-                                        *messages,
-                                        {
-                                            "role": USER_ROLE,
-                                            "content": candidate_prompt,
-                                        },
-                                    ],
-                                    thinking=intent.thinking,
-                                    max_tokens=settings.max_tokens,
-                                )
-                            except GenerationCancelled:
-                                raise
-                            except Exception:
-                                # Optional accounting failure must not
-                                # replace the ordinary generation path.
-                                pass
-                        if not isinstance(preflight, _CompactContextPreflight):
-                            preflight = _CompactContextPreflight(
-                                "preflight_unavailable"
-                            )
-                        compact_reason = preflight.reason
-                        if preflight.reason == "accepted":
-                            system_prompt = candidate_system
-                            prompt = candidate_prompt
-                compact_used = preflight.reason == "accepted"
+                )
                 self._validate_frozen_sources()
                 self.chat_session.restore_history(
                     [
@@ -3611,38 +3006,7 @@ class RAGSession:
                         "intent": intent.intent_id,
                         "history_turn_ids": history_ids,
                         "history_message_count": len(messages),
-                        "compact_context": {
-                            "enabled": settings.enabled,
-                            "max_tokens": settings.max_tokens,
-                            "reason": compact_reason,
-                            "effective": compact_used,
-                            "turn_ids": (
-                                list(compact.turn_ids) if compact_used else []
-                            ),
-                            "estimated_tokens": (
-                                compact.estimated_tokens if compact_used else 0
-                            ),
-                            "omitted_count": (
-                                compact.omitted_count
-                                + (
-                                    0
-                                    if compact_used
-                                    else len(compact.turn_ids)
-                                )
-                            ),
-                            "baseline_template_tokens": (
-                                preflight.baseline_tokens
-                            ),
-                            "candidate_template_tokens": (
-                                preflight.candidate_tokens
-                            ),
-                            "actual_added_tokens": (
-                                preflight.candidate_tokens
-                                - preflight.baseline_tokens
-                                if compact_used
-                                else 0
-                            ),
-                        },
+                        "compact_context": compact_context,
                         "retrieval_mode": mode,
                         "retrieval_strategy": intent.retrieval_strategy,
                         "evidence_count": len(evidence),
@@ -3698,12 +3062,10 @@ class RAGSession:
                 try:
                     answer = self.chat_session.reply(prompt, **reply_options)
                     require_complete_reply(
-                        answer,
-                        getattr(self.chat_session, "last_finish_reason", None),
-                        prompt_opens_thinking=getattr(
-                            self.chat_session,
-                            "_last_prompt_opens_thinking", False,
-                        ) is True,
+                        answer, self.chat_session.last_finish_reason,
+                        prompt_opens_thinking=(
+                            self.chat_session._last_prompt_opens_thinking
+                        ),
                     )
                 except GenerationCancelled:
                     # Stopped: nothing is saved, and the next question
@@ -3735,19 +3097,15 @@ class RAGSession:
                         stream_token("\n\n" + answer)
 
                 # "length" marks an answer cut off by the token limit. Other
-                # values, or a session without the attribute, record nothing.
-                finish_reason = getattr(
-                    self.chat_session, "last_finish_reason", None
-                )
+                # values record nothing.
+                finish_reason = self.chat_session.last_finish_reason
                 if finish_reason in ("length", "stop", "repetition"):
                     effective["finish_reason"] = finish_reason
-                observed = getattr(
-                    self.chat_session, "last_thinking_observed", None
-                )
-                if type(observed) is bool:
+                observed = self.chat_session.last_thinking_observed
+                if observed is not None:
                     effective["thinking_observed"] = observed
                 result = self.chat_session.last_result
-                if isinstance(result, GenerationResult):
+                if result is not None:
                     effective["generation_applied"] = dict(
                         result.applied_settings
                     )
@@ -3813,9 +3171,8 @@ class RAGSession:
                 answer = _numbered_citations(answer)
                 invalid = _invalid_citations(answer, evidence)
                 if invalid:
-                    # The existing checkpoint records the flag in turn
-                    # metadata; avoid an additional trace event on the
-                    # answer path.
+                    # The checkpoint of the turn records this; it needs no
+                    # trace event of its own.
                     effective["invalid_citations"] = list(invalid)
                 placeholders = count_citation_placeholders(
                     strip_thinking(answer)
@@ -3967,8 +3324,7 @@ class RAGSession:
         """
 
         return outline_conversation(
-            self.turns, self._behavior_config(),
-            FeedbackStore(self.project.root).load(),
+            self.turns, FeedbackStore(self.project.root).load(),
             RememberedStore(self.project.root).load(),
         )
 
@@ -4010,9 +3366,8 @@ class RAGSession:
         current = {
             **self._parameters(retrieval_count),
             **self._behavior_revision(),
+            "source_index_generation": self._index_generation(),
         }
-        if getattr(self, "_source_snapshot", None) is not None:
-            current["source_index_generation"] = self._index_generation()
         intent = self._behavior_config().intents.get(
             turn.parameters.get("intent"))
         if intent is not None:
@@ -4104,7 +3459,7 @@ class RAGSession:
         if self.turns and turn_uuid not in (None, state.turn_uuid):
             reason = "not_last"
         if reason is not None:
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "turn.regeneration.refused", component="rag",
                 data={"turn_uuid": turn_uuid or state.turn_uuid,
                       "reason": reason},
@@ -4138,7 +3493,7 @@ class RAGSession:
         state = compare_answer_settings(
             turn.conversation_turn_uuid, turn.parameters, effective,
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.regeneration.started", component="rag",
             data={
                 "replaced_turn_uuid": turn.conversation_turn_uuid,
@@ -4173,7 +3528,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         replaced = turn.parameters[REPLACES_FIELD]
         try:
             store = FeedbackStore(self.project.root)
@@ -4290,7 +3645,7 @@ class RAGSession:
         self.chat_session.start_turn(
             seed, source="project_override" if source == "model" else "turn",
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.seed.resolved",
             component="rag",
             data={
@@ -4352,15 +3707,14 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
-        project_trace = getattr(self, "project_trace", None)
         if (
-            project_trace is not None
-            and project_trace.enabled != trace.enabled
+            self.project_trace is not None
+            and self.project_trace.enabled != trace.enabled
         ):
             raise ValueError("Project and conversation tracing must agree.")
         target_path = self._resolve_conversation_path(conversation_path)
         _check_conversation_trace(trace, target_path)
-        old_ownership = getattr(self, "_conversation_ownership", None)
+        old_ownership = self._conversation_ownership
         target_ownership: ConversationFileLock | None = None
         if not trace.enabled:
             if (
@@ -4399,7 +3753,7 @@ class RAGSession:
         self._conversation_ownership = target_ownership
         self.chat_session.trace = trace
         self.embedding_session.trace = trace
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         if router is not None:
             router.trace = trace
         self.conversation_path = target_path
@@ -4455,8 +3809,8 @@ class RAGSession:
 
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
-        archived_checkpoint_id = getattr(self, "_checkpoint_id", None)
-        trace = getattr(self, "trace", NullTraceLogger())
+        archived_checkpoint_id = self._checkpoint_id
+        trace = self.trace
         if (
             isinstance(trace, TraceLogger)
             and trace.sequence_scope == "project"
@@ -4504,15 +3858,15 @@ class RAGSession:
         """
 
         errors: list[BaseException] = []
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         self._router_session = None
         try:
             _close_chat_resources(
-                getattr(self, "chat_session", None), router,
+                self.chat_session, router,
             )
         except BaseException as error:
             errors.append(error)
-        embedding = getattr(self, "embedding_session", None)
+        embedding = self.embedding_session
         if embedding is not None:
             try:
                 embedding.close()
@@ -4543,7 +3897,7 @@ class RAGSession:
         if self._closed:
             return
         self._closed = True
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         project_trace = self._project_diagnostics()
         errors = self._close_model_sessions()
         try:
@@ -4559,17 +3913,17 @@ class RAGSession:
         except BaseException as error:
             errors.append(error)
         try:
-            if getattr(self, "_owns_trace", False):
+            if self._owns_trace:
                 trace.close()
         except BaseException as error:
             errors.append(error)
         finally:
-            if getattr(self, "_owns_project_trace", False):
+            if self._owns_project_trace:
                 try:
                     project_trace.close()
                 except BaseException as error:
                     errors.append(error)
-            ownership = getattr(self, "_conversation_ownership", None)
+            ownership = self._conversation_ownership
             if ownership is not None:
                 self._conversation_ownership = None
                 try:
@@ -4596,14 +3950,26 @@ class RAGSession:
         project: QAProject
             The project after its sources changed. The saved profile is
             reopened and the captured source directory validated first.
-        on_organization: Callable or None, optional
-            Observe the semantic outcome before indexing starts, including
-            when subsequent indexing fails. Defaults to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` before indexing starts,
+            also when the indexing fails afterwards. Defaults to ``None``.
 
         Returns
         -------
         SourceLifecycleResult
             Semantic reconciliation outcome independent of indexing.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+        SourceViewConflict
+            If an answer is being written, the roles and links cannot be
+            reconciled, or the sources change meanwhile.
+        TypeError
+            If ``on_organization`` is not callable.
+        ValueError, OSError
+            If the source folder, a source or an index cannot be used.
 
         Notes
         -----
@@ -4613,9 +3979,11 @@ class RAGSession:
 
         """
 
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
-        if getattr(self, "_frozen_source_state", None) is not None:
+        if self._frozen_source_state is not None:
             raise SourceViewConflict(
                 "Cannot refresh sources during an active answer."
             )
@@ -4625,26 +3993,21 @@ class RAGSession:
         project = open_project(project.root)
         _source_records(project.root, allow_mirror=True)
         self.project = project
-        prepared = hasattr(self, "_source_snapshot")
-        if prepared:
-            self._source_refresh_failed = True
+        self._source_refresh_failed = True
         organization = refresh_source_manifest(
             project, trace=self._project_diagnostics(),
         )
         _report_lifecycle(organization, on_organization)
-        if prepared and organization.error:
+        if organization.error:
             raise SourceViewConflict(organization.error)
         self._suggestion_pool = None
         self._progress_last_trace_percent.clear()
         identity_fields = (
             "_current_index_source_state", "_prepared_index_metadata",
-            "_prepared_source_root", "skipped_source_formats",
-            "source_read_failures",
+            "_prepared_source_root", "_source_snapshot",
+            "skipped_source_formats", "source_read_failures",
         )
-        previous = {name: getattr(self, name, None)
-                    for name in identity_fields}
-        if prepared:
-            previous["_source_snapshot"] = self._source_snapshot
+        previous = {name: getattr(self, name) for name in identity_fields}
         try:
             with self._project_embedding_diagnostics():
                 with self._project_diagnostics().span(
@@ -4670,8 +4033,7 @@ class RAGSession:
         self.source_changes = source_changes
         self.source_cards = cards
         self.source_card_vectors = vectors
-        if prepared:
-            self._source_refresh_failed = False
+        self._source_refresh_failed = False
         return organization
 
     def refresh_source_metadata(self: RAGSession) -> SourceMetadataRefresh:
@@ -4693,9 +4055,9 @@ class RAGSession:
         Notes
         -----
         Intended after a committed role/link edit, not a physical source
-        change. Do not change the active profile, chunks, vectors, cards,
-        conversation or models. Role-aware retrieval views are a separate
-        boundary; suggestions retain the existing physical-file policy.
+        change. The active profile, chunks, vectors, cards, conversation and
+        models stay as they are. The suggestions name indexed files, whatever
+        their roles are.
 
         """
         if self._closed:
@@ -4720,8 +4082,8 @@ class RAGSession:
         Notes
         -----
         The card model is loaded only while the answering and router
-        models are released. The conversation is restored afterwards.
-        Existing chunk, semantic, lexical, and graph indexes are retained.
+        models are released. The conversation is restored afterwards. The
+        chunks and the semantic, lexical, and graph indexes stay as they are.
 
         """
 
@@ -4760,8 +4122,8 @@ class RAGSession:
 
         Notes
         -----
-        Only missing or outdated cards need inference. A changed model
-        configuration does not invalidate previously valid cards.
+        Only missing or outdated cards need inference. A card is not
+        outdated because another model is configured now.
 
         """
 
@@ -4814,7 +4176,7 @@ class RAGSession:
         }
         project_settings = previous.project_generation_settings
         totals = (previous.input_token_total, previous.output_token_total)
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         self._router_session = None
         self.chat_session = None
         try:
@@ -4913,11 +4275,11 @@ class RAGSession:
         project_settings = old.project_generation_settings
         # Release the old model first so two large models are never loaded
         # together, unless it is also the router, which must stay loaded.
-        keep_old = old_model_id == getattr(self, "router_model", None)
+        keep_old = old_model_id == self.router_model
         if not keep_old:
             _close_chat_resources(old)
 
-        router = getattr(self, "_router_session", None)
+        router = self._router_session
         replacement = None
         try:
             if router is not None and router.model_id == model_id:
@@ -5056,11 +4418,16 @@ class RAGSession:
             type, naming the project's files and topics, chosen anew on
             every call; empty without sources.
 
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+
         Notes
         -----
         When generating, the router picks topics once per source/model
-        fingerprint and the pool is saved in the project index. Existing
-        saved words can be filled into questions without model inference.
+        fingerprint and the pool is saved in the project index. Filling
+        saved words into questions calls no model.
 
         """
 
@@ -5101,6 +4468,11 @@ class RAGSession:
             chosen anew on every call. Empty without sources, and when the
             project's own settings replace the type's headings, so the
             user's headings are shown.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
 
         Notes
         -----
@@ -5165,7 +4537,7 @@ class RAGSession:
             )
         cards = tuple(
             record.result.card
-            for record in getattr(self.source_cards, "records", ())
+            for record in self.source_cards.records
             if record.result.card is not None
         )
         words = suggestion_words(
@@ -5226,7 +4598,7 @@ class RAGSession:
     def _prepare_source(
         self: RAGSession,
         embedding_session: EmbeddingSession,
-        report: dict[str, object] | None = None,
+        report: dict[str, object],
         cached_chunks: dict[Path, list[Chunk]] | None = None,
         *,
         pdf_ocr_mode: OcrMode = "off",
@@ -5240,34 +4612,39 @@ class RAGSession:
         Parameters
         ----------
         embedding_session: EmbeddingSession
-            Loaded embedding session used for tokenizer-aware chunking and/or
-            index/query embedding.
-        report: dict[str, object] | None, optional
-            Optional existing scan report. None causes a scan using the project
-            profile. Defaults to ``None``.
+            Loaded embedding session, whose tokenizer measures the chunks.
+        report: dict[str, object]
+            Scan report with the selected files.
         cached_chunks: dict[pathlib.Path, list[Chunk]] | None, optional
             Chunks of unchanged files from the saved index, by path; these
             files are not chunked again. Defaults to ``None`` (chunk every
             file).
-        pdf_ocr_mode: {"off", "auto", "force"}, optional
-            Explicit extraction policy. Native reading is the default
-            for standalone calls.
+        pdf_ocr_mode: "off" | "auto" | "force", optional
+            How the text of PDFs is read. Defaults to ``"off"``, which uses
+            only the text in the file.
         pdf_identity: str | None, optional
-            Extraction identity already established by index preparation.
-            None calculates the identity once for a direct source read.
-        on_unreadable: callable | None, optional
-            Observe file-local failures during project ingestion. Defaults
-            to None, preserving strict standalone extraction.
-
-        _expected_hashes: Mapping or None, optional
-            Accepted source digest records from retrieval preparation.
-        _validate_sources: callable or None, optional
-            Check the generation before writing extracted text.
+            Extraction identity that index preparation has calculated.
+            Defaults to ``None``, which calculates it here.
+        on_unreadable: Callable[..., None] | None, optional
+            Receives the path and the error of each file that cannot be read,
+            which is then left out. Defaults to ``None``, which raises the
+            error instead.
+        _expected_hashes: Mapping | None, optional
+            Records with the accepted digest of each file, by path. Defaults
+            to ``None``, which accepts what is read.
+        _validate_sources: Callable[[], None] | None, optional
+            Checks before the extracted text is written that the sources are
+            still the same. Defaults to ``None``.
 
         Returns
         -------
         tuple[list[Chunk], CodeGraph]
             Pair (chunks, code_graph) derived from the selected source files.
+
+        Raises
+        ------
+        SourceViewConflict
+            If a file differs from its accepted digest.
 
         Notes
         -----
@@ -5284,16 +4661,6 @@ class RAGSession:
         """
 
         profile = self.project.profile
-        if report is None:
-            report = scan_repository(
-                self.project.source,
-                extensions=profile.extensions,
-                max_file_bytes=profile.max_file_bytes,
-                exclude_paths=source_scan_exclusions(
-                    self.project.root, self.project.source
-                ),
-            )
-            report = include_explicit_imports(self.project, report)
         cached_chunks = dict(cached_chunks or {})
         selected = list(report.get("selected_files", []))
         use_code_graph = self._behavior_config().code_graph is not False
@@ -5434,10 +4801,9 @@ class RAGSession:
                 else read_repository_files(
                     report,
                     as_code=as_code,
-                    **({"pdf_ocr_mode": pdf_ocr_mode,
-                        "allow_empty_pdfs": True,
-                        "ocr_progress_callback": ocr_progress}
-                       if pdf_ocr_mode != "off" else {}),
+                    pdf_ocr_mode=pdf_ocr_mode,
+                    allow_empty_pdfs=pdf_ocr_mode != "off",
+                    ocr_progress_callback=ocr_progress,
                     progress_callback=read_progress,
                     **reader_options,
                 )
@@ -5645,8 +5011,8 @@ class RAGSession:
         Parameters
         ----------
         embedding_session: EmbeddingSession
-            Loaded embedding session used for tokenizer-aware chunking and/or
-            index/query embedding.
+            Loaded embedding session, whose tokenizer measures the chunks and
+            whose model embeds them.
 
         Returns
         -------
@@ -5659,11 +5025,13 @@ class RAGSession:
         ValueError
             If the embedding model is unavailable, the saved index model
             identity differs, or cached embedding vectors are invalid.
+        SourceViewConflict
+            If the selection or a file changes during the preparation.
 
         Notes
         -----
         The index source state and stored configuration metadata control
-        reuse. Existing vectors are loaded only if the stored bundle is
+        reuse. Saved vectors are loaded only if the stored bundle is
         accepted. A complete selection is checked around preparation;
         reusable settings are published last after the index and state.
         Empty collections keep a current inventory in memory but write no
@@ -5732,26 +5100,32 @@ class RAGSession:
                 data={"path": name},
             )
 
-        snapshot = None
-        if hasattr(self, "_source_snapshot"):
-            snapshot = capture_snapshot(self.project, _selected(self.project))
-            if snapshot.names != tuple(sorted(report["selected_files"])):
-                raise SourceViewConflict("Selection changed; refresh again.")
+        snapshot = capture_snapshot(self.project, _selected(self.project))
+        if snapshot.names != tuple(sorted(report["selected_files"])):
+            raise SourceViewConflict("Selection changed; refresh again.")
 
         def check_snapshot() -> None:
             """Reject a moving selection before accepting index artifacts."""
-            if snapshot is not None:
-                current = open_project(self.project.root)
-                if capture_snapshot(current, _selected(current)) != snapshot:
-                    raise SourceViewConflict(
-                        "Sources changed while indexing; refresh again."
-                    )
-                if not snapshot.reliable:
-                    verify_content(
-                        current, snapshot, current_manifest,
-                        tuple(name for name in current_manifest["files"]
-                              if name not in failures),
-                    )
+            current = open_project(self.project.root)
+            if capture_snapshot(current, _selected(current)) != snapshot:
+                raise SourceViewConflict(
+                    "Sources changed while indexing; refresh again."
+                )
+            if not snapshot.reliable:
+                verify_content(
+                    current, snapshot, current_manifest,
+                    tuple(name for name in current_manifest["files"]
+                          if name not in failures),
+                )
+
+        def accept() -> None:
+            """Take over the description of an index of unchanged sources."""
+            check_snapshot()
+            self._source_snapshot = snapshot
+            self.source_read_failures = tuple(failures.values())
+            self._current_index_source_state = current_manifest
+            self._prepared_index_metadata = expected_metadata
+            self._prepared_source_root = self.project.source.resolve()
 
         current_manifest = build_repository_manifest(
             report, _on_unreadable=unavailable,
@@ -5768,21 +5142,13 @@ class RAGSession:
         state_path = self.project.indexes / "index_source_state.json"
         expected_metadata = self._index_metadata()
         expected_metadata.update(_pdf_index_metadata(
-            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            profile.extensions, profile.ocr_mode,
             report["selected_files"], identity_for=_pdf_text_cache_identity,
         ))
         pdf_mode = expected_metadata.get("pdf_ocr_mode", "off")
         pdf_identity = expected_metadata.get("pdf_ocr_identity")
-        saved_manifest: dict[str, object] | None = None
-        saved_metadata: dict[str, object] | None = None
-        if state_path.is_file():
-            try:
-                value = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(value, dict):
-                    saved_manifest = value
-            except (OSError, json.JSONDecodeError):
-                saved_manifest = None
-
+        saved_metadata = _saved_object(metadata_path)
+        saved_manifest = _saved_object(state_path)
         try:
             changes = compare_repository_manifests(
                 saved_manifest,
@@ -5791,40 +5157,23 @@ class RAGSession:
         except ValueError:
             saved_manifest = None
             changes = compare_repository_manifests(None, current_manifest)
-
-        if snapshot is not None:
-            self._previous_index_source_state = saved_manifest
-        if metadata_path.is_file():
-            try:
-                value = json.loads(metadata_path.read_text(encoding="utf-8"))
-                if isinstance(value, dict):
-                    saved_metadata = value
-            except (OSError, json.JSONDecodeError):
-                saved_metadata = None
+        self._previous_index_source_state = saved_manifest
 
         if not selected_count:
             if failures:
                 _write_text_cache(self.project.indexes, {})
                 metadata_path.unlink(missing_ok=True)
-            self.source_read_failures = tuple(failures.values())
             changes["configuration_changed"] = saved_metadata is None or any(
                 saved_metadata.get(key) != value
                 for key, value in expected_metadata.items()
             )
-            check_snapshot()
-            if snapshot is not None:
-                self._source_snapshot = snapshot
-            result = self._empty_retrieval(changes, current_manifest)
-            self._prepared_index_metadata = expected_metadata
-            self._prepared_source_root = self.project.source.resolve()
-            return result
+            accept()
+            return self._empty_retrieval(changes)
 
         # Bind the saved vectors to the actual loaded model, not merely to
         # its configured ID or directory path. Cache identity on the loaded
         # session so source refreshes do not rehash large local weight files.
-        model_source = getattr(embedding_session, "model_source", None)
-        if not isinstance(model_source, str):
-            raise ValueError("The embedding model source is unavailable.")
+        model_source = embedding_session.model_source
         model_identity = getattr(
             embedding_session, "_retrieval_model_identity", None
         )
@@ -5844,6 +5193,14 @@ class RAGSession:
             self.project.indexes, current_manifest, pdf_identity,
         )
         changes["configuration_changed"] = configuration_changed
+        reusable = (
+            index_path.is_file()
+            and saved_metadata is not None
+            and saved_manifest is not None
+            and not configuration_changed
+            and pdf_cache_current
+            and bool(changes["matches"])
+        )
         self._project_diagnostics().emit(
             "index.check.completed",
             component="rag",
@@ -5855,14 +5212,7 @@ class RAGSession:
                 "expected_metadata": expected_metadata,
                 "saved_metadata": saved_metadata,
                 "changes": changes,
-                "reusable": (
-                    index_path.is_file()
-                    and saved_metadata is not None
-                    and saved_manifest is not None
-                    and not configuration_changed
-                    and pdf_cache_current
-                    and bool(changes["matches"])
-                ),
+                "reusable": reusable,
             },
         )
         self._emit_progress(
@@ -5871,14 +5221,7 @@ class RAGSession:
             "Validating saved index metadata and index source state...",
         )
 
-        if (
-            index_path.is_file()
-            and saved_metadata is not None
-            and saved_manifest is not None
-            and not configuration_changed
-            and pdf_cache_current
-            and bool(changes["matches"])
-        ):
+        if reusable:
             try:
                 self._emit_progress(
                     "loading_index",
@@ -5909,13 +5252,7 @@ class RAGSession:
                     85.0,
                     "Saved retrieval index loaded.",
                 )
-                check_snapshot()
-                if snapshot is not None:
-                    self._source_snapshot = snapshot
-                self.source_read_failures = tuple(failures.values())
-                self._current_index_source_state = current_manifest
-                self._prepared_index_metadata = expected_metadata
-                self._prepared_source_root = self.project.source.resolve()
+                accept()
                 return (
                     list(indexes.semantic.chunks),
                     indexes,
@@ -5991,11 +5328,10 @@ class RAGSession:
             report=report,
             cached_chunks=cached_chunks,
             on_unreadable=unavailable,
-            **({"_expected_hashes": current_manifest["files"],
-                "_validate_sources": check_snapshot}
-               if snapshot is not None else {}),
-            **({"pdf_ocr_mode": pdf_mode, "pdf_identity": pdf_identity}
-               if pdf_mode != "off" else {}),
+            pdf_ocr_mode=pdf_mode,
+            pdf_identity=pdf_identity,
+            _expected_hashes=current_manifest["files"],
+            _validate_sources=check_snapshot,
         )
         if failures:
             # Keep the semantic selection, but do not grant a verified raw
@@ -6014,14 +5350,8 @@ class RAGSession:
         if not chunks:
             if failures:
                 metadata_path.unlink(missing_ok=True)
-            self.source_read_failures = tuple(failures.values())
-            check_snapshot()
-            if snapshot is not None:
-                self._source_snapshot = snapshot
-            result = self._empty_retrieval(changes, current_manifest)
-            self._prepared_index_metadata = expected_metadata
-            self._prepared_source_root = self.project.source.resolve()
-            return result
+            accept()
+            return self._empty_retrieval(changes)
         # A chunk is embedded unless an identical saved chunk has a vector.
         pending_chunks = [
             chunk
@@ -6176,19 +5506,12 @@ class RAGSession:
             85.0,
             "Retrieval index saved.",
         )
-        check_snapshot()
-        if snapshot is not None:
-            self._source_snapshot = snapshot
-        self.source_read_failures = tuple(failures.values())
-        self._current_index_source_state = current_manifest
-        self._prepared_index_metadata = expected_metadata
-        self._prepared_source_root = self.project.source.resolve()
+        accept()
         return chunks, indexes, "rebuilt", changes
 
     def _empty_retrieval(
         self,
         changes: dict[str, object],
-        manifest: dict[str, object],
     ) -> tuple[list[Chunk], PersistentIndexes, str, dict[str, object]]:
         """Represent an empty source collection without persisting an index.
 
@@ -6196,8 +5519,6 @@ class RAGSession:
         ----------
         changes: dict[str, object]
             Source and configuration changes detected by the current scan.
-        manifest: dict[str, object]
-            Current source inventory, retained in memory for tool coverage.
 
         Returns
         -------
@@ -6213,7 +5534,6 @@ class RAGSession:
 
         """
 
-        self._current_index_source_state = manifest
         indexes = PersistentIndexes(
             fingerprint="",
             semantic=SemanticIndex((), ()),
@@ -6225,7 +5545,7 @@ class RAGSession:
             component="rag",
             data={
                 "chunk_count": 0, "changes": changes,
-                "source_manifest": manifest,
+                "source_manifest": self._current_index_source_state,
             },
         )
         self._emit_progress(
@@ -6246,12 +5566,10 @@ class RAGSession:
 
         """
         data = {
-            "state": getattr(self, "_current_index_source_state", None),
-            "settings": getattr(self, "_prepared_index_metadata", None),
+            "state": self._current_index_source_state,
+            "settings": self._prepared_index_metadata,
             "fingerprint": self.indexes.fingerprint,
-            "embedding_model": getattr(
-                self.indexes, "embedding_model_identity", None
-            ),
+            "embedding_model": self.indexes.embedding_model_identity,
         }
         return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"))
                       .encode("utf-8")).hexdigest()
@@ -6276,8 +5594,8 @@ class RAGSession:
 
         return _pdf_ocr_summary(
             self.project.indexes,
-            getattr(self, "_current_index_source_state", None) or {},
-            getattr(self, "_prepared_index_metadata", None) or {},
+            self._current_index_source_state or {},
+            self._prepared_index_metadata or {},
         )
 
     def _cached_pdf_source(
@@ -6312,7 +5630,7 @@ class RAGSession:
         try:
             return _cached_pdf_source(
                 self.project.indexes,
-                getattr(self, "_prepared_index_metadata", None) or {},
+                self._prepared_index_metadata or {},
                 path, digest,
             )
         except ValueError as error:
@@ -6331,12 +5649,12 @@ class RAGSession:
             Cause of the external synchronization.
         organization: SourceLifecycleResult
             Semantic reconciliation outcome.
-        before: Mapping or None, optional
-            Previously accepted index source state. Defaults to None.
-        changes: Mapping or None, optional
-            Detected physical source changes. Defaults to None.
-        semantic_before: SourceManifestSnapshot or None, optional
-            Previous semantic manifest identity. Defaults to None.
+        before: Mapping | None, optional
+            Index source state before the change. Defaults to ``None``.
+        changes: Mapping | None, optional
+            Detected physical source changes. Defaults to ``None``.
+        semantic_before: SourceManifestSnapshot | None, optional
+            Roles and links before the change. Defaults to ``None``.
 
         """
         inspection = organization.inspection
@@ -6346,9 +5664,7 @@ class RAGSession:
                 "reason": reason, "semantic_changed": organization.changed,
                 "error": organization.error,
                 "previous_source_state": before,
-                "source_state": getattr(
-                    self, "_current_index_source_state", None,
-                ),
+                "source_state": self._current_index_source_state,
                 "changes": changes,
                 "previous_semantic_revision": (
                     semantic_before.manifest.revision
@@ -6377,28 +5693,38 @@ class RAGSession:
 
         Parameters
         ----------
-        on_organization: callable or None, optional
-            Observer of the semantic lifecycle result. Defaults to None.
+        on_organization: Callable[..., None] | None, optional
+            Receives the ``SourceLifecycleResult`` of a refresh. Defaults to
+            ``None``.
 
         Returns
         -------
-        SourceLifecycleResult or None
+        SourceLifecycleResult | None
             Refresh outcome, or None when no refresh was needed.
+
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+        SourceViewConflict
+            If the sources cannot be checked or refreshed, or if settings
+            that need a reopened project changed.
+        TypeError
+            If ``on_organization`` is not callable.
 
         Notes
         -----
-        The unchanged path performs a metadata-only scan. File bytes used
-        as evidence are checked independently against the accepted hashes.
-        A failed refresh never authorizes the previously loaded generation.
+        If nothing changed, only the metadata of the files is read. File
+        bytes used as evidence are checked independently against the accepted
+        hashes. After a failed refresh the loaded indexes are not used until
+        one succeeds.
 
         """
         if on_organization is not None and not callable(on_organization):
             raise TypeError("on_organization must be callable or None.")
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return None
         if self._closed:
             raise RuntimeError("This RAG session is closed.")
+        snapshot = self._source_snapshot
         # Each new operation verifies the content again from scratch.
         self._content_verified = None
         try:
@@ -6461,7 +5787,15 @@ class RAGSession:
             ) from error
 
     def _validate_index_behavior(self) -> None:
-        """Reject a live change to settings that determine indexed text."""
+        """Reject a live change to settings that determine indexed text.
+
+        Raises
+        ------
+        SourceViewConflict
+            If the code graph, the reading of HTML or the document headers
+            would be different now.
+
+        """
         prepared = self._prepared_index_metadata
         current = self._index_metadata()
         keys = (
@@ -6474,10 +5808,16 @@ class RAGSession:
             )
 
     def _validate_source_snapshot(self) -> None:
-        """Ensure the physical selection has not changed since preparation."""
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return
+        """Ensure the physical selection has not changed since preparation.
+
+        Raises
+        ------
+        SourceViewConflict
+            If files, their selection or index settings changed, or if they
+            cannot be checked.
+
+        """
+        snapshot = self._source_snapshot
         try:
             project = open_project(self.project.root)
             current = capture_snapshot(project, _selected(project))
@@ -6491,7 +5831,7 @@ class RAGSession:
                 # at intermediate checkpoints only. Publication boundaries
                 # invalidate that check; outside an answer every check hashes
                 # the accepted files again.
-                scoped = getattr(self, "_content_scope", False)
+                scoped = self._content_scope
                 key = self._content_key(snapshot)
                 if not scoped or self._content_verified != key:
                     verify_content(
@@ -6542,17 +5882,20 @@ class RAGSession:
         paths: Iterable[pathlib.Path]
             Evidence operands that can be used by the current operation.
 
+        Raises
+        ------
+        SourceViewConflict
+            If the bytes of a file are not those that were indexed.
+
         """
-        snapshot = getattr(self, "_source_snapshot", None)
-        if snapshot is None:
-            return
+        snapshot = self._source_snapshot
         self._validate_source_snapshot()
         verified = self._verified_source_paths
         names = {path.as_posix() for path in paths}
         if verified is not None:
             names -= verified
         if (not snapshot.reliable
-                and getattr(self, "_content_scope", False)
+                and self._content_scope
                 and self._content_verified == self._content_key(snapshot)):
             # The operation's full pass already hashed every accepted file
             # under these stamps. Unaccepted names are still checked below.
@@ -6584,6 +5927,12 @@ class RAGSession:
         result: ToolResult
             Registry-validated evidence dictionaries and summary.
 
+        Raises
+        ------
+        SourceViewConflict
+            If an excerpt is neither that of the earlier turn nor from the
+            sources as they are indexed.
+
         Notes
         -----
         Only the two built-in historical-result tools may return explicitly
@@ -6592,9 +5941,6 @@ class RAGSession:
         evidence must refer to the current accepted source bytes.
 
         """
-        if getattr(self, "_source_snapshot", None) is None:
-            return
-
         historical = ()
         if use.name == "show_source":
             historical = result.summary.get("historical_passages", ())
@@ -6642,15 +5988,22 @@ class RAGSession:
         ----------
         committed_messages: list[dict]
             Previous committed model history, restored on source conflicts.
-        verified: tuple or None, optional
+        verified: tuple | None, optional
             Content check made by the synchronization immediately before
             this operation, as returned by ``_content_key``. Defaults to
-            None, which verifies the content again.
+            ``None``, which verifies the content again.
+
+        Yields
+        ------
+        None
+            Control while the answer is written.
+
+        Raises
+        ------
+        SourceViewConflict
+            If another operation is active, or the sources change.
 
         """
-        if getattr(self, "_source_snapshot", None) is None:
-            yield
-            return
         if self._frozen_source_state is not None:
             raise SourceViewConflict("Another source operation is active.")
         # A content check is reused only within this operation.
@@ -6682,10 +6035,15 @@ class RAGSession:
         rehash: bool, optional
             Recheck accepted bytes when change timestamps are unreliable.
             Use immediately before publishing durable results. Defaults
-            to False for intermediate checkpoints.
+            to ``False`` for intermediate checkpoints.
+
+        Raises
+        ------
+        SourceViewConflict
+            If the sources are not those with which the operation began.
 
         """
-        frozen = getattr(self, "_frozen_source_state", None)
+        frozen = self._frozen_source_state
         if frozen is not None and rehash:
             self._content_verified = None
         if frozen is not None and self._source_operation_state() != frozen:
@@ -6710,7 +6068,7 @@ class RAGSession:
             If the loaded index and current source binding disagree.
 
         """
-        if getattr(self, "_source_refresh_failed", False):
+        if self._source_refresh_failed:
             raise SourceViewConflict("Source refresh required; retry.")
         self._validate_source_snapshot()
         validate_project_sources(self.project.root, self.project.source)
@@ -6719,20 +6077,14 @@ class RAGSession:
             raise SourceViewConflict("Saved source root is inconsistent.")
         binding = inspection.source_root
         source = (self.project.root / binding.path).resolve()
-        if source != getattr(self, "_prepared_source_root",
-                             self.project.source.resolve()):
+        if source != self._prepared_source_root:
             raise SourceViewConflict("Source root changed; refresh sources.")
-        state = getattr(self, "_current_index_source_state", None)
-        if not isinstance(state, Mapping):
-            raise SourceViewConflict(
-                "No captured index state; refresh sources."
-            )
         inventory = capture_source_inventory(
-            inspection, state, {chunk.path for chunk in self.chunks},
-            self._index_generation(),
+            inspection, self._current_index_source_state,
+            {chunk.path for chunk in self.chunks}, self._index_generation(),
         )
         result = inspection, inventory
-        frozen = getattr(self, "_frozen_source_state", None)
+        frozen = self._frozen_source_state
         if frozen is not None and result != frozen:
             raise SourceViewConflict(
                 "Source organization changed; restart the operation."
@@ -6796,7 +6148,7 @@ class RAGSession:
 
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,
-        *, compare: bool = False, route_scope: bool = False,
+        *, route_scope: bool = False,
         record: dict[str, object] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
@@ -6807,15 +6159,14 @@ class RAGSession:
             Current question, retrieval text and related turns.
         intent: Intent
             Effective ordinary-intent retrieval settings.
-        compare: bool, optional
-            Existing caller hint for source-first coverage. Documentary
-            scope is determined by the request, not this hint.
         route_scope: bool, optional
-            Use the existing document-scope router for search. Document
-            reading and reuse need no additional model call. Defaults to
-            False.
-        record: dict, optional
+            Let the router model resolve what the words of the request leave
+            open, and search the project if a comparison names only one
+            document. Only a search needs it, not reading a document or
+            reusing evidence. Defaults to ``False``.
+        record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
+            Defaults to ``None``.
 
         Returns
         -------
@@ -6838,6 +6189,7 @@ class RAGSession:
             request, self._ask_router, known, selected=selected,
             cards=self._card_metadata(view=project_view),
             authors=not intent.prefer_source_code, route=route_scope,
+            widen=route_scope,
         )
         if record is not None:
             record["source_resolution"] = resolution.record(
@@ -6872,7 +6224,7 @@ class RAGSession:
         -------
         list[ConversationTurn]
             Temporary copies containing only current, authorized evidence.
-            Old records without source-content identity are not reused.
+            Evidence without a recorded digest of its source is left out.
             Only a unique exact indexed passage with matching recorded
             provenance and verified source identity is eligible. Saved
             turns are unchanged; missing provenance is never reconstructed.
@@ -6924,44 +6276,360 @@ class RAGSession:
             copies.append(replace(turn, evidence=tuple(retained)))
         return copies
 
+    def _search_evidence(
+        self: RAGSession,
+        question: str,
+        search_text: str,
+        *,
+        intent: Intent,
+        decision: RouteDecision,
+        view: SourceView,
+        all_sources: bool,
+        read_further: bool,
+        excluded_turn_ids: frozenset[int],
+        turn_id: str,
+        report_phase: Callable[..., None],
+        parameters: dict[str, object],
+    ) -> _FoundEvidence:
+        """Search the sources for an answer, and add what earlier ones cited.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        search_text: str
+            Words to search with: the question, with those of the turns that
+            it points back to.
+        intent: Intent
+            Intent with its strategy and limits.
+        decision: RouteDecision
+            Route of the question, with the turns to which it is related.
+        view: SourceView
+            Sources that the answer may use. The documents that the question
+            names, or that the earlier turns discussed, limit the search.
+        all_sources: bool
+            Whether the question asks about every source.
+        read_further: bool
+            Whether the answering model may be asked if the passages are
+            enough, to read further down the ranking.
+        excluded_turn_ids: frozenset[int]
+            Numbers of the turns whose evidence is not used.
+        turn_id: str
+            Turn for the trace events.
+        report_phase: Callable[..., None]
+            Receives the progress of the answer.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. What the
+            search has done is added.
+
+        Returns
+        -------
+        _FoundEvidence
+            Passages with the notices about what they do not cover.
+
+        """
+
+        if search_text != question:
+            parameters["retrieval_query"] = search_text
+        report_phase(ANSWER_PHASE_RETRIEVING, message="Retrieving evidence")
+        limits = None
+        details: dict[str, object] = {}
+        if intent.retrieval_strategy == RETRIEVAL_STRATEGY_SOURCE_FIRST:
+            limits = intent.source_limits()
+            if all_sources:
+                limits = replace(limits, coverage=COVERAGE_EXHAUSTIVE)
+        search = partial(
+            self._retrieve,
+            search_text,
+            trace_turn_id=turn_id,
+            status_callback=lambda message: report_phase(
+                ANSWER_PHASE_RETRIEVING, message=message
+            ),
+            view=view,
+            prefer_source_code=intent.prefer_source_code,
+            source_limits=limits,
+            # One matched document is not enough for a comparison: the other
+            # one may be unresolved. Wording tells it, not a model.
+            compare=bool(
+                intent.intent_id == "compare_sources"
+                or _CHOICE.COMPARES.search(question)
+                or _CHOICE.SEVERAL_DOCUMENTS.search(question)
+            ),
+            source_report=details,
+            # Shared by the first and the wider searches.
+            _query_vectors={},
+        )
+        page = parameters["retrieval_count"]
+        evidence = search(page)
+        # The answer may rank just below the first page. When the answering
+        # model says the passages found do not answer, read further down the
+        # same ranking of the user's words.
+        searches = 0
+        # Source-first already uses its complete source and passage budget,
+        # so asking for more results cannot help. Hybrid searches can widen
+        # within a separate hard cap.
+        while (
+            read_further
+            and limits is None
+            and searches < _EXTRA_SEARCHES
+            and evidence
+        ):
+            next_count = min(
+                page * (searches + 2), max(page, _MAX_EXPANDED_RESULTS),
+            )
+            if next_count <= page * (searches + 1):
+                break
+            if passages_answer(
+                question,
+                [_located_text(item) for item in evidence],
+                self._ask_check,
+                max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
+            ) is not False:
+                break
+            searches += 1
+            report_phase(ANSWER_PHASE_RETRIEVING, message="Searching further")
+            wider = search(next_count)
+            self.trace.emit(
+                "retrieval.search_again",
+                component="rag",
+                data={
+                    "round": searches,
+                    "retrieval_count": next_count,
+                    "evidence_count": len(wider),
+                },
+                turn_id=turn_id,
+            )
+            if len(wider) <= len(evidence):
+                break  # The ranking has nothing further to add.
+            evidence = wider
+        if searches:
+            parameters["extra_searches"] = searches
+        found = len(evidence)
+        related_turns = [
+            number
+            for number in decision.related_turn_ids
+            if 0 < number <= len(self.turns)
+            and number not in excluded_turn_ids
+        ]
+        if (
+            intent.include_related_evidence
+            and related_turns
+            and not decision.another_way
+        ):
+            # Follow-ups keep the sources their earlier answers cited,
+            # whatever intent the router chose.
+            earlier = self._current_evidence_turns(
+                [self.turns[number - 1] for number in related_turns], view,
+            )
+            grouped = view.operation.policy.grouped
+            if grouped:
+                members = {
+                    path for group in _selected_groups(
+                        view, details.get("selected_sources", ()))
+                    for path in group.evidence
+                }
+                earlier = [replace(turn, evidence=tuple(
+                    item for item in turn.evidence if item.path in members
+                )) for turn in earlier]
+            evidence = _add_related_evidence(
+                evidence, earlier, exact_identity=grouped,
+            )
+            parameters["related_evidence_count"] = len(evidence) - found
+            parameters["evidence_from_turns"] = related_turns
+        result = _FoundEvidence(evidence) if limits is None else (
+            self._limit_evidence(
+                question, evidence, limits, details,
+                view=view,
+                is_report=intent.intent_id == "report_generation",
+                turn_id=turn_id,
+                parameters=parameters,
+            ))
+        report_phase(
+            ANSWER_PHASE_EVIDENCE_READY,
+            message=f"{found} references found",
+            evidence_count=len(result.evidence),
+            related_count=len(result.evidence) - found,
+        )
+        return result
+
+    def _limit_evidence(
+        self: RAGSession,
+        question: str,
+        evidence: tuple[Evidence, ...],
+        limits: EvidenceLimits,
+        details: Mapping[str, object],
+        *,
+        view: SourceView,
+        is_report: bool,
+        turn_id: str,
+        parameters: dict[str, object],
+    ) -> _FoundEvidence:
+        """Keep the evidence within its limits, and tell what is not covered.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        evidence: tuple[Evidence, ...]
+            Passages of the search and of related turns.
+        limits: EvidenceLimits
+            Final limits: neither the expansion of the context nor related
+            turns can exceed them.
+        details: Mapping[str, object]
+            What the search tells about the sources that it has considered
+            and selected, and about the limits that it has met.
+        view: SourceView
+            Sources that the answer may use.
+        is_report: bool
+            Whether the answer is a report, which must not claim that it
+            lists everything in the sources if passages were left out.
+        turn_id: str
+            Turn for the trace events.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. The limits
+            and the coverage are added.
+
+        Returns
+        -------
+        _FoundEvidence
+            Passages within the limits, numbered from one.
+
+        """
+
+        chosen_sources = tuple(details.get("selected_sources", ()))
+        grouped = view.operation.policy.grouped
+        groups = _selected_groups(view, chosen_sources) if grouped else ()
+        limited = (
+            allocate_group_evidence(evidence, limits, groups)
+            if grouped else allocate_evidence(
+                evidence, limits, priority_sources=chosen_sources,
+            )
+        )
+        evidence = tuple(
+            replace(item, citation=index)
+            for index, item in enumerate(limited.items, 1)
+        )
+        # Exhaustive mode means *all requested sources*, not merely those
+        # retained by the source-count cap.
+        if limits.coverage != COVERAGE_EXHAUSTIVE:
+            requested = tuple(dict.fromkeys(
+                (*view.operation.scope.paths, *chosen_sources)
+            ))
+        elif grouped:
+            requested = tuple(group.anchor for group in view.groups)
+        else:
+            requested = rank_members(view)
+        # A source omitted before passage selection must still be attributed
+        # to the limit that excluded it.
+        source_hits: list[str] = []
+        if len(details.get("candidate_sources", ())) > len(chosen_sources):
+            if len(chosen_sources) >= limits.max_sources:
+                source_hits.append("sources")
+            if not grouped and len(chosen_sources) >= limits.max_passages:
+                source_hits.append("passages")
+        hits = tuple(dict.fromkeys((
+            *details.get("budget_limits_hit", ()), *source_hits,
+            *limited.limits_hit,
+        )))
+        answer_groups: tuple[SourceGroupCoverage, ...] = ()
+        if grouped:
+            coverage, answer_groups = grouped_coverage_report(
+                view, evidence, groups, requested,
+                mode=limits.coverage, limits_hit=hits,
+            )
+            represented = coverage["represented_anchors"]
+        else:
+            indexed = {item.path for item in self.chunks}
+            coverage = coverage_report(
+                requested, evidence, mode=limits.coverage,
+                unavailable=tuple(
+                    path for path in requested if path not in indexed
+                ),
+                limits_hit=hits,
+            )
+            represented = len({item.path for item in evidence})
+        specified = requested_source_count(question)
+        if specified:
+            coverage["specified_source_count"] = specified
+            coverage["specified_count_met"] = represented >= specified
+        parameters["coverage"] = coverage
+        parameters["evidence_limits"] = asdict(limits)
+        self.trace.emit(
+            "retrieval.coverage",
+            component="retrieval",
+            data=coverage,
+            turn_id=turn_id,
+        )
+        notice = ""
+        incomplete = (limits.coverage == COVERAGE_EXHAUSTIVE
+                      and not coverage["complete"])
+        if grouped and (coverage["missing_anchors"] or incomplete):
+            missing = coverage["missing_anchors"]
+            if missing:
+                notice = _TEXTS.GROUPS_INCOMPLETE.format(
+                    represented=represented,
+                    requested=coverage["requested_groups"])
+            if set(coverage["missing_sources"]).difference(missing):
+                notice = f"{notice} {_TEXTS.PARTS_OMITTED}".lstrip()
+        elif incomplete:
+            notice = _TEXTS.SOURCES_INCOMPLETE.format(
+                represented=coverage["represented_sources"],
+                requested=coverage["requested_sources"])
+            if coverage["unindexed_sources"]:
+                notice += f" {_TEXTS.WITHOUT_TEXT}"
+        if specified and not coverage["specified_count_met"]:
+            shortfall = _TEXTS.FEWER_SOURCES.format(
+                specified=specified, represented=represented)
+            if notice:
+                notice += " " + shortfall
+            else:
+                notice = _TEXTS.INCOMPLETE.format(
+                    what=shortfall[0].lower() + shortfall[1:])
+        guidance = ""
+        # A file-level coverage count does not establish an exhaustive
+        # inventory of the entities inside it.
+        if is_report and {"passages", "tokens"}.intersection(
+                coverage["limits_hit"]):
+            notice = " ".join(filter(None, (notice, _TEXTS.CONTENT_LIMITED)))
+            guidance = (
+                f"{_TEXTS.CONTENT_LIMITED} Report only the represented items "
+                "and do not claim complete coverage."
+            )
+        return _FoundEvidence(evidence, answer_groups, notice, guidance)
+
     def _retrieve(
         self: RAGSession,
         question: str,
         retrieval_count: int | None = None,
         *,
+        view: SourceView,
         trace_turn_id: str | None = None,
         status_callback: Callable[[str], None] | None = None,
-        scope: Sequence[Path] = (),
         prefer_source_code: bool = False,
-        source_first: tuple[int, bool] | None = None,
         source_limits: EvidenceLimits | None = None,
+        compare: bool = False,
         source_report: dict[str, object] | None = None,
         card_kinds: tuple[str, ...] = (),
-        include_bibliographies: bool | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
-        view: SourceView | None = None,
-        scope_mode: ScopeMode,
     ) -> tuple[Evidence, ...]:
         """Run hybrid retrieval and deterministic context expansion.
 
         Parameters
         ----------
         question: str
-            User question supplied to query formatting or evidence retrieval.
+            Text to search with.
         retrieval_count: int | None, optional
-            Optional positive initial retrieval-result count; None uses the
-            project profile. Explicit context expansion may produce more
-            evidence. Defaults to ``None``.
+            Positive number of initial results. Explicit context expansion
+            may produce more evidence. Defaults to ``None``, which uses the
+            project profile.
+        view: SourceView
+            Frozen operation. Only its ranked physical members participate,
+            and the documents that a preferred scope names come first.
         trace_turn_id: str | None, optional
-            Optional identifier associating trace events with one conversation
-            turn. Defaults to ``None``.
+            Turn for the trace events. Defaults to ``None``.
         status_callback: Callable[[str], None] | None, optional
             Receives a short message before and after each search step, for
             progress display. Defaults to ``None``.
-        scope: Sequence[pathlib.Path], optional
-            Explicit operands of the normalized scope. Preferred operands
-            are ranked first; restricted operands limit physical membership
-            when no resolved view is supplied. Defaults to ``()``.
         prefer_source_code: bool, optional
             Let each channel rank ``SOURCE_SEARCH_DEPTH`` times deeper and
             keep its best source-code results (``prefer_source_results``),
@@ -6970,30 +6638,21 @@ class RAGSession:
             ``demote_documentation``) and keep ``SOURCE_SEARCH_RESULTS``
             fused results (at least the retrieval count). Defaults to
             ``False``.
-        source_first: tuple[int, bool] | None, optional
-            Activate the independent four-channel source ranking. The tuple
-            supplies the maximum selected sources and whether a named source
-            can be compared with others. ``None`` preserves the existing
-            hybrid retrieval. Defaults to ``None``.
-
         source_limits: EvidenceLimits | None, optional
-            Source-first hard evidence limits. None preserves the original
-            source-first behavior for direct callers without evidence limits.
+            Rank sources first, with four independent channels, and keep the
+            evidence within these limits instead of ``retrieval_count``.
+            Defaults to ``None``, which ranks passages without selecting
+            sources.
+        compare: bool, optional
+            Whether a source-first search looks for at least two relevant
+            sources. Defaults to ``False``.
         source_report: dict[str, object] | None, optional
-            Optional mutable output for selected and available source paths
-            and evidence-budget diagnostics. Defaults to ``None``.
+            Optional mutable output of a source-first search for selected and
+            available source paths and evidence-budget diagnostics. Defaults
+            to ``None``.
         card_kinds: tuple[str, ...], optional
             Only these card kinds participate in source-first discovery.
             Empty permits every kind. Defaults to ``()``.
-        include_bibliographies: bool | None, optional
-            Source-first bibliography lookup policy. None recognizes an
-            explicit bibliography query or scope; False excludes containers
-            from independent-document discovery. Defaults to None.
-        view: SourceView | None, optional
-            Frozen operation. Only its ranked physical members participate.
-        scope_mode: ScopeMode
-            Normalized project, preferred or restricted mode. A resolved
-            view supplies the authoritative scope and physical membership.
         _query_vectors: dict[str, list[float]] | None, optional
             Request-local cache of embeddings for repeated retrieval of
             the exact same formatted question. Never persisted or reused
@@ -7005,15 +6664,22 @@ class RAGSession:
             Evidence tuple numbered from one after rank fusion and context
             expansion.
 
+        Raises
+        ------
+        SourceViewConflict
+            If the sources or indexes are not those of the view.
+        ValueError
+            If a grouped view is searched without limits.
+
         Notes
         -----
         Semantic search receives the configured query format, while lexical
         and code searches use the raw question. Source-first evidence limits
-        apply after expansion; other strategies keep their prior expansion
-        behavior. Trace details use previews and evidence keeps full text.
+        apply after expansion. Trace details use previews and evidence keeps
+        full text.
 
-        The semantic loop already scores every eligible chunk. Retain that
-        ranking for source selection and related-passage scoring. Preferred
+        The semantic search scores every eligible chunk. Its ranking also
+        serves source selection and related-passage scoring. Preferred
         scopes rank eligible passages before prioritizing their operands;
         restricted scopes rank only authorized physical members. Query
         scores are local to this call and are never reused across different
@@ -7035,74 +6701,30 @@ class RAGSession:
             if status_callback is not None:
                 status_callback(message)
 
-        if scope_mode not in ("project", "preferred", "restricted"):
-            raise ValueError("Unknown source scope mode.")
-        if source_first is not None and (
-            type(source_first) is not tuple
-            or len(source_first) != 2
-            or type(source_first[0]) is not int
-            or source_first[0] < 1
-            or type(source_first[1]) is not bool
-        ):
-            raise ValueError("Invalid source_first retrieval settings.")
-        if source_limits is not None and source_first is None:
-            raise ValueError("Source limits require source_first retrieval.")
-        if card_kinds and source_first is None:
-            raise ValueError("Card filters require source_first retrieval.")
-        grouped = view is not None and view.operation.policy.grouped
-        if grouped and (source_first is None or source_limits is None):
+        grouped = view.operation.policy.grouped
+        if grouped and source_limits is None:
             raise ValueError("Grouped retrieval requires source_first limits.")
-        allowed = None
-        if view is not None:
-            self._check_index_generation(view)
-            scope_mode = view.operation.scope.mode
-            scope = view.operation.scope.paths
-            allowed = frozenset(rank_members(view))
-            # An explicit lookup view is authoritative over lexical cues.
-            include_bibliographies = view.operation.policy.purpose == "lookup"
-        elif scope_mode == "restricted":
-            allowed = frozenset(scope)
-        if grouped and not any(
-            chunk.path in allowed for chunk in self.chunks
-        ):
+        self._check_index_generation(view)
+        scope = view.operation.scope.paths
+        # Only a lookup has bibliographies among its members.
+        allowed = frozenset(rank_members(view))
+        indexed = any(chunk.path in allowed for chunk in self.chunks)
+        if grouped and not indexed:
             # Named/unindexed anchors and exhaustive membership remain
             # visible without embedding a query against an empty index.
-            self._source_passages(
-                (), (), (), (), count=source_limits.max_passages,
-                max_sources=source_limits.max_sources,
-                compare=source_first[1], scope=scope,
+            _, details = self._source_passages(
+                (), (), (), (), view=view, limits=source_limits,
+                compare=compare, requested=requested_source_count(question),
                 trace_turn_id=trace_turn_id,
-                per_source=source_limits.passages_per_source,
-                metadata=source_report,
-                exhaustive=source_limits.coverage == COVERAGE_EXHAUSTIVE,
-                requested=requested_source_count(question),
-                view=view,
             )
+            if source_report is not None:
+                source_report.update(details)
             report("No indexed group evidence; skipping retrieval")
             return ()
-        if not self.chunks or allowed == frozenset():
+        if not self.chunks or not allowed:
             report("No indexed source passages; skipping retrieval")
             return ()
-        # Keep bibliography lookup distinct from independent discovery.
-        # Filter complete rankings before their channel positions or limits.
-        if include_bibliographies is None:
-            include_bibliographies = bibliography_lookup(question, scope)
-        exclude_bibliographies = (
-            not include_bibliographies
-            and (source_first is not None or paper_request(question))
-        )
-        if exclude_bibliographies and allowed is not None:
-            allowed = frozenset(path for path in allowed
-                                if document_candidate(path))
-        if exclude_bibliographies and (
-            (scope and not any(document_candidate(path) for path in scope))
-            or not any(document_candidate(chunk.path) for chunk in self.chunks)
-        ):
-            report("No eligible independent documents; skipping retrieval")
-            return ()
-        if allowed is not None and not any(
-            chunk.path in allowed for chunk in self.chunks
-        ):
+        if not indexed:
             report("No indexed passages in the source scope")
             return ()
         scoped = scoped_indexes(
@@ -7110,19 +6732,17 @@ class RAGSession:
             self.indexes.code_graph, allowed,
         )
         chunks, graph = scoped.chunks, scoped.code_graph
-        card_paths = {chunk.path for chunk in chunks
-                      if document_candidate(chunk.path)}
-        if view is not None:
-            card_paths.intersection_update(view.candidates)
+        card_paths = frozenset(chunk.path for chunk in chunks).intersection(
+            view.candidates)
         # Preferred operands are prioritized only after all eligible
         # channels have had a chance to contribute their ranks.
-        preferred = scope_mode == "preferred" and bool(scope)
+        preferred = view.operation.scope.mode == "preferred"
         count = retrieval_count or self.project.profile.retrieval_count
         if source_limits is not None:
             count = source_limits.max_passages
         report("Formatting the search query")
         query_text = self._format_query(question)
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         query_data: dict[str, object] = {
             "query_format": self.project.profile.query_format,
             "retrieval_count": count,
@@ -7141,23 +6761,30 @@ class RAGSession:
         # keeps its best source-code results (``prefer_source_results``).
         depth = count * SOURCE_SEARCH_DEPTH if prefer_source_code else count
         depth = max(depth, count)
+        # Preferred documents and the selection of sources need all ranks.
+        complete = max(depth, len(chunks))
+        ranked = complete if source_limits is not None or preferred else depth
 
-        def keep(results: list) -> list:
+        def keep(results: Sequence) -> list:
             """Keep a channel's results for fusion.
 
             Parameters
             ----------
-            results: list
-                One channel's results, ranked to ``depth``.
+            results: Sequence
+                One channel's results, best first.
 
             Returns
             -------
             list
-                Its best source-code results and overall best few when the
-                intent prefers source code; otherwise the results.
+                Everything if documents are preferred, otherwise the first
+                ``depth`` results. Of these, its best source-code results and
+                overall best few when the intent prefers source code.
 
             """
 
+            if preferred:
+                return list(results)
+            results = results[:depth]
             if depth == count:
                 return results
             return prefer_source_results(results, question, count)
@@ -7168,54 +6795,20 @@ class RAGSession:
             turn_id=trace_turn_id,
         ):
             report("Embedding the query and running semantic search")
-            # Source-card ranking reuses the semantic query embedding.
-            vector_index = getattr(self, "source_card_vectors", None)
-            query_vector = (
-                _query_vectors.get(query_text)
-                if _query_vectors is not None
-                else None
-            )
-            has_source_cards = isinstance(
-                vector_index, SourceCardVectorIndex
-            ) and any(
-                entry.path in card_paths
-                and (not card_kinds or entry.kind in card_kinds)
-                for entry in vector_index.records
-            )
-            if query_vector is None and (
-                _query_vectors is not None
-                or (source_first is not None and has_source_cards)
-            ):
-                query_vector = (
-                    self.embedding_session.embed_query(query_text)
-                    if trace_turn_id is None
-                    else self.embedding_session.embed_query(
-                        query_text, trace_turn_id=trace_turn_id
-                    )
-                )
-                if _query_vectors is not None:
-                    _query_vectors[query_text] = query_vector
+            # The source cards are ranked with the same embedding.
+            query_vector = self._query_vector(
+                query_text, trace_turn_id, _query_vectors)
             # Retain complete eligible semantic scores for source selection
             # and context expansion, without embedding the query again.
             semantic_results = semantic_search(
                 scoped.semantic,
                 query_text,
                 self.embedding_session,
-                count=max(depth, len(chunks)),
+                count=complete,
                 trace_turn_id=trace_turn_id,
-                **(
-                    {"query_vector": query_vector}
-                    if query_vector is not None
-                    else {}
-                ),
+                query_vector=query_vector,
             )
-            if exclude_bibliographies:
-                semantic_results = [
-                    item for item in semantic_results
-                    if document_candidate(item.chunk.path)
-                ]
-            semantic = (list(semantic_results) if preferred
-                        else keep(semantic_results[:depth]))
+            semantic = keep(semantic_results)
         trace.emit(
             "retrieval.semantic.ranked",
             component="retrieval",
@@ -7233,22 +6826,9 @@ class RAGSession:
         ):
             report("Running lexical search")
             lexical_results = lexical_search(
-                scoped.lexical,
-                question,
-                count=(
-                    max(depth, len(chunks))
-                    if (source_first is not None or exclude_bibliographies
-                        or preferred)
-                    else depth
-                ),
+                scoped.lexical, question, count=ranked,
             )
-            if exclude_bibliographies:
-                lexical_results = [
-                    item for item in lexical_results
-                    if document_candidate(item.chunk.path)
-                ]
-            lexical = (list(lexical_results) if preferred
-                        else keep(lexical_results[:depth]))
+            lexical = keep(lexical_results)
         trace.emit(
             "retrieval.lexical.ranked",
             component="retrieval",
@@ -7278,23 +6858,9 @@ class RAGSession:
             else:
                 report("Searching relationships between source entities")
                 code_results = code_search(
-                    graph,
-                    chunks,
-                    question,
-                    count=(
-                        max(depth, len(chunks))
-                        if (source_first is not None or exclude_bibliographies
-                        or preferred)
-                        else depth
-                    ),
+                    graph, chunks, question, count=ranked,
                 )
-                if exclude_bibliographies:
-                    code_results = [
-                        item for item in code_results
-                        if document_candidate(item.chunk.path)
-                    ]
-                code = (list(code_results) if preferred
-                        else keep(code_results[:depth]))
+                code = keep(code_results)
                 report("Relationship search ranked " f"{len(code)} results")
         trace.emit(
             "retrieval.code.ranked",
@@ -7322,7 +6888,15 @@ class RAGSession:
         )
         candidates = demote_test_results(candidates, question)
         if preferred:
-            candidates.sort(key=lambda item: item.chunk.path not in scope)
+            # The best passage of each named document comes first, then more
+            # of them, which leave half of the places to the others.
+            named = [item for item in candidates if item.chunk.path in scope]
+            others = [
+                item for item in candidates if item.chunk.path not in scope]
+            best = {item.chunk.path: item for item in reversed(named)}
+            named.sort(key=lambda item: item is not best[item.chunk.path])
+            first = max(len(best), kept - len(others), (kept + 1) // 2)
+            candidates = [*named[:first], *others, *named[first:]]
         combined = candidates[:kept]
         trace.emit(
             "retrieval.hybrid.ranked",
@@ -7335,59 +6909,32 @@ class RAGSession:
         )
         report(f"Hybrid ranking kept {len(combined)} results")
 
-        # Source-first ranking can prioritize one or several named files.
-        named = list(scope)
         chosen_source_paths: tuple[Path, ...] = ()
         source_metadata: dict[str, object] = {}
         selected_groups: tuple[SourceGroup, ...] = ()
         group_candidates: list[HybridResult] = []
-        if source_first is not None:
+        if source_limits is not None:
+            cards = self.source_card_vectors
             card_matches = (
                 search_source_cards(
-                    vector_index,
-                    query_vector,
-                    count=len(vector_index.records),
-                    allowed_paths=frozenset(card_paths),
+                    cards, query_vector, count=len(cards.records),
+                    allowed_paths=card_paths,
                 )
-                if query_vector is not None and has_source_cards
-                else ()
+                if cards is not None and cards.records else ()
             )
-            card_matches = tuple(
-                match for match in card_matches
-                if match.path in card_paths
-                and (not card_kinds or match.kind in card_kinds)
-            )
-            chosen = self._source_passages(
+            chosen, source_metadata = self._source_passages(
                 semantic_results,
                 lexical_results,
                 code_results,
-                card_matches,
-                count=count,
-                max_sources=(
-                    source_limits.max_sources
-                    if source_limits is not None
-                    else source_first[0]
-                ),
-                compare=source_first[1],
-                scope=named,
-                trace_turn_id=trace_turn_id,
-                per_source=(
-                    source_limits.passages_per_source
-                    if source_limits is not None
-                    else 1
-                ),
-                metadata=source_metadata,
-                exhaustive=(
-                    source_limits is not None
-                    and source_limits.coverage == COVERAGE_EXHAUSTIVE
-                ),
+                [match for match in card_matches
+                 if not card_kinds or match.kind in card_kinds],
+                view=view,
+                limits=source_limits,
+                compare=compare,
                 requested=requested_source_count(question),
-                include_bibliographies=include_bibliographies,
-                **({"view": view} if grouped else {}),
+                trace_turn_id=trace_turn_id,
             )
-            chosen_source_paths = tuple(
-                source_metadata.get("selected_sources", ())
-            )
+            chosen_source_paths = source_metadata["selected_sources"]
             if source_report is not None:
                 source_report.update(source_metadata)
             if grouped:
@@ -7414,15 +6961,9 @@ class RAGSession:
         plan = plan_context_expansion(
             question, graph, candidates
         )
-        plan_data = asdict(plan)
-        expansion_requested = any(
-            bool(plan_data.get(name))
-            for name in (
-                "paths",
-                "functions",
-                "relationship",
-                "related_functions",
-            )
+        expansion_requested = bool(
+            plan.paths or plan.functions or plan.relationship
+            or plan.related_functions
         )
         trace.emit(
             "retrieval.context_expansion.planned",
@@ -7439,8 +6980,8 @@ class RAGSession:
                     if expansion_requested
                     else "keep_ranked_context"
                 ),
-                "reason": {"signals": plan_data.get("signals", [])},
-                "output": plan_data,
+                "reason": {"signals": plan.signals},
+                "output": asdict(plan),
             },
             turn_id=trace_turn_id,
         )
@@ -7455,7 +6996,7 @@ class RAGSession:
         # A paper named in the question is searched (above), not added in
         # full: a whole paper is tens of thousands of tokens of evidence.
         expansion_plan = plan
-        if self._uses_document_headers() and plan.paths:
+        if self._behavior_config().document_headers and plan.paths:
             documents = {
                 chunk.path
                 for chunk in chunks
@@ -7474,17 +7015,11 @@ class RAGSession:
             expansion_plan,
             relevance,
         )
-        if source_first is not None and source_limits is not None:
+        if source_limits is not None and not grouped:
             # Expansion must not bypass the selected source set. Group
             # anchors authorize their evidence members, not lookup text.
-            if not grouped:
-                allowed = set(chosen_source_paths)
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        if allowed is not None:
-            expanded = [chunk for chunk in expanded if chunk.path in allowed]
-        if exclude_bibliographies:
-            expanded = [chunk for chunk in expanded
-                        if document_candidate(chunk.path)]
+            allowed = frozenset(chosen_source_paths)
+        expanded = [chunk for chunk in expanded if chunk.path in allowed]
         direct_paths = set(plan.paths) | set(scope)
         direct_ids = {
             chunk.identifier
@@ -7582,7 +7117,7 @@ class RAGSession:
                 # The initial source-first selection can discard passages
                 # before the final allocator ever sees them.
                 hits = set(selected.limits_hit)
-                if source_metadata.get("initial_passage_limit_hit"):
+                if source_metadata["initial_passage_limit_hit"]:
                     hits.add("passages")
                 source_report.update(
                     {
@@ -7617,8 +7152,7 @@ class RAGSession:
             },
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         self._verify_source_paths(item.path for item in evidence)
         return evidence
 
@@ -7657,7 +7191,7 @@ class RAGSession:
 
         Notes
         -----
-        Reuse the answering pipeline's indexing and query embeddings.
+        The search uses the indexes and query embeddings of the session.
         This method makes no language-model calls and does not change the
         active conversation. Caller limits are independent of project-type
         answering intents; full ``ToolContext.rank`` remains available.
@@ -7682,7 +7216,7 @@ class RAGSession:
             inspection, inventory = self._source_operation_state()
             validate_source_view(view, inspection, inventory,
                                  view.operation.policy, request.source_scope)
-        elif isinstance(self.project, QAProject):
+        else:
             inspection, inventory = self._source_operation_state()
             lookup = request.include_bibliographies is True or (
                 request.include_bibliographies is None
@@ -7694,13 +7228,7 @@ class RAGSession:
             view = resolve_source_view(
                 inspection, inventory, policy, request.source_scope,
             )
-        elif request.scope:
-            # Path equality is case-insensitive on Windows, whereas the
-            # selected source inventory uses exact portable identities.
-            selected = {path.as_posix() for path in self._source_files()}
-            if not {path.as_posix() for path in request.scope} <= selected:
-                raise ValueError("Source scope contains unselected operands.")
-        grouped = view is not None and view.operation.policy.grouped
+        grouped = view.operation.policy.grouped
         if request.scope_mode == "restricted" and not request.scope:
             coverage = (
                 grouped_coverage_report(view, (), (), (),
@@ -7708,43 +7236,28 @@ class RAGSession:
                 if grouped else coverage_report((), (), mode=limits.coverage)
             )
             coverage.update(scope_mode="restricted", scope_operands=[])
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "retrieval.tool.coverage", component="retrieval",
                 data=coverage, turn_id=trace_turn_id,
             )
             return RetrievalResult((), (), coverage, view=view)
-        source_first = (
-            (limits.max_sources, request.compare
-             and request.scope_mode != "restricted")
-            if request.strategy == "source_first"
-            else None
-        )
         details: dict[str, object] = {}
         evidence = self._retrieve(
             request.query,
             retrieval_count=limits.max_passages,
+            view=view,
             trace_turn_id=trace_turn_id,
-            scope=request.scope,
-            source_first=source_first,
-            source_limits=(limits if source_first is not None else None),
+            source_limits=(limits if request.strategy == "source_first"
+                           else None),
+            compare=request.compare and request.scope_mode != "restricted",
             source_report=details,
             card_kinds=request.card_kinds,
-            include_bibliographies=request.include_bibliographies,
-            scope_mode=request.scope_mode, view=view,
-            **({"_query_vectors": _query_vectors}
-               if _query_vectors is not None else {}),
+            _query_vectors=_query_vectors,
         )
         chosen_sources = tuple(details.get("selected_sources", ()))
-        if view is not None:
-            allowed = set(rank_members(view))
-        elif request.scope_mode == "restricted":
-            allowed = set(request.scope)
-        else:
-            allowed = None
-        if allowed is not None and (
-            any(item.path not in allowed for item in evidence)
-            or not set(chosen_sources) <= allowed
-        ):
+        allowed = set(rank_members(view))
+        if (any(item.path not in allowed for item in evidence)
+                or not set(chosen_sources) <= allowed):
             raise SourceViewConflict("Retrieval exceeded the source view.")
         selected_groups = (_selected_groups(view, chosen_sources)
                            if grouped else ())
@@ -7771,34 +7284,14 @@ class RAGSession:
             sources = chosen_sources
         else:
             sources = tuple(dict.fromkeys(item.path for item in passages))
-        if grouped:
-            requested = (
-                tuple(group.anchor for group in view.groups)
-                if limits.coverage == COVERAGE_EXHAUSTIVE else
-                tuple(dict.fromkeys((*request.scope, *chosen_sources)))
-            )
-        elif view is not None and limits.coverage == COVERAGE_EXHAUSTIVE:
-            requested = rank_members(view)
-        elif limits.coverage == COVERAGE_EXHAUSTIVE:
-            requested = request.scope or tuple(
-                dict.fromkeys(
-                    (
-                        *(item.path for item in self.chunks),
-                        *self._source_files(),
-                    )
-                )
-            )
+        if limits.coverage != COVERAGE_EXHAUSTIVE:
+            requested = tuple(dict.fromkeys((
+                *request.scope, *(chosen_sources if grouped else sources),
+            )))
+        elif grouped:
+            requested = tuple(group.anchor for group in view.groups)
         else:
-            requested = tuple(dict.fromkeys((*request.scope, *sources)))
-        if view is None and (
-            request.strategy == "source_first" or paper_request(request.query)
-        ) and not (
-            request.include_bibliographies is True
-            or (request.include_bibliographies is None
-                and bibliography_lookup(request.query, request.scope))
-        ):
-            requested = tuple(path for path in requested
-                              if document_candidate(path))
+            requested = rank_members(view)
         indexed = {item.path for item in self.chunks}
         candidates = details.get("candidate_sources", ())
         hits = set(final.limits_hit)
@@ -7826,14 +7319,13 @@ class RAGSession:
             scope_mode=request.scope_mode,
             scope_operands=[path.as_posix() for path in request.scope],
         )
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "retrieval.tool.coverage",
             component="retrieval",
             data=coverage,
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         return RetrievalResult(tuple(passages), sources, coverage,
                                groups=group_rows, view=view)
 
@@ -7898,7 +7390,7 @@ class RAGSession:
             Rejected turns never supplied to this tool's context.
         incomplete_thoughts: list[str] | None, optional
             Turn-owned diagnostic collector for thinking from rejected
-            model calls, including calls recovered by the existing retry.
+            model calls, including those that a second attempt replaced.
             Never supplied to a tool parser or model prompt. Defaults to
             ``None``.
         incomplete_answers: list[str] | None, optional
@@ -7917,32 +7409,41 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         rng = Random() if rng is None else rng
         source_host = ToolSourceHost(self, trace_turn_id)
         self._validate_frozen_sources()
         # The project may have changed the tool's settings in profile.ini.
         use = with_project_settings(Path(self.project.root), use)
-        language_context = (
-            *(
-                turn.question
-                for turn in reversed(
-                    self._earlier_turns(
-                        decision, excluded_turn_ids=excluded_turn_ids
-                    )
-                )
+        earlier = self._earlier_turns(
+            decision, excluded_turn_ids=excluded_turn_ids
+        )
+        # Every model call of a tool uses the settings of the answer.
+        model_reply = partial(
+            side_reply,
+            self.chat_session,
+            language_context=(
+                *(turn.question for turn in reversed(earlier)), question,
             ),
-            question,
+            inherit_settings=True,
+            preserve_thinking=True,
+            require_complete=True,
         )
 
         tool_thoughts: list[str] = []
         model_policy = registered_tools()[use.name].model_calls
         model_calls: list[dict[str, object]] = []
 
-        def retain_incomplete_thinking(
-            error: IncompleteModelResponse, label: str
+        def check_sources() -> None:
+            """Check that the sources which the tool reads are the same."""
+            source_host.validate()
+            if not source_host.bound:
+                self._verify_source_paths(chunk.path for chunk in self.chunks)
+
+        def retain_incomplete(
+            error: IncompleteModelResponse, label: str, *, answer: bool
         ) -> None:
-            """Retain rejected reasoning separately from the tool answer.
+            """Retain a rejected reply separately from the tool answer.
 
             Parameters
             ----------
@@ -7950,15 +7451,19 @@ class RAGSession:
                 Rejected reply and completion reason.
             label: str
                 Model call identity for the diagnostic display.
+            answer: bool
+                Whether to retain also the text after the reasoning.
 
             """
 
-            if incomplete_thoughts is not None:
-                thinking = extract_thinking(error.raw_text)
-                if thinking:
-                    incomplete_thoughts.append(
-                        f"{label} ({error.reason}):\n{thinking}"
-                    )
+            thinking = extract_thinking(error.raw_text)
+            if thinking and incomplete_thoughts is not None:
+                incomplete_thoughts.append(
+                    f"{label} ({error.reason}):\n{thinking}"
+                )
+            draft = strip_thinking(error.raw_text)
+            if draft and answer and incomplete_answers is not None:
+                incomplete_answers.append(draft)
 
         def ask_model(system: str, prompt: str, tokens: int | None) -> str:
             """Capture thinking without exposing it to tool parsers.
@@ -7992,9 +7497,7 @@ class RAGSession:
 
             """
 
-            source_host.validate()
-            if not source_host.bound:
-                self._verify_source_paths(chunk.path for chunk in self.chunks)
+            check_sources()
             override = model_policy.thinking_override()
             for attempt in (1, 2):
                 call: dict[str, object] = {
@@ -8008,27 +7511,16 @@ class RAGSession:
                 }
                 model_calls.append(call)
                 try:
-                    raw = side_reply(
-                        self.chat_session,
-                        system,
-                        prompt,
-                        max_new_tokens=tokens,
-                        language_context=language_context,
-                        inherit_settings=True,
-                        preserve_thinking=True,
-                        require_complete=True,
+                    raw = model_reply(
+                        system, prompt, max_new_tokens=tokens,
                         thinking=override,
                     )
                 except IncompleteModelResponse as error:
                     call.update(error.to_dict())
-                    retain_incomplete_thinking(
-                        error, f"Internal model call {len(model_calls)}"
+                    retain_incomplete(
+                        error, f"Internal model call {len(model_calls)}",
+                        answer=error.reason == "repetition",
                     )
-                    if (error.reason == "repetition"
-                            and incomplete_answers is not None):
-                        draft = strip_thinking(error.raw_text)
-                        if draft:
-                            incomplete_answers.append(draft)
                     if not (
                         attempt == 1
                         and call["thinking"]
@@ -8054,10 +7546,7 @@ class RAGSession:
                     )
                     continue
                 call["status"] = "complete"
-                finish = getattr(self.chat_session, "last_finish_reason", None)
-                call["finish_reason"] = (
-                    finish if isinstance(finish, str) else None
-                )
+                call["finish_reason"] = self.chat_session.last_finish_reason
                 break
             self._validate_frozen_sources()
             thinking = extract_thinking(raw)
@@ -8092,29 +7581,14 @@ class RAGSession:
 
             """
 
+            check_sources()
             try:
-                source_host.validate()
-                if not source_host.bound:
-                    self._verify_source_paths(
-                        chunk.path for chunk in self.chunks
-                    )
-                return side_reply(
-                    self.chat_session,
-                    system,
-                    prompt,
-                    max_new_tokens=tokens,
+                return model_reply(
+                    system, prompt, max_new_tokens=tokens,
                     token_callback=token_callback,
-                    language_context=language_context,
-                    inherit_settings=True,
-                    preserve_thinking=True,
-                    require_complete=True,
                 )
             except IncompleteModelResponse as error:
-                retain_incomplete_thinking(error, "Final model reply")
-                if incomplete_answers is not None:
-                    draft = strip_thinking(error.raw_text)
-                    if draft:
-                        incomplete_answers.append(draft)
+                retain_incomplete(error, "Final model reply", answer=True)
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
                 ):
@@ -8139,7 +7613,7 @@ class RAGSession:
             ask_check=self._ask_check,
             model_attempt_count=lambda: len(model_calls),
             write=write,
-            model_id=str(getattr(self.chat_session, "model_id", "")),
+            model_id=self.chat_session.model_id,
             progress=lambda message, **details: report_phase(
                 ANSWER_PHASE_PROCESSING, message=message, **details
             ),
@@ -8185,9 +7659,7 @@ class RAGSession:
             guidance="\n\n".join(filter(None, (
                 answer_guidance, remembered.question,
             ))) if remembered.question else answer_guidance,
-            earlier=self._earlier_turns(
-                decision, excluded_turn_ids=excluded_turn_ids
-            ),
+            earlier=earlier,
             wishes=remembered.wishes,
         )
         # Every tool run is recorded: the tool, the settings it ran with,
@@ -8215,11 +7687,7 @@ class RAGSession:
                         **result.summary,
                         "source_resolution": source_host.resolution,
                     })
-                source_host.validate()
-                if not source_host.bound:
-                    self._verify_source_paths(
-                        chunk.path for chunk in self.chunks
-                    )
+                check_sources()
                 self._verify_tool_result_sources(use, request, result)
             except IncompleteModelResponse as error:
                 trace.emit(
@@ -8365,30 +7833,18 @@ class RAGSession:
     def _source_files(self: RAGSession) -> dict[Path, int]:
         """Return selected files and sizes from the index source state.
 
-        Prefer the current in-memory scan, including an empty collection,
-        over an older saved manifest. A missing or unreadable manifest gives
-        an empty mapping; tools use this for inventories and coverage reports.
-
         Returns
         -------
         dict[pathlib.Path, int]
-            Manifest source paths mapped to their file sizes in bytes, or an
-            empty mapping if the manifest is unavailable or unreadable.
+            Paths of the files of the current index, mapped to their sizes in
+            bytes, for the inventories and coverage reports of tools.
 
         """
 
-        state_path = self.project.indexes / "index_source_state.json"
-        try:
-            current = getattr(self, "_current_index_source_state", None)
-            if current is None:
-                current = json.loads(state_path.read_text(encoding="utf-8"))
-            files = current["files"]
-            return {
-                Path(name): int(entry.get("size_bytes", 0))
-                for name, entry in files.items()
-            }
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return {}
+        return {
+            Path(name): entry["size_bytes"] for name, entry
+            in self._current_index_source_state["files"].items()
+        }
 
     def _unsearchable_sources(
         self: RAGSession, indexed: list[Path]
@@ -8412,15 +7868,14 @@ class RAGSession:
         return [path for path in self._source_files() if path not in known]
 
     def _card_metadata(
-        self: RAGSession, *, view: SourceView | None = None,
+        self: RAGSession, *, view: SourceView,
     ) -> dict[Path, dict[str, str]]:
         """Return each eligible source's card metadata for descriptions.
 
         Parameters
         ----------
-        view: SourceView | None, optional
+        view: SourceView
             Limit discovery to the operation's independent candidates.
-            None retains the existing unscoped tool-host contract.
 
         Returns
         -------
@@ -8431,16 +7886,14 @@ class RAGSession:
 
         """
 
-        eligible = (None if view is None else {
+        eligible = {
             item.path for item in view.operation.inventory.files
             if item.indexed and item.path in view.candidates
-        })
-        records = getattr(getattr(self, "source_cards", None), "records", ())
+        }
         merged: dict[Path, dict[str, str]] = {}
-        for record in records or ():
-            card = getattr(record.result, "card", None)
-            if (card is None or not document_candidate(card.path)
-                    or (eligible is not None and card.path not in eligible)):
+        for record in self.source_cards.records:
+            card = record.result.card
+            if card is None or card.path not in eligible:
                 continue
             fields = merged.setdefault(card.path, {})
             for key, value in card.metadata:
@@ -8448,7 +7901,7 @@ class RAGSession:
         return merged
 
     def _card_fields(
-        self: RAGSession, path: Path, *, view: SourceView | None = None,
+        self: RAGSession, path: Path,
     ) -> dict[str, str] | None:
         """Return the fields of one source's cards, for tools.
 
@@ -8456,8 +7909,6 @@ class RAGSession:
         ----------
         path: pathlib.Path
             The source's indexed path.
-        view: SourceView | None, optional
-            Restrict metadata to eligible independent document candidates.
 
         Returns
         -------
@@ -8469,18 +7920,12 @@ class RAGSession:
 
         """
 
-        if not document_candidate(path) or (
-            view is not None and (path not in view.candidates or not any(
-                item.indexed and item.path == path
-                for item in view.operation.inventory.files
-            ))
-        ):
+        if not document_candidate(path):
             return None
-        records = getattr(getattr(self, "source_cards", None), "records", ())
         fields: dict[str, str] = {}
         found = False
-        for record in records or ():
-            card = getattr(record.result, "card", None)
+        for record in self.source_cards.records:
+            card = record.result.card
             if card is None or card.path != path:
                 continue
             found = True
@@ -8502,18 +7947,12 @@ class RAGSession:
         code: Sequence[CodeResult],
         cards: Sequence[SourceCardMatch],
         *,
-        count: int,
-        max_sources: int,
+        view: SourceView,
+        limits: EvidenceLimits,
         compare: bool,
-        scope: Sequence[Path],
+        requested: int,
         trace_turn_id: str | None,
-        per_source: int = 1,
-        metadata: dict[str, object] | None = None,
-        exhaustive: bool = False,
-        requested: int = 0,
-        include_bibliographies: bool = False,
-        view: SourceView | None = None,
-    ) -> list[HybridResult]:
+    ) -> tuple[list[HybridResult], dict[str, object]]:
         """Select sources by four-channel RRF, then original passages.
 
         Parameters
@@ -8526,70 +7965,53 @@ class RAGSession:
             Complete applicable code-graph chunk ranking.
         cards: Sequence[SourceCardMatch]
             Ranked source-card matches from the same query embedding.
-        count: int
-            Maximum initial original passages.
-        max_sources: int
-            Maximum sources to consider, within the passage count.
+        view: SourceView
+            Operation of the search. The documents that its scope names come
+            first; a grouped operation selects groups of sources.
+        limits: EvidenceLimits
+            How many sources and passages to select, and how many passages of
+            each source. With exhaustive coverage, for a question about every
+            source ("all the papers"), none is left out as unrelated.
         compare: bool
             Whether to target at least two relevant sources when available.
-        scope: Sequence[pathlib.Path]
-            Explicit operands to prioritize within eligible ranked sources.
-            Physical membership has already been resolved by the caller.
+        requested: int
+            How many sources the question asks about ("the five articles"); at
+            least that many are kept. Zero if it gives no number.
         trace_turn_id: str | None
             Trace identifier for this retrieval turn.
-        per_source: int, optional
-            Target passages per source after the first. Defaults to ``1``.
-        metadata: dict[str, object] | None, optional
-            Mutable diagnostics with selected source paths. Defaults to None.
-        exhaustive: bool, optional
-            Whether the question asks about every source ("all the
-            papers"), so no source is left out as unrelated. Defaults to
-            ``False``.
-        requested: int, optional
-            How many sources the question asks about ("the five
-            articles"); at least that many are kept. Defaults to ``0``.
-        include_bibliographies: bool, optional
-            Allow bibliography text in explicit lookup. Defaults to False.
-
-        view: SourceView | None, optional
-            Grouped document operation. Returns the complete ranking of
-            selected groups' original evidence for final budget allocation.
 
         Returns
         -------
-        list[HybridResult]
-            Original chunks selected from independently ranked sources.
-            Unless ``exhaustive``, use sources relevant to the question
-            (``relevant_sources``: a passage among the first ``count``, a
-            named source, or the best card match), targeting at least two
-            for a comparison and at least ``requested`` when available.
+        tuple[list[HybridResult], dict[str, object]]
+            Tuple (passages, details). The passages are original chunks of
+            independently ranked sources, for groups the complete ranking of
+            their evidence, from which the final budget is allocated. The
+            details give the selected, considered and unrelated sources.
 
         Notes
         -----
-        Source-first callers can set per-source passage targets and hard
-        evidence limits independently of the ordinary retrieval count.
+        Without exhaustive coverage, only sources relevant to the question
+        are used (``relevant_sources``: a passage among the first ones, a
+        named source, or the best card match), targeting at least two for a
+        comparison and at least ``requested`` when available.
 
         """
 
-        if not include_bibliographies:
-            semantic = [item for item in semantic
-                        if document_candidate(item.chunk.path)]
-            lexical = [item for item in lexical
-                       if document_candidate(item.chunk.path)]
-            code = [item for item in code
-                    if document_candidate(item.chunk.path)]
-        groups = view.groups if view is not None else None
+        groups = view.groups if view.operation.policy.grouped else None
+        count = limits.max_passages
+        exhaustive = limits.coverage == COVERAGE_EXHAUSTIVE
         ranked_sources = source_first_search(
             semantic=semantic,
             lexical=lexical,
             code=code,
             cards=cards,
             count=max(len(self.chunks), len(cards), len(groups or ()), 1),
-            include_bibliographies=include_bibliographies,
-            **({"groups": groups} if groups is not None else {}),
+            # Only a lookup has passages of bibliographies, and no groups.
+            include_bibliographies=groups is None,
+            groups=groups,
         )
         indexed_paths = {chunk.path for chunk in self.chunks}
-        named = list(dict.fromkeys(scope))
+        named = list(dict.fromkeys(view.operation.scope.paths))
         if groups is not None:
             ranked_paths = {item.path for item in ranked_sources}
             # Explicit or exhaustive requests retain unavailable anchors.
@@ -8620,14 +8042,14 @@ class RAGSession:
                 depth=count,
                 keep=named,
                 minimum=max(2 if compare else 1, requested),
-                **({"groups": groups} if groups is not None else {}),
+                groups=groups,
             )
             unrelated = [
                 item.path for item in available if item not in relevant
             ]
             available = relevant
-        limit = (max_sources if groups is not None
-                 else min(max_sources, count))
+        limit = (limits.max_sources if groups is not None
+                 else min(limits.max_sources, count))
         chosen = [item.path for item in available[:limit]]
         if groups is not None:
             selected_groups = _selected_groups(view, chosen)
@@ -8637,30 +8059,23 @@ class RAGSession:
                         if item.chunk.path in members]
         else:
             passages = select_source_passages(
-                full_passages, chosen, count=count, per_source=per_source,
+                full_passages, chosen, count=count,
+                per_source=limits.passages_per_source,
             )
-        if metadata is not None:
-            chosen_paths = set(chosen)
-            initial_passage_limit_hit = (
+        details = {
+            "initial_passage_limit_hit": (
                 groups is None and len(passages) >= count
                 and len({
                     item.chunk.identifier for item in full_passages
-                    if item.chunk.path in chosen_paths
+                    if item.chunk.path in chosen
                 }) > count
-            )
-            metadata.update(
-                {
-                    "initial_passage_limit_hit": initial_passage_limit_hit,
-                    "selected_sources": tuple(chosen),
-                    "candidate_sources": tuple(
-                        item.path for item in available
-                    ),
-                    "ranked_source_count": len(available),
-                    "unrelated_sources": tuple(unrelated),
-                }
-            )
-        trace = getattr(self, "trace", NullTraceLogger())
-        trace.emit(
+            ),
+            "selected_sources": tuple(chosen),
+            "candidate_sources": tuple(item.path for item in available),
+            "ranked_source_count": len(available),
+            "unrelated_sources": tuple(unrelated),
+        }
+        self.trace.emit(
             "retrieval.sources.ranked",
             component="retrieval",
             data={
@@ -8673,7 +8088,7 @@ class RAGSession:
                     }
                     for item in ranked_sources
                 ],
-                "max_sources": max_sources,
+                "max_sources": limits.max_sources,
                 "selected_count": len(chosen),
                 "passage_count": len(passages),
                 "scope": named,
@@ -8686,14 +8101,44 @@ class RAGSession:
             },
             turn_id=trace_turn_id,
         )
-        return passages
+        return passages, details
+
+    def _query_vector(
+        self: RAGSession, query_text: str, trace_turn_id: str | None,
+        vectors: dict[str, list[float]] | None,
+    ) -> list[float]:
+        """Embed a query, once for the searches that share their vectors.
+
+        Parameters
+        ----------
+        query_text: str
+            Query as the embedding model expects it.
+        trace_turn_id: str | None
+            Turn for the trace events.
+        vectors: dict[str, list[float]] | None
+            Vectors of earlier queries, to which this one is added, or
+            ``None`` for a search on its own.
+
+        Returns
+        -------
+        list[float]
+            Embedding of the query.
+
+        """
+
+        vector = None if vectors is None else vectors.get(query_text)
+        if vector is None:
+            vector = self.embedding_session.embed_query(
+                query_text, trace_turn_id=trace_turn_id)
+            if vectors is not None:
+                vectors[query_text] = vector
+        return vector
 
     def _rank_everything(
         self: RAGSession,
         text: str,
         trace_turn_id: str | None = None,
         *,
-        semantic_results: Sequence[SemanticResult] | None = None,
         allowed: frozenset[Path] | None = None,
         _query_vectors: dict[str, list[float]] | None = None,
     ) -> list[HybridResult]:
@@ -8705,11 +8150,6 @@ class RAGSession:
             Text to rank chunks against.
         trace_turn_id: str | None, optional
             Turn identifier for trace events. Defaults to ``None``.
-        semantic_results: Sequence[SemanticResult] | None, optional
-            Complete semantic ranking already computed for this same query
-            and index. ``None`` performs semantic search. This private reuse
-            boundary avoids another model call. Defaults to ``None``.
-
         allowed: frozenset[pathlib.Path] | None, optional
             Exact physical membership, or None for unscoped ranking.
         _query_vectors: dict[str, list[float]] | None, optional
@@ -8733,29 +8173,14 @@ class RAGSession:
         if not everything:
             return []
         query_text = self._format_query(text)
-        vector = None
-        if semantic_results is None and _query_vectors is not None:
-            if query_text not in _query_vectors:
-                _query_vectors[query_text] = (
-                    self.embedding_session.embed_query(query_text)
-                    if trace_turn_id is None else
-                    self.embedding_session.embed_query(
-                        query_text, trace_turn_id=trace_turn_id,
-                    )
-                )
-            vector = _query_vectors[query_text]
-        semantic = (
-            semantic_search(
-                scoped.semantic,
-                query_text,
-                self.embedding_session,
-                count=everything,
-                trace_turn_id=trace_turn_id,
-                **({"query_vector": vector} if vector is not None else {}),
-            )
-            if semantic_results is None
-            else [item for item in semantic_results
-                  if allowed is None or item.chunk.path in allowed]
+        semantic = semantic_search(
+            scoped.semantic,
+            query_text,
+            self.embedding_session,
+            count=everything,
+            trace_turn_id=trace_turn_id,
+            query_vector=self._query_vector(
+                query_text, trace_turn_id, _query_vectors),
         )
         lexical = lexical_search(scoped.lexical, text, count=everything)
         code = (
@@ -8778,9 +8203,8 @@ class RAGSession:
         max_tokens: int,
         retrieval_count: int | None = None,
         *,
+        view: SourceView,
         trace_turn_id: str | None = None,
-        view: SourceView | None = None,
-        operands: tuple[Path, ...] = (),
     ) -> DocumentSelection | None:
         """Choose one document for a question and select its chunks.
 
@@ -8794,21 +8218,23 @@ class RAGSession:
             How many leading search results decide the dominant file when
             the question names none; None uses the project profile.
             Defaults to ``None``.
-        trace_turn_id: str | None, optional
-            Turn identifier for trace events. Defaults to ``None``.
-
-        view: SourceView | None, optional
+        view: SourceView
             Frozen source scope; only eligible target documents can be
             selected for complete-document reading. Grouped views require
             source-first retrieval, not complete-document reading.
-        operands: tuple[pathlib.Path, ...], optional
-            Exact operands for non-workspace callers without a source view.
+        trace_turn_id: str | None, optional
+            Turn identifier for trace events. Defaults to ``None``.
 
         Returns
         -------
         DocumentSelection | None
             The document read and its selected chunks, or None when the
             index is empty.
+
+        Raises
+        ------
+        ValueError
+            If the view is grouped.
 
         Notes
         -----
@@ -8818,23 +8244,17 @@ class RAGSession:
 
         """
 
-        if view is not None and view.operation.policy.grouped:
+        if view.operation.policy.grouped:
             raise ValueError("Grouped views require source-first retrieval.")
-        trace = getattr(self, "trace", NullTraceLogger())
-        if not self.chunks or (
-            view is None and not bibliography_lookup(question) and not any(
-                document_candidate(chunk.path) for chunk in self.chunks
-            )
-        ):
+        trace = self.trace
+        if not self.chunks:
             return None
-        allowed = frozenset(operands) if operands else None
-        if view is not None:
-            self._check_index_generation(view)
-            members = set(rank_members(view))
-            allowed = frozenset((*view.targets, *view.candidates)) & members
-            if not allowed or not any(chunk.path in allowed
-                                      for chunk in self.chunks):
-                return None
+        self._check_index_generation(view)
+        allowed = frozenset((*view.targets, *view.candidates)).intersection(
+            rank_members(view))
+        if not any(chunk.path in allowed for chunk in self.chunks):
+            return None
+        named = view.operation.scope.paths
         scoped = scoped_indexes(
             self.chunks, self.indexes.semantic, self.indexes.lexical,
             self.indexes.code_graph, allowed,
@@ -8846,10 +8266,9 @@ class RAGSession:
             turn_id=trace_turn_id,
         ):
             ranked = self._rank_everything(
-                question, trace_turn_id,
-                **({"allowed": allowed} if allowed is not None else {}),
+                question, trace_turn_id, allowed=allowed,
             )
-            if view is not None and view.operation.scope.mode == "preferred":
+            if view.operation.scope.mode == "preferred":
                 ranked.sort(
                     key=lambda item: item.chunk.path not in view.targets
                 )
@@ -8860,14 +8279,11 @@ class RAGSession:
                 ranked,
                 max_tokens=max_tokens,
                 top=retrieval_count or self.project.profile.retrieval_count,
-                **({"path": view.operation.scope.paths[0]}
-                   if view is not None
-                   and len(view.operation.scope.paths) == 1
-                   else {"path": next(iter(allowed))}
-                   if allowed is not None and len(allowed) == 1 else {}),
-                **({"include_bibliographies":
-                    view.operation.policy.purpose == "lookup"}
-                   if view is not None else {}),
+                path=(named[0] if len(named) == 1
+                      else next(iter(allowed)) if len(allowed) == 1
+                      else None),
+                include_bibliographies=(
+                    view.operation.policy.purpose == "lookup"),
             )
         trace.emit(
             "retrieval.document.selected",
@@ -8879,8 +8295,7 @@ class RAGSession:
             ),
             turn_id=trace_turn_id,
         )
-        if view is not None:
-            self._check_index_generation(view)
+        self._check_index_generation(view)
         if selection is not None:
             self._verify_source_paths((selection.path,))
         return selection
@@ -8902,6 +8317,11 @@ class RAGSession:
         MemoryIndex
             Reconciled eligible questions and answers with their vectors.
 
+        Raises
+        ------
+        RuntimeError
+            If the session is closed.
+
         Notes
         -----
         The headless API is independent of Qt and source reindexing. When
@@ -8914,6 +8334,8 @@ class RAGSession:
 
         """
 
+        if self._closed:
+            raise RuntimeError("This RAG session is closed.")
         manual = trace_turn_id is None
         trace = self._project_diagnostics() if manual else self.trace
         prefix = "project.memory.sync" if manual else "memory.sync"
@@ -8927,9 +8349,7 @@ class RAGSession:
             config = self._behavior_config()
             enabled = config.conversation_memory.enabled
             if enabled:
-                identity = getattr(
-                    self.indexes, "embedding_model_identity", None
-                )
+                identity = self.indexes.embedding_model_identity
                 if not identity:
                     identity = (
                         f"{self.embedding_session.model_id}@"
@@ -8967,6 +8387,140 @@ class RAGSession:
                 )
             return index
 
+    def _recall_memories(
+        self: RAGSession,
+        question: str,
+        topic: str | None,
+        settings: ConversationMemorySettings,
+        *,
+        history_ids: Sequence[int],
+        replaces: str | None,
+        evidence_count: int,
+        turn_id: str,
+        report_phase: Callable[..., None],
+        parameters: dict[str, object],
+    ) -> tuple[MemoryHit, ...]:
+        """Search the chats of the project for an answer.
+
+        Parameters
+        ----------
+        question: str
+            Question to answer.
+        topic: str | None
+            What a question about an earlier discussion asks for, or
+            ``None`` for any other question.
+        settings: ConversationMemorySettings
+            Settings of the conversation memory.
+        history_ids: Sequence[int]
+            Numbers of the turns that the prompt has in full.
+        replaces: str | None
+            Identity of the turn that the answer replaces, if any.
+        evidence_count: int
+            Number of passages from the sources, for the trace.
+        turn_id: str
+            Turn for the trace events.
+        report_phase: Callable[..., None]
+            Receives the progress of the answer.
+        parameters: dict[str, object]
+            Settings and details that are saved with the answer. Where the
+            memories were said is added.
+
+        Returns
+        -------
+        tuple[MemoryHit, ...]
+            Found messages, best first.
+
+        """
+
+        started = perf_counter()
+        report_phase(
+            ANSWER_PHASE_MEMORY_RETRIEVING,
+            message="Retrieving conversation memories",
+        )
+        index = self.sync_conversation_memory(trace_turn_id=turn_id)
+        # A historical check must include saved turns already in the current
+        # chat; otherwise an existing discussion can be falsely reported as
+        # absent from project memory.
+        excluded = set() if topic is not None else {
+            self.turns[number - 1].conversation_turn_uuid
+            for number in history_ids
+        }
+        if replaces is not None:
+            excluded.add(replaces)
+        hits = search_memory(
+            question,
+            index,
+            self.embedding_session,
+            max_hits=settings.max_hits,
+            max_tokens=settings.max_tokens,
+            excluded_uuids=frozenset(excluded),
+            query_text=self._format_memory_query(topic or question),
+            recall_topic=topic,
+        )
+        turn_count = len({hit.record.turn_uuid for hit in hits})
+        duration_ms = round((perf_counter() - started) * 1000, 3)
+        message = (f"{len(hits)} conversation "
+                   f"{'memory' if len(hits) == 1 else 'memories'} retrieved")
+        if hits:
+            message += (f" from {turn_count} "
+                        f"{'turn' if turn_count == 1 else 'turns'}")
+        report_phase(
+            ANSWER_PHASE_MEMORY_READY,
+            message=message,
+            memory_hit_count=len(hits),
+            memory_turn_count=turn_count,
+            historical_lookup=topic is not None,
+            duration_ms=duration_ms,
+        )
+        # Navigational provenance is not documentary Evidence. Store only
+        # navigational identities with the answer. The GUI reads current
+        # summaries from origin traces.
+        references = [
+            {
+                "label": f"M{number}",
+                "turn_uuid": hit.record.turn_uuid,
+                "role": hit.record.role,
+                "origins": [
+                    {
+                        "conversation_id": origin.conversation_id,
+                        "turn_number": origin.turn_number,
+                    }
+                    for origin in hit.record.origins
+                ],
+            }
+            for number, hit in enumerate(hits, start=1)
+        ]
+        if references:
+            parameters["memory_references"] = references
+        self.trace.emit(
+            "conversation_memory.retrieved",
+            component="rag",
+            data={
+                "memory_hit_count": len(hits),
+                "historical_lookup": topic is not None,
+                "memory_turn_count": turn_count,
+                "duration_ms": duration_ms,
+                "selected_memories": [
+                    {
+                        **reference,
+                        "relevance": hit.relevance,
+                        "score": hit.score,
+                        "matched": hit.matched,
+                        "turn_score": hit.turn_score,
+                    }
+                    for reference, hit in zip(references, hits)
+                ],
+                "memory_token_estimate": estimate_tokens(
+                    render_memory_hits(hits)
+                ),
+                "source_evidence_count": evidence_count,
+                "source_and_memory_separate": True,
+                "new_embeddings": index.embedded_count,
+            },
+            turn_id=turn_id,
+        )
+        return hits
+
     def _format_memory_query(self: RAGSession, question: str) -> str:
         """Format an embedding query for remembered discussions.
 
@@ -9001,13 +8555,13 @@ class RAGSession:
         Parameters
         ----------
         question: str
-            User question supplied to query formatting or evidence retrieval.
+            Text to search with.
 
         Returns
         -------
         str
-            Unmodified question for plain format, or instruction-prefixed
-            software/literature query for qwen3.
+            The text itself for the plain format. For ``qwen3``, the text
+            behind the retrieval instruction of the project type.
 
         Notes
         -----
@@ -9052,8 +8606,8 @@ class RAGSession:
         turns: Sequence[ConversationTurn]
             Saved turns whose original one-based positions are preserved.
         config: ProjectType | None, optional
-            Effective project settings, reused when already loaded.
-            None resolves current project behavior.
+            Effective project settings, if they are loaded already. Defaults
+            to ``None``, which loads them.
 
         Returns
         -------
@@ -9189,7 +8743,7 @@ class RAGSession:
             found.entries, asks=found.asks,
             refused=not found.entries or not again
             and there + len(found.entries) > MOST_ENTRIES)
-        getattr(self, "trace", NullTraceLogger()).emit(
+        self.trace.emit(
             "turn.to_remember.recognized",
             component="rag",
             data={
@@ -9267,7 +8821,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         try:
             state = conversation_state(read_conversation_json(
                 self.conversation_path.read_text(encoding="utf-8")))
@@ -9315,10 +8869,10 @@ class RAGSession:
         saved = conversation_state(read_conversation_json(
             path.read_text(encoding="utf-8"))) if path.is_file() else {}
         told = answer_from_chats(
-            asked, self.project.root, self.turns, config,
+            asked, self.project.root, self.turns,
             conversation_id=str(saved.get("conversation_id") or ""),
         )
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         trace.emit(
             "turn.about_chat.recognized",
             component="rag",
@@ -9406,7 +8960,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         started = perf_counter()
         turns = self.turns[:turn_count]
         if not use_router:
@@ -9445,12 +8999,8 @@ class RAGSession:
                     with_project_routing(config, Path(self.project.root)),
                     turns,
                     question,
-                    **(
-                        {"excluded_turn_ids": excluded_turn_ids}
-                        if excluded_turn_ids
-                        else {}
-                    ),
-                    **({"choose": choose} if choose is not None else {}),
+                    excluded_turn_ids=excluded_turn_ids,
+                    choose=choose,
                 )
         self._trace_route(
             decision, config.intents[decision.intent],
@@ -9477,7 +9027,7 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", NullTraceLogger())
+        trace = self.trace
         data: dict[str, object] = {
             "classification": {
                 "intent": decision.intent,
@@ -9514,18 +9064,14 @@ class RAGSession:
         Returns
         -------
         list[ChatSession]
-            Loaded answer and distinct router chat sessions that expose token
-            counters.
+            The loaded sessions, each once.
 
         """
 
         sessions = [self.chat_session]
-        router = getattr(self, "_router_session", None)
-        if router is not None and router is not self.chat_session:
-            sessions.append(router)
-        return [
-            chat for chat in sessions if hasattr(chat, "input_token_total")
-        ]
+        if self._router_session is not self.chat_session:
+            sessions.append(self._router_session)
+        return [chat for chat in sessions if chat is not None]
 
     def _router_chat(self: RAGSession) -> ChatSession:
         """Return the router model's session, loading it once if needed.
@@ -9533,8 +9079,8 @@ class RAGSession:
         Returns
         -------
         ChatSession
-            The existing answering session if it also routes, otherwise the
-            lazily loaded routing session.
+            The answering session if it also routes, otherwise the routing
+            session, loaded when it is first needed.
 
         """
 
@@ -9555,7 +9101,7 @@ class RAGSession:
     ) -> str:
         """Ask the router model a side question, in the tools' call form.
 
-        Tools and ``document_scope`` call ``ask(system, prompt, tokens)``
+        Tools and ``resolve_documents`` call ``ask(system, prompt, tokens)``
         with the token limit as a positional argument. The router is
         looked up on each call, so it is loaded only when a tool asks.
 
@@ -9607,6 +9153,153 @@ class RAGSession:
             self.chat_session, system, prompt, max_new_tokens=max_new_tokens
         )
 
+    def _add_compact_context(
+        self: RAGSession,
+        compose_system: Callable[..., str],
+        prepare_prompt: Callable[..., str],
+        messages: Sequence[Mapping[str, str]],
+        *,
+        config: ProjectType,
+        intent: Intent,
+        parameters: Mapping[str, object],
+        restored: frozenset[int],
+        recent: Sequence[int],
+        excluded: frozenset[int],
+        remembered: frozenset[str],
+    ) -> tuple[str, str, dict[str, object]]:
+        """Fit excerpts of earlier turns into the input of an answer.
+
+        Parameters
+        ----------
+        compose_system: Callable[..., str]
+            Writes the system instruction, with ``compact=True`` for an
+            input that has excerpts.
+        prepare_prompt: Callable[..., str]
+            Writes the message, with the excerpts as ``compact_context``.
+        messages: Sequence[Mapping[str, str]]
+            Earlier turns that stand between the two in full.
+        config: ProjectType
+            Settings of the excerpts, and the intents of earlier turns.
+        intent: Intent
+            Intent with its history policy and thinking.
+        parameters: Mapping[str, object]
+            Settings and details that are saved with the answer.
+        restored: frozenset[int]
+            Numbers of the turns in ``messages``.
+        recent: Sequence[int]
+            Numbers of the turns in the recent window.
+        excluded: frozenset[int]
+            Numbers of the turns that are not used.
+        remembered: frozenset[str]
+            Identities of the turns that the conversation memory has found.
+
+        Returns
+        -------
+        tuple[str, str, dict[str, object]]
+            Tuple (system_prompt, prompt, details). The first two are
+            without excerpts if there are none, or if the model has no room
+            for them. The details tell the trace what was decided and why.
+
+        """
+
+        settings = config.compact_context
+        system_prompt = compose_system(compact=False)
+        prompt = prepare_prompt()
+        compact = CompactChatContext()
+        preflight = _CompactContextPreflight("not_attempted")
+        only_recent = intent.history_policy == HISTORY_POLICY_RECENT
+        # Relevant can reach older committed turns. Recent never extends the
+        # exact window; a revision needs the original wording rather than
+        # excerpts, and so does a question that is looked up in the
+        # conversation memory.
+        if not settings.enabled:
+            reason = "disabled"
+        elif settings.max_tokens == 0:
+            reason = "zero_budget"
+        elif intent.history_policy == HISTORY_POLICY_NONE:
+            reason = "history_none"
+        elif (parameters.get("source_resolution", {}).get("status")
+              == "output_only"):
+            reason = "output_only"
+        elif parameters.get("historical_lookup"):
+            reason = "historical_lookup"
+        elif not self.turns:
+            reason = "no_candidates"
+        elif len(restored) == len(self.turns) or (
+            only_recent and recent and restored.issuperset(recent)
+        ):
+            reason = "no_eligible_turns"
+            compact = CompactChatContext(
+                omitted_count=len(recent if only_recent else self.turns))
+        else:
+            candidate_system = compose_system(compact=True)
+            # Count even the guard, separators and repeated current request.
+            # Use a one-character stand-in for the section to derive the
+            # composer-specific character overhead.
+            overhead = (
+                len(candidate_system)
+                - len(system_prompt)
+                + len(prepare_prompt(compact_context="x"))
+                - len(prompt)
+                - 1
+            )
+            compact = build_chat_context(
+                self.turns,
+                history_policy=intent.history_policy,
+                max_tokens=settings.max_tokens,
+                recent_turn_ids=recent,
+                restored_turn_ids=restored,
+                excluded_turn_ids=excluded,
+                memory_turn_uuids=remembered,
+                overhead_text=" " * max(0, overhead),
+            )
+            reason = compact.reason
+        if compact.text:
+            candidate_prompt = prepare_prompt(compact_context=compact.text)
+            baseline, candidate = (
+                [
+                    {"role": SYSTEM_ROLE, "content": system},
+                    *messages,
+                    {"role": USER_ROLE, "content": message},
+                ]
+                for system, message in (
+                    (system_prompt, prompt),
+                    (candidate_system, candidate_prompt),
+                )
+            )
+            try:
+                preflight = self.chat_session._preflight_compact_context(
+                    baseline, candidate,
+                    thinking=intent.thinking,
+                    max_tokens=settings.max_tokens,
+                )
+            except GenerationCancelled:
+                raise
+            except Exception:
+                # Optional accounting failure must not replace the ordinary
+                # generation path.
+                preflight = _CompactContextPreflight("preflight_unavailable")
+            reason = preflight.reason
+        used = preflight.reason == "accepted"
+        if used:
+            system_prompt, prompt = candidate_system, candidate_prompt
+        return system_prompt, prompt, {
+            "enabled": settings.enabled,
+            "max_tokens": settings.max_tokens,
+            "reason": reason,
+            "effective": used,
+            "turn_ids": list(compact.turn_ids) if used else [],
+            "estimated_tokens": compact.estimated_tokens if used else 0,
+            "omitted_count": compact.omitted_count + (
+                0 if used else len(compact.turn_ids)),
+            "baseline_template_tokens": preflight.baseline_tokens,
+            "candidate_template_tokens": preflight.candidate_tokens,
+            "actual_added_tokens": (
+                preflight.candidate_tokens - preflight.baseline_tokens
+                if used else 0
+            ),
+        }
+
     def _add_missing_citations(
         self: RAGSession,
         answer: str,
@@ -9656,7 +9349,7 @@ class RAGSession:
             settled=settled,
         )
         if added:
-            getattr(self, "trace", NullTraceLogger()).emit(
+            self.trace.emit(
                 "answer.citations.added",
                 component="rag",
                 data={"citations": [
@@ -9723,8 +9416,8 @@ class RAGSession:
         Returns
         -------
         Callable[[Chunk], float]
-            The existing cosine similarity, or minus infinity for a passage
-            absent from the ranking. No embedding or vector rescoring occurs.
+            The cosine similarity of the search, or minus infinity for a
+            passage that is not in the ranking.
 
         """
 
@@ -9750,21 +9443,21 @@ class RAGSession:
         return score
 
     def _index_metadata(self: RAGSession) -> dict[str, object]:
-        """Return settings that determine reusable index compatibility.
+        """Return the settings with which an index has to agree to be reused.
 
         Returns
         -------
         dict[str, object]
-            Settings that determine reusable index compatibility.
+            Embedding and chunking settings, and the formats of what the
+            index of this project contains.
 
         Notes
         -----
-        These fields identify configured embedding and chunking choices.
-        A code-graph format marker invalidates indexes after graph-semantic
-        changes only for profiles that can build code relationships. The
-        retrieval preparation step also records the loaded model identity
-        and source; library versions are not tracked. A selected-source
-        manifest is compared separately.
+        A format is recorded only if the project has files that it concerns,
+        so a new format rebuilds no other index. The retrieval preparation
+        step also records the loaded model identity and source; library
+        versions are not tracked. A selected-source manifest is compared
+        separately.
 
         """
 
@@ -9780,36 +9473,34 @@ class RAGSession:
             "max_tokens": profile.max_tokens,
             "overlap_tokens": profile.overlap_tokens,
         }
-        # Recorded only when off, so existing indexes stay valid by default.
+        # Recorded only when it is off, which is not the default.
         if self._behavior_config().code_graph is False:
             metadata["code_graph"] = False
         # HTML reads differently as code, so a project that reads it is
         # indexed again when this changes.
         if ".html" in profile.extensions:
             metadata["html_as_code"] = self._reads_as_code()
-        # JSON now splits large objects at top-level keys. Older indexes
-        # keep the previous whole-file chunks unless rebuilt once.
+        # How a large JSON object is divided at its top-level keys.
         if ".json" in profile.extensions:
             metadata["json_source_units"] = JSON_SOURCE_UNITS_FORMAT
-        # Indexes built from plain chunk text are rebuilt once.
+        # What stands in front of a passage when it is searched.
         metadata["retrieval_text"] = RETRIEVAL_TEXT_FORMAT
-        # JavaScript and R passages are searched with their file path, as
-        # Python and MATLAB ones are; projects reading them re-index once.
+        # The passages of these languages are searched with their file path.
         extensions = {suffix.lower() for suffix in profile.extensions}
         if {".js", ".r"} & extensions:
             metadata["code_path_languages"] = CODE_PATH_LANGUAGES
-        # The graph's resolver and cross-language edges have changed. Old
-        # graph data must not be reused with unchanged source manifests.
+        # A saved graph of another format is not reused, even if no source
+        # changed.
         if self._behavior_config().code_graph is not False and (
             _GRAPH_SOURCE_EXTENSIONS & extensions
             or ".html" in extensions and self._reads_as_code()
         ):
             metadata["code_graph_format"] = CODE_GRAPH_FORMAT
         metadata.update(_pdf_index_metadata(
-            profile.extensions, getattr(profile, "ocr_mode", "off"),
+            profile.extensions, profile.ocr_mode,
         ))
-        # Recorded only for paper projects, so other indexes stay valid.
-        if self._uses_document_headers():
+        # Recorded only for projects that index papers.
+        if self._behavior_config().document_headers:
             metadata["document_headers"] = DOCUMENT_HEADER_FORMAT
         return metadata
 
@@ -9825,33 +9516,7 @@ class RAGSession:
 
         """
 
-        try:
-            return self._behavior_config().code_graph is True
-        except ValueError:
-            # An unregistered type reads files as text.
-            return False
-
-    def _uses_document_headers(self: RAGSession) -> bool:
-        """Return whether the project type indexes documents as papers.
-
-        Returns
-        -------
-        bool
-            The project type's ``document_headers`` capability; false when the
-            profile names no type or an unregistered one.
-
-        """
-
-        profile = getattr(self.project, "profile", None)
-        type_id = getattr(profile, "type_id", None)
-        if type_id is None:
-            return False
-        try:
-            definition = self._behavior_config()
-        except ValueError:
-            # An unregistered type has no paper index.
-            return False
-        return bool(getattr(definition, "document_headers", False))
+        return self._behavior_config().code_graph is True
 
     def _document_infos(
         self: RAGSession, chunks: Sequence[Chunk]
@@ -9871,7 +9536,7 @@ class RAGSession:
 
         """
 
-        if not self._uses_document_headers():
+        if not self._behavior_config().document_headers:
             return {}
         by_path: dict[Path, list[Chunk]] = {}
         for chunk in chunks:
@@ -9918,7 +9583,7 @@ class RAGSession:
         chunks: Sequence[Chunk]
             Current source chunks, already indexed for ordinary retrieval.
         indexes: PersistentIndexes
-            Existing indexes, used to check the card vector dimension.
+            Indexes of these chunks, used to check the size of the vectors.
         embedding_session: EmbeddingSession
             Shared embedding model; no additional model is loaded for vectors.
         force_regenerate: bool, optional
@@ -9937,7 +9602,7 @@ class RAGSession:
 
         """
 
-        manifest = getattr(self, "_current_index_source_state", None) or {}
+        manifest = self._current_index_source_state or {}
         started = perf_counter()
 
         def report(current: int, total: int) -> None:
@@ -9981,7 +9646,7 @@ class RAGSession:
             force_regenerate=force_regenerate,
             generation_guard=(
                 self._card_generation_guard
-                if getattr(self, "chat_session", None) is not None
+                if self.chat_session is not None
                 else None
             ),
         )
@@ -9994,24 +9659,20 @@ class RAGSession:
         Parameters
         ----------
         retrieval_count: int | None, optional
-            Optional positive initial retrieval-result count; None uses the
-            project profile. Explicit context expansion may produce more
-            evidence. Defaults to ``None``.
+            Number of initial results of this answer. Defaults to ``None``,
+            for that of the project profile.
 
         Returns
         -------
         dict[str, object]
-            The complete settings snapshot recorded for one turn.
+            Project, index, model and generation settings by name.
 
         Notes
         -----
-        Returns configured project metadata and the active answering model
-        rather than the profile default, plus live generation settings. A
-        retrieval-count argument records an answer-specific
-        override; callers omitting it record the profile count. Thinking
-        remains the configured session value at the time of the turn;
-        ``ask`` separately records ``thinking_effective`` for direct
-        model answers after resolving the selected intent.
+        The model and its generation settings are those of the session, not
+        those of the profile. ``thinking`` is the setting of the session;
+        ``ask`` separately records ``thinking_effective`` for direct model
+        answers, once the intent is known.
 
         """
 
@@ -10019,7 +9680,7 @@ class RAGSession:
         return {
             **self._index_metadata(),
             **_extraction_settings(
-                getattr(self, "_prepared_index_metadata", None) or {},
+                self._prepared_index_metadata or {},
             ),
             "project_type_id": profile.type_id,
             "source": str(self.project.source),
@@ -10118,10 +9779,18 @@ class RAGSession:
         pending_turn: ConversationTurn | None, optional
             New turn to save with the already committed conversation. It is
             appended to the in-memory list only after the checkpoint write
-            succeeds. ``None`` saves the existing state unchanged.
+            succeeds. Defaults to ``None``, which saves the turns that are
+            there.
         trace_turn_id: str | None, optional
-            Optional identifier associating trace events with one conversation
-            turn. Defaults to ``None``.
+            Turn for the trace events. Defaults to ``None``.
+
+        Raises
+        ------
+        ValueError
+            If the saved conversation is no regular file or its content is
+            invalid.
+        OSError
+            If the conversation cannot be written.
 
         Notes
         -----
@@ -10141,7 +9810,7 @@ class RAGSession:
             "system_prompt": self._system_prompt(),
             "turns": [_turn_to_data(turn) for turn in turns],
         }
-        parent_checkpoint_id = getattr(self, "_checkpoint_id", None)
+        parent_checkpoint_id = self._checkpoint_id
         checkpoint_snapshot = {
             "project": {
                 "root": str(self.project.root),
@@ -10153,17 +9822,9 @@ class RAGSession:
             "models": {
                 "backend": self.backend,
                 "chat_model_id": self.chat_session.model_id,
-                "chat_model_source": getattr(
-                    self.chat_session,
-                    "model_source",
-                    None,
-                ),
+                "chat_model_source": self.chat_session.model_source,
                 "embedding_model_id": self.embedding_session.model_id,
-                "embedding_model_source": getattr(
-                    self.embedding_session,
-                    "model_source",
-                    None,
-                ),
+                "embedding_model_source": self.embedding_session.model_source,
             },
             "conversation_sha256": sha256(
                 json.dumps(
@@ -10239,8 +9900,8 @@ class RAGSession:
         Returns
         -------
         ConversationFileLock | None
-            Trace logger's held file lock or the RAG session's direct-write
-            lock. ``None`` is possible in minimal test fixtures.
+            Trace logger's held file lock or, without a trace, the lock of
+            the session itself.
 
         Notes
         -----
@@ -10249,10 +9910,9 @@ class RAGSession:
 
         """
 
-        trace = getattr(self, "trace", None)
-        if isinstance(trace, TraceLogger):
-            return trace._file_lock
-        return getattr(self, "_conversation_ownership", None)
+        if isinstance(self.trace, TraceLogger):
+            return self.trace._file_lock
+        return self._conversation_ownership
 
     def _archive_conversation(self: RAGSession) -> Path | None:
         """Rename the active conversation log with a readable UTC time.
@@ -10371,13 +10031,15 @@ def _conversation_trace(
     Returns
     -------
     tuple[TraceSink, bool]
-        Trace sink and whether the caller owns its lifetime.
+        Trace sink, and whether the session has to close it.
 
     Raises
     ------
     ValueError
-        If an enabled configuration or existing sink targets a different path,
-        or if ``trace`` is not supported by the trace factory.
+        If an enabled configuration or sink has another path, or if ``trace``
+        is not supported by the trace factory.
+    RuntimeError
+        If a given logger does not hold the lock of the conversation file.
 
     Notes
     -----
@@ -10419,7 +10081,7 @@ def _check_conversation_trace(
     Parameters
     ----------
     trace: TraceSink
-        Existing trace sink to validate. Disabled sinks need no output path.
+        Trace sink to validate. A disabled one needs no output path.
     conversation_path: pathlib.Path
         Authoritative conversation JSON path used for resumable state.
 
@@ -10427,6 +10089,8 @@ def _check_conversation_trace(
     ------
     ValueError
         If an enabled sink has no output path or resolves to another file.
+    RuntimeError
+        If an enabled logger does not hold the lock of this file.
 
     """
 
@@ -10580,9 +10244,9 @@ def _add_related_evidence(
     turns: list[ConversationTurn]
         Earlier turns the router marked as related, oldest first.
     exact_identity: bool, optional
-        Preserve distinct physical cells and exact text for grouped evidence.
-        False retains coordinate-only deduplication for file-wide text.
-        Both modes preserve distinct PDF pages and notebook cells.
+        Whether passages with the same coordinates and different text are
+        different ones, as grouped evidence needs. PDF pages and notebook
+        cells are distinguished in both cases. Defaults to ``False``.
 
     Returns
     -------
@@ -10590,7 +10254,8 @@ def _add_related_evidence(
         Fresh evidence followed by up to ``_MAX_RELATED_EVIDENCE`` related
         items, renumbered after it. Items a related answer cited come
         first, newest turn first; an answer without citations contributes
-        its first three items. Chunks already present are skipped.
+        its first ``_UNCITED_RELATED_EVIDENCE`` items. Chunks already
+        present are skipped.
 
     """
 
@@ -10614,11 +10279,7 @@ def _add_related_evidence(
     seen = {identity(item) for item in fresh}
     extra: list[Evidence] = []
     for turn in reversed(turns):
-        cited = {
-            int(number)
-            for group in _CITATION_GROUP.findall(strip_thinking(turn.answer))
-            for number in _CITATION_SEPARATOR.split(group)
-        }
+        cited = cited_numbers(strip_thinking(turn.answer))
         chosen = [item for item in turn.evidence if item.citation in cited]
         if not cited:
             chosen = list(turn.evidence[:_UNCITED_RELATED_EVIDENCE])
@@ -10627,8 +10288,30 @@ def _add_related_evidence(
             if key not in seen and len(extra) < _MAX_RELATED_EVIDENCE:
                 seen.add(key)
                 extra.append(item)
-    start = len(fresh) + 1
-    return fresh + tuple(
+    return fresh + _earlier_evidence(extra, len(fresh) + 1)
+
+
+def _earlier_evidence(
+    items: Sequence[Evidence], first: int,
+) -> tuple[Evidence, ...]:
+    """Number passages of earlier answers for a new one.
+
+    Parameters
+    ----------
+    items: Sequence[Evidence]
+        Passages in the order of the new answer.
+    first: int
+        Number of the first one.
+
+    Returns
+    -------
+    tuple[Evidence, ...]
+        The passages with their new numbers. What was direct evidence for
+        an earlier question is related evidence for this one.
+
+    """
+
+    return tuple(
         replace(
             item,
             citation=number,
@@ -10638,7 +10321,7 @@ def _add_related_evidence(
                 else item.context_role
             ),
         )
-        for number, item in enumerate(extra, start)
+        for number, item in enumerate(items, first)
     )
 
 
@@ -10665,27 +10348,11 @@ def _merge_evidence(
 
     """
 
-    seen: set[tuple] = set()
-    ordered: list[Evidence] = []
-    for group in groups:
-        for item in group:
-            key = _coordinate_identity(item)
-            if key not in seen:
-                seen.add(key)
-                ordered.append(item)
-    kept = ordered[-_MAX_REUSED_EVIDENCE:]
-    return tuple(
-        replace(
-            item,
-            citation=number,
-            context_role=(
-                "related"
-                if item.context_role == "direct"
-                else item.context_role
-            ),
-        )
-        for number, item in enumerate(kept, 1)
-    )
+    first: dict[tuple, Evidence] = {}
+    for item in chain.from_iterable(groups):
+        first.setdefault(_coordinate_identity(item), item)
+    return _earlier_evidence(
+        list(first.values())[-_MAX_REUSED_EVIDENCE:], 1)
 
 
 _MEMORY_SYSTEM_POLICY: Final[str] = (
@@ -10726,10 +10393,16 @@ _MEMORY_ANSWER_RULES: Final[str] = (
 )
 
 
+_NOTHING_REMEMBERED: Final[str] = (
+    "HISTORICAL LOOKUP: No matching eligible saved messages were found in "
+    "this project."
+)
+
+
 def _answer_prompt(
     question: str,
     evidence: tuple[Evidence, ...],
-    guidance: object = None,
+    guidance: str | None = None,
     *,
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
@@ -10744,34 +10417,36 @@ def _answer_prompt(
     Parameters
     ----------
     question: str
-        User question supplied to query formatting or evidence retrieval.
+        Question to answer.
     evidence: tuple[Evidence, ...]
         Ordered retrieved chunks with citation numbers and source provenance.
-    guidance: object, optional
-        Extra answer instruction; only a nonempty string is appended.
-        Defaults to ``None``.
+    guidance: str | None, optional
+        Extra answer instruction. Defaults to ``None``.
     memory_hits: tuple[MemoryHit, ...], optional
         Independently retrieved previous messages with non-evidentiary
-        provenance. An empty tuple preserves the old prompt byte for byte
-        for ordinary requests.
+        provenance. Defaults to ``()``.
     memory_recall_checked: bool, optional
-        Whether the project memory was checked for an explicit historical
-        topic; include cautious interpretation even when no match is found.
+        Whether the project memory was searched because the question asks
+        about an earlier discussion. The prompt then says how to read the
+        result, also if nothing was found. Such a question has no evidence.
+        Defaults to ``False``.
     groups: Sequence[SourceGroupCoverage], optional
         Selected logical groups with actual physical evidence representation.
-        Defaults to empty, preserving the ungrouped prompt.
+        Defaults to ``()``.
     allow_implicit_documents: bool, optional
         Assume documents for otherwise unresolved plural pronouns.
         Defaults to ``True``; disabled for source-code-oriented intents.
     conditional_guidance: frozenset[str], optional
-        Configured condition names (including disabled ones). Replace
-        legacy citation placement and bounded-coverage wording only for
-        the named configurable behaviors, retaining the technical rules.
+        Names of the conditions for which the project has a wording of its
+        own, also a disabled one. For these, the packaged sentences about
+        the place of citations and about what a search does not cover are
+        left out; the technical rules always stay. Defaults to an empty set.
     final_guidance: tuple[str, ...], optional
         Resolved project-owned guidance to place near the final request.
+        Defaults to ``()``.
     compact_context: str, optional
-        Optional bounded prior-chat data, distinct from source evidence
-        and memory. Empty preserves the existing prompt exactly.
+        Shortened earlier turns of the chat, apart from source evidence and
+        memory. Defaults to an empty string, for none.
 
     Returns
     -------
@@ -10781,8 +10456,8 @@ def _answer_prompt(
 
     Notes
     -----
-    The prompt names the valid evidence numbers, because a passage's own
-    reference markers ("... memory capacity [23]") were copied as
+    The prompt names the valid evidence numbers, because models otherwise
+    copy a passage's own reference markers ("... memory capacity [23]") as
     citations. A question about several documents ("the five articles",
     "all the papers") also asks for each source of the evidence in turn
     (``_per_source_instruction``), and a question that asks for pages asks
@@ -10794,21 +10469,19 @@ def _answer_prompt(
 
     """
 
+    guidance = (guidance or "").strip()
     if groups:
-        instructions = _group_answer_instruction(groups, evidence)
         guidance = "\n\n".join(filter(None, (
-            guidance.strip() if isinstance(guidance, str) else "",
-            instructions,
+            guidance, _group_answer_instruction(groups, evidence),
         )))
-    if memory_recall_checked and not memory_hits and not evidence:
+    if memory_recall_checked and not memory_hits:
         sections = [
             f"CURRENT REQUEST:\n{question}",
-            "HISTORICAL LOOKUP: No matching eligible saved messages "
-            "were found in this project.",
+            _NOTHING_REMEMBERED,
             _MEMORY_RECALL_RULES,
         ]
-        if isinstance(guidance, str) and guidance.strip():
-            sections.append(guidance.strip())
+        if guidance:
+            sections.append(guidance)
         sections.extend(final_guidance)
         return "\n\n".join(sections)
 
@@ -10822,8 +10495,8 @@ def _answer_prompt(
         ]
         if memory_recall_checked:
             sections.append(_MEMORY_RECALL_RULES)
-        if isinstance(guidance, str) and guidance.strip():
-            sections.append(guidance.strip())
+        if guidance:
+            sections.append(guidance)
         if compact_context:
             sections.append(compact_context)
         sections.extend(final_guidance)
@@ -10838,7 +10511,7 @@ def _answer_prompt(
                 None,
                 (
                     question,
-                    guidance.strip() if isinstance(guidance, str) else "",
+                    guidance,
                     compact_context,
                     *final_guidance,
                     f"CURRENT REQUEST:\n{question}" if compact_context else "",
@@ -10886,8 +10559,8 @@ def _answer_prompt(
         "extracted-text line numbers from original source lines. "
         "Do not repeat the source text or write a bibliography."
     )
-    if isinstance(guidance, str) and guidance.strip():
-        sections[-1] += " " + guidance.strip()
+    if guidance:
+        sections[-1] += " " + guidance
     per_source = "" if groups else _per_source_instruction(
         question, evidence, allow_implicit_documents=allow_implicit_documents,
     )
@@ -10902,13 +10575,6 @@ def _answer_prompt(
                 _MEMORY_ANSWER_RULES,
             )
         )
-    if memory_recall_checked:
-        if not memory_hits:
-            sections.append(
-                "HISTORICAL LOOKUP: No matching eligible saved messages "
-                "were found in this project."
-            )
-        sections.append(_MEMORY_RECALL_RULES)
     if compact_context:
         sections.append(compact_context)
     sections.extend(final_guidance)
@@ -11172,7 +10838,7 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
     path: pathlib.Path
         Destination JSON path.
     data: dict[str, object]
-        Dictionary decoded from or prepared for persisted conversation JSON.
+        Content of a conversation, or the state or settings of an index.
 
     Notes
     -----
@@ -11182,6 +10848,29 @@ def _write_json(path: Path, data: dict[str, object]) -> None:
     """
 
     atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _saved_object(path: Path) -> dict[str, object] | None:
+    """Read what ``_write_json()`` has saved.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        State or settings of an index.
+
+    Returns
+    -------
+    dict[str, object] | None
+        Saved object, or ``None`` if there is none that can be read, so that
+        the index is made again.
+
+    """
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _chunk_trace_data(
@@ -11232,7 +10921,7 @@ def _ranked_trace_data(
     *,
     include_text: bool = False,
 ) -> dict[str, object]:
-    """Return ranked chunks, adding exact text when tracing is enabled.
+    """Describe ranked chunks for the trace.
 
     Parameters
     ----------
@@ -11246,7 +10935,7 @@ def _ranked_trace_data(
     Returns
     -------
     dict[str, object]
-        Ranked chunks, adding exact text when tracing is enabled.
+        ``count``, and ``results`` with the rank, score and chunk of each.
 
     Notes
     -----

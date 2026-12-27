@@ -14,9 +14,12 @@ Key Features
 
 Module Structure
 ----------------
+- ``has_document_antecedent``: whether a request points back to a document.
+- ``is_output_revision``: whether a request only revises the last answer.
 - ``DocumentResolution``: typed outcome of a documentary request.
-- ``resolve_documents``: shared deterministic selection and router fallback.
+- ``DocumentResolutionError``: a request that gives no source scope.
 - ``recorded_operands``: validate saved antecedent metadata.
+- ``resolve_documents``: shared deterministic selection and router fallback.
 
 Examples
 --------
@@ -35,19 +38,22 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import unicodedata
 
 from kilin.languages import MESSAGES
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
-    _DOCUMENT_SUFFIXES, _MIN_STEM_LENGTH, _cites_author, _explicit_mentions,
-    _names_stem, _starts_stem,
+    _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
 )
 from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
+_NAMES: Final = MESSAGES.document_names
+_NUMBERS: Final = MESSAGES.number_words
+_ROUTING: Final = MESSAGES.routing
+_USE: Final = MESSAGES.document_use
 _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
@@ -68,6 +74,9 @@ _FILE = re.compile(
     r"(?<![\w./-])[\w./-]+\.(?:pdf|docx?|odt|rtf|tex|md|txt|bib|ipynb)"
     r"(?:[\w/-]+|\.+[\w/-]+)*(?![\w/-])", re.I,
 )
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+# "Lee25" names a paper also in lowercase.
+_NAME_WITH_YEAR = re.compile(r"[^\W\d_]{2,}\d\d")
 
 
 def has_document_antecedent(question: str) -> bool:
@@ -161,13 +170,32 @@ class DocumentResolution:
         return self.status in ("project", "restricted", "preferred")
 
     def scope(self) -> SourceScope:
-        """Return a positive scope; never widen a negative decision."""
+        """Return a positive scope; never widen a negative decision.
+
+        Returns
+        -------
+        SourceScope
+            The whole project, or the documents of the decision.
+
+        Raises
+        ------
+        DocumentResolutionError
+            If the decision is negative.
+
+        """
         if not self.resolved:
             raise DocumentResolutionError(self)
         return SourceScope(self.status, self.paths)
 
     def message(self) -> str:
-        """Return a deterministic request for clarification or recovery."""
+        """Return a deterministic request for clarification or recovery.
+
+        Returns
+        -------
+        str
+            What is unclear or missing, and what the user can do about it.
+
+        """
         names = ", ".join(path.as_posix() for path in self.paths)
         if self.status == "unavailable":
             return f"{self.reason} {_TEXTS.SELECT_SOURCE}"
@@ -259,7 +287,7 @@ def _unique(paths: Sequence[Path]) -> tuple[Path, ...]:
 
     Parameters
     ----------
-    paths: sequence of pathlib.Path
+    paths: Sequence[pathlib.Path]
         Operand identities, potentially repeated across mentions.
 
     Returns
@@ -288,37 +316,86 @@ def _normalize(question: str) -> str:
     return unicodedata.normalize("NFC", question.replace("\\", "/").casefold())
 
 
+def _names_document(question: str, phrase: str) -> bool:
+    """Tell whether a description names one document, although none fits it.
+
+    Parameters
+    ----------
+    question: str
+        Actual request, with its capital letters.
+    phrase: str
+        Normalized description.
+
+    Returns
+    -------
+    bool
+        True for a year or a name, which has a capital letter or a year of
+        its own: "the 2017 paper", "the Miller paper", "the lee25 paper".
+        "The ablation study" and "the full paper" can be a part of a
+        document or the only one.
+
+    """
+    return _YEAR.search(phrase) is not None or any(
+        match[0].casefold() == phrase and any(
+            word[0].isupper() or _NAME_WITH_YEAR.match(word)
+            for word in _NAMES.JOINING.split(match["words"])[-1].split())
+        for match in _NAMES.DESCRIPTION.finditer(
+            unicodedata.normalize("NFC", question))
+    )
+
+
+class _Mention(NamedTuple):
+    """Words of a request that name or describe a document.
+
+    Attributes
+    ----------
+    start: int
+        Where the words begin in the normalized request.
+    end: int
+        Where they end.
+    paths: tuple[pathlib.Path, ...]
+        The documents that they can mean. None of them fits if it is empty.
+    described: bool
+        Whether they describe the document ("the 2017 paper") instead of
+        naming it. Defaults to ``False``.
+
+    """
+
+    start: int
+    end: int
+    paths: tuple[Path, ...] = ()
+    described: bool = False
+
+
 def _mentions(
     question: str, known: Sequence[Path],
     cards: Mapping[Path, Mapping[str, str]], authors: bool,
-) -> tuple[str, list[tuple[int, int, tuple[Path, ...], str]]]:
+) -> tuple[str, list[_Mention]]:
     """Collect independently matched spans without flattening ambiguity.
 
     Parameters
     ----------
     question: str
         Actual request, not the expanded retrieval text.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         Current and known inactive source identities.
-    cards: mapping
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
         Accepted source-identifying metadata.
     authors: bool
         Permit author-prefix inference for documentary requests.
 
     Returns
     -------
-    tuple
-        Normalized wording and ordered spans with alternative paths and
-        mention kind. An unmatched explicit operand has no alternatives.
+    tuple[str, list[_Mention]]
+        Normalized wording and the mentions in their order. An unmatched
+        explicit operand has no paths.
 
     """
     text = _normalize(question)
     output = _WORDS.OUTPUT_CLAUSE.search(text)
     if output:
         text = text[:output.start()]
-    explicit = [(a, b, paths, "named")
-                for a, b, paths in _explicit_mentions(text, known)]
-    mentions = list(explicit)
+    mentions = [_Mention(*item) for item in _explicit_mentions(text, known)]
 
     def overlaps(a: int, b: int) -> bool:
         """Whether a stronger accepted mention already occupies a span.
@@ -336,22 +413,28 @@ def _mentions(
             Whether it intersects an accepted span.
 
         """
-        return any(a < right and left < b
-                   for left, right, _, _ in mentions)
+        return any(a < item.end and item.start < b for item in mentions)
 
-    # Recognize document descriptions before weaker stem/author inference.
+    # Recognize document descriptions before weaker stem/author inference,
+    # but those that fit no source at the end, because the name in them can
+    # be that of a file: "the Smith paper" is smith2020.pdf.
+    unknown = []
     for a, b, paths in sorted(
         _description_mentions(text, cards),
         key=lambda item: (item[0] - item[1], item[0]),
     ):
         phrase = text[a:b]
-        # Generic references to software/frameworks are often topical,
-        # not descriptions of a particular paper.
-        if (not paths and _WORDS.TOPIC_NOUN.search(phrase)
-                and not _WORDS.WHICH_ONE.search(phrase)):
+        # "The BRAPH software" is rather a topic than one of the papers
+        # about it.
+        if overlaps(a, b) or (
+            len(paths) != 1 and _WORDS.TOPIC_NOUN.search(phrase)
+            and not _WORDS.WHICH_ONE.search(phrase)
+        ):
             continue
-        if not overlaps(a, b):
-            mentions.append((a, b, paths, "described"))
+        if paths:
+            mentions.append(_Mention(a, b, paths, described=True))
+        elif _names_document(question, phrase):
+            unknown.append(_Mention(a, b, described=True))
     stems: dict[tuple[int, int], list[Path]] = {}
     for path in known:
         stem = _normalize(path.stem)
@@ -365,29 +448,198 @@ def _mentions(
         stems.items(), key=lambda item: (item[0][0] - item[0][1], item[0][0])
     ):
         if not overlaps(a, b):
-            mentions.append((a, b, tuple(paths), "named"))
+            mentions.append(_Mention(a, b, tuple(paths)))
     if authors:
-        for match in re.finditer(
-            r"(?<![\w./-])[a-z]{3,}\d*(?![\w/-]|\.+[\w/-])", text
-        ):
+        by_word: dict[str, tuple[Path, ...]] = {}
+        for match in _AUTHOR.finditer(text):
             if overlaps(*match.span()):
                 continue
-            word = match.group()
-            paths = tuple(
-                path for path in known
-                if path.suffix.casefold() in _DOCUMENT_SUFFIXES
-                and (any(c.isdigit() for c in path.stem)
-                     or _cites_author(text, word, question))
-                and _starts_stem(path.stem, {word})
-            )
-            if paths:
-                mentions.append((*match.span(), paths, "named"))
+            word = match[0]
+            if word not in by_word:
+                by_word[word] = tuple(path for path in known if _names_author(
+                    path, word, text, question,
+                    cards.get(path, {}).get("authors", "")))
+            if by_word[word]:
+                end = _NAMES.AFTER_NAME.match(text, match.end()).end()
+                mentions.append(_Mention(match.start(), end, by_word[word]))
+    mentions += [item for item in unknown if not overlaps(*item[:2])]
     for match in _FILE.finditer(text):
         if (overlaps(*match.span())
                 or _WORDS.ABSENT.search(text[:match.start()])):
             continue
-        mentions.append((*match.span(), (), "named"))
-    return text, sorted(mentions, key=lambda item: item[:2])
+        mentions.append(_Mention(*match.span()))
+    mentions.sort(key=lambda item: item[:2])
+    # An unknown file counts only if the request asks to read it: "Which
+    # function writes report.pdf?" does not. An unknown paper that others
+    # cite need not be there either.
+    return text, [
+        item for item, use in zip(mentions, _uses(text, mentions), strict=True)
+        if use != "left out" and (
+            item.paths or use == "read" or item.described and not use)
+    ]
+
+
+def _with_signs(text: str, mentions: Sequence[_Mention]) -> str:
+    """Put a sign in the place of each document that a request names.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents, in their order.
+
+    Returns
+    -------
+    str
+        The request with ``THE_DOCUMENT`` instead of names and descriptions.
+
+    """
+    end, parts = 0, []
+    for item in mentions:
+        parts += [text[end:item.start], _USE.THE_DOCUMENT]
+        end = item.end
+    return "".join((*parts, text[end:]))
+
+
+def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
+    """Tell what a request does with the documents that it names.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents, in their order.
+
+    Returns
+    -------
+    list[str]
+        For each document, ``read`` if the request asks for what is in it,
+        ``used`` if it asks for those who cite or use it ("Which papers cite
+        A?"), ``left out`` as in "all papers except A", or empty if its words
+        do not tell.
+
+    """
+    sign = _USE.THE_DOCUMENT
+    text = _with_signs(text, mentions)
+    given = _USE.TEXT_FOLLOWS.search(text)
+    asked = text.count(sign, 0, given.end()) if given else len(mentions)
+    uses: list[str] = []
+    told: list[int] = []
+    for sentence in _USE.SENTENCE.findall(text):
+        found = [""] * sentence.count(sign)
+        tells = _ROUTING.TELLS.match(sentence.lstrip()) is not None
+        only_named = (_USE.HANDLES_FILES.search(sentence)
+                      or _USE.QUOTED.search(sentence)) is not None
+        if not tells and _WORDS.BACK.search(sentence):
+            # "We have report.pdf. Summarize it."
+            for number in told:
+                uses[number] = uses[number] or "read"
+        if not only_named:
+            told += range(len(uses), len(uses) + len(found))
+        # A later one of these counts more.
+        for use, pattern, applies in (
+            ("read", _USE.READS,
+             not tells and not only_named and len(uses) < asked),
+            ("used", _USE.USED_BY, _USE.ASKS.search(sentence)),
+            ("used", _USE.NEW, True),
+            ("left out", _USE.LEFT_OUT, True),
+        ):
+            for match in pattern.finditer(sentence) if applies else ():
+                for number in range(sentence.count(sign, 0, match.start()),
+                                    sentence.count(sign, 0, match.end())):
+                    found[number] = use
+        uses += found
+    return uses
+
+
+def _references(
+    text: str, mentions: Sequence[_Mention],
+) -> list[_Mention]:
+    """Find words such as "it" that stand for a document of the request.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents that it names, in their order.
+
+    Returns
+    -------
+    list[_Mention]
+        Their places, without files. In "Read A and compare it with B", "it"
+        is A, but not in "Compare A with it". If the request names no
+        document, these are the words for one of an earlier turn.
+
+    """
+    if not mentions:
+        return [_Mention(*match.span())
+                for match in _WORDS.BACK.finditer(text)]
+    found = []
+    steps = [*_USE.NEXT_STEP.finditer(text, mentions[0].end)]
+    ends = [*(step.start() for step in steps[1:]), len(text)]
+    for step, end in zip(steps, ends, strict=False):
+        # A second one can be another document: "Compare it with that paper".
+        found += [
+            _Mention(*match.span())
+            for match in _USE.IT.finditer(text, step.end(), end)
+            if all(match.end() <= item.start or item.end <= match.start()
+                   for item in mentions)
+        ][:1]
+    return found
+
+
+def _needs_others(
+    text: str, mentions: Sequence[_Mention], set_back: bool, single: bool,
+) -> bool:
+    """Tell whether a request needs more than the documents it is about.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents that it names, in their order.
+    set_back: bool
+        Whether it is about "both papers" of an earlier turn.
+    single: bool
+        Whether it is about one document.
+
+    Returns
+    -------
+    bool
+        True for "Do our results agree with A?" and "Which papers support
+        A?", but not for "Which papers are cited in A?" and "Read A and list
+        the functions".
+
+    """
+    sign = _USE.THE_DOCUMENT
+    text = _with_signs(
+        text, sorted((*mentions, *_references(text, mentions))))
+    if set_back:
+        text = _WORDS.SET_BACK.sub(sign, text)
+    if single and _USE.BOTH.search(text):
+        return True
+    steps = _USE.NEXT_STEP.split(text)
+    named = next((n for n, step in enumerate(steps) if sign in step), 0)
+    # Not in "Which function reads the data? Use A."
+    before = not _USE.ONLY_NAMED.match(steps[named])
+    asked = False
+    for number, step in enumerate(steps):
+        step = _USE.RELATES.sub("", step)
+        near = sign in step or before and number < named
+        if near and _USE.SEVERAL.search(step) and not _USE.PLACE.search(step):
+            return True
+        if not _USE.TOLD.search(step) and (
+                _USE.OTHERS.search(step)
+                or (near or asked) and _USE.OURS.search(step)
+                or near and _USE.BESIDE.search(step)):
+            return True
+        asked = asked or bool(near and _USE.ASKS.match(step)
+                              and not _USE.ONLY_NAMED.match(step))
+    return False
 
 
 def _antecedent(
@@ -402,22 +654,23 @@ def _antecedent(
     ----------
     request: ToolRequest
         Request including its eligible earlier turns.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         Current and known inactive source identities.
-    cards: mapping
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
         Accepted document-identifying metadata.
     authors: bool
         Whether author-prefix inference is enabled.
     allow_set: bool, optional
-        Accept a previously resolved set of exact operands. Without a
-        successful saved resolution, multiple paths might be alternatives
-        or incidental evidence, not an established set.
+        Accept several documents, if the earlier turn saved them as its
+        operands. Otherwise they can be alternatives or incidental evidence.
+        Defaults to ``False``.
     comparison: bool, optional
         The request refers to an earlier comparison. Turns that asked for
         a comparison precede nearer turns about one of its documents.
+        Defaults to ``False``.
     first: bool, optional
         With ``comparison``, take the earliest such turn ("our first
-        comparison") instead of the nearest.
+        comparison") instead of the nearest. Defaults to ``False``.
 
     Returns
     -------
@@ -446,17 +699,16 @@ def _antecedent(
         else:
             universe = _unique((*known, *turn.paths))
             _, matches = _mentions(turn.question, universe, cards, authors)
-            has_match = any(opts for _, _, opts, _ in matches)
-            if any(not opts and (kind == "named" or has_match)
-                   for _, _, opts, kind in matches):
+            has_match = any(item.paths for item in matches)
+            if any(not item.paths and (has_match or not item.described)
+                   for item in matches):
                 return DocumentResolution(
                     "unresolved", reason=_TEXTS.UNKNOWN_DOCUMENT.format(
                         number=turn.number), antecedents=(turn.number,),
                 )
             if has_match:
                 paths = _unique(tuple(
-                    path for _, _, opts, _ in matches for path in opts
-                ))
+                    path for item in matches for path in item.paths))
             else:
                 paths = _unique(turn.paths)
         if not paths:
@@ -476,6 +728,65 @@ def _antecedent(
     )
 
 
+def _can_be(words: re.Match[str] | None, paths: Sequence[Path]) -> bool:
+    """Whether documents can be the ones that a request refers back to.
+
+    Parameters
+    ----------
+    words: re.Match[str] | None
+        "Both papers", "the two papers" or "these papers", or None for an
+        earlier comparison.
+    paths: Sequence[pathlib.Path]
+        Documents of an earlier turn.
+
+    Returns
+    -------
+    bool
+        True for several documents, and for as many as the words say.
+
+    """
+    if words is None or not (words["both"] or words["number"]):
+        return len(paths) > 1
+    number = words["number"] or "2"
+    return len(paths) == (_NUMBERS.UP_TO_TWENTY.get(number) or int(number))
+
+
+def _compared_with(
+    before: str, behind: str, single: bool,
+) -> Literal["document", "project", ""]:
+    """Tell what else the documents of a comparison are compared with.
+
+    Parameters
+    ----------
+    before: str
+        Normalized text in front of the first document that it names.
+    behind: str
+        The text behind the last one, or behind the words that refer to
+        earlier ones.
+    single: bool
+        Whether there is only one document.
+
+    Returns
+    -------
+    "document" | "project" | ""
+        ``document`` for one that is not named ("with another paper"),
+        ``project`` for anything else, which can be anywhere in the project
+        ("Compare A with our results", "Compare our results with A").
+        Empty if there is nothing else, as with "Compare A and B and list
+        the methods" or "Compare the abstract of A with the conclusion".
+
+    """
+    if (_WORDS.PART_OF.search(before)
+            and _WORDS.SAME_DOCUMENT.match(behind)):
+        return ""
+    if _WORDS.ANOTHER_DOCUMENT.match(behind):
+        return "document"
+    other = _WORDS.ANOTHER.match(behind)
+    if other and (other["which"] or single and not other["and"]):
+        return "project"
+    return "project" if _WORDS.COMPARED_WITH.search(before) else ""
+
+
 def resolve_documents(
     request: ToolRequest, ask_router: Callable[[str, str, int], str],
     known: Sequence[Path], *,
@@ -483,7 +794,7 @@ def resolve_documents(
     eligible: Sequence[Path] | None = None,
     cards: Mapping[Path, Mapping[str, str]] | None = None,
     authors: bool = True, route: bool = True,
-    allow_revision: bool = True,
+    allow_revision: bool = True, widen: bool = False,
 ) -> DocumentResolution:
     """Resolve documentary intent using the typed question, not search text.
 
@@ -491,24 +802,31 @@ def resolve_documents(
     ----------
     request: ToolRequest
         Original wording and eligible earlier turns.
-    ask_router: callable
-        Existing router fallback for unanchored topical follow-ups. SAME
+    ask_router: Callable[[str, str, int], str]
+        Asks the router model about a follow-up that names no document. SAME
         keeps the earlier document; ALL, or DIFFERENT (another, unnamed
         document), searches the project; any other reply asks.
-    known: sequence of pathlib.Path
+    known: Sequence[pathlib.Path]
         All known spellings, including inactive sources.
-    selected: sequence of pathlib.Path, optional
-        Current source selection, excluding inactive identities.
-    eligible: sequence of pathlib.Path, optional
-        Policy-eligible operands within the current selection.
-    cards: mapping, optional
-        Accepted identifying metadata, not content passages.
+    selected: Sequence[pathlib.Path] | None, optional
+        Current source selection, excluding inactive identities. Defaults to
+        ``None``, for all known ones.
+    eligible: Sequence[pathlib.Path] | None, optional
+        Policy-eligible operands within the current selection. Defaults to
+        ``None``, for all selected ones.
+    cards: Mapping[pathlib.Path, Mapping[str, str]] | None, optional
+        Accepted identifying metadata, not content passages. Defaults to
+        ``None``, for none.
     authors: bool, optional
-        Enable author-prefix inference.
+        Enable author-prefix inference. Defaults to ``True``.
     route: bool, optional
-        Enable the topical follow-up router fallback.
+        Whether the router model may be asked. Defaults to ``True``.
     allow_revision: bool, optional
-        Recognize standalone answer revisions.
+        Recognize standalone answer revisions. Defaults to ``True``.
+    widen: bool, optional
+        Whether "Compare our draft with A" searches the project, A first,
+        because the draft can be anywhere. Defaults to ``False``, for what
+        reads documents: it takes the named ones alone.
 
     Returns
     -------
@@ -518,29 +836,31 @@ def resolve_documents(
     """
     cards = cards or {}
     text, matches = _mentions(request.question, known, cards, authors)
-    spellings = tuple(text[a:b] for a, b, _, _ in matches)
-    paths = _unique(tuple(
-        path for _, _, options, _ in matches for path in options
-    ))
-    reason = (_TEXTS.NAMED if any(m[3] == "named" for m in matches)
-              else _TEXTS.DESCRIBED)
-    if (matches and _asks_for_project(text)
-            and not _WORDS.COMPARISON.search(text)
-            and all(kind == "described" for _, _, _, kind in matches)):
+    spellings = tuple(text[item.start:item.end] for item in matches)
+    paths = _unique(tuple(path for item in matches for path in item.paths))
+    described = all(item.described for item in matches)
+    reason = _TEXTS.DESCRIBED if described else _TEXTS.NAMED
+    if (matches and described and _asks_for_project(text)
+            and not _WORDS.COMPARISON.search(text)):
         # "Summarize this collection. Distinguish ... the KíLín article":
         # descriptions name parts of the requested whole, matched or not,
         # and neither narrow nor block it. A named file still does.
         return DocumentResolution(
             "project", reason="project-wide request", mentions=spellings,
         )
-    missing_mentions = [text[a:b] for a, b, opts, _ in matches if not opts]
+    named, cited = matches, ()
+    if matches and set(_uses(text, matches)) == {"used"}:
+        # Who cites or uses these documents is written in the others.
+        cited, paths, matches = paths, (), []
+    missing_mentions = [
+        text[item.start:item.end] for item in matches if not item.paths]
     if missing_mentions:
         names = ", ".join(missing_mentions)
         return DocumentResolution(
             "unresolved", paths, _TEXTS.UNKNOWN_SOURCE.format(
                 names=names), mentions=spellings,
         )
-    if any(len(options) > 1 for _, _, options, _ in matches):
+    if any(len(item.paths) > 1 for item in matches):
         return DocumentResolution(
             "ambiguous", paths, _TEXTS.SEVERAL_FILES,
             mentions=spellings,
@@ -577,6 +897,27 @@ def resolve_documents(
             )
         return decision
 
+    def project(reason: str) -> DocumentResolution:
+        """Search the project, first the documents that others cite or use.
+
+        Parameters
+        ----------
+        reason: str
+            Why the whole project is searched.
+
+        Returns
+        -------
+        DocumentResolution
+            ``preferred`` with these documents, if there are any, and
+            otherwise ``project``.
+
+        """
+        first = DocumentResolution(
+            "preferred", cited, reason, mentions=spellings)
+        if cited and widen and available(first).resolved:
+            return first
+        return DocumentResolution("project", reason=reason)
+
     comparison = bool(_WORDS.COMPARISON.search(text))
     project_wide = (
         _asks_for_project(text) or bool(_WORDS.PLURAL.search(text))
@@ -585,15 +926,27 @@ def resolve_documents(
         )
     )
     remainder = comparison and bool(_WORDS.REMAINDER.search(text))
-    back = bool(_WORDS.COMPARE_BACK.search(text)) if comparison else False
+    compared = _WORDS.COMPARE_BACK.search(text) if comparison else None
+    # "Read A and compare it with B": "it" is A. Without anything else, as in
+    # "Read A. How does it differ?", an earlier document is meant too.
+    links = _references(text, named) if compared and named else []
+    if links and (
+        len(paths) > 1 or _needs_others(text, named, False, True)
+        or any(_compared_with("", text[item.end:], True) for item in links)
+    ):
+        compared = next((
+            match for match in _WORDS.COMPARE_BACK.finditer(text)
+            if not any(match.start() <= item.start < match.end()
+                       for item in links)), None)
+    back = compared is not None
     # Explicit names and requests for the whole project retain precedence.
     # Remove retrospective phrases when checking for a separate wider
     # request, e.g. "that comparison across all papers".
     result_back = bool(_WORDS.RESULT_BACK.search(text))
     plural_back = _WORDS.SET_BACK.search(text) if request.earlier else None
-    remaining = _WORDS.RESULT_BACK.sub(" ", text)
-    if plural_back:
-        remaining = _WORDS.SET_BACK.sub(" ", remaining)
+    without_result = _WORDS.RESULT_BACK.sub(" ", text)
+    remaining = (_WORDS.SET_BACK.sub(" ", without_result) if plural_back
+                 else without_result)
     set_back = bool(
         not paths and not back and not _WORDS.ORPHAN_BACK.search(text)
         and (result_back or plural_back)
@@ -604,27 +957,31 @@ def resolve_documents(
     )
     antecedents = ()
     first = bool(_WORDS.FIRST_RESULT.search(text))
-    # "Revisit our first comparison using study_c.txt too": that
-    # comparison's operands plus the named addition. A single earlier
-    # document is not taken for the comparison's set; then the comparison
+    # "Revisit our first comparison using study_c.txt too", "Compare both
+    # papers with study_c.txt": the documents of that turn and the named one.
+    # A single earlier document is not taken for the set; then the comparison
     # rules below ask instead.
-    if (result_back and paths and request.earlier and not back
-            and _WORDS.ADDITION.search(_WORDS.RESULT_BACK.sub(" ", text))):
+    if paths and request.earlier and not back and (
+        result_back and _WORDS.ADDITION.search(without_result)
+        or comparison and plural_back and len(paths) == 1
+    ):
         earlier = _antecedent(request, known, cards, authors, allow_set=True,
-                              comparison=True, first=first)
-        if earlier.resolved and len(earlier.paths) > 1:
+                              comparison=result_back, first=first)
+        if earlier.resolved and _can_be(plural_back, earlier.paths):
             return available(DocumentResolution(
                 "restricted", _unique((*earlier.paths, *paths)),
                 _TEXTS.AND_NAMED.format(reason=earlier.reason),
                 earlier.antecedents, spellings,
             ))
+    # Behind a cited document, "it" is this document.
+    before = text[:named[0].start] if cited else text
     pronoun = bool(
-        not paths and _WORDS.BACK.search(text) and not project_wide
-        and (request.earlier or authors and has_document_antecedent(text))
+        not paths and _WORDS.BACK.search(before) and not project_wide
+        and (request.earlier or authors and has_document_antecedent(before))
     )
     if (pronoun and not set_back and not back
-            and not _WORDS.DOCUMENT_REFERENT.search(text)
-            and not has_document_antecedent(text)
+            and not _WORDS.DOCUMENT_REFERENT.search(before)
+            and not has_document_antecedent(before)
             and not _antecedent(request, known, cards, authors).resolved):
         # "Explain the calibration procedure and its limits" after turns
         # about the whole project: the pronoun refers to something in the
@@ -637,30 +994,19 @@ def resolve_documents(
             request, known, cards, authors, allow_set=set_back,
             comparison=result_back, first=first,
         )
-        # A generic plural can still mean the project. Without an
-        # established set, preserve that existing interpretation, but
-        # never widen an explicit reference to a prior comparison.
+        # A generic plural ("these papers", "the two papers") means the
+        # project, unless an earlier turn has such a set of documents. An
+        # explicit reference to an earlier comparison is never widened.
         if set_back and plural_back and not result_back and (
             not earlier.resolved or len(earlier.paths) < 2
+            or plural_back["number"]
+            and not _can_be(plural_back, earlier.paths)
         ):
-            return DocumentResolution(
-                "project", reason="project-wide request",
-            )
+            return project("project-wide request")
         if not earlier.resolved:
             return earlier
-        if set_back and plural_back and comparison and _WORDS.ONE_MORE.match(
-            text[plural_back.end():],
-        ):
-            return DocumentResolution(
-                "unresolved", earlier.paths,
-                _TEXTS.UNCLEAR_ADDITION,
-                earlier.antecedents,
-            )
-        if set_back and plural_back and (
-            len(earlier.paths) < 2 or (
-                plural_back.group(1).casefold() == _WORDS.BOTH
-                and len(earlier.paths) != 2
-            )
+        if set_back and plural_back and not _can_be(
+            plural_back, earlier.paths,
         ):
             return DocumentResolution(
                 "unresolved", earlier.paths,
@@ -672,42 +1018,43 @@ def resolve_documents(
         if not matches:
             reason = earlier.reason
     if paths:
-        # "Compare strengths and weaknesses within A" has one operand.
-        # A connector following an explicit target, by contrast, signals
-        # an additional operand unless it introduces a formatting action.
-        tail = text[matches[-1][1]:] if matches else text
-        if back:
-            tail = _WORDS.COMPARE_BACK.sub(" ", tail, count=1)
-        external = comparison and bool(_WORDS.ANOTHER.search(tail))
-        single_vs_set = (len(paths) == 1 and comparison and project_wide
-                         and not _WORDS.WITHIN.search(text))
-        if (not remainder and not external and single_vs_set
-                and _WORDS.UNIVERSAL.search(text)
-                and not _WORDS.SET_BACK.search(text)):
-            # "How does study_c.txt change the comparison? ... across all
-            # three fictional studies": the named file against the rest.
-            return available(DocumentResolution(
-                "preferred", paths, reason, antecedents, spellings,
-            ))
-        if not remainder and (external or single_vs_set):
-            return DocumentResolution(
-                "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
-                spellings,
+        others = widen and _needs_others(
+            text, named, set_back, len(paths) == 1)
+        wider = remainder or others
+        if comparison and not remainder:
+            # What else they are compared with stands in front of the first
+            # one, or behind the last one or its "it".
+            end = max(
+                matches[-1].end if matches else 0,
+                compared.end() if compared else 0,
+                plural_back.end() if set_back and plural_back else 0,
             )
+            before = text[:matches[0].start] if matches and not back else ""
+            places = (end, *(item.end for item in links if item.end > end))
+            other = next(filter(None, (
+                _compared_with(before, text[place:], len(paths) == 1)
+                for place in places)), "")
+            against_all = (len(paths) == 1 and project_wide
+                           and not _WORDS.WITHIN.search(text))
+            if other == "document" or against_all and (
+                result_back or _WORDS.SET_BACK.search(text)
+            ):
+                # Documents that are neither named nor known from before.
+                return DocumentResolution(
+                    "unresolved", paths, _TEXTS.UNCLEAR_SECOND, antecedents,
+                    spellings,
+                )
+            wider = against_all or others or widen and other == "project"
         return available(DocumentResolution(
-            "preferred" if remainder else "restricted", paths,
+            "preferred" if wider else "restricted", paths,
             reason, antecedents, spellings,
         ))
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):
         return DocumentResolution("output_only", reason="answer revision")
     if project_wide:
-        return DocumentResolution("project", reason="project-wide request")
+        return project("project-wide request")
     if remainder:
-        return DocumentResolution("project", reason="project-wide comparison")
-    if comparison and _WORDS.AGAINST.search(text):
-        return DocumentResolution(
-            "unresolved", reason=_TEXTS.UNCLEAR_COMPARISON
-        )
+        return project("project-wide comparison")
     if route and request.earlier:
         earlier = _antecedent(request, known, cards, authors)
         if earlier.resolved:
@@ -727,11 +1074,9 @@ def resolve_documents(
             if reply == "DIFFERENT":
                 # Another document than the earlier one, but unnamed: a
                 # project search finds it. An unclear reply still asks.
-                return DocumentResolution(
-                    "project", reason="another document, found by search",
-                )
+                return project("another document, found by search")
             if reply != "ALL":
                 return DocumentResolution(
                     "unresolved", reason=_TEXTS.NO_DOCUMENT
                 )
-    return DocumentResolution("project", reason="project-wide request")
+    return project("project-wide request")

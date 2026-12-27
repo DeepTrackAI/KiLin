@@ -1,4 +1,4 @@
-"""Enforce a live semantic view throughout the existing retrieval modes.
+"""Enforce a live semantic view in every retrieval mode.
 
 Use real workspaces and accepted metadata with deterministic in-memory
 physical indexes. Models are replaced, not ranking or source resolution.
@@ -83,6 +83,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ]
         self.session.indexes = SimpleNamespace(
             fingerprint="test-index",
+            embedding_model_identity=None,
             semantic=rag.SemanticIndex(tuple(self.session.chunks), (
                 (0.1, 0.9), (1.0, 0.0), (0.8, 0.2), (1.0, 0.0),
             )),
@@ -436,15 +437,17 @@ class TestLiveSourceScope(unittest.TestCase):
                 chat.generate.side_effect = [
                     SimpleNamespace(
                         text="- Experiment description [1]",
-                        finish_reason=None, prompt_opens_thinking=False,
-                    ),
-                    SimpleNamespace(
-                        text="- Robust response [2]", finish_reason=None,
+                        finish_reason=None, repetition=(),
                         prompt_opens_thinking=False,
                     ),
                     SimpleNamespace(
+                        text="- Robust response [2]", finish_reason=None,
+                        repetition=(), prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
                         text="The documents describe measurements [1, 2].",
-                        finish_reason=None, prompt_opens_thinking=False,
+                        finish_reason=None, repetition=(),
+                        prompt_opens_thinking=False,
                     ),
                 ]
                 with (
@@ -741,6 +744,8 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
 
     def test_restrict_before_channels_and_source_limits(self):
+        from kilin.retrievals.source_cards import index
+
         for strategy in ("hybrid", "source_first"):
             with self.subTest(strategy=strategy):
                 view = self.view(self.a)
@@ -749,8 +754,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                  wraps=rag.semantic_search) as semantic,
                     patch.object(rag, "lexical_search",
                                  wraps=rag.lexical_search) as lexical,
-                    patch.object(rag, "search_source_cards",
-                                 wraps=rag.search_source_cards) as cards,
+                    patch.object(index, "_cosine") as cosine,
                 ):
                     result = self.retrieve(view, strategy)
                 for search in (semantic, lexical):
@@ -765,7 +769,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertNotIn(self.bib, result.sources)
                 # All cached cards here are ineligible (a supplement,
                 # bibliography, unrelated paper, or unindexed anchor).
-                cards.assert_not_called()
+                cosine.assert_not_called()
         self.assertEqual(self.session.embedding_session.embed_query.call_count,
                          2)
 
@@ -911,7 +915,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(set(view.evidence), {self.a, self.si})
         view = self.session._ordinary_source_view(
             ToolRequest("Compare manuscript.md with others", "memory"),
-            intent, compare=True,
+            intent,
         )
         self.assertEqual(view.operation.scope.mode, "preferred")
         self.assertIn(self.b, view.candidates)
@@ -922,6 +926,23 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         self.assertEqual(view.operation.policy.purpose, "lookup")
         self.assertEqual(view.lookup, (self.si,))
+
+    def test_comparison_with_one_document_searches_the_project(self):
+        intent = replace(_intent(), retrieval_strategy="source_first")
+        for question, search, mode in (
+            ("Compare our draft with manuscript.md.", True, "preferred"),
+            ("Compare our draft with manuscript.md.", False, "restricted"),
+            ("Compare the parts of manuscript.md.", True, "restricted"),
+        ):
+            with self.subTest(question=question, search=search):
+                view = self.session._ordinary_source_view(
+                    ToolRequest(question, "memory"), intent,
+                    route_scope=search,
+                )
+                self.assertEqual(view.operation.scope.mode, mode)
+                self.assertEqual(view.operation.scope.paths, (self.a,))
+                self.assertEqual(self.b in view.candidates,
+                                 mode == "preferred")
 
     def test_explicit_linked_sources_in_ordinary_answers(self):
         """Rank only the named files, without creating paper candidates."""
@@ -935,7 +956,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 view = self.session._ordinary_source_view(
-                    ToolRequest(question, "memory"), intent, compare=True,
+                    ToolRequest(question, "memory"), intent,
                     route_scope=True,
                 )
                 self.assertEqual(view.operation.policy.purpose, "lookup")
@@ -1010,7 +1031,7 @@ class TestLiveSourceScope(unittest.TestCase):
             view = self.session._ordinary_source_view(
                 ToolRequest(question, question, earlier=(
                     EarlierTurn(1, "Read unrelated.md", (self.b,)),
-                )), intent, compare=True, route_scope=True,
+                )), intent, route_scope=True,
             )
         router.assert_not_called()
         self.assertEqual(view.operation.scope.mode, "restricted")
@@ -1492,17 +1513,20 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
         session.embedding_session.embed_query.assert_called_once()
 
-    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+    def ask_grouped(self, question, **limits):
+        """Answer from one group of documents, after an earlier answer.
+
+        Other limits can allow more groups. Return the turn and the function
+        that writes the prompt.
+        """
         session = self.session
-        prior = self.earlier_turn()
-        session.turns = [prior]
-        intent = replace(
-            _intent(related=True), retrieval_strategy="source_first",
-            grouped=True, max_sources=1, passages_per_source=2,
-            max_passages=3, evidence_tokens=2000,
-            related_evidence=("supplement_to",),
-            related_lookup=("bibliography_for",),
-        )
+        session.turns = [self.earlier_turn()]
+        intent = replace(_intent(related=True), **{
+            "retrieval_strategy": "source_first", "grouped": True,
+            "max_sources": 1, "passages_per_source": 2, "max_passages": 3,
+            "evidence_tokens": 2000, "related_evidence": ("supplement_to",),
+            "related_lookup": ("bibliography_for",), **limits,
+        })
         config = _type_config(intent)
         config.retrieval_instruction = "Retrieve evidence"
         config.conditional_prompts = (
@@ -1522,9 +1546,41 @@ class TestLiveSourceScope(unittest.TestCase):
             patch.object(rag, "_answer_prompt",
                          wraps=rag._answer_prompt) as prompt,
         ):
-            session.ask("Compare two papers: manuscript.md and unrelated.md",
-                        use_router=False)
-        turn = session.turns[-1]
+            session.ask(question, use_router=False)
+        return session.turns[-1], prompt
+
+    def test_grouped_answer_from_all_documents_counts_the_groups(self):
+        turn, _ = self.ask_grouped("Compare all papers.")
+        coverage = turn.parameters["coverage"]
+        self.assertEqual(coverage["mode"], "exhaustive")
+        self.assertEqual(coverage["requested_groups"], 3)
+        self.assertEqual(coverage["selected_groups"], 1)
+        self.assertFalse(coverage["complete"])
+        self.assertTrue(turn.answer.endswith(
+            "Not all documents were read: this answer uses 1 of 3. A passage "
+            "from a supplement does not mean that its paper was read. Some "
+            "linked files were left out or could not be read."), turn.answer)
+
+    def test_answer_tells_whether_documents_or_linked_files_are_missing(self):
+        documents, linked = "Not all documents were read", "Some linked files"
+        for question, missing in (
+            # All papers are read, but not the supplement.
+            ("Compare manuscript.md with unrelated.md.", (linked,)),
+            # A paper without readable text has no linked files.
+            ("Compare unrelated.md with empty.md.", (documents,)),
+        ):
+            with self.subTest(question=question):
+                turn, _ = self.ask_grouped(
+                    question, coverage="exhaustive", max_sources=2,
+                    passages_per_source=1, max_passages=2)
+                self.assertEqual(tuple(
+                    text for text in (documents, linked)
+                    if text in turn.answer), missing)
+
+    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+        session = self.session
+        turn, prompt = self.ask_grouped(
+            "Compare two papers: manuscript.md and unrelated.md")
         coverage = turn.parameters["coverage"]
         self.assertTrue(coverage["grouped"])
         self.assertEqual(coverage["requested_groups"], 2)
@@ -1537,7 +1593,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                       **prompt.call_args.kwargs)
         self.assertIn("LOGICAL DOCUMENT GROUPS", rendered)
         self.assertIn("do not count a supplement as another paper", rendered)
-        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertIn("this answer uses 1 of 2.", turn.answer)
         self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
         messages = session.chat_session.restore_history.call_args.args[0]
         system = messages[0]["content"]

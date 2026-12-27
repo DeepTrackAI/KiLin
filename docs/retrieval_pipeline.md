@@ -192,8 +192,9 @@ prioritizes explicit operands while permitting other eligible candidates;
 a `restricted` scope admits only the authorized members. The shared
 documentary resolver distinguishes these scopes from negative decisions
 (ambiguous, unresolved or unavailable documents) and output-only operations.
-Explicit operands restrict the scope unless the request explicitly invites
-other candidates. Missing operands never authorize a broader search.
+Explicit operands restrict the scope unless the request also needs other
+documents. A missing document that a request asks to read never authorizes a
+broader search.
 Resolution identifies paths using metadata before opening a bound view;
 current selection, policy and the operation snapshot still determine
 authorization. Semantic, lexical, card and graph ranking and subsequent
@@ -435,14 +436,24 @@ documents ("the hinton paper", "the architecture document"), "notebook" for
 notebooks, "module" or "script" for other files ("the chat module"). "File"
 is not enough: "the configuration file" in a question, or in text pasted
 into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. Author-prefix inference (issue 222) matches only
-documents, never code files or notebooks. For stems without digits, a
-candidate counts as an author name when it includes digits ("lee25"),
-starts with a capital letter in a possessive ("Smith's", "SMITH's",
-"McDonald's"), or precedes a document noun ("smith paper", "smith's
-review"). Existing bare-author matching for stems containing digits
-("smith" for `smith2020.pdf`) remains available when inference is enabled;
-it does not establish that a filename actually contains an author and year.
+name `config.py`.
+
+A word that begins a file name names this file only if the question uses it as
+the name of an author (`_names_author`). Ordinary words begin file names too:
+"How does memory decay?" is not about `memory_2019.pdf` alone. Only documents
+are named in this way, never code files or notebooks. The word counts if it
+includes digits ("lee25"), starts with a capital letter in a possessive
+("Smith's", "SMITH's", "McDonald's"), or precedes a document noun ("smith
+paper", "smith's review"). If the file name has a number, as for a year, the
+word also counts if it has a capital letter inside a sentence ("What does Smith
+say?") without being a label ("Figure 3") or an abbreviation ("DNA"), or if it
+is one of the authors on the source card. In small letters, such an author
+counts only in a question without any capital letter: "Are the young mice
+faster?" does not name `young2018.pdf`.
+Some words are never authors: nouns for documents ("What does the paper
+report?", `paper_a.pdf`) and words that point to one ("the paper", "our paper",
+`our_model.pdf`). Behind "a" or "an", a noun marks no file: "Write a review
+article." does not name `review.docx`, but "the review article" does.
 Author candidates must be complete tokens, not parts of numeric,
 underscore-separated, hyphenated, dotted or path-qualified identifiers
 ("model" in `download_model`, `model2024_loader`,
@@ -464,9 +475,10 @@ treated as independent names.
 
 Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
 inference throughout source-scope resolution, including earlier-turn
-questions and fallback search. This prevents incidental words such as
-"model" or "tool's" from selecting unrelated documentation with versioned
-filenames. Explicit paths, filenames, marked stems, source-card descriptions
+questions and fallback search. A name in a question about code ("How does
+Model load it?") then does not select the documentation in
+`model2026_management.md`.
+Explicit paths, filenames, marked stems, source-card descriptions
 and earlier evidence remain available; the accepted source view still
 determines which files are eligible. Other intents and document-oriented
 tools retain the default author-matching behavior. Explicit names affect
@@ -503,11 +515,13 @@ orders the list; it never chooses. Where nobody can be asked, or the user
 cancels, the answer names the best matches and asks for a file.
 
 A document can also be described instead of named ("the 2017 paper", "the
-BRAPH 2 paper", "the earlier BRAPH framework").
+BRAPH 2 paper", "the Smith paper", "the earlier BRAPH framework").
 `retrievals/source_descriptions.py` matches such a description against the
 source cards: a year against the card's year (or, when the card has none,
 the year an author-year file name starts with), and every other word against
-the card's title; "earlier" or "original" (and "later" or "newer") pick
+the card's title, its authors and the name at the beginning of the file name.
+Among several papers with an author of that name, those with it as the first
+author count. "Earlier" or "original" (and "later" or "newer") pick
 the oldest (or newest) of the papers that fit. Numbered title names such
 as "BRAPH 2" and "BRAPH2" are treated as exact version aliases, not as
 general fuzzy matches. A description resolves only when exactly one paper
@@ -516,8 +530,18 @@ description ambiguous. "This" or "that" before an article, preposition or
 verb ("identify this as a synthetic study") is a pronoun, not the start of
 a description.
 
-A description that fits no paper, like an unknown file name, stops the
-request and asks the user to name the document. Two exceptions apply. In a
+A description that names a paper which is not there ("the Miller paper",
+"the 2011 study") stops the request and asks the user to name the document. So
+does the name of an unknown file, if the request asks to read it: "Summarize
+report.pdf", "What does report.pdf say?". In "Which function writes
+report.pdf?", "Write a CONTRIBUTING.md" and "FileNotFoundError: data.txt", the
+file is only a topic, as is one in a statement or in a text to work on
+("Improve this sentence: ..."). Other words that fit no title stop nothing,
+because they often name a part of a document or its content: "the ablation
+study", "the full paper", "the abstract of the paper". A name is a word with
+a capital letter, or one with its year ("the lee25 paper"). Software with
+several papers about it ("the BRAPH software") is a topic, not one of them.
+Two exceptions apply to what stops a request. In a
 request for the whole project that is not a comparison ("summarize this
 collection; distinguish the three studies, the KíLín article and its
 supplement"), descriptions name parts of that whole: matched or not, they
@@ -526,21 +550,47 @@ or hypothetical ("a missing BibTeX file (si_additions.bib)", "a
 hypothetical extra.bib") is a topic, not a document to read; "Read the
 missing file notes.pdf" still names one.
 
-Named and described targets are combined. For comparisons, all reliably
-identified sources are retained, including the earlier turn's document
-when the question says "it". The `document_scope()` helper can withhold a
-narrow scope when only one comparison target is recognized. The final
-`RAGSession._ordinary_source_view()` resolution preserves explicitly named
-operands rather than losing them in that intermediate result. When a
-comparison search resolves to one eligible documentary operand,
-it uses a preferred scope so other eligible targets can still be discovered.
-This includes one named file compared across all, every, each, other or
-remaining papers or studies ("How does study_c.txt change the comparison
-... across all three fictional studies?"); a demonstrative group ("these
-studies") must be established by earlier turns instead.
-Otherwise, a nonempty resolved scope is restricted to its authorized
-membership. No scope resolution guarantees that every requested source fits
-the evidence budget.
+Named and described targets are combined, and a resolved scope is restricted
+to them, unless the answer is in other documents. The words for this are in
+`kilin/languages/en/document_use.py`.
+
+| Request | Searched |
+| --- | --- |
+| "What does A say about our results?", "Which papers are cited in A?", "Read A and list the functions" | A |
+| "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A", "What does A report, and what did the original experiment show?" | The project, A first |
+| "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
+| "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
+
+"A first" is the scope *preferred*: the named documents come first, and the
+others are searched too.
+
+**A request is read step by step**, such as "Read A" and "list the functions".
+"The functions", "the sources" and "which papers" ask for others only in the
+step that names A. Behind "Read A", they are its own. "Other papers", "the
+project" and "who disagrees" ask for others in every step. "It" is the document
+that was named before, in this request or in an earlier turn: "Read A. Which
+papers support it?"
+
+A comparison retains all reliably identified sources, including the
+earlier turn's document when the question says "it", or its documents when it
+says "both papers". What else they are compared with can be anywhere in the
+project.
+
+| Comparison | Searched |
+| --- | --- |
+| "Compare A with B", "Read A and compare it with B" | A and B |
+| "Compare the two methods in A", "Compare the abstract of A with the conclusion" | A |
+| The same with an instruction: "... and list the methods", "... with regard to cost" | A and B |
+| "Compare A with our results", "Compare our results with A", "How does A change the comparison across all studies?" | The project, A first |
+| "Compare Raman scattering with fluorescence" | The project |
+| "Compare A with another paper", "Compare these studies with A" in a new chat | Nothing: the answer asks for the name |
+
+So **a comparison is refused only if it refers to a document that is neither
+named nor known from an earlier turn.** A tool that reads documents takes the
+named ones alone, also if the project would be searched with them first, unless
+the question names the rest of the project ("all other papers"). For "Which
+papers cite A?" it takes the project. No scope resolution guarantees that every
+requested source fits the evidence budget.
 
 ## Four-channel source-first retrieval and evidence budgets
 
@@ -665,8 +715,9 @@ authorized members.
 An explicit follow-up to a previous comparison or contrast (for example,
 "summarize that comparison" or "our first comparison") can inherit its
 exact saved operands as a set. A demonstrative plural ("both papers",
-"those documents") can also refer to an established set when
-conversational antecedents are supplied. Without an established set,
+"those documents", "the two papers", "which of the two") can also refer to an
+established set when conversational antecedents are supplied. "The two papers"
+is such a set only if the earlier turn is about two. Without a set,
 generic plurals retain project-wide behavior. This uses the nearest linked
 successful restricted resolution, not the files that happened to supply
 passages; for a comparison, linked turns that asked for one come first,
@@ -888,7 +939,7 @@ to resolve it.
 | Scope mode | Meaning |
 | --- | --- |
 | `project` | No explicit operands; consider eligible anchors project-wide. |
-| `preferred` | Keep explicit target operands first and permit other eligible candidates. |
+| `preferred` | Keep explicit target operands first and permit other eligible candidates. In a hybrid search, the best passage of each operand comes first; further ones leave half of the places to the others. |
 | `restricted` | Limit anchors to the explicit operands; an empty tuple means no targets, candidates or members. |
 
 `SourceScope` uses distinct canonical source-relative `Path` operands.

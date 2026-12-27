@@ -59,6 +59,7 @@ class TestToRemember(unittest.TestCase):
         for message in (
             "Remember that.", "Please remember this!", "Don't forget that.",
             "Great, thanks! Keep this in mind, please.", "Remember it",
+            "Could you remember that?", "Don\u2019t forget that.",
         ):
             self.assertTrue(only_points(message), message)
             self.assertIsNone(to_remember(message), message)
@@ -66,7 +67,7 @@ class TestToRemember(unittest.TestCase):
             "Always do it.", "The boat is in Motala. Remember that.",
             "Do you remember that?", "Remember that the boat is in Motala.",
             "Remember that. Which laser is it?", "Thanks!", "",
-            "Remember that. " * 60,
+            "Remember that. " * 60, "Thanks! " * 62 + "Remember that.",
         ):
             self.assertFalse(only_points(message), message)
 
@@ -89,6 +90,9 @@ class TestToRemember(unittest.TestCase):
             ("From now on, no headings. Otherwise it gets too long.", False),
             ("Thanks! From now on a bit shorter, please.", False),
             ("Could you please always answer in English?", False),
+            # What "that" means is not in the message.
+            ("Remember that. From now on we use metres.", True),
+            ("From now on we use metres. (Is that fine?)", True),
         ):
             with self.subTest(message=message):
                 self.assertIs(to_remember(message).asks, asks)
@@ -112,12 +116,24 @@ class TestToRemember(unittest.TestCase):
              ["Our camera is the Zyla. Remember that."]),
             ("From now on we use the red one. Please remember that.",
              ["From now on we use the red one. Please remember that."]),
+            ("Always answer in German. From now on we use metres. They are "
+             "shorter.", ["Always answer in German.",
+                          "From now on we use metres. They are shorter."]),
+            ("Always answer in German. From now on we use metres. Remember "
+             "that.", ["Always answer in German.",
+                       "From now on we use metres. Remember that."]),
+            ("From now on we use metres. Note that the table has two parts. "
+             "Compare them.",
+             ["From now on we use metres. Note that the table has two "
+              "parts."]),
             ("From now on use metres.\nHow deep is the lake?",
              ["From now on use metres."]),
             ("From now on:\n- use metres\n- answer in German",
              ["From now on: - use metres - answer in German"]),
             ("From now on we write to Dr. Smith. Is he at the lake?",
              ["From now on we write to Dr. Smith."]),
+            ("Don\u2019t forget that the boat is in Motala.",
+             ["Don\u2019t forget that the boat is in Motala."]),
         ):
             with self.subTest(message=message):
                 self.assertEqual(self._entries(message), entries)

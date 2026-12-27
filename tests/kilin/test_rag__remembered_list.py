@@ -72,6 +72,7 @@ class TestRememberedList(unittest.TestCase):
             for number, (path, text) in enumerate(self.texts.items())]
         session.indexes = SimpleNamespace(
             fingerprint="test-index",
+            embedding_model_identity=None,
             semantic=rag.SemanticIndex(
                 tuple(session.chunks), ((1.0, 0.0), (0.5, 0.5))),
             lexical=build_lexical_index(session.chunks),
@@ -97,7 +98,7 @@ class TestRememberedList(unittest.TestCase):
         if options.get("token_callback") is not None:
             options["token_callback"](text)
         return SimpleNamespace(text=text, finish_reason=None,
-                               prompt_opens_thinking=False)
+                               repetition=(), prompt_opens_thinking=False)
 
     def _reply(self, prompt, **_):
         """Answer a direct question, and keep its prompts."""

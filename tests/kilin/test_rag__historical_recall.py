@@ -11,6 +11,7 @@ memory is looked up if the quotes of ``chat_answers`` do not answer a question.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -127,6 +128,31 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         self.assertIn(f"> {self.turn.question}", answer)
         self.assertNotIn("historical_lookup",
                          self.session.turns[-1].parameters)
+
+    def test_tool_cannot_tell_what_was_discussed(self):
+        """The default intent answers instead, if it may read the memory."""
+        tool = self.config.intents["writing_check"]
+        self.assertIsNotNone(tool.tool)
+        default = self.config.default_intent
+        for reads in (True, False):
+            config = replace(self.config, intents={
+                **self.config.intents,
+                default: replace(self.config.intents[default],
+                                 memory_read=reads),
+            })
+            with self.subTest(reads=reads), patch.object(
+                rag, "answer_from_chats", return_value=None,
+            ), patch.object(
+                self.session, "_behavior_config", return_value=config,
+            ), _answer_patches(
+                self.session, tool, RouteDecision(tool.intent_id, True),
+            ) as mocks:
+                self.session.ask("Did we discuss optical tweezers?")
+            parameters = self.session.turns[-1].parameters
+            self.assertEqual(parameters["intent"],
+                             default if reads else tool.intent_id)
+            self.assertEqual("historical_lookup" in parameters, reads)
+            self.assertEqual(mocks.run.called, not reads)
 
     def test_no_match_means_unverified_not_never_discussed(self):
         mocks, prompt = self._ask("Did we discuss laser cooling?")

@@ -21,6 +21,7 @@ from kilin.answering import RouteDecision
 from kilin.retrievals.evidence_budget import (
     EvidenceLimits, evidence_tokens,
 )
+from kilin.source_views import SourceScope
 from tests.kilin import _rag_support as fixtures
 from tests.kilin._rag_support import (
     _answer_patches,
@@ -40,9 +41,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         details = {}
         evidence = session._retrieve(
             "memory", retrieval_count=1,
-            source_first=(3, True), source_limits=budget,
-            source_report=details,
-            scope_mode="project",
+            source_limits=budget, compare=True, source_report=details,
         )
         self.assertEqual(len({item.path for item in evidence}), 3)
         self.assertLessEqual(len(evidence), 5)
@@ -67,6 +66,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         intent = replace(_intent(), retrieval_strategy="source_first")
         real_scope = rag.resolve_documents
         with _answer_patches(session, intent) as mocks:
+            mocks.retrieve.return_value = (_evidence(path="new.pdf"),)
             with (
                 patch.object(rag, "resolve_documents", side_effect=real_scope),
                 patch.object(session, "_card_metadata", return_value=cards),
@@ -76,11 +76,9 @@ class TestSourceFirstBudget(unittest.TestCase):
                     "framework?", use_router=False,
                 )
         self.assertEqual(
-            mocks.retrieve.call_args.kwargs["scope"],
-            (Path("new.pdf"), Path("old.pdf")),
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope("restricted", (Path("new.pdf"), Path("old.pdf"))),
         )
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "restricted")
         self.assertEqual(session.chat_session.reply.call_count, 1)
 
     def test_oversized_chunks_do_not_bypass_expansion_budget(self):
@@ -98,8 +96,7 @@ class TestSourceFirstBudget(unittest.TestCase):
         from kilin.retrievals import build_lexical_index
         session.indexes.lexical = build_lexical_index(session.chunks)
         evidence = session._retrieve(
-            "memory", source_first=(3, True), source_limits=budget,
-            scope_mode="project",
+            "memory", source_limits=budget, compare=True,
         )
         self.assertLessEqual(len(evidence), 3)
         self.assertLessEqual(evidence_tokens(evidence), 100)
@@ -161,10 +158,8 @@ class TestSourceFirstBudget(unittest.TestCase):
                     "Summarize all papers", use_router=False
                 )
         self.assertEqual(
-            mocks.retrieve.call_args.kwargs["scope"], ()
-        )
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "project")
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope())
         self.assertIn("1 of 2 requested sources", answer)
 
     def test_bounded_answer_does_not_claim_exhaustive_coverage(self):
@@ -208,21 +203,27 @@ class TestSourceFirstBudget(unittest.TestCase):
         self.assertEqual(data["requested_sources"], 2)
         self.assertEqual(data["unindexed_sources"], ["scanned.pdf"])
 
-    def test_source_count_limit_is_reported_from_full_ranking(self):
-        session = _session()
-        original_retrieve = session._retrieve
-        intent = replace(
-            _intent(), retrieval_strategy="source_first",
-            max_sources=1, max_passages=2, evidence_tokens=1000,
-        )
-        with _answer_patches(session, intent) as mocks:
-            mocks.retrieve.side_effect = original_retrieve
-            session.ask("Compare all papers", use_router=False)
-        coverage = session.turns[-1].parameters["coverage"]
-        self.assertIn("sources", coverage["limits_hit"])
-        self.assertEqual(coverage["requested_sources"], 3)
-        self.assertEqual(coverage["represented_sources"], 1)
-        session.embedding_session.embed_query.assert_called_once()
+    def test_limit_that_leaves_out_sources_is_reported(self):
+        for sources, passages, hit, other in (
+            (1, 2, "sources", "passages"), (3, 1, "passages", "sources"),
+        ):
+            with self.subTest(hit=hit):
+                session = _session()
+                original_retrieve = session._retrieve
+                intent = replace(
+                    _intent(), retrieval_strategy="source_first",
+                    max_sources=sources, max_passages=passages,
+                    evidence_tokens=1000,
+                )
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.side_effect = original_retrieve
+                    session.ask("Compare all papers", use_router=False)
+                coverage = session.turns[-1].parameters["coverage"]
+                self.assertIn(hit, coverage["limits_hit"])
+                self.assertNotIn(other, coverage["limits_hit"])
+                self.assertEqual(coverage["requested_sources"], 3)
+                self.assertEqual(coverage["represented_sources"], 1)
+                session.embedding_session.embed_query.assert_called_once()
 
     def test_named_document_comparison_uses_new_per_source_setting(self):
         session = fixtures._session()
@@ -232,10 +233,10 @@ class TestSourceFirstBudget(unittest.TestCase):
         )
         with _answer_patches(session, intent) as mocks:
             session.ask("Compare this paper", use_router=False)
-        self.assertEqual(
-            mocks.retrieve.call_args.kwargs["source_first"],
-            (8, True),
-        )
+        limits = mocks.retrieve.call_args.kwargs["source_limits"]
+        self.assertEqual((limits.max_sources, limits.passages_per_source),
+                         (8, 2))
+        self.assertTrue(mocks.retrieve.call_args.kwargs["compare"])
 
     def test_two_papers_without_all_does_not_claim_every_source(self):
         session = fixtures._session()

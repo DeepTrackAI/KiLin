@@ -66,7 +66,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 import re
-from typing import Final
+from typing import ClassVar, Final
 
 from kilin._citation_matching import statement_terms
 from kilin._citation_text import remove_history_citations
@@ -188,76 +188,24 @@ class Confirmation:
         Whether nothing is remembered, because the chat has too many entries
         or because there are none.
 
+    Notes
+    -----
+    It is saved like a ``ChatAnswer``, and has the same attributes. The
+    answer uses no earlier turns, because the words speak for themselves.
+
     """
+
+    # The intent that is saved, why no router was asked, the earlier turns
+    # that the answer uses and is about, and the label of the progress.
+    intent: ClassVar[Intent] = REMEMBERING
+    shortcut: ClassVar[str] = "to_remember"
+    numbers: ClassVar[tuple[int, ...]] = ()
+    related: ClassVar[tuple[int, ...]] = ()
+    activity: ClassVar[str] = "Saving what to remember"
 
     entries: tuple[Entry, ...]
     asks: bool = False
     refused: bool = False
-
-    @property
-    def intent(self) -> Intent:
-        """Return the intent that is saved with the answer.
-
-        Returns
-        -------
-        Intent
-            ``REMEMBERING``.
-
-        """
-
-        return REMEMBERING
-
-    @property
-    def shortcut(self) -> str:
-        """Tell in the routing decision why no router was asked.
-
-        Returns
-        -------
-        str
-            Name of the rule.
-
-        """
-
-        return "to_remember"
-
-    @property
-    def numbers(self) -> tuple[int, ...]:
-        """List the earlier turns that the answer uses.
-
-        Returns
-        -------
-        tuple[int, ...]
-            None of them.
-
-        """
-
-        return ()
-
-    @property
-    def related(self) -> tuple[int, ...]:
-        """List the earlier turns that the message is about.
-
-        Returns
-        -------
-        tuple[int, ...]
-            None of them: the words speak for themselves.
-
-        """
-
-        return ()
-
-    @property
-    def activity(self) -> str:
-        """Tell what KíLín does for this answer.
-
-        Returns
-        -------
-        str
-            Label for the progress of the answer.
-
-        """
-
-        return "Saving what to remember"
 
     @property
     def text(self) -> str:

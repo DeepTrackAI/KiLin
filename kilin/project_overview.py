@@ -52,7 +52,7 @@ from kilin.conversation_outline import (
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversations import ConversationInfo, ConversationStore
 from kilin.languages import MESSAGES, counted
-from kilin.project_behavior import effective_project_type
+from kilin.project import open_project
 from kilin.remembering import ListedEntry
 
 __all__ = [
@@ -359,13 +359,12 @@ def outline_project(
 
     """
 
-    store = ConversationStore(project_directory)
-    project = effective_project_type(store.project_directory)
-    ratings = FeedbackStore(store.project_directory).load()
-    decisions = RememberedStore(store.project_directory).load()
+    root = open_project(project_directory).root
+    ratings = FeedbackStore(root).load()
+    decisions = RememberedStore(root).load()
     complete: list[tuple[ConversationInfo, OverviewChat]] = []
     kept_out: list[tuple[ConversationInfo, OverviewChat]] = []
-    for info, turns in store.saved_turns():
+    for info, turns in ConversationStore(root).saved_turns():
         if not turns:
             continue
         chat = OverviewChat(
@@ -374,7 +373,7 @@ def outline_project(
             kept_out.append((info, chat))
         else:
             complete.append((info, replace(chat, outline=outline_conversation(
-                turns, project, ratings, decisions))))
+                turns, ratings, decisions))))
     complete.sort(key=lambda item: (
         _parse_utc_timestamp(item[0].created_at_utc),
         item[0].conversation_id))
@@ -391,7 +390,7 @@ def outline_project(
         })
         chats.append((info, replace(chat, outline=own, continues=continues)))
     return ProjectOverview(
-        store.project_directory.name, _in_order(chats, order),
+        root.name, _in_order(chats, order),
         _in_order(kept_out, order), decisions.revision,
         tuple(said.get(entry.key, ListedEntry(entry))
               for entry in decisions.entries if entry.project))

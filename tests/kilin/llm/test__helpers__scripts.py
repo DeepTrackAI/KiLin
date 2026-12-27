@@ -1,7 +1,7 @@
-"""Regression tests for user-origin CJK permission and token suppression.
+"""Decide which scripts a reply may use, and block the others.
 
-These tests isolate model generation, not policy resolution or prompt
-construction. No downloaded model is required.
+Only the user's own words permit Chinese, Japanese or Korean characters. The
+tests replace the generation, so no model is needed.
 
 """
 
@@ -9,62 +9,20 @@ construction. No downloaded model is required.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from kilin import answering, chat, rag
-from kilin.llm import _helpers
+from kilin import chat
+from kilin.llm import GenericLLM, _core, _helpers
+from kilin.llm._helpers import _cjk_token_ids
 from kilin.trace_logging import TRACE_EVENT_LLM_CALL_INPUT
-from tests.kilin._llm_fakes import fake_chat, mock_generation
-from tests.kilin import _rag_support as rag_fixtures
-
-
-def _session(**settings: object) -> chat.ChatSession:
-    """Create a conversation with one suppressible CJK vocabulary token.
-
-    Parameters
-    ----------
-    **settings: object
-        Settings passed to the model-free conversation fixture.
-
-    Returns
-    -------
-    ChatSession
-        Real conversation and LLM resolver over a fake backend runtime.
-
-    """
-
-    session = fake_chat(**settings)
-    tokenizer = session.llm._runtime.tokenizer
-    tokenizer.get_vocab.return_value = {"han": 0, "ascii": 1}
-    tokenizer.all_special_ids = []
-    tokenizer.decode.side_effect = (
-        lambda ids: "\u4f60" if ids == [0] else "English"
-    )
-    return session
-
-
-def _blocked(generate: Mock) -> tuple[int, ...]:
-    """Read the suppression decision actually passed to the last call.
-
-    Parameters
-    ----------
-    generate: unittest.mock.Mock
-        Patched backend generation method.
-
-    Returns
-    -------
-    tuple[int, ...]
-        Token IDs in the most recent immutable call context.
-
-    """
-
-    return generate.call_args.args[2].blocked_token_ids
+from tests.kilin._llm_fakes import (
+    blocked_tokens as _blocked, fake_cjk_chat as _session,
+    mixed_tokenizer as _tokenizer, mock_generation,
+)
 
 
 class TestUserLanguagePolicy(unittest.TestCase):
@@ -191,74 +149,6 @@ class TestUserLanguagePolicy(unittest.TestCase):
         self.assertEqual(_blocked(generate), (0,))
 
 
-class TestLanguageIntegration(unittest.TestCase):
-    """Use the real chat policy through RAG and side-request adapters."""
-
-    def test_rag_evidence_and_guidance_cannot_authorize_cjk(self):
-        for source in ("\u4f60\u597d", "\u3001", "Use Japanese."):
-            with self.subTest(source=source):
-                session = rag_fixtures._session()
-                session.chat_session = _session(max_new_tokens=32)
-                with rag_fixtures._answer_patches(
-                    session, rag_fixtures._intent()
-                ) as mocks, mock_generation(
-                    session.chat_session, return_value="OK"
-                ) as generate:
-                    mocks.retrieve.return_value = (
-                        rag_fixtures._evidence(text=source),
-                    )
-                    session.ask(
-                        "Explain this code.", use_router=False,
-                        answer_guidance="Quote \u4f60\u597d in Japanese.",
-                    )
-                self.assertEqual(_blocked(generate), (0,))
-
-    def test_rag_uses_original_question_not_retrieval_query(self):
-        session = rag_fixtures._session()
-        session.chat_session = _session(max_new_tokens=32)
-        with rag_fixtures._answer_patches(
-            session, rag_fixtures._intent()
-        ), mock_generation(
-            session.chat_session, return_value="OK"
-        ) as generate:
-            session.ask(
-                "Use Japanese.", use_router=False,
-                retrieval_query="English search only",
-            )
-        self.assertEqual(_blocked(generate), ())
-
-    def test_rag_followup_respects_language_switch(self):
-        session = rag_fixtures._session()
-        session.chat_session = _session(max_new_tokens=32)
-        session.turns = [rag_fixtures._turn("Use Chinese.", "\u4f60\u597d")]
-        decision = rag.RouteDecision(
-            "test_intent", False, related_turn_ids=(1,), refers_back=True
-        )
-        with rag_fixtures._answer_patches(
-            session, rag_fixtures._intent(related=True), decision
-        ), mock_generation(
-            session.chat_session, return_value="OK"
-        ) as generate:
-            session.ask("And now in English?", use_router=False)
-        self.assertEqual(_blocked(generate), (0,))
-
-    def test_side_requests_default_to_no_user_authorization(self):
-        session = _session(max_new_tokens=32)
-        before = list(session.messages)
-        with mock_generation(session) as generate:
-            answering.side_reply(
-                session, "Use Japanese.", "Source: \u4f60\u597d",
-                max_new_tokens=8,
-            )
-            self.assertEqual(_blocked(generate), (0,))
-            answering.side_reply(
-                session, "Generated", "Source: \u4f60\u597d",
-                max_new_tokens=8, language_context=("Use Chinese.",),
-            )
-            self.assertEqual(_blocked(generate), ())
-        self.assertEqual(session.messages, before)
-
-
 class TestScriptVocabulary(unittest.TestCase):
     """Check covered ranges, tokenizer limits, caching, and mask dtypes."""
 
@@ -336,6 +226,81 @@ class TestScriptVocabulary(unittest.TestCase):
                     np.testing.assert_array_equal(result[:, [0, 2, 3]], 1)
                     np.testing.assert_array_equal(scores, 1)
                     np.testing.assert_array_equal(block(None, scores), result)
+
+
+class TestCjkTokens(unittest.TestCase):
+    def test_vocabulary_that_cannot_be_read_blocks_nothing(self):
+        for tokenizer in (
+            SimpleNamespace(), SimpleNamespace(get_vocab=lambda: ["a"]),
+            SimpleNamespace(get_vocab=lambda: {"\u4e2d": 1}),
+            SimpleNamespace(get_vocab=lambda: {"\u4e2d": 1},
+                            decode=lambda ids: None),
+        ):
+            with self.subTest(tokenizer=tokenizer):
+                self.assertEqual(_cjk_token_ids(tokenizer), ())
+
+
+class TestBlockedScripts(unittest.TestCase):
+    """Block Chinese, Japanese, and Korean tokens unless the user has them."""
+
+    def test_finds_tokens_with_cjk_characters(self) -> None:
+        """Only tokens containing CJK script characters are found."""
+
+        self.assertEqual(_helpers._cjk_token_ids(_tokenizer()), (2, 5))
+        self.assertEqual(_helpers._cjk_token_ids(Mock()), ())
+
+    def test_reply_blocks_only_without_cjk_input(self) -> None:
+        """English input blocks the tokens; CJK input allows them."""
+
+        session = _session()
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            session.reply("Which device is used?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+            session.reply("使用哪个设备?")
+            self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
+            session.reply("And now in English?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+
+    def test_request_words_allow_cjk_without_characters(self) -> None:
+        """Explicit language or script requests allow the tokens."""
+
+        session = _session()
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            for message in (
+                "What is the kanji for river?",
+                "Translate the abstract into Chinese.",
+                "Write it in KOREAN hangul.",
+            ):
+                session.reset()
+                session.reply(message)
+                self.assertEqual(
+                    generate.call_args.args[2].blocked_token_ids, ()
+                )
+            session.reset()
+            session.reply("Which chinesewall function is used?")
+            self.assertEqual(
+                generate.call_args.args[2].blocked_token_ids, (2, 5)
+            )
+
+    def test_blocking_can_be_turned_off(self) -> None:
+        """A session created without blocking never blocks tokens."""
+
+        session = _session(block_unrequested_cjk=False)
+        session.llm._runtime.tokenizer = _tokenizer()
+        with mock_generation(session, return_value="Answer") as generate:
+            session.reply("Which device is used?")
+        self.assertEqual(generate.call_args.args[2].blocked_token_ids, ())
+        with patch.object(_core, "load_backend"):
+            with self.assertRaisesRegex(ValueError, "block_unrequested_cjk"):
+                GenericLLM(
+                    "group/model", backend="torch", block_unrequested_cjk=1
+                )
 
 
 if __name__ == "__main__":

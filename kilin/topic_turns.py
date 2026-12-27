@@ -354,7 +354,7 @@ def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
 
 
 def _best(
-    chats: Sequence[SavedChat], topic: str, most: int,
+    chats: Sequence[SavedChat], topic: str,
     elsewhere: frozenset[str] = frozenset(),
 ) -> tuple[tuple[SavedChat, SavedTurn], ...]:
     """Choose the best turns of some chats.
@@ -365,16 +365,14 @@ def _best(
         Chats to search.
     topic: str
         Words that name the topic.
-    most: int
-        Largest number of turns.
     elsewhere: frozenset[str], optional
         Turns that belong to a chat that is not among them. Defaults to none.
 
     Returns
     -------
     tuple[tuple[SavedChat, SavedTurn], ...]
-        Turns with their chats, oldest first. A turn that several chats share
-        belongs to the first one.
+        Six turns at most with their chats, oldest first. A turn that
+        several chats share belongs to the first one.
 
     """
 
@@ -387,7 +385,7 @@ def _best(
                     turn.turn_uuid, (points[turn.number], chat, turn))
     best = sorted(
         found.values(), reverse=True,
-        key=lambda item: (item[0], item[2].timestamp, item[2].number))[:most]
+        key=lambda item: (item[0], item[2].timestamp, item[2].number))[:_MOST]
     return tuple((chat, turn) for _, chat, turn in sorted(
         best, key=lambda item: (item[2].timestamp, item[2].number)))
 
@@ -416,7 +414,7 @@ def _mentions(chat: SavedChat, topic: str) -> bool:
 
 def choose_turns(
     chat: SavedChat, others: Callable[[], Sequence[SavedChat]],
-    topic: str, *, where: str = THIS_CHAT, most: int = _MOST,
+    topic: str, *, where: str = THIS_CHAT,
 ) -> tuple[tuple[SavedChat, SavedTurn], ...]:
     """Choose the turns that concern a topic.
 
@@ -433,14 +431,12 @@ def choose_turns(
         ``chat`` searches the others only if the user has not mentioned the
         topic in this one; ``project`` searches them all, and
         ``other_chats`` the others. Defaults to ``chat``.
-    most: int, optional
-        Largest number of turns. Defaults to six.
 
     Returns
     -------
     tuple[tuple[SavedChat, SavedTurn], ...]
-        The best ones with their chats, oldest first, each shared turn once.
-        Empty if the topic does not come up.
+        The best ones, six at most, with their chats, oldest first, each
+        shared turn once. Empty if the topic does not come up.
 
     Notes
     -----
@@ -450,7 +446,7 @@ def choose_turns(
     """
 
     if where == THIS_CHAT and _mentions(chat, topic):
-        return _best((chat,), topic, most)
+        return _best((chat,), topic)
     there = tuple(others())
     shared: frozenset[str] = frozenset()
     if where == THIS_CHAT:
@@ -462,7 +458,7 @@ def choose_turns(
     for chats, by_user in tries:
         found = _best(
             [item for item in chats if not by_user or _mentions(item, topic)],
-            topic, most, shared if chats is there else frozenset())
+            topic, shared if chats is there else frozenset())
         if found:
             return found
     return ()
@@ -489,7 +485,7 @@ def is_about(text: str, topic: str) -> bool:
     return bool(stems) and _share(stems, _words(text)) >= _enough(stems)
 
 
-def passage_about(text: str, topic: str, *, longest: int = _LONGEST) -> str:
+def passage_about(text: str, topic: str) -> str:
     """Shorten a long message without losing what it says about a topic.
 
     Parameters
@@ -498,30 +494,29 @@ def passage_about(text: str, topic: str, *, longest: int = _LONGEST) -> str:
         Message of the user.
     topic: str
         Words that name the topic.
-    longest: int, optional
-        Characters up to which a message stays as it is. Defaults to 600.
 
     Returns
     -------
     str
-        The message; or its beginning, followed by the part that names the
-        topic if the beginning does not. An ellipsis marks what is missing.
+        The message, up to 600 characters; or its beginning, followed by the
+        part that names the topic if the beginning does not. An ellipsis
+        marks what is missing.
 
     """
 
     text = text.strip()
-    if len(text) <= longest:
+    if len(text) <= _LONGEST:
         return text
     stems = _topic_stems(topic)
     named = next((
         word.start() for word in _WORD.finditer(text)
         if any(_is_named(stem, (_stem(word[0]),)) for stem in stems)
     ), 0)
-    if named < longest * 0.9:
-        return _cut(text[:longest]) + " \u2026"
-    half = longest // 2
-    start = text.index(" ", max(half, named - half // 2)) + 1 \
-        if " " in text[max(half, named - half // 2):named] else named
+    if named < _LONGEST * 0.9:
+        return _cut(text[:_LONGEST]) + " \u2026"
+    half = _LONGEST // 2
+    space = text.find(" ", max(half, named - half // 2), named)
+    start = named if space < 0 else space + 1
     part = text[start:start + half]
     end = "" if start + half >= len(text) else " \u2026"
     return (f"{_cut(text[:half])} \u2026 "

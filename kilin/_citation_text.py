@@ -3,6 +3,7 @@
 Key Features
 ------------
 - Remove turn-local citation labels from model-facing assistant history.
+- Read which passages an answer cites.
 - Detect unresolved source placeholders without modifying an answer.
 - Preserve ordinary Markdown code, links, and unrelated bracketed text.
 
@@ -11,6 +12,10 @@ Module Structure
 - ``remove_history_citations``
 
     Project historical assistant text without its documentary citations.
+
+- ``cited_numbers``
+
+    Return the numbers of the passages that an answer cites.
 
 - ``count_citation_placeholders``
 
@@ -32,7 +37,10 @@ from typing import Final
 
 from kilin.languages import MESSAGES
 
-__all__ = ["count_citation_placeholders", "remove_history_citations"]
+__all__ = [
+    "cited_numbers", "count_citation_placeholders",
+    "remove_history_citations",
+]
 
 _WORDS: Final = MESSAGES.citations
 _COMMON: Final = MESSAGES.common_words
@@ -45,6 +53,8 @@ _WORDED = (
 )
 _CITATION_PATTERN = rf"\[[ \t]*(?:{_NUMBERS}|{_WORDED})[ \t]*\]"
 _CITATION = re.compile(_CITATION_PATTERN, re.I)
+# As a model is told to write them: "[2]" or "[1, 3]".
+_PLAIN_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _PLACEHOLDER = re.compile(
     rf"\[[ \t]*{_WORDS.SOURCE_WORD}[ \t]*:?[ \t]*\]", re.I)
 _FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.M)
@@ -169,6 +179,32 @@ def remove_history_citations(text: str) -> str:
         previous = end
     parts.append(text[previous:])
     return "".join(parts)
+
+
+def cited_numbers(text: str) -> tuple[int | str, ...]:
+    """Return the numbers of the passages that an answer cites.
+
+    Parameters
+    ----------
+    text: str
+        Answer without thinking text.
+
+    Returns
+    -------
+    tuple[int | str, ...]
+        The numbers of plain citations such as ``[2]`` and ``[1, 3]``, each
+        once, in the order of the text. A number of more than 15 digits stays
+        text, because Python limits the conversion of enormous ones; no
+        passage has such a number.
+
+    """
+
+    found: dict[int | str, None] = {}
+    for group in _PLAIN_CITATION.findall(text):
+        for number in re.findall(r"\d+", group):
+            digits = number.lstrip("0") or "0"
+            found[digits if len(digits) > 15 else int(digits)] = None
+    return tuple(found)
 
 
 def count_citation_placeholders(text: str) -> int:

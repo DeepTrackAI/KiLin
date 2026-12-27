@@ -15,6 +15,10 @@ Key Features
 
 Module Structure
 ----------------
+- ``MAX_SEED``
+
+    The largest seed that can be set.
+
 - ``new_seed``
 
     A random seed, for a project that was not given one.

@@ -34,11 +34,39 @@ tools. These services do not grant arbitrary filesystem or command access;
 trusted Python plugins themselves execute with the user's permissions.
 The tool API is not a Python sandbox.
 
+## Which way a message takes
+
+![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, and otherwise gets an intent, whose tool or the answering model writes the answer. Only the last two use models and documents.](figures/message-ways.svg)
+
+*Figure: The first way that fits is taken. Only the last two use a model or the documents.*
+
+`ask()` looks at a message in this order:
+
+1. **It only asks to remember something** ("From now on, all lengths are in
+   micrometres."). KíLín confirms it with a fixed text and saves the entry
+   with the turn; see [What is remembered](#what-is-remembered).
+2. **It is a question about the chat or the project itself** ("What did we
+   decide about the laser?"). The answer quotes what the saved turns tell
+   about it; see [Questions about the chat](#questions-about-the-chat). If
+   they tell nothing, the question goes on.
+3. **Everything else gets an intent,** by a shortcut or cue of the project type
+   or by the router model; see
+   [Intent routing and fallback](#intent-routing-and-fallback). If the intent
+   has a tool, the tool writes the answer, with the model calls and documents
+   that it needs. Otherwise the answering model gives a direct answer, with
+   searched passages, one document, reused evidence or none.
+
+A message that asks to remember something and also asks a question goes on,
+and its sentence is remembered with the turn. A message that an intent of the
+project type recognizes by its wording goes straight to the third way, and so
+does a call with `from_documents=True`, `reuse_evidence=True` or a
+`retrieval_query`.
+
 ## One turn, in execution order
 
-![Sequence of routing, evidence acquisition, a single model or tool answer producer, citation checks and an atomic completed-turn checkpoint.](figures/answer-sequence.svg)
+![A caller asks RAGSession, which reads the project, gets an intent, passages and optional earlier messages, has a model or a tool write the answer, checks the citations and saves one completed turn. Something to remember and questions about the chat skip these steps.](figures/answer-sequence.svg)
 
-*Figure: A high-level view of a successful turn. The detailed sequence below also identifies optional conversation-memory retrieval and the router-generated representation.*
+*Figure: A high-level view of a successful turn. The sequence below has more details, such as the router's summary of the answer.*
 
 ```text
 ask(question, options)
@@ -62,11 +90,13 @@ ask(question, options)
    |         -> preflight actual template and output allowance
    |         -> ChatSession.reply() with accepted context, history and evidence
    +-- validate completion or retain an explicitly incomplete result
+   +-- remove citations behind what the user has settled (direct answer)
    +-- add missing citations (direct answer with evidence)
    +-- normalize citations and check citation IDs
    +-- prepare optional router-generated summary; collect token usage
    +-- freeze core activity timeline; form ConversationTurn + representation
    +-- persist checkpoint; append committed turn
+   +-- save what the message asks to remember
    `-- notify completed phase (observer)
 ```
 
@@ -84,8 +114,7 @@ but should not recast a committed answer as a failed generation.
 ### Core answer timelines
 
 `RAGSession.ask()` is the single owner of answer activities. It converts
-existing phase notifications into an ordered stream of activity starts,
-including intent and conversation-history decisions, retrieval results,
+phase notifications into an ordered stream of activity starts, including intent and conversation-history decisions, retrieval results,
 skipped retrieval, detailed tool messages, and generation transitions. It
 reports each start through the optional `activity_callback` with an index,
 phase, label, and monotonic start offset (`started_ms`). The GUI uses these
@@ -119,9 +148,9 @@ waiting for tool confirmation. The `saving` activity begins before the
 checkpoint and is retained, but the disk write is excluded from timing.
 The post-commit `completed` phase is a status notification, not an activity
 in the already-committed turn. Model loading before `ask()` and GUI rendering
-are outside the core timeline. No extra model inference or conversation
-checkpoint writes are introduced; optional traces receive additional
-activity events, with bounded refresh frequency.
+are outside the core timeline. The timeline needs no model call and no
+checkpoint of its own; a trace gets one event for each activity, with
+bounded refresh frequency.
 
 For example, notebook code can inspect the committed timeline directly:
 
@@ -164,8 +193,8 @@ when eligible, rather than interpreting an arbitrary tool name. If the
 default is unavailable, a suitable allowed ordinary intent is used; if no
 valid choice or safe fallback exists, routing fails explicitly.
 
-Intent validation is independent of history-field validation, including on
-an existing reroute. For example, a router response with
+Intent validation is independent of history-field validation, also when the
+router is asked a second time. For example, a router response with
 `"related_turns": "1,2"` is normalized to `[1, 2]` without replacing its
 valid intent. A string is recoverable only when its entire content consists
 of unsigned decimal integers separated by commas (a single integer string
@@ -174,7 +203,7 @@ references. Missing or invalid standalone flags retain the position-based
 default; explicit valid related IDs still imply a nonstandalone question.
 The same integer bounds, deduplication, recency limits, relevance checks and
 excluded-turn checks apply to normalized IDs as to JSON arrays. Field repairs
-are recorded in the existing `fallback` trace diagnostic together with any
+are recorded in the `fallback` field of the trace together with any
 subsequent wording-based intent replacement. The raw reply remains available
 in content-inclusive traces. Repairs require no additional model calls and
 do not bypass the configured intent's prerequisites or required wording.
@@ -222,7 +251,9 @@ counts logical anchors, original anchor passages receive priority, and
 shared physical evidence is charged only once. The answer prompt lists
 selected logical groups with their original physical citation numbers.
 Coverage distinguishes evidence-bearing groups from represented anchors;
-a supplement-only match cannot satisfy a request for a read manuscript.
+a supplement-only match cannot satisfy a request for a read manuscript. The
+notice then says how many of the documents were read, and whether linked files
+were left out.
 Lookup-only members do not provide scientific supporting evidence.
 Details and example per-intent JSON are in
 [Retrieval pipeline](retrieval_pipeline.md#per-intent-source-first-configuration).
@@ -341,8 +372,7 @@ execution timestamps. The trace operation
 retains the complete router-generated answer summary independently of the
 bounded, saved routing representation. Neither memory notes nor generated
 summaries are independent source `Evidence`.
-When no memory hits or compact excerpts are supplied, the ordinary
-answer prompt is unchanged. For explicit conversation-history
+Without memory hits, the prompt says nothing about the memory. For explicit conversation-history
 questions (such as *"Did we discuss optical tweezers?"*) that the saved turns do
 not [answer themselves](#questions-about-the-chat), the core selects a
 non-tool, memory-reading default intent when the routed intent cannot read
@@ -364,50 +394,44 @@ An optional `EARLIER CHAT CONTEXT` section supplements, but never replaces,
 the full recent/relevant history. It is assembled only from already
 committed turns in the active conversation branch. The goal is to preserve
 continuity when an older decision is outside the actual restored history,
-even if the current question is self-contained. No semantic lookup,
-summarization call, new index, embedding, or stored summary is introduced.
-Future semantic conversation summaries are a separate feature.
+even if the current question is self-contained. No model writes an excerpt,
+and nothing is searched, embedded or saved for it.
 
-- Reuse the saved bounded question and answer representation, including an
-  existing router-generated answer summary when usable. Otherwise derive
-  the existing deterministic representation from the saved turn. Remove
-  assistant thinking and historical citation markers; do not modify the
-  original saved messages.
-- Use only eligible complete question/answer pairs. Respect historical
-  intent exclusions and the existing disliked-answer history policy.
-  `none` disables the channel; `recent` stays in the configured recent
-  window; `relevant` may consider older committed turns.
-- Exclude turns actually restored as full history by position, and turns
-  already supplied as exact conversation-memory hits by durable UUID.
-  This never suppresses a valid memory hit, changes the memory search, or
-  relies on approximate text similarity. Memory-only exclusion does not
-  change ordinary same-chat history eligibility.
-- Prefer the newest complete pairs that fit, then render in chronological
-  order using original one-based turn positions. The estimate includes
-  framing, provenance and other incremental composition overhead. Compact
-  excerpts remain explicitly labeled historical data, not project-owned
-  behavioral instructions, citable evidence or verified facts.
-- Do not use excerpts for exact/output-only revisions, for a question about
-  earlier messages that the conversation memory looks up, tool-owned answers,
-  routing, query reformulation, or existing summary calls. With the
+- An excerpt is the bounded question and answer representation that is saved
+  with a turn, with the router's summary of the answer if there is one. If it
+  is unusable, it is derived from the turn again. It has no assistant thinking
+  and no historical citation markers.
+- Only complete question/answer pairs are eligible, and only those that may be
+  used as history: no small talk, and no disliked answer if the project
+  excludes them. `none` disables the channel; `recent` stays in the
+  configured recent window; `relevant` may consider older committed turns.
+- Turns that are restored as full history are left out, by their position, and
+  those that are supplied as exact conversation-memory hits, by their UUID.
+  The memory search does not depend on the excerpts.
+- The newest complete pairs that fit are preferred, and then rendered in
+  chronological order with their original one-based turn positions. The
+  estimate includes framing, provenance and other incremental composition
+  overhead. Compact excerpts remain explicitly labeled historical data, not
+  project-owned behavioral instructions, citable evidence or verified facts.
+- There are no excerpts for exact/output-only revisions, for a question about
+  earlier messages that the conversation memory looks up, for tool-owned
+  answers, routing, query reformulation, or summaries. With the
   conversation memory off, such a question gets the excerpts like any other,
-  because nothing else tells the model what was said. The current request is
-  placed last when the
-  optional section is present, after final conditional guidance.
+  because nothing else tells the model what was said. If the optional section
+  is present, the current request is placed last, after final conditional
+  guidance.
 
 Global History settings enable compact context by default with a 512-token
 ceiling (0–4096). Before admitting a section, the core compares the
-baseline and candidate using the loaded tokenizer's actual chat template
+prompts with and without it, using the loaded tokenizer's actual chat template
 and effective thinking settings. The added input must fit the ceiling and
-leave the existing output allowance intact. When context metadata or
-tokenization is unavailable, the baseline already lacks room, or the
-candidate is unsafe, the entire optional section is omitted. Existing
-evidence and exact history, model settings and output limits are never
-reduced. In particular, Auto currently uses all baseline remaining context
-for output, so positive additional input is omitted in Auto; choose a
-compatible explicit numeric output allowance to observe extra excerpts.
-The preflight is CPU-side tokenization, not inference. It adds no new LLM
-calls, retrieval or persistence operations.
+leave room for the whole answer length. When context metadata or
+tokenization is unavailable, or there is no such room, the entire optional
+section is omitted. Evidence, exact history, model settings and output limits
+are never reduced for it. **With the answer length Auto there are no
+excerpts,** because Auto reserves all remaining context for the answer. They
+need a numeric answer length. The comparison is CPU-side tokenization, not
+inference.
 
 See [Configuration](configuration.md#project-behavior-overrides) for
 headless controls and [Trace recording](trace_recording.md#compact-context)
@@ -428,8 +452,8 @@ accepted manifest and loaded index. Ordinary intent relation policies govern
 which one-hop evidence and lookup members may participate. Every search
 channel, card score and context-expansion step uses that membership.
 The shared documentary resolver uses the original question, not rewritten
-retrieval text. Explicit comparison operands restrict the view unless the
-question explicitly requests additional eligible sources. Ambiguous,
+retrieval text. Explicit comparison operands restrict the view, unless the
+question compares them with anything else in the project. Ambiguous,
 unresolved or unavailable operands require clarification before ranking,
 evidence reuse or answer generation; an empty restriction does not become
 project-wide. Clear documentary requests need no additional router call.
@@ -498,8 +522,7 @@ answers it reports the resolved per-intent thinking request when present,
 and `thinking_observed` separately when the model returned nonempty
 recognized thinking content (true) or did not (false). Tool answers do not
 claim a single observed mode. The GUI renders the saved description when
-present; otherwise it uses the saved individual settings. Older stored
-summaries are not rewritten.
+present; otherwise it uses the saved individual settings.
 
 When the question is about several documents (a number of them, "review
 the five articles", or all of them, "all the papers") and the evidence
@@ -564,8 +587,8 @@ its composition. Tools opt in explicitly with `context.instruct(system)`;
 calls that read, check, select or classify keep their own system prompts (see
 [which calls to compose](tool_packages.md#behavioral-instructions-for-tools)).
 Project-wide behavioral constraints and intent-specific specialization are
-additive. Technical local output requirements and existing answer guidance
-remain separate. The optional `conditional_prompts` map adds named instructions
+additive. Technical local output requirements and answer guidance remain
+separate. The optional `conditional_prompts` map adds named instructions
 after the project and intent text, before any local task instructions.
 Intent values override project values by name. See the
 [project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
@@ -595,41 +618,40 @@ not treat earlier assistant statements as verified facts, documentary
 evidence or established hypotheses. Its current-evidence-only citation
 sentence is appended only when numbered documentary evidence is present.
 When neither full history nor compact excerpts are supplied, this
-instruction is absent. Earlier evidence can still be explicitly reused and
-renumbered by the existing authorized evidence path. Conversation-memory
-policies remain separate and unchanged.
+instruction is absent. Evidence of earlier turns reaches an answer only as
+[verified and renumbered evidence](#retrieval-options-and-evidence). The
+[conversation memory](conversation_memory.md) has rules of its own.
 
 The final synthesis in batch review, fact finding and paper overview
 also supplies actual citable-source counts and conservative coverage
 facts. Analytical structured notes and operational calls do not
-automatically receive conditional prose. Existing technical citation
-mapping, source authorization and validation still apply. In ordinary
-answer prompts, a configured condition replaces its legacy generic
-citation-placement or coverage wording, even if explicitly disabled;
-unconfigured names retain the earlier wording for custom-type
-compatibility. A separate `conditional_answer_guidance` map in project
+automatically receive conditional prose. Citation mapping, source
+authorization and validation apply to all of them.
+
+The evidence prompt of a direct answer has a packaged sentence on where
+citations go, and one on what a search does not cover. A project type that
+configures `evidence_available` or `incomplete_coverage` has a wording of its
+own, so the packaged sentence is left out, also if the condition is set to
+`false`. A separate `conditional_answer_guidance` map in project
 and intent definitions supplies optional project-owned text near the
 final direct answering request. It uses the same evidence facts and name
 order as the system conditions, with independent per-name inheritance.
-Only text or false is permitted; absent settings add nothing. RAG passes
-the resolved text to the prompt formatter and does not choose its
-wording. Tool-owned final prompts retain their existing contract.
+Only text or false is permitted; absent settings add nothing. The final
+prompts of tools do not get this text.
 
 The brainstorming project types use neutral global answer guidance and
 intent-specific guidance for generating ideas, refining a selected idea,
 checking evidence, and exploring research context. This prevents a default
 request for divergent alternatives from leaking into follow-up evaluation.
-Existing saved overrides retain their precedence.
+What a project itself sets counts more than both.
 
-The existing formatted-message token accounting includes the composed
-system prompt, including conditional text and the history instruction.
-With Auto output tokens,
-runtime context checks account for it; explicit numeric output caps
-retain their existing backend behavior. No new model requests, schema
-generation, model selection, or conversation persistence are introduced.
+The composed system prompt, with its conditional text and the history
+instruction, counts as input like every other message, so the answer length
+Auto takes it into account. An explicit answer length is not reduced to the
+remaining context.
 
-The exact composed messages and token counts use the existing LLM input
-trace. For tool integration and prompt-budget boundaries, see
+The exact composed messages and token counts are in the trace of the
+model call. For tool integration and prompt-budget boundaries, see
 [Behavioral instructions for tools](tool_packages.md#behavioral-instructions-for-tools).
 
 ### One recovery attempt for internal thinking
@@ -644,10 +666,11 @@ for this recovery attempt. The next logical call uses its configured policy.
 A nonthinking failure, a truncated final answer after closed thinking, an
 invalid parsed result, or an unrelated backend error does not trigger this
 retry. Failure after the retry propagates normally. Direct answers, routers,
-and final streaming `context.write` calls are not automatically retried.
-No repetition detection or temperature adjustment is introduced.
+and final streaming `context.write` calls are not automatically retried,
+and neither is a reply that was stopped because it
+[repeats itself](#repetition-terminated-generation).
 
-Both attempts contribute their actual input/output usage. The existing model
+Both attempts contribute their actual input/output usage. The model
 trace records each attempt; `tool.generation.retry` records why recovery was
 attempted. `internal_generation.calls` records attempt numbers, thinking,
 requested caps and completion status. Failed text remains diagnostic only,
@@ -668,8 +691,7 @@ unverified citations or incomplete Markdown. Internal parser output remains
 in the trace rather than being presented as a draft answer. The answer
 remains the validated result or an explicit failure notice; neither
 history, citations, answer copying nor memory consumes the rejected text.
-Manual Stop still discards the uncommitted turn. Older saved turns without
-the diagnostic parameter are not rewritten.
+A manual Stop discards the turn, which is not saved yet.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
@@ -798,6 +820,21 @@ thinking calls terminated by the output limit.
 
 ## Citation checks and answer truthfulness
 
+![After a reply, five steps follow each other: completeness, numbers instead of words, statements that the user has settled, missing citations, and numbers without a passage. The answer is then saved with its passages and the notes of these steps.](figures/citation-checks.svg)
+
+*Figure: What happens to the citations of an answer before it is saved.*
+
+1. A reply that is cut off, still thinking or repeating itself is replaced by a
+   notice, and the turn keeps no evidence; see
+   [Model-output completion](#model-output-completion-and-bounded-recovery).
+2. Citations written as words become numbers.
+3. In a direct answer, a citation behind something that the user has settled is
+   removed if its passage does not say it; see
+   [In later answers](#in-later-answers).
+4. A direct answer that cites none of its passages gets the numbers of those
+   whose words it repeats; see [Missing citations](#missing-citations).
+5. Numbers without a passage are noted. The answer stays as it is.
+
 Prose citations such as `[source 3]` or `[Citation 3]` are normalized to `[3]`
 in streamed and saved answers without rewriting inline or fenced Markdown code
 examples.
@@ -832,8 +869,8 @@ numbers. An answer without evidence, such as small talk or a search that
 found nothing, receives the question as written and is asked for none.
 The bundled project types therefore do not ask for citations in their
 own instructions and guidance, which every answer receives: small models
-followed them and cited sources that did not exist (#190). Numbers a model writes
-anyway are still recorded as `invalid_citations`.
+follow them and cite sources that do not exist. Numbers a model writes
+anyway are recorded as `invalid_citations`.
 
 The GUI's citation previews are derived from saved exact evidence and source
 coordinates. They must not silently substitute a different file or invent
@@ -847,7 +884,7 @@ If a direct answer has evidence from known pages and its question asks for
 pages ("citing each physical page", "on which page"), the prompt also asks to
 name them in the text (`_page_instruction`). It does so after the earlier
 turns, because the model tends to continue in the style of answers without
-pages. The prompt of every other question is unchanged.
+pages.
 Notebook cell identifiers are likewise rendered with cell-local line ranges.
 Evidence also retains the original source-unit `kind` and `section` when
 known. The same core location formatter supplies answer headers, evidence
@@ -860,16 +897,16 @@ text is unchanged. For a known PDF page, a preview
 checks the cited lines on that page instead of searching other pages. It
 shows the saved passage and an explanatory note if verification fails.
 
-Older conversations without page, kind or section metadata remain readable
-without rewriting their saved checkpoints. Reuse requires a unique exact
+Saved evidence can lack its page, kind or section. It stays readable, and
+the checkpoint as it is. Reuse requires a unique exact
 indexed passage, including all recorded provenance fields, with verified
 source identity. Missing metadata is never reconstructed; optional fields
 may be absent when they are also absent from the indexed passage.
 Page-local PDF evidence without a recorded physical page shows only the
 saved passage, without extracting the current file or inferring a page.
 Continuous extracted-text PDF evidence retains its file-wide coordinates.
-Historical HTML with unknown reading mode stays saved-only: a changed
-project profile cannot determine the original interpretation. When the
+HTML evidence with an unknown reading mode shows only the saved passage: the
+present project profile does not tell how the file was read. When the
 mode is known, the preview uses that mode and verifies the recorded lines.
 Source explanations spanning structural boundaries cite their contributing
 original passages rather than assigning the window a single arbitrary
@@ -960,7 +997,7 @@ what later history may reuse.
 
 `ConversationStore` manages multiple named conversations (create, select,
 rename, touch, archive). `RAGSession.switch_conversation()` loads a different
-conversation without intentionally reloading models/indexes; it acquires and
+conversation without reloading models or indexes; it acquires and
 validates the next file before releasing the previous owner. The GUI's exact
 conversation resume takes an optional `conversation_id`; without one it
 opens the most recently updated record. Unknown explicit IDs must fail,
@@ -1000,7 +1037,16 @@ related turns, evidence reuse, compact context, tools and
 same way as a rejected one (see
 [History and follow-up semantics](#history-and-follow-up-semantics)), whatever
 the project's policy for disliked answers is. A branch that ends with the
-earlier answer has it as an ordinary answer again; this is the way back.
+earlier answer has it as an ordinary answer again; this is the way back:
+
+```text
+The chat            1 ---- 2 ---- 3 "Three titles?" -> answer A
+regenerate()        1 ---- 2 ---- 3 (A, replaced) ---- 4 "Three titles?" -> B
+  a model reads     1      2                           4
+
+Branch after 3      1 ---- 2 ---- 3 "Three titles?" -> answer A
+  a model reads     1      2      3
+```
 
 - **The same prompt.** The replaced answer is already left out for its own
   replacement. If nothing else has changed, the model reads exactly what it
@@ -1068,7 +1114,17 @@ that was saved with the answer for the router.
   the 532 nm laser.") is never open: it stands there without a result.
 
 The numbers are positions in the saved conversation, so a branch has the same
-numbers and identities for the turns that it shares.
+numbers and identities for the turns that it shares. An example with two topics:
+
+```text
+Turn  Question                  Goes on from   Outline
+1     How deep is the lake?     -              How deep is the lake?
+2     And at the harbour?       1, its words     1  21 m at its deepest place.
+3     Which boat do we take?    -                2  Not found in the documents
+4     Thanks!                   small talk       5  Yes, down to 18 m.
+5     Can we dive there?        1, the router  Which boat do we take?
+                                                 3  The plan names the Vega.
+```
 
 `entry.outcome` is what a page shows for a question: its result, "Not found in the
 documents" or "No complete answer". The text is without Markdown, which only the
@@ -1091,7 +1147,16 @@ for chat in overview.chats:
   chats.
 - **Branches:** turns that several chats share count once. They belong to the oldest of
   these chats, which is the original. A branch has only its own questions, and `continues`
-  names the chat and the question that they go on from.
+  names the chat and the question that they go on from:
+
+  ```text
+  Chat A, the original       1 --- 2 --- 3 --- 4
+  Chat B, a branch after 2   1 --- 2 --- 3b -- 4b
+
+  Overview                   A: 1  2  3  4      B: 3b 4b, continues A after 2
+  With A deleted or left out                    B: 1  2  3b 4b
+  ```
+
 - **Kept out:** the user can keep a chat out of the overview
   ([where this is saved](conversation_memory.md#chats-kept-out-of-the-overview)). It is
   then only named in `kept_out`. If a branch shares turns with it, or with a deleted
@@ -1173,8 +1238,8 @@ KíLín keeps such sentences, word for word, for the chat or the project.
   has the intent `remembering`, which no project type has.
 - **"Remember that."** alone does not say what is meant. The answer explains how to do it
   (`only_points()`), and nothing is remembered.
-- **It also asks for something:** it is answered as before, and its sentence is
-  remembered next to that.
+- **It also asks for something:** it is answered like any other message, and its
+  sentence is remembered as well.
 - **Where an entry holds:** in the chat, or in the whole project if its words name the
   project. It is saved in [`memory/remembered.json`](conversation_memory.md#what-the-user-asked-to-remember)
   after the turn. A branch keeps the entries of the turns that it keeps.
@@ -1217,7 +1282,7 @@ Reports and rewritten lines say what a document says, so what the user settled m
 stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
 German.") from the rest by their wording, in [English](languages.md). The list is never
 in calls that find something: routing, reading notes, checks, saved sentences and
-titles. **Without entries every prompt is exactly the one from before.**
+titles. **Without entries, no prompt says anything about remembering.**
 
 A direct answer has the list in both places because it follows it much better then. In a
 test with invented projects, 102 direct questions at Lagom, Thorough and Deep followed the
@@ -1289,18 +1354,18 @@ Calls that a tool makes are monitored only while thinking, unless a setting
 turns answer detection on; see
 [Repetition detection](model_management.md#repetition-detection).
 
-A repetition termination uses the existing incomplete-generation contract,
-with reason and finish reason `repetition`. It never constitutes a successful
+A repetition termination is an [incomplete generation](#model-output-completion-and-bounded-recovery)
+with the reason and finish reason `repetition`. It never constitutes a successful
 answer or a tool finding. The saved turn preserves rejected thinking and
 partial answer text separately from the notice, and the notice names the
 section that shows it: **Partial answer from incomplete generation** or
 **Thinking from incomplete generation**. As for every incomplete answer, the
 turn keeps no evidence, so citation numbers in the draft have no source list.
 
-Incomplete history is not reintroduced into model prompts. Repetition never
-triggers the existing bounded token-limit-only tool retry, and no automatic
-recovery is performed: at temperature 0, the same request would repeat itself
-again. The notice suggests what the user can change instead: ask for less at
+An incomplete answer is not used as history. Repetition does not trigger the
+[second attempt](#one-recovery-attempt-for-internal-thinking) of a tool's call,
+which is only for the output limit: at temperature 0, the same request would
+repeat itself again. The notice suggests what the user can change instead: ask for less at
 once, choose a higher effort level or, when the thinking repeated itself, turn
 thinking off.
 

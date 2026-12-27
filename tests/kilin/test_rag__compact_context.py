@@ -1,7 +1,7 @@
 """Verify direct compact context at the real chat and LLM call boundary.
 
 Offline tokenizers and backend generation doubles capture complete inputs.
-They exercise both existing runtime context policies without model loading.
+They exercise both runtime context policies without model loading.
 
 """
 
@@ -514,6 +514,7 @@ class TestDirectCompactContext(unittest.TestCase):
             ({"enabled": False}, "disabled"),
             ({"budget": 0}, "zero_budget"),
             ({"policy": "none"}, "history_none"),
+            ({"turns": ()}, "no_candidates"),
             ({"policy": "recent"}, "no_eligible_turns"),
             ({"question": "Make it shorter."}, "output_only"),
             (

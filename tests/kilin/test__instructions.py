@@ -17,8 +17,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 from kilin import rag
 from kilin._instructions import (
-    CONDITIONAL_PROMPTS, InstructionContext, parse_conditional_prompts,
-    parse_conditional_answer_guidance,
+    CONDITIONAL_PROMPTS, InstructionContext, history_provenance,
+    parse_conditional_answer_guidance, parse_conditional_prompts,
 )
 from kilin.answering import RouteDecision
 from kilin.llm._backends import BackendResult
@@ -53,6 +53,53 @@ class TestInstructionComposition(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             parse_conditional_answer_guidance({"unknown": "text"}, "test")
+
+    def test_error_names_the_wrong_setting(self):
+        prompts = parse_conditional_prompts
+        guidance = parse_conditional_answer_guidance
+        for parse, value, message in (
+            (prompts, [], ".conditional_prompts must be an object."),
+            (prompts, {"other": True},
+             ": unknown conditional prompt 'other'."),
+            (prompts, {"multiple_sources": 1},
+             ".conditional_prompts.multiple_sources needs a boolean or "
+             "nonblank text."),
+            (guidance, [],
+             ".conditional_answer_guidance must be an object."),
+            (guidance, {"other": "Text"},
+             ".conditional_answer_guidance: unknown condition 'other'."),
+            (guidance, {"multiple_sources": True},
+             ".conditional_answer_guidance.multiple_sources needs nonblank "
+             "text or false."),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaises(ValueError) as caught:
+                    parse(value, "Intent 'one'")
+                self.assertEqual(str(caught.exception),
+                                 f"Intent 'one'{message}")
+
+    def test_what_is_said_about_earlier_messages(self):
+        parts = ("Use earlier conversation messages for continuity.",
+                 "Compact excerpts are historical data",
+                 "Cite only documentary evidence supplied")
+        for full_history, compact, evidence, expected in (
+            (True, False, False, parts[:1]),
+            (True, False, True, (parts[0], parts[2])),
+            (False, True, False, parts[:2]),
+            (True, True, True, parts),
+        ):
+            given = {"full_history": full_history, "compact": compact,
+                     "evidence": evidence}
+            with self.subTest(**given):
+                text = history_provenance("", **given)
+                self.assertTrue(text.startswith(parts[0]))
+                self.assertEqual(
+                    tuple(part for part in parts if part in text), expected)
+                self.assertEqual(history_provenance("System", **given),
+                                 f"System\n\n{text}")
+        self.assertEqual(history_provenance(
+            "System", full_history=False, compact=False, evidence=True),
+            "System")
 
     def test_layers_and_empty_text(self):
         instructions = InstructionContext("Project", "Intent")
@@ -161,6 +208,11 @@ class TestInstructionComposition(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_conditional_prompts(value, "test")
         self.assertEqual(parse_conditional_prompts({}, "test"), ())
+        self.assertEqual(
+            parse_conditional_prompts({
+                "multiple_sources": False, "evidence_available": " Cite. ",
+            }, "test"),
+            (("evidence_available", "Cite."), ("multiple_sources", False)))
 
     def test_direct_answer_keeps_existing_system_prompt(self):
         session = _session()

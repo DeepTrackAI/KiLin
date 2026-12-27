@@ -1,10 +1,10 @@
 """Route questions by intent and select conversation history.
 
-KíLín has one machine state for now, ``answering``. Within it, a router
-model classifies each question into one of the current project type's
-intents (see ``kilin/project_types/``). The configuration, not the
-router, then decides the intent's instructions, which earlier turns are
-included, and whether evidence is searched, reused, or skipped.
+KíLín has one machine state, ``answering``. Within it, a router model
+classifies each question into one of the current project type's intents
+(see ``kilin/project_types/``). The configuration, not the router, then
+decides the intent's instructions, which earlier turns are included, and
+whether evidence is searched, read from one document, reused, or skipped.
 
 Earlier turns enter the prompt as question and answer text only; their
 retrieved evidence stays with the turn it was retrieved for. Each turn keeps
@@ -154,14 +154,14 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import PureWindowsPath
 import re
 import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
-from kilin._citation_text import remove_history_citations
+from kilin._citation_text import cited_numbers, remove_history_citations
 from kilin.languages import MESSAGES
 from kilin._model_completion import (
     extract_thinking,
@@ -216,9 +216,8 @@ __all__ = [
 
 _WORDS: Final = MESSAGES.routing
 
-# The operational state that decides KíLín's execution flow. Only
-# answering exists; later states (for example agentic workflows) would be
-# added here, and no state transitions exist yet.
+# The operational state that decides KíLín's execution flow. There is only
+# this one.
 MachineState: TypeAlias = Literal["answering"]
 MACHINE_STATE_ANSWERING: Final[MachineState] = "answering"
 # Import-time configuration is shared with the rest of KíLín core.
@@ -405,13 +404,7 @@ def turn_representation(
     first = given or _answer_sentences(clean)[0]
 
     # Only cited evidence is listed; an answer without citations lists all.
-    cited = {
-        int(citation)
-        for group in re.findall(
-            r"\[(\d+(?:\s*,\s*\d+)*)\]", clean
-        )
-        for citation in re.split(r"\s*,\s*", group)
-    }
+    cited = cited_numbers(clean)
     sources: list[str] = []
     for item in getattr(turn, "evidence", ()) or ():
         if cited and getattr(item, "citation", None) not in cited:
@@ -573,14 +566,15 @@ def side_reply(
     inherit_settings: bool, optional
         Keep session thinking, temperature, and advanced sampling settings.
         Only nonthinking calls may use a smaller local cap; it never exceeds
-        the user's maximum. False retains deterministic router behavior.
+        the user's maximum. Defaults to ``False``: the call is greedy and
+        without thinking, as the router's are.
     preserve_thinking: bool, optional
         Return the complete model output, including thinking text, for a
         visible answer or for separate capture by the tool coordinator.
-        Other side requests continue to strip thinking by default.
+        Defaults to ``False``, which removes thinking text.
     require_complete: bool, optional
         Reject truncated, thinking-only or empty output before a tool
-        consumes it. Defaults to ``False`` for router compatibility.
+        consumes it. Defaults to ``False``, which returns what there is.
     thinking: bool | None, optional
         Temporary thinking override for an inherited tool request.
         ``None`` inherits unchanged. Only valid with ``inherit_settings``
@@ -623,14 +617,10 @@ def side_reply(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Side-reply input prompt must be nonempty.")
 
-    effective_thinking = (
-        (chat.thinking if thinking is None else thinking)
-        if inherit_settings else False
-    )
-    session_limit = getattr(chat, "max_new_tokens", None)
+    session_limit = chat.max_new_tokens
     token_limit = session_limit if max_new_tokens is None else max_new_tokens
     if inherit_settings:
-        if effective_thinking or token_limit is None:
+        if chat.thinking if thinking is None else thinking:
             token_limit = session_limit
         elif session_limit is not None:
             token_limit = min(token_limit, session_limit)
@@ -653,8 +643,7 @@ def side_reply(
         require_complete_reply(
             reply, result.finish_reason,
             prompt_opens_thinking=prompt_opens_thinking,
-            **({"repetition_phase": dict(result.repetition).get("phase")}
-               if result.finish_reason == "repetition" else {}),
+            repetition_phase=dict(result.repetition).get("phase"),
         )
 
     if preserve_thinking:
@@ -701,6 +690,11 @@ def _router_prompt(
         System prompt and user prompt. When the type has an intent that
         reuses evidence and earlier turns are listed, the user prompt ends
         with a structural example for the reuse intent and last listed turn.
+
+    Raises
+    ------
+    ValueError
+        If no intent is left to choose from.
 
     """
 
@@ -810,9 +804,7 @@ def _parse_route(
     except ValueError:
         value = None
     if not isinstance(value, dict):
-        return RouteDecision(
-            **{**_fields(default), "fallback": "reply was not JSON"}
-        ), False
+        return replace(default, fallback="reply was not JSON"), False
 
     issues: list[str] = []
     intent = value.get("intent")
@@ -867,29 +859,6 @@ def _parse_route(
     ), valid_intent
 
 
-def _fields(decision: RouteDecision) -> dict[str, object]:
-    """Return the fields a checked decision copies from the router's.
-
-    Parameters
-    ----------
-    decision: RouteDecision
-        Router decision whose fields are extracted.
-
-    Returns
-    -------
-    dict[str, object]
-        the fields a checked decision copies from the router's.
-
-    """
-
-    return {
-        "intent": decision.intent,
-        "standalone": decision.standalone,
-        "related_turn_ids": decision.related_turn_ids,
-        "raw": decision.raw,
-    }
-
-
 def route_question(
     chat: _Chat,
     project: ProjectType,
@@ -907,14 +876,14 @@ def route_question(
         Router model session; its conversation is restored afterwards.
     project: ProjectType
         Current project type with its intents.
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         The new question.
     excluded_turn_ids: frozenset[int], optional
         Saved one-based turn numbers excluded from routing. Their stored
-        representations are not read or shown to the router; numbering
-        of other turns remains unchanged. Defaults to empty.
+        representations are not read or shown to the router; the other
+        turns keep their numbers. Defaults to empty.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``choose(question, options)`` asks the user to pick one option and
         returns its index. Used only for a question asked twice in a row.
@@ -972,7 +941,7 @@ def route_question(
             if index in excluded_turn_ids
             else {
                 **_stored_representation(turn, index),
-                "skip": _ignores_conversation(turn, project),
+                "skip": _ignores_conversation(turn),
             }
         )
         for index, turn in enumerate(turns, 1)
@@ -1054,55 +1023,45 @@ def route_question(
             )
     standalone = decision.standalone or (bool(dropped) and not kept)
 
-    intent = project.intents.get(decision.intent)
-    fallback = decision.fallback
+    selected = decision.intent
+    reasons = [decision.fallback] if decision.fallback else []
     cued = _cued_intent(project, question, frozenset(unavailable))
-    if cued is not None and cued != decision.intent:
+    if cued is not None and cued != selected:
         # Clear wording decides the intent; the router judged the history.
-        reason = (
+        reasons.append(
             f"intent {cued} set by the question's wording (router chose "
-            f"{decision.intent})"
+            f"{selected})"
         )
-        fallback = f"{fallback}; {reason}" if fallback else reason
-        decision = RouteDecision(**{**_fields(decision), "intent": cued})
-        intent = project.intents[cued]
-    elif intent is not None and cued is None:
+        selected = cued
+    elif cued is None:
         excluded = {**_unmeant_intents(project, question), **unavailable}
-        if decision.intent in excluded:
+        if selected in excluded:
             # Retry once without the unavailable or unmeant intents;
             # an invalid retry must not restore an excluded default.
-            replaced = decision.intent
             retry = _reroute(
                 chat, project, representations, question, len(turns),
                 excluded,
             ).intent
-            decision = RouteDecision(
-                **{**_fields(decision), "intent": retry}
+            reasons.append(
+                f"intent {selected} replaced by {retry}: {excluded[selected]}"
             )
-            intent = project.intents[retry]
-            reason = (
-                f"intent {replaced} replaced by {retry}: "
-                + excluded[replaced]
-            )
-            fallback = f"{fallback}; {reason}" if fallback else reason
+            selected = retry
     default = project.default_intent
     if (
-        intent is not None
-        and decision.intent != default
+        selected != default
         and default not in unavailable
         and default not in _unmeant_intents(project, question)
-        and _without_text(project, intent, question, turns, representations)
+        and _without_text(project, project.intents[selected], question, turns,
+                          representations)
     ):
-        reason = (
-            f"intent {decision.intent} replaced by {default}: the request "
-            "has no text to work on"
+        reasons.append(
+            f"intent {selected} replaced by {default}: the request has no "
+            "text to work on"
         )
-        fallback = f"{fallback}; {reason}" if fallback else reason
-        decision = RouteDecision(**{**_fields(decision), "intent": default})
-        intent = project.intents[default]
+        selected = default
+    intent = project.intents[selected]
     if (
         not kept
-        and intent is not None
         and (
             intent.retrieval_mode == RETRIEVAL_MODE_REUSE
             or (
@@ -1126,14 +1085,13 @@ def route_question(
             kept, standalone = [last], False
 
     return RouteDecision(
-        **{
-            **_fields(decision),
-            # Only when every named turn was dropped does the check
-            # overrule the router's standalone judgement.
-            "standalone": standalone,
-            "related_turn_ids": tuple(kept),
-        },
-        fallback=fallback,
+        intent=selected,
+        # Only when every named turn was dropped does the check overrule the
+        # router's standalone judgement.
+        standalone=standalone,
+        related_turn_ids=tuple(kept),
+        raw=decision.raw,
+        fallback="; ".join(reasons) or None,
         refers_back=pointing,
         dropped_turns=tuple(dropped),
         repeated_turn=repeated,
@@ -1177,7 +1135,7 @@ def _repeated_turn(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         Current question.
@@ -1212,7 +1170,7 @@ def _repeat_note(turns: list[object], number: int) -> str:
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     number: int
         The repeated turn, from ``_repeated_turn``.
@@ -1262,7 +1220,7 @@ def _repeat_choice(
         One representation per earlier turn.
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns; the last one asked the same question.
     choose: Callable[[str, tuple[str, ...]], int | None]
         Asks the user to pick one option.
@@ -1565,7 +1523,7 @@ def _without_text(
         on and the requests for one; without them the answer is False.
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     representations: list[dict[str, object]]
         One representation per earlier turn, with turns that are not used
@@ -1816,7 +1774,7 @@ def search_text(
     ----------
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns with ``question``.
     decision: RouteDecision
         The checked routing decision.
@@ -1855,7 +1813,7 @@ def _content_terms(text: str) -> set[str]:
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Text to analyze.
 
     Returns
     -------
@@ -1928,52 +1886,31 @@ def _representation_text(representation: dict[str, object]) -> str:
     )
 
 
-def _ignores_conversation(turn: object, project: ProjectType) -> bool:
+def _ignores_conversation(turn: object) -> bool:
     """Whether a turn's intent neither reads history nor retrieves.
 
     Such turns (small talk) are not listed to the router and are never
-    related turns. A turn with an unknown intent does not ignore the
-    conversation.
+    related turns.
 
     Parameters
     ----------
     turn: object
         Conversation turn to inspect.
-    project: ProjectType
-        Current project and its associated metadata.
 
     Returns
     -------
     bool
-        True if the turn neither uses history nor retrieves evidence.
+        True if the values that are saved with the turn say that its intent
+        neither uses history, nor retrieves evidence, nor has a tool.
 
     """
 
     parameters = getattr(turn, "parameters", None)
-    if not isinstance(parameters, dict):
-        return False
-    policy = parameters.get("intent_history_policy")
-    mode = parameters.get("intent_retrieval_mode")
-    uses_tool = parameters.get("intent_tool_used")
-    if (
-        isinstance(policy, str) and isinstance(mode, str)
-        and type(uses_tool) is bool
-    ):
-        return (
-            not uses_tool and policy == HISTORY_POLICY_NONE
-            and mode == RETRIEVAL_MODE_NONE
-        )
-    intent_id = parameters.get("intent")
-    intent = (
-        project.intents.get(intent_id)
-        if isinstance(intent_id, str)
-        else None
-    )
     return (
-        intent is not None
-        and intent.tool is None
-        and intent.history_policy == HISTORY_POLICY_NONE
-        and intent.retrieval_mode == RETRIEVAL_MODE_NONE
+        isinstance(parameters, dict)
+        and parameters.get("intent_tool_used") is False
+        and parameters.get("intent_history_policy") == HISTORY_POLICY_NONE
+        and parameters.get("intent_retrieval_mode") == RETRIEVAL_MODE_NONE
     )
 
 
@@ -2058,26 +1995,11 @@ def select_history(
 
     """
 
-    if policy == HISTORY_POLICY_NONE or turn_count == 0:
-        return []
-
-    # Preserve the constant-window cost and unchanged selection when
-    # no rejected turns need filtering.
-    if not excluded_turn_ids:
-        recent = list(range(
-            max(1, turn_count - recent_turns + 1), turn_count + 1
-        ))
-        if policy == HISTORY_POLICY_RECENT:
-            return recent
-        if decision.standalone:
-            return [turn_count]
-        return sorted(set(recent) | set(decision.related_turn_ids))
-
     eligible = [
         number for number in range(1, turn_count + 1)
         if number not in excluded_turn_ids
     ]
-    if not eligible:
+    if policy == HISTORY_POLICY_NONE or not eligible:
         return []
     recent = eligible[-recent_turns:] if recent_turns else []
     if policy == HISTORY_POLICY_RECENT:
@@ -2164,7 +2086,7 @@ def history_messages(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Conversation turns with ``question`` and ``answer``.
     numbers: list[int]
         One-based numbers of the turns to include.

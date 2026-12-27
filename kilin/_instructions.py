@@ -29,13 +29,21 @@ Module Structure
 
     Ordered immutable registry of supported names and default text.
 
-- ``parse_conditional_prompts``
+- ``ConditionalPrompts``
 
-    Validate and freeze project-type conditional settings.
+    Type of validated settings: a value for each configured name.
+
+- ``parse_conditional_prompts``, ``parse_conditional_answer_guidance``
+
+    Validate and freeze the conditional settings of a project type.
 
 - ``InstructionContext``
 
     Resolved behavioral instructions and their composition.
+
+- ``history_provenance``
+
+    Add what earlier conversation messages are worth to the instructions.
 
 Examples
 --------
@@ -114,8 +122,8 @@ def history_provenance(
     Returns
     -------
     str
-        System text with the applicable provenance boundary. Full-history
-        wording without compact excerpts is identical to the earlier guard.
+        System text, followed by what the model may use the earlier messages
+        or excerpts for. Unchanged without any of them.
 
     """
 

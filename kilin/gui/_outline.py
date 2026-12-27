@@ -50,7 +50,6 @@ from kilin.conversation_outline import (
     OutlineEntry,
     outline_conversation,
 )
-from kilin.project_behavior import effective_project_type
 from kilin.project_overview import ProjectOverview
 from kilin.remembering import ListedEntry
 
@@ -178,9 +177,8 @@ def saved_outline(
     Returns
     -------
     dict[str, object] | None
-        As from ``outline_data``, or None if the turns, the ratings, what
-        KíLín remembers or the project type cannot be read. The conversation
-        can still be shown.
+        As from ``outline_data``, or None if the turns, the ratings or what
+        KíLín remembers cannot be read. The conversation can still be shown.
 
     """
 
@@ -188,8 +186,7 @@ def saved_outline(
         return None
     try:
         return outline_data(outline_conversation(
-            turns, effective_project_type(root), FeedbackStore(root).load(),
-            RememberedStore(root).load(),
+            turns, FeedbackStore(root).load(), RememberedStore(root).load(),
         ))
     except (KeyError, OSError, TypeError, ValueError):
         return None

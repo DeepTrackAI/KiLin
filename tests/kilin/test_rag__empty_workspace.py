@@ -130,7 +130,7 @@ class TestEmptyWorkspaceRAG(unittest.TestCase):
                         count = len(embedding.queries)
                         self.assertEqual(
                             session._retrieve(
-                                "diffusion", scope_mode="project",
+                                "diffusion", view=session.source_view(),
                             ), (),
                         )
                         self.assertEqual(len(embedding.queries), count)

@@ -61,6 +61,19 @@ class TestConfirmation(unittest.TestCase):
         self.assertEqual(confirmation.summary,
                          "KíLín does not remember it.")
 
+    def test_nothing_said_about_what_to_remember(self) -> None:
+        self.assertRegex(Confirmation((), refused=True).text,
+                         "^Nothing is remembered yet, because")
+
+    def test_it_can_stand_for_an_answer_about_the_chat(self) -> None:
+        confirmation = Confirmation((_GERMAN,))
+        self.assertIs(confirmation.intent, REMEMBERING)
+        self.assertEqual(
+            (confirmation.shortcut, confirmation.activity,
+             confirmation.asks, confirmation.numbers, confirmation.related,
+             confirmation.parameters()),
+            ("to_remember", "Saving what to remember", False, (), (), {}))
+
     def test_same_answer_with_any_settings(self) -> None:
         for intent in (REMEMBERING, ABOUT_THE_CHAT):
             state = compare_answer_settings(
@@ -201,6 +214,21 @@ class TestConcerning(unittest.TestCase):
             "Where are the poles?", "In the storage room [2]."),
             (self.POLES,))
 
+    def test_share_of_the_words(self) -> None:
+        # In the answer a number counts like two words.
+        entry = "The boat stays at pier 7 in Motala."
+        for question, answer, shown in (
+            ("And then?", "The boat is at pier 7 in Motala [1].", True),
+            ("And then?", "The boat stays at a pier in Motala.", False),
+            ("And then?", "The boat stays. Pier 7 is in Motala.", False),
+            ("And then?", "\"The boat stays.\" Pier 7 is in Motala.", False),
+            ("Boat, pier, stay, lake, lamp?", "No idea.", True),
+            ("Boat, pier, lake, lamp?", "No idea.", False),
+        ):
+            with self.subTest(question=question, answer=answer):
+                self.assertEqual(concerning((entry,), question, answer),
+                                 (entry,) if shown else ())
+
     def test_entry_that_the_answer_overlooks(self) -> None:
         march = "The survey begins in March, not in April."
         question = "From when to when does the survey run?"
@@ -212,6 +240,36 @@ class TestConcerning(unittest.TestCase):
                       "The survey runs from May to October [1]."):
             with self.subTest(other=other):
                 self.assertEqual(concerning((march,), question, other), ())
+
+    def test_what_counts_as_overlooked(self) -> None:
+        survey = ("The survey begins in March at the harbour, before the "
+                  "first boat leaves the old pier.")
+        boat = "The boat has 12 seats and a lamp."
+        asked = "What about the survey, the boat, the wind and the sun?"
+        for entry, question, answer, shown in (
+            (survey, asked, "The survey begins in June at the harbour, "
+             "before all else.", False),
+            (survey, asked, "The survey begins in June at the harbour, "
+             "before the boat.", True),
+            (survey, asked, "The survey begins in March or June at the "
+             "harbour, before the boat.", False),
+            (survey, asked, "The survey begins at the harbour, before the "
+             "boat.", False),
+            (boat, asked, "The boat has 14 seats.", True),
+            (boat, asked, "The boat has seats.", False),
+            (boat, asked, "The boat is 14 years old.", False),
+            (boat, "What about the sun?", "The boat has 14 seats.", False),
+            (boat, "How do boat, seats, wind and sun fit?",
+             "The boat has 14 seats.", False),
+        ):
+            with self.subTest(question=question, answer=answer):
+                self.assertEqual(concerning((entry,), question, answer),
+                                 (entry,) if shown else ())
+
+    def test_entry_without_words_of_its_own(self) -> None:
+        for entry in ("Remember this always.", self.WISH):
+            with self.subTest(entry=entry):
+                self.assertEqual(concerning((entry,), entry, entry), ())
 
     def test_other_entries(self) -> None:
         self.assertEqual(self._shown(
