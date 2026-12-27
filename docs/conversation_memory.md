@@ -334,6 +334,11 @@ invalidate this observation and are re-evaluated. Disabled memory does not
 read or embed prior conversation content, and does not delete an existing
 index.
 
+If something changed, the messages of all chats are compared with the index.
+A session keeps them (`SavedMessages`), so a question reads only the files that
+changed since the last one: usually the chat that is open. Without `messages`,
+`synchronize_memory()` reads every file.
+
 Every newly observed conversation snapshot first passes the shared
 [current conversation schema](conversation_ownership.md#current-persisted-schema),
 even when an existing derived index has matching file signatures. This

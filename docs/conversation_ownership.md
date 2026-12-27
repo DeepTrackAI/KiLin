@@ -42,12 +42,13 @@ and refuses to silently create an empty replacement if every registered
 candidate is invalid. Valid core-only files remain outside the named catalog
 and are retained when a separate named conversation is created.
 
-After each answer, the app adds up the tokens of every chat. The files are
-large, because they have the diagnostics too. The app therefore reads them
-through `ConversationValues` (`kilin/_conversation_values.py`): each version
-of a file passes the same validation, and a file is read again only if its
-identity, size or time changed. Nothing is kept of a file that changed less
-than three seconds ago, because some file systems count time in steps of two.
+With each question, the app needs the tokens of every chat, and the
+[conversation memory](conversation_memory.md) their messages. The files are
+large, because they have the diagnostics too. Both therefore read them through
+`ConversationValues` (`kilin/_conversation_values.py`): each version of a file
+passes the same validation, and a file is read again only if its identity,
+size or time changed. Nothing is kept of a file that changed less than three
+seconds ago, because some file systems count time in steps of two.
 
 ### Registration fields
 

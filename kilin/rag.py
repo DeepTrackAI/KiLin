@@ -191,6 +191,7 @@ from kilin.atomic_writes import atomic_write_text
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
     MemoryIndex,
+    SavedMessages,
     synchronize_memory,
 )
 from kilin.conversation_memory.recall import recall_topic
@@ -1242,6 +1243,8 @@ class RAGSession:
     source_card_vectors: SourceCardVectorIndex | None = None
     skipped_source_formats: tuple[str, ...] = ()
     source_read_failures: tuple[dict[str, str], ...] = ()
+    # Messages of the chats of the project, for the conversation memory.
+    _saved_messages: SavedMessages | None = None
     # The files as they were when the index was made, and the checks of an
     # answer that they are still the same.
     _source_snapshot: SourceSnapshot | None = None
@@ -8410,9 +8413,11 @@ class RAGSession:
                         f"{self.embedding_session.model_id}@"
                         f"{self.embedding_session.model_source}"
                     )
+                if self._saved_messages is None:
+                    self._saved_messages = SavedMessages()
                 index = synchronize_memory(
                     self.project.root, config, self.embedding_session,
-                    model_identity=identity,
+                    model_identity=identity, messages=self._saved_messages,
                 )
             else:
                 index = MemoryIndex("", (), {})
