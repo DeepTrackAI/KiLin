@@ -58,6 +58,7 @@ class TestQuestionsAboutTheChat(unittest.TestCase):
         self.chat = self.store.create()
         self.session = session = _session(self.root)
         session.conversation_path = self.store.state_path(self.chat)
+        session._load_conversation()
         session.trace = _Trace()
         session.project.profile.seed = 42
         self.intent = _intent()

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from kilin.conversation_ownership import ConversationFileLock
 from kilin.conversations import ConversationStore
 from kilin.gui import engine as gui_engine
 
@@ -90,6 +91,18 @@ class TestEngineResume(unittest.TestCase):
             self.newer.conversation_id,
         )
         self.activate.assert_called_once()
+        self.assertEqual(self.events, [])
+
+    def test_chat_that_a_notebook_has_open_is_left_to_it(self) -> None:
+        """Both can work on the project, each with a chat of its own."""
+
+        newer = self.newer.conversation_id
+        with ConversationFileLock(self.paths[newer]):
+            self.engine.resume_project(str(self.root))
+        self.assertEqual(
+            self.engine.active_conversation.conversation_id,
+            self.older.conversation_id,
+        )
         self.assertEqual(self.events, [])
 
     def test_unknown_id_opens_no_other_chat(self) -> None:

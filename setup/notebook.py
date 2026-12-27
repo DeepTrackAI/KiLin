@@ -6,9 +6,10 @@ part of the released ``kilin`` package.
 
 The main entry point locates the KíLín repository, makes the source tree
 importable, verifies that the notebook uses the project's virtual environment,
-and repairs missing declared dependencies through the repository setup route.
+and adds missing declared dependencies. ``uv`` removes no package here, so the
+environment keeps the desktop app and whatever else was added to it.
 The helper functions implement repository discovery, interpreter validation,
-platform-specific dependency selection, and environment synchronization.
+the choice of the computation backend, and environment synchronization.
 
 Key Features
 ------------
@@ -19,18 +20,18 @@ Key Features
 
 - **Kernel validation**
 
-    Verify that the active notebook interpreter is the Python executable from
-    the repository's ``.venv`` environment.
+    Verify that the active notebook kernel runs in the repository's ``.venv``
+    environment.
 
 - **Dependency checks**
 
-    Check common tutorial dependencies and add MLX-specific dependencies on
-    native Apple Silicon systems.
+    Check common tutorial dependencies and those of the computation backend of
+    this computer: MLX on native Apple Silicon systems, PyTorch elsewhere.
 
 - **Environment repair**
 
-    Prefer ``uv sync`` when ``uv`` is available and otherwise fall back to the
-    repository setup script for the current platform.
+    Prefer ``uv sync --inexact``, and otherwise fall back to the repository
+    setup script for the current platform, which also installs ``uv``.
 
 Module Structure
 ----------------
@@ -52,7 +53,11 @@ Private helpers:
 
 - ``_same_python(expected) -> bool``
 
-    Check whether the active interpreter matches the project environment.
+    Check whether the active kernel runs in the project environment.
+
+- ``_backend_extra() -> str``
+
+    Return the extra with the computation backend of this computer.
 
 - ``_required_modules() -> tuple[str, ...]``
 
@@ -62,15 +67,20 @@ Private helpers:
 
     Return required modules that cannot be imported by the active kernel.
 
+- ``_find_uv() -> str | None``
+
+    Return the executable of ``uv``, also if it is not on the kernel's path.
+
 - ``_sync_environment(root) -> None``
 
-    Synchronize the project environment through ``uv`` or a setup script.
+    Add missing packages through ``uv`` or a setup script.
 
 Examples
 --------
-At the start of a tutorial notebook located inside the KíLín repository::
+At the start of a notebook, with the root of the KíLín repository in
+``sys.path``::
 
-    from notebook import prepare_notebook
+    from setup.notebook import prepare_notebook
 
     root = prepare_notebook()
 
@@ -80,6 +90,7 @@ from __future__ import annotations
 
 from importlib import invalidate_caches
 from importlib.util import find_spec
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -90,15 +101,12 @@ _COMMON_MODULES = (
     "huggingface_hub",
     "pdfminer",
     "pypdf",
-    "torch",
-    "transformers",
 )
 
-_MLX_MODULES = (
-    "mlx",
-    "mlx_embeddings",
-    "mlx_lm",
-)
+_BACKEND_MODULES = {
+    "mlx": ("mlx", "mlx_embeddings", "mlx_lm"),
+    "torch": ("torch", "transformers"),
+}
 
 
 def prepare_notebook(start: str | Path | None = None) -> Path:
@@ -220,15 +228,36 @@ def _same_python(expected: Path) -> bool:
     Returns
     -------
     bool
-        ``True`` if the expected executable exists and matches the active
-        Python interpreter.
+        ``True`` if the expected executable exists and the kernel runs in its
+        environment.
+
+    Notes
+    -----
+    The executables themselves do not tell environments apart: those of several
+    projects are often links to the same Python.
 
     """
 
     return (
         expected.exists()
-        and expected.resolve() == Path(sys.executable).resolve()
+        and expected.parents[1].resolve() == Path(sys.prefix).resolve()
     )
+
+
+def _backend_extra() -> str:
+    """Return the extra with the computation backend of this computer.
+
+    Returns
+    -------
+    str
+        ``mlx`` on Apple Silicon and ``torch`` elsewhere.
+
+    """
+
+    is_apple_silicon = (
+        platform.system() == "Darwin" and platform.machine().lower() == "arm64"
+    )
+    return "mlx" if is_apple_silicon else "torch"
 
 
 def _required_modules() -> tuple[str, ...]:
@@ -237,19 +266,11 @@ def _required_modules() -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        Common tutorial modules, with MLX modules added on Apple Silicon.
+        Common tutorial modules and those of this computer's backend.
 
     """
 
-    modules = list(_COMMON_MODULES)
-
-    is_apple_silicon = (
-        platform.system() == "Darwin" and platform.machine().lower() == "arm64"
-    )
-    if is_apple_silicon:
-        modules.extend(_MLX_MODULES)
-
-    return tuple(modules)
+    return _COMMON_MODULES + _BACKEND_MODULES[_backend_extra()]
 
 
 def _missing_modules() -> tuple[str, ...]:
@@ -267,11 +288,31 @@ def _missing_modules() -> tuple[str, ...]:
     )
 
 
-def _sync_environment(root: Path) -> None:
-    """Synchronize the KíLín development environment.
+def _find_uv() -> str | None:
+    """Return the executable of ``uv``, also if it is not on the path.
 
-    ``uv sync`` is preferred when ``uv`` is available. Otherwise, the
-    repository's platform-specific setup script is used.
+    Returns
+    -------
+    str | None
+        Path of the executable, or None if ``uv`` is not installed.
+
+    Notes
+    -----
+    A kernel that an editor starts can have a shorter path than a terminal. The
+    folder is the one in which the setup scripts install ``uv``.
+
+    """
+
+    folder = os.environ.get("UV_INSTALL_DIR") or Path.home() / ".local/bin"
+    return shutil.which("uv") or shutil.which("uv", path=str(folder))
+
+
+def _sync_environment(root: Path) -> None:
+    """Add missing packages to the KíLín development environment.
+
+    ``uv sync`` is preferred when ``uv`` is available. It installs the locked
+    versions with the backend of this computer, and removes nothing. Otherwise,
+    the repository's platform-specific setup script is used.
 
     Parameters
     ----------
@@ -285,13 +326,11 @@ def _sync_environment(root: Path) -> None:
 
     """
 
-    uv_command = shutil.which("uv")
+    uv_command = _find_uv()
     if uv_command is not None:
-        command = [uv_command, "sync"]
-        if platform.system() != "Windows":
-            command.extend(("--extra", "mlx"))
-        command.extend(("--extra", "torch"))
-        command.extend(("--extra", "bench"))
+        command = [
+            uv_command, "sync", "--inexact", "--extra", _backend_extra(),
+        ]
     elif platform.system() == "Windows":
         command = [
             "powershell",

@@ -11,7 +11,7 @@ import random
 from tempfile import TemporaryDirectory
 import unittest
 
-from kilin._trace_json import trace_json_dumps
+from kilin._trace_json import JSONText, trace_json_dumps
 from kilin.system_testing.reference import _prefix_digest
 from kilin.system_testing.traces import read_recording
 from kilin.trace_logging import (
@@ -154,6 +154,59 @@ class TestTraceJSON(unittest.TestCase):
                     json.dumps(json.loads(trace_json_dumps(payload))),
                     json.dumps(payload),
                 )
+
+
+class TestJSONText(unittest.TestCase):
+    """Use the text of a value again without any difference."""
+
+    def _payload(self, generator, depth=0):
+        """Nest every kind of value, with strings that look like JSON."""
+        choices = [None, True, 3, -2.5, "[\n1,\n2]", '"', "Ω → 中文", {}, [],
+                   list(range(generator.randrange(40)))]
+        if depth < 5:
+            choices += [
+                {f"key {number}": self._payload(generator, depth + 1)
+                 for number in range(generator.randrange(1, 5))},
+                [self._payload(generator, depth + 1)
+                 for _ in range(generator.randrange(1, 5))],
+            ] * 6
+        return generator.choice(choices)
+
+    def _with_texts(self, value, generator, depth=0):
+        """Replace mappings and arrays, at any depth and beside others."""
+        if isinstance(value, (dict, list)) and generator.random() < 0.3:
+            return JSONText(value, depth)
+        if isinstance(value, dict):
+            return {key: self._with_texts(item, generator, depth + 1)
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._with_texts(item, generator, depth + 1)
+                    for item in value]
+        return value
+
+    def test_text_in_place_of_a_value_changes_nothing(self):
+        generator = random.Random(2718)
+        replaced = 0
+        for case in range(300):
+            payload = {"value": self._payload(generator)}
+            with_texts = self._with_texts(payload, generator)
+            replaced += with_texts != payload
+            with self.subTest(case=case):
+                self.assertEqual(trace_json_dumps(with_texts),
+                                 trace_json_dumps(payload))
+        self.assertGreater(replaced, 200)
+
+    def test_text_is_made_once_and_kept(self):
+        value = {"rows": [1, 2]}
+        text = JSONText(value, 1)
+        value["rows"].append(3)
+        self.assertEqual(json.loads(trace_json_dumps({"value": text})),
+                         {"value": {"rows": [1, 2]}})
+        self.assertIs(deepcopy({"value": text})["value"], text)
+
+    def test_unsuitable_value_is_rejected_at_once(self):
+        with self.assertRaisesRegex(TypeError, "not JSON serializable"):
+            JSONText({"value": {1, 2}}, 1)
 
 
 class TestTraceJSONWriters(unittest.TestCase):

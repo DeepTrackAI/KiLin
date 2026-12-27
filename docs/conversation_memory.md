@@ -75,7 +75,22 @@ provides `load()`, `update(...)` and `reset(...)`. It is independent of Qt
 and model loading. A write requires an active conversation ID, persisted
 turn UUID, and message role. Missing or archived origins cannot be newly
 rated. If a branch retains the UUID, feedback can be changed using that
-branch's active conversation ID.
+branch's active conversation ID. From Python, the open session has both:
+
+```python
+from kilin.conversation_memory.feedback import FeedbackStore
+
+FeedbackStore(session.project.root).update(
+    session.conversation_id,
+    session.turns[-1].conversation_turn_uuid,
+    "assistant",
+    saved=None,
+    reaction="liked",
+)
+```
+
+`RAGSession` [registers](conversation_ownership.md#when-a-conversation-is-registered)
+a new conversation with its first answer, so its messages can be rated from then on.
 
 The feedback JSON has one unversioned format:
 
@@ -318,6 +333,11 @@ may require one new verification. Actual turn, feedback or policy changes
 invalidate this observation and are re-evaluated. Disabled memory does not
 read or embed prior conversation content, and does not delete an existing
 index.
+
+If something changed, the messages of all chats are compared with the index.
+A session keeps them (`SavedMessages`), so a question reads only the files that
+changed since the last one: usually the chat that is open. Without `messages`,
+`synchronize_memory()` reads every file.
 
 Every newly observed conversation snapshot first passes the shared
 [current conversation schema](conversation_ownership.md#current-persisted-schema),

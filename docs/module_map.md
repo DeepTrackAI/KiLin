@@ -26,6 +26,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_chat_context.py`](../kilin/_chat_context.py) | Select and render deterministic bounded same-chat excerpts without inference or persistence. | [Answering pipeline](answering_pipeline.md) | [Compact context tests](../tests/kilin/test__chat_context.py), [Direct answering tests](../tests/kilin/test_rag__compact_context.py) |
 | [`kilin/_citation_matching.py`](../kilin/_citation_matching.py) | Match the words of a finished answer with its evidence: add missing citations, and correct the passage that a reading note cites. | [Answering pipeline](answering_pipeline.md) | [Citation matching tests](../tests/kilin/test__citation_matching.py), [Answer turn tests](../tests/kilin/test_rag__missing_citations.py) |
 | [`kilin/_citation_text.py`](../kilin/_citation_text.py) | Isolate historical citations from current documentary evidence and detect unresolved placeholders. | [Answering pipeline](answering_pipeline.md) | [Citation text tests](../tests/kilin/test__citation_text.py) |
+| [`kilin/_conversation_values.py`](../kilin/_conversation_values.py) | Take values from saved conversations, and read no unchanged file again. | [Conversation ownership](conversation_ownership.md) | [Value tests](../tests/kilin/test__conversation_values.py) |
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__evidence_provenance__structure.py) |
 | [`kilin/_instructions.py`](../kilin/_instructions.py) | Compose immutable request-local behavioral instructions for answering and selected tool operations. | [Answering pipeline](answering_pipeline.md) | [Instruction tests](../tests/kilin/test__instructions.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
@@ -381,7 +382,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Answering pipeline | 19 |
 | Architecture | 2 |
 | Configuration | 7 |
-| Conversation ownership | 5 |
+| Conversation ownership | 6 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
 | Languages | 20 |
@@ -400,7 +401,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 354.**
+**Total production Python modules: 355.**
 
 ## Non-Python resources and UI assets
 

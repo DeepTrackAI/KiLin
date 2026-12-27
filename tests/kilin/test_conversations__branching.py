@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 import unittest
+from unittest.mock import patch
 
 from kilin import conversations as module
 from kilin.conversation_format import (
@@ -297,6 +298,42 @@ class TestStoreNumbers(ConversationStoreFixture):
                          [1, 2, 3])
         self.assertEqual(self._state(branch)["number"], 3)
         self.assertEqual(self._state(first)["number"], 1)
+
+    def test_chats_of_other_sessions_count_too(self) -> None:
+        """A store that did not look for chats knows only its own ones."""
+
+        first = self.store.ensure()
+        other = module.ConversationStore(self.project)
+        second = other.create()
+        third = self.store.create()
+        self.assertEqual(
+            [(item.name, item.number) for item in (first, second, third)],
+            [(f"Conversation {n}", n) for n in (1, 2, 3)])
+        other.ensure()
+        branches = [store.create(branch_from=first.conversation_id)
+                    for store in (self.store, other)]
+        self.assertEqual(
+            [(item.name, item.number) for item in branches],
+            [("Branch: Conversation 1", 4), ("Branch 2: Conversation 1", 5)])
+        # Looking at their names and numbers does not register the others.
+        self.assertEqual(
+            {item.number for item in self.store.conversations()}, {1, 3, 4})
+
+    def test_only_unknown_files_are_read_for_a_new_chat(self) -> None:
+        first = self.store.ensure()
+        unknown = self._candidate("conversation_other.json", number=7)
+        self._candidate("conversation_bad.json", number=0)
+        with patch.object(module, "_read_json",
+                          wraps=module._read_json) as read, \
+                self.assertNoLogs("kilin.conversations"):
+            new = self.store.create()
+        self.assertEqual(
+            {call.args[0].name for call in read.call_args_list},
+            {unknown.name, "conversation_bad.json"})
+        self.assertEqual((new.name, new.number), ("Conversation 3", 8))
+        self.assertEqual(
+            {item.number for item in self.store.conversations()},
+            {first.number, 8})
 
     def test_other_changes_keep_the_number(self) -> None:
         self.store.ensure()

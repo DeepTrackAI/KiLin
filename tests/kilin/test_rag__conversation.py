@@ -24,6 +24,10 @@ from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     new_conversation_session,
 )
+from kilin.conversation_ownership import (
+    ConversationFileLock,
+    ConversationLockedError,
+)
 from kilin.project import initialize_project
 from kilin.runtime import BACKEND_MLX
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
@@ -985,11 +989,15 @@ class TestRAGConversationPersistence(unittest.TestCase):
         """Allocate distinct conversation names when none are specified."""
         session = self.session
         first = session._resolve_conversation_path(None)
-        first.write_text("{}", encoding="utf-8")
-        second = session._resolve_conversation_path(None)
-        self.assertNotEqual(first, second)
-        self.assertTrue(second.name.startswith("conversation_"))
-        self.assertTrue(second.parent.is_dir())
+        self.assertTrue(first.parent.is_dir())
+        with ConversationFileLock(first):
+            # A session without a trace has no file before its first answer.
+            second = session._resolve_conversation_path(None)
+        second.write_text("{}", encoding="utf-8")
+        third = session._resolve_conversation_path(None)
+        self.assertEqual(len({first, second, third}), 3)
+        for path in (first, second, third):
+            self.assertRegex(path.name, r"^conversation_[\d_T-]+\.json$")
 
     def test_resolve_rejects_symlink_escape(self) -> None:
         """Reject conversation paths escaping through symbolic links."""
@@ -1096,8 +1104,6 @@ class TestRAGConversationPersistence(unittest.TestCase):
         self,
     ) -> None:
         """Keep the active state, lease and sinks on either mode mismatch."""
-
-        from kilin.conversation_ownership import ConversationFileLock
 
         for enabled in (False, True):
             with self.subTest(enabled=enabled):
@@ -1275,11 +1281,6 @@ class TestRAGFileOwnership(unittest.TestCase):
 
     def test_direct_save_refuses_a_competing_lease(self) -> None:
         """Do not replace JSON when a separate writer owns the same file."""
-
-        from kilin.conversation_ownership import (
-            ConversationFileLock,
-            ConversationLockedError,
-        )
 
         path = self.session.conversation_path
         self.session._save_conversation()

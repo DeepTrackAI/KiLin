@@ -199,7 +199,7 @@ class ConversationFileLock:
         with _REGISTRY_LOCK:
             if self.path in _ACTIVE_PATHS:
                 raise ConversationLockedError(
-                    f"Conversation already has a writer: {self.path}"
+                    f"Another KíLín session has this file open: {self.path}"
                 )
             _ACTIVE_PATHS.add(self.path)
 
@@ -228,7 +228,7 @@ class ConversationFileLock:
                 or getattr(error, "winerror", None) in (32, 33)
             ):
                 raise ConversationLockedError(
-                    f"Conversation already has a writer: {self.path}"
+                    f"Another KíLín session has this file open: {self.path}"
                 ) from error
             raise
 

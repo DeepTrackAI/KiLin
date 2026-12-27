@@ -150,6 +150,8 @@ include = ["kilin*"]
 [dependency-groups]
 dev = [
     "ipykernel==7.3.0",
+    # Progress bars in notebooks, and the form for comments on transcripts.
+    "ipywidgets==8.1.9",
     "jupyterlab==4.6.3",
     {include-group = "lint"},
 ]

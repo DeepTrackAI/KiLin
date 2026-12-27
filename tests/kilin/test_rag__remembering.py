@@ -65,6 +65,7 @@ class RememberingFixture(unittest.TestCase):
         self.chat = self.chats.create()
         self.session = session = _session(self.root)
         session.conversation_path = self.chats.state_path(self.chat)
+        session._load_conversation()
         session.trace = _Trace()
         session.project.profile.seed = 42
         self.intent = _intent()
@@ -249,7 +250,8 @@ class TestRemembering(RememberingFixture):
         self.assertEqual(self._entries(), [(_METRES, True)])
 
     def test_answer_stays_if_the_entry_cannot_be_saved(self):
-        for error in (OSError("full"), ConversationLockedError("busy")):
+        for error in (OSError("full"), ConversationLockedError("busy"),
+                      KeyError("conversation_id")):
             with self.subTest(error=error), patch.object(
                     RememberedStore, "remember", side_effect=error):
                 turn = self._ask(_BOAT)

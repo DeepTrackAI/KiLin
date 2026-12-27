@@ -140,8 +140,9 @@ filesystem mutation, and it does not serialize later source updates.
 
 Running KíLín locally does not imply every action is offline:
 
-- `kilin --gui` may invoke `uv sync` to prepare missing optional
-  dependencies; dependency resolution can contact package registries.
+- `kilin --gui` and the first cell of a tutorial may invoke `uv sync --inexact` to
+  add missing optional dependencies; dependency resolution can contact package
+  registries.
 - Model downloads and backend loaders may contact Hugging Face repositories
   when permitted. `allow_download=False` prevents model download through the
   supported local-only loader path, but is not a general network firewall.

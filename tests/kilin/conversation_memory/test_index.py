@@ -12,13 +12,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin.conversation_format import conversation_state
+from kilin import _conversation_values
+from kilin.conversation_format import (
+    conversation_state, read_conversation_json,
+)
 from kilin.conversation_memory import index as memory_index
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
@@ -303,6 +307,58 @@ class TestConversationMemoryIndex(unittest.TestCase):
             save_turns(self.store, self.main, self.turns[:1])
             self._sync()
         self.assertEqual(reading.call_count, 3)
+
+    def test_kept_messages_give_the_same_records(self):
+        """Read only chats that changed, and find everything as before."""
+        other = self.store.create()
+        third = self.store.create()
+        save_turns(self.store, other, [_turn(
+            "What is a trap?", "A trap holds a bead.",
+            parameters={"intent": "code_explanation"})])
+        kept = memory_index.SavedMessages()
+        read = []
+
+        def note(text):
+            read.append(text)
+            return read_conversation_json(text)
+
+        def records(messages):
+            """Read as a process does that has not read anything yet."""
+            with patch.dict(memory_index._OBSERVED_MANIFESTS, clear=True):
+                return synchronize_memory(
+                    self.root, self.config, self.embedding,
+                    model_identity="model-A", messages=messages,
+                ).records
+
+        def change(turns):
+            """Give the third chat other turns, a long time ago."""
+            save_turns(self.store, third, turns)
+            for chat in self.store.conversations():
+                os.utime(self.store.state_path(chat), ns=(0, 0))
+
+        steps = (
+            # The first time, all chats are read, then only the third.
+            (lambda: change([]), 3),
+            (lambda: change([self.turns[0]]), 1),
+            (lambda: change([_turn(
+                "What is a lens?", "Glass.",
+                parameters={"intent": "code_explanation"})]), 1),
+            (lambda: self.store.archive(third.conversation_id), 0),
+            (lambda: self.store.archive(other.conversation_id), 0),
+        )
+        with patch.object(_conversation_values, "read_conversation_json",
+                          side_effect=note):
+            for number, (step, reads) in enumerate(steps):
+                with self.subTest(step=number):
+                    step()
+                    read.clear()
+                    found = records(kept)
+                    self.assertEqual(len(read), reads)
+                    self.assertEqual(found, records(None))
+        self.assertEqual([entry.text for entry in found],
+                         ["What is a foldon?"])
+        # Nothing is kept of a chat that is gone.
+        self.assertEqual(len(kept._values), 1)
 
     def test_answers_none_removes_even_a_liked_answer(self):
         feedback = FeedbackStore(self.root)

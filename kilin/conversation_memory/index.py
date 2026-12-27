@@ -34,6 +34,10 @@ Module Structure
     Immutable retrieval records, the chats that contain them, and the
     corresponding vectors.
 
+- ``SavedMessages``
+
+    The messages of saved chats, kept until their files change.
+
 - ``memory_fingerprint``
 
     Identity of a text for the reuse of its vector.
@@ -63,12 +67,9 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._conversation_values import ConversationValues
 from kilin._paths import is_linked, linked_folder_message
 from kilin.answering import strip_thinking
-from kilin.conversation_format import (
-    conversation_state,
-    read_conversation_json,
-)
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
 from kilin.conversation_memory.persistence import (
     memory_index_path,
@@ -82,6 +83,7 @@ __all__ = [
     "MemoryIndex",
     "MemoryRecord",
     "MemoryOrigin",
+    "SavedMessages",
     "memory_fingerprint",
     "synchronize_memory",
 ]
@@ -298,13 +300,71 @@ class _SavedMessage:
     turn_number: int
 
 
-def _saved_messages(
-    root: Path, manifest: tuple[tuple[str, int, int], ...],
-) -> Iterator[_SavedMessage]:
-    """Read the messages of the active conversations that are in use.
+class SavedMessages(ConversationValues[tuple[_SavedMessage, ...]]):
+    """The messages of saved conversations, kept until their files change.
+
+    A session keeps one, so that a question reads only the conversations that
+    changed since the question before it. The files of a project can have a
+    hundred megabytes, because they also have the diagnostics.
+
+    """
+
+    def __init__(self) -> None:
+        """Begin without any message."""
+
+        super().__init__(_messages)
+
+
+def _messages(
+    path: Path, state: dict[str, object],
+) -> tuple[_SavedMessage, ...]:
+    """Take the messages of a conversation that are in use.
 
     Left out are turns that a regenerated answer replaced, answers that were
     not completed, and empty messages.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File of the conversation.
+    state: dict[str, object]
+        Its validated saved state.
+
+    Returns
+    -------
+    tuple[_SavedMessage, ...]
+        Questions and answers, in their order.
+
+    """
+
+    messages = []
+    conversation_id = state.get("conversation_id", path.stem)
+    conversation_name = state.get("name", conversation_id)
+    turns = state.get("turns", [])
+    replaced = replaced_turns(turn["parameters"] for turn in turns)
+    for number, turn in enumerate(turns, 1):
+        if number in replaced:
+            # In a branch, the same turn can still be in use.
+            continue
+        parameters = turn["parameters"]
+        texts = {"user": turn["question"].strip()}
+        if not parameters.get("completion"):
+            texts["assistant"] = strip_thinking(turn["answer"]).strip()
+        for role, text in texts.items():
+            if text:
+                messages.append(_SavedMessage(
+                    turn["conversation_turn_uuid"], role, text,
+                    turn["timestamp"], parameters.get("intent"),
+                    conversation_id, conversation_name, number,
+                ))
+    return tuple(messages)
+
+
+def _saved_messages(
+    root: Path, manifest: tuple[tuple[str, int, int], ...],
+    kept: SavedMessages | None = None,
+) -> Iterator[_SavedMessage]:
+    """Read the messages of the active conversations that are in use.
 
     Parameters
     ----------
@@ -312,6 +372,9 @@ def _saved_messages(
         Project workspace root.
     manifest: tuple[tuple[str, int, int], ...]
         Conversation files, as from ``_manifest``.
+    kept: SavedMessages | None, optional
+        Messages from earlier calls. Defaults to ``None``, which reads every
+        file.
 
     Yields
     ------
@@ -325,30 +388,12 @@ def _saved_messages(
 
     """
 
-    for name, _, _ in manifest:
-        path = root / "logs" / "traces" / name
-        state = conversation_state(read_conversation_json(
-            path.read_text(encoding="utf-8")
-        ))
-        conversation_id = state.get("conversation_id", path.stem)
-        conversation_name = state.get("name", conversation_id)
-        turns = state.get("turns", [])
-        replaced = replaced_turns(turn["parameters"] for turn in turns)
-        for number, turn in enumerate(turns, 1):
-            if number in replaced:
-                # In a branch, the same turn can still be in use.
-                continue
-            parameters = turn["parameters"]
-            texts = {"user": turn["question"].strip()}
-            if not parameters.get("completion"):
-                texts["assistant"] = strip_thinking(turn["answer"]).strip()
-            for role, text in texts.items():
-                if text:
-                    yield _SavedMessage(
-                        turn["conversation_turn_uuid"], role, text,
-                        turn["timestamp"], parameters.get("intent"),
-                        conversation_id, conversation_name, number,
-                    )
+    if kept is None:
+        kept = SavedMessages()
+    paths = [root / "logs" / "traces" / name for name, _, _ in manifest]
+    kept.keep(paths)
+    for path in paths:
+        yield from kept.read(path)
 
 
 def _eligible(
@@ -395,6 +440,7 @@ def _eligible(
 def _read_records(
     root: Path, manifest: tuple[tuple[str, int, int], ...],
     config: ProjectType, feedback: FeedbackSnapshot,
+    kept: SavedMessages | None,
 ) -> tuple[MemoryRecord, ...]:
     """Collect eligible occurrences from active saved conversations.
 
@@ -408,6 +454,8 @@ def _read_records(
         Effective intent and content policies.
     feedback: FeedbackSnapshot
         Validated user feedback snapshot.
+    kept: SavedMessages | None
+        Messages from earlier calls, or None to read every file.
 
     Returns
     -------
@@ -424,7 +472,7 @@ def _read_records(
 
     contents: dict[tuple[str, str], tuple[str, str, int]] = {}
     origins: dict[tuple[str, str], set[MemoryOrigin]] = {}
-    for message in _saved_messages(root, manifest):
+    for message in _saved_messages(root, manifest, kept):
         eligible, priority = _eligible(message, config, feedback)
         if not eligible:
             continue
@@ -550,6 +598,7 @@ def synchronize_memory(
     embedding_session: object,
     *,
     model_identity: str,
+    messages: SavedMessages | None = None,
 ) -> MemoryIndex:
     """Synchronize the independent memory index with active conversations.
 
@@ -564,6 +613,10 @@ def synchronize_memory(
         only called for texts without a saved vector.
     model_identity: str
         Verified current embedding-model identity.
+    messages: SavedMessages | None, optional
+        Messages that the caller keeps between calls, so that unchanged
+        conversations are not read again. Defaults to ``None``, which reads
+        every conversation if one of them changed.
 
     Returns
     -------
@@ -609,7 +662,7 @@ def synchronize_memory(
     current = observation()
     if previous is not None and _OBSERVED_MANIFESTS.get(key) == current:
         return previous
-    records = _read_records(root, manifest, config, feedback)
+    records = _read_records(root, manifest, config, feedback, messages)
     # Detailed traces share the conversation JSON. An unrelated progress
     # event may change its file stat without changing committed turns.
     # Avoid rewriting the index merely because diagnostic events changed.

@@ -361,7 +361,8 @@ def _shell_command(*arguments: str) -> str:
 def gui_install_command(backend: str) -> str:
     """Recommend installing the selected GUI computation backend.
 
-    A source checkout uses ``uv sync``. The macOS bundle exposes its own
+    A source checkout uses ``uv sync --inexact``, which does not remove the
+    backend that is already there. The macOS bundle exposes its own
     ``uv`` and original installation specification, so a bundled wheel
     remains the source of truth when adding another backend. Ordinary
     installed environments use their current Python and pip, or uv when
@@ -395,7 +396,7 @@ def gui_install_command(backend: str) -> str:
         raise ValueError("Choose the `mlx` or `torch` backend.")
 
     if _development_checkout() is not None:
-        return f"uv sync --extra gui --extra {backend}"
+        return f"uv sync --inexact --extra gui --extra {backend}"
 
     bundled_uv = os.environ.get(APP_INSTALL_UV, "")
     bundled_spec = os.environ.get(APP_INSTALL_SPEC, "")

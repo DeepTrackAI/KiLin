@@ -34,6 +34,11 @@ fingerprints and reference receipts are independent of this formatting.
 Writers use atomic replacement under their ownership and failure policies.
 Files are formatted when written; reading a file does not reformat it.
 
+Formatting takes most of the time of a write. A conversation trace therefore
+keeps the text of every operation that has ended, of earlier runs, and of the
+saved state (`JSONText`), and formats only what is new. The file is the same,
+byte for byte, as if everything were formatted again.
+
 ### Levels of a trace file
 
 Events are grouped, not listed one after the other. This is a chat after one

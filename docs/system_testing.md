@@ -1237,7 +1237,7 @@ named in them.
 Whether an answer is good is decided by people. Their comments are stored apart
 from the recordings, in one file for each experiment and reviewer
 (`comments/<stem>_<username>.json`), and are shown in the transcript. In a notebook, there
-is a form to write them, which needs `ipywidgets`:
+is a form to write them, which needs `ipywidgets` (in the dependency group `dev`):
 
 ```python
 from kilin.system_testing.suite import load_suite

@@ -12,13 +12,15 @@ project conversations. Current source passages retain documentary citations.
 from __future__ import annotations
 
 from dataclasses import replace
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin import rag
+from kilin import _conversation_values, rag
 from kilin.answering import RouteDecision
+from kilin.conversation_format import read_conversation_json
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.persistence import memory_index_path
 from kilin.conversations import ConversationStore
@@ -68,6 +70,39 @@ class TestRAGConversationMemory(unittest.TestCase):
             index = self.session.sync_conversation_memory()
         self.assertEqual((index.records, index.vectors), ((), {}))
         synchronize.assert_not_called()
+
+    def test_session_reads_only_chats_that_changed(self):
+        """Keep the messages of the other chats between two questions."""
+        paths = sorted((self.root / "logs" / "traces").glob("*.json"))
+        self.assertEqual(len(paths), 2)
+        read = []
+
+        def note(text):
+            read.append(text)
+            return read_conversation_json(text)
+
+        config = replace(self.config, conversation_memory=replace(
+            self.config.conversation_memory, enabled=True))
+        with patch.object(_conversation_values, "read_conversation_json",
+                          side_effect=note), \
+                patch.object(self.session, "_behavior_config",
+                             return_value=config):
+            for number, reads in enumerate((2, 1, 1), 1):
+                with self.subTest(number=number):
+                    read.clear()
+                    save_turns(self.store, self.earlier_id, [
+                        _turn(f"Question {index}", "Answer",
+                              parameters={"intent": "writing"})
+                        for index in range(number)])
+                    # Each version has another size, and is old.
+                    for path in paths:
+                        os.utime(path, ns=(0, 0))
+                    index = self.session.sync_conversation_memory()
+                    self.assertEqual(len(read), reads)
+                    self.assertEqual(
+                        {record.text for record in index.records
+                         if record.role == "user"},
+                        {f"Question {index}" for index in range(number)})
 
     def test_writing_memory_only_independent_of_sources(self):
         FeedbackStore(self.root).update(

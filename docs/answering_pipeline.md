@@ -1000,8 +1000,12 @@ rename, touch, archive). `RAGSession.switch_conversation()` loads a different
 conversation without reloading models or indexes; it acquires and
 validates the next file before releasing the previous owner. The GUI's exact
 conversation resume takes an optional `conversation_id`; without one it
-opens the most recently updated record. Unknown explicit IDs must fail,
-not silently choose an unrelated conversation.
+opens the most recently updated record that no other session has open. Unknown
+explicit IDs must fail,
+not silently choose an unrelated conversation. A session that is opened from
+Python for a new conversation
+[registers it](conversation_ownership.md#when-a-conversation-is-registered)
+with the first answer; `session.conversation_id` has its identifier from then on.
 
 `reset()` archives and clears the active conversation. `ask(...,
 stop_requested=...)` lets a caller stop an answer: every model call of the
@@ -1245,6 +1249,9 @@ KíLín keeps such sentences, word for word, for the chat or the project.
   after the turn. A branch keeps the entries of the turns that it keeps.
 - **At most 40 entries** hold in a chat, those of the project included. A further one is
   not remembered, and the answer says so.
+- **Only in a chat that the project knows.** One that a Python session saves outside
+  `logs/traces` is [not registered](conversation_ownership.md#when-a-conversation-is-registered).
+  Its messages are answered like any other, without a confirmation.
 - **By a click:** `remember_message()` in `kilin/remember_message.py` keeps a message that
   was not recognized, or the one sentence that was saved with an answer. The user can also
   remove an entry, or let it hold in the whole project. It then counts as said again.

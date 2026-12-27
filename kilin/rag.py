@@ -191,6 +191,7 @@ from kilin.atomic_writes import atomic_write_text
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.index import (
     MemoryIndex,
+    SavedMessages,
     synchronize_memory,
 )
 from kilin.conversation_memory.recall import recall_topic
@@ -264,9 +265,9 @@ from kilin.conversation_outline import (
 )
 from kilin.conversation_ownership import (
     ConversationFileLock,
-    ConversationLockedError,
     conversation_write_ownership,
 )
+from kilin.conversations import ConversationStore, _utc_timestamp
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
 from kilin._settled_citations import (
     remove_settled_citations, remove_user_marks,
@@ -1102,8 +1103,9 @@ class RAGSession:
     conversation_path: str | pathlib.Path | None, optional
         Optional conversation_*.json path under project logs. Relative paths
         start at the project root; None chooses a new path under logs/traces.
-        An enabled trace writes to the same file; another output path is
-        rejected. Defaults to ``None``.
+        The first answer makes a conversation directly in that folder known
+        to the project. An enabled trace writes to the same file; another
+        output path is rejected. Defaults to ``None``.
     router_model: str | None, optional
         Chat model that classifies each question's intent. None uses the
         saved project router or core router default. Defaults to ``None``.
@@ -1125,6 +1127,11 @@ class RAGSession:
     conversation_path: pathlib.Path
         Path used when loading conversation state and when saving without an
         enabled trace sink.
+    conversation_id: str | None
+        Identifier of the conversation in the project, for likes, remembered
+        entries and the list of conversations. ``None`` until the first
+        answer of a new conversation is saved. A conversation whose file is
+        not directly in ``logs/traces`` gets none.
     trace: TraceSink
         Active structured trace sink, potentially caller-owned.
     chat_session: ChatSession
@@ -1225,6 +1232,8 @@ class RAGSession:
     _owns_trace: bool = False
     _owns_project_trace: bool = False
     _conversation_ownership: ConversationFileLock | None = None
+    conversation_id: str | None = None
+    _chat_number: int | None = None
     _checkpoint_id: str | None = None
     embedding_session: EmbeddingSession | None = None
     chat_session: ChatSession | None = None
@@ -1234,6 +1243,8 @@ class RAGSession:
     source_card_vectors: SourceCardVectorIndex | None = None
     skipped_source_formats: tuple[str, ...] = ()
     source_read_failures: tuple[dict[str, str], ...] = ()
+    # Messages of the chats of the project, for the conversation memory.
+    _saved_messages: SavedMessages | None = None
     # The files as they were when the index was made, and the checks of an
     # answer that they are still the same.
     _source_snapshot: SourceSnapshot | None = None
@@ -1278,8 +1289,10 @@ class RAGSession:
         conversation_path: str | pathlib.Path | None, optional
             Optional ``conversation_*.json`` path under project logs. Relative
             paths start at the project root; ``None`` chooses a new path under
-            ``logs/traces``. This path is authoritative for resumable state and
-            enabled RAG tracing. Defaults to ``None``.
+            ``logs/traces``. Only a conversation directly in that folder
+            becomes known to the project, with its first answer. This path is
+            authoritative for resumable state and enabled RAG tracing.
+            Defaults to ``None``.
         router_model: str | None, optional
             Chat model that classifies each question's intent. It stays
             loaded beside the answering model, or is shared with it when
@@ -2019,7 +2032,8 @@ class RAGSession:
         persistence fails, the previous chat-model history is restored.
         The final completed-phase callback runs after the turn span closes;
         its failure is traced separately and does not invalidate the answer.
-        Pending project diagnostics publish at the question boundary.
+        Pending project diagnostics publish at the question boundary, and so
+        do the last events of the conversation.
         Other callback errors and explicit strict diagnostic-write failures
         can still propagate after commit.
         Citation identifiers are checked once after generation against
@@ -2082,7 +2096,10 @@ class RAGSession:
 
         if stop_requested is not None and stop_requested():
             raise GenerationCancelled("Stopped by the user.")
-        with self._flush_project_diagnostics_on_error():
+        with (
+            self._flush_project_diagnostics_on_error(),
+            self.trace.question(),
+        ):
             outcome = self.ensure_sources_current(
                 on_organization=on_organization,
             )
@@ -2213,6 +2230,7 @@ class RAGSession:
         with (
             self._flush_project_diagnostics_on_error(),
             self._freeze_sources(committed_messages, verified_content),
+            trace.question(),
             trace.span(
                 "turn",
                 component="rag",
@@ -2452,6 +2470,7 @@ class RAGSession:
             effective["intent_history_policy"] = intent.history_policy
             effective["intent_retrieval_mode"] = intent.retrieval_mode
             effective["intent_tool_used"] = intent.tool is not None
+            registration = self._new_registration()
             # Everything random comes later; routing is deterministic.
             effective["seed"] = self._start_seed(
                 seed,
@@ -3278,6 +3297,7 @@ class RAGSession:
                 self._save_conversation(
                     pending_turn=turn,
                     trace_turn_id=turn_id,
+                    registration=registration,
                 )
             except Exception:
                 # A checkpoint event can fail *after* persistence succeeds.
@@ -3523,8 +3543,8 @@ class RAGSession:
 
         Notes
         -----
-        The answer is already saved. A failure is therefore recorded and
-        does not hide it.
+        The answer is already saved. Whatever fails here is therefore
+        recorded and does not hide it.
 
         """
 
@@ -3535,14 +3555,11 @@ class RAGSession:
             snapshot = store.load()
             marks = snapshot.get(replaced, USER_ROLE)
             if marks != MessageFeedback():
-                state = conversation_state(read_conversation_json(
-                    self.conversation_path.read_text(encoding="utf-8")
-                ))
                 snapshot = store.update(
-                    state["conversation_id"], turn.conversation_turn_uuid,
+                    self.conversation_id, turn.conversation_turn_uuid,
                     USER_ROLE, **asdict(marks),
                 )
-        except (OSError, ValueError) as error:
+        except Exception as error:
             trace.exception(
                 "turn.regeneration.marks_failed", error, component="rag",
                 data={"replaced_turn_uuid": replaced}, turn_id=turn_id,
@@ -3593,6 +3610,48 @@ class RAGSession:
             yield
         finally:
             self.chat_session.start_turn(None)
+
+    def _in_project(self) -> bool:
+        """Tell whether the project finds the file of the conversation.
+
+        Returns
+        -------
+        bool
+            True for a file directly in ``logs/traces``, where the project
+            looks for its conversations.
+
+        """
+
+        folder = ConversationStore(self.project.root).root
+        return self.conversation_path.parent == folder.resolve()
+
+    def _new_registration(self) -> dict[str, object] | None:
+        """Give a conversation that the project does not know its number.
+
+        Returns
+        -------
+        dict[str, object] | None
+            Identity, name, number and times, which are saved with the turn.
+            None if the project knows the conversation, or cannot find it.
+
+        Notes
+        -----
+        The app registers a conversation when it creates its file. One that
+        was opened from Python, or that goes on after ``reset``, is not
+        registered yet. It gets its number before the turn, because the seed
+        depends on it. A stopped or failed question registers nothing, and
+        the next one looks for the free number again.
+
+        """
+
+        # Without a trace, a registration is lost with its file.
+        known = (self.conversation_id is not None
+                 and self.conversation_path.exists())
+        if known or not self._in_project():
+            return None
+        item = ConversationStore(self.project.root)._new_item()
+        self._chat_number = item.number
+        return asdict(item)
 
     def _start_seed(
         self, seed: int | None, *, thinking: bool | None,
@@ -3799,7 +3858,8 @@ class RAGSession:
         -----
         Archives the selected conversation file when present, clears in-memory
         turns/checkpoint identity, and resets the chat history to its system
-        instruction. An enabled trace then discards conversation-specific
+        instruction. The next answer starts another conversation, with an
+        identity of its own. An enabled trace discards conversation-specific
         retained state before recording the reset in a fresh active file.
         Project-numbered events remain only in the archived trace; standalone
         traces retain their earlier non-conversation context. Loaded models
@@ -3820,7 +3880,8 @@ class RAGSession:
         self.chat_session.reset()
         self.turns = []
         self._checkpoint_id = None
-        # The number stays with the archived file.
+        # The identity and the number stay with the archived file.
+        self.conversation_id = None
         self._chat_number = None
         if isinstance(trace, TraceLogger):
             trace.reset_conversation_state(
@@ -8352,9 +8413,11 @@ class RAGSession:
                         f"{self.embedding_session.model_id}@"
                         f"{self.embedding_session.model_source}"
                     )
+                if self._saved_messages is None:
+                    self._saved_messages = SavedMessages()
                 index = synchronize_memory(
                     self.project.root, config, self.embedding_session,
-                    model_identity=identity,
+                    model_identity=identity, messages=self._saved_messages,
                 )
             else:
                 index = MemoryIndex("", (), {})
@@ -8726,15 +8789,17 @@ class RAGSession:
         Returns
         -------
         Confirmation | None
-            What is remembered. None for any other message, and if an intent
-            of the project type has a shortcut or a cue for it.
+            What is remembered. None for any other message, if an intent of
+            the project type has a shortcut or a cue for it, and in a
+            conversation that the project does not find.
 
         """
 
         found = to_remember(question)
         if found is None and only_points(question):
             found = ToRemember(())
-        if found is None or _recognized_by_intent(config, question):
+        if (found is None or _recognized_by_intent(config, question)
+                or not self._in_project()):
             return None
         confirmation = Confirmation(
             found.entries, asks=found.asks,
@@ -8813,19 +8878,18 @@ class RAGSession:
 
         Notes
         -----
-        The answer is already saved. A failure is therefore recorded and does
-        not hide it. Whoever shows what is remembered reads it from the file.
+        The answer is already saved. Whatever fails here is therefore
+        recorded and does not hide it. Whoever shows what is remembered reads
+        it from the file.
 
         """
 
         trace = self.trace
         try:
-            state = conversation_state(read_conversation_json(
-                self.conversation_path.read_text(encoding="utf-8")))
             snapshot = RememberedStore(self.project.root).remember(
-                state["conversation_id"], turn.conversation_turn_uuid,
+                self.conversation_id, turn.conversation_turn_uuid,
                 USER_ROLE, confirmation.entries)
-        except (OSError, ValueError, ConversationLockedError) as error:
+        except Exception as error:
             trace.exception("turn.to_remember.failed", error,
                             component="rag", turn_id=turn_id)
             return
@@ -8862,12 +8926,9 @@ class RAGSession:
         asked = about_chat(question)
         if asked is None or _recognized_by_intent(config, question):
             return None
-        path = self.conversation_path
-        saved = conversation_state(read_conversation_json(
-            path.read_text(encoding="utf-8"))) if path.is_file() else {}
         told = answer_from_chats(
             asked, self.project.root, self.turns,
-            conversation_id=str(saved.get("conversation_id") or ""),
+            conversation_id=self.conversation_id or "",
         )
         trace = self.trace
         trace.emit(
@@ -9727,13 +9788,15 @@ class RAGSession:
         holds file ownership while restoring or staging a switch. Validation
         checks the saved structure and checkpoint content digest, without
         resolving historical evidence against current sources or indexes.
-        A successful read also keeps the number of the conversation, for the
-        seeds of its turns; a failed one leaves everything as it was.
+        A successful read also keeps the identity of the conversation and its
+        number, for the seeds of its turns; a failed one leaves everything as
+        it was.
 
         """
 
         path = self.conversation_path if path is None else path
         if not path.exists():
+            self.conversation_id = None
             self._chat_number = None
             return [], [], None
         if not path.is_file():
@@ -9744,6 +9807,7 @@ class RAGSession:
             )
             conversation = conversation_state(payload)
             if "turns" not in conversation:
+                self.conversation_id = conversation.get("conversation_id")
                 self._chat_number = conversation.get("number")
                 return [], [], None
             turns = [_turn_from_data(item)
@@ -9760,6 +9824,7 @@ class RAGSession:
             )
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("The saved conversation is invalid.") from error
+        self.conversation_id = conversation.get("conversation_id")
         self._chat_number = conversation.get("number")
         return messages, turns, conversation.get("checkpoint_id")
 
@@ -9768,6 +9833,7 @@ class RAGSession:
         *,
         pending_turn: ConversationTurn | None = None,
         trace_turn_id: str | None = None,
+        registration: Mapping[str, object] | None = None,
     ) -> None:
         """Save exact chat state and inspectable interaction records.
 
@@ -9780,6 +9846,9 @@ class RAGSession:
             there.
         trace_turn_id: str | None, optional
             Turn for the trace events. Defaults to ``None``.
+        registration: Mapping[str, object] | None, optional
+            What makes a new conversation known to the project, from
+            ``_new_registration``. Defaults to ``None``.
 
         Raises
         ------
@@ -9843,11 +9912,15 @@ class RAGSession:
 
         path = self.conversation_path
         saved_state = {
+            **(registration or {}),
             **conversation,
             "checkpoint_id": checkpoint_id,
             "checkpoint": checkpoint_state,
         }
         validate_conversation_state(saved_state)
+        if registration is not None or self.conversation_id is not None:
+            # The project lists its conversations by their last answers.
+            saved_state["updated_at_utc"] = _utc_timestamp()
         if self.trace.enabled:
             self.trace.update_conversation(saved_state)
         else:
@@ -9873,6 +9946,8 @@ class RAGSession:
         if pending_turn is not None:
             self.turns.append(pending_turn)
         self._checkpoint_id = checkpoint_id
+        if registration is not None:
+            self.conversation_id = registration["conversation_id"]
         self.trace.emit(
             "state.checkpoint.committed",
             component="rag",
@@ -9968,24 +10043,15 @@ class RAGSession:
 
         Notes
         -----
-        None allocates a timestamped name beneath logs/traces. Filename
-        selection is not a reservation; exclusive ownership must be acquired
-        before the resulting record is read or modified.
+        None chooses a timestamped name beneath logs/traces that no saved or
+        open conversation has. Filename selection is not a reservation;
+        exclusive ownership must be acquired before the resulting record is
+        read or modified.
 
         """
 
         if conversation_path is None:
-            directory = self.project.logs / "traces"
-            timestamp = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H-%M-%S"
-            )
-            candidate = directory / f"conversation_{timestamp}.json"
-            number = 2
-            while candidate.exists():
-                candidate = directory / (
-                    f"conversation_{timestamp}_{number}.json"
-                )
-                number += 1
+            candidate = ConversationStore(self.project.root)._new_path()
         else:
             candidate = Path(conversation_path).expanduser()
             if not candidate.is_absolute():

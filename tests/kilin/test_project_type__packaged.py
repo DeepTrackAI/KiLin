@@ -209,6 +209,22 @@ class TestPackagedProjectTypes(unittest.TestCase):
                             self.assertIsInstance(shortcut, re.Pattern)
                             self.assertTrue(shortcut.flags & re.IGNORECASE)
 
+    def test_descriptions_name_intents_of_their_own_type(self) -> None:
+        """The router reads "(fact_finding)" as the intent to take instead."""
+
+        count = 0
+        for type_id, definition in load_project_types().items():
+            for intent_id, intent in definition.intents.items():
+                # Quoted examples and paths can contain other names.
+                text = re.sub(r"""(?<!\w)(['"]).*?\1(?!\w)""", "",
+                              intent.description)
+                names = set(re.findall(
+                    r"(?<![\w/])[a-z]+(?:_[a-z]+)+(?![\w/])", text))
+                count += len(names)
+                with self.subTest(type_id=type_id, intent_id=intent_id):
+                    self.assertEqual(names - set(definition.intents), set())
+        self.assertGreater(count, 20)
+
     def test_packaged_conversation_memory_defaults(self) -> None:
         """Type defaults are explicit, including reviewing and writing."""
 

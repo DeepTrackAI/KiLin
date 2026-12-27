@@ -91,6 +91,31 @@ class TestStoreDiscovery(ConversationStoreFixture):
             ["conversation_a", "conversation_b"],
         )
 
+    def test_select_free_leaves_out_what_another_session_has_open(self):
+        """A notebook can have the latest ones open."""
+
+        paths = [self._candidate(
+            f"conversation_{number}.json",
+            updated_at_utc=f"2026-10-10T1{number}:00:00Z",
+        ) for number in range(3)]
+        self.store.ensure()
+
+        def selected():
+            item = self.store.select_free()
+            self.assertEqual(self.store.active(), item)
+            return item.conversation_id
+
+        self.assertEqual(selected(), "conversation_2")
+        with ConversationFileLock(paths[2]):
+            self.assertEqual(selected(), "conversation_1")
+            with ConversationFileLock(paths[1]), \
+                    ConversationFileLock(paths[0]):
+                new = selected()
+                self.assertNotIn(new, [path.stem for path in paths])
+                self.assertTrue(self.store.is_empty(new))
+        self.store.archive(new)
+        self.assertEqual(selected(), "conversation_2")
+
     def test_scan_skips_invalid_paths_and_json(self):
         valid = self._candidate("conversation_valid.json")
         (self.store.root / "conversation_folder.json").mkdir()

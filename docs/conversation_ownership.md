@@ -29,7 +29,7 @@ inspection has its own, stricter requirements for diagnostic data.
 | --- | --- |
 | New trace before any completed answer | Empty `resume_state` is valid. |
 | Named conversation before any answer | All seven registration fields; no history required. |
-| Core-only conversation | `system_prompt` and `turns`; no named-store registration required. |
+| Core-only conversation | `system_prompt` and `turns`; [not registered](#when-a-conversation-is-registered). |
 | Registered conversation with history | Complete registration and history groups. |
 | Full branch | Copies completed turns and any applicable checkpoint. |
 | Truncated branch | Keeps `system_prompt` and the selected prefix of `turns`; omits both checkpoint fields. |
@@ -41,6 +41,14 @@ records, reports invalid candidates through logging and `discovery_errors()`,
 and refuses to silently create an empty replacement if every registered
 candidate is invalid. Valid core-only files remain outside the named catalog
 and are retained when a separate named conversation is created.
+
+With each question, the app needs the tokens of every chat, and the
+[conversation memory](conversation_memory.md) their messages. The files are
+large, because they have the diagnostics too. Both therefore read them through
+`ConversationValues` (`kilin/_conversation_values.py`): each version of a file
+passes the same validation, and a file is read again only if its identity,
+size or time changed. Nothing is kept of a file that changed less than three
+seconds ago, because some file systems count time in steps of two.
 
 ### Registration fields
 
@@ -63,11 +71,41 @@ an independent conversation and records the retained turn count for a branch.
 A registered conversation can also have a `number`, a positive exact integer.
 The store gives the next one (1, 2, 3 …) to every conversation it creates,
 branches included, and never gives a number twice in a project: those of
-deleted conversations stay taken. The number never changes, whatever happens
+deleted conversations stay taken, and conversations that another session has
+saved meanwhile count too. The number never changes, whatever happens
 to the name, the file or the order of the conversations, because the
 [seeds of its turns](model_management.md#seeds-of-projects-and-turns) are
 calculated from it. Conversations from earlier versions have none and are not
 given one; their turns count as those of conversation 0.
+
+### When a conversation is registered
+
+The project knows only its registered conversations. They are in the list of the app
+and in the [overview](answering_pipeline.md#overview-of-a-project), the
+[conversation memory](conversation_memory.md) reads them if it is switched on, their
+messages can be liked, and what they ask to remember is remembered.
+
+The app registers a conversation when it creates the file. A session that is opened
+from Python does it with the first answer, in the same write as the turn:
+
+| File of the session | When it is registered |
+| --- | --- |
+| A new one directly in `logs/traces`, chosen by the session or by the caller | With its first answer |
+| The one that goes on after `reset()` | With its first answer, as another conversation; the archived file keeps its own registration |
+| A core-only one directly in `logs/traces`, such as that of an earlier version | With its next answer; the turns stay as they are |
+| A registered one | It stays as it is |
+| One in another folder of `logs` | Never, because the store does not look there |
+
+`session.conversation_id` has the identifier, and `None` as long as the
+conversation is not registered. A question that is stopped or fails registers
+nothing. Each answer updates `updated_at_utc`, by which the lists are ordered.
+An app that already has the project open lists the conversation when it opens the
+project again.
+
+The number is chosen when the question begins, because its seed depends on it, and
+is saved with the answer. If another session creates a conversation in between,
+both can get the same number and the same name ("Conversation 3"). Their
+identifiers differ, so the project does not mix them up.
 
 ### Completed turns and evidence
 
@@ -229,6 +267,12 @@ or initial state validation fails, it retains the prior conversation path,
 turns, and ownership. Later model/history reconfiguration is not guaranteed
 to roll back as one transaction.
 
+A project can be open in the GUI and in a notebook at the same time, each with a
+conversation of its own. When the GUI opens a project or deletes its open
+conversation, it therefore takes the most recently updated conversation that no
+other session has open, or a new one (`ConversationStore.select_free()`). Choosing
+one in the list that is in use shows an error, and the open conversation stays.
+
 The GUI attempts to open the destination trace before closing the current
 one. If the new logger cannot acquire its target, the previous GUI trace
 remains active. This also works when the GUI owns the trace used by RAG:
@@ -238,7 +282,8 @@ RAG borrows it rather than acquiring a second lock.
 `conversation_*.json` file **in the same directory**, while owning the original
 path. It clears the in-memory turns and checkpoint identity, resets chat
 history to the system instruction, and continues a fresh conversation under
-the original path. Loaded models and indexes are reused. An archive retained
+the original path, with a [registration of its own](#when-a-conversation-is-registered).
+Loaded models and indexes are reused. An archive retained
 in `logs/traces/` still matches conversation discovery and memory scans; it
 can remain eligible for memory under the usual validation and indexing policy.
 Resetting alone does not exclude that retained history from memory.
@@ -351,6 +396,7 @@ python -m pytest -q \
     tests/kilin/test_conversation_ownership.py \
     tests/kilin/test_trace_logging.py \
     tests/kilin/test_rag__conversation.py \
+    tests/kilin/test_rag__registration.py \
     tests/kilin/test_conversations__metadata.py \
     tests/kilin/test_conversations__archiving.py \
     tests/kilin/gui/test_engine__conversation_ownership.py
@@ -359,8 +405,8 @@ python -m pytest -q \
 Tests verify competing writers in one process and across separate processes,
 canonical path aliases, recovery after abrupt process termination, failed
 trace construction, trace-close errors, tracing-disabled persistence, active
-metadata updates, archival, and GUI target-switch conflicts. Each test runs
-with isolated local files and no model downloads.
+metadata updates, registration, archival, and GUI target-switch conflicts. Each
+test runs with isolated local files and no model downloads.
 
 The project requires Python 3.12. Verify platform-specific locking on macOS
 and Windows in addition to any local CI environment.

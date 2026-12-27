@@ -26,6 +26,7 @@ from kilin.answering import RouteDecision
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.models import MessageFeedback
+from kilin.conversation_ownership import ConversationLockedError
 from kilin.conversations import ConversationStore
 from kilin.project_type import RETRIEVAL_MODE_NONE, project_type
 from kilin.regeneration import REPLACES_FIELD, RegenerationRefused
@@ -62,10 +63,9 @@ class RegenerationFixture(unittest.TestCase):
         self.chat = self.store.create()
         self.session = session = _session(self.root)
         session.conversation_path = self.store.state_path(self.chat)
+        session._load_conversation()
         session.trace = _Trace()
         session.project.profile.seed = 42
-        session._chat_number = self.chat.number
-        session._checkpoint_id = None
         session.chat_session.sampled_calls = 1
         self.model = session.chat_session.reply
 
@@ -437,19 +437,23 @@ class TestMarks(RegenerationFixture):
         self.assertFalse(self.feedback.path.exists())
 
     def test_failed_copy_does_not_hide_the_answer(self):
-        first = self._ask()
-        self._mark(first, "user", saved=True)
-        with patch.object(FeedbackStore, "update",
-                          side_effect=OSError("Disk full")):
-            second = self._regenerate(answer="second")
-        self.assertEqual(self._saved()[-1]["answer"], "second")
-        self.assertEqual(
-            self._events("turn.regeneration.marks_failed"),
-            [{"replaced_turn_uuid": first.conversation_turn_uuid,
-              "error": "Disk full"}])
-        self.assertEqual(self._events("turn.regeneration.completed"), [])
-        self.assertEqual(second.parameters[REPLACES_FIELD],
-                         first.conversation_turn_uuid)
+        for error in (OSError("Disk full"), ConversationLockedError("busy")):
+            with self.subTest(error=error):
+                self.setUp()
+                first = self._ask()
+                self._mark(first, "user", saved=True)
+                with patch.object(FeedbackStore, "update",
+                                  side_effect=error):
+                    second = self._regenerate(answer="second")
+                self.assertEqual(self._saved()[-1]["answer"], "second")
+                self.assertEqual(
+                    self._events("turn.regeneration.marks_failed"),
+                    [{"replaced_turn_uuid": first.conversation_turn_uuid,
+                      "error": str(error)}])
+                self.assertEqual(
+                    self._events("turn.regeneration.completed"), [])
+                self.assertEqual(second.parameters[REPLACES_FIELD],
+                                 first.conversation_turn_uuid)
 
 
 class TestTrace(RegenerationFixture):

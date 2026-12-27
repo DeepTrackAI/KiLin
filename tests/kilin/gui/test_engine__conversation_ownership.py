@@ -76,6 +76,22 @@ class TestGUIConversationOwnership(unittest.TestCase):
         self.assertIs(self.engine.conversation_trace, self.previous_trace)
         self.session.switch_conversation.assert_not_called()
 
+    def test_deleting_the_open_chat_opens_one_that_is_not_in_use(
+        self,
+    ) -> None:
+        latest = self.store.create()
+        self.store.select(self.previous.conversation_id)
+        self.session._active_conversation_lock.return_value = (
+            self.previous_trace._file_lock
+        )
+        with ConversationFileLock(self.store.state_path(latest)), patch.object(
+            self.engine, "_send_conversations"
+        ), patch.object(self.engine, "_report_error") as reported:
+            self.engine.delete_conversation(self.previous.conversation_id)
+        reported.assert_not_called()
+        self.assertEqual(self.store.active(), self.target)
+        self.assertEqual(self.engine.active_conversation, self.target)
+
     def test_failed_new_chat_restores_previous_store_selection(
         self,
     ) -> None:
