@@ -17,7 +17,7 @@
     <style>
       .box { fill: #f8fafc; stroke: #475569; stroke-width: 2; }
       .title {
-        font: 600 19px Arial, Helvetica, sans-serif;
+        font: 600 17px Arial, Helvetica, sans-serif;
         fill: #0f172a;
         text-anchor: middle;
       }
