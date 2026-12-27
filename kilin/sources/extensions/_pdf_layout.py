@@ -330,13 +330,13 @@ def read_pages(
             yield device.get_result()
 
 
-def page_text(page: LTPage) -> str:
+def page_text(page: LTItem) -> str:
     """Write the text of a page as ``pdfminer.six`` does.
 
     Parameters
     ----------
-    page: LTPage
-        Page of ``read_pages``.
+    page: LTItem
+        Page of ``read_pages``, or something on it.
 
     Returns
     -------

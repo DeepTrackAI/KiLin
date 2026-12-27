@@ -1735,29 +1735,26 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     del modified, size  # Part of the cache key only.
     try:
-        from pdfminer.layout import LTTextContainer, LTTextLine
         from kilin.sources.extensions._pdf_layout import read_pages
+        from kilin.sources.extensions._pdf_tables import lines_with_tables
 
-        pages = list(read_pages(file))
+        pages = [
+            (page.width / 2, lines_with_tables(page))
+            for page in read_pages(file)
+        ]
     except Exception:  # Unreadable PDF: the caller uses the passages.
         return ""
 
     texts: list[str] = []
-    for page in pages:
-        lines = [
-            line
-            for box in page
-            if isinstance(box, LTTextContainer)
-            for line in box
-            if isinstance(line, LTTextLine)
-        ]
-        middle = page.width / 2
-        right = sum(line.x0 >= middle for line in lines)
+    for middle, lines in pages:
+        places = [(box.x0 >= middle, -box.y1) for box, _ in lines]
+        right = sum(is_right for is_right, _ in places)
         if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
-            lines.sort(key=lambda line: (line.x0 >= middle, -line.y1))
+            order = sorted(range(len(lines)), key=places.__getitem__)
+            lines = [lines[index] for index in order]
         # As in the passages, with which these lines are compared.
         texts.append(_readable_signs(
-            "\n".join(line.get_text().rstrip("\r\n") for line in lines)
+            "\n".join(text.rstrip("\r\n") for _, text in lines)
         ))
 
     return "\f".join(texts)

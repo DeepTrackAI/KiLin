@@ -19,6 +19,7 @@ import kilin
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources.extensions.sources_pdf import read_source_file
 from kilin.tools._shared.references import (
+    _layout_lines,
     joined_text,
     numbered_reference_entries,
     pdf_text,
@@ -89,6 +90,30 @@ class TestPdfText(unittest.TestCase):
         self.assertEqual(
             sorted(filter(None, index.splitlines())), sorted(text.split("\n")),
         )
+
+    def test_tables_are_written_as_in_the_index(self) -> None:
+        """Compare a page with a table and references with its passage."""
+
+        cells = [("Dye", "Dose", "Time"), ("Red", "1.2", "3.4"),
+                 ("Blue", "5.6", "7.8")]
+        words = [
+            (320, 700, "1. A. Smith, Dyes, Optics 1, 2 (2020)."),
+            (320, 686, "2. B. Jones, Light, Optics 3, 4 (2021)."),
+            (320, 672, "3. C. Lee, Colors, Optics 5, 6 (2022)."),
+            (72, 720, "Table 1. Doses of the dyes."), *(
+                (72 + 70 * column, 690 - 16 * row, cells[row][column])
+                for column in range(3) for row in range(3)
+            ),
+        ]
+        lines = [(72, height, 260, height) for height in (706, 684, 652)]
+        data = make_pdf(Page(words, lines))
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "paper.pdf"
+            file.write_bytes(data)
+            index = read_source_file(file, Path("paper.pdf")).text
+        text = pdf_text(data)
+        self.assertIn("Dye | Dose | Time\nRed | 1.2 | 3.4", text)
+        self.assertEqual(_layout_lines(text), _layout_lines(index))
 
     def test_other_committed_pdf_reference_lists(self) -> None:
         papers = (
