@@ -273,6 +273,20 @@ class TestRetrievalTutorials(unittest.TestCase):
             plans["Q4"].related_functions,
         )
 
+    def test_source_cards(self) -> None:
+        run = self._run(140, self._root())
+
+        self.assertEqual(
+            {
+                item.path.as_posix(): item.channels
+                for item in run.names["ranked_sources"]
+            },
+            {
+                "papers/example.pdf": ("cards",),
+                "papers/other.pdf": ("semantic",),
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

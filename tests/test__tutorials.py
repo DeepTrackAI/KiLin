@@ -139,27 +139,6 @@ class TestTutorials(unittest.TestCase):
                 with self.subTest(file=file.name, link=link):
                     self.assertTrue((file.parent / target).exists())
 
-    def test_source_card_tutorial_is_offline_and_provenance_based(
-        self,
-    ) -> None:
-        """Keep card examples independent of downloaded inference models."""
-
-        path = TUTORIALS / "140_source_cards.ipynb"
-        document = json.loads(path.read_text(encoding="utf-8"))
-        code = "\n".join(
-            "".join(cell["source"])
-            for cell in document["cells"]
-            if cell["cell_type"] == "code"
-        )
-        for name in (
-            "SourceDescriptor", "parse_card", "save_source_cards",
-            "source_first_search", "chunk_ids",
-        ):
-            with self.subTest(name=name):
-                self.assertIn(name, code)
-        self.assertNotIn("SourceCardGenerator(", code)
-        self.assertNotIn("download_model(", code)
-
     def test_source_organization_tutorial_runs_without_models(self) -> None:
         """Execute the actual source-organization exercise in isolation."""
 
