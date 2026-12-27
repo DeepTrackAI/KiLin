@@ -1579,6 +1579,26 @@ class TestLiveSourceScope(unittest.TestCase):
                     text for text in (documents, linked)
                     if text in turn.answer), missing)
 
+    def test_answer_about_a_document_without_text_says_so(self):
+        for grouped in (True, False):
+            with self.subTest(grouped=grouped):
+                turn, prompt = self.ask_grouped(
+                    "What does empty.md report?", grouped=grouped)
+                self.assertEqual(
+                    turn.answer,
+                    "No usable text was found in the requested documents, so "
+                    "this question cannot be answered from them. For "
+                    "example, a file is a scan without text, or it has "
+                    "changed. Please ask for a new search of the files, or "
+                    "choose other documents.",
+                )
+                self.assertEqual(turn.evidence, ())
+                self.assertEqual(
+                    turn.parameters["source_resolution"]["reason"],
+                    "No current searchable evidence.",
+                )
+                prompt.assert_not_called()
+
     def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
         session = self.session
         turn, prompt = self.ask_grouped(

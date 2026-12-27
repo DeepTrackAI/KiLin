@@ -132,9 +132,10 @@ NOT_LINKED: Final[str] = "{name} (not linked)"
 
 # When the evidence does not cover what was asked for.
 NO_EVIDENCE: Final[str] = (
-    "The requested documents have no current searchable evidence for this "
-    "operation. Their contents cannot be assessed. Refresh or re-select the "
-    "sources."
+    "No usable text was found in the requested documents, so this question "
+    "cannot be answered from them. For example, a file is a scan without "
+    "text, or it has changed. Please ask for a new search of the files, or "
+    "choose other documents."
 )
 NO_REFERENCES: Final[str] = (
     "The passages cited before cannot be used for this answer, for example "
