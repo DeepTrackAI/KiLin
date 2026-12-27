@@ -1,4 +1,4 @@
-"""Check the record of a PDF page and how it has to fit the text."""
+"""Check the record of a PDF page, and the signs that its text lacks."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
@@ -8,7 +8,9 @@ from dataclasses import asdict, replace
 import unittest
 
 import kilin
-from kilin.sources._extraction import PdfPageExtraction, _page_from_data
+from kilin.sources._extraction import (
+    PdfPageExtraction, _page_from_data, _readable_signs,
+)
 from tests.kilin._ocr_support import OCR, _sample_source
 
 
@@ -36,6 +38,36 @@ class TestPdfPageExtraction(unittest.TestCase):
             "render_dpi", "confidence",
         })
         self.assertEqual(_page_from_data(data), page)
+
+
+class TestReadableSigns(unittest.TestCase):
+
+    def test_lost_sign_is_marked_in_front_of_a_number(self):
+        for text, expected in (
+            ("r = (cid:2)0.39, p", "r = □0.39, p"),
+            ("r = (cid:2) 0.39", "r = □ 0.39"),
+            ("p \uf0a3(cid:1).05", "p □.05"),
+            # It changes no number elsewhere.
+            ("signi(cid:28)cant", "signicant"),
+            ("1996(cid:1), and", "1996, and"),
+            ("\uf0b7\n25 cells", "\n25 cells"),
+            ("□ 5", "□ 5"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_readable_signs(text), expected)
+
+    def test_crossed_out_sign_is_one_character(self):
+        for text, expected in (
+            ("if i \u0338= j", "if i ≠ j"),
+            ("if i\u0338∈N", "if i∉N"),
+            # Unicode has no character for it, but writes the stroke behind.
+            ("tau \u0338↑ or", "tau ↑\u0338 or"),
+            # The stroke has its place already, or nothing to cross out.
+            ("a =\u0338 b", "a =\u0338 b"),
+            ("f(\u0338)", "f(\u0338)"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_readable_signs(text), expected)
 
 
 if __name__ == "__main__":

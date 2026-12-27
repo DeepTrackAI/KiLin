@@ -71,7 +71,7 @@ from pypdf import PdfReader
 from kilin.sources.extensions import _pdf_ocr
 from kilin.sources.extensions._pdf_layout import page_text, read_pages
 from kilin.sources._extraction import (
-    OCR_MODES, _UNMAPPED_GLYPH, _validate_page_records,
+    OCR_MODES, _readable_signs, _validate_page_records,
 )
 from kilin.sources.pdf_signs import FINGERPRINT
 from kilin.sources.sources import (
@@ -369,7 +369,7 @@ def _clean_extracted_text(text: str) -> str:
 
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     text = text.replace(PAGE_BREAK, "\n")
-    text = _UNMAPPED_GLYPH.sub("", text)
+    text = _readable_signs(text)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return _BLANK_LINES.sub("\n\n", text)
 

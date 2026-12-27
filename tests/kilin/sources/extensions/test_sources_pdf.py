@@ -211,9 +211,9 @@ class TestPdfReading(unittest.TestCase):
     def test_unicode_surrogates_and_unmapped_glyphs_are_cleaned(self) -> None:
         """Preserve valid Unicode while repairing malformed glyph text."""
 
-        raw = "Valid \ud835\udcbf and broken \ud835 (cid:14)text."
+        raw = "Valid \ud835\udcbf and broken \ud835 (cid:14)text, (cid:1)5."
         clean = sources_pdf._clean_extracted_text(raw)
-        self.assertEqual(clean, "Valid 𝒿 and broken � text.")
+        self.assertEqual(clean, "Valid 𝒿 and broken � text, □5.")
         self.assertNotIn("(cid:", clean)
 
     def test_repeated_blank_lines_are_normalized(self) -> None:

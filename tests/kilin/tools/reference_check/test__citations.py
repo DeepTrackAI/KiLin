@@ -28,6 +28,7 @@ from kilin.tools.reference_check._citations import (
     find_citations,
     superscript_runs,
 )
+from tests.kilin.sources._pdf_support import Font, Page, make_pdf
 from tests.kilin.tools._shared._support import chunk
 
 RULES = CitationRules(
@@ -492,6 +493,23 @@ class TestSuperscripts(unittest.TestCase):
         # practices 1,8–14." prints the marker in superscript.
         self.assertIn("1814", runs)
         self.assertTrue(any(c.endswith("ractices") for c in runs["1814"]))
+
+    def test_superscript_after_a_lost_sign(self) -> None:
+        """Find the place in the text, which has "□" for the sign."""
+
+        line = b"There were \1 5 cells"
+        end = 72 + 5 * len(line)
+        page = Page([
+            (72, 700, line, 10, 0), (end, 704, b"12", 6, 0),
+            (end + 6, 700, b" in it.", 10, 0),
+        ])
+        runs = superscript_runs(
+            make_pdf(page, fonts=[Font("Signs", {1: "H4711"})]), RULES
+        )
+        self.assertEqual(runs, {"12": ("re5cells",)})
+        passages = (chunk("a", "There were □ 5 cells12 in it.\n"),)
+        scan = find_citations(passages, 20, runs, RULES)
+        self.assertEqual([c.numbers for c in scan.citations], [(12,)])
 
     def test_unreadable_pdf_has_no_superscripts(self) -> None:
         self.assertEqual(superscript_runs(Path("missing.pdf"), RULES), {})

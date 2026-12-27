@@ -12,9 +12,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import kilin
+from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources.extensions.sources_pdf import read_source_file
 from kilin.tools._shared.references import (
     joined_text,
     numbered_reference_entries,
@@ -22,6 +25,7 @@ from kilin.tools._shared.references import (
     reference_entries,
     reference_lists,
 )
+from tests.kilin.sources._pdf_support import Font, Page, make_pdf
 from tests.kilin.tools._shared._references_support import (
     LAYOUT,
     NUMBERED,
@@ -45,9 +49,6 @@ class TestPdfText(unittest.TestCase):
         self.assertTrue(entries[26].text.startswith("LeCun, Y."))
 
     def test_column_order_matches_indexed_native_page_content(self) -> None:
-        from kilin.sources._extraction import PdfPageExtraction
-        from kilin.sources.extensions.sources_pdf import read_source_file
-
         file = PAPER_FIXTURES / "mijalkov25computational.pdf"
         source = read_source_file(file, Path(file.name))
         source = replace(source, pdf_pages=tuple(
@@ -69,6 +70,25 @@ class TestPdfText(unittest.TestCase):
         self.assertTrue(all(c.pdf_extraction is not None
                             for c in found[0].body))
         self.assertNotIn("References\n", joined_text(found[0].body))
+
+    def test_lost_signs_are_written_as_in_the_index(self) -> None:
+        """Find the same lines, so that the columns of the page are used."""
+
+        data = make_pdf(Page([
+            (72, 700, b"A mean of \1 0.39", 10, 0), (320, 700, "Right"),
+            (72, 680, b"if i \2= j", 10, 0), (320, 680, "column"),
+        ]), fonts=[Font("Signs", {1: "H4711", 2: "negationslash"})])
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "paper.pdf"
+            file.write_bytes(data)
+            index = read_source_file(file, Path(file.name)).text
+        text = pdf_text(data)
+        self.assertEqual(
+            text, "A mean of □ 0.39\nif i ≠ j\nRight\ncolumn"
+        )
+        self.assertEqual(
+            sorted(filter(None, index.splitlines())), sorted(text.split("\n")),
+        )
 
     def test_other_committed_pdf_reference_lists(self) -> None:
         papers = (

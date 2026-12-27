@@ -102,7 +102,7 @@ import statistics
 from typing import Final
 
 from kilin.chunking import Chunk
-from kilin.sources._extraction import _UNMAPPED_GLYPH
+from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from .languages import DOCUMENTS as _PAPER
@@ -1012,10 +1012,10 @@ def _flat(text: str) -> str:
     Returns
     -------
     str
-        Lowercase, without whitespace and unmapped glyphs, so the PDF's
-        glyph text and the extracted text compare; symbols are kept
+        Lowercase, without whitespace and signs that nobody knows, so the
+        PDF's glyph text and the extracted text compare; symbols are kept
         ("H = α/2" gives "h=α/2"), so a short line start still has context.
 
     """
 
-    return re.sub(r"\s+", "", _UNMAPPED_GLYPH.sub("", text.casefold()))
+    return re.sub(r"\s+|□", "", _readable_signs(text).casefold())

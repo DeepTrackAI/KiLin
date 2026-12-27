@@ -49,6 +49,7 @@ from typing import Final
 from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LTChar, LTContainer, LTFigure, LTTextLine
 
+from kilin.sources._extraction import _UNMAPPED_GLYPH
 from kilin.sources.extensions._pdf_layout import read_pages
 from kilin.sources.pdf_signs import said_by_pdf
 
@@ -57,7 +58,7 @@ __all__ = ["main"]
 # Letters to show on each side of a character.
 _AROUND: Final[int] = 16
 _NO_SIGN: Final[re.Pattern[str]] = re.compile(
-    "\\(cid:\\d+\\)|[\ue000-\uf8ff\ufffd]"
+    _UNMAPPED_GLYPH.pattern + "|\ufffd"
 )
 
 

@@ -9,7 +9,8 @@ them, and you can [add a sign](#add-a-sign).
 ## If a sign is wrong or missing
 
 You notice it when an answer or a passage from a paper has another sign than the
-page of the paper, or none.
+page of the paper, or "□" in front of a number, where KíLín knows that a sign is
+missing.
 
 Please [tell us](https://github.com/DeepTrackAI/KiLin/issues) the DOI of the
 paper, the page, what KíLín shows and what the page shows. The next version then
@@ -44,7 +45,7 @@ font AdvP4C4E74, name "C21"      ───►   FONTS: number 21 of this font is
 any font, name "H11002"          ───►   NAMES: this name is "−"
 any font, name "minus"           ───►   Adobe's list of names, as in every program
 any font, text "−"               ───►   the PDF is right
-nothing that anybody knows       ───►   nowhere, so the text has no sign
+nothing that anybody knows       ───►   "□" in front of a number, or no text
 ```
 
 What is not in the table stays as the PDF says it.

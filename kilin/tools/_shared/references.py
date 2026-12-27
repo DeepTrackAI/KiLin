@@ -109,6 +109,7 @@ import unicodedata
 
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES, counted
+from kilin.sources._extraction import _readable_signs
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -1754,8 +1755,9 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
         right = sum(line.x0 >= middle for line in lines)
         if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
             lines.sort(key=lambda line: (line.x0 >= middle, -line.y1))
-        texts.append(
+        # As in the passages, with which these lines are compared.
+        texts.append(_readable_signs(
             "\n".join(line.get_text().rstrip("\r\n") for line in lines)
-        )
+        ))
 
     return "\f".join(texts)
