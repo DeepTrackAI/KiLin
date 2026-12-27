@@ -343,7 +343,7 @@ class TestChoosePaper(unittest.TestCase):
         ):
             response = self._choose("Summarize this PDF.")
         self.assertIsInstance(response, str)
-        self.assertIn("no eligible indexed document", response)
+        self.assertIn("no document with text to choose", response)
 
     def test_this_pdf_with_multiple_saved_pdfs_requests_a_name(
         self,

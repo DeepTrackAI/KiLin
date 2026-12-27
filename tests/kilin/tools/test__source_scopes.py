@@ -113,7 +113,7 @@ class TestSourceScopes(unittest.TestCase):
             self._request('List mentions of "marker" in unread.pdf'),
             self.context,
         )
-        self.assertIn("cannot be established", result.answer)
+        self.assertIn("cannot tell whether", result.answer)
         self.assertEqual(result.summary["unsearchable_files"],
                          [self.missing.as_posix()])
         self.assertEqual(result.evidence, ())

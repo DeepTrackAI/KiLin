@@ -106,7 +106,19 @@ class TestOverview(unittest.TestCase):
     def test_passages_that_do_not_fit(self) -> None:
         result = self._run(max_tokens=10)
         self.assertEqual(result.evidence, ())
-        self.assertIn("0 of 8 passages read", result.answer)
+        self.assertEqual(
+            result.answer,
+            "Every passage is longer than the reading limit, so nothing was "
+            "read. Reading coverage: paper.md: 0 of 8 passages read.")
+        self.context.write.assert_not_called()
+
+    def test_paper_without_text(self) -> None:
+        self._bind("scan.pdf")
+        result = self._run("Summarize scan.pdf.", max_tokens=4000)
+        self.assertEqual(
+            result.answer,
+            "The document has no text that can be read. Reading coverage: "
+            "scan.pdf: no searchable text.")
         self.context.write.assert_not_called()
 
     def test_citations_without_a_passage(self) -> None:

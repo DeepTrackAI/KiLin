@@ -303,8 +303,8 @@ def run(
     notice = chosen.notice(picked)
     if not chunks:
         context.done("No fitting indexed passages", evidence_count=0)
-        return ToolResult(_TEXTS.NO_FITTING_PASSAGES + " " + notice,
-                          (), summary)
+        text = _TEXTS.NO_FITTING_PASSAGES if paper else _TEXTS.NO_PASSAGES
+        return ToolResult(f"{text} {notice}", (), summary)
     chosen.validate()
     context.done(
         f"Read {number_of(len(chunks), 'passage')} for {path.name}",

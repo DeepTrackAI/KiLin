@@ -224,7 +224,7 @@ class TestBibliographyEligibility(unittest.TestCase):
             ToolRequest(question, question), context,
             question="Which paper?", example="paper.pdf", paper_only=True,
         )
-        self.assertIn("bibliography", refused)
+        self.assertIn("a list of references", refused)
         raw = read_document(
             question, self.chunks, CodeGraph((), ()), self.ranked,
             max_tokens=1000, top=1,

@@ -84,28 +84,31 @@ NAME_ONE_LIKE: Final[str] = (
 )
 FOR_EXAMPLE: Final[str] = "For example: {example}."
 NO_DOCUMENTS: Final[str] = (
-    "The project has no eligible indexed document to select."
+    "The project has no document with text to choose from."
 )
-NOT_A_CHOICE: Final[str] = "The named file is not an eligible document."
-NO_PAPER: Final[str] = "A bibliography is not an independent paper."
+NOT_A_CHOICE: Final[str] = "The named file cannot be used for this request."
+NO_PAPER: Final[str] = "The named file is a list of references, not a paper."
 
 # When a tool finds nothing to read in the documents that the question
 # means, or the user stops it.
 NO_DOCUMENTS_THERE: Final[str] = (
-    "The requested scope has no eligible indexed documents."
+    "The documents for this question have no text that can be searched."
 )
-NO_USABLE_NOTES: Final[str] = "No usable notes are available to answer."
+NO_USABLE_NOTES: Final[str] = (
+    "The model wrote no notes that can be used, so there is no answer."
+)
 CANCELLED: Final[str] = "Cancelled; no model calls were made."
 NO_SOURCES_THERE: Final[str] = (
-    "The requested scope has no eligible sources to scan."
+    "There are no files to search for this question."
 )
 NO_TEXT_THERE: Final[str] = (
-    "The requested scope has no searchable indexed text; the presence or "
-    "absence of the terms cannot be established."
+    "The files for this question have no text that can be searched, so KíLín "
+    "cannot tell whether the words are in them."
 )
-NO_PASSAGES: Final[str] = "No indexed passages to read."
-# They are too long for the reading limit.
-NO_FITTING_PASSAGES: Final[str] = "No fitting indexed passages to read."
+NO_PASSAGES: Final[str] = "The document has no text that can be read."
+NO_FITTING_PASSAGES: Final[str] = (
+    "Every passage is longer than the reading limit, so nothing was read."
+)
 # Behind an answer: files that a tool could not read.
 NOT_READABLE: Final[str] = "No searchable text: {names}."
 
