@@ -230,6 +230,12 @@ or initial state validation fails, it retains the prior conversation path,
 turns, and ownership. Later model/history reconfiguration is not guaranteed
 to roll back as one transaction.
 
+A project can be open in the GUI and in a notebook at the same time, each with a
+conversation of its own. When the GUI opens a project or deletes its open
+conversation, it therefore takes the most recently updated conversation that no
+other session has open, or a new one (`ConversationStore.select_free()`). Choosing
+one in the list that is in use shows an error, and the open conversation stays.
+
 The GUI attempts to open the destination trace before closing the current
 one. If the new logger cannot acquire its target, the previous GUI trace
 remains active. This also works when the GUI owns the trace used by RAG:

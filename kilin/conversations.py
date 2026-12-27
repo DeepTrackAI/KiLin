@@ -71,6 +71,7 @@ from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_memory.models import require_saved_turn_ids
 from kilin.conversation_ownership import (
     ConversationFileLock,
+    ConversationLockedError,
     conversation_write_ownership,
 )
 from kilin.conversation_format import (
@@ -170,6 +171,8 @@ class ConversationStore:
         Return the registered conversations in creation order.
     select(conversation_id)
         Select a registered conversation without loading model history.
+    select_free()
+        Select the most recently updated one that no session has open.
     create(*, branch_from=None, turn_count=None)
         Create an empty conversation or a resumable copy of a parent.
     rename(conversation_id, name)
@@ -326,6 +329,40 @@ class ConversationStore:
         self._registered_state(item)
         self._active_id = item.conversation_id
         return item
+
+    def select_free(self) -> ConversationInfo:
+        """Select the most recently updated one that no session has open.
+
+        Returns
+        -------
+        ConversationInfo
+            Its metadata record, or that of a new conversation if all others
+            are in use.
+
+        Raises
+        ------
+        OSError
+            If a lock file cannot be opened, or a new record not be written.
+
+        Notes
+        -----
+        A session holds its conversation until it is closed. In a notebook,
+        that can be as long as the kernel runs. The result is not reserved:
+        whoever opens it acquires the ownership.
+
+        """
+
+        for item in sorted(self._items.values(), key=_last_update,
+                           reverse=True):
+            try:
+                with conversation_write_ownership(
+                    self._paths[item.conversation_id]
+                ):
+                    self._active_id = item.conversation_id
+                    return item
+            except ConversationLockedError:
+                continue
+        return self.create()
 
     def create(
         self,
@@ -882,13 +919,7 @@ class ConversationStore:
 
         """
 
-        newest = max(
-            self._items.values(),
-            key=lambda item: (
-                _parse_utc_timestamp(item.updated_at_utc),
-                item.conversation_id,
-            ),
-        )
+        newest = max(self._items.values(), key=_last_update)
         self._active_id = newest.conversation_id
         return newest
 
@@ -1127,6 +1158,24 @@ class ConversationStore:
             return self._items[conversation_id]
         except KeyError as error:
             raise ValueError("Conversation not found.") from error
+
+
+def _last_update(item: ConversationInfo) -> tuple[datetime, str]:
+    """Return what tells which of two conversations was used last.
+
+    Parameters
+    ----------
+    item: ConversationInfo
+        Metadata of a conversation.
+
+    Returns
+    -------
+    tuple[datetime.datetime, str]
+        Time of the last update, and the identifier for equal times.
+
+    """
+
+    return _parse_utc_timestamp(item.updated_at_utc), item.conversation_id
 
 
 def _validated_metadata(record: dict[str, object]) -> ConversationInfo:

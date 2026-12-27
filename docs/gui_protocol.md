@@ -129,7 +129,7 @@ paths and source paths remain subject to downstream core validation.
 | `model_generation_settings` | `request` | Inspect or save one model/backend/mode sampling record; identity and expected record revision are checked. |
 | `download_model` | `model_id` | Download selected catalog model |
 | `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |
-| `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation is selected |
+| `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation that no other session has open is selected |
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
@@ -427,7 +427,8 @@ For `resume`, a supplied `conversation_id` must identify an existing
 conversation in the given project. An unknown, empty, or invalid explicit
 ID produces an `error` event rather than selecting a different chat; no
 model is activated. Omitting the field selects the most recently updated
-conversation. An `opened` event reports the actual selected ID when
+conversation that no other session, such as one in a notebook, has open. An
+`opened` event reports the actual selected ID when
 activation succeeds. This restores the active chat after Stop or engine
 restart; it does not recover unsaved partial model output. `new_conversation`
 may reuse an unused empty chat.

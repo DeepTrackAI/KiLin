@@ -1344,7 +1344,8 @@ class ChatEngine:
             Workspace containing an existing profile.ini.
         conversation_id: str | None, optional
             Saved conversation to restore. If omitted, select the most
-            recently updated conversation. Defaults to ``None``.
+            recently updated conversation that no other session has open.
+            Defaults to ``None``.
 
         """
 
@@ -2332,7 +2333,8 @@ class ChatEngine:
             ready for activation.
         conversation_id: str | None, optional
             Existing conversation to activate. If omitted, select the most
-            recently updated conversation. Defaults to ``None``.
+            recently updated conversation that no other session, such as one
+            in a notebook, has open. Defaults to ``None``.
 
         Returns
         -------
@@ -2347,9 +2349,11 @@ class ChatEngine:
         """
 
         store = ConversationStore(project.root)
-        conversation = store.ensure()
-        if conversation_id is not None:
-            conversation = store.select(conversation_id)
+        store.ensure()
+        conversation = (
+            store.select_free() if conversation_id is None
+            else store.select(conversation_id)
+        )
         self.conversation_store = store
         self.active_conversation = conversation
         return conversation
@@ -5328,6 +5332,8 @@ class ChatEngine:
                     conversation_id,
                     ownership=self._store_ownership(conversation_id),
                 )
+                if deleting_active:
+                    replacement = self.conversation_store.select_free()
                 self.project_trace.emit(
                     "gui.conversation.deleted", component="gui_engine",
                     data={

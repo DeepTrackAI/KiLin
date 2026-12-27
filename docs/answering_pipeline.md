@@ -1000,7 +1000,8 @@ rename, touch, archive). `RAGSession.switch_conversation()` loads a different
 conversation without reloading models or indexes; it acquires and
 validates the next file before releasing the previous owner. The GUI's exact
 conversation resume takes an optional `conversation_id`; without one it
-opens the most recently updated record. Unknown explicit IDs must fail,
+opens the most recently updated record that no other session has open. Unknown
+explicit IDs must fail,
 not silently choose an unrelated conversation.
 
 `reset()` archives and clears the active conversation. `ask(...,
