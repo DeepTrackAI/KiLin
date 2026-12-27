@@ -172,6 +172,41 @@ class TestTablesOfAPage(unittest.TestCase):
                         [written(ROWS)],
                     )
 
+    def test_a_table_without_lines_wider_than_its_caption(self) -> None:
+        """Take the texts beside it that stand on its lines of print."""
+
+        rows = [(*row, row[2].replace("5", more), row[1].replace("5", more))
+                for row, more in zip(ROWS, "5678")]
+        for start in (72, 180):
+            with self.subTest(caption=start):
+                table, = tables_of([
+                    (start, 720, CAPTION[2]),
+                    *set_rows(rows, lefts=(72, 185, 250, 330, 400)),
+                ])
+                self.assertEqual(table, written(rows))
+
+    def test_what_stands_beside_a_table_without_lines(self) -> None:
+        left, right = (
+            [(start, 720, f"Table {number}. Doses of dyes in the room."),
+             *set_rows(ROWS, lefts=(start, start + 58, start + 108))]
+            for number, start in ((1, 72), (2, 320))
+        )
+        for name, words in {
+            "another table": right,
+            "the next column of the page": [
+                (320, 690 - 16 * n, "This text belongs to the next column of")
+                for n in range(4)
+            ],
+            "the numbers of a figure": [
+                (320, 695 - 7 * n, f"{n}.0") for n in range(8)
+            ],
+        }.items():
+            with self.subTest(beside=name):
+                self.assertEqual(
+                    tables_of([*left, *words]),
+                    [written(ROWS)] * (1 + (words is right)),
+                )
+
     def test_several_tables_of_one_caption(self) -> None:
         other = (("Dye", "Cold", "Warm", "Hot"), ("Red", "7.5", "8.5", "9.5"),
                  ("Blue", "10.5", "11.5", "12.5"))

@@ -339,7 +339,9 @@ other text stays as it is.
 If something is in doubt, the text of the table stays as `pdfminer.six` gives
 it. This is so for a table without a caption, also if it is the rest of one
 from the page before; for one whose columns or rows are not clear; for one that
-is printed sideways; and for one in a scan or a picture.
+is printed sideways; and for one in a picture, or on a page whose text KíLín
+has to [recognize](#pdf-ocr). In a scan that came with its text, the printed
+lines are only a picture, so the places of the words alone show the table.
 
 **Web pages and Word files.** A cell over several rows counts for each of them.
 Many web pages use tables only to arrange their parts. If a cell has a heading,

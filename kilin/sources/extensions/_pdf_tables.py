@@ -82,6 +82,13 @@ _BETWEEN_TABLES: Final[tuple[float, float]] = (4.5, 30)
 _FARTHEST: Final[float] = 45
 _NEXT_LINES: Final[float] = 34
 _MOST_CROSSED: Final[int] = 10
+# Words beside a table without lines belong to it if most of their lines, and
+# not less than three, stand on its lines of print, which can differ by this
+# part of their size. Their texts are shorter than this part of the page.
+_MOST_BESIDE: Final[float] = 0.8
+_FEWEST_BESIDE: Final[int] = 3
+_SAME_LINE: Final[float] = 0.2
+_SHORT_TEXT: Final[float] = 0.25
 
 
 class _Caption(NamedTuple):
@@ -646,26 +653,106 @@ class _PageTables:
             and rule.x0 - 25 <= first.x0 <= rule.x1
         ]
         if starts:
-            top, left, right = max(
-                starts, key=lambda rule: (rule.y, rule.x1 - rule.x0)
+            start = max(starts, key=lambda rule: (rule.y, rule.x1 - rule.x0))
+            return self._box_with_columns(caption, start)
+        # No line at all, as in a scan: it is as wide as the text, or wider.
+        top = min(line.box.y0 for line in caption.lines)
+        if any(
+            rule.x1 - rule.x0 > 60 and top - 200 < rule.y < top
+            for rule in self.page.rules
+        ):
+            return None
+        ends = [
+            line.box.x1 for lines in self.page.text_boxes
+            for line in lines if abs(line.box.x0 - first.x0) < 12
+            and line.box.x1 - line.box.x0 > 0.25 * self.page.bounds.x1
+        ]
+        start = Rule(top, first.x0 - 6, 6 + max(
+            median(ends or [0]), *(line.box.x1 for line in caption.lines)
+        ))
+        box = self._box_with_columns(caption, start)
+        if box is None:
+            return None
+        wider = self._with_words_beside(caption, box)
+        return box if wider == start else self._box_with_columns(
+            caption, wider
+        )
+
+    def _with_words_beside(self, caption: _Caption, box: Box) -> Rule:
+        """Find how wide a table without lines is.
+
+        Parameters
+        ----------
+        caption: _Caption
+            The caption, which can be narrower than its table.
+        box: Box
+            The part of the table below the caption.
+
+        Returns
+        -------
+        Rule
+            Where its upper end is, with the short texts beside the box that
+            stand on the same lines of print. The next column of the page and
+            what belongs to another caption stay outside.
+
+        """
+
+        left: list[Word] = []
+        inside: list[Word] = []
+        right: list[Word] = []
+        for word in self.words:
+            if not box.y0 < word.middle < box.y1:
+                continue
+            middle = (word.x0 + word.x1) / 2
+            if middle < box.x0 - 4:
+                left.append(word)
+            elif middle > box.x1 + 4:
+                right.append(word)
+            else:
+                inside.append(word)
+        heights = [base(line) for line in print_lines(inside)]
+        others = [
+            other for other in self._others(caption) if other.y1 > box.y0
+        ]
+        x0, x1 = box.x0, box.x1
+        for words, has_caption in (
+            (left, any(other.x1 < box.x0 + _OVERLAP for other in others)),
+            (right, any(other.x0 > box.x1 - _OVERLAP for other in others)),
+        ):
+            lines = print_lines(words)
+            fitting = sum(
+                min(abs(base(line) - height) for height in heights)
+                < _SAME_LINE * line[0].size
+                and all(
+                    end - start < _SHORT_TEXT * self.page.bounds.x1
+                    for start, end in map(span, pieces(line))
+                ) for line in lines
             )
-        else:
-            # No line at all, as in a scan: it is as wide as the text.
-            top = min(line.box.y0 for line in caption.lines)
-            if any(
-                rule.x1 - rule.x0 > 60 and top - 200 < rule.y < top
-                for rule in self.page.rules
+            if not has_caption and fitting >= max(
+                _FEWEST_BESIDE, _MOST_BESIDE * len(lines)
             ):
-                return None
-            ends = [
-                line.box.x1 for lines in self.page.text_boxes
-                for line in lines if abs(line.box.x0 - first.x0) < 12
-                and line.box.x1 - line.box.x0 > 0.25 * self.page.bounds.x1
-            ]
-            left = first.x0 - 6
-            right = 6 + max(
-                median(ends or [0]), *(line.box.x1 for line in caption.lines)
-            )
+                x0 = min(x0, *(word.x0 - 6 for word in words))
+                x1 = max(x1, *(word.x1 + 6 for word in words))
+        return Rule(box.y1, x0, x1)
+
+    def _box_with_columns(self, caption: _Caption, start: Rule) -> Box | None:
+        """Go down from a line as long as the print has the same columns.
+
+        Parameters
+        ----------
+        caption: _Caption
+            The caption.
+        start: Rule
+            The upper end of the table, with its left and right end.
+
+        Returns
+        -------
+        Box | None
+            The place of the table. None if there are no columns.
+
+        """
+
+        top, left, right = start
         bounds = self.page.bounds
         floor = max(bounds.y0 + 0.04 * bounds.y1, *(
             box.y0 for box in self._others(caption)
