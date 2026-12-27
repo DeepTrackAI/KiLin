@@ -45,7 +45,6 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from itertools import pairwise
 from statistics import median
 from typing import Final, NamedTuple
@@ -59,7 +58,7 @@ from kilin.sources.extensions._pdf_columns import (
 )
 from kilin.sources.extensions._pdf_layout import page_text
 from kilin.sources.extensions._pdf_print import (
-    Box, PrintedPage, Rule, TextLine, Word, joined_spans, printed_page,
+    Box, PrintedPage, Rule, TextLine, Word, area_ends, printed_page,
 )
 from kilin.sources.extensions._pdf_table_rows import (
     MixedCellsError, TableOnPage, UnclearTableError, is_number, read_table,
@@ -285,7 +284,7 @@ class _PageTables:
         # Printed lines, and the upper and lower ends of shaded areas. A line
         # over the whole page belongs to its layout.
         height = page.bounds.y1
-        edges = _edges(
+        edges = area_ends(
             area for area in page.areas if area.y1 - area.y0 < 0.6 * height
         )
         self.borders = [
@@ -1029,36 +1028,6 @@ def _around(lines: tuple[TextLine, ...]) -> Box:
         min(line.box.x0 for line in lines), min(line.box.y0 for line in lines),
         max(line.box.x1 for line in lines), max(line.box.y1 for line in lines),
     )
-
-
-def _edges(areas: Iterable[Box]) -> list[Rule]:
-    """Return the upper and lower ends of shaded areas as lines.
-
-    Parameters
-    ----------
-    areas: Iterable[Box]
-        The areas.
-
-    Returns
-    -------
-    list[Rule]
-        The lines. Those at the same height that touch are one.
-
-    """
-
-    levels: list[list[Rule]] = []
-    for edge in sorted(
-        Rule(y, area.x0, area.x1) for area in areas for y in (area.y0, area.y1)
-    ):
-        if levels and edge.y - levels[-1][0].y < 1.5:
-            levels[-1].append(edge)
-        else:
-            levels.append([edge])
-    return [
-        Rule(sum(edge.y for edge in level) / len(level), start, end)
-        for level in levels
-        for start, end in joined_spans(edge[1:] for edge in level)
-    ]
 
 
 def _have_same_ends(one: Rule, other: Rule) -> bool:

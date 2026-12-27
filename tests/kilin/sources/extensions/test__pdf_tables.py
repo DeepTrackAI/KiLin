@@ -30,6 +30,23 @@ from tests.kilin.sources.extensions._table_support import (
     written,
 )
 
+
+def _mixed_rows() -> list[tuple[str, ...]]:
+    """Return rows with several numbers in a cell, as if columns were lost.
+
+    Returns
+    -------
+    list[tuple[str, ...]]
+        Their cells, the header first.
+
+    """
+
+    return [ROWS[0], *(
+        (name, f"{low} (0.5) {high} (0.7)", low)
+        for name, low, high in ROWS[1:]
+    )]
+
+
 class TestTablesOfAPage(unittest.TestCase):
 
     def test_rows_behind_the_caption(self) -> None:
@@ -218,8 +235,7 @@ class TestWhatIsNoTable(unittest.TestCase):
                 self._check_unchanged([CAPTION, *words], lines(706, 580))
 
     def test_a_table_that_is_cut_or_mixed_up(self) -> None:
-        wide = [*ROWS[:1], *((name, f"{low} (0.5) {high} (0.7)", low)
-                             for name, low, high in ROWS[1:])]
+        wide = _mixed_rows()
         # The lines end inside of the last column.
         rows = [(*row, "a cell of many words") for row in ROWS]
         self._check_unchanged(
@@ -229,6 +245,20 @@ class TestWhatIsNoTable(unittest.TestCase):
         self._check_unchanged(
             [CAPTION, *set_rows(wide, lefts=(72, 160, 340))],
             lines(706, 684, 636),
+        )
+
+    def test_a_table_that_is_clear_only_in_part(self) -> None:
+        """Do not write one half of the numbers without the other."""
+
+        lefts = (72, 160, 340)
+        mixed = [*_mixed_rows(), *_mixed_rows()[1:]]
+        self._check_unchanged(
+            [CAPTION, *set_rows(ROWS, lefts=lefts),
+             *set_rows(mixed, 620, lefts=lefts)], lines(706, 636, 520),
+        )
+        self._check_unchanged(
+            [*set_rows(mixed, lefts=lefts), *set_rows(ROWS, 576, lefts=lefts),
+             (72, 500, CAPTION[2])], lines(706, 592, 570, 522),
         )
 
     def test_a_page_with_an_unusual_table(self) -> None:

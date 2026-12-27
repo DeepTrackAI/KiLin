@@ -27,6 +27,10 @@ Module Structure
 
     Its parts. All places are in points from the lower left corner.
 
+- ``joined_spans`` and ``area_ends``
+
+    Pieces that belong together, and the ends of shaded areas as lines.
+
 Examples
 --------
 >>> from kilin.sources.extensions._pdf_layout import read_pages
@@ -47,7 +51,7 @@ from pdfminer.layout import (
 )
 
 __all__ = [
-    "Box", "PrintedPage", "Rule", "TextLine", "Upright", "Word",
+    "Box", "PrintedPage", "Rule", "TextLine", "Upright", "Word", "area_ends",
     "joined_spans", "printed_page",
 ]
 
@@ -519,3 +523,33 @@ def _joined_areas(areas: list[Box]) -> tuple[Box, ...]:
         for (low, high), spans in rows.items()
         for start, end in joined_spans(spans)
     )
+
+
+def area_ends(areas: Iterable[Box]) -> list[Rule]:
+    """Return the upper and lower ends of shaded areas as lines.
+
+    Parameters
+    ----------
+    areas: Iterable[Box]
+        The areas.
+
+    Returns
+    -------
+    list[Rule]
+        The lines. Those at the same height that touch are one.
+
+    """
+
+    levels: list[list[Rule]] = []
+    for edge in sorted(
+        Rule(y, area.x0, area.x1) for area in areas for y in (area.y0, area.y1)
+    ):
+        if levels and edge.y - levels[-1][0].y < 1.5:
+            levels[-1].append(edge)
+        else:
+            levels.append([edge])
+    return [
+        Rule(sum(edge.y for edge in level) / len(level), start, end)
+        for level in levels
+        for start, end in joined_spans(edge[1:] for edge in level)
+    ]

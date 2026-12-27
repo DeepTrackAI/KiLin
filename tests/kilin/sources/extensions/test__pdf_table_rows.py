@@ -142,6 +142,37 @@ class TestHeaders(unittest.TestCase):
         self.assertEqual(table.splitlines()[0].split(" | "),
                          ["Dye", "Dose", "Dose"])
 
+    def test_text_between_the_caption_and_the_table(self) -> None:
+        """Do not take it for the first line of the header."""
+
+        note = (72, 716, "In mg.")
+        table, = tables_of(
+            [(72, 740, CAPTION[2]), note, *set_rows(ROWS)],
+            lines(706, 684, 636),
+        )
+        self.assertEqual(table, written(ROWS))
+
+    def test_header_shaded_in_pieces(self) -> None:
+        """Take the first row for a row, although no line stands above it."""
+
+        table, = tables_of([CAPTION, *set_rows(ROWS, step=14)], [
+            (72, 684, 200, 706, 0.8), (200, 695, 480, 706, 0.8),
+            (200, 684, 480, 695, 0.8), (72, 656, 480, 670, 0.9),
+            *lines(642),
+        ])
+        self.assertEqual(table, written(ROWS))
+
+    def test_rows_of_numbers_are_no_header(self) -> None:
+        rows = [("Dye", "Low", "High"), *(
+            (f"Dye {n}", f"{n}.25", f"{n}.75") for n in range(8)
+        )]
+        for caption, gap in ((CAPTION, 4), ((72, 530, CAPTION[2]), 4)):
+            table, = tables_of(
+                [caption, *set_rows(rows)],
+                lines(706, 684 - 16 * gap, 684 - 16 * 8),
+            )
+            self.assertEqual(table, written(rows))
+
     def test_header_above_the_first_line(self) -> None:
         table, = tables_of(
             [(72, 740, CAPTION[2]), *set_rows(ROWS[:1], 712),

@@ -57,7 +57,7 @@ from kilin.sources.extensions._pdf_columns import (
     Columns, Line, base, find_strips, pieces, print_lines, span,
 )
 from kilin.sources.extensions._pdf_print import (
-    Box, PrintedPage, Rule, Word,
+    Box, PrintedPage, Rule, Word, area_ends,
 )
 
 __all__ = [
@@ -344,7 +344,7 @@ def read_table(
     parts = _parts(page, frame, lines, size)
     titled = len(parts) > 1 and len(parts[0]) <= min(
         _MOST_HEADER_LINES, sum(map(len, parts[1:])) + _MORE_HEADER_LINES
-    )
+    ) and not _are_rows(parts[0])
     rows = [line for part in parts[titled:] for line in part]
     bounds = (frame.x0, frame.x1)
     strips = find_strips(
@@ -540,13 +540,13 @@ def _parts(
         inside = min(end, frame.x1) - max(start, frame.x0)
         return inside >= _WHOLE_WIDTH * width
 
+    ends = area_ends(
+        area for area in page.areas
+        if area.y1 - area.y0 < _BACKGROUND * height
+    )
     heights = {
-        round(rule.y, 1) for rule in page.rules if is_wide(rule.x0, rule.x1)
-    } | {
-        round(edge, 1) for area in page.areas
-        if is_wide(area.x0, area.x1)
-        and area.y1 - area.y0 < _BACKGROUND * height
-        for edge in (area.y0, area.y1)
+        round(rule.y, 1) for rule in [*page.rules, *ends]
+        if is_wide(rule.x0, rule.x1)
     }
     low, high = (part * size for part in _THROUGH_LETTERS)
     borders = [
@@ -564,6 +564,28 @@ def _parts(
         parts[-1].append(line)
         last = above
     return parts
+
+
+def _are_rows(lines: Sequence[Line]) -> bool:
+    """Tell whether the first part of a table has rows instead of a header.
+
+    Parameters
+    ----------
+    lines: Sequence[list[Word]]
+        Its lines of print.
+
+    Returns
+    -------
+    bool
+        True if most of its lines, and more than one, have several decimals.
+
+    """
+
+    rows = sum(
+        sum(bool(_DECIMAL.match(word.text)) for word in line) > 1
+        for line in lines
+    )
+    return rows > max(1, 0.5 * len(lines))
 
 
 def _header_above(

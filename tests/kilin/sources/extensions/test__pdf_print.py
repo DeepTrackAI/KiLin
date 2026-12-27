@@ -12,7 +12,10 @@ import unittest
 
 from kilin.sources.extensions._pdf_layout import read_pages
 from kilin.sources.extensions._pdf_print import (
+    Box,
     PrintedPage,
+    Rule,
+    area_ends,
     joined_spans,
     printed_page,
 )
@@ -97,6 +100,15 @@ class TestPrintedPage(unittest.TestCase):
         self.assertEqual(sorted(page.areas), [
             (72, 600, 300, 650), (72, 684, 300, 706),
         ])
+
+    def test_ends_of_shaded_areas(self) -> None:
+        """Join those that stand side by side at the same height."""
+
+        self.assertEqual(
+            area_ends([Box(0, 10, 50, 30), Box(50, 20, 99, 30),
+                       Box(50, 10.4, 99, 20)]),
+            [Rule(10.2, 0, 99), Rule(20, 50, 99), Rule(30, 0, 99)],
+        )
 
     def test_joined_spans(self) -> None:
         self.assertEqual(
