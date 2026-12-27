@@ -431,11 +431,14 @@ turn's document when the question says "it", or its documents when it says
 | "Compare A with another paper", "Compare these studies with A" in a new chat | Nothing: the answer asks for the name |
 
 So **a comparison is refused only if it refers to a document that is neither
-named nor known from an earlier turn.** A tool that reads documents takes the
-named ones alone, also if the project would be searched with them first, unless
-the question names the rest of the project ("all other papers"). For "Which
-papers cite A?" it takes the project. No scope resolution guarantees that every
-requested source fits the evidence budget.
+named nor known from an earlier turn.** Tools that search, such as `find_fact`,
+follow the same rules; see
+[Which files a search reads](tool_packages.md#which-files-a-search-reads). A
+tool that reads whole documents takes the named ones alone, also if the project
+would be searched with them first, unless the question names the rest of the
+project ("all other papers"). For "Which papers cite A?" it takes the project.
+No scope resolution guarantees that every requested source fits the evidence
+budget.
 
 An explicit follow-up to a previous comparison or contrast (for example,
 "summarize that comparison" or "our first comparison") can inherit its exact

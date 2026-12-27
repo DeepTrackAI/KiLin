@@ -12,12 +12,12 @@ One router call names the topic, any one document the question names, and
 whether the user wants sentences or files. When its reply is unusable, the
 topic is the question without its request words ("list the sentences
 that ..."). A document the question names, or points at, narrows the
-scope; otherwise every indexed file is read. The plan can be confirmed
-first. Its quick version is an exact match without the model when the
-question names exact terms, and otherwise the sentences of the
-best-ranked passages. When the question asks for files ("which papers use
-XYZ 2 as an analysis tool?") and more than one file is in scope, the
-answer lists the matching files, each with its number of matching
+scope; otherwise, or if the question needs others too, every indexed file
+is read. The plan can be confirmed first. Its quick version is an exact
+match without the model when the question names exact terms, and otherwise
+the sentences of the best-ranked passages. When the question asks for files
+("which papers use XYZ 2 as an analysis tool?") and more than one file is in
+scope, the answer lists the matching files, each with its number of matching
 sentences and one example. A long answer can be saved as a Markdown file
 instead of shown in the chat.
 
@@ -128,7 +128,7 @@ from kilin.tools._shared.model_results import reply_object, selected_numbers
 from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.planning import all_of, number_of, pack
 from kilin.tools._shared.search_sources import (
-    resolved_search_sources, unindexed_sources,
+    resolved_search_sources, searched_files, unindexed_sources,
 )
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools._shared.term_filter import term_hits, term_label
@@ -350,8 +350,8 @@ def run(
         return ToolResult(error.decision.message(), (), {
             **summary, "source_resolution": error.decision.record(),
         })
-    scope = (list(resolution.paths)
-             if resolution.status == "restricted" else [])
+    named = resolution.paths
+    scope = named if resolution.status == "restricted" else ()
     unavailable = unindexed_sources(sources)
     summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     if not sources.chunks:
@@ -373,11 +373,12 @@ def run(
 
     chunks = sorted(
         sources.chunks,
-        # PDF line numbers are page-local. Stable sorting preserves the
-        # host's physical index order within each PDF.
+        # The documents that the question names come first. PDF line numbers
+        # are page-local. Stable sorting preserves the host's physical index
+        # order within each PDF.
         key=lambda chunk: (
-            str(chunk.path), 0 if chunk.kind == "pdf_page"
-            else chunk.start_line,
+            chunk.path not in named, str(chunk.path),
+            0 if chunk.kind == "pdf_page" else chunk.start_line,
         ),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
@@ -421,7 +422,7 @@ def run(
         scope=(
             ", ".join(path.name for path in scope)
             if scope
-            else all_of(files, "indexed file").capitalize()
+            else searched_files(files, resolution)
         ),
         items=len(sentences),
         batches=len(batches),

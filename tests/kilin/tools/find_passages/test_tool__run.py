@@ -147,6 +147,16 @@ class TestPassageSearch(unittest.TestCase):
         result = self._run("Which files are about noise in a.md?")
         self.assertFalse(result.summary["by_file"])
 
+    def test_named_file_and_the_others(self) -> None:
+        result = self._run(
+            "Find the sentences about noise in b.md and in the other papers.")
+        self.assertEqual([item["path"].name for item in result.evidence],
+                         ["b.md", "a.md"])
+        self.assertEqual(result.summary["plan"]["scope"],
+                         "All 2 indexed files, b.md first")
+        prompt = self.context.ask_model.call_args.args[1]
+        self.assertLess(prompt.index("filter"), prompt.index("camera"))
+
     def test_limit_of_the_list(self) -> None:
         result = self._run(max_listed=1)
         self.assertEqual(result.summary["found"], 3)

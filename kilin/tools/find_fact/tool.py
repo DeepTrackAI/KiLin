@@ -9,8 +9,10 @@ every passage of the paper, or of every paper, in parts and takes notes
 with passage numbers. The answer is written from the notes, per paper.
 
 The scope is the paper the question names or points at ("that paper"),
-otherwise every indexed file. Reading everything takes time, so by default
-the user always chooses first: read everything, a quick answer, or cancel.
+otherwise every indexed file; so it is if the question names a paper but
+needs others too ("which papers have more samples than A?"). Then the named
+one is read first. Reading everything takes time, so by default the user
+always chooses first: read everything, a quick answer, or cancel.
 When the question names exact terms, the quick answer takes notes on only
 the passages that mention them; otherwise, or when no passage mentions
 them, it answers from the best-ranked passages directly. Before that
@@ -108,7 +110,9 @@ from pathlib import Path
 from time import perf_counter
 from typing import Final
 
-from kilin._document_resolution import DocumentResolutionError
+from kilin._document_resolution import (
+    DocumentResolution, DocumentResolutionError,
+)
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES, counted
@@ -131,7 +135,7 @@ from kilin.tools._shared.enough_evidence import rank_until_answered
 from kilin.tools._shared.planning import all_of, number_of
 from kilin.tools._shared.search_sources import (
     linked_parents, resolved_search_sources, search_policies,
-    unindexed_sources,
+    searched_files, unindexed_sources,
 )
 from kilin.tools._shared.term_filter import (
     content_terms, matched_terms, term_hits, term_label,
@@ -397,11 +401,7 @@ def run(
                else f"{len(passages.files)} files")
             + " to find the answer."
         ),
-        scope=_plan_scope(
-            passages.files,
-            resolution.paths if resolution.status == "restricted" else (),
-            passages.linked, resolution.reason,
-        ),
+        scope=_plan_scope(passages, resolution),
         items=len(passages.chunks),
         batches=len(passages.all_parts),
         batches_to_run=len(budget),
@@ -1105,22 +1105,15 @@ def _take_turns(
     return list(picked)
 
 
-def _plan_scope(
-    files: Sequence[Path], scope: Sequence[Path],
-    linked: Sequence[Path], why: str,
-) -> str:
+def _plan_scope(passages: _Passages, resolution: DocumentResolution) -> str:
     """Say which files a reading plan covers.
 
     Parameters
     ----------
-    files: Sequence[Path]
-        Every file to read.
-    scope: Sequence[Path]
-        The documents the question is restricted to, if any.
-    linked: Sequence[Path]
-        Files read because they are linked to the documents in scope.
-    why: str
-        How the documents were chosen.
+    passages: _Passages
+        The passages to read, with their files.
+    resolution: DocumentResolution
+        Which documents the question means, and how KíLín knows it.
 
     Returns
     -------
@@ -1129,14 +1122,12 @@ def _plan_scope(
 
     """
 
-    if scope and linked:
-        return (
-            f"{', '.join(path.name for path in scope)} ({why}), with linked "
-            + ", ".join(path.name for path in linked)
-        )
-    if scope and len(files) == 1:
-        return f"{files[0].name} ({why})"
-    return all_of(len(files), "indexed file").capitalize()
+    if resolution.status != "restricted":
+        return searched_files(len(passages.files), resolution)
+    named = ", ".join(path.name for path in resolution.paths)
+    linked = ", ".join(path.name for path in passages.linked)
+    return (f"{named} ({resolution.reason})"
+            + (f", with linked {linked}" if linked else ""))
 
 
 def _estimate(

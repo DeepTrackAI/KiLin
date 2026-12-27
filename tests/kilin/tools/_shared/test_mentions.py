@@ -206,6 +206,14 @@ class TestCollection(unittest.TestCase):
         self.assertEqual([m.text for m in found.scan.mentions], ["EEG"])
         self.assertIn("rats.md", found.scope_note)
 
+    def test_named_file_and_the_others(self) -> None:
+        found = self._collect("Where do rats.md and the other papers mention "
+                              "MRI?")
+        self.assertEqual([m.path.name for m in found.scan.mentions],
+                         ["rats.md", "mice.md"])
+        self.assertEqual(found.summary["scope"], [])
+        self.assertIsNone(found.scope_note)
+
     def test_name_of_a_chosen_file_is_no_term(self) -> None:
         self.reply = {"terms": ["MRI", "rats"], "document": "rats.md"}
         found = self._collect("Where does rats.md mention MRI?")

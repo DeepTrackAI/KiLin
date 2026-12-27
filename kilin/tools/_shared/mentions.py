@@ -335,8 +335,9 @@ def collect_mentions(
     Notes
     -----
     The documents that the question names are resolved first; without any,
-    every file is scanned. A question about a document that cannot be
-    identified gets an answer saying so, not a scan of all files.
+    or if it needs others too, every file is scanned, the named ones first.
+    A question about a document that cannot be identified gets an answer
+    saying so, not a scan of all files.
 
     A router-model call names the terms, and a second one looks in the
     earlier questions when the question itself has none. Quoted terms take

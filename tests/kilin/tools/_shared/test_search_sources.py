@@ -2,7 +2,8 @@
 
 A question on papers searches documents of their own; a question on files
 searches every file. Files that are linked to a named document are read with
-it only when the tool permits the kind of link.
+it only when the tool permits the kind of link. A question that names a
+document and needs others too searches them all, the named one first.
 
 """
 
@@ -16,6 +17,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
+from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.source_views import SourcePolicy
 from kilin.tools import ToolRequest, require_source_services
 from kilin.tools._shared.search_sources import (
@@ -25,6 +27,7 @@ from kilin.tools._shared.search_sources import (
     resolve_tool_documents,
     resolved_search_sources,
     search_policies,
+    searched_files,
     unindexed_sources,
 )
 from tests.kilin.tools._shared._support import (
@@ -98,6 +101,60 @@ class TestSearchSources(unittest.TestCase):
             with self.subTest(question=question, related=related):
                 self.assertEqual(self._read(question, related=related),
                                  files)
+
+    def test_question_that_needs_others_too(self) -> None:
+        for question, files in (
+            ("Which papers have more mice than b.md?", ["b.md", "a.md"]),
+            ("What does b.md say, and what did the original experiment show?",
+             ["b.md", "a.md", "extra.md", "refs.bib"]),
+            ("Do extra.md and b.md agree with our results?",
+             ["b.md", "extra.md", "a.md", "refs.bib"]),
+            ("Which papers are cited in b.md?", ["b.md"]),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self._read(question), files)
+        # A tool that sets its own policy reads the named document alone.
+        self.assertEqual(
+            self._read("Which papers have more mice than b.md?",
+                       policy=SourcePolicy(purpose="lookup")), ["b.md"])
+
+    def test_ranking_has_named_documents_and_others_in_turns(self) -> None:
+        names = ("c1", "a1", "a2", "b1", "a3", "a4", "b2", "c2")
+        passages = {
+            name: chunk(name, name, path=f"{name[0]}.md") for name in names}
+        self.context.chunks = sorted(
+            passages.values(), key=lambda item: item.identifier)
+        self.context.rank = lambda text: [
+            HybridResult(1 / place, passages[name], ("semantic",))
+            for place, name in enumerate(names, start=1)]
+        bind_sources(self.context)
+        for question, order in (
+            ("Which files have more mice than a.md?",
+             "a1 c1 a2 b1 a3 b2 a4 c2"),
+            # The best passage of each named document stands at the top.
+            ("Which files have more mice than a.md and b.md?",
+             "a1 b1 c1 a2 c2 a3 a4 b2"),
+            ("How many mice are in a.md?", "a1 a2 a3 a4"),
+            ("How many mice are there?", " ".join(names)),
+        ):
+            with self.subTest(question=question):
+                services, _ = resolved_search_sources(
+                    ToolRequest(question, question), self.context)
+                self.assertEqual(
+                    [item.chunk.identifier
+                     for item in services.rank("mice")], order.split())
+
+    def test_files_of_a_search_in_its_plan(self) -> None:
+        for question, text in (
+            ("How many mice are there?", "All 4 indexed files"),
+            ("Do extra.md and b.md agree with our results?",
+             "All 4 indexed files, extra.md, b.md first"),
+        ):
+            with self.subTest(question=question):
+                services, decision = resolved_search_sources(
+                    ToolRequest(question, question), self.context)
+                self.assertEqual(
+                    searched_files(len(services.chunks), decision), text)
 
     def test_policy_of_the_tool(self) -> None:
         policy = SourcePolicy(purpose="lookup")

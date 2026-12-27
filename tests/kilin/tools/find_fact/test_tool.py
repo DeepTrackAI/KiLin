@@ -160,6 +160,32 @@ class TestFindFact(unittest.TestCase):
                               context.write.call_args.args[1])
                 self.assertEqual([e["citation"] for e in result.evidence], [1])
 
+    def test_named_paper_and_the_others(self) -> None:
+        """The named paper is read first, so a limit does not leave it out."""
+
+        passages = [
+            chunk("a", "Study A used 20 degrees.", path="a.md"),
+            chunk("b", "Study B used 30 degrees.", path="b.md"),
+        ]
+        for question, scope, first in (
+            ("Which papers give a higher temperature than b.md?",
+             "All 2 indexed files, b.md first", "Study B"),
+            ("Which temperatures do a.md and b.md give?",
+             "a.md, b.md (named in the question)", "Study A"),
+        ):
+            with self.subTest(question=question):
+                context = _quick_context(passages, [])
+                context.confirm.return_value = PLAN_CHOICE_CONTINUE
+                context.ask_model = Mock(return_value="- 30 degrees [1]")
+                context.write.return_value = "None [1]."
+                result = tool.run(
+                    tool.FactSettings(max_model_calls=1),
+                    ToolRequest(question, question), context,
+                )
+                self.assertEqual(result.summary["plan"]["scope"], scope)
+                context.ask_model.assert_called_once()
+                self.assertIn(first, context.ask_model.call_args.args[1])
+
     def test_only_the_answer_receives_project_instructions(self) -> None:
         """Take notes without them; compose only the final answer."""
 

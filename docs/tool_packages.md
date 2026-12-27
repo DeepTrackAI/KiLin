@@ -129,17 +129,23 @@ and document them itself. See
 `scan_and_list`, `batch_classify`, `find_passages` and `find_fact` settle which
 files they read before they read anything:
 
-- A question that names files, or points back to them, reads only these.
+- A question that names files, or points back to them, reads only these. If it
+  needs others too, such as "Which papers give a higher temperature than A?" and
+  "List the mentions of dye in A and in the other studies", the next two rules
+  hold, and the named files are read first. KíLín tells this in the same way as
+  for an ordinary answer; see
+  [Named documents and the rest of the project](retrieval_pipeline.md#named-documents-and-the-rest-of-the-project).
 - A question about papers ("which papers use …") reads the documents that stand
   on their own: no supplements and other linked files, no old versions, no
   bibliographies.
 - Any other question reads every selected file, with all of these.
 
-A file that the question names and that cannot be used stops the search. It
-never widens to other files. Selected files without searchable text, such as a
-scanned PDF without text recognition, are named in the answer: that nothing was
-found in them means nothing. No other linked file is added, except by the
-relations in the settings of `find_fact`.
+"First" means that a limit leaves out the other files before the named ones,
+and that a quick answer has passages of both. A file that the question names
+and that cannot be used stops the search. Selected files without searchable
+text, such as a scanned PDF without text recognition, are named in the answer:
+that nothing was found in them means nothing. No other linked file is added,
+except by the relations in the settings of `find_fact`.
 
 ### Roles and linked files
 

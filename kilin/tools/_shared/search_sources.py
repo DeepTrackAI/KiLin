@@ -1,10 +1,11 @@
 """Resolve physical or documentary scope for exhaustive search tools.
 
 A request about papers searches the documents of their own; one about files
-searches every selected file, with supplements and bibliographies. The files
-are determined before any passage is ranked or scanned. A file that the
-request names and that cannot be used stops the search; it never widens to
-other files.
+searches every selected file, with supplements and bibliographies. A request
+that names files searches these, or if it needs others too, such as "Which
+papers give a higher temperature than A?", all of them, the named ones first.
+The files are determined before any passage is ranked or scanned. A file that
+the request names and that cannot be used stops the search.
 
 Key Features
 ------------
@@ -19,6 +20,7 @@ Module Structure
 - ``resolve_tool_documents`` and ``record_resolution``: which documents a
   request means, and the record of this decision.
 - ``resolved_search_sources``: resolve a request, then bind its scope.
+- ``searched_files``: name the files of a search in its plan.
 - ``search_policies``: policies that read permitted linked files too.
 - ``linked_parents``: name the files that linked members belong to.
 - ``unindexed_sources``: list selected members lacking original passages.
@@ -33,15 +35,19 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from itertools import zip_longest
 from pathlib import Path
 
 from kilin._document_resolution import DocumentResolution, resolve_documents
+from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.source_eligibility import paper_request
 from kilin.source_views import SourcePolicy, SourceView
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
+from .planning import all_of
 
 __all__ = [
     "discover_documents",
@@ -50,6 +56,7 @@ __all__ = [
     "resolve_tool_documents",
     "resolved_search_sources",
     "search_policies",
+    "searched_files",
     "unindexed_sources",
 ]
 
@@ -107,7 +114,7 @@ def record_resolution(
 
 def resolve_tool_documents(
     request: ToolRequest, context: ToolContext, policy: SourcePolicy,
-    *, route: bool = True,
+    *, route: bool = True, widen: bool = False,
 ) -> DocumentResolution:
     """Apply the shared documentary resolver under the tool's policy.
 
@@ -122,6 +129,10 @@ def resolve_tool_documents(
     route: bool, optional
         Whether the router model may decide if a follow-up is about the
         documents of an earlier turn. Defaults to ``True``.
+    widen: bool, optional
+        Whether a request that names documents and needs others too means the
+        whole project, the named ones first. Defaults to ``False``, for tools
+        that read the named documents themselves.
 
     Returns
     -------
@@ -134,7 +145,7 @@ def resolve_tool_documents(
     return resolve_documents(
         request, context.ask_router, known,
         selected=view.operation.inventory.selected, eligible=view.targets,
-        cards=cards, allow_revision=False, route=route,
+        cards=cards, allow_revision=False, route=route, widen=widen,
     )
 
 
@@ -204,7 +215,8 @@ def resolved_search_sources(
         Accepted operation host.
     policy: SourcePolicy | None, optional
         Explicit scope policy. By default, distinguish paper requests
-        from physical lookups.
+        from physical lookups, and search the whole project if the request
+        needs more than the documents that it names.
     related: tuple[str, ...], optional
         Relations whose directly linked files are read with the documents
         in scope. Ignored with an explicit policy. Defaults to none.
@@ -212,7 +224,9 @@ def resolved_search_sources(
     Returns
     -------
     tuple[ToolSourceServices, DocumentResolution]
-        Authorized services and the decision that selected their scope.
+        Authorized services and the decision that selected their scope. If
+        the whole project is searched, the passages of the named documents
+        come first.
 
     Notes
     -----
@@ -227,7 +241,9 @@ def resolved_search_sources(
     by_wording = policy is None
     if by_wording:
         policy = documents if paper_request(request.question) else lookup
-    decision = resolve_tool_documents(request, context, policy)
+    decision = resolve_tool_documents(
+        request, context, policy, widen=by_wording,
+    )
     record_resolution(context, decision)
     scope = decision.scope()
     if (by_wording and policy is lookup and related
@@ -239,7 +255,93 @@ def resolved_search_sources(
                              for path in scope.paths)
             else SourcePolicy(purpose="lookup")
         )
-    return require_source_services(context, policy, scope), decision
+    services = require_source_services(context, policy, scope)
+    if by_wording and scope.mode == "preferred":
+        services = _named_first(services, scope.paths)
+    return services, decision
+
+
+def _named_first(
+    services: ToolSourceServices, paths: Sequence[Path],
+) -> ToolSourceServices:
+    """Put the passages of the named documents in front of all others.
+
+    Reading in parts begins with them, so they are read even if a limit does
+    not allow to read everything. In a ranking, the best passage of each named
+    document comes first, and then one of the others and one of theirs in
+    turns, so a quick answer from the first ones has both.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        Services for the whole project.
+    paths: Sequence[pathlib.Path]
+        The named documents.
+
+    Returns
+    -------
+    ToolSourceServices
+        The same services with their passages in this order.
+
+    """
+
+    named = {path.as_posix() for path in paths}
+
+    def rank(text: str) -> list[HybridResult]:
+        """Rank all passages for a text, and mix them in this way.
+
+        Parameters
+        ----------
+        text: str
+            The text.
+
+        Returns
+        -------
+        list[HybridResult]
+            The passages.
+
+        """
+
+        own: list[HybridResult] = []
+        others: list[HybridResult] = []
+        for item in services.rank(text):
+            (own if item.chunk.path.as_posix() in named
+             else others).append(item)
+        best = {item.chunk.path: item for item in reversed(own)}
+        own.sort(key=lambda item: item is not best[item.chunk.path])
+        first = len(best)
+        return own[:first] + [
+            item for pair in zip_longest(others, own[first:]) for item in pair
+            if item is not None
+        ]
+
+    return replace(services, rank=rank, chunks=tuple(sorted(
+        services.chunks,
+        key=lambda chunk: chunk.path.as_posix() not in named,
+    )))
+
+
+def searched_files(number: int, decision: DocumentResolution) -> str:
+    """Name the files of a search in its plan, if it is not only for some.
+
+    Parameters
+    ----------
+    number: int
+        How many files are searched.
+    decision: DocumentResolution
+        The decision about the documents that the request means.
+
+    Returns
+    -------
+    str
+        "All 15 indexed files", or "All 15 indexed files, paper.pdf first".
+
+    """
+
+    text = all_of(number, "indexed file").capitalize()
+    if decision.status == "preferred":
+        text += f", {', '.join(path.name for path in decision.paths)} first"
+    return text
 
 
 def unindexed_sources(services: ToolSourceServices) -> tuple[Path, ...]:
