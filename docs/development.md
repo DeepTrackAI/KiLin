@@ -48,6 +48,10 @@ embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
 custom tools, an end-to-end research assistant capstone, and LLM-assisted
 plugin development.
+Their first cell calls `prepare_notebook()` from `setup/notebook.py`, which adds
+missing packages to the checkout's `.venv` with `uv sync --inexact` and the
+backend of this computer. It removes nothing, such as the desktop app or a second
+backend that was added by hand.
 Notebook examples are not a substitute for production API tests and must
 not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
