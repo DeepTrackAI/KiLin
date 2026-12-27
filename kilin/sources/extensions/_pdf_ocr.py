@@ -421,6 +421,31 @@ def _ocr_available() -> bool:
     ))
 
 
+def _ocr_starts() -> bool:
+    """Try whether pages can be recognized now.
+
+    ``_ocr_available`` looks at the versions and the models only. They are
+    the same after the repair of anything else that a package needs, such as
+    a library of the system.
+
+    Returns
+    -------
+    bool
+        True if the renderer and the recognition engine start. Both are
+        released again.
+
+    """
+
+    runtime = _OcrRuntime()
+    with _PDFIUM_LOCK:
+        try:
+            runtime.renderer()
+            runtime.recognizer()
+        except _OcrUnavailable:
+            return False
+    return True
+
+
 def _make_engine() -> RapidOCR:
     """Construct the pinned CPU engine without automatic model downloads.
 

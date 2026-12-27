@@ -380,10 +380,13 @@ concerns only that file. The page diagnostics of a project are grouped: a
 runtime that is missing is one error with all its pages; other outcomes are an
 information, a warning or an error of their page. A page where nothing was
 recognized is only an information if the document has other text and no missing
-glyphs; it can still show text, so look at it if you expected some. After
-repairing an installation, refresh the sources. If the versions and the
-checksums are the same as before, the failed result stays in the cache:
-refreshing alone does not recognize it again.
+glyphs; it can still show text, so look at it if you expected some.
+
+After repairing an installation, open the project again. If pages were not
+recognized because a package or a model did not start, KíLín tries to start it
+each time a project is opened or its sources have changed. As soon as it
+starts, these PDFs are read again. Until then they keep the text that they
+contain, and are not read each time.
 
 ### Cache of the extracted text
 

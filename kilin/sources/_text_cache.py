@@ -52,7 +52,7 @@ from kilin.sources._extraction import (
     _validate_page_records,
 )
 from kilin.sources.extensions._pdf_ocr import (
-    _ocr_available, _ocr_environment_identity,
+    _ocr_available, _ocr_environment_identity, _ocr_starts,
 )
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.sources.sources import SourceFile
@@ -401,6 +401,30 @@ def _manifest_files(manifest: Mapping[str, object]) -> Mapping:
     return files
 
 
+def _recognition_did_not_start(entry: Mapping[str, object]) -> bool:
+    """Tell whether the recognition did not start for pages of a PDF.
+
+    Parameters
+    ----------
+    entry: Mapping[str, object]
+        Validated cache entry or empty mapping for a missing entry.
+
+    Returns
+    -------
+    bool
+        True if a package or a model was missing or did not start. Other
+        failures belong to their page, and are the same the next time.
+
+    """
+
+    return any(
+        page["diagnostic"] and _classify_page_diagnostic(
+            page["diagnostic"], document_has_text=True,
+        )[0] == "environment"
+        for page in entry.get("pdf_pages", ())
+    )
+
+
 def _pdf_cache_current(
     indexes: Path, manifest: Mapping[str, object], identity: str | None,
 ) -> bool:
@@ -420,6 +444,14 @@ def _pdf_cache_current(
     bool
         False when a PDF has no compatible text, or a file of a format in
         ``_READER_VERSIONS`` no text from the current version of its reader.
+        Also False when pages can be recognized now for which the recognition
+        did not start before.
+
+    Notes
+    -----
+    In the last case the text of these PDFs is taken out of the cache, so
+    that they are read again. As long as the recognition does not start, they
+    keep their text, and are not read each time.
 
     """
 
@@ -430,6 +462,14 @@ def _pdf_cache_current(
     if not pdfs and not versioned:
         return True
     entries = _read_text_cache(indexes)
+    failed = {name for name in pdfs
+              if _recognition_did_not_start(entries.get(name, {}))}
+    if failed and _ocr_starts():
+        _write_text_cache(indexes, {
+            name: entry for name, entry in entries.items()
+            if name not in failed
+        })
+        return False
     return versioned <= entries.keys() and all(_cache_entry_matches(
         entries.get(name, {}), files[name].get("sha256"),
         pdf_identity=identity, require_pages=True,

@@ -282,6 +282,20 @@ class TestBatchOcrRuntime(unittest.TestCase):
         self.assertEqual(len(attempts), 3)
         progress.assert_not_called()
 
+    def test_a_trial_needs_the_renderer_and_the_engine(self):
+        no_renderer = patch.object(
+            _pdf_ocr._OcrRuntime, "renderer",
+            side_effect=_pdf_ocr._OcrUnavailable("No renderer"))
+        renderer = patch.object(_pdf_ocr._OcrRuntime, "renderer")
+        for drawing, engine, expected in (
+            (renderer, None, True),
+            (renderer, OSError("No system library"), False),
+            (no_renderer, None, False),
+        ):
+            with (self.subTest(expected=expected, engine=engine), drawing,
+                  patch.object(_pdf_ocr, "_make_engine", side_effect=engine)):
+                self.assertEqual(_pdf_ocr._ocr_starts(), expected)
+
     def test_native_pages_never_initialize_runtime(self):
         native = "Native text sufficient to avoid visual assessment."
         with (
