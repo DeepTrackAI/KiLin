@@ -20,23 +20,28 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestErrorInThePage(PageFixture):
+
+    def test_error_goes_when_a_project_or_a_chat_opens(self) -> None:
+        self.page(r"""
+for (const event of ["opened", "conversation_opened"]) {
+  send("error", { message: "Missing workspace folder." });
+  assert.ok(shown("error"));
+  assert.match(text("error"), /Missing workspace folder/);
+  send(event, E.opened);
+  assert.equal(shown("error"), false, event);
+}
+""")
+
+
 class TestErrorBannerFrontend(unittest.TestCase):
     """Hide an error once it no longer applies."""
-
-    def test_opened_events_clear_the_error(self):
-        """Opening a project or a conversation calls clearError."""
-
-        source = _APP.read_text(encoding="utf-8")
-        for event in ("opened", "conversation_opened"):
-            with self.subTest(event=event):
-                start = source.index(f'data.event === "{event}"')
-                end = source.index("} else if (data.event", start)
-                self.assertIn("clearError();", source[start:end])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_clear_error_keeps_newer_status_text(self):

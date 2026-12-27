@@ -205,14 +205,14 @@ class TestProjectTraceLogger(unittest.TestCase):
                 logger = self._logger(name, scope=scope)
                 # A checkpoint: the project trace is written at once.
                 logger.emit("session.ready", component="tests")
-                before = logger.readable_path.read_bytes()
+                before = logger.output_path.read_bytes()
                 with patch.object(
                     logger, "_write_readable_trace",
                     wraps=logger._write_readable_trace,
                 ) as write:
                     logger.flush()
                     write.assert_not_called()
-                self.assertEqual(logger.readable_path.read_bytes(), before)
+                self.assertEqual(logger.output_path.read_bytes(), before)
 
     def test_flush_publishes_buffered_events_only_once(self):
         """Retain throttled diagnostics without a later redundant write."""
@@ -239,14 +239,14 @@ class TestProjectTraceLogger(unittest.TestCase):
                 self.assertEqual(self._numbers(name), before)
                 logger.flush()
                 self.assertEqual(len(self._numbers(name)), len(before) + 2)
-                after = logger.readable_path.read_bytes()
+                after = logger.output_path.read_bytes()
                 with patch.object(
                     logger, "_write_readable_trace",
                     wraps=logger._write_readable_trace,
                 ) as write:
                     logger.flush()
                     write.assert_not_called()
-                self.assertEqual(logger.readable_path.read_bytes(), after)
+                self.assertEqual(logger.output_path.read_bytes(), after)
 
     def test_checkpoint_publishes_pending_events(self):
         """A successful checkpoint leaves no additional flush work."""
@@ -262,14 +262,14 @@ class TestProjectTraceLogger(unittest.TestCase):
             )
         logger.update_conversation(conversation_metadata(name="Saved"))
         self.assertEqual(len(self._numbers("conversation_c.json")), 2)
-        before = logger.readable_path.read_bytes()
+        before = logger.output_path.read_bytes()
         with patch.object(
             logger, "_write_readable_trace",
             wraps=logger._write_readable_trace,
         ) as write:
             logger.flush()
             write.assert_not_called()
-        self.assertEqual(logger.readable_path.read_bytes(), before)
+        self.assertEqual(logger.output_path.read_bytes(), before)
 
     def test_archive_does_not_duplicate_project_numbers(self):
         """Keep original event ownership when resetting a trace."""

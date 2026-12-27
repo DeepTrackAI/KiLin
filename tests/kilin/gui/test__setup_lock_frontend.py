@@ -19,40 +19,45 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestSetupInThePage(PageFixture):
+
+    def test_new_project_waits_for_the_setup(self) -> None:
+        """Projects that exist already open before it is finished."""
+
+        self.page(r"""
+send("settings", E.settings);
+send("projects", { projects: [{ name: "Mine", project: "/projects/Mine",
+  type_id: "writing", available: true }] });
+const readiness = { backend: "torch", environment_ready: true,
+  required_models: ["a/b"], cached_models: [], replacements: {},
+  folder_confirmed: true, projects_folder: "/projects", terms: "Terms",
+  terms_version: "1", terms_accepted: true };
+send("readiness", { ...readiness, ready: false, missing_models: ["a/b"] });
+// Settings show what is missing.
+assert.ok(shown("models-panel") && at("first-run-setup").open);
+click("close-models");
+assert.ok(at("open").disabled);
+at("project-form").requestSubmit();
+settle();
+assert.deepEqual(asked("openProject"), []);
+assert.ok(shown("models-panel"));
+assert.match(text("model-download-status"), /Finish KíLín setup/);
+click("close-models");
+click(at("saved-projects").querySelector("button"));
+assert.deepEqual(asked("resumeProject"), [["/projects/Mine"]]);
+setBusy(false);
+send("readiness", { ...readiness, ready: true, missing_models: [] });
+assert.equal(at("open").disabled, false);
+""")
+
+
 class TestSetupLockFrontend(unittest.TestCase):
     """Keep new-project setup separate from saved-project access."""
-
-    def test_setup_guards_project_opening(self):
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        submit = source[source.index(
-            'byId("project-form").addEventListener("submit"'
-        ):]
-        self.assertIn(
-            "if (busy || !bridge || needsNewProjectSetup()) return;",
-            submit[: submit.index("\n});\n")],
-        )
-        self.assertEqual(
-            source.count("needsNewProjectSetup()) return;"), 1
-        )
-        self.assertNotIn(
-            "needsNewProjectSetup()",
-            extract_function(source, "renderSavedProjects"),
-        )
-        self.assertNotIn(
-            "needsNewProjectSetup()",
-            extract_function(source, "renderSidebarProjects"),
-        )
-        self.assertIn(
-            'byId("open").disabled = value || !bridge || !kilinReady;',
-            extract_function(source, "setBusy"),
-        )
-        self.assertIn(
-            "showSetupLock();", extract_function(source, "setBusy")
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_settings_stay_on_setup_until_it_is_done(self):

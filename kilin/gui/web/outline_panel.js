@@ -15,7 +15,13 @@ const OUTLINE_QUESTION_LENGTH = 300;
 // Milliseconds that the pointer rests on a line before its box opens.
 const OUTLINE_HOVER_DELAY = 400;
 
-/** Count things in words, such as "1 topic" or "3 topics". Also for the overview. */
+/**
+ * Count things in words, such as "1 topic" or "3 topics". Also for the overview.
+ *
+ * @param number How many there are.
+ * @param one The word for one of them.
+ * @returns Number and word.
+ */
 function outlineCount(number, one) {
   return `${number} ${one}${number === 1 ? "" : "s"}`;
 }

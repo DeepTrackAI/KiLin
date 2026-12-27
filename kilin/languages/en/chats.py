@@ -1,7 +1,8 @@
-"""Describe chats in English: their outline, and what was said in them.
+"""Describe chats in English: title, outline, and what was said in them.
 
 Key Features
 ------------
+- Title of a chat, from the reply of the model or from the first question.
 - Questions among the messages, for the outline.
 - Answers that say that the documents do not state something.
 - Words with an "s" at their end, and words that nearly every turn has.
@@ -24,7 +25,24 @@ from __future__ import annotations
 import re
 from typing import Final
 
-__all__ = ["ASKS", "NOT_STATED", "ONE_WITH_S", "SMALL"]
+__all__ = [
+    "ABOUT_ME", "ASKS", "HELP_ME", "NOT_STATED", "ONE_WITH_S", "SMALL",
+    "TITLE_LABEL", "UNDERSTANDING", "WHAT_IS",
+]
+
+# A model that was asked for a title can write "Title: Random forests".
+TITLE_LABEL: Final[re.Pattern[str]] = re.compile(r"^title\s*:\s*", re.I)
+# A title names the topic, not the request: "Help me understand random forests"
+# becomes "Understanding random forests".
+HELP_ME: Final[re.Pattern[str]] = re.compile(
+    r"^help me understand\s+(?P<topic>.+)", re.I)
+# A question that becomes such a title too: "What are random forests".
+WHAT_IS: Final[re.Pattern[str]] = re.compile(
+    r"^what (?:is|are)\s+(?P<topic>.+)", re.I)
+UNDERSTANDING: Final[str] = "Understanding {topic}"
+# A title that took the user for the topic: "Understanding me and forests".
+ABOUT_ME: Final[re.Pattern[str]] = re.compile(
+    r"\bunderstand(?:ing)? me\b", re.I)
 
 # A message that asks something: with a question mark, or one of these words at
 # its beginning.

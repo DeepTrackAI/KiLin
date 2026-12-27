@@ -45,6 +45,7 @@ from pathlib import Path
 import sys
 from typing import Final, TYPE_CHECKING
 
+from ._experiment_files import RECIPE
 from .baseline import Baseline
 from .recorded_contracts import AnswerRules, check_recorded_contracts
 from .source_contracts import SourceRules, check_source_recording
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
 __all__ = ["Suite", "load_suite"]
 
 _FILE: Final[str] = "suite.py"
-_RECIPE: Final[str] = "_generator.ipynb"
 
 
 @dataclass(frozen=True)
@@ -118,8 +118,8 @@ class Suite:
 
         """
 
-        return {path.name.removesuffix(_RECIPE): path
-                for path in sorted(self.workspaces.glob(f"*{_RECIPE}"))}
+        return {path.name.removesuffix(RECIPE): path
+                for path in sorted(self.workspaces.glob(f"*{RECIPE}"))}
 
     def check_source_recording(
         self, stem: str, report: ValidationReport,

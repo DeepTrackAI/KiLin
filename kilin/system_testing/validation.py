@@ -34,7 +34,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import kilin
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
+from kilin._profile_file import parse_profile
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_format import validate_conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -53,7 +54,9 @@ from kilin.llm._preferences import (
 from kilin.repository import _manifest_files
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import (
+    file_identity, is_incidental_metadata, raise_error,
+)
 from ._plugin_provenance import plugin_observations
 from ._remembered import RememberedHistory, entry_marks
 from ._semantic_replay import validate_semantic_history
@@ -62,12 +65,11 @@ from .timeline import (
     one,
 )
 from .traces import (
-    Recording, TraceEvent, ValidationIssue, read_json, safe_path,
+    Recording, TraceEvent, ValidationIssue, _require, read_json,
 )
 
 __all__ = ["ValidationReport", "InvalidRecordingError", "validate_recording"]
 
-_PROJECT = "logs/traces/project.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +91,7 @@ class ValidationReport:
     operations: tuple[TimelineOperation, ...]
         Candidate command intervals, including unsuccessful commands. These
         are for inspection only when validation fails.
-    source_paths: tuple of str
+    source_paths: tuple[str, ...]
         Workspace-relative paths owned by recorded source imports.
 
     """
@@ -108,7 +110,14 @@ class ValidationReport:
         return not self.issues
 
     def raise_for_errors(self) -> None:
-        """Reject invalid recordings before further processing."""
+        """Reject invalid recordings before further processing.
+
+        Raises
+        ------
+        InvalidRecordingError
+            If there is a blocking issue.
+
+        """
         if not self.valid:
             raise InvalidRecordingError(self)
 
@@ -138,21 +147,6 @@ class InvalidRecordingError(ValueError):
                          f"{first.code}: {first.message}")
 
 
-def _require(condition: bool, message: str) -> None:
-    """Require a recorded invariant without relying on Python assertions.
-
-    Parameters
-    ----------
-    condition: bool
-        Checked recording invariant.
-    message: str
-        Explanation if the check fails.
-
-    """
-    if not condition:
-        raise ValueError(message)
-
-
 def _text(value: object) -> str:
     """Require a nonempty recorded string identity.
 
@@ -165,6 +159,11 @@ def _text(value: object) -> str:
     -------
     str
         Nonempty identity.
+
+    Raises
+    ------
+    ValueError
+        If this is no text, or an empty one.
 
     """
     if not isinstance(value, str) or not value:
@@ -184,6 +183,11 @@ def _strings(value: object) -> list[str]:
     -------
     list[str]
         Checked inventory in its original order.
+
+    Raises
+    ------
+    ValueError
+        If this is no list of texts, or if one is there twice.
 
     """
     if not isinstance(value, list):
@@ -289,7 +293,26 @@ def _sequence_checks(recording: Recording) -> None:
 
 @dataclass(slots=True)
 class _SourceHistory:
-    """Accumulate actual imported copies and historical content identities."""
+    """Accumulate actual imported copies and historical content identities.
+
+    Attributes
+    ----------
+    root: pathlib.Path
+        The recorded workspace.
+    files: dict[str, tuple[str, str, str]]
+        Source, kind and path in the source of each managed file.
+    origins: dict[str, tuple[str, str]]
+        Managed place and kind of each imported source.
+    hashes: dict[str, dict]
+        Recorded size and hash of each managed file.
+    batches: dict[str, TraceEvent]
+        First event of each import or synchronization.
+    completed: set[str]
+        Batches that have ended.
+    copied: dict[str, set[str]]
+        What each batch has copied.
+
+    """
 
     root: Path
     files: dict[str, tuple[str, str, str]] = field(default_factory=dict)
@@ -306,6 +329,12 @@ class _SourceHistory:
         ----------
         event: TraceEvent
             Original event whose payload may describe a source change.
+
+        Raises
+        ------
+        ValueError
+            If the event contradicts the events before it, or replaces or
+            removes a source.
 
         """
         kind, data = event.event_type, event.details
@@ -386,6 +415,11 @@ class _SourceHistory:
         batch: str
             Active preparation batch identity.
 
+        Raises
+        ------
+        ValueError
+            If the copy contradicts its batch or an earlier copy.
+
         """
         source = _text(data.get("source"))
         destination = _text(data.get("workspace_path"))
@@ -394,7 +428,7 @@ class _SourceHistory:
         _require(destination.startswith("sources/") and
                  len(destination.split("/")) == 2,
                  "Invalid managed source destination.")
-        safe_path(self.root, destination)
+        workspace_child_path(self.root, destination)
         _require(source not in self.copied[batch], "Duplicate source copy.")
         self.copied[batch].add(source)
         previous = self.origins.get(source)
@@ -422,7 +456,7 @@ class _SourceHistory:
                      "/" not in (copied + preserved)[0],
                      "Direct import must identify exactly one file.")
         for relative in copied + preserved:
-            safe_path(self.root, f"sources/{relative}")
+            workspace_child_path(self.root, f"sources/{relative}")
             path = (destination if kind == "file" else
                     f"{destination}/{relative}")
             identity = (source, kind, relative)
@@ -444,6 +478,11 @@ class _SourceHistory:
         batch: str
             Active synchronization batch identity.
 
+        Raises
+        ------
+        ValueError
+            If the file does not belong to an imported folder, or exists.
+
         """
         _require(data.get("action") == "import", "Nonadditive source sync.")
         path = _text(data.get("path"))
@@ -455,7 +494,7 @@ class _SourceHistory:
         _require(kind == "folder" and data.get("kind") == kind
                  and path == f"{destination}/{relative}",
                  "Sync destination differs from original source ownership.")
-        safe_path(self.root, path)
+        workspace_child_path(self.root, path)
         _require(path not in self.files, "Sync overwrites a recorded source.")
         self.files[path] = (original, kind, relative)
         self.copied[batch].add(path)
@@ -472,7 +511,7 @@ class _SourceHistory:
         if set(self.batches) != self.completed:
             recording.issue("batch.incomplete", "Unfinished source batch.")
         try:
-            path = safe_path(self.root, "sources.json")
+            path = workspace_child_path(self.root, "sources.json")
             if path.exists() or self.origins:
                 raw = read_json(self.root, "sources.json")
                 _require(type(raw.get("version")) is int and
@@ -499,9 +538,9 @@ class _SourceHistory:
             recording.issue("source.inventory", str(error), "sources.json")
         found = set()
         try:
-            directory = safe_path(self.root, "sources")
+            directory = workspace_child_path(self.root, "sources")
             _require(directory.is_dir(), "Missing managed source directory.")
-            for parent, dirs, files in os.walk(directory, onerror=_raise_os):
+            for parent, dirs, files in os.walk(directory, onerror=raise_error):
                 dirs.sort()
                 for name in sorted(dirs + files):
                     path = Path(parent) / name
@@ -527,51 +566,50 @@ class _SourceHistory:
             recording.issue("source.discovery", str(error), "sources")
         for relative in sorted(self.files):
             try:
-                path = safe_path(self.root, relative)
+                path = workspace_child_path(self.root, relative)
                 _require(path.is_file(), "Missing retained source file.")
                 expected = self.hashes.get(relative)
                 _require(expected is not None,
                          "Source lacks a historical content manifest.")
-                with path.open("rb") as stream:
-                    before = os.fstat(stream.fileno())
-                    digest = sha256()
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-                    after = os.fstat(stream.fileno())
-                fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns",
-                          "st_ctime_ns")
-                _require(all(getattr(before, field) == getattr(after, field)
-                             for field in fields),
-                         "Source changed during inspection.")
-                _require(expected == {"sha256": digest.hexdigest(),
-                                      "size_bytes": after.st_size},
+                _require(expected == file_identity(path, relative),
                          "Retained source differs from recorded content.")
             except (OSError, ValueError) as error:
                 recording.issue("source.content", str(error), relative)
 
 
-def _raise_os(error: OSError) -> None:
-    """Propagate a failed directory traversal.
-
-    Parameters
-    ----------
-    error: OSError
-        Directory scan error.
-
-    """
-    raise error
-
-
 @dataclass(slots=True)
 class _Conversation:
-    """Reconstructed conversation identity and committed history."""
+    """Reconstructed conversation identity and committed history.
+
+    Attributes
+    ----------
+    path: str
+        Trace file, in the archive after a deletion.
+    name: str
+        Present name.
+    number: int
+        Number in the project.
+    parent: str | None
+        Conversation that it was branched from. Defaults to None.
+    origin_count: int | None
+        Number of turns that the branch began with. Defaults to None.
+    origin_checkpoint: str | None
+        Checkpoint of the parent at the branch. Defaults to None.
+    turns: list[str]
+        Identities of its turns, in their order.
+    checkpoint: str | None
+        Last committed checkpoint. Defaults to None.
+    deleted: bool
+        Whether it was archived. Defaults to False.
+
+    """
 
     path: str
     name: str
+    number: int
     parent: str | None = None
     origin_count: int | None = None
     origin_checkpoint: str | None = None
-    number: int | None = None
     turns: list[str] = field(default_factory=list)
     checkpoint: str | None = None
     deleted: bool = False
@@ -579,7 +617,30 @@ class _Conversation:
 
 @dataclass(slots=True)
 class _ConversationHistory:
-    """Check conversation and feedback history against durable final state."""
+    """Check conversation and feedback history against durable final state.
+
+    Attributes
+    ----------
+    recording: Recording
+        The recording. Issues of the final state are collected there.
+    conversations: dict[str, _Conversation]
+        What is known of each conversation.
+    questions: dict[str, str]
+        Question of each turn.
+    checkpoints: set[str]
+        All committed checkpoints.
+    ratings: dict[tuple[str, str], MessageFeedback]
+        Marks of each message, by turn and role.
+    feedback_revision: str
+        Revision of the marks after the last change.
+    remembered: RememberedHistory
+        What KíLín remembers after the last change.
+    active: str | None
+        Active conversation, None without an open project.
+    created: bool
+        Whether the project was created. Defaults to False.
+
+    """
 
     recording: Recording
     conversations: dict[str, _Conversation] = field(default_factory=dict)
@@ -603,19 +664,24 @@ class _ConversationHistory:
         data: dict
             Recorded conversation identity and lineage.
         parent: str | None, optional
-            Expected parent of a branch.
+            Conversation that it is branched from. Defaults to None.
 
         Returns
         -------
         str
             Newly registered conversation identifier.
 
+        Raises
+        ------
+        ValueError
+            If its identity, file, number or origin is not possible.
+
         """
         identifier = _text(data.get("conversation_id"))
         _require(identifier not in self.conversations,
                  "Conversation identity reused for a new record.")
         path = _text(data.get("path"))
-        safe_path(self.recording.root, path)
+        workspace_child_path(self.recording.root, path)
         _require(Path(path).parent.as_posix() == "logs/traces" and
                  Path(path).name.startswith("conversation_") and
                  path.endswith(".json"), "Invalid conversation path.")
@@ -627,11 +693,11 @@ class _ConversationHistory:
         count = data.get("origin_turn_count")
         origin = data.get("origin_checkpoint_id")
         number = data.get("number")
-        _require(number is None or type(number) is int and number > max(
-            (item.number or 0 for item in self.conversations.values()),
-            default=0), "Conversation number was given before.")
-        item = _Conversation(path, _text(data.get("name")), parent,
-                             count, origin, number)
+        _require(type(number) is int and number > max(
+            (item.number for item in self.conversations.values()),
+            default=0), "Conversation number is missing or not a new one.")
+        item = _Conversation(path, _text(data.get("name")), number, parent,
+                             count, origin)
         if parent is not None:
             ancestor = self._known(parent)
             _require(type(count) is int and 0 <= count <= len(ancestor.turns)
@@ -658,6 +724,11 @@ class _ConversationHistory:
         -------
         _Conversation
             Live reconstructed conversation.
+
+        Raises
+        ------
+        ValueError
+            If there is no such conversation, or if it was archived.
 
         """
         item = self.conversations.get(_text(identifier))
@@ -691,6 +762,11 @@ class _ConversationHistory:
         op: TimelineOperation
             Candidate recorded command, never executed by this validator.
 
+        Raises
+        ------
+        ValueError
+            If the outcome contradicts the history.
+
         """
         kind, request = op.kind, op.request
         if kind in ("create_project", "open_project"):
@@ -704,16 +780,14 @@ class _ConversationHistory:
                 self.active = None
             elif kind in QUESTION_KINDS:
                 self._question(op)
-            elif kind in ("create_conversation", "reset_conversation"):
+            elif kind == "create_conversation":
                 _require(request.get("previous_conversation_id") == previous,
                          "Creation refers to the wrong active conversation.")
-                result = one(op.events, "gui.conversation.create.result" if
-                             kind == "create_conversation" else
-                             "gui.conversation.reset.result").details
-                if kind == "create_conversation":
-                    _require(type(request.get("branch")) is bool and
-                             type(result.get("reused")) is bool,
-                             "Missing creation or reuse policy.")
+                result = one(op.events,
+                             "gui.conversation.create.result").details
+                _require(type(request.get("branch")) is bool and
+                         type(result.get("reused")) is bool,
+                         "Missing creation or reuse policy.")
                 if result.get("reused") is True:
                     _require(request.get("branch") is False and
                              not self._known(result.get("conversation_id")
@@ -869,7 +943,7 @@ class _ConversationHistory:
                  result.get("deleted_active") is (identifier == previous),
                  "Invalid deletion result.")
         archive = _text(result.get("archived_path"))
-        safe_path(self.recording.root, archive)
+        workspace_child_path(self.recording.root, archive)
         _require(Path(archive).parent.as_posix() == "logs/traces/.deleted",
                  "Invalid archive location.")
         item.path, item.deleted = archive, True
@@ -1104,6 +1178,12 @@ class _ConversationHistory:
         event: TraceEvent
             Generated title diagnostic.
 
+        Raises
+        ------
+        ValueError
+            If the name belongs to another conversation, or to one without
+            turns.
+
         """
         identifier = event.details.get("conversation_id")
         item = self._known(identifier)
@@ -1165,7 +1245,8 @@ class _ConversationHistory:
             recording.issue("conversation.missing", f"Missing {identifier}.",
                             self.conversations[identifier].path)
         try:
-            feedback = safe_path(recording.root, "memory/feedback.json")
+            feedback = workspace_child_path(recording.root,
+                                            "memory/feedback.json")
             if feedback.exists():
                 read_json(recording.root, "memory/feedback.json")
             snapshot = FeedbackStore(recording.root).load()
@@ -1207,6 +1288,11 @@ def _question_completion(op: TimelineOperation, core: TraceEvent,
         Durable checkpoint event.
     parameters: dict
         Parameters retained in the committed conversation state.
+
+    Raises
+    ------
+    ValueError
+        If the saved completion does not agree with the events.
 
     Notes
     -----
@@ -1252,6 +1338,11 @@ def _interactions(op: TimelineOperation, core: TraceEvent) -> None:
         Question with all recorded interaction events.
     core: TraceEvent
         Owning core turn start.
+
+    Raises
+    ------
+    ValueError
+        If a proposal has no decision, or if the decision does not fit.
 
     """
     pending = {}
@@ -1345,6 +1436,11 @@ def _creation_checks(op: TimelineOperation) -> None:
     op: TimelineOperation
         Recorded creation command.
 
+    Raises
+    ------
+    ValueError
+        If the recorded settings contradict each other.
+
     """
     settings = one(op.events, "gui.project.creation.settings").details
     _require(type(settings.get("operation_recording_version")) is int and
@@ -1378,6 +1474,11 @@ def _operation_checks(op: TimelineOperation) -> None:
     ----------
     op: TimelineOperation
         Supported command with its correlated diagnostics.
+
+    Raises
+    ------
+    ValueError
+        If an event that belongs to the command is missing, or does not fit.
 
     """
     kind = op.kind
@@ -1462,6 +1563,12 @@ def _llm_change(settings: dict, event: TraceEvent) -> dict:
     -------
     dict
         Independent settings snapshot after the recorded replacement.
+
+    Raises
+    ------
+    ValueError
+        If the change does not follow from the settings before it, or is not
+        supported.
 
     """
     data = event.details
@@ -1621,11 +1728,9 @@ def _configuration_checks(recording: Recording,
             recording.issue("configuration.history", str(error),
                             event.path, event.sequence)
     try:
-        profile_path = safe_path(recording.root, "profile.ini")
-        safe_path(recording.root, "sources")
-        parser = ConfigParser(interpolation=None)
-        with profile_path.open(encoding="utf-8") as stream:
-            parser.read_file(stream)
+        profile_path = workspace_child_path(recording.root, "profile.ini")
+        workspace_child_path(recording.root, "sources")
+        parser = parse_profile(profile_path.read_text(encoding="utf-8"))
         _require(parser.get("project", "source") == "sources",
                  "Reference must use its managed source directory.")
         project = _read_project(
@@ -1635,23 +1740,13 @@ def _configuration_checks(recording: Recording,
                  project.source == recording.root / "sources",
                  "Reference must use its managed source directory.")
         observed = json.loads(json.dumps(asdict(project.profile)))
-        # Historical recordings predate the PDF OCR profile field. Only
-        # disregard its fixed read-time fallback when neither the recorded
-        # profile nor the saved INI contains the setting.
-        if (profile is not None and "ocr_mode" not in profile
-                and not parser.has_option("pdf", "ocr_mode")
-                and observed.get("ocr_mode") == "auto"):
-            observed.pop("ocr_mode")
-        # The same for recordings from before projects had a seed.
-        if (profile is not None and "seed" not in profile
-                and observed.get("seed") is None):
-            observed.pop("seed")
-        _require(profile is not None and observed == profile,
+        _require(observed == profile,
                  "Saved profile differs from the last recorded profile.")
         # Explicit behavior changes are not supported during reference
         # preparation. Its revision identifies the saved overrides, not
         # current package defaults, which are allowed to evolve.
-        behavior = safe_path(recording.root, "project_behavior.json")
+        behavior = workspace_child_path(recording.root,
+                                        "project_behavior.json")
         _require(not behavior.exists() or behavior.is_file(),
                  "Invalid saved behavior file.")
         revision = sha256(behavior.read_bytes() if behavior.is_file()
@@ -1664,7 +1759,8 @@ def _configuration_checks(recording: Recording,
         _require(override_revision(read_llm_settings(recording.root)) ==
                  override_revision(configuration.get("llm_settings", {})),
                  "Saved LLM overrides differ from recorded configuration.")
-        overrides = safe_path(recording.root, "source_card_sources.json")
+        overrides = workspace_child_path(recording.root,
+                                         "source_card_sources.json")
         _require(not overrides.exists(),
                  "Per-source card overrides are not recorded replay inputs.")
     except (OSError, ValueError, TypeError, KeyError, AttributeError,
@@ -1681,6 +1777,11 @@ def _saved_settings_match(parser: ConfigParser, configuration: dict) -> None:
         Saved project profile, read without interpolation.
     configuration: dict
         Last recorded effective settings apart from the core profile.
+
+    Raises
+    ------
+    ValueError
+        If the saved profile differs from the recorded settings.
 
     """
     for backend in ("mlx", "torch"):

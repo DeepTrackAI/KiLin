@@ -20,55 +20,66 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 _STYLES = _ROOT / "kilin/gui/web/styles.css"
 
 
+class TestMessageActionsInThePage(PageFixture):
+
+    def test_every_message_has_its_row(self) -> None:
+        """Saved and new turns, under the question and under the answer."""
+
+        self.page(r"""
+send("opened", E.opened);
+enter("question", "Why not?");
+click("send");
+send("answered", { ...E.answered, turn: { ...E.answered.turn,
+  question: "Why not?", answer: "<think>So.</think>Because [2].",
+  evidence: [1, 2].map((citation) => ({ citation, location: "a.md" })) } });
+const turns = at("conversation").children;
+assert.equal(turns.length, 3);
+const texts = [];
+for (const turn of turns) {
+  assert.deepEqual(turn.children.map(
+    (part) => part.className.split(" ")[0]), ["user-message",
+    "message-actions", "answer-duration", "answer-message",
+    "message-actions"]);
+  for (const row of turn.querySelectorAll(".message-actions")) {
+    assert.deepEqual(row.children.slice(0, 2).map((item) => item.title),
+      ["Copy", "Branch from here"]);
+    assert.equal(row.querySelectorAll(".message-feedback").length, 2);
+    click(row.children[0]);
+    texts.push(...asked("copyText").flat());
+  }
+}
+// The page may not write the clipboard, so Qt does. An answer is copied
+// without its thinking and with the numbers that the page shows.
+assert.deepEqual(texts.slice(-2), ["Why not?", "Because [1]."]);
+""")
+
+    def test_branch_keeps_the_turns_up_to_the_message(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+const branch = (turn, row) => at("conversation").children[turn]
+  .querySelectorAll(".message-branch")[row];
+for (const [turn, row, method, kept] of [
+  [0, 0, "newConversation", []], [0, 1, "branchConversation", [1]],
+  [1, 0, "branchConversation", [1]], [1, 1, "branchConversation", [2]],
+]) {
+  click(branch(turn, row));
+  assert.deepEqual(asked(method), [kept]);
+  // Nothing else can be branched meanwhile.
+  assert.ok(busy && branch(0, 0).disabled);
+  setBusy(false);
+}
+""")
+
+
 class TestMessageActionsFrontend(unittest.TestCase):
     """Copy a message or see when it was sent."""
-
-    def test_every_answered_turn_gets_the_row(self):
-        """Saved and newly answered turns, under question and answer."""
-
-        source = _APP.read_text(encoding="utf-8")
-        self.assertIn(
-            "addMessageActions(item, turn);", _function(source, "addTurn")
-        )
-        self.assertIn(
-            "addMessageActions(current.item, turn);",
-            _function(source, "completePendingTurn"),
-        )
-        actions = _function(source, "addMessageActions")
-        self.assertIn("question.after(row);", actions)
-        self.assertIn(
-            'messageActions(answerCopyText(turn), turn.timestamp, "answer",',
-            actions,
-        )
-        self.assertIn('appendFeedbackActions(row, turn, "assistant");',
-                      actions)
-        self.assertIn('appendFeedbackActions(row, turn, "user");',
-                      actions)
-        self.assertIn('answer.after(row);', actions)
-
-    def test_every_message_can_be_branched_from(self):
-        """Branch from here sits in each row; the composer has none."""
-
-        source = _APP.read_text(encoding="utf-8")
-        row = _function(source, "messageActions")
-        self.assertIn('branch.title = "Branch from here";', row)
-        self.assertIn("row.append(copy, branch);", row)
-        actions = _function(source, "addMessageActions")
-        self.assertIn("branchFromMessage(item, false, asked)", actions)
-        self.assertIn('branchFromMessage(item, true, "")', actions)
-        # Busy KíLín disables every row's Branch button.
-        self.assertIn(".message-branch", _function(source, "setBusy"))
-        page = (_ROOT / "kilin/gui/web/index.html").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("branch-chat", page)
-        self.assertNotIn("branch-chat", source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_branch_keeps_turns_up_to_the_message(self):
@@ -147,9 +158,11 @@ busy = false;
 branchFromMessage(third, false, "Which?");
 busy = false;
 assert.deepEqual(sent.splice(3), [3, 4, 2]);
-// New chat on a chat with no turns stays there: no new file.
+// New chat on a chat with no turns stays there: no new file, and what is
+// typed already stays as well.
 shown = [];
-openEmptyChat("Again");
+box.value = "Again";
+openEmptyChat("");
 assert.deepEqual(sent, [2, 1, "new"]);
 assert.equal(box.value, "Again");
 console.log("branch from message passed");
@@ -157,16 +170,6 @@ console.log("branch from message passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("branch from message passed", result.stdout)
-
-    def test_copy_uses_qt_in_the_app(self):
-        """Qt WebEngine blocks the page's clipboard; the bridge copies."""
-
-        source = _APP.read_text(encoding="utf-8")
-        copy = _function(source, "copyToClipboard")
-        self.assertLess(
-            copy.index("bridge.copyText(text);"),
-            copy.index("navigator.clipboard"),
-        )
 
     def test_row_shows_on_hover_and_focus(self):
         """Hidden until the message is hovered or the row has focus."""

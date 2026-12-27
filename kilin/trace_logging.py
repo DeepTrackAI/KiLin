@@ -357,8 +357,6 @@ class TraceLogger:
     output_path: pathlib.Path
         Resolved JSON output path, potentially an explicitly reused
         conversation file.
-    readable_path: pathlib.Path
-        Alias of output_path; there is no separate readable-output file.
     trace_id: str
         Random correlation identifier for the current logger instance.
     scope: str
@@ -529,7 +527,6 @@ class TraceLogger:
             exist_ok=True,
             mode=0o700,
         )
-        self.readable_path = self.output_path
         self._file_lock = ConversationFileLock(self.output_path)
         if scope == "conversation":
             self._file_lock.acquire()
@@ -754,7 +751,7 @@ class TraceLogger:
             # Snapshot references must follow publication order as well as
             # project-wide allocation order.
             publication = (
-                project_trace_publication(self.readable_path)
+                project_trace_publication(self.output_path)
                 if self.scope == "project"
                 and (normalized_event_type == CONFIGURATION_EVENT
                      or normalized_event_type in SOURCE_SNAPSHOT_FIELDS
@@ -1368,7 +1365,7 @@ class TraceLogger:
         if self.scope == "project":
             if publish_project is None:
                 write_project_trace(
-                    self.readable_path, self.trace_id, current_sessions,
+                    self.output_path, self.trace_id, current_sessions,
                     metadata,
                 )
             else:
@@ -1416,7 +1413,7 @@ class TraceLogger:
         )
         payload = {**metadata, "sessions": sessions}
         content = trace_json_dumps(payload) + "\n"
-        atomic_write_text(self.readable_path, content)
+        atomic_write_text(self.output_path, content)
         self._pending_events = False
 
     def _readable_event(
@@ -1559,7 +1556,6 @@ class NullTraceLogger:
     include_token_ids = False
     include_embedding_vectors = False
     output_path = None
-    readable_path = None
     trace_id = "trace_disabled"
 
     def new_id(self, prefix: str) -> str:

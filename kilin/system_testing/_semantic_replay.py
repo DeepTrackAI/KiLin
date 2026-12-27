@@ -11,6 +11,7 @@ Module Structure
 - ``validate_semantic_history`` checks the current recording protocol.
 - ``semantic_observations`` and ``compare_semantics`` describe differences.
 - ``semantic_request`` isolates portable explicit command inputs.
+- The other functions are steps of these.
 
 Examples
 --------
@@ -25,6 +26,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
+from kilin._paths import workspace_child_path
 from kilin._source_manifest import (
     SourceManifest, canonical_path, parse_manifest,
 )
@@ -37,11 +39,12 @@ from kilin.source_manifest import (
 from .timeline import (
     QUESTION_KINDS, _historical_directory, _opening_directory,
 )
-from .traces import safe_path
+from .traces import PROJECT_TRACE, Recording, _require
 
 if TYPE_CHECKING:
+    from pathlib import PurePath
+
     from .timeline import TimelineOperation
-    from .traces import Recording
 
 __all__ = []
 
@@ -49,7 +52,6 @@ PREFIX = "gui.source_organization."
 OBSERVED = PREFIX + "observed"
 COMMITTED = "source_organization.committed"
 RECONCILED = "source_organization.reconciled"
-PROJECT_TRACE = "logs/traces/project.json"
 _OPERATIONS = {
     "inspect": set(), "initialize": set(), "reconcile": set(),
     "apply": {"preview_id"},
@@ -57,21 +59,6 @@ _OPERATIONS = {
                 "adopt_type_defaults", "role_mapping", "relation_mapping",
                 "adopt_detector_versions"},
 }
-
-
-def _require(condition: bool, message: str) -> None:
-    """Reject an incomplete or inconsistent semantic observation.
-
-    Parameters
-    ----------
-    condition: bool
-        Required invariant.
-    message: str
-        Diagnostic for a violated invariant.
-
-    """
-    if not condition:
-        raise ValueError(message)
 
 
 def _snapshot(data: dict) -> SourceManifestSnapshot:
@@ -87,6 +74,12 @@ def _snapshot(data: dict) -> SourceManifestSnapshot:
     SourceManifestSnapshot
         Validated managed state and canonical SHA-256 digest.
 
+    Raises
+    ------
+    ValueError
+        If the state is not valid, or if its revision or its hash is another
+        one.
+
     """
     state = parse_manifest(data["source_organization"])
     digest = sha256(_serialize(state).encode("utf-8")).hexdigest()
@@ -94,9 +87,6 @@ def _snapshot(data: dict) -> SourceManifestSnapshot:
              data["revision"] == state.revision and
              data.get("sha256") == digest,
              "Semantic source identity does not match canonical state.")
-    _require(state.source_root.base == "project" and
-             state.source_root.path == "sources",
-             "Semantic source root is not the managed directory.")
     return SourceManifestSnapshot(state, digest)
 
 
@@ -110,18 +100,23 @@ def _inspection(data: dict, state: SourceManifestSnapshot,
         Recorded inspection or flattened lifecycle observation.
     state: SourceManifestSnapshot
         Accepted state at this chronological boundary.
-    indexed: set of str or None, optional
-        Physical inventory, when an index checkpoint already exists.
+    indexed: set[str] | None, optional
+        Files of the last index checkpoint. Defaults to None, for no comparison
+        with it.
 
     Returns
     -------
-    set of str
+    set[str]
         Selected physical relative paths.
 
+    Raises
+    ------
+    ValueError
+        If the observation differs from the accepted state, or its selection
+        from the index.
+
     """
-    _require(_snapshot(data) == state and data.get("binding_matches") is True
-             and data.get("source_root") == {
-                 "base": "project", "path": "sources"},
+    _require(_snapshot(data) == state,
              "Semantic observation differs from accepted state.")
     selected = data["selected"]
     _require(isinstance(selected, list) and
@@ -135,7 +130,7 @@ def _inspection(data: dict, state: SourceManifestSnapshot,
     return selected
 
 
-def _command(op: TimelineOperation, project: object) -> tuple[dict, dict]:
+def _command(op: TimelineOperation, project: PurePath) -> tuple[dict, dict]:
     """Validate the recorded command envelope and terminal correlation.
 
     Parameters
@@ -147,8 +142,14 @@ def _command(op: TimelineOperation, project: object) -> tuple[dict, dict]:
 
     Returns
     -------
-    tuple of dict
+    tuple[dict, dict]
         Request marker and completed outcome.
+
+    Raises
+    ------
+    ValueError
+        If request and outcome do not belong together, or if the command
+        failed.
 
     """
     start, end = op.events[0], op.events[-1]
@@ -186,6 +187,11 @@ def _validate_preview(request: dict, result: dict,
     state: SourceManifestSnapshot
         State before the read-only preview.
 
+    Raises
+    ------
+    ValueError
+        If the preview does not belong to the accepted state.
+
     """
     _require(type(request.get("revision")) is int and
              request["revision"] == state.manifest.revision and
@@ -214,12 +220,17 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
         Previously accepted state.
     after: SourceManifest
         Candidate recorded result.
-    selected: list of str
+    selected: list[str]
         Historically selected physical paths, not current disk discovery.
     request: dict
         Explicit preview inputs, or an empty reconciliation request.
     discovery: dict
         Recorded automatic additions and removals after explicit edits.
+
+    Raises
+    ------
+    ValueError
+        If the new state has a change that nobody asked for.
 
     Notes
     -----
@@ -270,9 +281,8 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
     elif detectors:
         candidate = replace(candidate, organization=new)
     candidate = _propose(candidate, tuple(sorted(selected)),
-                         before.source_root, _edits(request.get("edits", [])))
-    _require(candidate.source_root == after.source_root and
-             set(candidate.files) == set(after.files) and
+                         _edits(request.get("edits", [])))
+    _require(set(candidate.files) == set(after.files) and
              set(candidate.unresolved) == set(after.unresolved) and
              set(candidate.suppressed_automatic) ==
              set(after.suppressed_automatic) and
@@ -304,7 +314,7 @@ def validate_semantic_history(recording: Recording,
     ----------
     recording: Recording
         Offline, closed reference workspace.
-    operations: tuple of TimelineOperation
+    operations: tuple[TimelineOperation, ...]
         Reconstructed chronological command intervals.
 
     Notes
@@ -510,8 +520,8 @@ def validate_semantic_history(recording: Recording,
                          "index checkpoint or command boundary.")
         _require(state is not None and selected == indexed,
                  "Semantic history has no final physical index checkpoint.")
-        saved = _read_manifest_file(safe_path(recording.root,
-                                              SOURCE_MANIFEST_FILE))
+        saved = _read_manifest_file(workspace_child_path(recording.root,
+                                                         SOURCE_MANIFEST_FILE))
         _require(saved == state,
                  "Saved source organization differs from recorded history.")
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
@@ -579,7 +589,7 @@ def semantic_observations(op: TimelineOperation) -> list[dict]:
 
     Returns
     -------
-    list of dict
+    list[dict]
         Ordered observations with event identity and portable state.
 
     """
@@ -635,11 +645,11 @@ def compare_semantics(original: TimelineOperation,
 
     Returns
     -------
-    list of dict
+    list[dict]
         Paired observations, explicitly unknown if one is unavailable.
 
     """
-    def group(op):
+    def group(op: TimelineOperation) -> dict:
         """Assign occurrence numbers within each semantic event type.
 
         Parameters

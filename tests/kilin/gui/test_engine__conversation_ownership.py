@@ -59,40 +59,22 @@ class TestGUIConversationOwnership(unittest.TestCase):
         self.engine.session = self.session
         self.addCleanup(self.engine._close_traces)
 
-    def test_locked_target_preserves_previous_live_trace(self) -> None:
-        """Leave the active session untouched if the target is occupied."""
-
-        target_path = self.store.state_path(self.target)
-        old_path = self.store.state_path(self.previous)
-        with ConversationFileLock(target_path):
-            with self.assertRaises(ConversationLockedError):
-                self.engine._switch_conversation(self.target)
-            self.assertIs(
-                self.engine.conversation_trace, self.previous_trace
-            )
-            self.assertIs(
-                self.engine.active_conversation, self.previous
-            )
-            self.assertTrue(self.previous_trace._file_lock.holds(old_path))
-            self.session.switch_conversation.assert_not_called()
-
-    def test_failed_selection_restores_store_active_identifier(
-        self,
-    ) -> None:
-        """Do not leave the GUI store pointing at a locked target."""
-
+    def test_chat_that_is_in_use_leaves_the_open_one_as_it_is(self) -> None:
         self.store.select(self.previous.conversation_id)
         target_path = self.store.state_path(self.target)
+        old_path = self.store.state_path(self.previous)
         with ConversationFileLock(target_path), patch.object(
             self.engine, "_report_error"
         ) as reported:
             self.engine.select_conversation(self.target.conversation_id)
+            self.assertTrue(self.previous_trace._file_lock.holds(old_path))
         reported.assert_called_once()
+        self.assertIsInstance(reported.call_args.args[1],
+                              ConversationLockedError)
         self.assertEqual(self.store.active(), self.previous)
-        self.assertIs(
-            self.engine.active_conversation, self.previous
-        )
+        self.assertIs(self.engine.active_conversation, self.previous)
         self.assertIs(self.engine.conversation_trace, self.previous_trace)
+        self.session.switch_conversation.assert_not_called()
 
     def test_failed_new_chat_restores_previous_store_selection(
         self,

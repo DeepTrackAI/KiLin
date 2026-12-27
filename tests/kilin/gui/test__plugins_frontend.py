@@ -6,8 +6,10 @@
 
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
+
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -115,18 +117,37 @@ const allText = (node) =>
 '''
 
 
+class TestPluginsInThePage(PageFixture):
+
+    def test_plugins_are_managed_without_a_project(self) -> None:
+        self.page(r"""
+click("open-models");
+setBusy(true);
+click("#plugin-panel summary");
+assert.deepEqual(asked("managePlugins"), []);
+// They are read as soon as the engine is free.
+setBusy(false);
+const [[request]] = asked("managePlugins");
+const { request_id, operation } = JSON.parse(request);
+assert.equal(operation, "list");
+send("plugins", { request_id, operation, inventory: { installed: [],
+  runtime: [], pending: [] } });
+assert.equal(text("plugin-summary"), "0 user plugins");
+// Stop can interrupt a request, so they are read again afterwards.
+for (const act of [() => click("plugin-refresh"), () => send("stopped")]) {
+  act();
+  assert.equal(asked("managePlugins").length, 1);
+}
+""")
+
+
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
 class TestPluginPanel(unittest.TestCase):
     """Keep trust, correlation and runtime availability distinct."""
 
     def run_script(self, script):
-        result = subprocess.run(
-            [shutil.which("node"), "-e",
-             "eval(require('node:fs').readFileSync(0, 'utf8'))",
-             str(_ROOT / "plugin_panel.js")],
-            input=_HARNESS + script, text=True, encoding="utf-8",
-            capture_output=True, timeout=15, check=False,
-        )
+        result = run_node(
+            _HARNESS + script, args=[str(_ROOT / "plugin_panel.js")])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("passed", result.stdout)
 
@@ -249,18 +270,6 @@ console.log("inventory passed");
   console.log("interruption passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 ''')
-
-    def test_settings_section_is_not_project_specific(self):
-        html = (_ROOT / "index.html").read_text(encoding="utf-8")
-        script = (_ROOT / "app.js").read_text(encoding="utf-8")
-        self.assertLess(html.index('id="settings-plugins"'),
-                        html.index('id="settings-project-region"'))
-        self.assertLess(html.index('src="plugin_panel.js"'),
-                        html.index('src="app.js"'))
-        self.assertIn("new globalThis.PluginPanel(", script)
-        self.assertIn("kilinPluginPanel?.handleEvent(data)", script)
-        self.assertIn("kilinPluginPanel?.interrupted()", script)
-        self.assertIn("kilinPluginPanel?.refreshIfOpen()", script)
 
 
 if __name__ == "__main__":

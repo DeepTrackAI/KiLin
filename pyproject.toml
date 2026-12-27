@@ -149,9 +149,12 @@ include = ["kilin*"]
 # Test and development tools are not runtime dependencies.
 [dependency-groups]
 dev = [
-    "black==26.5.1",
     "ipykernel==7.3.0",
     "jupyterlab==4.6.3",
+    {include-group = "lint"},
+]
+# Alone, for the check on GitHub.
+lint = [
     "ruff==0.16.6",
 ]
 test = [
@@ -159,10 +162,6 @@ test = [
     "tzdata==2026.4; sys_platform == 'win32'",
     "nbformat",
 ]
-
-[tool.black]
-line-length = 79
-target-version = ["py312"]
 
 [tool.ruff]
 line-length = 79

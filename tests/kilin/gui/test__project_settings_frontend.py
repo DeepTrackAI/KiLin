@@ -24,50 +24,129 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestProjectSettingsInThePage(PageFixture):
+
+    def test_name_and_deletion_of_the_open_project(self) -> None:
+        self.page(r"""
+send("opened", { ...E.opened, project: "/projects/Mine" });
+click("open-models");
+// Settings begin with what belongs to the project as a whole.
+assert.ok(shown("project-title") && shown("delete-project"));
+assert.equal(at("project-title").value, "Mine");
+enter("project-title", "Other");
+assert.deepEqual(asked("renameProject"), [["Other"]]);
+send("opened", { ...E.opened, project: "/projects/Other" });
+assert.equal(at("project-title").value, "Other");
+click("delete-project");
+await answer("cancel");
+assert.deepEqual(asked("deleteProject"), []);
+click("delete-project");
+await answer("confirm");
+// It is closed first: an open project cannot be deleted.
+const names = calls.map(([name]) => name);
+assert.ok(names.indexOf("closeProject") < names.indexOf("deleteProject"));
+assert.deepEqual(asked("deleteProject"), [["/projects/Other"]]);
+assert.ok(shown("setup") && !shown("models-panel"));
+""")
+
+    def test_settings_of_the_index_are_applied_after_a_question(self):
+        self.page(r"""
+send("opened", E.opened);
+click("open-models");
+click('.settings-tab[data-tab="indexing"]');
+const field = at("target-tokens");
+field.focus();
+enter(field, "350");
+await wait();
+// The arrows of the field change it too, so it is saved on Enter.
+assert.equal(at("kilin-ask").open, false);
+press(field, "Enter");
+await wait();
+assert.match(text("kilin-ask-message"), /index is rebuilt/);
+await answer("confirm");
+assert.deepEqual(asked("applyIndexingSettings"), [['{"target_tokens":350}']]);
+assert.ok(busy);
+send("indexing_applied",
+  { profile: { ...E.opened.profile, target_tokens: 350 } });
+assert.match(text("model-download-status"), /^Saved in profile\.ini/);
+assert.deepEqual([field.value, busy], ["350", false]);
+field.value = "400";
+click("close-models");
+await wait();
+assert.equal(at("kilin-ask").open, false);
+""")
+
+    def test_settings_show_the_values_of_the_open_project(self) -> None:
+        """Neither edits on the start screen nor an older message stay."""
+
+        self.page(r"""
+send("settings", E.settings);
+click("open-models");
+click('.settings-tab[data-tab="indexing"]');
+enter("target-tokens", "123");
+at("backend").value = "torch";
+at("model-download-status").textContent = "Kept for the new project.";
+const { target_tokens, backend } = E.opened.profile;
+send("opened", E.opened);
+assert.deepEqual([Number(at("target-tokens").value), at("backend").value],
+  [target_tokens, backend]);
+at("target-tokens").value = "456";
+click("close-models");
+click("open-models");
+assert.equal(Number(at("target-tokens").value), target_tokens);
+assert.equal(text("model-download-status"), "");
+at("model-download-status").textContent = "Saved.";
+click('.settings-tab[data-tab="models"]');
+assert.equal(text("model-download-status"), "");
+""")
+
+    def test_every_change_of_the_models_is_saved_at_once(self) -> None:
+        self.page(r"""
+const { profile } = E.settings;
+send("settings", E.settings);
+send("settings", { ...E.settings, cached_models: [profile.embedding_mlx,
+  profile.embedding_torch, ...currentLevels().map(({ model }) => model)] });
+send("opened", E.opened);
+click("open-models");
+const field = (key) => at(`[data-focus-key="${key}"]`);
+const sent = async (act) => {
+  act();
+  await wait();
+  const [[settings]] = asked("applyModelSettings");
+  setBusy(false);
+  return JSON.parse(settings);
+};
+const type = (key, value) => () => {
+  field(key).focus();
+  enter(field(key), value);
+  press(field(key), "Enter");
+};
+const pick = (key) => () => enter(field(key),
+  field(key).options.at(-1).value);
+let settings = await sent(type("name-0", "Quick"));
+assert.equal(settings.effort_levels[0].name, "Quick");
+settings = await sent(type("depth-0", "3"));
+assert.equal(settings.search_depth[0], 3);
+const { model } = settings.effort_levels[1];
+settings = await sent(pick("model-1"));
+assert.notEqual(settings.effort_levels[1].model, model);
+const router = settings.router_model;
+settings = await sent(pick("router"));
+assert.notEqual(settings.router_model, router);
+// The defaults are put back in the same way.
+settings = await sent(() => click(
+  at('[aria-label="Restore default effort levels"]')));
+assert.deepEqual(settings.effort_levels, currentLevels());
+""")
+
+
 class TestProjectSettingsFrontend(unittest.TestCase):
     """Name, rename or delete the project from the Project region."""
-
-    def test_name_and_delete_sit_in_the_general_tab(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        start = page.index('data-settings-tab="general"')
-        project = page[start : page.index("</section>", start)]
-        self.assertIn('<input id="project-title" type="text"', project)
-        self.assertIn('id="delete-project"', project)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'byId("project-title").addEventListener("change", '
-            "renameProjectFromSettings);",
-            source,
-        )
-        self.assertIn(
-            'byId("delete-project").addEventListener("click", '
-            "deleteOpenProject);",
-            source,
-        )
-        # Settings opens on the General tab and redraws when opened.
-        self.assertIn('let settingsTab = "general";', source)
-        self.assertIn(
-            "showProjectSettings();", extract_function(source, "openModels")
-        )
-        # Opening a project, or Settings with one open, shows that
-        # project's own values, never edits made on the start screen.
-        start = source.index('data.event === "opened"')
-        opened = source[start : source.index("} else if", start)]
-        self.assertIn("showIndexingFields();", opened)
-        self.assertIn('byId("backend").value = profile.backend;', opened)
-        self.assertIn(
-            "if (ready && profile) showIndexingFields();",
-            extract_function(source, "openModels"),
-        )
-        # The message under the tabs answers only the last action.
-        self.assertIn(
-            "clearSettingsStatus();", extract_function(source, "openModels")
-        )
-        self.assertIn("clearSettingsStatus(); showSettingsTab(", source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_rename_and_delete_the_open_project(self):
@@ -267,15 +346,6 @@ console.log("indexing edits passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("indexing edits passed", result.stdout)
-        # Saved on Enter or leaving the field, not on each arrow click or
-        # when Settings closes.
-        self.assertIn("saveOnEnter(byId(id), saveIndexingEdits);", source)
-        self.assertNotIn(
-            'addEventListener("change", saveIndexingEdits)', source
-        )
-        self.assertNotIn(
-            "indexingEdits", extract_function(source, "closeModels")
-        )
 
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -283,9 +353,6 @@ console.log("indexing edits passed");
         """Temperature and the token limit save at once; bad ones revert."""
 
         source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'byId(id).addEventListener("change", saveAnswerNumbers);', source
-        )
         script = r"""
 const assert = require("node:assert/strict");
 const fields = {};
@@ -313,7 +380,8 @@ const error = { textContent: "", classList: { remove: () => {} } };
             "keepNewProjectValue", "confirmedAnswerSettings",
             "sameAnswerSettings", "seedProblem", "displayAnswerSettings",
             "queueAnswerSettings", "matchesAnswerSettingsSave",
-            "answerSettingsSaved", "saveAnswerNumbers",
+            "confirmAnswerSettings", "answerSettingsSaved",
+            "saveAnswerNumbers",
         ):
             script += extract_function(source, name)
         script += r"""
@@ -368,13 +436,6 @@ console.log("answer numbers passed");
         """Saved as made; refused ones go back; Close only closes."""
 
         source = (_WEB / "app.js").read_text(encoding="utf-8")
-        render = extract_function(source, "renderModelsPanel")
-        self.assertEqual(render.count("saveModelEdits();"), 3)
-        self.assertEqual(render.count("saveOnEnter("), 2)
-        self.assertIn(
-            "saveModelEdits();",
-            extract_function(source, "restoreDefaultModels"),
-        )
         script = r"""
 const assert = require("node:assert/strict");
 const fields = {};

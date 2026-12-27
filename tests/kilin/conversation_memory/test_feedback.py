@@ -289,7 +289,7 @@ class TestFeedbackStore(unittest.TestCase):
         except (NotImplementedError, OSError) as error:
             self.skipTest(f"Symbolic links unavailable: {error}")
         for action in (self.feedback.load, self._update):
-            with self.assertRaisesRegex(ValueError, "folder is invalid"):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
                 action()
         memory.unlink()
         memory.mkdir()

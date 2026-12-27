@@ -20,6 +20,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -117,6 +118,34 @@ _FUNCTIONS = (
     "completePendingTurn", "keepStoppedTurn", "restoreUnansweredQuestion",
     "highlightMemoryOrigin",
 )
+
+
+class TestRegenerationInThePage(PageFixture):
+
+    def test_core_is_asked_again_after_every_change(self) -> None:
+        self.page(r"""
+const requests = () => asked("requestRegeneration").map(
+  ([request]) => JSON.parse(request));
+send("opened", E.opened);
+const [first] = requests();
+assert.deepEqual([first.project, first.conversation_id],
+  [E.opened.project, E.opened.active_conversation_id]);
+send("regeneration", { ...E.regeneration, ...first });
+const button = () => at(".message-regenerate");
+assert.equal(button().disabled, false);
+// Another effort, and an answer.
+enter("effort-depth-range", "4");
+assert.equal(requests()[0].effort.search_depth, 4);
+enter("question", "Why not?");
+click("send");
+send("answered", E.answered);
+const [last] = requests();
+send("regeneration", { ...E.regeneration, ...last });
+click(button());
+const [[uuid, effort]] = asked("regenerateAnswer");
+assert.equal(uuid, E.regeneration.turn_uuid);
+assert.equal(JSON.parse(effort).search_depth, 4);
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -350,15 +379,7 @@ assert.equal(visit(2), "1");
 assert.equal(conversation.querySelector(".earlier-answer").open, true);
 """)
 
-    def test_page_is_connected(self) -> None:
-        for name, call in (
-            ("setBusy", "requestRegeneration();"),
-            ("renderEffortPicker", "requestRegeneration();"),
-            ("returnToAnswer", "requestRegeneration();"),
-            ("onEvent", "receiveRegeneration(data);"),
-        ):
-            with self.subTest(name=name):
-                self.assertIn(call, extract_function(self.source, name))
+    def test_button_and_earlier_answers_have_styles(self) -> None:
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertIn('.message-action[aria-disabled="true"]', styles)
         self.assertIn(".earlier-answer", styles)

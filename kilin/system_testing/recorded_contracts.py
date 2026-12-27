@@ -42,6 +42,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kilin._paths import is_linked
+
+from ._experiment_files import ExperimentFiles, experiment_name
 from .recipe_support import _check_warning_report, _output_file
 from .traces import read_recording
 
@@ -344,7 +347,7 @@ def check_replays(
     -------
     list[dict]
         A result of ``check_recorded_contracts`` for each experiment with
-        rules.
+        rules. An error stands in its result.
 
     """
 
@@ -352,16 +355,16 @@ def check_replays(
 
     rows = []
     for result in results:
-        stem = result["experiment"].removesuffix("_original")
+        stem = experiment_name(result["experiment"])
         if stem not in rules:
             continue
         if result["replay_status"] not in ("completed", "retained"):
             rows.append({"experiment": stem, "status": "not_run",
                          "notes": [], "error": None})
             continue
-        path = workspaces / f"{stem}_replay"
+        path = ExperimentFiles(workspaces, stem).replay
         try:
-            if path.is_symlink() or not path.is_dir():
+            if is_linked(path) or not path.is_dir():
                 raise RuntimeError("Missing or linked replay directory.")
             rows.append(check_recorded_contracts(
                 stem, rules[stem], Experiment(path).validate(), path,

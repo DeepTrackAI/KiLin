@@ -114,7 +114,7 @@ def _managed_directory(root: Path, folder: str) -> Path:
     Returns
     -------
     pathlib.Path
-        The folder, without following symbolic links at any level.
+        The folder, without following links or junctions at any level.
 
     Raises
     ------
@@ -177,8 +177,8 @@ def _target(root: Path, value: str) -> Path:
     Raises
     ------
     ValueError
-        If the path is outside the editable folders or traverses a
-        symbolic link or invalid parent directory.
+        If the path is outside the editable folders, or leads through a
+        link, a junction or something that is no folder.
 
     """
 
@@ -238,7 +238,7 @@ def _inputs(paths: Sequence[str | Path]) -> list[Path]:
     Raises
     ------
     ValueError
-        If the selection is empty, invalid, or contains symlinks.
+        If the selection is empty, invalid, or contains a link or junction.
     OSError
         If a requested source cannot be found or inspected.
 
@@ -385,14 +385,14 @@ def add_project_files(
         If ``project`` is not a QAProject instance.
     ValueError
         If the folder, source, or destination violates the managed
-        file, path, or symlink restrictions.
+        file, path, or link restrictions.
     OSError
         If reading, copying, replacing, or removing a file fails.
 
     Notes
     -----
     No indexing takes place. An existing destination is never followed
-    through a symlink. Replacing a directory removes its prior contents.
+    through a link. Replacing a directory removes its prior contents.
 
     """
 
@@ -550,7 +550,7 @@ def _delete_path(path: Path) -> None:
     Parameters
     ----------
     path: pathlib.Path
-        Checked destination without symbolic links.
+        Checked destination without links or junctions.
 
     """
 
@@ -583,14 +583,14 @@ def remove_project_files(
         If ``project`` is not a QAProject instance.
     ValueError
         If the removal selection or destination violates the managed
-        file, path, or symlink restrictions.
+        file, path, or link restrictions.
     OSError
         If removing a file fails.
 
     Notes
     -----
     All paths are validated before deletion. The project folders themselves
-    cannot be removed, and symlinks are rejected.
+    cannot be removed, and links and junctions are rejected.
 
     """
 

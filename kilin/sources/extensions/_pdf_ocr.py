@@ -50,13 +50,12 @@ from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, distribution
 import math
 from pathlib import Path
-import re
 from threading import Lock
 from types import ModuleType
 from typing import TYPE_CHECKING
 
 from kilin.sources._extraction import (
-    OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
+    OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX, _UNMAPPED_GLYPH,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +72,6 @@ _MAX_PIXELS = 16_000_000
 _MAX_SIDE = 4096
 _MIN_NATIVE_ALNUM = 32
 _IMAGE_COVERAGE = 0.6
-_UNMAPPED = re.compile(r"\(cid:\d+\)")
 _PDFIUM_LOCK = Lock()
 
 # Upstream v3.10.0 model registry: the three bundled ONNX artifacts.
@@ -183,7 +181,7 @@ def _severely_corrupted(raw: str, clean: str) -> bool:
 
     """
 
-    bad = len(_UNMAPPED.findall(raw)) + clean.count("\ufffd")
+    bad = len(_UNMAPPED_GLYPH.findall(raw)) + clean.count("\ufffd")
     good = sum(char.isalnum() for char in clean)
     return bad >= 3 and bad >= good / 2
 
@@ -421,6 +419,31 @@ def _ocr_available() -> bool:
     return bool(identity["models_valid"] and all(
         identity["packages"].values()
     ))
+
+
+def _ocr_starts() -> bool:
+    """Try whether pages can be recognized now.
+
+    ``_ocr_available`` looks at the versions and the models only. They are
+    the same after the repair of anything else that a package needs, such as
+    a library of the system.
+
+    Returns
+    -------
+    bool
+        True if the renderer and the recognition engine start. Both are
+        released again.
+
+    """
+
+    runtime = _OcrRuntime()
+    with _PDFIUM_LOCK:
+        try:
+            runtime.renderer()
+            runtime.recognizer()
+        except _OcrUnavailable:
+            return False
+    return True
 
 
 def _make_engine() -> RapidOCR:

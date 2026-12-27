@@ -86,9 +86,9 @@ class TestReportTemplate(TemplateFolderFixture):
             )
         except (NotImplementedError, OSError):
             self.skipTest("Symbolic links are unavailable")
-        with self.assertRaisesRegex(ValueError, "folder cannot be a link"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             template_names(linked)
-        with self.assertRaisesRegex(ValueError, "folder cannot be a link"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             load_template("research_briefing", linked)
 
 

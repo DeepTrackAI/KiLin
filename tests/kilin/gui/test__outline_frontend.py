@@ -21,6 +21,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -100,6 +101,59 @@ def _panel_source() -> str:
 
     return (_WEB / "outline_panel.js").read_text(encoding="utf-8").replace(
         '"use strict";', "")
+
+
+class TestOutlineFollowsThePage(PageFixture):
+
+    def test_outline_follows_what_changes_it(self) -> None:
+        self.page(r"""
+const revised = (event, method) => {
+  const [[request]] = asked(method);
+  send(event, { ...E.conversation_feedback, ...JSON.parse(request) });
+};
+send("opened", E.opened);
+send("conversation_feedback", E.conversation_feedback);
+assert.equal(asked("requestOutline").length, 1);
+click(".message-feedback");
+revised("message_feedback", "saveMessageFeedback");
+assert.equal(asked("requestOutline").length, 1);
+send("project_behavior", E.project_behavior);
+send("memory_messages", E.memory_messages);
+click("#memory-messages-list button");
+revised("memory_exclusion", "setMemoryExclusion");
+assert.equal(asked("requestOutline").length, 1);
+enter("question", "Why not?");
+click("send");
+send("answered", E.answered);
+assert.equal(asked("requestOutline").length, 1);
+""")
+
+    def test_chat_that_is_read_shows_its_own_outline(self) -> None:
+        self.page(r"""
+const [chat] = E.opened.conversations;
+const conversations = [chat, { ...chat, conversation_id: "other",
+  name: "Other" }];
+const outline = (question) => ({ ...E.outline, questions: 3,
+  topics: [[{ ...E.outline.topics[0][0], question }]] });
+const item = (name) => page.querySelectorAll(".conversation-item").find(
+  (one) => text(one) === name);
+send("opened", { ...E.opened, conversations });
+const [[request]] = asked("requestOutline");
+send("outline", { ...outline("Of the open chat?"), ...JSON.parse(request) });
+assert.ok(shown("outline-panel"));
+assert.match(text("outline-list"), /Of the open chat\?/);
+enter("question", "Why not?");
+click("send");
+click(item("Other"));
+send("conversation_viewed", { conversation_id: "other",
+  turns: E.opened.turns, outline: outline("Of the other chat?") });
+assert.match(text("outline-list"), /Of the other chat\?/);
+click(item(chat.name));
+assert.match(text("outline-list"), /Of the open chat\?/);
+// A chat with fewer than three questions has none.
+send("conversation_opened", E.opened);
+assert.equal(shown("outline-panel"), false);
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -336,29 +390,6 @@ class TestOutlineInThePage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = (_WEB / "app.js").read_text(encoding="utf-8")
-
-    def _branch(self, event: str) -> str:
-        """Return the ``onEvent`` branch that handles an event."""
-
-        start = self.source.index(f'data.event === "{event}"')
-        return self.source[
-            start : self.source.index("data.event ===", start + 1)]
-
-    def test_outline_follows_what_changes_it(self) -> None:
-        ask = "globalThis.kilinOutlinePanel?.request();"
-        for name in ("setBusy", "receiveFeedbackSave",
-                     "receiveMemoryExclusion"):
-            with self.subTest(function=name):
-                self.assertIn(ask, extract_function(self.source, name))
-        for event in ("opened", "conversation_opened"):
-            with self.subTest(event=event):
-                self.assertIn(
-                    "kilinOutlinePanel?.opened(data.turns.length);",
-                    self._branch(event))
-        self.assertIn("showReadConversation(data.turns, data.outline)",
-                      self._branch("conversation_viewed"))
-        self.assertIn("kilinOutlinePanel?.returned();",
-                      extract_function(self.source, "returnToAnswer"))
 
     def test_page_loads_the_panel_before_it_uses_it(self) -> None:
         page = (_WEB / "index.html").read_text(encoding="utf-8")

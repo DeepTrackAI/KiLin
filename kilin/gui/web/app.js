@@ -63,7 +63,7 @@ let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
 let sourceReadFailures = [];
 // Local-resource status and diagnostics from the accepted index generation.
-let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
+let pdfOcrStatus = { available: false, selected_pdf_count: 0, page_diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -326,6 +326,21 @@ function showWorkspace(visible) {
   control.setAttribute("aria-label", visible ? "Hide side panels" : "Show side panels");
   control.title = control.getAttribute("aria-label");
   control.classList.toggle("panels-hidden", !visible);
+}
+
+/**
+ * Show the start screen in place of the project, which is no longer ready.
+ */
+function leaveProjectView() {
+  ready = false;
+  updateFloatingHeader();
+  chat.classList.add("hidden");
+  shell.classList.remove("chat-open");
+  byId("conversations-panel").classList.add("hidden");
+  byId("toggle-conversations").classList.add("hidden");
+  setup.classList.remove("hidden");
+  showWorkspace(false);
+  clearReferences();
 }
 
 /**
@@ -639,28 +654,27 @@ function renderSidebarProjects(projects, current) {
 }
 
 /**
- * Rename the open project in place: Enter or leaving the field saves,
- * Escape cancels.
+ * Edit a name in place of its button in the sidebar: Enter or leaving the
+ * field saves, Escape cancels.
  *
- * @param button The project's row button, replaced while editing.
- * @param project The open project.
+ * @param button The button, which comes back at the end.
+ * @param current The name before.
+ * @param save Called with another name that is not empty, unless KíLín is
+ *   busy.
  */
-function renameProjectInSidebar(button, project) {
+function editSidebarName(button, current, save) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "conversation-rename";
-  input.value = project.name;
-  input.setAttribute("aria-label", `Rename ${project.name}`);
+  input.value = current;
+  input.setAttribute("aria-label", `Rename ${current}`);
   let done = false;
-  const finish = (save) => {
+  const finish = (accepted) => {
     if (done) return;
     done = true;
     const name = input.value.trim();
     input.replaceWith(button);
-    if (save && name && name !== project.name && !busy && ready) {
-      setBusy(true, "Renaming project…");
-      bridge.renameProject(name);
-    }
+    if (accepted && name && name !== current && !busy) save(name);
   };
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); finish(true); }
@@ -670,6 +684,20 @@ function renameProjectInSidebar(button, project) {
   button.replaceWith(input);
   input.focus();
   input.select();
+}
+
+/**
+ * Rename the open project in place.
+ *
+ * @param button The project's row button, replaced while editing.
+ * @param project The open project.
+ */
+function renameProjectInSidebar(button, project) {
+  editSidebarName(button, project.name, (name) => {
+    if (!ready) return;
+    setBusy(true, "Renaming project…");
+    bridge.renameProject(name);
+  });
 }
 
 /**
@@ -752,6 +780,8 @@ function fileTypes() {
  * List the file types the new project copies: its type's own and the extra
  * types typed in Settings. The preview offers only these, so every file the
  * user can tick is one project creation accepts.
+ *
+ * @returns File name endings, each once.
  */
 function projectFileTypes() {
   return [...new Set([...profile.extensions, ...fileTypes()])];
@@ -772,6 +802,28 @@ function previewSources() {
 }
 
 /**
+ * Forget what the preview found in one of the chosen sources.
+ *
+ * @param path File or folder that is no longer chosen.
+ */
+function forgetPreview(path) {
+  previewRoots.delete(path);
+  previewSkipped.delete(path);
+  checkedFiles.delete(path);
+}
+
+/**
+ * Empty the list of sources chosen for a new project.
+ */
+function clearSelectedSources() {
+  selectedSources.length = 0;
+  previewRoots.clear();
+  previewSkipped.clear();
+  checkedFiles.clear();
+  renderPreview();
+}
+
+/**
  * Discard only failed or unvalidated roots after a source preview.
  *
  * @param failed Backend failure rows indexed by the requested selection.
@@ -783,9 +835,7 @@ function discardFailedPreview(failed, rejected = false) {
     const path = selectedSources[index];
     if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
     selectedSources.splice(index, 1);
-    previewRoots.delete(path);
-    previewSkipped.delete(path);
-    checkedFiles.delete(path);
+    forgetPreview(path);
   }
 }
 
@@ -801,11 +851,7 @@ function receiveSourcePreview(data) {
     const original = selectedSources[index];
     const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
     selectedSources[index] = root.path;
-    if (original !== root.path) {
-      previewRoots.delete(original);
-      previewSkipped.delete(original);
-      checkedFiles.delete(original);
-    }
+    if (original !== root.path) forgetPreview(original);
     previewRoots.set(root.path, root.files);
     previewSkipped.set(root.path, root.skipped || []);
     const offered = [
@@ -1018,9 +1064,7 @@ function renderPreview() {
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       selectedSources.splice(selectedSources.indexOf(rootPath), 1);
-      previewRoots.delete(rootPath);
-      previewSkipped.delete(rootPath);
-      checkedFiles.delete(rootPath);
+      forgetPreview(rootPath);
       renderPreview();
     });
     const reasons = Object.fromEntries(skipped.map((item) => [item.path, skippedReason(item)]));
@@ -1082,6 +1126,8 @@ function currentLevels() {
 
 /**
  * Return the saved search-depth steps (passages per step).
+ *
+ * @returns Five numbers of passages, or nothing before settings load.
  */
 function currentDepth() {
   return savedDepth || defaultDepth;
@@ -1089,6 +1135,8 @@ function currentDepth() {
 
 /**
  * Return the saved intent router model for the active backend.
+ *
+ * @returns Model ID, or empty before settings load.
  */
 function currentRouter() {
   return savedRouters[activeBackend] || defaultRouters[activeBackend] || "";
@@ -1126,6 +1174,7 @@ function roleModelIds(role, current) {
  * @param value Currently chosen model ID.
  * @param label Accessible label of the model selector.
  * @param markThinking Whether to add the template-switch probe label.
+ * @returns The ``select`` element.
  */
 function modelSelect(ids, value, label, markThinking = false) {
   const select = document.createElement("select");
@@ -1174,6 +1223,7 @@ function thinkingMark(id) {
  * Show a Download button under a row whose model is not cached.
  * @param id Model identifier shown by this row.
  * @param installed Whether the chosen backend is installed.
+ * @returns Note with a button, or null if nothing can be downloaded.
  */
 function downloadNotice(id, installed) {
   if (!id || cachedModels.has(id) || id.startsWith("/") || id.startsWith(".")) return null;
@@ -1197,6 +1247,7 @@ function downloadNotice(id, installed) {
  * Build a model group heading with its Restore defaults button.
  * @param role Model role whose defaults can be restored.
  * @param title Visible model-group heading.
+ * @returns The heading element.
  */
 function modelGroupHeader(role, title) {
   const header = document.createElement("div");
@@ -1421,6 +1472,8 @@ function refreshRestoreButtons() {
 
 /**
  * Return the built-in embedding model for the active backend.
+ *
+ * @returns Model ID.
  */
 function defaultEmbeddingModel() {
   // From defaults.json (sent by the engine); the catalog is a fallback.
@@ -1482,6 +1535,9 @@ function restoreDefaultModels(role) {
 
 /**
  * Return the selected answering model and available inspection identities.
+ *
+ * @returns The open project, backend, chosen model, all models by backend,
+ *   thinking mode and temperatures.
  */
 function modelGenerationContext() {
   const levels = currentLevels();
@@ -2111,6 +2167,22 @@ function behaviorFieldDraft(editor) {
 }
 
 /**
+ * Put unsaved values back into an editor that has been drawn again.
+ *
+ * @param editor Editor of the same scope as before.
+ * @param fields Values from `behaviorFieldDraft`, if any were unsaved.
+ */
+function restoreBehaviorDraft(editor, fields = []) {
+  for (const field of fields) {
+    const control = [...editor.querySelectorAll("[data-behavior-path]")]
+      .find((item) => item.dataset.behaviorPath === field.path);
+    if (!control) continue;
+    if (control.type === "checkbox") control.checked = field.value;
+    else control.value = field.value;
+  }
+}
+
+/**
  * Capture only dirty editors before refreshing after a different save.
  * @returns A map from editor identity to unsaved field snapshots.
  */
@@ -2174,6 +2246,20 @@ function memoryPolicyValues() {
 }
 
 /**
+ * Say that a part of Settings needs an open project, until one is open.
+ * Another message in the same line stays.
+ *
+ * @param id Status line of this part.
+ * @param message What the project is needed for.
+ * @param opened Whether a project is open and its values are there.
+ */
+function showNeedsProject(id, message, opened) {
+  const status = byId(id);
+  if (!opened) status.textContent = message;
+  else if (status.textContent === message) status.textContent = "";
+}
+
+/**
  * Present the saved memory policy without discarding unrelated draft edits.
  * @param draft Current unsaved settings, or null to render saved settings.
  */
@@ -2204,8 +2290,8 @@ function showMemoryPolicy(draft = null) {
     || JSON.stringify(data.values) === JSON.stringify(data.defaults);
   byId("sync-memory-index").disabled = !enabled || busy
     || !data.values.enabled || memorySyncPending;
-  if (!enabled) byId("memory-policy-status").textContent =
-    "Open a project to configure conversation memory.";
+  showNeedsProject("memory-policy-status",
+    "Open a project to configure conversation memory.", enabled);
 }
 
 /**
@@ -2539,9 +2625,7 @@ function renderProjectBehavior(data) {
   const previousIntentMemory = new Map();
   for (const editor of byId("intent-settings").querySelectorAll(
     ".intent-memory-editor")) {
-    const fields = [...editor.querySelectorAll("[data-behavior-path]")].map(
-      (field) => ({ path: field.dataset.behaviorPath,
-        value: field.type === "checkbox" ? field.checked : field.value }));
+    const fields = behaviorFieldDraft(editor);
     if (JSON.stringify(Object.fromEntries(fields.map((field) =>
       [field.path, field.value]))) !== editor.dataset.initial) {
       previousIntentMemory.set(editor.dataset.intentId, fields);
@@ -2599,26 +2683,14 @@ function renderProjectBehavior(data) {
   for (const editor of holder.querySelectorAll(".intent-memory-editor")) {
     if (data.saved && data.scope === "intent_memory"
         && data.intent_id === editor.dataset.intentId) continue;
-    for (const field of previousIntentMemory.get(editor.dataset.intentId) || []) {
-      const control = [...editor.querySelectorAll("[data-behavior-path]")]
-        .find((item) => item.dataset.behaviorPath === field.path);
-      if (!control) continue;
-      if (control.type === "checkbox") control.checked = field.value;
-      else control.value = field.value;
-    }
+    restoreBehaviorDraft(editor, previousIntentMemory.get(editor.dataset.intentId));
   }
   if (prior?.project === openProjectPath) {
     for (const editor of holder.querySelectorAll(".behavior-editor")) {
       const key = `${editor.dataset.behaviorScope}:${editor.dataset.intentId}`;
       if (data.saved && data.scope === editor.dataset.behaviorScope
           && (data.intent_id || "") === editor.dataset.intentId) continue;
-      for (const field of previous.get(key) || []) {
-        const control = [...editor.querySelectorAll("[data-behavior-path]")]
-          .find((item) => item.dataset.behaviorPath === field.path);
-        if (!control) continue;
-        if (control.type === "checkbox") control.checked = field.value;
-        else control.value = field.value;
-      }
+      restoreBehaviorDraft(editor, previous.get(key));
     }
   }
   for (const editor of holder.querySelectorAll(".behavior-editor")) {
@@ -2674,8 +2746,8 @@ function showIndexingCapabilities() {
   save.disabled = !available || busy;
   restore.disabled = !available || busy || JSON.stringify(data.values)
     === JSON.stringify(data.defaults);
-  if (!available) byId("index-capabilities-status").textContent =
-    "Open a project to edit indexing capabilities.";
+  showNeedsProject("index-capabilities-status",
+    "Open a project to edit indexing capabilities.", available);
 }
 
 /**
@@ -2784,7 +2856,6 @@ function currentModelSettings() {
     chat_model: draftLevels[DEFAULT_LEVEL]?.model || byId("chat-model").value.trim(),
     embedding_model: byId("embedding-model").value.trim(),
     query_format: byId("query-format").value,
-    backend: activeBackend,
     effort_levels: cloneLevels(draftLevels),
     search_depth: [...draftDepth],
     router_model: draftRouter,
@@ -2793,6 +2864,8 @@ function currentModelSettings() {
 
 /**
  * Report whether Settings hold edits that are not saved yet.
+ *
+ * @returns Whether the shown settings differ from the saved ones.
  */
 function modelEditsPending() {
   const settings = currentModelSettings();
@@ -2817,6 +2890,7 @@ function hideModels() {
  * Explain the first invalid effort level, or return an empty string.
  * @param levels Current draft effort-level settings.
  * @param depth Current draft retrieval-depth steps.
+ * @returns What is wrong, for the user, or empty.
  */
 function levelProblem(levels, depth) {
   for (const [index, level] of levels.entries()) {
@@ -2835,6 +2909,7 @@ function levelProblem(levels, depth) {
  *
  * @param closeAfter Whether to close Settings after applying the changes.
  * @param explicitDownload Model ID to download, or null for ordinary edits.
+ * @returns Whether the engine was asked to apply them.
  */
 async function applyModelEdits(closeAfter = false, explicitDownload = null) {
   if (busy || !bridge) return false;
@@ -3205,6 +3280,8 @@ function indexingEdits() {
 
 /**
  * Explain the first invalid indexing value, or return an empty string.
+ *
+ * @returns What is wrong, for the user, or empty.
  */
 function indexingProblem() {
   const [size, target, most, overlap] = ["max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]
@@ -3249,57 +3326,6 @@ async function saveIndexingEdits(event) {
   setBusy(true, "Rebuilding the index…");
   byId("model-download-status").textContent = "Applying indexing settings and rebuilding the index…";
   bridge.applyIndexingSettings(JSON.stringify(edits));
-}
-
-/**
- * Hide both model suggestion menus and reset their accessibility state.
- */
-function closeModelMenus() {
-  for (const id of ["chat-model", "embedding-model"]) {
-    byId(`${id}-menu`).classList.add("hidden");
-    byId(`${id}-options`).setAttribute("aria-expanded", "false");
-  }
-}
-
-/**
- * Toggle cached choices for a model field without loading a model.
- *
- * @param id Model input identifier: chat-model or embedding-model.
- */
-function toggleModelMenu(id) {
-  const menu = byId(`${id}-menu`);
-  const shouldOpen = menu.classList.contains("hidden");
-  closeModelMenus();
-  if (!shouldOpen) return;
-
-  const role = id === "chat-model" ? "chat" : "embedding";
-  const modelIds = role === "chat"
-    ? [...cachedModels].sort((left, right) => left.localeCompare(right))
-    : compatibleChoices(role)
-      .filter((choice) => cachedModels.has(choice.model_id))
-      .map((choice) => choice.model_id)
-      .sort((left, right) => left.localeCompare(right));
-  const options = modelIds.map((modelId) => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.setAttribute("role", "option");
-    option.textContent = modelId;
-    option.addEventListener("click", () => {
-      byId(id).value = modelId;
-      byId(id).dispatchEvent(new Event("input"));
-      closeModelMenus();
-    });
-    return option;
-  });
-  if (!options.length) {
-    const message = document.createElement("small");
-    message.className = "hint";
-    message.textContent = "No suggested model cached. Open Models to download one.";
-    options.push(message);
-  }
-  menu.replaceChildren(...options);
-  menu.classList.remove("hidden");
-  byId(`${id}-options`).setAttribute("aria-expanded", "true");
 }
 
 /**
@@ -3382,7 +3408,6 @@ function showSettings(data) {
   modelChoices = data.model_choices || [];
   installedBackends = data.installed_backends || {};
   supportedExtensions = new Set(data.supported_extensions);
-  closeModelMenus();
   // Saved projects use their profile; new projects use the last
   // acknowledged user preference, independently of the automatic policy.
   confirmedBackendPreference = data.backend_preference || "auto";
@@ -3425,6 +3450,16 @@ function pdfOcrApplies(extensions = null) {
 }
 
 /**
+ * Say what to do when the saved text of PDFs is missing.
+ * @param count Number of PDFs, at least one.
+ * @returns The warning, for the settings and for the workspace.
+ */
+function missingTextWarning(count) {
+  return count === 1 ? "The saved text of 1 PDF is missing. Open the project again to read it."
+    : `The saved text of ${count} PDFs is missing. Open the project again to read them.`;
+}
+
+/**
  * Show local PDF resources and page outcomes without initiating extraction.
  */
 function showPdfOcrFields() {
@@ -3438,14 +3473,14 @@ function showPdfOcrFields() {
     force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
   }[mode] || "";
   const indexedOcr = ready && profile.ocr_mode !== "off";
-  const diagnostics = indexedOcr ? (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []) : [];
+  const diagnostics = indexedOcr ? pdfOcrStatus.page_diagnostics : [];
   const environment = indexedOcr ? (pdfOcrStatus.environment_diagnostics || []) : [];
   const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
   const attention = diagnostics.filter((page) => page.severity !== "info").length;
   const informational = diagnostics.length - attention;
   const affected = environment.reduce((count, issue) => count + issue.page_count, 0);
   byId("pdf-ocr-availability").textContent = environment.length
-    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín, then refresh sources."
+    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín and open the project again."
     : pdfOcrStatus.available
       ? "Local OCR resources available · RapidOCR, CPU"
       : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
@@ -3454,7 +3489,7 @@ function showPdfOcrFields() {
       + (affected ? ` ${affected} pages could not be assessed or recognized because of runtime failures.` : "")
       + (attention ? ` ${attention} pages have extraction warnings or errors.` : "")
       + (informational ? ` ${informational} pages produced no recognized text; inspect them if text was expected.` : "")
-      + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
+      + (missing ? ` ${missingTextWarning(missing)}` : "")
     : "";
   const list = byId("pdf-ocr-diagnostics");
   list.replaceChildren();
@@ -3724,10 +3759,11 @@ function displayAnswerSettings(settings) {
 }
 
 /**
- * Adopt the configuration reported by the engine after opening a project.
- * @param settings Complete settings from the opened project.
+ * Keep the answer settings that the engine has read from the project.
+ *
+ * @param settings Complete settings, possibly with other fields.
  */
-function resetAnswerSettings(settings) {
+function confirmAnswerSettings(settings) {
   savedAnswerNumbers = {
     temperature: settings.temperature,
     nonthinking_temperature: settings.nonthinking_temperature,
@@ -3736,6 +3772,14 @@ function resetAnswerSettings(settings) {
     seed: settings.seed ?? "",
   };
   savedAnswerThinking = settings.thinking;
+}
+
+/**
+ * Adopt the configuration reported by the engine after opening a project.
+ * @param settings Complete settings from the opened project.
+ */
+function resetAnswerSettings(settings) {
+  confirmAnswerSettings(settings);
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = false;
@@ -3799,14 +3843,7 @@ function matchesAnswerSettingsSave(data) {
  */
 function answerSettingsSaved(data) {
   if (!matchesAnswerSettingsSave(data)) return;
-  savedAnswerNumbers = {
-    temperature: data.temperature,
-    nonthinking_temperature: data.nonthinking_temperature,
-    thinking_temperature: data.thinking_temperature,
-    max_new_tokens: data.max_new_tokens ?? null,
-    seed: data.seed ?? "",
-  };
-  savedAnswerThinking = data.thinking;
+  confirmAnswerSettings(data);
   const queued = answerSettingsSave.queued;
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
@@ -3833,16 +3870,7 @@ function answerSettingsFailed(data) {
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = data.verified !== true;
-  if (!answerSettingsSave.uncertain) {
-    savedAnswerNumbers = {
-      temperature: data.temperature,
-      nonthinking_temperature: data.nonthinking_temperature,
-      thinking_temperature: data.thinking_temperature,
-      max_new_tokens: data.max_new_tokens ?? null,
-      seed: data.seed ?? "",
-    };
-    savedAnswerThinking = data.thinking;
-  }
+  if (!answerSettingsSave.uncertain) confirmAnswerSettings(data);
   displayAnswerSettings(confirmedAnswerSettings());
   const message = answerSettingsSave.uncertain
     ? `${data.message} Reopen the project to verify its answer settings.`
@@ -3969,9 +3997,9 @@ function renderWorkspace(paths) {
     const unavailable = byId("source-read-warning");
     unavailable.classList.toggle("hidden", !failures.length);
     unavailable.textContent = failures.length
-      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Correct the files: KíLín reads them again before your next question.` : "";
   }
-  const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
+  const diagnostics = pdfOcrStatus.page_diagnostics.filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
   const counts = new Map();
@@ -3996,10 +4024,10 @@ function renderWorkspace(paths) {
   byId("pdf-ocr-open-details").classList.toggle("hidden", hidden);
   const affectedPages = environment.reduce((count, issue) => count + issue.page_count, 0);
   warning.textContent = (affectedPages
-    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín, then refresh sources. ` : "")
+    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín and open the project again. ` : "")
     + (diagnostics.length
       ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? " needs" : "s need"} attention in ${counts.size} PDF${counts.size === 1 ? "" : "s"}. ` : "")
-    + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
+    + (missing ? missingTextWarning(missing) : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
@@ -4137,6 +4165,7 @@ let lastSourceDropBounds = "";
 /**
  * The visible part of an element, clipped by scrolling parents, or null.
  * @param target DOM element whose visible rectangle is needed.
+ * @returns ``x``, ``y``, ``width`` and ``height`` in the window, or null.
  */
 function visibleRect(target) {
   const rect = target?.getBoundingClientRect();
@@ -4587,17 +4616,12 @@ function sourceSyncGroups(changes) {
 let sourceSyncChanges = null;
 
 /**
- * Build one file row: its name, folder and choices.
+ * Show the name of a file with its folder below it.
  *
- * @param group The file's change group.
- * @param path The copy's ``sources/`` path.
- * @param index A number that keeps each row's radio group separate.
- * @returns The list item.
+ * @param relative Folder and file name.
+ * @returns The element for a row of a source dialog.
  */
-function sourceSyncRow(group, path, index) {
-  const item = document.createElement("li");
-  item.className = `sync-row ${group}`;
-  const relative = path.replace(/^sources\//, "");
+function sourceName(relative) {
   const slash = relative.lastIndexOf("/");
   const name = document.createElement("span");
   name.className = "sync-name";
@@ -4609,7 +4633,22 @@ function sourceSyncRow(group, path, index) {
     folder.textContent = relative.slice(0, slash);
     name.append(folder);
   }
-  item.append(name);
+  return name;
+}
+
+/**
+ * Build one file row: its name, folder and choices.
+ *
+ * @param group The file's change group.
+ * @param path The copy's ``sources/`` path.
+ * @param index A number that keeps each row's radio group separate.
+ * @returns The list item.
+ */
+function sourceSyncRow(group, path, index) {
+  const item = document.createElement("li");
+  item.className = `sync-row ${group}`;
+  const relative = path.replace(/^sources\//, "");
+  item.append(sourceName(relative));
   const choices = sourceSyncChoices(group);
   if (!choices.length) {
     const note = document.createElement("span");
@@ -4774,21 +4813,10 @@ let sourceAddPaths = [];
 function sourceAddRow(group, relative, detail) {
   const item = document.createElement("li");
   item.className = `sync-row ${group}`;
-  const slash = relative.lastIndexOf("/");
-  const name = document.createElement("span");
-  name.className = "sync-name";
-  const file = document.createElement("strong");
-  file.textContent = relative.slice(slash + 1);
-  name.append(file);
-  if (slash > 0) {
-    const folder = document.createElement("small");
-    folder.textContent = relative.slice(0, slash);
-    name.append(folder);
-  }
   const side = document.createElement("span");
   side.className = "sync-kept";
   side.textContent = detail;
-  item.append(name, side);
+  item.append(sourceName(relative), side);
   return item;
 }
 
@@ -4920,8 +4948,6 @@ function setBusy(value, message = "") {
     byId("send").classList.remove("waiting");
     answeringConversationId = "";
   }
-  // A project can be prepared only once KíLín setup is done.
-  byId("open").disabled = value || !bridge || !kilinReady;
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
@@ -6479,7 +6505,6 @@ function openEmptyChat(draft) {
   if (busy) return;
   if (!conversation.querySelector(".turn")) {
     globalThis.kilinOverviewPage?.hide();
-    if (draft) setQuestionDraft(draft);
     byId("question").focus();
     return;
   }
@@ -6919,14 +6944,14 @@ function renderConversations(data) {
     button.addEventListener("dblclick", (event) => {
       event.preventDefault();
       clearTimeout(opening);
-      if (!busy && !provisional) renameInSidebar(row, button, item);
+      if (!busy && !provisional) renameInSidebar(button, item);
     });
     button.title = `${name}\nDouble-click or right-click to rename`;
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       if (provisional) return;
       showWorkspaceMenu(event.clientX, event.clientY, [
-        ["Rename", () => renameInSidebar(row, button, item)],
+        ["Rename", () => renameInSidebar(button, item)],
         ["Delete…", () => remove.click()],
       ]);
     });
@@ -7149,38 +7174,16 @@ function restoreStoppedTurn() {
 }
 
 /**
- * Rename a conversation in place in the sidebar: Enter or clicking away
- * saves, Escape cancels.
+ * Rename a conversation in place in the sidebar. The backend's list of
+ * conversations then redraws it.
  *
- * @param row The conversation's sidebar row.
  * @param button The row's conversation button, replaced while editing.
  * @param item The conversation record from the backend.
  */
-function renameInSidebar(row, button, item) {
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "conversation-rename";
-  input.value = item.name;
-  input.setAttribute("aria-label", `Rename ${item.name}`);
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    if (save && name && name !== item.name && !busy) {
-      bridge.renameConversation(item.conversation_id, name);
-    }
-    // The backend's conversation list redraws the sidebar after a rename.
-    input.replaceWith(button);
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); finish(true); }
-    if (event.key === "Escape") { event.preventDefault(); finish(false); }
+function renameInSidebar(button, item) {
+  editSidebarName(button, item.name, (name) => {
+    bridge.renameConversation(item.conversation_id, name);
   });
-  input.addEventListener("blur", () => finish(true));
-  button.replaceWith(input);
-  input.focus();
-  input.select();
 }
 
 /**
@@ -7725,6 +7728,7 @@ function formatTokens(count) {
 /**
  * Total tokens of a usage record (read plus written).
  * @param usage Input and output token-count record.
+ * @returns Number of tokens. Missing counts are zero.
  */
 function usageSum(usage) {
   return (Number(usage?.input_tokens) || 0) + (Number(usage?.output_tokens) || 0);
@@ -8115,6 +8119,7 @@ function splitThinking(raw) {
  * @param text Thinking text.
  * @param label Summary line, such as "Thought for 12s".
  * @param open Whether the box starts expanded.
+ * @returns The ``details`` element.
  */
 function thoughtsBlock(text, label, open = false) {
   const details = document.createElement("details");
@@ -8495,21 +8500,17 @@ function onEvent(raw) {
     byId("activity-detail").textContent = progress.text;
   } else if (data.event === "models_applied") {
     applyingModels = false;
-    cachedModels = new Set(data.cached_models || [...cachedModels]);
-    modelRoles = data.model_roles || modelRoles;
-    thinkingSwitches = data.thinking_switches || thinkingSwitches;
-    // Without an open project, keep the levels for project creation.
-    if (data.effort_levels) savedLevels = data.effort_levels;
-    else savedLevels = { ...savedLevels, [activeBackend]: cloneLevels(draftLevels) };
-    if (data.router_models) savedRouters = data.router_models;
-    else savedRouters = { ...savedRouters, [activeBackend]: draftRouter };
-    savedDepth = data.search_depth || [...draftDepth];
-    if (data.profile) { profile = data.profile; byId("query-format").value = profile.query_format; showModelFields(); }
-    else saveModelFields();
+    cachedModels = new Set(data.cached_models);
+    modelRoles = data.model_roles;
+    thinkingSwitches = data.thinking_switches;
+    savedLevels = data.effort_levels;
+    savedRouters = data.router_models;
+    savedDepth = data.search_depth;
+    profile = data.profile;
+    byId("query-format").value = profile.query_format;
+    showModelFields();
     modelsBaseline = currentModelSettings();
-    byId("model-download-status").textContent = ready
-      ? "Saved in profile.ini. The next answer uses it."
-      : "Saved in preferences.json for new projects.";
+    byId("model-download-status").textContent = "Saved in profile.ini. The next answer uses it.";
     setBusy(false);
     renderModelsPanel();
     if (closeAfterModelsApply) hideModels();
@@ -8610,11 +8611,7 @@ function onEvent(raw) {
     requestProjectBehavior();
     messageAttachments = [];
     renderAttachments();
-    selectedSources.length = 0;
-    previewRoots.clear();
-    previewSkipped.clear();
-    checkedFiles.clear();
-    renderPreview();
+    clearSelectedSources();
     setup.classList.add("hidden");
     chat.classList.remove("hidden");
     shell.classList.add("chat-open");
@@ -8839,22 +8836,9 @@ function onEvent(raw) {
       bridge.resumeProjectConversation(openProjectPath, activeConversationId);
       return;
     }
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     // Stop preserves any committed or nonempty project directory.
     const preservedProjects = data.preserved_projects || [];
-    byId("connection").textContent = preservedProjects.length
-      ? "Stopped · project files preserved"
-      : data.removed_projects?.length
-        ? "Stopped · empty preparation folder removed"
-        : "Stopped · reopen your project";
     if (preservedProjects.length) {
       const locations = preservedProjects.join(", ");
       error.textContent = `Project files were kept at: ${locations}. `
@@ -8872,15 +8856,7 @@ function onEvent(raw) {
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     showError(data.message, data.trace_path || activeTracePath);
   } else if (data.event === "backend_restarted") {
     globalThis.kilinModelGenerationPanel?.interrupted();
@@ -8897,7 +8873,6 @@ function onEvent(raw) {
     byId("cancel-model-download").classList.add("hidden");
     ready = false;
     setBusy(false);
-    byId("connection").textContent = "Ready";
     bridge.requestSettings(byId("type-id").value, "");
     bridge.requestReadiness();
     if (reopenProject) {
@@ -9346,6 +9321,7 @@ function showProjectSettings() {
  * Return a project's name: the last part of its folder path.
  *
  * @param path The project folder.
+ * @returns Name, or empty for an empty path.
  */
 function projectName(path) {
   return path.split(/[\\/]/).filter(Boolean).pop() || "";
@@ -9571,20 +9547,8 @@ function returnToLaunch() {
   memoryNavigation = null;
   displayedMemoryProject = "";
   displayedMemoryRevision = "";
-  ready = false;
-  updateFloatingHeader();
-  chat.classList.add("hidden");
-  shell.classList.remove("chat-open");
-  byId("conversations-panel").classList.add("hidden");
-  byId("toggle-conversations").classList.add("hidden");
-  setup.classList.remove("hidden");
-  selectedSources.length = 0;
-  previewRoots.clear();
-  previewSkipped.clear();
-  checkedFiles.clear();
-  renderPreview();
-  showWorkspace(false);
-  clearReferences();
+  leaveProjectView();
+  clearSelectedSources();
   byId("project-title").value = "";
   showProjectSettings();
   bridge.requestSettings(byId("type-id").value, "");
@@ -9752,27 +9716,13 @@ byId("backend").addEventListener("change", () => {
   saveModelFields();
   showModelFields();
 });
-byId("query-format").addEventListener("change", () => {
-  refreshModelStatus();
-  if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
-});
-for (const id of ["chat-model", "embedding-model"]) {
-  byId(`${id}-options`).addEventListener("click", () => toggleModelMenu(id));
-  byId(id).addEventListener("input", () => {
-    refreshModelStatus();
-  });
-}
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".model-picker")) closeModelMenus();
   if (!event.target.closest(".effort-picker")) byId("effort-menu").classList.add("hidden");
   if (!event.target.closest(".usage-picker")) byId("usage-menu").classList.add("hidden");
   if (!event.target.closest(".attach-picker")) byId("attach-menu").classList.add("hidden");
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    closeModelMenus();
-    if (!byId("models-panel").classList.contains("hidden")) closeModels();
-  }
+  if (event.key === "Escape" && !byId("models-panel").classList.contains("hidden")) closeModels();
 });
 for (const id of ["extensions", "max-file-bytes"]) byId(id).addEventListener("change", previewSources);
 

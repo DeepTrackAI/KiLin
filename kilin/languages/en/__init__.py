@@ -26,7 +26,7 @@ Module Structure
 
 - ``chats``
 
-    Describe chats in English: their outline, and what was said in them.
+    Describe chats in English: title, outline, and what was said in them.
 
 - ``citations``
 

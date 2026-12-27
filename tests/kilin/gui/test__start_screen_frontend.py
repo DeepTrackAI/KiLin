@@ -21,6 +21,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -32,27 +33,65 @@ def _rule(styles: str, selector: str) -> str:
     return styles[start : styles.index("}", start)]
 
 
+class TestStartScreenInThePage(PageFixture):
+
+    def test_answer_settings_go_to_the_new_project_only(self) -> None:
+        self.page(r"""
+send("settings", E.settings);
+const { profile } = E.settings, sent = () => {
+  const { temperature, thinking_temperature } = collectSettings();
+  return [temperature, thinking_temperature];
+};
+const defaults = [profile.temperature, profile.thinking_temperature];
+assert.deepEqual(sent(), defaults);
+enter("temperature", "0.7");
+// Another project type sends its settings, but this one was chosen.
+send("settings", E.settings);
+assert.equal(at("temperature").value, "0.7");
+assert.deepEqual(sent(), [0.7, profile.thinking_temperature]);
+send("opened", E.opened);
+click("home-logo");
+click("leave-project-confirm");
+send("settings", E.settings);
+assert.deepEqual(sent(), defaults);
+""")
+
+    def test_no_source_can_be_edited_yet(self) -> None:
+        self.page(r"""
+const organization = globalThis.kilinSourceOrganizationPanel;
+assert.equal(organization.canEditRole("a.md"), false);
+assert.equal(organization.workspaceSource("sources/a.md"), null);
+""")
+
+    def test_models_tell_whether_thinking_can_be_switched(self) -> None:
+        """For answers and intents, not for the embeddings."""
+
+        self.page(r"""
+send("settings", E.settings);
+const { model } = currentLevels()[DEFAULT_LEVEL];
+send("settings", { ...E.settings, cached_models: [model],
+  thinking_switches: { [model]: true, [currentRouter()]: false } });
+click("open-models");
+const options = (key) => at(`[data-focus-key="${key}"]`).options.map(
+  (option) => text(option).replace(/^\S+ ?/, ""));
+const missing = "· no template switch detected (not downloaded)";
+assert.ok(options("model-2").includes("· thinking switch detected"));
+assert.ok(options("router").includes(missing));
+assert.ok(options("embedding").every((words) => !words.includes("switch")));
+""")
+
+    def test_saved_projects_stand_in_the_list_that_scrolls(self) -> None:
+        self.page(r"""
+send("projects", { projects: [1, 2, 3, 4, 5, 6].map((number) => ({
+  name: `Project ${number}`, project: `/projects/${number}`,
+  type_id: "writing", available: true })) });
+const [list] = at("saved-projects").querySelectorAll(".saved-project-list");
+assert.equal(list.querySelectorAll("button").length, 6);
+""")
+
+
 class TestStartScreenFrontend(unittest.TestCase):
     """Keep the user's start-screen choices; keep the lists short."""
-
-    def test_new_project_keeps_the_answer_settings(self):
-        """Sent with the project; not reset before it is created."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            "...newProjectAnswerSettings(),",
-            _function(source, "collectSettings"),
-        )
-        settings = _function(source, "showSettings")
-        self.assertIn(
-            "const keepAnswers = ready || answerSettingsEdited;", settings
-        )
-        self.assertIn(
-            'thinking_temperature: profile.thinking_temperature,',
-            settings,
-        )
-        # Opening a project hands the settings over to it.
-        self.assertEqual(source.count("answerSettingsEdited = false;"), 3)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_answer_settings_sent_for_a_new_project(self):
@@ -101,14 +140,6 @@ console.log("answer settings passed");
         """Describe template evidence without claiming reasoning ability."""
 
         source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            "`Language model for ${level.name || `level ${index + 1}`}`, "
-            "true);",
-            _function(source, "renderModelsPanel"),
-        )
-        self.assertIn(
-            '"Intent model", true);', _function(source, "renderModelsPanel")
-        )
         script = r"""
 const assert = require("node:assert/strict");
 let busy = false;
@@ -176,12 +207,6 @@ console.log("thinking models passed");
                 r"\.saved-project-group button \{[^}]*min-height: 26px"
             ),
         )
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'list.className = "saved-project-list";',
-            _function(source, "renderSavedProjects"),
-        )
-        self.assertNotIn("SIDEBAR_PROJECTS", source)
 
     def test_short_window_never_overlaps_the_sidebar_lists(self):
         """Projects shrink and scroll; they never spill under Conversations.

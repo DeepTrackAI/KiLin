@@ -52,6 +52,8 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Final
 
+from kilin._paths import is_linked, linked_folder_message
+
 __all__ = [
     "OUTPUTS_FOLDER",
     "PROJECT_SOURCES_DIRECTORY",
@@ -115,8 +117,8 @@ def templates_folder(
     Raises
     ------
     ValueError
-        If the tool identifier is invalid or a managed component is a
-        symbolic link or a non-directory entry.
+        If the tool identifier is invalid, or one of the folders is a link, a
+        junction or no folder.
 
     """
 
@@ -126,8 +128,8 @@ def templates_folder(
     )
     # Do not traverse a linked parent just because the leaf is ordinary.
     for path in (parent, folder):
-        if path.is_symlink():
-            raise ValueError(f"Template folder cannot be a link: {path}")
+        if is_linked(path):
+            raise ValueError(linked_folder_message(path))
         if path.exists() and not path.is_dir():
             raise ValueError(f"Template path is not a folder: {path}")
     return folder

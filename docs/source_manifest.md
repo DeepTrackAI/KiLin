@@ -79,10 +79,9 @@ deliberately; never recover by overwriting it with an empty graph.
 The format authority is `kilin.SOURCE_ORGANIZATION_FORMAT`, with value
 `kilin-source-manifest-v2`, reported as `source_organization` by
 `kilin.version_info()`. It is independent of the managed-import
-`kilin.workspace.SOURCE_MANIFEST_VERSION`. The supported semantic format
-requires the canonical `project:sources` binding. Unsupported formats and
-bindings are rejected without modification. JSON contains precisely the
-following fields. A complete example (with an illustrative digest):
+`kilin.workspace.SOURCE_MANIFEST_VERSION`. Other formats are rejected without
+modification. JSON contains precisely the following fields. A complete example
+(with an illustrative digest):
 
 ```json
 {
@@ -142,12 +141,11 @@ scanner and recorded explicit imports/versions as RAG. Linked or escaping
 descendants are not permitted. An incomplete scan cannot serve as a deletion
 list.
 
-The saved root binding must be exactly
-`{"base": "project", "path": "sources"}`. Other roots and alternative spellings
-are rejected. The core validates the physical source directory independently;
-the saved binding is identity evidence and does not authorize file reads.
-Moving the whole current workspace keeps this relative binding and the accepted
-source identities.
+`source_root` is the same in every file:
+`{"base": "project", "path": "sources"}`. A file with another value is
+rejected. All paths are relative to this folder, so the accepted roles and
+links stay valid when the whole workspace is moved. The core checks the folder
+on the disk separately; the file does not authorize reads.
 
 ```text
 File                 Role           Link to the file above  What it means
@@ -200,7 +198,7 @@ project = kilin.prepare_sources_workspace(
     "/work/review",
 )
 inspection = kilin.inspect_source_manifest(project)
-assert inspection.binding_matches
+print(inspection.selected)
 
 preview = kilin.preview_source_manifest(project, (
     kilin.RoleEdit("manuscript.pdf", "primary"),
@@ -217,9 +215,8 @@ immutable snapshot with the original-byte SHA-256. It does not refresh the
 profile or scan sources. `inspect_source_manifest()` refreshes the saved
 profile, validates the live source layout, scans the selected inventory and
 reports active assignments, active relationships, pending selected paths and
-inactive records. A matching filename cannot authorize a noncanonical source
-root. Neither operation writes metadata or adopts installed project-type
-defaults.
+inactive records. Neither operation writes metadata or adopts installed
+project-type defaults.
 
 `preview_source_manifest(project, edits)` validates the entire proposed batch
 without writing. `apply_source_manifest(project, preview)` revalidates it under
@@ -251,11 +248,10 @@ inspection does not persist an observed removal: commit reconciliation when
 recording removal matters. Deletion and recreation between reconciliations
 cannot reliably be distinguished from ordinary replacement.
 
-There is no source-root rebind operation. Preview and apply validate the
-current canonical directory before editing metadata; a profile that names a
-different source root is rejected without changing sources or semantic state.
-Use explicit source import, removal and synchronization for changes to the
-contents of `sources/`.
+Preview and apply check the folder `sources/` before they edit metadata. A
+profile that names another folder is rejected without changing sources or
+semantic state. Use explicit source import, removal and synchronization for
+changes to the contents of `sources/`.
 
 ## Accepted settings and adoption
 
@@ -399,7 +395,7 @@ requested batch. A semantic error is returned separately, or warned about
 when the physical API has no observer. Observer failures cannot roll back
 completed operations. The original physical exception is still raised.
 Missing metadata requires explicit initialization, corruption requires
-review, and a noncanonical source root is rejected without a rebind fallback.
+review, and a profile with another source folder than `sources/` is rejected.
 Normal refresh never adopts installed type or detector defaults.
 
 After committing only role or relationship changes, call

@@ -264,6 +264,18 @@ class TestStoppedCreationCleanup(unittest.TestCase):
         self.assertTrue(project.is_dir())
         self.assertTrue((outer / "profile.ini").is_file())
 
+    def test_link_is_not_reported_as_a_kept_project(self):
+        target = self.parent / "target"
+        target.mkdir()
+        link = self.parent / "link"
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Folder links are unavailable: {error}")
+        self.assertEqual(
+            cleanup_stopped_creation(self.parent, link, 0), ([], []))
+        self.assertTrue(link.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

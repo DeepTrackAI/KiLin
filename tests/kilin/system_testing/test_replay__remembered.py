@@ -111,10 +111,9 @@ class TestRememberedReplay(RememberedFixture):
             ["keep_out", "include", "keep_out"])
         self.assertEqual(_describe_operations([
             "remembered:keep_out", "remembered:include",
-            "create_conversation", "remembered"]),
+            "create_conversation"]),
             "kept a chat out of the overview; took a chat back into the "
-            "overview; new chat; kept a chat out of the overview, or took it "
-            "back in")
+            "overview; new chat")
 
     def test_other_decision_is_reported(self) -> None:
         self._record()

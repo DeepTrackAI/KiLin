@@ -16,6 +16,30 @@ See [trace architecture](trace_architecture.md) for the recording format and
 [conversation ownership](conversation_ownership.md) for checkpoint and archive
 semantics.
 
+## From the recipe to the transcript
+
+![A recipe is recorded once and gives a reference. After a change, the recorded steps are replayed and give a second project. Both are compared and checked without a model, and a transcript shows their answers side by side.](figures/system-test-run.svg)
+
+*Figure: A system test repeats the same steps before and after a change, and shows what is different in the answers.*
+
+1. **Record once.** A recipe says what a user does in the app: open files, ask
+   questions, begin another chat. The first run does this with the engine of the
+   app and the real models. The result is the reference, a project with every
+   step, answer and seed. It stays the same until the recipe changes.
+2. **Replay after a change** of KíLín, of a model or of a setting. A run does the
+   recorded steps once more, with the same seeds and choices, and this gives a
+   second project.
+3. **Compare and read.** Without a model, KíLín compares both projects step by
+   step and tells where they began to differ. If a [`suite.py`](#what-must-hold)
+   says what must hold whatever a model writes, this is checked in both. The
+   [transcript](#transcripts) shows the answers side by side.
+   [Comments](#reviewers-comments) of those who read it are kept apart from the
+   recordings, and appear in it.
+
+[A test suite of your own](#a-test-suite-of-your-own) shows how to do this for
+your documents. The sections before it describe each part: what a reference has
+to be, how it is validated, replayed and compared, and what the numbers mean.
+
 ## Preparing an original reference workspace
 
 - Create a **new** project with ordinary tracing enabled throughout. Use the
@@ -46,9 +70,9 @@ semantics.
 - Keep the original workspace unchanged. Replay requires a separate sibling
   workspace path that does not yet exist.
 
-GUI appearance and view-only actions are not replay inputs. Older recordings
-or direct core-only sessions that do not contain the required command and
-creation metadata are not complete reference experiments. No migration of
+GUI appearance and view-only actions are not replay inputs. A recording
+without the required commands and creation metadata, such as that of a direct
+core-only session, is not a complete reference experiment. No migration of
 traces or inference of missing commands is attempted. Regenerate references
 that lack the current recording protocol.
 
@@ -135,19 +159,12 @@ The saved file must be the result, word for word.
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. For recordings predating PDF OCR, the additional effective
-`ocr_mode` field is excluded from the final profile comparison only when
-it was absent from both the historical profile and the saved INI and the
-reader supplies the fixed `auto` fallback. An explicitly saved OCR policy
-must agree with the recorded profile. No historical configuration is
-rewritten; new replays use the current creation defaults and report
-configuration differences normally.
+records. No historical configuration is rewritten; new replays use the current
+creation defaults and report configuration differences normally.
 
 The [seed](model_management.md#seeds-of-projects-and-turns) recorded with every
 question must be the one that was saved with its answer, and every conversation
-must have the number that it was created with. Recordings from before projects
-had a seed and conversations a number contain neither; they stay valid, and
-nothing is added to them.
+must have the number that it was created with.
 
 A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
 command of its own, `regenerate`, with everything that a question has. Its
@@ -185,6 +202,25 @@ successful model history by the ordinary answering pipeline.
 
 Python, platform and installed-package differences are reported as warnings;
 no model availability or inference-quality check is performed.
+
+### Manual source mutations
+
+A prepared session detects changes made directly to its managed sources
+on open and before a question. Content or semantic changes detected through
+automatic synchronization emit the project event
+`source.synchronization.external`, with its reason, available previous and
+new content/semantic identities, and index delta. Turn parameters include
+`source_index_generation`. Index and lifecycle failures remain separately
+diagnosed. A hash-equal metadata touch does not create an external-change
+event or change the index generation.
+
+The strict replay validator reports `source.history.external` when these
+events are present. It cannot reconstruct arbitrary manually replaced or
+deleted historical bytes from the final source tree. It does not interpret
+a manual change as a recorded import or invent historical contents. Ordinary
+recorded additive imports and unchanged questions keep their existing replay
+policy. Preserve an independent source snapshot if exact historical
+reproduction is necessary.
 
 ## Replaying a reference
 
@@ -277,8 +313,7 @@ each intervention. Comparison relaxes semantic-response matching only at
 those question sequences and only when both recording prefixes exactly
 match the verified diagnostic receipt. A fully aligned diagnostic
 comparison has status `diagnostic`, not `complete`; it cannot certify strict
-release acceptance. Older receipts retain strict comparison behavior.
-Use a fresh strict replay for release verification.
+release acceptance. Use a fresh strict replay for release verification.
 
 ### Semantic source organization
 
@@ -309,16 +344,15 @@ a command that no longer succeeds stops replay and retains the partial
 workspace. Initialization of an already initialized manifest is replayable as
 a no-op; external deletion of metadata is not a supported replay input.
 Physical source history is still additive: replacement, detachment and removal
-remain unsupported, and arbitrary source-root relocation is not replayed.
+remain unsupported.
 
 Comparison reports include semantic snapshots and bound source-view scope,
 policy, group membership and coverage observations, including at questions.
 Changed inherited policies, discovery results and physical index generation
 are reported as differences rather than silently normalized. Preview tokens,
 command IDs and relocated project paths are not semantic inputs. Unavailable
-observations from older recordings are not treated as equal. The first
-observed divergence may be a semantic observation; this is not a causal
-claim.
+observations are not treated as equal. The first observed divergence may be a
+semantic observation; this is not a causal claim.
 
 ### Execution and settings
 
@@ -362,9 +396,7 @@ sources in reference commands.
 Every question gets the seed that was saved with the original answer, whatever
 chose it then, and the replayed project gets the seed of the original one. A
 replay in the same environment therefore repeats sampled answers too, as long
-as the program sends the same prompts. A reference from before seeds has
-nothing to hand over: its questions get calculated seeds, and its sampled
-answers cannot be repeated.
+as the program sends the same prompts.
 
 A regenerated answer replaces the corresponding answer of the replay, with the
 recorded settings and seed. The replay does not ask again whether the answer can
@@ -555,14 +587,11 @@ remembered from an answer may have other words.
   Source agreement compares only managed relative paths. Empty unions
   are unavailable; one empty side and one nonempty side give zero.
   Matching content does not establish matching physical locations.
-  The historical `jaccard`, rank-prefix and mean absolute rank displacement
-  metrics retain their original identity (without page and kind) for
-  compatibility. Scores and generated chunk identifiers are excluded.
-  Source-only rankings have unavailable structural and content metrics.
-  Ranking occurrences are paired by channel and ordinal, not assumed
-  to describe identical searches. Older reports remain readable without
-  inventing new aggregate metrics; recompute from retained recordings
-  to obtain all three levels.
+  `jaccard`, rank-prefix overlap and mean absolute rank displacement use
+  the identity without page and kind. Scores and generated chunk identifiers
+  are excluded. Source-only rankings have unavailable structural and content
+  metrics. Ranking occurrences are paired by channel and ordinal, not assumed
+  to describe identical searches.
 - Citations: numbered bracket citations are resolved against each saved
   evidence list, so renumbering alone does not imply changed evidence. The
   parser reports unresolved references and is syntactic; it does not check
@@ -649,12 +678,12 @@ recognized Hugging Face snapshot revision, effective generation settings
 (including suppression fields), template settings, thinking flag, token
 counts, count coverage, native termination reason, and LLM outcome. Exact
 model-output metrics and hashes use `02_raw_generated_text`, not the
-normalized `01_generated_answer` section. Older traces without a raw
-artifact have unavailable exact output. A paired terminal event may have
-no decoded text or only partial usage. Comparisons are by enclosing stage and
-occurrence, not by semantic equivalence. Snapshot revisions are recognized
-lexically in the matching repository cache path. Unversioned local model
-paths do not establish revision identity; no model files are opened.
+normalized `01_generated_answer` section. A paired terminal event may have
+no decoded text, and then no exact output, or only partial usage. Comparisons
+are by enclosing stage and occurrence, not by semantic equivalence. Snapshot
+revisions are recognized lexically in the matching repository cache path.
+Unversioned local model paths do not establish revision identity; no model
+files are opened.
 
 `summary.model_reproducibility` counts input calls and unpaired inputs in
 matched commands. Each equality statistic has `equal`, `available` and
@@ -744,20 +773,16 @@ per experiment so a divergent run does not suppress unrelated comparisons.
 Model-call comparisons retain requested, resolved, and provenance records
 separately from the active `generation` dictionary. Differences in inactive
 filters or seeds at temperature zero do not establish a difference in active
-sampling settings; nonneutral penalties remain part of that comparison. A
-comparison between traces with and without the resolved native sampling record
-leaves settings equivalence unknown. The active dictionary describes managed
-controls, not all native model configuration, accelerator state, or effective
-kernel behavior. Application replay still reexecutes the recorded operation;
-it does not reconstruct arbitrary Python-only sampling overrides or historical
-native RNG states. Recorded project-local advanced override changes can be
-replayed through the supported project settings commands described above.
-A matching seed is not a guarantee of identical generated output.
+sampling settings; nonneutral penalties remain part of that comparison. The
+active dictionary describes managed controls, not all native model
+configuration, accelerator state, or effective kernel behavior. Application
+replay still reexecutes the recorded operation; it does not reconstruct
+arbitrary Python-only sampling overrides or historical native RNG states.
+Recorded project-local advanced override changes can be replayed through the
+supported project settings commands described above.
 
-Each question lists the seed of both answers. A seed that only the replayed
-call has is not reported as a changed setting: the reference is from before
-turns had one. Its conditional category remains `nonzero_temperature`, and its
-output is no evidence of a changed program.
+Each question lists the seed of both answers. A matching seed is not a
+guarantee of identical generated output.
 
 ## Limits and ownership
 
@@ -804,9 +829,10 @@ moving an existing replay into a unique directory under `_replay_archive`
 outside workspace discovery and executing a fresh replay. `error` refuses
 an existing replay. An archive uses a same-filesystem rename, not
 copy-and-delete. A failed replay preserves the previous archive and any
-partial new recording. No policy overwrites an original. A nonstandard archive directory must be separate from the
-workspace discovery directory, and only directories with the `_replay`
-suffix can be archived. Close both projects before invoking this API.
+partial new recording. No policy overwrites an original. A nonstandard
+archive directory must be separate from the workspace discovery directory,
+and only directories with the `_replay` suffix can be archived. Close both
+projects before invoking this API.
 
 A `ManagedReplay` distinguishes a completed execution, retained recording,
 and failed action. A `retained` action status does not certify recording
@@ -816,7 +842,7 @@ results independently. Only a successful fresh execution writes an exclusive
 and output trace fingerprints, package content digest, available Git revision
 and dirty status, Python/platform information, and UTC execution bounds.
 Model identities and resolved revisions remain in the recorded trace model
-observations. A missing historical receipt is reported as unavailable; the
+observations. A missing receipt is reported as unavailable; the
 inspection machine's environment is never attributed to a retained replay.
 Failure to publish provenance is reported separately from replay completion.
 Receipts are local integrity observations, not cryptographic attestations of
@@ -844,7 +870,7 @@ not compared with those of the reference. The saved files still are. Additional
 substantive commands are reported as an extension; changed prefix or file
 contents are reported separately. These observations do not override the
 recording validator or block intentionally extended valid references.
-Older or manually recorded references without receipts remain usable.
+A reference without a receipt, such as one recorded by hand, can be used, too.
 
 Comparison reports include `reference_publication` and `replay_execution`
 observations, including whether the recorded input matches the current
@@ -1292,11 +1318,12 @@ Configuration snapshots record the project-type and configured tool
 identities; tool spans record the selected implementation. The environment
 receipt records the required plugin identities at fresh replay preflight.
 Known changes in version, API/schema or content digest are environment
-differences, not answer-quality assessments. Older absent identities remain
-unknown. Historical validation, retained replay inspection and comparison do
-not require importing the original plugins. Fresh replay resolves the current
-compatible requirements before creating a destination, loading models or
-archiving a previous managed replay. It does not reconstruct historical code.
+differences, not answer-quality assessments. An identity that a recording
+gives as unknown stays unknown. Validation, inspection of a retained replay
+and comparison do not import the original plugins. Fresh replay resolves the
+current compatible requirements before creating a destination, loading models
+or archiving a previous managed replay. It does not reconstruct historical
+code.
 See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).
 
 
@@ -1393,21 +1420,9 @@ Review them before sharing. Neither an experiment nor a summary modifies
 packaged model defaults. Use measured evidence and independent validation
 before proposing a separate model-profile change.
 
-### Manual source mutations
+## Related
 
-A prepared session detects changes made directly to its managed sources
-on open and before a question. Content or semantic changes detected through
-automatic synchronization emit the project event
-`source.synchronization.external`, with its reason, available previous and
-new content/semantic identities, and index delta. Turn parameters include
-`source_index_generation`. Index and lifecycle failures remain separately
-diagnosed. A hash-equal metadata touch does not create an external-change
-event or change the index generation.
-
-The strict replay validator reports `source.history.external` when these
-events are present. It cannot reconstruct arbitrary manually replaced or
-deleted historical bytes from the final source tree. It does not interpret
-a manual change as a recorded import or invent historical contents. Ordinary
-recorded additive imports and unchanged questions keep their existing replay
-policy. Preserve an independent source snapshot if exact historical
-reproduction is necessary.
+[Trace architecture](trace_architecture.md),
+[Conversation ownership](conversation_ownership.md),
+[Answering lifecycle](answering_pipeline.md),
+[Plugin API](PLUGIN_API.md), [Development](development.md).

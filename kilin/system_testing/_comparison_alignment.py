@@ -25,13 +25,27 @@ from kilin.repository import _manifest_files
 
 from ._semantic_replay import semantic_request
 from .timeline import QUESTION_KINDS, TimelineOperation, one
+from .traces import _require
 
 __all__ = []
 
 
 @dataclass(slots=True)
 class Alignment:
-    """Unambiguous operation prefix and independently reconstructed IDs."""
+    """Unambiguous operation prefix and independently reconstructed IDs.
+
+    Attributes
+    ----------
+    pairs: list[tuple[TimelineOperation, TimelineOperation]]
+        Matched operations, original and replayed, in their order.
+    conversations: dict[str, str]
+        Replayed identity of each original conversation.
+    turns: dict[str, str]
+        Replayed identity of each original turn.
+    reason: str | None
+        Why the matching stopped. None if everything matched.
+
+    """
 
     pairs: list[tuple[TimelineOperation, TimelineOperation]] = field(
         default_factory=list
@@ -39,21 +53,6 @@ class Alignment:
     conversations: dict[str, str] = field(default_factory=dict)
     turns: dict[str, str] = field(default_factory=dict)
     reason: str | None = None
-
-
-def _check(condition: bool, message: str) -> None:
-    """Reject a mismatch before extending the matched prefix.
-
-    Parameters
-    ----------
-    condition: bool
-        Required correspondence.
-    message: str
-        Explanation if the correspondence fails.
-
-    """
-    if not condition:
-        raise ValueError(message)
 
 
 def _mapped(mapping: dict[str, str], value: str | None) -> str | None:
@@ -71,6 +70,11 @@ def _mapped(mapping: dict[str, str], value: str | None) -> str | None:
     str | None
         Corresponding replay identity.
 
+    Raises
+    ------
+    KeyError
+        If the object was not identified before.
+
     """
     return None if value is None else mapping[value]
 
@@ -87,9 +91,14 @@ def _register(mapping: dict[str, str], original: str, replayed: str) -> None:
     replayed: str
         Newly allocated replay identity.
 
+    Raises
+    ------
+    ValueError
+        If one of the two identities is mapped already.
+
     """
-    _check(original not in mapping and replayed not in mapping.values(),
-           "A newly allocated identity was reused.")
+    _require(original not in mapping and replayed not in mapping.values(),
+             "A newly allocated identity was reused.")
     mapping[original] = replayed
 
 
@@ -277,79 +286,85 @@ def _same_request(before: TimelineOperation, after: TimelineOperation,
         Established turn map.
     diagnostic_interaction: bool, optional
         Allow a documented change to this question's semantic responses.
+        Defaults to False.
+
+    Raises
+    ------
+    ValueError
+        If the two commands do not ask for the same.
 
     """
     kind = before.kind
     first, second = before.request, after.request
     if kind == "create_project":
-        _check(first["source_batch"]["type_id"] ==
-               second["source_batch"]["type_id"], "Project type changed.")
-        _check(_overrides(first["settings"], second["settings"],
-                          "explicit_settings", "requested_settings"),
-               "Explicit creation settings differ.")
+        _require(first["source_batch"]["type_id"] ==
+                 second["source_batch"]["type_id"], "Project type changed.")
+        _require(_overrides(first["settings"], second["settings"],
+                            "explicit_settings", "requested_settings"),
+                 "Explicit creation settings differ.")
         return
     if kind in ("add_sources", "sync_sources"):
         # Source paths and unretained no-effect selections can differ.
         # The actual imports and historical manifests are checked separately.
         return
     if kind == "save_llm_settings":
-        _check(override_revision(first) == override_revision(second),
-               "Explicit model-settings change differs.")
+        _require(override_revision(first) == override_revision(second),
+                 "Explicit model-settings change differs.")
         return
     if kind == "source_organization":
-        _check(semantic_request(first) == semantic_request(second),
-               "Explicit semantic source command differs.")
+        _require(semantic_request(first) == semantic_request(second),
+                 "Explicit semantic source command differs.")
         if first["operation"] == "apply":
             old_preview = before.events[0].details["preview_request"]
             new_preview = after.events[0].details["preview_request"]
-            _check(semantic_request(old_preview) == semantic_request(
+            _require(semantic_request(old_preview) == semantic_request(
                 new_preview), "Applied semantic preview differs.")
         return
     if kind in QUESTION_KINDS:
         keys = ("question", "title_question", "retrieval_count", "effort",
                 "from_documents")
-        _check(all(first.get(k) == second.get(k) for k in keys),
-               "Question or effort settings differ.")
-        _check(_overrides(first, second, "explicit_generation_settings",
-                          "generation_settings"),
-               "Explicit question overrides differ.")
+        _require(all(first.get(k) == second.get(k) for k in keys),
+                 "Question or effort settings differ.")
+        _require(_overrides(first, second, "explicit_generation_settings",
+                            "generation_settings"),
+                 "Explicit question overrides differ.")
         if not diagnostic_interaction:
-            _check(_user_choices(before) == _user_choices(after),
-                   "Semantic user responses differ.")
+            _require(_user_choices(before) == _user_choices(after),
+                     "Semantic user responses differ.")
         if kind == "regenerate":
-            _check(_mapped(turns, first["replaces_turn_uuid"]) ==
-                   second["replaces_turn_uuid"],
-                   "Another answer was regenerated.")
+            _require(_mapped(turns, first["replaces_turn_uuid"]) ==
+                     second["replaces_turn_uuid"],
+                     "Another answer was regenerated.")
     elif kind == "create_conversation":
-        _check(all(first.get(k) == second.get(k) for k in (
+        _require(all(first.get(k) == second.get(k) for k in (
             "branch", "turn_count")), "Requested branch prefix differs.")
     elif kind == "open_project":
-        _check("relocation" not in second or "relocation" in first,
-               "Unexpected replay-side project rename.")
+        _require("relocation" not in second or "relocation" in first,
+                 "Unexpected replay-side project rename.")
     elif kind == "rename_conversation":
-        _check(first["name"] == second["name"], "Explicit title differs.")
+        _require(first["name"] == second["name"], "Explicit title differs.")
     elif kind in ("feedback", "memory_exclusion"):
         keys = ("role", "saved", "reaction", "excluded")
-        _check(all(first.get(k) == second.get(k) for k in keys),
-               "Feedback or exclusion request differs.")
-        _check(_mapped(turns, first["turn_uuid"]) == second["turn_uuid"],
-               "Feedback refers to another turn.")
+        _require(all(first.get(k) == second.get(k) for k in keys),
+                 "Feedback or exclusion request differs.")
+        _require(_mapped(turns, first["turn_uuid"]) == second["turn_uuid"],
+                 "Feedback refers to another turn.")
     elif kind == "remembered":
         keys = ("operation", "role", "number")
-        _check(all(first.get(k) == second.get(k) for k in keys),
-               "Another change of what KíLín remembers, or about the chat.")
+        _require(all(first.get(k) == second.get(k) for k in keys),
+                 "Another change of what KíLín remembers, or about the chat.")
         if "turn_uuid" in first:
-            _check(_mapped(turns, first["turn_uuid"]) ==
-                   second.get("turn_uuid"),
-                   "The change concerns another message.")
+            _require(_mapped(turns, first["turn_uuid"]) ==
+                     second.get("turn_uuid"),
+                     "The change concerns another message.")
     elif kind == "sync_memory":
-        _check(first["trigger"] == second["trigger"],
-               "Memory synchronization trigger differs.")
+        _require(first["trigger"] == second["trigger"],
+                 "Memory synchronization trigger differs.")
     for key in ("conversation_id", "previous_conversation_id",
                 "requested_conversation_id"):
         if key in first or key in second:
-            _check(_mapped(conversations, first.get(key)) == second.get(key),
-                   f"Different conversation transition: {key}.")
+            _require(_mapped(conversations, first.get(key)) == second.get(key),
+                     f"Different conversation transition: {key}.")
 
 
 def _outcome(before: TimelineOperation, after: TimelineOperation,
@@ -367,33 +382,35 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
     turns: dict[str, str]
         Candidate turn map, updated only within this pair.
 
+    Raises
+    ------
+    ValueError
+        If the two commands had different durable outcomes.
+
     """
     kind = before.kind
     if kind == "create_project":
         _register(conversations, before.request["open"]["conversation_id"],
                   after.request["open"]["conversation_id"])
-    elif kind in ("create_conversation", "reset_conversation"):
-        event_type = ("gui.conversation.create.result" if kind ==
-                      "create_conversation" else
-                      "gui.conversation.reset.result")
-        first = one(before.events, event_type).details
-        second = one(after.events, event_type).details
-        _check(first.get("reused") == second.get("reused") and
-               first.get("origin_turn_count") ==
-               second.get("origin_turn_count") and
-               _mapped(conversations, first.get("parent_conversation_id")) ==
-               second.get("parent_conversation_id"),
-               "Conversation creation or branch lineage differs.")
-        if first.get("reused"):
-            _check(conversations[first["conversation_id"]] ==
-                   second["conversation_id"], "A different chat was reused.")
+    elif kind == "create_conversation":
+        first = one(before.events, "gui.conversation.create.result").details
+        second = one(after.events, "gui.conversation.create.result").details
+        _require(first["reused"] == second["reused"] and
+                 first.get("origin_turn_count") ==
+                 second.get("origin_turn_count") and
+                 _mapped(conversations, first.get("parent_conversation_id")) ==
+                 second.get("parent_conversation_id"),
+                 "Conversation creation or branch lineage differs.")
+        if first["reused"]:
+            _require(conversations[first["conversation_id"]] ==
+                     second["conversation_id"], "A different chat was reused.")
         else:
             _register(conversations, first["conversation_id"],
                       second["conversation_id"])
     elif kind == "delete_conversation":
         first = one(before.events, "gui.conversation.deleted").details
         second = one(after.events, "gui.conversation.deleted").details
-        _check(all(first[k] == second[k] for k in (
+        _require(all(first[k] == second[k] for k in (
             "deleted_active", "replacement_created")),
             "Archive or replacement policy differs.")
         old = first["replacement"]["conversation_id"]
@@ -401,20 +418,20 @@ def _outcome(before: TimelineOperation, after: TimelineOperation,
         if first["replacement_created"]:
             _register(conversations, old, new)
         else:
-            _check(conversations[old] == new, "Replacement chat differs.")
+            _require(conversations[old] == new, "Replacement chat differs.")
     elif kind in QUESTION_KINDS:
         first = one(before.events, "gui.question.saved").details
         second = one(after.events, "gui.question.saved").details
-        _check(first["turn_count"] == second["turn_count"],
-               "Committed turn count differs.")
+        _require(first["turn_count"] == second["turn_count"],
+                 "Committed turn count differs.")
         _register(turns, first["conversation_turn_uuid"],
                   second["conversation_turn_uuid"])
     old = before.matching("conversation.restored")
     new = after.matching("conversation.restored")
-    _check(len(old) == len(new), "Restoration count differs.")
+    _require(len(old) == len(new), "Restoration count differs.")
     for first, second in zip(old, new):
-        _check([turns[uid] for uid in first.details["turn_uuids"]] ==
-               second.details["turn_uuids"], "Restored turn prefix differs.")
+        _require([turns[uid] for uid in first.details["turn_uuids"]] ==
+                 second.details["turn_uuids"], "Restored turn prefix differs.")
 
 
 def align(original: tuple[TimelineOperation, ...],
@@ -430,7 +447,8 @@ def align(original: tuple[TimelineOperation, ...],
         Independently validated replay timeline.
     diagnostic_sequences: frozenset[int], optional
         Original question sequences authorized by a verified diagnostic
-        execution receipt. Only semantic response equality is relaxed.
+        execution receipt. Only semantic response equality is relaxed. Defaults
+        to frozenset().
 
     Returns
     -------
@@ -443,16 +461,16 @@ def align(original: tuple[TimelineOperation, ...],
         conversations = dict(result.conversations)
         turns = dict(result.turns)
         try:
-            _check(before.kind == after.kind, "Command kind differs.")
-            _check(before.status == after.status == "completed",
-                   "Command is not completed in both recordings.")
+            _require(before.kind == after.kind, "Command kind differs.")
+            _require(before.status == after.status == "completed",
+                     "Command is not completed in both recordings.")
             _same_request(
                 before, after, conversations, turns,
                 diagnostic_interaction=(
                     before.start_sequence in diagnostic_sequences),
             )
-            _check(_source_effects(before) == _source_effects(after),
-                   "Historical managed source effects differ.")
+            _require(_source_effects(before) == _source_effects(after),
+                     "Historical managed source effects differ.")
             _outcome(before, after, conversations, turns)
         except (ValueError, KeyError, TypeError) as error:
             result.reason = str(error)

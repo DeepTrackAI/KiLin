@@ -103,6 +103,7 @@ import statistics
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.sources._extraction import _UNMAPPED_GLYPH
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from .languages import DOCUMENTS as _PAPER
@@ -182,8 +183,6 @@ _REF_WORD: Final[re.Pattern[str]] = re.compile(
     rf"\b{_PAPER.REFERENCE}(?:\.\s?|\s)(?!0)(?P<n>{_NUMBERS})\b"
     r"(?![-–/]?[A-Za-z0-9])"
 )
-# Glyphs a PDF cannot map to text ("(cid:12)"), which extracted text drops.
-_UNMAPPED: Final[re.Pattern[str]] = re.compile(r"\(cid:\d+\)")
 # A single Latin letter: a variable ("t2", "H1"), or a stamp ("v 2").
 _LATIN_LETTER: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]")
 # The word before a superscript inside an open parenthesis ("log(σ2)"), or
@@ -1028,4 +1027,4 @@ def _flat(text: str) -> str:
 
     """
 
-    return re.sub(r"\s+", "", _UNMAPPED.sub("", text.casefold()))
+    return re.sub(r"\s+", "", _UNMAPPED_GLYPH.sub("", text.casefold()))

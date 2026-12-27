@@ -100,41 +100,17 @@ class TestDiagnostics(unittest.TestCase):
                                   {"new": "old", "fork": "branch"})
         self.assertNotEqual(left["raw"], right["raw"])
         self.assertNotEqual(left["normalized"], right["normalized"])
-        b, after = self._prompt(self.new, header="invalid header")
-        right = structured_prompt(b, after, {"b": "a"},
-                                  {"new": "old", "fork": "branch"})
-        self.assertIsNone(right["normalized"])
-        self.assertTrue(right["issue"])
+        for header, issue in (
+            ("invalid header", "coverage differs"),
+            ("Memory M1 | user | T1", "recorded format"),
+        ):
+            b, after = self._prompt(self.new, header=header)
+            right = structured_prompt(b, after, {"b": "a"},
+                                      {"new": "old", "fork": "branch"})
+            self.assertIsNone(right["normalized"])
+            self.assertIn(issue, right["issue"])
         self.assertIsNone(structured_prompt(
             a, _op("old", a), {"a": "a"}, {"old": "old"})["normalized"])
-
-    def test_legacy_memory_header_is_not_normalized(self):
-        a, before = self._prompt(self.old)
-        origins = ", ".join(f"{o['conversation_id']} turn {o['turn_number']}"
-                            for o in self.new["origins"])
-        header = (f"Memory M1 | user | UUID {self.new['turn_uuid']} | "
-                  f"2026-11-02T09:00:00+00:00 | {origins}")
-        b, after = self._prompt(self.new, header=header)
-        original = deepcopy(b.exact_content)
-        left = structured_prompt(a, before, {"a": "a"},
-                                 {"old": "old", "branch": "branch"})
-        right = structured_prompt(b, after, {"b": "a"},
-                                  {"new": "old", "fork": "branch"})
-        self.assertIsNotNone(left["normalized"])
-        self.assertIsNone(right["normalized"])
-        self.assertIn("recorded format", right["issue"])
-        self.assertIn(header, right["raw"])
-        self.assertNotEqual(left["raw"], right["raw"])
-        self.assertEqual(original, b.exact_content)
-        for header in ("Memory M1 | user | Turn T2",
-                       "Memory M2 | user | Turn T1",
-                       "Memory M1 | assistant | Turn T1"):
-            with self.subTest(header=header):
-                b, after = self._prompt(self.new, header=header)
-                bad = structured_prompt(b, after, {"b": "a"},
-                                        {"new": "old", "fork": "branch"})
-                self.assertIsNone(bad["normalized"])
-                self.assertTrue(bad["issue"])
 
     def test_equal_local_headers_do_not_erase_distinct_memory_identities(self):
         a, before = self._prompt(self.old)

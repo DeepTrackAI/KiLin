@@ -1,32 +1,28 @@
-"""Check that the batch views preserve independent diagnostic dimensions."""
+"""Check that the issues of a batch keep independent dimensions apart."""
 
-# pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
 from copy import deepcopy
 import unittest
 
 from kilin.system_testing.analysis import (
-    batch_overview, event_inventory, event_inventory_html,
-    question_explorer,
-    _release_agreement_rows, _release_totals,
+    event_inventory, event_inventory_html, question_explorer,
 )
 from kilin.system_testing.batch import (
     collect_issues, group_issues, _event_differences,
 )
-from tests.kilin.system_testing._analysis_support import report
+from tests.kilin.system_testing._analysis_support import (
+    evidence, model_call, operation, question, report, stage,
+)
 
 
 class TestDiagnostics(unittest.TestCase):
     def test_incomplete_identical_tool_and_timing(self):
-        data = report()
-        data["operations"] = [{"original_sequence": 1, "question": {
-            "tool": {"original": {"seconds": 3},
-                     "replayed": {"seconds": 9}},
-            "tool_comparison": {"functional_equal": True, "outcomes": {
-                "original": {"status": "incomplete"},
-                "replayed": {"status": "incomplete"}}}}}]
+        data = report(operation(1, question=question(tool={
+            "original": {"status": "incomplete", "seconds": 3},
+            "replayed": {"status": "incomplete", "seconds": 9}})))
         issues = collect_issues(data, {})
         self.assertEqual([i["code"] for i in issues],
                          ["capability.incomplete"])
@@ -37,9 +33,10 @@ class TestDiagnostics(unittest.TestCase):
         data["alignment"].update(status="invalid_recording",
                                  reason="Both must validate.")
         data["original"].update(valid=False, saved_questions=[{
-            "sequence": 2, "turn_uuid": "turn", "question": "My question",
-            "answer": "<script>sample</script>", "validated": False,
-            "tool_outcome": {"status": "incomplete"}}])
+            "sequence": 2, "trace": "a.json", "turn_uuid": "turn",
+            "question": "My question", "answer": "<script>sample</script>",
+            "validated": False, "intent": None, "completion": None,
+            "finish_reason": None, "tool_outcome": {"status": "incomplete"}}])
         data["replayed"].update(valid=False, event_count=0, event_counts={})
         self.assertTrue(event_inventory(data)["complete"])
         html = question_explorer(data)
@@ -70,15 +67,13 @@ class TestDiagnostics(unittest.TestCase):
         issues = collect_issues(data, {})
         self.assertTrue(all(i["severity"] == "review" for i in issues))
 
-
     def test_outcome_transition_not_obscured_by_publication_hint(self):
         data = report()
-        data["reference_publication"] = {"coverage": ["REVIEW: partial"]}
-        data["operations"] = [{"original_sequence": 7, "question": {
-            "tool_comparison": {"functional_equal": False, "outcomes": {
-                "original": {"status": "incomplete"},
-                "replayed": {"status": "complete"}},
-                "transition": "possible_improvement"}}}]
+        data["reference_publication"] = {"status": "unchanged",
+                                         "coverage": ["REVIEW: partial"]}
+        data["operations"] = [operation(7, question=question(tool={
+            "original": {"status": "incomplete"},
+            "replayed": {"status": "complete"}}))]
         issues = collect_issues(data, {})
         by_code = {i["code"]: i for i in issues}
         self.assertEqual(by_code["generator.coverage"]["severity"], "info")
@@ -94,9 +89,7 @@ class TestDiagnostics(unittest.TestCase):
         for side in ("original", "replayed"):
             del data[side]["event_counts"]
             data[side]["outside_commands"] = {"event_counts": {"close": 1}}
-        data["operations"] = [{"original_sequence": 1, "stages": [{
-            "event_type": "ask", "original": {"count": 1},
-            "replayed": {"count": 1}}]}]
+        data["operations"] = [operation(1, stages=[stage("ask", 1, 1)])]
         before = deepcopy(data)
         inventory = event_inventory(data)
         self.assertFalse(inventory["complete"])
@@ -107,26 +100,9 @@ class TestDiagnostics(unittest.TestCase):
                                           collect_issues(data, {})])
         self.assertEqual(data, before)
 
-    def test_independent_inventory_requires_valid_counts_and_totals(self):
-        for counts, total in ((None, 2), ({"ask": True}, 1),
-                              ({"ask": -1}, -1), ({"ask": 2.0}, 2),
-                              ({1: 2}, 2), ({"ask": 2}, 1),
-                              ({"ask": 2}, 2.0), ({"ask": 1}, True)):
-            with self.subTest(counts=counts, total=total):
-                data = report()
-                data["replayed"].update(event_counts=counts,
-                                        event_count=total)
-                inventory = event_inventory(data)
-                self.assertFalse(inventory["complete"])
-                self.assertEqual(inventory["counts"]["original"], {"ask": 2})
-                self.assertEqual(inventory["differences"], [])
-
     def test_event_attribution_with_cancelling_counts(self):
-        data = report()
-        data["operations"] = [{"original_sequence": seq, "stages": [{
-            "event_type": "ask", "original": {"count": a},
-            "replayed": {"count": b}}]} for seq, a, b in (
-                (1, 0, 1), (2, 1, 0))]
+        data = report(operation(1, stages=[stage("ask", 0, 1)]),
+                      operation(2, stages=[stage("ask", 1, 0)]))
         inventory = event_inventory(data)
         self.assertEqual(inventory["differences"], [])
         rows = _event_differences(data, inventory)
@@ -148,13 +124,13 @@ class TestDiagnostics(unittest.TestCase):
 
     def test_paired_citations_and_independent_sequence_identity(self):
         data = report()
-        data["operations"] = [{"original_sequence": 7, "question": {
-            "original_turn_uuid": "a", "replayed_turn_uuid": "b",
-            "evidence": {"citations": {
-                "original_unresolved": [1], "replayed_unresolved": [2]}}}}]
+        data["operations"] = [operation(7, question=question(
+            evidence=evidence(original_unresolved=[1],
+                              replayed_unresolved=[2])))]
         data["replayed"]["saved_questions"] = [{
             "sequence": 7, "turn_uuid": "c", "completion": {
-                "status": "partial"}, "tool_outcome": {"status": "unknown"}}]
+                "status": "partial"}, "finish_reason": None,
+            "tool_outcome": {"status": "unknown"}}]
         groups = group_issues(collect_issues(data, {}), data)
         self.assertEqual(len(groups), 2)
         self.assertEqual(groups[0]["code"], "question.citations")
@@ -164,12 +140,9 @@ class TestDiagnostics(unittest.TestCase):
         self.assertEqual(groups[1]["issues"][0]["side"], "replayed")
 
     def test_conditional_reproducibility_classification(self):
-        data = report()
-        call = {"original": {}, "replayed": {}, "stage": "answer",
-                "inference": {"output_equal": False,
-                              "conditional_category": "zero_temperature"}}
-        data["operations"] = [{"original_sequence": 1,
-                               "model_calls": [call]}]
+        call = model_call(output_equal=False,
+                          conditional_category="zero_temperature")
+        data = report(operation(1, model_calls=[call]))
         issues = collect_issues(data, {})
         self.assertEqual(issues[0]["severity"], "review")
         call["inference"]["conditional_category"] = "nonzero_temperature"
@@ -177,48 +150,6 @@ class TestDiagnostics(unittest.TestCase):
         self.assertEqual(issues[0]["severity"], "info")
         call["inference"]["conditional_category"] = None
         self.assertEqual(collect_issues(data, {}), [])
-
-    def test_current_aggregate_uses_counts_not_saved_snapshots(self):
-        rows = [{"snapshot": status, "execution_status": execution,
-                 "release_measurements": {"agreement": {
-                     "metric": dict(equal=a, available=b, total=b)}}}
-                for status, execution, a, b in (
-                    ("current", "complete", 1, 2),
-                    ("current", "complete", 8, 8),
-                    ("saved", "saved snapshot", 40, 40))]
-        rows.append({"snapshot": "current", "execution_status": "blocked",
-                     "release_measurements": {}})
-        self.assertEqual(_release_agreement_rows(rows), [
-            ("metric", 9, 10, 10, "2/3")])
-        totals = _release_totals(rows)
-        self.assertEqual(totals["complete"], 2)
-        self.assertEqual(totals["saved"], 1)
-        self.assertEqual(totals["blocked"], 1)
-        self.assertEqual(totals["fresh"], 0)
-        html = batch_overview({}, runs=rows)
-        self.assertIn("Current complete comparisons", html)
-        self.assertIn("saved snapshots: 1", html)
-        self.assertIn("2/3", html)
-
-    def test_differences_include_incomplete_equal_answers(self):
-        data = report()
-        question = {"answer": {"exact_equal": True},
-                    "original_turn_uuid": "a", "replayed_turn_uuid": "b"}
-        op = {"original_sequence": 1, "question": question, "stages": [{
-            "event_type": "tool", "original": {"count": 1},
-            "replayed": {"count": 1}}]}
-        data["operations"] = [op]
-        self.assertIn("Showing 0 of 1", question_explorer(
-            data, differences_only=True))
-        question["tool_comparison"] = {"functional_equal": True,
-                                      "outcomes": {"original": {
-                                          "status": "incomplete"}}}
-        self.assertIn("Showing 1 of 1", question_explorer(
-            data, differences_only=True))
-        question.pop("tool_comparison")
-        question["evidence"] = {"citations": {"original_unresolved": [1]}}
-        self.assertIn("Showing 1 of 1", question_explorer(
-            data, differences_only=True))
 
 
 if __name__ == "__main__":

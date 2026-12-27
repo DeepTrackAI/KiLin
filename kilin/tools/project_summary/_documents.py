@@ -61,7 +61,9 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin._evidence_provenance import _located_text, _source_location
+from kilin._evidence_provenance import (
+    _located_text, _page_number, _source_location,
+)
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.source_views import UnavailableMember
@@ -83,8 +85,6 @@ _CARD_FIELDS: Final[tuple[str, ...]] = (
 )
 # Opening passages always read (title, authors, abstract).
 _OPENING_PASSAGES: Final[int] = 2
-# PDF extractor coordinates restart on each numbered page.
-_PDF_PAGE = re.compile(r"Page (\d+)", re.IGNORECASE)
 _WORD = re.compile(r"[^\W\d_]{4,}")
 
 
@@ -149,10 +149,9 @@ def _passage_order(chunk: Chunk) -> tuple[int, int, int]:
 
     """
 
-    unit = chunk.cell or 0
-    if chunk.cell is None and chunk.path.suffix.casefold() == ".pdf":
-        page = _PDF_PAGE.fullmatch(chunk.section or "")
-        unit = int(page.group(1)) if page else 0
+    # The lines of a PDF start again on each page, those of a notebook in
+    # each cell.
+    unit = chunk.cell or _page_number(chunk) or 0
     return unit, chunk.start_line, chunk.end_line
 
 

@@ -167,24 +167,6 @@ class TestGUIPaths(unittest.TestCase):
                 self.root / "workspaces",
             )
 
-    def test_retired_preferences_environment_is_ignored(self) -> None:
-        """Do not retain an alias for the retired override name."""
-
-        old = self.root / "old.json"
-        new = self.root / "new.json"
-        with (
-            patch.object(_paths.sys, "platform", "linux"),
-            patch.dict("os.environ", {"KILIN_DEFAULTS_FILE": str(old)}),
-        ):
-            self.assertEqual(
-                _paths.preferences_path(),
-                self.home / ".config/kilin/preferences.json",
-            )
-            with patch.dict(
-                "os.environ", {"KILIN_PREFERENCES_FILE": str(new)}
-            ):
-                self.assertEqual(_paths.preferences_path(), new)
-
     def test_projects_folder_from_settings_is_remembered(self) -> None:
         """Use the chosen folder while it exists; otherwise the standard."""
 

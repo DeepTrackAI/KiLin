@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from kilin.system_testing import transcript_comments
 from kilin.system_testing.transcript_comments import (
     load_reviews, review_targets, save_review, update_comments, usernames,
 )
@@ -131,15 +130,15 @@ class TestFiles(unittest.TestCase):
         save_review(self.folder, STEM, "giovanni", {}, expected=comments)
         self.assertFalse(path.exists())
         self.assertEqual(load_reviews(self.folder, STEM), {"anna": comments})
-        self.assertFalse(list(self.folder.glob(".review-*")))
+        self.assertFalse(list(self.folder.glob(".*")))
 
     def test_an_interrupted_save_leaves_the_file_as_it_was(self):
         comments = update_comments({}, targets_of(), {"experiment": "One"})
         path = save_review(self.folder, STEM, "anna", comments, expected={})
         before = path.read_bytes()
         other = update_comments({}, targets_of(), {"experiment": "Two"})
-        with patch.object(transcript_comments.json, "dump",
-                          side_effect=OSError("disk full")), \
+        with patch("kilin.atomic_writes._replace",
+                   side_effect=OSError("disk full")), \
                 self.assertRaisesRegex(OSError, "disk full"):
             save_review(self.folder, STEM, "anna", other, expected=comments)
         self.assertEqual(path.read_bytes(), before)

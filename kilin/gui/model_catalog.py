@@ -47,6 +47,10 @@ Module Structure
 
     Mark the suggested models that are present in the local cache.
 
+- ``cached_model_roles``
+
+    Tell chat models, embedding models and others apart.
+
 - ``downloaded_models``
 
     List cached models with a plausible complete local snapshot.
@@ -70,7 +74,7 @@ from importlib.metadata import PackageNotFoundError, version
 import json
 from pathlib import Path
 import re
-from typing import Final, TypeAlias
+from typing import Final
 
 from kilin.huggingface import available_models
 from kilin.model_defaults import (
@@ -91,15 +95,12 @@ __all__ = [
     "LIGHT_CHAT_MODEL_MLX",
     "cached_model_roles",
     "downloaded_models",
-    "GUI_REQUIRED_MODEL_IDS",
     "MODEL_CHOICES",
     "ModelChoice",
     "installed_backends",
     "model_choices",
     "thinking_switches",
 ]
-
-ModelBackend: TypeAlias = SelectedBackend
 
 # Cached models that are neither chat nor embedding models. Only the GUI's
 # cache classification uses it; kilin.model_defaults owns the model roles.
@@ -173,19 +174,6 @@ MODEL_CHOICES = (
         QUERY_FORMAT_QWEN3,
     ),
 )
-
-GUI_REQUIRED_MODEL_IDS = {
-    BACKEND_MLX: (
-        LIGHT_CHAT_MODEL_MLX,
-        DEFAULT_CHAT_MODEL_MLX,
-        DEEP_CHAT_MODEL_MLX,
-        DEFAULT_EMBEDDING_MODEL_MLX,
-    ),
-    BACKEND_TORCH: (
-        DEFAULT_CHAT_MODEL_TORCH,
-        DEFAULT_EMBEDDING_MODEL_TORCH,
-    ),
-}
 
 
 def installed_backends() -> dict[str, bool]:

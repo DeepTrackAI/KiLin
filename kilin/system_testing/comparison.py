@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import zip_longest
 import json
 import math
 from pathlib import Path
@@ -37,8 +38,8 @@ from kilin.conversation_memory.remembered import RememberedStore
 
 from ._comparison_alignment import align, interaction_records
 from ._comparison_diagnostics import (
-    context_comparison, independent_questions, structured_prompt,
-    tool_comparison,
+    context_comparison, independent_questions, reference_names,
+    structured_prompt, tool_comparison,
 )
 from ._comparison_metrics import (
     EmbeddingEvaluator, evidence_metrics, file_changes, inventory,
@@ -46,6 +47,7 @@ from ._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics, usage,
 )
 from ._comparison_report import markdown_report, save_reports
+from ._experiment_files import ExperimentFiles
 from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
 from ._plugin_provenance import compare_plugins, plugin_observations
@@ -93,7 +95,14 @@ class Comparison:
         return self.data["alignment"]["status"] == "complete"
 
     def markdown(self) -> str:
-        """Return a human-readable report; JSON retains the detailed data."""
+        """Return a human-readable report; JSON retains the detailed data.
+
+        Returns
+        -------
+        str
+            The report of ``save``, as text.
+
+        """
         return markdown_report(self.data)
 
     def display(self) -> None:
@@ -144,9 +153,15 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
     pathlib.Path
         Replay directory; no directories are created.
 
+    Raises
+    ------
+    ValueError
+        If the destination is empty, a link, a file, or no sibling of the
+        reference.
+
     """
     if destination is None:
-        path = root.with_name(root.name.removesuffix("_original") + "_replay")
+        path = ExperimentFiles.beside(root).replay
     else:
         if not str(destination).strip():
             raise ValueError("Choose a replay workspace.")
@@ -395,12 +410,9 @@ def _call_comparison(original: TimelineOperation,
         artifacts exist, and text hashes instead of duplicated prompts.
 
     """
-    conversations, turns = maps
-    namespaces = (({k: k for k in turns}, {k: k for k in conversations}),
-                  ({v: k for k, v in turns.items()},
-                   {v: k for k, v in conversations.items()}))
     groups = []
-    for op, namespace in zip((original, replayed), namespaces, strict=True):
+    for op, namespace in zip((original, replayed), reference_names(*maps),
+                             strict=True):
         values = {}
         inputs = {e.sequence: e for e in op.matching("llm.call.input")}
         for row in _call_rows(op):
@@ -411,10 +423,8 @@ def _call_comparison(original: TimelineOperation,
     first, second = groups
     rows = []
     for stage in sorted(first.keys() | second.keys()):
-        a, b = first.get(stage, []), second.get(stage, [])
-        for i in range(max(len(a), len(b))):
-            old = a[i] if i < len(a) else None
-            new = b[i] if i < len(b) else None
+        pairs = zip_longest(first.get(stage, []), second.get(stage, []))
+        for occurrence, (old, new) in enumerate(pairs, 1):
             metrics = {}
             structures = [row.pop("structured_prompt", None) if row else None
                           for row in (old, new)]
@@ -440,7 +450,7 @@ def _call_comparison(original: TimelineOperation,
                         row[key + "_sha256"] = (sha256(text.encode("utf-8")
                                                        ).hexdigest()
                                                  if text is not None else None)
-            rows.append({"stage": stage, "occurrence": i + 1,
+            rows.append({"stage": stage, "occurrence": occurrence,
                          "original": old, "replayed": new,
                          "text": metrics,
                          "inference": inference_comparison(old, new, metrics)})
@@ -634,7 +644,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                         "replayed": operation_duration(replayed)},
            "settings_differences": [asdict(d) for d in
                                     _configuration_differences(
-                                        (original,), (replayed,))],
+                                        original, replayed)],
            "plugin_provenance": compare_plugins(original, replayed),
            "source_organization": compare_semantics(original, replayed),
            "source_manifests": {"original": _source_manifest(original),
@@ -782,8 +792,8 @@ def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
             "turn_prefix_equal": mapped == second["turn_uuids"],
             "kept_out_equal": first["kept_out"] == second["kept_out"],
             "remembered_equal": [
-                _entry(item, turns) for item in first.get("remembered", ())
-            ] == [_entry(item) for item in second.get("remembered", ())],
+                _entry(item, turns) for item in first["remembered"]
+            ] == [_entry(item) for item in second["remembered"]],
         })
     for old, new in turns.items():
         first = left["feedback"].get(old, {})
@@ -909,6 +919,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
     Comparison
         Portable report snapshot. Both workspaces remain unchanged.
 
+    Raises
+    ------
+    ValueError
+        If an argument for the evaluation is wrong, or if the replay is no
+        sibling of the reference.
+
     Notes
     -----
     Both complete recordings must validate before any matching. For valid
@@ -978,7 +994,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         conversations, turns = matched.conversations, matched.turns
     else:
         status = "invalid_recording"
-        reason = "Both closed workspace recordings must validate."
+        reason = " ".join(
+            f"The {side} {path.name} "
+            + ("is not valid." if path.is_dir() else "does not exist.")
+            for side, path, report in (("original", root, before),
+                                       ("replay", target, after))
+            if not report.valid)
         conversations, turns = {}, {}
     left, right = _workspace(old, before), _workspace(new, after)
     data = {

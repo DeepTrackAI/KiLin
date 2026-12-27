@@ -20,6 +20,7 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _APP = Path(__file__).resolve().parents[3] / "kilin/gui/web/app.js"
 
@@ -31,38 +32,50 @@ def _constant(source: str, name: str) -> str:
     return source[start : source.index("\n", start) + 1]
 
 
+class TestAttachmentsInThePage(PageFixture):
+
+    def test_files_are_added_before_the_question_is_asked(self) -> None:
+        self.page(r"""
+const files = ["/a/x.md", "/a/dir"];
+send("opened", E.opened);
+signals.attachmentsSelected([...files, "/a/x.md"]);
+enter("question", "What is new?");
+click("send");
+assert.deepEqual(asked("checkProjectSources"), [[JSON.stringify(files)]]);
+assert.deepEqual([busy, shown("attachment-list")], [true, false]);
+// They are added without the dialog about sources.
+send("sources_checked", {
+  sources: files, skipped_folders: [], changes: {},
+  add: [{ name: "x.md", kind: "file", files: 1, state: "new" },
+    { name: "dir", kind: "folder", files: 2, state: "new" }],
+  files: [{ path: "dir/y.bin", reason_code: "other" }],
+});
+assert.deepEqual(asked("addProjectSources"), [[JSON.stringify(files), "{}"]]);
+assert.equal(at("source-add").open, false);
+assert.deepEqual(asked("askQuestion"), []);
+// The project opens again when they are indexed.
+send("opened", E.opened);
+assert.deepEqual(asked("askQuestion").map(([question]) => question),
+  ["What is new?\n\nAttached files:\n- sources/x.md\n- sources/dir/"]);
+assert.match(text("error"), /could not add dir\/y\.bin/);
+""")
+
+    def test_failure_brings_back_the_question_and_its_files(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+signals.attachmentsSelected(["/a/x.md"]);
+enter("question", "What is new?");
+click("send");
+send("error", { message: "Could not add the files." });
+assert.deepEqual([at("question").value, text("attachment-list")],
+  ["What is new?", "x.md×"]);
+send("opened", E.opened);
+assert.deepEqual(asked("askQuestion"), []);
+""")
+
+
 class TestAttachmentsFrontend(unittest.TestCase):
     """Attached files go into sources, then the question is asked."""
-
-    def test_send_adds_attachments_before_asking(self):
-        """Check, add without the dialog, ask after the refresh."""
-
-        source = _APP.read_text(encoding="utf-8")
-        start = source.index('byId("question-form").addEventListener(')
-        send = source[start : source.index("\n});\n", start)]
-        self.assertIn(
-            "if (!ask.attachments.length) return sendQuestion(ask);", send
-        )
-        self.assertIn(
-            "bridge.checkProjectSources(JSON.stringify(ask.attachments));",
-            send,
-        )
-        self.assertNotIn("bridge.askQuestion(", send)
-        events = _function(source, "onEvent")
-        self.assertIn(
-            "if (attachedAsk) return addAttachedSources(data);", events
-        )
-        start = events.index('data.event === "opened"')
-        opened = events[start : events.index("data.event ===", start + 1)]
-        self.assertIn("sendQuestion(ask);", opened)
-        # The References header uses the saved summary, not attachments.
-        select = _function(source, "selectTurn")
-        self.assertIn("turn.parameters?.representation?.summary", select)
-        self.assertIn("splitAttached(turn.question).question", select)
-        self.assertNotIn("Sources for:", select)
-        start = events.index('data.event === "error"')
-        failed = events[start:]
-        self.assertIn("setQuestionDraft(attachedAsk.question);", failed)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_attachments_flow_and_chips(self):

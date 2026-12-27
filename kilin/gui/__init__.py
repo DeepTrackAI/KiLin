@@ -20,8 +20,21 @@ Key Features
 Module Structure
 ----------------
 
-This module is an entry point or namespace marker and does not define a
-separate exported API. The related implementation modules are described above.
+- ``app``: start the Qt application and its window.
+- ``window``: the window, the bridge to the page, and the engine's process.
+- ``engine``: run the commands of the page, in the process of the engine.
+- ``preferences``: defaults for new projects, and the user's changes to them.
+- ``model_settings``: effort levels and search depth of a project.
+- ``model_catalog``: the models that KíLín suggests or finds on the computer.
+- ``_activation``: the passkey that a new user account enters once.
+- ``_paths``: folders of the user, and how to install a backend.
+- ``_outline``: outline of a chat and overview of a project, for the page.
+- ``_plugin_management``: list, check, install and remove plugins.
+- ``_reference_preview``: show the cited passage in its source.
+- ``_report_pdf``: write a report as a PDF.
+- ``_source_organization``: roles and relations of the sources.
+
+This initializer exports nothing.
 
 Examples
 --------

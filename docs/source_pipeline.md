@@ -91,9 +91,8 @@ as a populated project; no example corpus is invented. Creation eligibility
 and later import APIs are documented with
 [workspace creation](project_workspaces.md#creation-opening-and-explicit-updates).
 Opening a saved profile requires the canonical real `sources/` directory.
-Alternative roots and source-root rebinding are rejected without changing
-user files. Outputs/templates are separately managed user files and remain
-outside source indexing.
+Another folder is rejected without changing user files. Outputs/templates are
+separately managed user files and remain outside source indexing.
 
 After explicit source changes, the GUI asks the core to refresh indexes.
 Imports and indexing are not a single multi-file transaction: successful
@@ -381,10 +380,13 @@ concerns only that file. The page diagnostics of a project are grouped: a
 runtime that is missing is one error with all its pages; other outcomes are an
 information, a warning or an error of their page. A page where nothing was
 recognized is only an information if the document has other text and no missing
-glyphs; it can still show text, so look at it if you expected some. After
-repairing an installation, refresh the sources. If the versions and the
-checksums are the same as before, the failed result stays in the cache:
-refreshing alone does not recognize it again.
+glyphs; it can still show text, so look at it if you expected some.
+
+After repairing an installation, open the project again. If pages were not
+recognized because a package or a model did not start, KíLín tries to start it
+each time a project is opened or its sources have changed. As soon as it
+starts, these PDFs are read again. Until then they keep the text that they
+contain, and are not read each time.
 
 ### Cache of the extracted text
 
@@ -570,7 +572,7 @@ Run [scanner tests](../tests/kilin/test_repository__scan.py),
 [bibliographies in all tools](../tests/kilin/test__bibliography_eligibility.py),
 [index provenance](../tests/kilin/test_rag__index_provenance.py) and
 [reference previews](../tests/kilin/gui/test__reference_preview.py).
-The [source-selection suite](../tests/kilin/gui/test__source_selection.py)
+The [source-selection suite](../tests/kilin/gui/test__source_selection_frontend.py)
 checks reason-code independence from human-readable wording. Real malformed
 PDFs and optional readers may require additional format-specific fixtures;
 no reader should execute notebook or source code to obtain text.

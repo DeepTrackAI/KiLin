@@ -203,7 +203,7 @@ class TestEngineConversationMemory(unittest.TestCase):
         self.session.refresh_sources.assert_not_called()
 
     def test_manual_sync_reports_result_without_source_refresh(self):
-        """Use the existing PR4 synchronizer and report its result."""
+        """Say what was embedded, and read no source again."""
 
         self.engine.sync_memory_index(self.project_id)
         self.assertEqual([event["event"] for event in self.events], [

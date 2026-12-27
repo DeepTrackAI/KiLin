@@ -42,6 +42,7 @@ necessarily a normal part of an offline RAG operation.
 | [tool-reading.svg](figures/tool-reading.svg) | [Extension interfaces](extension_interfaces.md) | How much of the documents does a tool read? |
 | [conversation-ownership.svg](figures/conversation-ownership.svg) | [Conversation ownership](conversation_ownership.md) | How do locks and atomic checkpoints interact? |
 | [earlier-messages.svg](figures/earlier-messages.svg) | [Conversation memory](conversation_memory.md) | How does what was said reach a later answer? |
+| [system-test-run.svg](figures/system-test-run.svg) | [System testing](system_testing.md) | How does a change of the answers become visible? |
 | [trust-boundaries.svg](figures/trust-boundaries.svg) | [Security](security.md) | What remains untrusted or potentially external? |
 
 The illustrations intentionally omit some implementation detail to remain

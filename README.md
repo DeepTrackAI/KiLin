@@ -219,11 +219,10 @@ for the implemented guarantees and limitations.
 
 ## Development
 
-Development tests and formatting checks from the checkout include:
+Run the tests and Ruff from the checkout:
 
 ```sh
 uv run --no-sync python -m tests
-uv run --no-sync black --check kilin setup tests
 uv run --no-sync ruff check kilin setup tests
 ```
 

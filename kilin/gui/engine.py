@@ -46,9 +46,6 @@ Module Structure
 
     Read one JSON command per line and emit one JSON event per line.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.gui.engine
@@ -66,7 +63,7 @@ interface or the documented engine methods to open a project.
 
 from __future__ import annotations
 
-from configparser import ConfigParser, Error as ConfigError
+from configparser import Error as ConfigError
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
@@ -83,6 +80,8 @@ from uuid import uuid4
 
 from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
+from kilin._paths import is_linked
+from kilin._profile_file import PROFILE_FILE, read_profile
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
     GenerationSettings, inspect_llm_settings, read_llm_settings,
@@ -138,7 +137,6 @@ from kilin.source_manifest import SourceLifecycleResult, read_source_manifest
 from kilin.gui.model_settings import (
     DEFAULT_LEVEL,
     LEVEL_COUNT,
-    PROFILE_FILE,
     read_effort_levels,
     read_router_model,
     read_search_depth,
@@ -187,7 +185,9 @@ from kilin.conversation_format import (
     conversation_state,
     read_conversation_json,
 )
-from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.feedback import (
+    FeedbackSnapshot, FeedbackStore,
+)
 from kilin.conversation_memory.remembered import RememberedStore
 from kilin.conversation_memory.inspection import (
     inspect_memory_messages,
@@ -200,6 +200,7 @@ from kilin.conversation_memory.persistence import (
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.conversations import ConversationInfo, ConversationStore
 from kilin.huggingface import download_model
+from kilin.languages import MESSAGES
 from kilin._seeds import new_seed, parse_seed
 from kilin.project_type import (
     _ID_PATTERN, load_project_types, project_type, project_type_catalog,
@@ -266,6 +267,7 @@ _INDEXING_SETTINGS: Final[frozenset[str]] = frozenset(
      "overlap_tokens", "ocr_mode")
 )
 EventSink = Callable[[dict[str, object]], None]
+_WORDS: Final = MESSAGES.chats
 
 
 class _AnswerStream:
@@ -381,9 +383,9 @@ class ChatEngine:
     trace_enabled: bool, optional
         Whether activated conversations use detailed tracing. The process entry
         point passes True even though the constructor default is False.
-    read_command: Callable[[], dict | None] | None, optional
-        Reads the next frontend command while an answer waits for the user
-        to confirm a tool plan; None runs plans without asking.
+    read_command: Callable[[], dict[str, object] | None] | None, optional
+        Reads the next frontend command while an answer waits for the user to
+        confirm a tool plan; None runs plans without asking. Defaults to None.
 
     Attributes
     ----------
@@ -519,8 +521,6 @@ class ChatEngine:
         Rename one conversation without changing its saved state.
     delete_conversation(conversation_id)
         Archive one conversation and select a remaining conversation.
-    reset()
-        Always create a new conversation for recorded-experiment replay.
 
     **Lifecycle.**
 
@@ -555,7 +555,7 @@ class ChatEngine:
         trace_enabled: bool, optional
             Whether each opened project receives its own detailed trace.
             Defaults to ``False``.
-        read_command: Callable[[], dict | None] | None, optional
+        read_command: Callable[[], dict[str, object] | None] | None, optional
             Returns the next frontend command, or None when input ended.
             Used only while a tool plan waits for the user's choice.
             Defaults to ``None`` (plans run without asking).
@@ -612,6 +612,12 @@ class ChatEngine:
             Registered conversation metadata for the state to activate.
             Defaults to None.
 
+        Raises
+        ------
+        RuntimeError
+            If no conversation store is open, or if the project trace belongs
+            to another project. The previous traces stay in use.
+
         Notes
         -----
         The conversation file has an exclusive session lease. The shared
@@ -665,7 +671,7 @@ class ChatEngine:
             )
             self._send(
                 "trace_ready",
-                trace_path=str(conversation_trace.readable_path),
+                trace_path=str(conversation_trace.output_path),
                 scope="conversation",
                 conversation_id=conversation.conversation_id,
             )
@@ -775,6 +781,38 @@ class ChatEngine:
             return self.active_trace.update_conversation
         return None
 
+    def _store_name(
+        self, conversation_id: str, name: str
+    ) -> ConversationInfo:
+        """Save the name of a conversation, also of the open one.
+
+        Parameters
+        ----------
+        conversation_id: str
+            Registered conversation.
+        name: str
+            Its new name.
+
+        Returns
+        -------
+        ConversationInfo
+            Conversation with the name as it was saved.
+
+        """
+
+        renamed = self.conversation_store.rename(
+            conversation_id,
+            name,
+            ownership=self._store_ownership(conversation_id),
+            state_writer=self._store_state_writer(conversation_id),
+        )
+        if (
+            self.active_conversation is not None
+            and conversation_id == self.active_conversation.conversation_id
+        ):
+            self.active_conversation = renamed
+        return renamed
+
     def _send(self, event: str, **data: object) -> None:
         """Pass one named event dictionary to the configured frontend sink.
 
@@ -818,7 +856,7 @@ class ChatEngine:
         Notes
         -----
         Records the traceback through the active sink and sends an error event
-        containing the readable trace path when available. A failure while
+        with the path of the trace file, if there is one. A failure while
         tracing or emitting this error can propagate.
 
         """
@@ -842,8 +880,8 @@ class ChatEngine:
             "error",
             message=message,
             trace_path=(
-                str(trace.readable_path)
-                if trace.readable_path is not None
+                str(trace.output_path)
+                if trace.output_path is not None
                 else None
             ),
             **event_fields,
@@ -1216,17 +1254,16 @@ class ChatEngine:
 
         projects: list[tuple[float, Path, str]] = []
         for folder in folders:
-            if not folder.is_dir() or folder.is_symlink():
+            if not folder.is_dir() or is_linked(folder):
                 continue
             marker = folder / ".kilin-creating"
             if marker.exists() or marker.is_symlink():
                 continue
-            profile_path = folder / "profile.ini"
+            profile_path = folder / PROFILE_FILE
             if not profile_path.is_file() or profile_path.is_symlink():
                 continue
-            parser = ConfigParser()
             try:
-                parser.read(profile_path, encoding="utf-8")
+                parser = read_profile(folder)
                 saved_type_id = parser.get("project", "type_id")
                 source_text = parser.get("project", "source")
                 if not _ID_PATTERN.fullmatch(saved_type_id):
@@ -1268,8 +1305,8 @@ class ChatEngine:
         message: str
             Context for a frontend-only error response.
         allow_mirror: bool, optional
-            Permit mirrors for activation, inspection and local removal.
-            False requires cumulative-import or manual ownership.
+            Permit mirrors for activation, inspection and local removal. False
+            requires cumulative-import or manual ownership. Defaults to True.
         **event_fields: object
             Additional response fields, such as resume recovery state.
 
@@ -1595,7 +1632,7 @@ class ChatEngine:
                         project_type_error=str(error),
                     )
                     return
-            profile_path = Path(workspace).expanduser() / "profile.ini"
+            profile_path = Path(workspace).expanduser() / PROFILE_FILE
             profile = (
                 open_project(profile_path.parent).profile
                 if workspace.strip() and profile_path.is_file()
@@ -1621,7 +1658,7 @@ class ChatEngine:
             entries = downloaded_models()
             cached = {str(item["model_id"]) for item in entries}
             root = profile_path.parent if profile_path.is_file() else None
-            levels = _effort_levels_by_backend(root, profile)
+            levels = _effort_levels_by_backend(root)
             depth = read_search_depth(root)
             routers = _router_models_by_backend(root)
             cards = self._source_card_settings(root, type_id)
@@ -1746,20 +1783,20 @@ class ChatEngine:
         request: dict[str, object]
             Request parameters supplied by the frontend.
 
+        Notes
+        -----
+        The settings are those of the open project. If a step after the first
+        change fails, the project gets its earlier settings back and is opened
+        again.
+
         """
 
-        root = None
-        old_profile = None
-        old_levels = None
-        old_router = None
         old_depth = None
-        old_backend = None
-        conversation_id = None
-        profile_text = None
         changed_profile = False
         changed_runtime = False
         levels = None
         try:
+            _require_project(self.session, self.active_conversation)
             if request.get("effort_levels") is not None:
                 levels = validate_effort_levels(request["effort_levels"])
                 # The middle level's model is the project's chat model.
@@ -1798,21 +1835,18 @@ class ChatEngine:
                 raise ValueError(
                     "Confirm the model downloads before applying."
                 )
-            if self.session is not None:
-                root = self.session.project.root
-                old_profile = self.session.project.profile
-                old_backend = self.session.backend
-                old_levels = read_effort_levels(root, self.session.backend)
-                old_router = read_router_model(root, self.session.backend)
-                profile_text = (root / "profile.ini").read_text(
-                    encoding="utf-8"
-                )
-                conversation_id = self.active_conversation.conversation_id
+            root = self.session.project.root
+            backend = self.session.backend
+            old_profile = self.session.project.profile
+            old_levels = read_effort_levels(root, backend)
+            old_router = read_router_model(root, backend)
+            profile_text = (root / PROFILE_FILE).read_text(encoding="utf-8")
+            conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
                 "gui.models.change.requested",
                 component="gui_engine",
                 data={
-                    "before": asdict(old_profile) if old_profile else None,
+                    "before": asdict(old_profile),
                     "before_levels": old_levels,
                     "chat_model": chat_model,
                     "embedding_model": embedding_model,
@@ -1844,129 +1878,88 @@ class ChatEngine:
                     elapsed_seconds=elapsed,
                     thinking_switches=thinking_switches(downloaded_models()),
                 )
-            if root is None:
-                # No project is open: these become the defaults new
-                # projects start from (user preferences over package defaults).
-                backend = request.get("backend")
-                if backend not in (BACKEND_MLX, BACKEND_TORCH):
-                    backend = _setup_backend()
-                changes: dict[str, object] = {
-                    "embedding_models": {backend: embedding_model},
-                    "query_format": query_format,
-                }
-                if levels is not None:
-                    changes["effort_levels"] = {backend: levels}
-                if depth is not None:
-                    changes["search_depth"] = depth
+            rebuilt = (
+                embedding_model != old_profile.embedding_model(backend)
+                or query_format != old_profile.query_format
+            )
+            settings = {
+                f"chat_{backend}": chat_model,
+                f"embedding_{backend}": embedding_model,
+                "query_format": query_format,
+            }
+            self._send(
+                "status",
+                message=(
+                    "Rebuilding the embedding index…"
+                    if rebuilt
+                    else "Applying model settings…"
+                ),
+            )
+            # Explicitly confirm the change in the trace before releasing
+            # the models; the replacement uses the same conversation file.
+            self.project_trace.emit(
+                "gui.models.change.confirmed",
+                component="gui_engine",
+                data={**settings, "reindex_required": rebuilt},
+            )
+            # RAGSession switches chat models in place only on MLX;
+            # other backends load the new model by reopening.
+            reopen = rebuilt or (
+                chat_model != old_profile.chat_model(backend)
+                and backend != BACKEND_MLX
+            )
+            if not reopen and chat_model != old_profile.chat_model(backend):
+                self.session.use_chat_model(chat_model)
+                changed_runtime = True
+            project = configure_project(
+                root, settings, trace=self.project_trace
+            )
+            changed_profile = True
+            if levels is not None:
+                write_effort_levels(root, backend, levels)
+            if depth is not None:
+                old_depth = read_search_depth(root)
+                write_search_depth(root, depth)
+            if router_model is not None:
+                write_router_model(root, backend, router_model)
+            if reopen:
+                self.close()
+                self._reopen_project_conversation(project, conversation_id)
+            else:
+                self.session.project = project
                 if router_model is not None:
-                    changes["router_models"] = {backend: router_model}
-                write_defaults(changes)
-            rebuilt = False
-            if root is not None:
-                backend = self.session.backend
-                rebuilt = (
-                    embedding_model != old_profile.embedding_model(backend)
-                    or query_format != old_profile.query_format
-                )
-                settings = {
-                    f"chat_{backend}": chat_model,
-                    f"embedding_{backend}": embedding_model,
-                    "query_format": query_format,
-                }
-                self._send(
-                    "status",
-                    message=(
-                        "Rebuilding the embedding index…"
-                        if rebuilt
-                        else "Applying model settings…"
-                    ),
-                )
-                # Explicitly confirm the change in the trace before releasing
-                # the models; the replacement uses the same conversation file.
-                self.project_trace.emit(
-                    "gui.models.change.confirmed",
-                    component="gui_engine",
-                    data={**settings, "reindex_required": rebuilt},
-                )
-                # RAGSession switches chat models in place only on MLX;
-                # other backends load the new model by reopening.
-                reopen = rebuilt or (
-                    chat_model != old_profile.chat_model(backend)
-                    and backend != BACKEND_MLX
-                )
-                if not reopen and chat_model != old_profile.chat_model(
-                    backend
-                ):
-                    self.session.use_chat_model(chat_model)
-                    changed_runtime = True
-                project = configure_project(
-                    root, settings, trace=self.project_trace
-                )
-                changed_profile = True
-                if levels is not None:
-                    write_effort_levels(root, backend, levels)
-                if depth is not None:
-                    old_depth = read_search_depth(root)
-                    write_search_depth(root, depth)
-                if router_model is not None:
-                    write_router_model(root, backend, router_model)
-                if reopen:
-                    self.close()
-                    self._reopen_project_conversation(project, conversation_id)
-                else:
-                    self.session.project = project
-                    if router_model is not None:
-                        self.session.use_router_model(router_model)
-                self.project_trace.emit(
-                    "gui.models.change.applied",
-                    component="gui_engine",
-                    data={
-                        **settings,
-                        "effort_levels": levels,
-                        "search_depth": depth,
-                        "router_model": router_model,
-                        "reindexed": rebuilt,
-                    },
-                )
-            profile = (
-                self.session.project.profile
-                if self.session is not None
-                else None
+                    self.session.use_router_model(router_model)
+            self.project_trace.emit(
+                "gui.models.change.applied",
+                component="gui_engine",
+                data={
+                    **settings,
+                    "effort_levels": levels,
+                    "search_depth": depth,
+                    "router_model": router_model,
+                    "reindexed": rebuilt,
+                },
             )
             self._send(
                 "models_applied",
                 preferences=_preference_payload(),
-                effort_levels=(
-                    _effort_levels_by_backend(
-                        self.session.project.root, profile
-                    )
-                    if profile is not None
-                    else None
-                ),
-                router_models=(
-                    _router_models_by_backend(self.session.project.root)
-                    if profile is not None
-                    else None
-                ),
-                search_depth=(
-                    read_search_depth(self.session.project.root)
-                    if profile is not None
-                    else None
-                ),
-                profile=asdict(profile) if profile is not None else None,
+                effort_levels=_effort_levels_by_backend(root),
+                router_models=_router_models_by_backend(root),
+                search_depth=read_search_depth(root),
+                profile=asdict(self.session.project.profile),
                 cached_models=sorted(cached | set(missing)),
                 model_roles=cached_model_roles(downloaded_models()),
                 thinking_switches=thinking_switches(downloaded_models()),
                 reindexed=rebuilt,
             )
         except Exception as error:
-            if root is not None and (changed_profile or changed_runtime):
+            if changed_profile or changed_runtime:
                 try:
-                    (root / "profile.ini").write_text(
+                    (root / PROFILE_FILE).write_text(
                         profile_text, encoding="utf-8"
                     )
-                    write_effort_levels(root, old_backend, old_levels)
-                    write_router_model(root, old_backend, old_router)
+                    write_effort_levels(root, backend, old_levels)
+                    write_router_model(root, backend, old_router)
                     if old_depth is not None:
                         write_search_depth(root, old_depth)
                     self.close()
@@ -2028,9 +2021,9 @@ class ChatEngine:
             for index, value in enumerate(sources):
                 try:
                     original = Path(value).expanduser()
-                    if original.is_symlink():
+                    if is_linked(original):
                         raise ValueError(
-                            f"Do not add a symbolic link: {original}"
+                            f"Do not add a link or a junction: {original}"
                         )
                     source = original.resolve(strict=True)
                     if source.is_file():
@@ -2417,9 +2410,7 @@ class ChatEngine:
                 effective = {
                     "profile": asdict(open_project(project.root).profile),
                     "llm_settings": read_llm_settings(project.root),
-                    "effort_levels": _effort_levels_by_backend(
-                        project.root, project.profile
-                    ),
+                    "effort_levels": _effort_levels_by_backend(project.root),
                     "router_models": _router_models_by_backend(project.root),
                     "search_depth": read_search_depth(project.root),
                     "source_cards": self._source_card_settings(
@@ -2498,9 +2489,7 @@ class ChatEngine:
             profile=asdict(project.profile),
             pdf_ocr=self._pdf_ocr_status(session),
             llm_settings=read_llm_settings(project.root),
-            effort_levels=_effort_levels_by_backend(
-                project.root, project.profile
-            ),
+            effort_levels=_effort_levels_by_backend(project.root),
             router_models=_router_models_by_backend(project.root),
             search_depth=read_search_depth(project.root),
             source_cards=self._source_card_settings(
@@ -2510,12 +2499,8 @@ class ChatEngine:
             preferences=_preference_payload(),
             usage=self._usage_totals(),
             index_status=session.index_status,
-            skipped_source_formats=list(getattr(
-                session, "skipped_source_formats", (),
-            )),
-            source_read_failures=list(getattr(
-                session, "source_read_failures", (),
-            )),
+            skipped_source_formats=list(session.skipped_source_formats),
+            source_read_failures=list(session.source_read_failures),
             turns=_turn_payloads(session.turns),
             workspace_files=list_project_files(project),
             retrieval_count=(
@@ -2527,15 +2512,7 @@ class ChatEngine:
             ),
             **_answer_settings_payload(project.profile),
             active_conversation_id=conversation.conversation_id,
-            conversations=[
-                {
-                    **asdict(item),
-                    "empty": self.conversation_store.is_empty(
-                        item.conversation_id
-                    ),
-                }
-                for item in self.conversation_store.conversations()
-            ],
+            conversations=self._conversation_list(),
         )
 
     def _send_question_suggestions(self, project: QAProject) -> None:
@@ -2601,7 +2578,15 @@ class ChatEngine:
         Parameters
         ----------
         settings: dict[str, object]
-            Settings used to configure the operation.
+            Any of ``thinking``, ``temperature``, ``nonthinking_temperature``,
+            ``thinking_temperature``, ``max_new_tokens`` and ``seed``.
+            ``temperature`` means that of the chosen thinking mode.
+
+        Raises
+        ------
+        ValueError
+            If a value is invalid, or if two temperatures contradict each
+            other. Nothing is saved then.
 
         """
 
@@ -2666,14 +2651,14 @@ class ChatEngine:
         ----------
         settings: object
             Mapping with temperature, thinking, max_new_tokens, or seed. An
-            empty seed draws a new one. Other keys are ignored, as in the
-            existing command contract.
+            empty seed draws a new one. Other keys are ignored.
         request_id: int | None, optional
-            Positive identifier used to match the GUI acknowledgement.
-            None retains the uncorrelated caller's event contract.
+            Positive number that the acknowledgement repeats, so that the page
+            can match it. Without it, a failure is an ordinary ``error`` event.
+            Defaults to None.
         project: str | None, optional
-            Canonical project path attached to a correlated GUI request.
-            None retains the existing caller's project selection.
+            Path of the project that the page shows. Another open project
+            rejects the request. Defaults to None, for the open project.
 
         """
 
@@ -2683,8 +2668,7 @@ class ChatEngine:
                 type(request_id) is not int or request_id < 1
             ):
                 raise ValueError("Invalid answer-settings request ID.")
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             actual_project = str(self.session.project.root)
             if project is not None and project != actual_project:
                 raise RuntimeError("The active project has changed.")
@@ -2906,8 +2890,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             self._send(
                 "project_behavior",
                 behavior=project_behavior_settings(self.session.project.root),
@@ -3002,7 +2985,9 @@ class ChatEngine:
             raise ValueError("Feedback revision must be a SHA-256 value.")
 
     @staticmethod
-    def _feedback_entries(snapshot: object) -> dict[str, dict[str, dict]]:
+    def _feedback_entries(
+        snapshot: FeedbackSnapshot,
+    ) -> dict[str, dict[str, dict]]:
         """Convert a validated feedback snapshot to a JSON object.
 
         Parameters
@@ -3212,7 +3197,8 @@ class ChatEngine:
         project: str
             Active workspace identity supplied by the frontend.
         offset: int, optional
-            Starting offset in the bounded, newest-first inventory.
+            Starting offset in the bounded, newest-first inventory. Defaults to
+            0.
 
         """
 
@@ -3445,7 +3431,8 @@ class ChatEngine:
         project: str
             Project identity captured when editing began.
         scope: str
-            ``global``, ``intent`` or ``capabilities`` editor.
+            ``global``, ``intent``, ``capabilities``, ``memory`` or
+            ``intent_memory`` editor.
         intent_id: str | None
             Target intent ID, if applicable.
         values: object
@@ -3466,8 +3453,7 @@ class ChatEngine:
         recovery_root = None
         previous_content = None
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             root = self.session.project.root
             if not isinstance(project, str) or (
                 Path(project).expanduser().resolve() != root
@@ -3625,8 +3611,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             self._send(
                 "tool_settings",
                 tools=project_tool_settings(self.session.project.root),
@@ -3658,8 +3643,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             if not isinstance(settings, dict):
                 raise ValueError("Tool settings must be an object.")
             root = self.session.project.root
@@ -3713,8 +3697,7 @@ class ChatEngine:
         inspection = payload.get("inspection")
         identity = ({key: inspection[key] for key in (
             "revision", "sha256", "source_organization",
-            "source_root", "binding_matches", "selected", "pending",
-            "pending_roles", "retained_versions",
+            "selected", "pending", "pending_roles", "retained_versions",
         )} if inspection is not None else {})
         details = {key: value for key, value in payload.items()
                    if key != "inspection"}
@@ -3790,22 +3773,14 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not check the sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if (
-                not sources
-                or not isinstance(sources, list)
-                or not all(
-                    isinstance(path, str) and path.strip() for path in sources
-                )
-            ):
-                raise ValueError("Choose source files or folders.")
+            _path_list(sources, "source files or folders")
             plan = preview_project_sources(
                 project, sources, _skip_unreadable=True,
             )
@@ -3859,7 +3834,7 @@ class ChatEngine:
             For sources already in the project, sync actions keyed by the
             ``sources/`` paths reported by ``check_sources``. Defaults to
             ``None``: copies already in the project stay as they are.
-        selected_files: dict of str to list of str | None, optional
+        selected_files: dict[str, list[str]] | None, optional
             Exact file selections for new sources, as accepted by the core.
             Defaults to None, using the ordinary scan selection.
 
@@ -3873,22 +3848,14 @@ class ChatEngine:
         root = None
         conversation_id = None
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not finish adding sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if (
-                not sources
-                or not isinstance(sources, list)
-                or not all(
-                    isinstance(path, str) and path.strip() for path in sources
-                )
-            ):
-                raise ValueError("Choose source files or folders.")
+            _path_list(sources, "source files or folders")
             root = project.root
             conversation_id = self.active_conversation.conversation_id
             self.project_trace.emit(
@@ -3902,14 +3869,7 @@ class ChatEngine:
             self._send(
                 "status", message="Adding sources and updating the index…"
             )
-            if decisions is not None and not (
-                isinstance(decisions, dict)
-                and all(
-                    isinstance(path, str) and isinstance(action, str)
-                    for path, action in decisions.items()
-                )
-            ):
-                raise ValueError("Source decisions must map paths to actions.")
+            _check_decisions(decisions)
             # A folder without a single file of the project's types cannot
             # be copied, and a source already in the project changes only
             # through the user's choices; the check told the user both.
@@ -3934,14 +3894,7 @@ class ChatEngine:
                     options["selected_files"] = selected_files
                 add_project_sources(root, new, **options)
             if decisions:
-                options = {
-                    "decisions": decisions,
-                    "on_organization": self._organization_observer(
-                        project, "sync"),
-                }
-                if self.project_trace.enabled:
-                    options["trace"] = self.project_trace
-                sync_project_sources(open_project(root), **options)
+                self._apply_decisions(open_project(root), decisions)
             if new or decisions:
                 self._refresh_sources(open_project(root))
             else:
@@ -3974,19 +3927,7 @@ class ChatEngine:
                     # No old index may remain active after failed recovery.
                     self.close()
             if root is not None and self.session is None:
-                try:
-                    self._reopen_project_conversation(
-                        open_project(root), conversation_id
-                    )
-                except Exception:
-                    self.close()
-                    self._send(
-                        "backend_failed",
-                        message=(
-                            "Reopen the project to finish indexing. "
-                            "Your saved conversations are preserved."
-                        ),
-                    )
+                self._recover_project(root, conversation_id)
             self._report_error(
                 "gui.sources.add.failed",
                 error,
@@ -4006,8 +3947,7 @@ class ChatEngine:
         root = None
         conversation_id = None
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not remove sources",
             )
@@ -4041,19 +3981,7 @@ class ChatEngine:
                 except Exception:
                     pass
             if root is not None and self.session is None:
-                try:
-                    self._reopen_project_conversation(
-                        open_project(root), conversation_id
-                    )
-                except Exception:
-                    self.close()
-                    self._send(
-                        "backend_failed",
-                        message=(
-                            "Reopen the project to finish indexing. "
-                            "Your saved conversations are preserved."
-                        ),
-                    )
+                self._recover_project(root, conversation_id)
             self._report_error(
                 "gui.sources.remove.failed",
                 error,
@@ -4081,34 +4009,19 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self._preflight_source_project(
                 self.session.project.root, "Could not update sources",
                 allow_mirror=False,
             )
             if project is None:
                 return
-            if decisions is not None and not (
-                isinstance(decisions, dict)
-                and all(
-                    isinstance(path, str) and isinstance(action, str)
-                    for path, action in decisions.items()
-                )
-            ):
-                raise ValueError("Source decisions must map paths to actions.")
+            _check_decisions(decisions)
             self._send(
                 "status", message="Updating sources and the index…"
             )
             try:
-                options = {
-                    "decisions": decisions,
-                    "on_organization": self._organization_observer(
-                        project, "sync"),
-                }
-                if self.project_trace.enabled:
-                    options["trace"] = self.project_trace
-                sync_project_sources(project, **options)
+                self._apply_decisions(project, decisions)
             finally:
                 self._refresh_sources(open_project(project.root))
         except Exception as error:
@@ -4116,6 +4029,55 @@ class ChatEngine:
                 "gui.sources.sync.failed",
                 error,
                 f"Could not update sources: {error}",
+            )
+
+    def _apply_decisions(self, project: QAProject, decisions: object) -> None:
+        """Let the core carry out what the user chose for changed sources.
+
+        Parameters
+        ----------
+        project: QAProject
+            Project as it is on disk.
+        decisions: object
+            See ``sync_sources``.
+
+        """
+
+        options = {
+            "decisions": decisions,
+            "on_organization": self._organization_observer(project, "sync"),
+        }
+        if self.project_trace.enabled:
+            options["trace"] = self.project_trace
+        sync_project_sources(project, **options)
+
+    def _recover_project(self, root: Path, conversation_id: str) -> None:
+        """Open a project again whose index could not be made.
+
+        If that fails too, no project stays open, and the page asks the user
+        to open it.
+
+        Parameters
+        ----------
+        root: pathlib.Path
+            Folder of the project.
+        conversation_id: str
+            Conversation that was open.
+
+        """
+
+        try:
+            self._reopen_project_conversation(
+                open_project(root), conversation_id
+            )
+        except Exception:
+            self.close()
+            self._send(
+                "backend_failed",
+                message=(
+                    "Reopen the project to finish indexing. "
+                    "Your saved conversations are preserved."
+                ),
             )
 
     def edit_folder(
@@ -4135,8 +4097,7 @@ class ChatEngine:
         """
 
         try:
-            if self.session is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session)
             project = self.session.project
             if operation == "add":
                 changed = add_project_files(
@@ -4272,9 +4233,9 @@ class ChatEngine:
         Parameters
         ----------
         question: str
-            Question or request to analyze.
+            Question that the chat gets its name from.
         answer: str, optional
-            Answer text to inspect. Defaults to ``''``.
+            Its answer. Defaults to ``''``.
 
         """
 
@@ -4289,7 +4250,7 @@ class ChatEngine:
         if excerpt:
             prompt += f"Answer: {excerpt}\n"
         # The router model writes titles; it stays loaded, so no switch.
-        title = self.session.router_reply(
+        reply = self.session.router_reply(
             "Create a concise conversation title. Use three to six words. "
             "Describe the topic, not the user's request. Keep abbreviations "
             "and technical terms as the user wrote them; expand one only as "
@@ -4300,45 +4261,12 @@ class ChatEngine:
             max_new_tokens=32,
             language_context=(question,),
         )
-        title = title.splitlines()[0] if title.splitlines() else ""
-        title = re.sub(r"^(?:title\s*:\s*)", "", title, flags=re.I)
-        title = re.sub(r"^\[[0-9, ]+\]\s*", "", title)
-        title = " ".join(title.strip().strip("\"'").split())
-        title = re.sub(
-            r"^help me understand\s+", "Understanding ", title, flags=re.I
-        )
-        fallback = " ".join(question.strip().rstrip("?.!").split())
-        fallback = re.sub(
-            r"^help me understand\s+",
-            "Understanding ",
-            fallback,
-            flags=re.I,
-        )
-        fallback = re.sub(
-            r"^what (?:is|are)\s+", "Understanding ", fallback, flags=re.I
-        )
-        # A reply longer than a title (a sentence) would be cut mid-phrase;
-        # the question makes a better title then.
-        if (
-            not title
-            or len(title.split()) > 6
-            or re.search(r"\bunderstand(?:ing)? me\b", title, re.I)
-        ):
-            title = fallback
-        title = " ".join(title.split()[:6])[:80]
+        title = _chat_title(reply, question)
         if not title:
             return
-        renamed = self.conversation_store.rename(
-            self.active_conversation.conversation_id,
-            title,
-            ownership=self._store_ownership(
-                self.active_conversation.conversation_id
-            ),
-            state_writer=self._store_state_writer(
-                self.active_conversation.conversation_id
-            ),
+        renamed = self._store_name(
+            self.active_conversation.conversation_id, title
         )
-        self.active_conversation = renamed
         self.active_trace.emit(
             "conversation.title.generated", component="gui_engine",
             data=asdict(renamed),
@@ -4369,7 +4297,7 @@ class ChatEngine:
         generation_settings: dict[str, object] | None, optional
             Temperature, thinking, and answer length for this answer. Defaults
             to ``None``.
-        effort: dict | str | None, optional
+        effort: dict[str, int] | str | None, optional
             Effort for this answer: ``{"model": i, "search_depth": j}``
             picks the model of effort level i and search-depth step j
             (zero-based; the step is the number of passages retrieved). A
@@ -4423,7 +4351,7 @@ class ChatEngine:
             See ``ask``. Defaults to ``None``.
         generation_settings: dict[str, object] | None, optional
             See ``ask``. Defaults to ``None``.
-        effort: dict | str | None, optional
+        effort: dict[str, int] | str | None, optional
             See ``ask``. Defaults to ``None``.
         seed: int | str | None, optional
             See ``ask``. Defaults to ``None``.
@@ -4464,17 +4392,9 @@ class ChatEngine:
         """
 
         request = request if isinstance(request, dict) else {}
-        reply = {key: request.get(key) for key in (
-            "project", "conversation_id", "request_id",
-        )}
+        reply = _chat_reply(request)
         try:
-            if (
-                self.session is None or self.active_conversation is None
-                or reply["project"] != str(self.session.project.root)
-                or reply["conversation_id"]
-                != self.active_conversation.conversation_id
-            ):
-                raise ValueError("The chat is not open.")
+            self._require_chat(reply)
             indexes = _effort_indexes(request.get("effort"))
             model_id, depth = (
                 (None, None) if indexes is None
@@ -4516,23 +4436,37 @@ class ChatEngine:
 
         """
 
-        request = request if isinstance(request, dict) else {}
-        reply = {key: request.get(key) for key in (
-            "project", "conversation_id", "request_id",
-        )}
+        reply = _chat_reply(request if isinstance(request, dict) else {})
         try:
-            if (
-                self.session is None or self.active_conversation is None
-                or reply["project"] != str(self.session.project.root)
-                or reply["conversation_id"]
-                != self.active_conversation.conversation_id
-            ):
-                raise ValueError("The chat is not open.")
+            self._require_chat(reply)
             self._send(
                 "outline", **reply, **outline_data(self.session.outline())
             )
         except Exception as error:
             self._send("outline", **reply, error=str(error))
+
+    def _require_chat(self, request: dict[str, object]) -> None:
+        """Refuse a request about a conversation that is no longer open.
+
+        Parameters
+        ----------
+        request: dict[str, object]
+            ``project`` and ``conversation_id``, as the page knows them.
+
+        Raises
+        ------
+        ValueError
+            If another conversation is open, or none.
+
+        """
+
+        if (
+            self.session is None or self.active_conversation is None
+            or request["project"] != str(self.session.project.root)
+            or request["conversation_id"]
+            != self.active_conversation.conversation_id
+        ):
+            raise ValueError("The chat is not open.")
 
     def _effort_choice(self, indexes: tuple[int, int]) -> tuple[str, int]:
         """Read what an effort level and a search-depth step stand for.
@@ -4579,7 +4513,7 @@ class ChatEngine:
             See ``ask``.
         generation_settings: dict[str, object] | None
             See ``ask``.
-        effort: dict | str | None
+        effort: dict[str, int] | str | None
             See ``ask``.
         seed: int | str | None
             See ``ask``.
@@ -4840,14 +4774,12 @@ class ChatEngine:
                     workspace_files=list_project_files(self.session.project),
                     # The outline follows only after the title of a new chat.
                     **self._remembered_here(),
-                    **({
-                        "skipped_source_formats": list(
-                            self.session.skipped_source_formats
-                        ),
-                        "source_read_failures": list(
-                            self.session.source_read_failures
-                        ),
-                    } if observer is not None else {}),
+                    skipped_source_formats=list(
+                        self.session.skipped_source_formats
+                    ),
+                    source_read_failures=list(
+                        self.session.source_read_failures
+                    ),
                 )
         except GenerationCancelled:
             self._answering = False
@@ -5013,6 +4945,45 @@ class ChatEngine:
                     seen.add(key)
         return {"chat": chat, "project": project}
 
+    def _wait_for_choice(
+        self, kind: str, message: str
+    ) -> dict[str, object] | None:
+        """Read commands until the page answers what the user was asked.
+
+        Parameters
+        ----------
+        kind: str
+            ``plan`` or ``option``, for the trace.
+        message: str
+            Error for every other command. It is marked ``pending_choice``, so
+            that the page keeps the question.
+
+        Returns
+        -------
+        dict[str, object] | None
+            The ``plan_choice`` command. None if the input has ended.
+
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
+
+        """
+
+        while True:
+            command = self.read_command()
+            if command is None:
+                self.active_trace.emit(
+                    "gui.interaction.input.ended", component="gui_engine",
+                    status="failed", data={"kind": kind},
+                )
+                return None
+            if command.get("action") == "cancel_answer":
+                raise GenerationCancelled("Stopped by the user.")
+            if command.get("action") == "plan_choice":
+                return command
+            self._send("error", message=message, pending_choice=True)
+
     def _confirm_plan(self, plan: ToolPlan) -> PlanChoice:
         """Wait for the user's choice on a tool plan.
 
@@ -5029,6 +5000,11 @@ class ChatEngine:
         PlanChoice
             ``continue``, ``quick``, or ``cancel``. Ended input cancels.
 
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
+
         Notes
         -----
         Commands are sequential, so other commands cannot run meanwhile;
@@ -5037,31 +5013,19 @@ class ChatEngine:
 
         """
 
-        while True:
-            command = self.read_command()
-            if command is None:
-                self.active_trace.emit(
-                    "gui.interaction.input.ended", component="gui_engine",
-                    status="failed", data={"kind": "plan"},
-                )
-                return PLAN_CHOICE_CANCEL
-            if command.get("action") == "cancel_answer":
-                raise GenerationCancelled("Stopped by the user.")
-            if command.get("action") == "plan_choice":
-                choice = command.get("choice")
-                if choice in PLAN_CHOICE_CHOICES:
-                    return choice
-                self.active_trace.emit(
-                    "gui.interaction.input.invalid", component="gui_engine",
-                    status="failed", data={"kind": "plan", "choice": choice},
-                )
-                return PLAN_CHOICE_CANCEL
-            self._send(
-                "error",
-                message="Choose Continue, Quick, or Cancel for the plan "
-                "first.",
-                pending_choice=True,
-            )
+        command = self._wait_for_choice(
+            "plan", "Choose Continue, Quick, or Cancel for the plan first."
+        )
+        if command is None:
+            return PLAN_CHOICE_CANCEL
+        choice = command.get("choice")
+        if choice in PLAN_CHOICE_CHOICES:
+            return choice
+        self.active_trace.emit(
+            "gui.interaction.input.invalid", component="gui_engine",
+            status="failed", data={"kind": "plan", "choice": choice},
+        )
+        return PLAN_CHOICE_CANCEL
 
     def _choose_option(
         self, question: str, options: tuple[str, ...]
@@ -5087,37 +5051,30 @@ class ChatEngine:
             The chosen index; None for cancel, an invalid answer, or ended
             input.
 
+        Raises
+        ------
+        GenerationCancelled
+            If the user stops the answer.
+
         """
 
-        while True:
-            command = self.read_command()
-            if command is None:
-                self.active_trace.emit(
-                    "gui.interaction.input.ended", component="gui_engine",
-                    status="failed", data={"kind": "option"},
-                )
-                return None
-            if command.get("action") == "cancel_answer":
-                raise GenerationCancelled("Stopped by the user.")
-            if command.get("action") == "plan_choice":
-                choice = str(command.get("choice") or "")
-                number = choice.removeprefix("option:")
-                if choice.startswith("option:") and number.isdigit():
-                    index = int(number)
-                    if index < len(options):
-                        return index
-                if choice != PLAN_CHOICE_CANCEL:
-                    self.active_trace.emit(
-                        "gui.interaction.input.invalid",
-                        component="gui_engine", status="failed",
-                        data={"kind": "option", "choice": choice},
-                    )
-                return None
-            self._send(
-                "error",
-                message=f"Answer the question first: {question}",
-                pending_choice=True,
+        command = self._wait_for_choice(
+            "option", f"Answer the question first: {question}"
+        )
+        if command is None:
+            return None
+        choice = str(command.get("choice") or "")
+        number = choice.removeprefix("option:")
+        if choice.startswith("option:") and number.isdigit():
+            index = int(number)
+            if index < len(options):
+                return index
+        if choice != PLAN_CHOICE_CANCEL:
+            self.active_trace.emit(
+                "gui.interaction.input.invalid", component="gui_engine",
+                status="failed", data={"kind": "option", "choice": choice},
             )
+        return None
 
     def create_conversation(
         self, *, branch: bool = False, turn_count: int | None = None
@@ -5144,12 +5101,10 @@ class ChatEngine:
         """
 
         try:
-            if (
-                self.session is None
-                or self.conversation_store is None
-                or self.active_conversation is None
-            ):
-                raise RuntimeError("Open a project first.")
+            _require_project(
+                self.session, self.conversation_store,
+                self.active_conversation,
+            )
             with self.project_trace.span(
                 "gui.conversation.create", component="gui_engine",
                 data={
@@ -5266,8 +5221,7 @@ class ChatEngine:
         """
 
         try:
-            if self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.conversation_store)
             with self.project_trace.span(
                 "gui.conversation.select", component="gui_engine",
                 data={"conversation_id": conversation_id},
@@ -5313,24 +5267,12 @@ class ChatEngine:
         """
 
         try:
-            if self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.conversation_store)
             with self.project_trace.span(
                 "gui.conversation.rename", component="gui_engine",
                 data={"conversation_id": conversation_id, "name": name},
             ):
-                renamed = self.conversation_store.rename(
-                    conversation_id,
-                    name,
-                    ownership=self._store_ownership(conversation_id),
-                    state_writer=self._store_state_writer(conversation_id),
-                )
-                if (
-                    self.active_conversation is not None
-                    and renamed.conversation_id
-                    == self.active_conversation.conversation_id
-                ):
-                    self.active_conversation = renamed
+                renamed = self._store_name(conversation_id, name)
                 self.project_trace.emit(
                     "gui.conversation.renamed", component="gui_engine",
                     data=self._conversation_trace_record(renamed),
@@ -5359,12 +5301,10 @@ class ChatEngine:
         """
 
         try:
-            if (
-                self.session is None
-                or self.conversation_store is None
-                or self.active_conversation is None
-            ):
-                raise RuntimeError("Open a project first.")
+            _require_project(
+                self.session, self.conversation_store,
+                self.active_conversation,
+            )
             with self.project_trace.span(
                 "gui.conversation.delete", component="gui_engine",
                 data={"conversation_id": conversation_id},
@@ -5427,7 +5367,7 @@ class ChatEngine:
         Parameters
         ----------
         name: str
-            Filename or project name to use.
+            New name of the project and its folder.
 
         Notes
         -----
@@ -5442,8 +5382,7 @@ class ChatEngine:
         conversation_id = None
         moved = False
         try:
-            if self.session is None or self.active_conversation is None:
-                raise RuntimeError("Open a project first.")
+            _require_project(self.session, self.active_conversation)
             clean = name.strip()
             if (
                 not clean
@@ -5791,8 +5730,7 @@ class ChatEngine:
 
         """
 
-        if self.session is None or self.conversation_store is None:
-            raise RuntimeError("Open a project first.")
+        _require_project(self.session, self.conversation_store)
         previous_trace = self.conversation_trace
         previous = self.active_conversation
         try:
@@ -5845,6 +5783,26 @@ class ChatEngine:
             usage=self._usage_totals(),
         )
 
+    def _conversation_list(self) -> list[dict[str, object]]:
+        """Describe the conversations of the project for the page.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            What the store knows of each, and whether it is still ``empty``.
+
+        """
+
+        return [
+            {
+                **asdict(item),
+                "empty": self.conversation_store.is_empty(
+                    item.conversation_id
+                ),
+            }
+            for item in self.conversation_store.conversations()
+        ]
+
     def _send_conversations(self, event: str, **data: object) -> None:
         """Send the catalog, active identity and project files together.
 
@@ -5873,55 +5831,9 @@ class ChatEngine:
         self._send(
             event,
             active_conversation_id=(self.active_conversation.conversation_id),
-            conversations=[
-                {
-                    **asdict(item),
-                    "empty": self.conversation_store.is_empty(
-                        item.conversation_id
-                    ),
-                }
-                for item in self.conversation_store.conversations()
-            ],
+            conversations=self._conversation_list(),
             **data,
         )
-
-    def reset(self) -> None:
-        """Create and activate a new empty conversation for the open project.
-
-        Notes
-        -----
-        Recorded-experiment replay calls this operation directly; the
-        desktop command loop uses create_conversation instead. Unlike
-        create_conversation, this operation always creates a registered
-        record and emits reset with archived=None. It does not call
-        RAGSession.reset or archive/delete the previous conversation,
-        which remains selectable.
-
-        """
-
-        try:
-            if self.session is None or self.conversation_store is None:
-                raise RuntimeError("Open a project first.")
-            with self.project_trace.span(
-                "gui.conversation.reset", component="gui_engine",
-                data={"previous_conversation_id": (
-                    self.active_conversation.conversation_id
-                    if self.active_conversation is not None else None
-                )},
-            ):
-                conversation = self.conversation_store.create()
-                self.project_trace.emit(
-                    "gui.conversation.reset.result", component="gui_engine",
-                    data=self._conversation_trace_record(conversation),
-                )
-                self._switch_with_store_rollback(conversation)
-                self._send("reset", archived=None)
-        except Exception as error:
-            self._report_error(
-                "gui.conversation_reset.failed",
-                error,
-                str(error),
-            )
 
     def close(self) -> None:
         """Release the loaded backend session.
@@ -6009,7 +5921,7 @@ def _installed_replacements(
     roles: dict[str, str]
         Model purposes associated with the missing identifiers.
     backend: str
-        Model backend for which settings are requested.
+        Backend that a replacement has to suit.
 
     Returns
     -------
@@ -6063,7 +5975,7 @@ def _preference_payload() -> dict[str, object]:
     }
 
 
-def _turn_payloads(turns: list) -> list[dict]:
+def _turn_payloads(turns: list[ConversationTurn]) -> list[dict]:
     """Serialize each turn, including its core-owned answer timeline.
 
     Parameters
@@ -6102,13 +6014,37 @@ def _turn_payloads(turns: list) -> list[dict]:
     return payloads
 
 
-def _path_list(value: object) -> list[str]:
+def _require_project(*parts: object) -> None:
+    """Refuse a command that needs an open project.
+
+    Parameters
+    ----------
+    *parts: object
+        What the command uses of the engine: its session, its store of
+        conversations or the active conversation. They are None as long as no
+        project is open.
+
+    Raises
+    ------
+    RuntimeError
+        If one of them is None.
+
+    """
+
+    if any(part is None for part in parts):
+        raise RuntimeError("Open a project first.")
+
+
+def _path_list(value: object, kind: str = "files or folders") -> list[str]:
     """Return a non-empty list of path strings, or raise ValueError.
 
     Parameters
     ----------
     value: object
         Value to validate or convert.
+    kind: str, optional
+        What the user has to choose, for the message. Defaults to ``"files or
+        folders"``.
 
     Returns
     -------
@@ -6125,10 +6061,58 @@ def _path_list(value: object) -> list[str]:
     if (
         not isinstance(value, list)
         or not value
-        or not all(isinstance(item, str) and item for item in value)
+        or not all(isinstance(item, str) and item.strip() for item in value)
     ):
-        raise ValueError("Choose files or folders.")
+        raise ValueError(f"Choose {kind}.")
     return value
+
+
+def _chat_reply(request: dict[str, object]) -> dict[str, object]:
+    """Start the reply to a request about one conversation.
+
+    Parameters
+    ----------
+    request: dict[str, object]
+        Request of the page.
+
+    Returns
+    -------
+    dict[str, object]
+        ``project``, ``conversation_id`` and ``request_id`` of the request, by
+        which the page finds out whether it still waits for this reply.
+
+    """
+
+    return {
+        key: request.get(key)
+        for key in ("project", "conversation_id", "request_id")
+    }
+
+
+def _check_decisions(decisions: object) -> None:
+    """Refuse choices for changed sources that the core could not read.
+
+    Parameters
+    ----------
+    decisions: object
+        See ``ChatEngine.sync_sources``. The core checks the paths and the
+        actions themselves.
+
+    Raises
+    ------
+    ValueError
+        If there are choices, but not as a mapping of texts to texts.
+
+    """
+
+    if decisions is not None and not (
+        isinstance(decisions, dict)
+        and all(
+            isinstance(path, str) and isinstance(action, str)
+            for path, action in decisions.items()
+        )
+    ):
+        raise ValueError("Source decisions must map paths to actions.")
 
 
 _LEVEL_KEYS = ("light", "instant", "lagom", "thorough", "deep")
@@ -6152,6 +6136,66 @@ def _only_remembers(turn: ConversationTurn) -> bool:
     return turn.parameters.get("intent") == REMEMBERING.intent_id
 
 
+def _chat_title(reply: str, question: str) -> str:
+    """Make the title of a chat from what the model wrote.
+
+    Parameters
+    ----------
+    reply: str
+        Reply of the model to the prompt for a title.
+    question: str
+        First question of the chat. It gives the title if the reply is empty,
+        a sentence, or about the user.
+
+    Returns
+    -------
+    str
+        At most six words and 80 characters. Empty if there are none.
+
+    """
+
+    lines = reply.splitlines()
+    title = _WORDS.TITLE_LABEL.sub("", lines[0] if lines else "")
+    title = re.sub(r"^\[[0-9, ]+\]\s*", "", title)
+    title = _named_topic(
+        " ".join(title.strip().strip("\"'").split()), _WORDS.HELP_ME
+    )
+    if (
+        not title
+        # A sentence would be cut in the middle.
+        or len(title.split()) > 6
+        or _WORDS.ABOUT_ME.search(title)
+    ):
+        title = " ".join(question.strip().rstrip("?.!").split())
+        for request in (_WORDS.HELP_ME, _WORDS.WHAT_IS):
+            title = _named_topic(title, request)
+    return " ".join(title.split()[:6])[:80]
+
+
+def _named_topic(title: str, request: re.Pattern[str]) -> str:
+    """Name the topic of a request instead of the request.
+
+    Parameters
+    ----------
+    title: str
+        Title, or a question that becomes one.
+    request: re.Pattern[str]
+        Request with its ``topic``, for example "Help me understand ...".
+
+    Returns
+    -------
+    str
+        "Understanding ..." with the topic, or the text itself if it is no
+        such request.
+
+    """
+
+    found = request.search(title)
+    return title if found is None else _WORDS.UNDERSTANDING.format(
+        topic=found["topic"]
+    )
+
+
 def _answer_excerpt(answer: str, limit: int) -> str:
     """Return answer text without thinking or citation markers.
 
@@ -6160,12 +6204,12 @@ def _answer_excerpt(answer: str, limit: int) -> str:
     answer: str
         Answer text to inspect.
     limit: int
-        Maximum number of items or characters to include.
+        Maximum number of characters.
 
     Returns
     -------
     str
-        answer text without thinking or citation markers.
+        The first characters of what the user reads.
 
     """
 
@@ -6180,12 +6224,12 @@ def _router_models_by_backend(root: Path | None) -> dict[str, str]:
     Parameters
     ----------
     root: Path | None
-        Project or workspace root directory.
+        Project folder. None for the preferences.
 
     Returns
     -------
     dict[str, str]
-        a project's router model (or the preferences) by backend.
+        Model ID for each backend.
 
     """
 
@@ -6198,21 +6242,19 @@ def _router_models_by_backend(root: Path | None) -> dict[str, str]:
 
 
 def _effort_levels_by_backend(
-    root: Path | None, profile: object
+    root: Path | None
 ) -> dict[str, list[dict[str, object]]]:
     """Return a project's effort levels (or the preferences) by backend.
 
     Parameters
     ----------
     root: Path | None
-        Project or workspace root directory.
-    profile: object
-        Current project profile, when available.
+        Project folder. None for the preferences.
 
     Returns
     -------
     dict[str, list[dict[str, object]]]
-        a project's effort levels (or the preferences) by backend.
+        Five levels, each with ``name`` and ``model``, for each backend.
 
     """
 
@@ -6267,7 +6309,8 @@ def _effort_indexes(effort: object) -> tuple[int, int] | None:
     Parameters
     ----------
     effort: object
-        Requested answer effort selection.
+        None, the name of a level, or a mapping with ``model`` and
+        ``search_depth``, also as JSON text.
 
     Returns
     -------
@@ -6292,9 +6335,7 @@ def _effort_indexes(effort: object) -> tuple[int, int] | None:
         except ValueError:
             effort = None
     if isinstance(effort, dict):
-        # "retrieval" is the name earlier pages used for search depth.
-        depth = effort.get("search_depth", effort.get("retrieval"))
-        indexes = (effort.get("model"), depth)
+        indexes = (effort.get("model"), effort.get("search_depth"))
         if all(
             type(index) is int and 0 <= index < LEVEL_COUNT
             for index in indexes
@@ -6411,7 +6452,7 @@ def main() -> None:
         Returns
         -------
         dict[str, object] | None
-            the next JSON command, or None when input ended.
+            The decoded command. None if there is no further one.
 
         """
 

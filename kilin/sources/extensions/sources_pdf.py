@@ -73,7 +73,9 @@ from pdfminer.layout import LAParams
 from pypdf import PdfReader
 
 from kilin.sources.extensions import _pdf_ocr
-from kilin.sources._extraction import OCR_MODES, _validate_page_records
+from kilin.sources._extraction import (
+    OCR_MODES, _UNMAPPED_GLYPH, _validate_page_records,
+)
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -92,8 +94,6 @@ PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
 # projects that read PDFs, because their extracted text changes.
 PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
-# Glyphs without a Unicode mapping, such as some bullets and math symbols.
-_UNMAPPED_GLYPH = re.compile(r"\(cid:\d+\)")
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 _BOX_NUMBERS = count()
 

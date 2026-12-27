@@ -456,7 +456,7 @@ class TestPluginProvenance(unittest.TestCase):
         }), kind="ask")
         self.assertEqual(compare_plugins(unknown, known)[0]["status"],
                          "unknown")
-        self.assertEqual(_plugin_differences((unknown,), (known,)), [])
+        self.assertEqual(_plugin_differences(unknown, known), [])
         self.assertEqual(compare_plugins(known, known)[0]["status"], "equal")
         self.assertEqual(compare_plugins(known, _operation(kind="ask"))[0][
             "status"], "one_sided")

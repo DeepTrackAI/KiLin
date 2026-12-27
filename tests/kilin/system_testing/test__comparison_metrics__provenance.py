@@ -57,7 +57,7 @@ class TestProvenanceComparison(unittest.TestCase):
                          (0.5, 1., 1.))
         result = overlap([passage_identity(original)],
                          [passage_identity(second)])
-        self.assertEqual(result["jaccard"], 1.)  # Historical definition.
+        self.assertEqual(result["jaccard"], 1.)
 
     def test_empty_and_source_only_sets(self):
         """Separate unmeasurable passage metrics from zero overlap."""

@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_ownership import conversation_write_ownership
 
 __all__ = [
@@ -95,9 +96,9 @@ def _checked_path(path: Path) -> None:
     """
 
     directory = path.parent
-    if directory.is_symlink() or (
-        directory.exists() and not directory.is_dir()
-    ):
+    if is_linked(directory):
+        raise ValueError(linked_folder_message(directory))
+    if directory.exists() and not directory.is_dir():
         raise ValueError("The project indexes directory is invalid.")
     if path.is_symlink():
         raise ValueError("The conversation memory index cannot be a link.")

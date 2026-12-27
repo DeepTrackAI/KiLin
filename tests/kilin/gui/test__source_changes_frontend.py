@@ -21,45 +21,41 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestSourceChangesInThePage(PageFixture):
+
+    def test_every_button_sends_its_own_choices(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+const sent = (...clicks) => {
+  setBusy(false);
+  send("source_changes", { added: ["sources/new.md"],
+    changed: ["sources/old.md"], deleted: ["sources/gone.md"],
+    edited: ["sources/mine.md"] });
+  assert.ok(at("source-sync").open);
+  for (const what of clicks) click(what);
+  assert.ok(!at("source-sync").open);
+  return asked("syncProjectSources").map(([choices]) =>
+    Object.entries(JSON.parse(choices)).map((x) => x.join(" ")).join(", "));
+};
+assert.deepEqual(sent("source-sync-keep"), []);
+assert.deepEqual(sent("source-sync-both"), ["sources/new.md import, "
+  + "sources/old.md keep_both, sources/gone.md keep"]);
+assert.deepEqual(sent("source-sync-update"), ["sources/new.md import, "
+  + "sources/old.md replace, sources/gone.md delete"]);
+assert.deepEqual(sent("source-sync-pick",
+  'input[data-path="sources/old.md"][value="keep"]', "source-sync-apply"),
+["sources/new.md import, sources/old.md keep, sources/gone.md delete"]);
+""")
+
+
 class TestSourceChangesFrontend(unittest.TestCase):
     """Ask the user what to do with each changed file."""
-
-    def test_event_opens_the_dialog_and_buttons_send_choices(self):
-        """The event shows the dialog; each button sends its own choices."""
-
-        source = _APP.read_text(encoding="utf-8")
-        start = source.index('data.event === "source_changes"')
-        end = source.index("} else if (data.event", start)
-        self.assertIn("showSourceSync(data);", source[start:end])
-
-        def handler(button: str) -> str:
-            start = source.index(f'byId("{button}").addEventListener')
-            return source[start : source.index("\n", start)]
-
-        self.assertIn(".close()", handler("source-sync-keep"))
-        self.assertNotIn("syncSources", handler("source-sync-keep"))
-        self.assertIn(
-            'sourceSyncPlan(sourceSyncChanges, "both")',
-            handler("source-sync-both"),
-        )
-        self.assertIn(
-            'sourceSyncPlan(sourceSyncChanges, "update")',
-            handler("source-sync-update"),
-        )
-        start = source.index('byId("source-sync-apply")')
-        apply = source[start : source.index("});", start)]
-        self.assertIn(
-            "decisions[input.dataset.path] = input.value;", apply
-        )
-        self.assertIn(
-            "bridge.syncProjectSources(JSON.stringify(decisions));",
-            extract_function(source, "syncSources"),
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_summary_choices_and_groups(self):

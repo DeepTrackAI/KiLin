@@ -16,6 +16,7 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 _LARGEST = str(2**63 - 1)
@@ -46,6 +47,25 @@ const calls = [];
 const bridge = {saveAnswerSettings: (raw) => calls.push(JSON.parse(raw))};
 const updateSendButton = () => {}, renderEffortPicker = () => {};
 """
+
+
+class TestSeedInThePage(PageFixture):
+
+    def test_seed_of_the_next_question_is_shown_and_sent_once(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+const name = text("effort-button");
+enter("effort-seed", "77");
+assert.equal(text("effort-button"), `${name} · seed`);
+const ask = () => {
+  enter("question", "Why not?");
+  click("send");
+  send("answered", E.answered);
+  return JSON.parse(asked("askQuestion")[0][2])._seed;
+};
+assert.deepEqual([ask(), ask()], ["77", undefined]);
+assert.equal(text("effort-button"), name);
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -107,7 +127,8 @@ for (const [seed, valid] of {cases}) {{
         self._run(_SETTINGS, (
             "confirmedAnswerSettings", "sameAnswerSettings", "seedProblem",
             "displayAnswerSettings", "queueAnswerSettings",
-            "matchesAnswerSettingsSave", "answerSettingsSaved",
+            "matchesAnswerSettingsSave", "confirmAnswerSettings",
+            "answerSettingsSaved",
             "saveAnswerNumbers",
         ), r"""
 let click;
@@ -153,7 +174,7 @@ assert.match(byId("model-download-status").textContent, /whole number/);
     def test_start_screen_has_no_seed_to_replace(self) -> None:
         self._run(_SETTINGS, (
             "confirmedAnswerSettings", "displayAnswerSettings",
-            "resetAnswerSettings",
+            "confirmAnswerSettings", "resetAnswerSettings",
         ), r"""
 ready = false;
 resetAnswerSettings({temperature: 0, nonthinking_temperature: 0,
@@ -184,10 +205,6 @@ sendQuestion({{...ask, seed: ""}});
 assert.equal("_seed" in JSON.parse(sent[1][2]), false);
 assert.equal(unansweredSeed, "");
 """)
-        self.assertIn(
-            'byId("effort-seed").addEventListener("input", '
-            "renderEffortPicker);", self.source,
-        )
         self.assertIn('form="effort-settings" aria-label="Seed for the next',
                       self.page)
 

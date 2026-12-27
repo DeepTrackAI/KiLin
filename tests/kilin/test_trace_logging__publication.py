@@ -188,7 +188,7 @@ class TestProjectPublication(unittest.TestCase):
             self.assertFalse(other._pending_events)
             project.emit("test.pending.after", component="tests")
         # The second observation of each kind is a real compact reference.
-        raw = other.readable_path.read_text(encoding="utf-8")
+        raw = other.output_path.read_text(encoding="utf-8")
         self.assertIn("configuration_content_reference", raw)
         self.assertIn(SOURCE_SNAPSHOT_REFERENCE, raw)
         self.assertIn(SEMANTIC_SNAPSHOT_REFERENCE, raw)
@@ -218,7 +218,7 @@ class TestProjectPublication(unittest.TestCase):
         for policy in ("warn", "raise"):
             with self.subTest(policy=policy):
                 logger = self._logger(policy=policy)
-                before = logger.readable_path.read_bytes()
+                before = logger.output_path.read_bytes()
                 logger.emit("test.pending", component="tests")
                 with patch.object(trace_logging, "write_project_trace",
                                   side_effect=OSError("injected failure")):
@@ -237,7 +237,7 @@ class TestProjectPublication(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError,
                                                     "injected failure"):
                             logger.flush()
-                self.assertEqual(logger.readable_path.read_bytes(), before)
+                self.assertEqual(logger.output_path.read_bytes(), before)
                 counter = self.directory / ".sequence.json"
                 data = json.loads(counter.read_text(encoding="utf-8"))
                 self.assertIs(data["incomplete"], True)
@@ -246,7 +246,7 @@ class TestProjectPublication(unittest.TestCase):
                 logger.flush()
                 logger.close()
                 self.assertEqual(json.loads(counter.read_text("utf-8")), data)
-                self.assertEqual(logger.readable_path.read_bytes(), before)
+                self.assertEqual(logger.output_path.read_bytes(), before)
                 self.assertIn("counter.incomplete",
                               {issue.code for issue in self._read().issues})
                 rmtree(self.root)

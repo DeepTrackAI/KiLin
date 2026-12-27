@@ -32,11 +32,23 @@ Module Structure
 
     Validate and atomically save application-wide changes to user storage.
 
-- ``default_effort_levels``, ``default_search_depth``, and related helpers
+- ``default_effort_levels``, ``default_search_depth``,
+  ``default_router_model``, ``default_embedding_model``,
+  ``default_query_format``, ``default_backend``, ``default_appearance``
 
-    Supply the effective settings used to create a new project.
+    Supply the effective settings used to create a new project, and the
+    appearance of the page.
 
-- ``terms_text`` and ``terms_accepted``
+- ``required_models``
+
+    List the models that these settings need.
+
+- ``validate_effort_levels``, ``validate_search_depth``,
+  ``validate_workspace_folder``, ``validate_terms_accepted``
+
+    Check one setting. ``validate_model_id`` comes from the core.
+
+- ``terms_text``, ``terms_accepted``
 
     Read the terms of use shown in KíLín setup and whether the user has
     agreed to the current version.
@@ -88,8 +100,6 @@ __all__ = [
     "default_query_format",
     "default_router_model",
     "default_search_depth",
-    "defaults_file",
-    "preferences_file",
     "required_models",
     "terms_accepted",
     "terms_text",
@@ -354,33 +364,6 @@ def validate_terms_accepted(value: object) -> str:
 _CACHE: dict[Path, tuple[int, int, dict[str, object]]] = {}
 
 
-def defaults_file() -> Path:
-    """Return the immutable packaged GUI defaults file.
-
-    Returns
-    -------
-    pathlib.Path
-        Shipped ``kilin/gui/defaults.json``.
-
-    """
-
-    return DEFAULTS_FILE
-
-
-def preferences_file() -> Path:
-    """Return the file used for writable application-wide overrides.
-
-    Returns
-    -------
-    pathlib.Path
-        ``KILIN_PREFERENCES_FILE`` when explicitly supplied, or a
-        platform-specific user configuration path.
-
-    """
-
-    return preferences_path()
-
-
 def _checks() -> dict[str, Callable[[object], object]]:
     """Map each application preference name to its validator.
 
@@ -404,14 +387,8 @@ def _checks() -> dict[str, Callable[[object], object]]:
     }
 
 
-def built_in_defaults(path: Path | None = None) -> dict[str, object]:
+def built_in_defaults() -> dict[str, object]:
     """Read and validate the complete, immutable packaged defaults.
-
-    Parameters
-    ----------
-    path: pathlib.Path | None, optional
-        Complete defaults file. By default, use the shipped configuration.
-        An explicit path supports controlled validation without writing.
 
     Returns
     -------
@@ -425,7 +402,7 @@ def built_in_defaults(path: Path | None = None) -> dict[str, object]:
 
     """
 
-    path = Path(path) if path is not None else defaults_file()
+    path = DEFAULTS_FILE
     stat = path.stat()
     cached = _CACHE.get(path)
     if (
@@ -532,13 +509,8 @@ def _read_preferences(path: Path) -> dict[str, object]:
     return data
 
 
-def app_defaults(path: Path | None = None) -> dict[str, object]:
+def app_defaults() -> dict[str, object]:
     """Combine immutable packaged defaults with validated user overrides.
-
-    Parameters
-    ----------
-    path: pathlib.Path | None, optional
-        Writable preferences file. Defaults to ``preferences_file()``.
 
     Returns
     -------
@@ -552,7 +524,7 @@ def app_defaults(path: Path | None = None) -> dict[str, object]:
 
     """
 
-    path = Path(path) if path is not None else preferences_file()
+    path = preferences_path()
     values = built_in_defaults()
     try:
         _apply_changes(values, _read_preferences(path))
@@ -596,9 +568,7 @@ def _overrides(
     return result
 
 
-def write_defaults(
-    changes: dict[str, object], path: Path | None = None
-) -> dict[str, object]:
+def write_defaults(changes: dict[str, object]) -> dict[str, object]:
     """Atomically save sparse app-wide overrides outside the package.
 
     Parameters
@@ -606,8 +576,6 @@ def write_defaults(
     changes: dict[str, object]
         Values or backend-specific values to update. Unchanged settings
         remain in effect; restoring a built-in value drops its override.
-    path: pathlib.Path | None, optional
-        Writable preference file, defaulting to ``preferences_file()``.
 
     Returns
     -------
@@ -630,10 +598,10 @@ def write_defaults(
 
     """
 
-    path = Path(path) if path is not None else preferences_file()
-    if path.resolve() == defaults_file().resolve():
+    path = preferences_path()
+    if path.resolve() == DEFAULTS_FILE.resolve():
         raise ValueError("Packaged GUI defaults are read-only.")
-    effective = app_defaults(path)
+    effective = app_defaults()
     _apply_changes(effective, changes)
     if not changes:
         return effective
@@ -705,7 +673,7 @@ def default_search_depth() -> list[int]:
     Returns
     -------
     list[int]
-        the default search-depth steps (a fresh copy).
+        Five numbers of passages.
 
     """
 
@@ -723,7 +691,7 @@ def default_router_model(backend: str) -> str:
     Returns
     -------
     str
-        the default intent router model for a backend.
+        Model ID.
 
     """
 
@@ -741,7 +709,7 @@ def default_embedding_model(backend: str) -> str:
     Returns
     -------
     str
-        the default embedding model for a backend.
+        Model ID.
 
     """
 
@@ -754,7 +722,8 @@ def default_query_format() -> str:
     Returns
     -------
     str
-        the default embedding query format.
+        Name of the format that puts a question into words for the embedding
+        model.
 
     """
 
@@ -767,7 +736,7 @@ def default_appearance() -> str:
     Returns
     -------
     str
-        the appearance: system, light, or dark.
+        One of ``APPEARANCE_CHOICES``.
 
     """
 

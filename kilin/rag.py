@@ -5730,8 +5730,6 @@ class RAGSession:
         try:
             project = open_project(self.project.root)
             inspection = inspect_source_manifest(project)
-            if not inspection.binding_matches:
-                raise SourceViewConflict("Saved source root is inconsistent.")
             current = capture_snapshot(project, inspection.selected)
             if current.policy != snapshot.policy:
                 raise SourceViewConflict(
@@ -6065,7 +6063,7 @@ class RAGSession:
         Raises
         ------
         SourceViewConflict
-            If the loaded index and current source binding disagree.
+            If the loaded index does not belong to the present sources.
 
         """
         if self._source_refresh_failed:
@@ -6073,11 +6071,7 @@ class RAGSession:
         self._validate_source_snapshot()
         validate_project_sources(self.project.root, self.project.source)
         inspection = inspect_source_manifest(self.project)
-        if not inspection.binding_matches:
-            raise SourceViewConflict("Saved source root is inconsistent.")
-        binding = inspection.source_root
-        source = (self.project.root / binding.path).resolve()
-        if source != self._prepared_source_root:
+        if self.project.source.resolve() != self._prepared_source_root:
             raise SourceViewConflict("Source root changed; refresh sources.")
         inventory = capture_source_inventory(
             inspection, self._current_index_source_state,
@@ -9969,9 +9963,8 @@ class RAGSession:
         Raises
         ------
         ValueError
-            If the resolved path leaves project logs, lacks the required
-            conversation_*.json naming, or fails the implemented folder-link
-            check.
+            If the path without its links leaves the project logs, or lacks
+            the required conversation_*.json naming.
 
         Notes
         -----
@@ -10010,8 +10003,6 @@ class RAGSession:
             raise ValueError(
                 "Conversation state must use conversation_<timestamp>.json."
             )
-        if candidate.parent.is_symlink():
-            raise ValueError("Conversation folder must not be a link.")
         candidate.parent.mkdir(parents=True, exist_ok=True)
         return candidate
 

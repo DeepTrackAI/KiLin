@@ -10,7 +10,8 @@ Module Structure
 ----------------
 - ``ManagedReplay`` reports the requested action and any resulting error.
 - ``run_replay`` applies the lifecycle policy around ordinary replay.
-- ``execution_provenance`` reads the optional historical execution receipt.
+- ``execution_provenance`` reads the receipt that a managed replay leaves.
+- ``reference_execution_match`` compares it with the reference as it is now.
 
 Examples
 --------
@@ -26,21 +27,22 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import platform
 import subprocess
-from tempfile import NamedTemporaryFile, mkdtemp
+from tempfile import mkdtemp
 from typing import Final, TYPE_CHECKING
 
 import kilin
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
+from kilin.atomic_writes import atomic_create_text
 
+from ._experiment_files import REPLAY, REPLAY_ARCHIVE
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
-from .reference import _prefix_digest
+from .reference import _ends_closed, _prefix_counts, _prefix_digest
 from .replay import ProgressCallback, ReplayError, ReplayResult
-from .traces import read_json, safe_path
+from .traces import read_json
 from .validation import ValidationReport
 
 if TYPE_CHECKING:
@@ -66,17 +68,17 @@ class ManagedReplay:
         Designated sibling replay workspace.
     status: str
         ``completed``, ``retained`` or ``error``.
-    archived_workspace: pathlib.Path or None
+    archived_workspace: pathlib.Path | None
         Preserved previous replay, if moved.
-    result: ReplayResult or None
+    result: ReplayResult | None
         Successful new replay, never fabricated for a retained recording.
-    error: str or None
+    error: str | None
         Actual failed action, if any.
     provenance: dict
         Execution receipt or explicit unavailable/error information.
-    completed_operations: int or None
+    completed_operations: int | None
         Reproduced commands, if established by the actual execution.
-    sequence: int or None
+    sequence: int | None
         Original command at a replay failure, if known.
 
     """
@@ -92,7 +94,15 @@ class ManagedReplay:
 
 
 def _environment() -> dict:
-    """Identify the executing code and runtime, without guessing a revision."""
+    """Identify the executing code and runtime, without guessing a revision.
+
+    Returns
+    -------
+    dict
+        Versions, platform, hash of the package's files, and, for a checkout,
+        its commit and whether the package was changed.
+
+    """
     source = Path(kilin.__file__).resolve().parent
     digest = sha256()
     # Include package resources as well as Python modules. A checkout hash
@@ -133,6 +143,16 @@ def _fingerprint(report: ValidationReport) -> dict:
     report: ValidationReport
         Closed recording snapshot.
 
+    Returns
+    -------
+    dict
+        Number of events and operations, and the hash of the events.
+
+    Raises
+    ------
+    InvalidRecordingError
+        If the recording is not valid.
+
     """
     report.raise_for_errors()
     return {"event_count": report.event_count,
@@ -151,8 +171,21 @@ def _archive(destination: Path, directory: Path) -> Path:
     directory: pathlib.Path
         Archive root outside the workspace discovery directory.
 
+    Returns
+    -------
+    pathlib.Path
+        New place of the replay.
+
+    Raises
+    ------
+    ValueError
+        If this is no replay, or if the archive is a link or not apart from the
+        workspaces.
+    OSError
+        If the replay cannot be moved. It stays where it is.
+
     """
-    if (not destination.name.endswith("_replay") or is_linked(destination)
+    if (not destination.name.endswith(REPLAY) or is_linked(destination)
             or not destination.is_dir()):
         raise ValueError(f"Expected a real replay directory: {destination}")
     if is_linked(directory) or (directory.exists() and not directory.is_dir()):
@@ -172,32 +205,6 @@ def _archive(destination: Path, directory: Path) -> Path:
     return target
 
 
-def _write_receipt(workspace: Path, data: dict) -> None:
-    """Publish provenance exclusively after a successfully closed replay.
-
-    Parameters
-    ----------
-    workspace: pathlib.Path
-        Newly generated replay workspace.
-    data: dict
-        Execution provenance bound to its validated event prefix.
-
-    """
-    target = safe_path(workspace, _RECEIPT)
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                dir=target.parent) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, allow_nan=False,
-                      indent=2)
-            stream.write("\n")
-        os.link(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
     """Read an optional historical replay receipt and verify its trace prefix.
 
@@ -211,14 +218,15 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
     Returns
     -------
     dict
-        Recorded execution with verified prefix, or explicit unavailable,
-        unverified, changed or error status. Missing older receipts are
-        never replaced with information about the inspection environment.
+        ``status``: ``recorded`` if the replay is as it was; ``changed``;
+        ``unavailable`` without a receipt; ``not_validated`` for an invalid
+        replay; or ``error``. ``recorded`` also names the receipt itself. A
+        missing one is never replaced by facts about the present KíLín.
 
     """
     workspace = Path(workspace)
     try:
-        path = safe_path(workspace, _RECEIPT)
+        path = workspace_child_path(workspace, _RECEIPT)
         if not path.exists():
             return {"status": "unavailable"}
         data = read_json(workspace, _RECEIPT)
@@ -226,13 +234,11 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
                 data["format_version"] != REPLAY_RECEIPT_FORMAT_VERSION or
                 data["status"] != "completed"):
             raise ValueError("Invalid execution receipt format.")
-        policy = data.get("interaction_policy", "strict")
+        policy = data["interaction_policy"]
         validate_interaction_policy(policy)
-        interventions = data.get("diagnostic_interventions", [])
+        interventions = data["diagnostic_interventions"]
         if (not isinstance(interventions, list) or
                 (policy == "strict" and interventions) or
-                (policy == "diagnostic" and
-                 "diagnostic_interventions" not in data) or
                 any(not isinstance(item, dict) or
                     item.get("field") != "interaction.diagnostic" or
                     type(item.get("sequence")) is not int or
@@ -244,20 +250,12 @@ def execution_provenance(workspace: Path, report: ValidationReport) -> dict:
         if report.workspace != workspace.resolve():
             raise ValueError("Validation describes another workspace.")
         prefix = data["replayed"]
-        count = prefix["event_count"]
-        operations = prefix["operation_count"]
-        if (type(count) is not int or count < 1 or
-                type(operations) is not int or operations < 1):
-            raise ValueError("Invalid replay prefix counts.")
+        count, operations = _prefix_counts(prefix)
         if not report.valid:
             return {"status": "not_validated", "recorded": data}
         if (count > report.event_count or
                 _prefix_digest(report.events, count) != prefix["prefix_sha256"]
-                or operations > len(report.operations) or
-                report.operations[operations - 1].kind != "close_project" or
-                report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count)):
+                or not _ends_closed(report, count, operations)):
             return {"status": "changed", "recorded": data}
         return {"status": "recorded", "recorded": data,
                 "additional_events": report.event_count - count}
@@ -276,21 +274,22 @@ def reference_execution_match(provenance: dict,
     report: ValidationReport
         Current reference recording, which may have been extended.
 
+    Returns
+    -------
+    str
+        ``exact`` if the reference is still the replayed one, ``prefix`` if it
+        was continued since, ``changed``, ``error``, or ``unavailable`` if one
+        of the two cannot be used.
+
     """
     if provenance.get("status") != "recorded" or not report.valid:
         return "unavailable"
     try:
         prefix = provenance["recorded"]["reference"]
-        count, operations = prefix["event_count"], prefix["operation_count"]
-        if (type(count) is not int or count < 1 or
-                type(operations) is not int or operations < 1):
-            return "error"
-        if (count > report.event_count or operations > len(report.operations)
-                or report.operations[operations - 1].kind != "close_project"
-                or report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count) or
-                _prefix_digest(report.events, count) !=
+        count, operations = _prefix_counts(prefix)
+        if (count > report.event_count
+                or not _ends_closed(report, count, operations)
+                or _prefix_digest(report.events, count) !=
                 prefix["prefix_sha256"]):
             return "changed"
         if (count == report.event_count and
@@ -312,16 +311,17 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
     ----------
     experiment: Experiment
         Closed original workspace; validated before any archive or replay.
-    destination: str or pathlib.Path or None, optional
+    destination: str | pathlib.Path | None, optional
         Separate sibling replay directory. Defaults to the usual suffix.
     existing_replay: str, optional
         ``retain`` (default), ``archive`` or ``error``. Archiving preserves
         the old workspace even if execution of the new replay fails.
-    archive_directory: str or pathlib.Path or None, optional
+    archive_directory: str | pathlib.Path | None, optional
         Archive root separate from workspace discovery. Defaults to
         ``_replay_archive`` beside the workspace discovery directory.
-    progress: ProgressCallback or None, optional
+    progress: ProgressCallback | None, optional
         Forwarded to ordinary replay when a fresh execution is requested.
+        Defaults to None.
     interaction_policy: str, optional
         Strict (default) or diagnostic local-model plan continuation and
         renamed-option matching. The mode and every intervention are
@@ -333,6 +333,12 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
         Action outcome, optional archived path, replay result and provenance.
         Operational failures are represented explicitly; invalid policy or
         destination arguments raise ValueError.
+
+    Raises
+    ------
+    ValueError
+        If the policies or the destination are invalid. Every other failure is
+        in the result.
 
     Notes
     -----
@@ -381,7 +387,7 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
         if target.exists():
             directory = (Path(archive_directory).expanduser() if
                          archive_directory is not None else
-                         target.parent.parent / "_replay_archive")
+                         target.parent.parent / REPLAY_ARCHIVE)
             archived = _archive(target, directory)
         result = experiment.replay(target, progress=progress,
                                    interaction_policy=interaction_policy)
@@ -394,7 +400,10 @@ def run_replay(experiment: Experiment, destination: str | Path | None = None,
             result.validation), finished_at_utc=datetime.now(
                 timezone.utc).isoformat())
         try:
-            _write_receipt(target, provenance)
+            receipt = workspace_child_path(target, _RECEIPT)
+            atomic_create_text(receipt, json.dumps(
+                provenance, ensure_ascii=False, indent=2, allow_nan=False,
+            ) + "\n")
         except (OSError, ValueError, TypeError) as error:
             return ManagedReplay(target, "completed", archived, result, None,
                                  {"status": "error", "message": str(error),

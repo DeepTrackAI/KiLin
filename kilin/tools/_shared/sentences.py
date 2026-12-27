@@ -45,6 +45,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 
@@ -83,8 +84,6 @@ _RUNNING_WORDS: Final[int] = 15
 _PARAGRAPH: Final[re.Pattern[str]] = re.compile(
     r"\S.*?(?=\n\s*\n|\Z)", re.S
 )
-# PDF extraction uses one-based page labels and page-local line ranges.
-_PDF_PAGE: Final[re.Pattern[str]] = re.compile(r"Page ([1-9]\d*)")
 _NONSPACE: Final[re.Pattern[str]] = re.compile(r"\S")
 # A passage that ends a sentence: its last piece ends with ".", "!" or "?",
 # possibly followed by closing quotes or brackets.
@@ -417,10 +416,9 @@ def _pdf_page(chunk: Chunk | None) -> int | None:
 
     """
 
-    if chunk is None or chunk.kind != "pdf_page" or not chunk.section:
+    if chunk is None or chunk.kind != "pdf_page":
         return None
-    match = _PDF_PAGE.fullmatch(chunk.section)
-    return int(match.group(1)) if match else None
+    return _page_number(chunk)
 
 
 def _next_pdf_page(left: Chunk | None, right: Chunk) -> bool:

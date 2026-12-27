@@ -10,9 +10,9 @@ Node.js supplies a minimal DOM adapter; no native Qt runtime is needed.
 
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
+from tests.kilin.gui._frontend_support import extract_function, run_node
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -23,14 +23,10 @@ class TestProjectAvailabilityFrontend(unittest.TestCase):
 
     def test_project_lists_and_empty_catalog(self):
         source = (_ROOT / "kilin/gui/web/app.js").read_text(encoding="utf-8")
-        functions = []
-        for name in (
+        functions = [extract_function(source, name) for name in (
             "renderProjectTypes", "renderSavedProjects",
             "renderSidebarProjects", "showSettings",
-        ):
-            start = source.index(f"function {name}(")
-            end = source.index("\n}\n", start) + 3
-            functions.append(source[start:end])
+        )]
         script = r'''
 const assert = require("node:assert/strict");
 class Element {
@@ -113,10 +109,5 @@ assert.equal(byId("type-id").children.length, 0);
 assert.equal(host.children[0].children[1].children.length, 2);
 assert.equal(errors.at(-1), "No project types");
 '''
-        result = subprocess.run(
-            [shutil.which("node"), "-e",
-             "eval(require('node:fs').readFileSync(0, 'utf8'))"],
-            input=script, capture_output=True, text=True, encoding="utf-8",
-            timeout=15, check=False,
-        )
+        result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)

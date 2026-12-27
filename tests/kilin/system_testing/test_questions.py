@@ -105,7 +105,7 @@ class TestRepeatedQuestions(ReplayFixture):
         engine.create_conversation()
         self.fixture._ask("In a new chat")
         engine.delete_conversation(chat)
-        engine.reset()
+        engine.create_conversation()
         self.fixture._ask("Last")
         engine.close()
         before = _snapshot(self.experiment.workspace)

@@ -35,10 +35,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from html import escape
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING
 
+from ._experiment_files import ExperimentFiles, references
 from .transcript_comments import (
     Target, load_reviews, review_targets, save_review, update_comments,
     usernames,
@@ -48,6 +48,8 @@ from .transcripts import (
 )
 
 if TYPE_CHECKING:
+    import ipywidgets as widgets
+
     from .suite import Suite
 
 __all__ = ["TranscriptReview"]
@@ -93,9 +95,8 @@ class TranscriptReview:
         self._widgets = widgets
         self._workspaces = suite.workspaces
         self._comments = suite.root / "comments"
-        stems = sorted(path.name.removesuffix("_original")
-                       for path in suite.workspaces.glob("*_original")
-                       if path.is_dir())
+        stems = [name for name, path in references(suite.workspaces).items()
+                 if path.is_dir()]
         self.username = widgets.Combobox(
             description="Username:", options=usernames(self._comments),
             placeholder="Enter or select username", ensure_option=False)
@@ -117,17 +118,17 @@ class TranscriptReview:
         self._confirmations: dict = {}
 
     @property
-    def _original(self) -> Path:
-        """Return the reference of the chosen experiment.
+    def _files(self) -> ExperimentFiles:
+        """Return the files of the chosen experiment.
 
         Returns
         -------
-        pathlib.Path
-            Its workspace.
+        ExperimentFiles
+            Their paths.
 
         """
 
-        return self._workspaces / f"{self.experiment.value}_original"
+        return ExperimentFiles(self._workspaces, self.experiment.value)
 
     def _current_targets(self) -> dict[str, Target]:
         """Find what can be commented on.
@@ -144,9 +145,10 @@ class TranscriptReview:
 
         """
 
-        if not self._original.is_dir():
+        original = self._files.original
+        if not original.is_dir():
             raise ValueError("The reference is no longer there.")
-        return review_targets(ordered_turns(load_chats(self._original)))
+        return review_targets(ordered_turns(load_chats(original)))
 
     def _page(self) -> str:
         """Render the transcript without writing it.
@@ -158,11 +160,10 @@ class TranscriptReview:
 
         """
 
-        stem = self.experiment.value
-        replay = self._workspaces / f"{stem}_replay"
+        files = self._files
         return render_transcript(
-            self._original, self._workspaces / f"{stem}_generator.ipynb",
-            replay if replay.is_dir() else None)
+            files.original, files.recipe,
+            files.replay if files.replay.is_dir() else None)
 
     def _open(self) -> None:
         """Show the transcript and the saved comments of the reviewer."""
@@ -264,14 +265,14 @@ class TranscriptReview:
         return (text + " — STALE" * stale
                 + " (question no longer present)" * (target is None))
 
-    def _save(self, user: str, feedback) -> None:
+    def _save(self, user: str, feedback: widgets.HTML) -> None:
         """Save the comments of this review, and write the transcript.
 
         Parameters
         ----------
         user: str
             Name of the reviewer.
-        feedback: ipywidgets.HTML
+        feedback: widgets.HTML
             Place for an error, beside the button.
 
         """

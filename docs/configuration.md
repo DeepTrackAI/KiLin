@@ -188,7 +188,7 @@ These declarations are not project assignments or a new index configuration.
 New projects capture these defaults in the [accepted source manifest](source_manifest.md).
 Project-local organization settings are edited through its preview/apply API.
 Imports and refreshes use the accepted settings, not newly installed defaults.
-Moving the whole workspace preserves the relative binding of its manifest.
+Moving the whole workspace preserves its accepted roles and links.
 Missing/corrupt manifests and detector mismatches are reported rather than
 implicitly repaired or adopted.
 
@@ -853,7 +853,7 @@ Inspect the owning validator and every profile/GUI consumer together. Test
 [project defaults and profiles](../tests/kilin/test_project__profile.py),
 [project-type contracts](../tests/kilin/test__project_type_contract.py),
 [tool overrides](../tests/kilin/test_tool_settings.py) and
-[GUI generation settings](../tests/kilin/gui/test__generation_settings.py).
+[GUI answer settings](../tests/kilin/gui/test_engine__workflow.py).
 The [packaged-default documentation check](../tests/setup/test__documentation_assets.py)
 covers literal values, not all precedence behavior. New resources also need
 [installed-wheel verification](development.md#packaging-and-source-exports).

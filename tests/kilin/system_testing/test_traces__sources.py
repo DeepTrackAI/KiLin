@@ -122,13 +122,13 @@ class TestSourceReferenceResolution(unittest.TestCase):
         full = writer_tests.observation(SCAN)
         self.fixture._emit(logger, SCAN, full)
         logger.close()
-        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        payload = json.loads(logger.output_path.read_text("utf-8"))
         node, = writer_tests.observations(payload, SCAN)
         first = writer_tests.observations(self.original, SCAN)[0]
         for field in SOURCE_SNAPSHOT_FIELDS[SCAN]:
             node["details"].pop(field)
         node["details"][REFERENCE] = writer_tests.reference_for(first)
-        logger.readable_path.write_text(json.dumps(payload), "utf-8")
+        logger.output_path.write_text(json.dumps(payload), "utf-8")
         self._assert_invalid()
 
 
@@ -186,7 +186,7 @@ class TestSourceSnapshotInspection(unittest.TestCase):
         return report
 
     def _full_payload(self, payload, report):
-        """Expand an in-memory copy to the equivalent legacy raw format."""
+        """Give a copy in which every observation is complete."""
         by_sequence = {event.sequence: event for event in report.events}
         full = deepcopy(payload)
         for node in writer_tests.observations(full):
@@ -229,9 +229,9 @@ class TestSourceSnapshotInspection(unittest.TestCase):
                          .encode("utf-8"))
         self.assertLess(compact_bytes, full_bytes)
         self.path.write_text(json.dumps(full), encoding="utf-8")
-        legacy = self._report()
-        self.assertEqual(legacy, report)
-        self.assertEqual(inspect_receipt(self.workspace, legacy)["status"],
+        complete = self._report()
+        self.assertEqual(complete, report)
+        self.assertEqual(inspect_receipt(self.workspace, complete)["status"],
                          "inspection_only")
         self.assertEqual(receipt_before, receipt.read_bytes())
 

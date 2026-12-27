@@ -20,7 +20,9 @@ from unittest.mock import patch
 from kilin.chunking import Chunk
 from kilin.tools._contract import ToolRequest
 from kilin.tools.generate_paper_summary import SummarySettings
-from kilin.tools.generate_paper_summary.tool import _choose_paper
+from kilin.tools.generate_paper_summary.tool import (
+    _choose_paper, _paper_file,
+)
 from tests.kilin.tools._shared._support import bind_sources, tool_context
 
 
@@ -314,6 +316,15 @@ class TestChoosePaper(unittest.TestCase):
         self.assertEqual(reason, "the only outputs PDF")
         loader.assert_called_once_with(self.root, Path("paper.pdf"))
         self.choose_document.assert_not_called()
+
+    def test_paper_behind_a_junction_is_not_opened(self) -> None:
+        outputs = self.root / "outputs"
+        (outputs / "paper.pdf").write_bytes(b"placeholder")
+        paper = Path("outputs/paper.pdf")
+        self.assertEqual(_paper_file(paper, self.context), self.root / paper)
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == outputs):
+            self.assertIsNone(_paper_file(paper, self.context))
 
     def test_this_pdf_does_not_override_indexed_sources(self) -> None:
         """Preserve the earlier indexed-paper conversational reference.

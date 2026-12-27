@@ -98,7 +98,7 @@ class TestSourceImportPreview(unittest.TestCase):
         except (OSError, NotImplementedError):
             pass
         else:
-            with self.assertRaisesRegex(ValueError, "symbolic link"):
+            with self.assertRaisesRegex(ValueError, "Do not add a link"):
                 preview_project_sources(self.project, [link])
         with self.assertRaisesRegex(ValueError, "workspace as its own"):
             preview_project_sources(

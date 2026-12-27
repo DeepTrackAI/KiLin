@@ -26,12 +26,39 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 _TABS = [
     "general", "indexing", "memory", "models", "answers",
     "intents", "tools",
 ]
+
+
+class TestSearchDepthInThePage(PageFixture):
+
+    def test_depth_is_a_setting_of_the_answers(self) -> None:
+        """It stands with the answers and is saved with the models."""
+
+        self.page(r"""
+const { profile } = E.settings;
+send("settings", E.settings);
+send("settings", { ...E.settings, cached_models: [profile.embedding_mlx,
+  profile.embedding_torch, ...currentLevels().map(({ model }) => model)] });
+send("opened", E.opened);
+click("open-models");
+click('.settings-tab[data-tab="models"]');
+assert.equal(shown('[data-settings-tab="answers"]'),
+  at('[data-settings-tab="answers"]').classList.contains("active"));
+click('.settings-tab[data-tab="answers"]');
+const [first] = at("search-depth").querySelectorAll("input");
+first.focus();
+enter(first, "3");
+press(first, "Enter");
+await wait();
+const [[settings]] = asked("applyModelSettings");
+assert.deepEqual(JSON.parse(settings).search_depth, [3, 8, 10, 15, 20]);
+""")
 
 
 class TestSettingsTabsFrontend(unittest.TestCase):
@@ -117,10 +144,6 @@ class TestSettingsTabsFrontend(unittest.TestCase):
         start = page.index('data-settings-tab="answers"')
         answers = page[start : page.index("</section>", start)]
         self.assertIn('<div id="search-depth"></div>', answers)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        render = _function(source, "renderModelsPanel")
-        self.assertIn("depthHost.append(depth);", render)
-        self.assertNotIn("search-depth-list", source)
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".settings-section.tab-hidden { display: none; }",
                       styles)

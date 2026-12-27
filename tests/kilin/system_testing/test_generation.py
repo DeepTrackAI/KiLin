@@ -5,6 +5,7 @@
 # pylint: disable=C0103:invalid-name
 
 from pathlib import Path
+import stat
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -124,74 +125,7 @@ class TestGeneration(unittest.TestCase):
         self.assertEqual(second["question"], first["question"])
         self.assertEqual(second["hints"], ["Expected text: unseen-term"])
 
-    def test_existing_paths_refuse_before_engine_construction(self):
-        for path in (self.original, self.workspaces / "recipe_replay",
-                     self.staged,
-                     self.staged.with_name("recipe_relocated_recording"),
-                     receipt_path(self.original)):
-            with self.subTest(path=path):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("protected", encoding="utf-8")
-                with patch("kilin.system_testing.generation.Recorder") as r:
-                    with self.assertRaises(FileExistsError):
-                        self.generate(Mock())
-                    r.assert_not_called()
-                self.assertEqual(path.read_text(encoding="utf-8"),
-                                 "protected")
-                path.unlink()
-
-    def test_existing_directories_refuse_before_engine_construction(self):
-        for path in (self.original, self.workspaces / "recipe_replay",
-                     self.staged,
-                     self.staged.with_name("recipe_relocated_recording"),
-                     receipt_path(self.original)):
-            with self.subTest(path=path):
-                path.mkdir(parents=True)
-                sentinel = path / "protected.txt"
-                sentinel.write_bytes(b"protected")
-                with patch("kilin.system_testing.generation.Recorder") as r:
-                    with self.assertRaises(FileExistsError):
-                        self.generate(Mock())
-                    r.assert_not_called()
-                self.assertEqual(list(path.iterdir()), [sentinel])
-                self.assertEqual(sentinel.read_bytes(), b"protected")
-                sentinel.unlink()
-                path.rmdir()
-
-    def test_dangling_links_refuse_before_engine_construction(self):
-        target = self.root / "missing"
-        for path in (self.original, self.workspaces / "recipe_replay",
-                     self.staged,
-                     self.staged.with_name("recipe_relocated_recording"),
-                     receipt_path(self.original)):
-            with self.subTest(path=path):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    path.symlink_to(target)
-                except (OSError, NotImplementedError) as error:
-                    self.skipTest(f"Cannot create a symbolic link: {error}")
-                with patch("kilin.system_testing.generation.Recorder") as r:
-                    with self.assertRaises(FileExistsError):
-                        self.generate(Mock())
-                    r.assert_not_called()
-                self.assertTrue(path.is_symlink())
-                # Windows may return an extended-length target path.
-                link_target = path.readlink()
-                self.assertTrue(link_target.is_absolute())
-                self.assertEqual(link_target.name, target.name)
-                self.assertTrue(link_target.parent.samefile(target.parent))
-                self.assertFalse(target.exists())
-                path.unlink()
-
-    def test_historical_staging_does_not_block_publication(self):
-        # Older locations are outside the current publication lifecycle.
-        historical = [self.workspaces / name for name in (
-            "recipe_recording", "recipe_relocated_recording",
-        )]
-        for path in historical:
-            path.mkdir()
-            (path / "protected.txt").write_bytes(path.name.encode())
-
+    def test_recipe_moves_the_project_and_opens_it_again(self):
         fixture = replay_fixtures.ReplayFixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -200,19 +134,84 @@ class TestGeneration(unittest.TestCase):
         def record(recorder):
             recorder.open()
             recorder.ask("Q01", "What is saved?")
+            chat = recorder.active_id()
+            recorder.rename()
+            self.assertEqual(recorder.directory, self.staged.with_name(
+                "recipe_relocated_recording"))
+            self.assertFalse(self.staged.exists())
+            recorder.engine.close()
+            recorder.resume(chat)
+            recorder.ask("Q02", "And now?", intent="another",
+                         require=("plan",), source_names=("a.pdf",))
 
         with fixture._model():
-            recorder, report = self.generate(record)
+            recorder, report = self.generate(record, operations=[
+                "create_project", "ask", "close_project",
+                "open_project", "close_project",
+                "open_project", "ask", "close_project"])
         self.assertTrue(report.valid, report.issues)
         self.assertEqual(recorder.directory, self.original)
-        self.assertFalse(self.staged.exists())
-        self.assertEqual(inspect_receipt(self.original, report)["status"],
-                         "unchanged")
-        for path in historical:
-            self.assertTrue(path.is_dir())
-            sentinel = path / "protected.txt"
-            self.assertEqual(list(path.iterdir()), [sentinel])
-            self.assertEqual(sentinel.read_bytes(), path.name.encode())
+        intent = recorder.results[1]["intent"]
+        self.assertEqual(recorder.results[1]["hints"], [
+            "Expected evidence file: a.pdf",
+            f"Expected intent another; observed {intent}",
+            "Planned plan interaction not exercised"])
+
+    def test_unexpected_history_is_not_published(self):
+        fixture = replay_fixtures.ReplayFixture()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.engine.close()
+        with fixture._model(), self.assertRaisesRegex(
+                RuntimeError, "Unexpected command history"):
+            self.generate(lambda recorder: recorder.open())
+        self.assertFalse(self.original.exists())
+        self.assertFalse(receipt_path(self.original).exists())
+        self.assertTrue(self.staged.is_dir())
+
+    def _assert_nothing_replaces(self, make):
+        """Refuse a recording, whichever of its paths exists already.
+
+        ``make`` puts something at a path.
+
+        """
+
+        for path in (self.original, self.workspaces / "recipe_replay",
+                     self.staged,
+                     self.staged.with_name("recipe_relocated_recording"),
+                     receipt_path(self.original)):
+            with self.subTest(path=path.name):
+                path.parent.mkdir(exist_ok=True)
+                make(path)
+                before = path.lstat()
+                with (
+                    patch("kilin.system_testing.generation.Recorder") as new,
+                    self.assertRaises(FileExistsError),
+                ):
+                    self.generate(Mock())
+                new.assert_not_called()
+                after = path.lstat()
+                for value in ("st_ino", "st_size", "st_mtime_ns"):
+                    self.assertEqual(getattr(after, value),
+                                     getattr(before, value))
+                if stat.S_ISDIR(after.st_mode):
+                    path.rmdir()
+                else:
+                    path.unlink()
+
+    def test_no_file_or_folder_is_replaced(self):
+        self._assert_nothing_replaces(
+            lambda path: path.write_text("Mine", encoding="utf-8"))
+        self._assert_nothing_replaces(Path.mkdir)
+
+    def test_no_link_to_a_missing_file_is_replaced(self):
+        missing = self.root / "missing"
+        try:
+            (self.root / "link").symlink_to(missing)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Cannot create a symbolic link: {error}")
+        self._assert_nothing_replaces(lambda path: path.symlink_to(missing))
+        self.assertFalse(missing.exists())
 
     def test_failure_closes_engine_and_preserves_staging(self):
         def fail(recorder):
@@ -253,6 +252,44 @@ class TestGeneration(unittest.TestCase):
                                       "options": ["A1", "A2"]})
         with self.assertRaisesRegex(RuntimeError, "Unapproved choice"):
             recorder.read_command()
+        recorder.options = {"Which?": "B"}
+        recorder.prompt = ("choice", {"question": "Which?",
+                                      "options": ["A1", "A2", "B"]})
+        self.assertEqual(recorder.read_command(), {
+            "action": "plan_choice", "choice": "option:2"})
+        self.assertEqual(recorder.responses, [
+            ("plan", "local", "quick"), ("choice", "Which?", "B")])
+        recorder.prompt = ("plan", {"tool": "other"})
+        with self.assertRaisesRegex(RuntimeError, "Unapproved plan"):
+            recorder.read_command()
+        # Each question has one answer.
+        with self.assertRaisesRegex(RuntimeError, "without a prompt"):
+            recorder.read_command()
+
+    def test_command_fails_with_what_the_engine_reported(self):
+        with patch("kilin.gui.engine.ChatEngine"):
+            recorder = Recorder(self.staged, self.staged, "writing",
+                                self.settings)
+        plan = {"event": "answer_phase", "phase": "processing",
+                "plan": {"tool": "local"}}
+        for events, reason in (
+            ([{"event": "error", "message": "No model."}], "No model"),
+            ([{"event": "outline", "error": "No chat."}], "No chat"),
+            ([{"event": "answer_cancelled"}], "answer_cancelled"),
+            # A question that nobody answered, and two at the same time.
+            ([plan, {"event": "answered"}], "local"),
+            ([plan, plan], "Overlapping interaction prompts"),
+            ([{"event": "opened"}],
+             "Missing acknowledgement: answered"),
+        ):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    recorder.call(lambda given=events: [
+                        recorder.observe(event) for event in given],
+                        expected="answered")
+        # An earlier failure does not count for the next command.
+        recorder.call(lambda: recorder.observe({"event": "answered"}),
+                      expected="answered")
 
 
 if __name__ == "__main__":

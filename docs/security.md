@@ -46,8 +46,8 @@ Installed package files, separately approved model caches and other
 application infrastructure are distinct from project source data.
 
 Source-reading tools must reject paths outside the workspace or saved
-source root, unselected filenames, traversal escapes, and symlinks that
-redirect reads. They must not fall back from an absent selected source to
+source root, unselected filenames, traversal escapes, and links or junctions
+that redirect reads. They must not fall back from an absent selected source to
 another file with the same name at the workspace root or in the original
 import directory. Missing or ambiguous dependencies are reported.
 
@@ -88,8 +88,8 @@ same files on purpose, a stronger boundary is needed.
 ## Sensitive data paths
 
 The original sources, copied `sources/` tree, `sources.json` provenance,
-`source_snapshot.json` mirror inventory, `source_manifest.json` roles, links
-and source-root identity, `indexes/` vectors and cached exact text,
+`source_snapshot.json` mirror inventory, `source_manifest.json` roles and
+links, `indexes/` vectors and cached exact text,
 `logs/traces/conversation_*.json`, archived/deleted conversations, feedback and
 remembered entries in `memory/`, `outputs/`, `templates/`, user preferences and
 model caches can each expose private information. Embeddings are **derived
@@ -120,12 +120,12 @@ selection can override some directory-scan exclusions**, including certain
 protected-looking filenames. That capability may be necessary for legitimate
 research, but it makes informed user consent essential. The structured
 `reason_code` field identifies why a scanner entry was skipped; it is
-not an access-control token and cannot make a forbidden symlink safe.
+not an access-control token and cannot make a forbidden link safe.
 
 Imported sources are copied to managed workspaces. Deleting a managed source
 snapshot does not delete the original. `project_files.py` validates that
-edits occur inside `outputs/`/`templates/` and rejects symlink/path
-traversal under its declared contract. `WorkspaceResource` validation
+edits occur inside `outputs/`/`templates/` and rejects links, junctions and
+path traversal under its declared contract. `WorkspaceResource` validation
 prevents built-in tools from silently installing a packaged file outside
 safe destinations. None of these checks fully prevents concurrent local
 filesystem modification by another process.
@@ -233,8 +233,8 @@ service is implemented.
 5. Validate all user-supplied paths, tool settings, model IDs and packaged
    resources at their owning subsystem; avoid reimplementing policy in the
    frontend.
-6. Run tests for malicious path forms, symbolic links, concurrent writers,
-   malformed state/trace files, failed writes and cleanup.
+6. Run tests for malicious path forms, symbolic links and junctions,
+   concurrent writers, malformed state/trace files, failed writes and cleanup.
 7. Isolate Qt/WebEngine integration tests from test processes that construct
    other Qt application types. Run native tests on supported hosts.
 

@@ -8,8 +8,9 @@ Key Features
 
 Module Structure
 ----------------
-- Publication receipt creation and verification.
-- Publication receipt integrity and trace-prefix fingerprints.
+- ``receipt_path`` names the file of the receipt.
+- ``publish_receipt`` writes it once, after a successful validation.
+- ``inspect_receipt`` compares the reference with it.
 
 Examples
 --------
@@ -22,16 +23,18 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Final
 
-from kilin._paths import is_linked
+from kilin._paths import is_linked, workspace_child_path
+from kilin.atomic_writes import atomic_create_text
 
-from ._filesystem import is_incidental_metadata
+from ._experiment_files import ORIGINAL, ExperimentFiles
+from ._filesystem import (
+    file_identity, is_incidental_metadata, raise_error,
+)
 from ._inspection import inspection_suffix
-from .traces import TraceEvent, read_json, safe_path
+from .traces import TraceEvent, read_json
 from .validation import ValidationReport
 
 __all__ = [
@@ -50,12 +53,21 @@ def receipt_path(original: Path) -> Path:
     original: pathlib.Path
         Reference directory named with the ``_original`` suffix.
 
+    Returns
+    -------
+    pathlib.Path
+        ``<name>_reference.json`` beside ``<name>_original``.
+
+    Raises
+    ------
+    ValueError
+        If the folder does not end in ``_original``.
+
     """
     original = Path(original)
-    if not original.name.endswith("_original"):
+    if not original.name.endswith(ORIGINAL):
         raise ValueError("Expected a reference workspace name.")
-    return original.with_name(
-        original.name.removesuffix("_original") + "_reference.json")
+    return ExperimentFiles.beside(original).receipt
 
 
 def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
@@ -67,6 +79,16 @@ def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
         Decoded chronological trace events.
     count: int
         Number of initial events to fingerprint.
+
+    Returns
+    -------
+    str
+        SHA-256 of the events up to this number.
+
+    Raises
+    ------
+    ValueError
+        If an event of the prefix is missing.
 
     """
     prefix = [e for e in events if e.sequence <= count]
@@ -84,6 +106,62 @@ def _prefix_digest(events: tuple[TraceEvent, ...], count: int) -> str:
     return digest.hexdigest()
 
 
+def _prefix_counts(record: dict) -> tuple[int, int]:
+    """Read how many events and commands a receipt describes.
+
+    Parameters
+    ----------
+    record: dict
+        Receipt, or the part of it about one recording.
+
+    Returns
+    -------
+    tuple[int, int]
+        Number of events and of commands.
+
+    Raises
+    ------
+    ValueError
+        If one of them is no positive integer.
+    KeyError
+        If one of them is missing.
+
+    """
+    counts = record["event_count"], record["operation_count"]
+    if any(type(count) is not int or count < 1 for count in counts):
+        raise ValueError("Invalid counts of events and commands.")
+    return counts
+
+
+def _ends_closed(report: ValidationReport, count: int,
+                 operations: int) -> bool:
+    """Tell whether two counts describe the same closed part of a recording.
+
+    Parameters
+    ----------
+    report: ValidationReport
+        Valid recording.
+    count: int
+        Number of events of the part.
+    operations: int
+        Number of commands of the part.
+
+    Returns
+    -------
+    bool
+        Whether the last of the commands closed the project, and the next one,
+        if there is one, begins after the events. A count from the middle of a
+        later session gives False.
+
+    """
+    commands = report.operations
+    return (operations <= len(commands)
+            and commands[operations - 1].kind == "close_project"
+            and commands[operations - 1].end_sequence <= count
+            and (operations == len(commands)
+                 or commands[operations].start_sequence > count))
+
+
 def _artifacts(original: Path) -> dict[str, str]:
     """Fingerprint managed source, template and output files only.
 
@@ -92,43 +170,38 @@ def _artifacts(original: Path) -> dict[str, str]:
     original: pathlib.Path
         Closed reference workspace, with regular managed directories.
 
+    Returns
+    -------
+    dict[str, str]
+        SHA-256 of each file by its path in the workspace.
+
+    Raises
+    ------
+    ValueError
+        If a folder is missing, or if something in it is a link or no regular
+        file.
+
     """
     files = {}
     for folder in ("sources", "templates", "outputs"):
-        root = safe_path(original, folder)
+        root = workspace_child_path(original, folder)
         if not root.is_dir():
             raise ValueError(f"Expected a real artifact directory: {root}")
-
-        def on_error(error: OSError) -> None:
-            """Propagate a failed artifact inspection.
-
-            Parameters
-            ----------
-            error: OSError
-                Error raised during directory enumeration.
-
-            """
-            raise error
-
         # Inspect children before descent; recursive globbing can enumerate
         # junction targets before a later link check sees the junction.
-        for directory, folders, names in root.walk(on_error=on_error):
+        for directory, folders, names in root.walk(on_error=raise_error):
             folders.sort()
             for name in sorted(folders + names):
                 relative = (directory / name).relative_to(original).as_posix()
-                path = safe_path(original, relative)
+                path = workspace_child_path(original, relative)
                 if path.is_dir():
                     continue
                 if not path.is_file():
                     raise ValueError(f"Nonregular artifact: {path}")
-                # Preserve the format-1 receipt metadata exclusion.
+                # The files of the macOS Finder are no part of a reference.
                 if is_incidental_metadata(path, relative):
                     continue
-                digest = sha256()
-                with path.open("rb") as stream:
-                    for block in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(block)
-                files[relative] = digest.hexdigest()
+                files[relative] = file_identity(path, relative)["sha256"]
     return files
 
 
@@ -145,6 +218,21 @@ def publish_receipt(original: Path, report: ValidationReport,
         intervening writes or concurrent GUI access.
     coverage: list[str]
         Generator observations, including explicit missing coverage.
+
+    Returns
+    -------
+    pathlib.Path
+        The new receipt.
+
+    Raises
+    ------
+    InvalidRecordingError
+        If the reference is not valid.
+    ValueError
+        If the reference is a link, if the report describes another one, or if
+        the coverage is no list of texts.
+    FileExistsError
+        If there is a receipt already.
 
     Notes
     -----
@@ -172,18 +260,8 @@ def publish_receipt(original: Path, report: ValidationReport,
             "prefix_sha256": _prefix_digest(report.events,
                                             report.event_count),
             "artifacts": _artifacts(original), "coverage": list(coverage)}
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                dir=target.parent) as stream:
-            temporary = Path(stream.name)
-            json.dump(data, stream, ensure_ascii=False, indent=2,
-                      allow_nan=False)
-            stream.write("\n")
-        os.link(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    atomic_create_text(target, json.dumps(
+        data, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     return target
 
 
@@ -197,15 +275,23 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
     report: ValidationReport
         Fresh validation of this same workspace.
 
+    Returns
+    -------
+    dict
+        ``status``: ``unchanged``, ``inspection_only`` or ``extended`` if the
+        published part is as it was; ``changed``; ``unavailable`` without a
+        receipt; ``not_validated`` for an invalid reference; or ``error``. With
+        it come the counts, the notes of the recipe and a ``message``.
+
     Notes
     -----
-    Missing receipts are normal for manual and older references. A changed
+    A reference that was not made by a recipe has no receipt. A changed
     prefix or artifact is a review finding, not a replacement for validation.
     The original can intentionally be extended through recorded commands.
 
     """
     original = Path(original)
-    if not original.name.endswith("_original"):
+    if not original.name.endswith(ORIGINAL):
         return {"status": "unavailable"}
     path = receipt_path(original)
     if not (path.exists() or is_linked(path)):
@@ -218,10 +304,7 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
                 data["format_version"] != REFERENCE_RECEIPT_FORMAT_VERSION or
                 data["reference"] != original.name):
             raise ValueError("Receipt does not identify this reference.")
-        count, operations = data["event_count"], data["operation_count"]
-        if (type(count) is not int or type(operations) is not int or
-                count < 1 or operations < 1):
-            raise ValueError("Invalid publication counts.")
+        count, operations = _prefix_counts(data)
         if (not isinstance(data["coverage"], list) or
                 any(not isinstance(item, str) for item in data["coverage"])):
             raise ValueError("Invalid publication coverage.")
@@ -246,29 +329,19 @@ def inspect_receipt(original: Path, report: ValidationReport) -> dict:
         if changed:
             return {**result, "status": "changed", "artifacts": changed,
                     "message": "Published managed artifacts differ."}
-        # A receipt must describe a closed command prefix, not a count
-        # chosen from inside a later inspection session.
-        if (operations > len(report.operations) or
-                report.operations[operations - 1].kind != "close_project" or
-                report.operations[operations - 1].end_sequence > count or
-                (operations < len(report.operations) and
-                 report.operations[operations].start_sequence <= count)):
+        if not _ends_closed(report, count, operations):
             return {**result, "status": "changed",
                     "message": "Published command boundary differs."}
-        if len(report.operations) == operations:
-            if report.event_count != count:
-                result.update(status="extended",
-                              message="Additional diagnostic events.")
-        elif len(report.operations) > operations:
+        if operations < len(report.operations):
             tail = inspection_suffix(report, operations)
             if tail:
                 result.update(status="inspection_only", operations=tail)
             else:
                 result.update(status="extended",
                               message="Additional recorded commands.")
-        else:
-            result.update(status="changed",
-                          message="Published operation count decreased.")
+        elif report.event_count != count:
+            result.update(status="extended",
+                          message="Additional diagnostic events.")
         return result
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         return {"status": "error", "message": str(error)}

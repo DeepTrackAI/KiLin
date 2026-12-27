@@ -46,6 +46,15 @@ Module Structure
 
     Read one authorized citation away from the Qt event thread.
 
+- ``_OverviewJob``
+
+    Read the chats of a project for the overview, away from the Qt event
+    thread.
+
+- ``saved_conversation_turns``
+
+    Read the turns of a saved chat without the engine.
+
 - ``SourceDropView``
 
     Accept only local files and folders dropped onto the window.
@@ -154,7 +163,7 @@ class _ReferencePreviewJob(QRunnable):
         Project-local cache used only by the sequential worker.
     identity: dict[str, object]
         Project, conversation, turn, citation and request identity.
-    complete: callable
+    complete: Callable[[dict], None]
         Qt signal emitter; delivery to the bridge is queued.
 
     """
@@ -176,7 +185,7 @@ class _ReferencePreviewJob(QRunnable):
             Sequential worker's project-local source cache.
         identity: dict[str, object]
             Correlation fields echoed on success and failure.
-        complete: callable
+        complete: Callable[[dict], None]
             Queued completion signal emitter.
 
         """
@@ -214,7 +223,7 @@ class _OverviewJob(QRunnable):
         Identifiers of the chats, as the page lists them.
     identity: dict[str, object]
         Project and request number, returned with the result.
-    complete: callable
+    complete: Callable[[dict], None]
         Qt signal emitter; delivery to the bridge is queued.
 
     """
@@ -233,7 +242,7 @@ class _OverviewJob(QRunnable):
             Identifiers of the chats, as the page lists them.
         identity: dict[str, object]
             Project and request number, returned with the result.
-        complete: callable
+        complete: Callable[[dict], None]
             Qt signal emitter; delivery to the bridge is queued.
 
         """
@@ -731,31 +740,31 @@ class ChatBridge(QObject):
 
         """
 
-        try:
-            folder = str(standard_workspace_directory())
-        except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
-            return
-        self.projectsFolderChosen.emit(folder)
+        self._choose_folder_of(standard_workspace_directory)
 
     @Slot()
     def confirmProjectsFolder(self) -> None:
         """Confirm the projects folder in use, as KíLín setup asks."""
 
+        self._choose_folder_of(default_workspace_directory)
+
+    def _choose_folder_of(self, setting: Callable[[], Path]) -> None:
+        """Choose the projects folder that a setting names.
+
+        Parameters
+        ----------
+        setting: Callable[[], pathlib.Path]
+            Gives the folder. The page is told why if the setting is invalid.
+
+        """
+
         try:
-            folder = str(default_workspace_directory())
+            folder = str(setting())
         except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
+            self.event.emit(json.dumps({
+                "event": "projects_folder_failed",
+                "message": str(error),
+            }))
             return
         self.projectsFolderChosen.emit(folder)
 
@@ -916,9 +925,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine scans the sources later.
 
         """
 
@@ -969,9 +976,8 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        Sources that are no list of strings give an ``error`` event. The
+        engine creates the project later.
 
         """
 
@@ -1000,18 +1006,19 @@ class ChatBridge(QObject):
     ) -> None:
         """Request one answer with the current conversation settings.
 
-        These settings affect generation but do not change profile.ini or the
-        saved retrieval indexes.
+        The engine also saves the answer settings in ``profile.ini``. The
+        retrieval indexes do not change.
 
         Parameters
         ----------
         question: str
             User question forwarded to the loaded RAG session.
         effort: str
-            Light, instant, lagom, thorough, or deep GUI effort preset.
+            JSON text with the zero-based effort level (``model``) and
+            search-depth step (``search_depth``), as for ``ChatEngine.ask``.
         settings_json: str
-            JSON-encoded profile or generation-settings dictionary for the
-            requested operation.
+            JSON-encoded answer settings: temperatures, thinking, answer length
+            and seed.
 
         Raises
         ------
@@ -1020,9 +1027,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine answers later.
 
         """
 
@@ -1366,7 +1371,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 
@@ -1642,7 +1647,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         kind: str
-            Tool package folder or project_type JSON file.
+            ``tool`` for a package folder, ``project_type`` for a JSON file.
 
         Returns
         -------
@@ -1822,7 +1827,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         name: str
-            Filename or project name to use.
+            New name of the project and its folder.
 
         """
 
@@ -1912,7 +1917,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         directory: str
-            Directory in which to find or create the file.
+            Folder containing the project's profile.ini.
         conversation_id: str
             Identifier of the saved conversation.
 
@@ -2160,7 +2165,7 @@ class SourceDropView(QWebEngineView):
             if isinstance(item, dict)
         ]
 
-    def _target(self, event) -> str | None:
+    def _target(self, event: object) -> str | None:
         """Return the deepest editable drop target at the event position.
 
         Parameters
@@ -2184,7 +2189,7 @@ class SourceDropView(QWebEngineView):
                    if rect.contains(position)]
         return max(matches, key=lambda name: name.count("/"), default=None)
 
-    def _local_drag(self, event) -> bool:
+    def _local_drag(self, event: object) -> bool:
         """Check whether the drag contains only local file URLs.
 
         Parameters
@@ -2386,7 +2391,7 @@ class ChatWindow(QMainWindow):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 
@@ -2431,11 +2436,7 @@ class ChatWindow(QMainWindow):
             )
             return
         self._switching_folder = True
-        self._pending.clear()
-        if self.process.state() == QProcess.ProcessState.NotRunning:
-            self._process_finished()
-        else:
-            self.process.kill()
+        self._replace_engine()
 
     def _update_icon(self) -> None:
         """Show the light or dark logo in the window and Dock.
@@ -2595,13 +2596,22 @@ class ChatWindow(QMainWindow):
         self._stopping = True
         self._stopped_pid = int(self.process.processId())
         self._cancel_timer.stop()
+        self._replace_engine()
+
+    def _replace_engine(self) -> None:
+        """Discard the queued commands and stop the engine's process.
+
+        ``_process_finished`` then starts a new one and tells the page why.
+
+        """
+
         self._pending.clear()
         if self.process.state() == QProcess.ProcessState.NotRunning:
             self._process_finished()
         else:
             self.process.kill()
 
-    def _process_finished(self, *_args) -> None:
+    def _process_finished(self, *_args: object) -> None:
         """Restart after Stop, or report an unexpected backend exit.
 
         Parameters
@@ -2663,7 +2673,7 @@ class ChatWindow(QMainWindow):
             }
             self._start_engine()
 
-    def _process_error(self, _error) -> None:
+    def _process_error(self, _error: object) -> None:
         """Forward a child-process failure to the visible interface.
 
         Parameters

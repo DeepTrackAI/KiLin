@@ -15,13 +15,32 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestScannedPagesInThePage(PageFixture):
+
+    def test_setting_is_shown_for_pdf_files_and_kept(self) -> None:
+        self.page(r"""
+send("settings", { ...E.settings,
+  profile: { ...E.settings.profile, extensions: [".md"] } });
+click("open-models");
+click('.settings-tab[data-tab="indexing"]');
+assert.equal(shown("pdf-ocr-settings"), false);
+enter("extensions", ".pdf");
+assert.ok(shown("pdf-ocr-settings"));
+enter("pdf-ocr-mode", "off");
+await wait();
+assert.match(text("pdf-ocr-description"), /native selectable text only/);
+assert.equal(collectSettings().ocr_mode, "off");
+""")
+
+
 class TestPdfOcrFrontend(unittest.TestCase):
 
-    def test_controls_and_event_wiring(self):
+    def test_setting_stands_among_those_of_the_index(self):
         page = (_WEB / "index.html").read_text(encoding="utf-8")
         start = page.index('data-settings-tab="indexing"')
         section = page[start:page.index('id="settings-memory"', start)]
@@ -29,15 +48,6 @@ class TestPdfOcrFrontend(unittest.TestCase):
         self.assertIn('id="pdf-ocr-mode"', section)
         self.assertIn('data-settings-key="project.profile.ocr_mode"', section)
         self.assertIn('id="pdf-ocr-diagnostics"', section)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('ocr_mode: byId("pdf-ocr-mode").value',
-                      extract_function(source, "collectSettings"))
-        self.assertIn('byId("extensions").addEventListener("input", '
-                      'showPdfOcrFields);', source)
-        self.assertIn('if (data.pdf_ocr) pdfOcrStatus = data.pdf_ocr;',
-                      extract_function(source, "showSettings"))
-        self.assertIn('pdfOcrStatus.diagnostics',
-                      extract_function(source, "renderWorkspace"))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_visibility_validation_and_confirmed_settings(self):
@@ -60,7 +70,7 @@ let profile = {extensions: [".txt"], ocr_mode: "auto",
   max_file_bytes: 1000, target_tokens: 300, max_tokens: 400,
   overlap_tokens: 40};
 let pdfOcrStatus = { available: false, selected_pdf_count: 0,
-  recognized_documents: 0, recognized_pages: 0, diagnostics: [] };
+  recognized_documents: 0, recognized_pages: 0, page_diagnostics: [] };
 const supportedExtensions = new Set([".pdf", ".txt"]);
 const showIndexingCapabilities = () => {};
 const showMemoryPolicy = () => {};
@@ -101,8 +111,9 @@ assert.ok(panel.classes.has("hidden"));
 ready = true;
 profile.extensions = [".txt", ".pdf"];
 pdfOcrStatus = {available: true, selected_pdf_count: 1,
-  recognized_documents: 1, recognized_pages: 2, diagnostics: [
-    {path: "paper.pdf", page: 4, message: "Recognition incomplete."}
+  recognized_documents: 1, recognized_pages: 2, page_diagnostics: [
+    {path: "paper.pdf", page: 4, message: "Recognition incomplete.",
+      severity: "warning"}
   ]};
 showIndexingFields();
 assert.ok(!panel.classes.has("hidden"));

@@ -198,6 +198,29 @@ class TestPdfTextCache(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid PDF OCR mode"):
             cache._pdf_text_cache_identity("always")
 
+    def test_only_a_recognition_that_did_not_start_is_tried_again(self):
+        manifest = {"files": {"paper.PDF": {"sha256": self.digest}}}
+        unavailable = "OCR failed on page 3: OCR unavailable: PDF renderer: X"
+        for diagnostic, starts, current in (
+            ("OCR recognized no text.", True, True),
+            ("OCR failed on page 3: Invalid page dimensions", True, True),
+            (unavailable, False, True), (unavailable, True, False),
+        ):
+            with self.subTest(diagnostic=diagnostic, starts=starts):
+                pages = (*self.pdf.pdf_pages[:2], PdfPageExtraction(
+                    3, "empty", diagnostic=diagnostic))
+                entry = cache._source_text_cache_entry(
+                    replace(self.pdf, pdf_pages=pages), self.digest,
+                    self.identity,
+                )
+                cache._write_text_cache(self.indexes, {"paper.PDF": entry})
+                with patch.object(cache, "_ocr_starts", return_value=starts):
+                    self.assertEqual(cache._pdf_cache_current(
+                        self.indexes, manifest, self.identity,
+                    ), current)
+                self.assertEqual("paper.PDF" in cache._read_text_cache(
+                    self.indexes), current)
+
     def test_projects_without_pdfs_need_no_recognized_text(self):
         notes = {"files": {"notes.txt": {"sha256": "h"}}}
         for manifest, identity in ((notes, self.identity),

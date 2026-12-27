@@ -1,7 +1,7 @@
 """Reserve empty destinations for exclusive project creation.
 
-Creation never adopts a nonempty folder, follows a workspace-root symlink,
-or reuses a saved project. An exclusive marker coordinates cooperating
+Creation never adopts a nonempty folder, follows a linked workspace root, or
+reuses a saved project. An exclusive marker coordinates cooperating
 creators, including independent processes. A crashed attempt leaves its
 marker and partial files protected rather than being silently recovered.
 
@@ -140,7 +140,7 @@ def destination_path(
     ValueError
         If the path is blank, a home directory, or a filesystem root.
     WorkspaceOccupiedError
-        If the final path is a symbolic link or lies inside a project.
+        If the final path is a link or a junction, or lies inside a project.
     ProjectAlreadyExistsError
         If a folder above the destination is a project.
 
@@ -175,7 +175,7 @@ def check_available(root: Path) -> None:
     Raises
     ------
     WorkspaceOccupiedError
-        If the destination is nonempty or a symbolic link.
+        If the destination is nonempty, a link or a junction.
     ProjectAlreadyExistsError
         If a profile entry already exists, even if malformed.
     NotADirectoryError

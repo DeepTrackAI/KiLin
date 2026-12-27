@@ -270,6 +270,35 @@ class TestGenerationSweep(unittest.TestCase):
                     self.assertFalse(path.exists())
             loader.assert_not_called()
 
+    def test_wrong_plans_are_refused_before_anything_is_written(self):
+        model = _MODELS["test"]
+        for changes, reason in (
+            ({"models": {}}, "Expected nonempty named models"),
+            ({"questions": {" ": "Why?"}}, "Expected nonempty named quest"),
+            ({"models": {"a": {**model, "backend": "cloud"}}},
+             "Invalid model specification: a"),
+            ({"models": {"a": {**model, "revision": ""}}},
+             "Invalid model specification: a"),
+            ({"models": {"a": {**model, "size": 1}}},
+             "Invalid model specification: a"),
+            ({"questions": {"a": " "}}, "Questions must be nonempty text"),
+            ({"system_prompt": ""}, "System prompt must be nonempty text"),
+            ({"allow_download": 1}, "allow_download must be a bool"),
+            ({"seeds": ()}, "nonempty sequence of seeds"),
+            ({"seeds": "12"}, "nonempty sequence of seeds"),
+            ({"configurations": {"a": {"thinking": True}}},
+             "a: require temperature, thinking and max_new_tokens"),
+            ({"evaluator": "yes"}, "callable evaluator/stop predicate"),
+        ):
+            with (self.subTest(changes=changes), TemporaryDirectory() as root,
+                  patch("kilin.system_testing.sweep.create_llm") as loader):
+                with self.assertRaisesRegex(ValueError, reason):
+                    run_generation_sweep(Path(root) / "sweep", **{
+                        "models": _MODELS, "questions": _QUESTIONS,
+                        "configurations": _CONFIGS, **changes})
+                loader.assert_not_called()
+                self.assertEqual(list(Path(root).iterdir()), [])
+
     def test_score_failure_is_distinct_from_generation_failure(self):
         llm = _model(BackendResult("4", "stop", 1, "generated_token_ids"))
         with TemporaryDirectory() as root:

@@ -164,6 +164,71 @@ class TestProjectOcrIndex(unittest.TestCase):
                 ))
 
 
+    def test_pages_are_read_again_as_soon_as_the_recognition_starts(self):
+        """With the same versions and models, as after the repair of a system
+        library, which their identity does not show."""
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            session = _session(root)
+            project = _source_project(root)
+            project.source.mkdir()
+            project.indexes.mkdir()
+            copyfile(FIXTURE, project.source / "paper.pdf")
+            (project.source / "notes.txt").write_text("Ordinary notes.")
+            (root / "model.safetensors").write_bytes(b"weights")
+            embedding = FakeEmbeddings()
+            embedding.model_id = embedding.model_source = str(root)
+            embedding.count_tokens = lambda text: len(text.split())
+            session.project = replace(project, profile=replace(
+                project.profile, extensions=(".pdf", ".txt"),
+                ocr_mode="auto", max_file_bytes=1000000,
+            ))
+
+            def prepare() -> tuple[str, int, int, int]:
+                """Return the status, how many pages were recognized and not,
+                and how many passages were embedded."""
+
+                embedding.calls.clear()
+                status = session._prepare_retrieval(embedding)[2]
+                summary = session._pdf_ocr_summary()
+                return (status, summary["recognized_pages"], sum(
+                    failure["page_count"]
+                    for failure in summary["environment_diagnostics"]
+                ), sum(map(len, embedding.calls)))
+
+            with (
+                patch.object(_pdf_ocr, "_make_engine",
+                             side_effect=ImportError("No system library")
+                             ) as start,
+                patch.object(rag, "_ocr_environment_identity",
+                             return_value={"available": True}),
+                patch.object(rag, "open_project",
+                             side_effect=lambda root: session.project),
+            ):
+                status, recognized, failed, _ = prepare()
+                self.assertEqual((status, recognized), ("rebuilt", 0))
+                self.assertGreater(failed, 0)
+                # It is tried again, but nothing is read as long as it fails.
+                start.reset_mock()
+                with patch.object(rag, "read_repository_files",
+                                  side_effect=AssertionError("read again")):
+                    self.assertEqual(prepare(), ("reused", 0, failed, 0))
+                start.assert_called_once_with()
+                start.side_effect = None
+                start.return_value = Mock(return_value=SimpleNamespace(
+                    txts=("Recognized scan",), scores=(0.91,),
+                ))
+                status, recognized, _, embedded = prepare()
+                self.assertEqual((status, recognized), ("rebuilt", failed))
+                self.assertEqual(session._pdf_ocr_summary()[
+                    "environment_diagnostics"], [])
+                # Only the passages of the recognized pages are new.
+                self.assertEqual(embedded, failed)
+                start.reset_mock()
+                self.assertEqual(prepare(), ("reused", failed, 0, 0))
+                start.assert_not_called()
+
     def test_missing_ocr_does_not_discard_native_or_other_sources(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

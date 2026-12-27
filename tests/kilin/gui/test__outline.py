@@ -11,7 +11,6 @@ project without the engine.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +26,7 @@ from kilin.project_overview import outline_project
 from tests.kilin._conversation_support import (
     conversation_metadata, resumable_state, saved_turn,
 )
+from tests.kilin.gui._window_support import window_module
 
 
 def _turn(number: int, question: str, answer: str, **parameters):
@@ -125,22 +125,11 @@ class TestSavedOutline(_ProjectFixture):
             self.assertIsNone(saved_outline(self.root, [{}]))
 
 
-def _window_module():
-    """Import the window, or skip the tests where Qt is not installed."""
-
-    try:
-        return importlib.import_module("kilin.gui.window")
-    except ModuleNotFoundError as error:
-        if error.name and error.name.startswith("PySide6"):
-            raise unittest.SkipTest("PySide6 is not installed") from error
-        raise
-
-
 class TestViewedConversation(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.window = _window_module()
+        cls.window = window_module()
 
     def _view(self, root, turns, outline):
         bridge = self.window.ChatBridge()
@@ -218,7 +207,7 @@ class TestOverview(_ProjectFixture):
         self.assertEqual(data["markdown"], overview.markdown())
 
     def test_window_reads_it_on_a_worker(self) -> None:
-        window = _window_module()
+        window = window_module()
         bridge, events = window.ChatBridge(), []
         bridge.event.connect(lambda raw: events.append(json.loads(raw)))
         bridge.project_root = self.root
@@ -242,7 +231,7 @@ class TestOverview(_ProjectFixture):
                          ["Laser", "Branch"])
 
     def test_overview_that_cannot_be_made(self) -> None:
-        window = _window_module()
+        window = window_module()
         bridge, events = window.ChatBridge(), []
         bridge.event.connect(lambda raw: events.append(json.loads(raw)))
         request = {"project": str(self.root), "request_id": 1}
@@ -261,7 +250,7 @@ class TestOverview(_ProjectFixture):
         self.assertNotIn("chats", events[0])
 
     def test_change_goes_to_the_engine(self) -> None:
-        bridge, commands = _window_module().ChatBridge(), []
+        bridge, commands = window_module().ChatBridge(), []
         bridge.commandRequested.connect(commands.append)
         request = {"project": "/project", "operation": "keep_out"}
         bridge.changeRemembered(json.dumps(request))

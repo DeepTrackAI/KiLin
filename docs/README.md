@@ -20,7 +20,7 @@ replace one another. The supported environment is defined in
 | --- | --- | --- |
 | Understand the system | [Architecture](architecture.md) | [Module map](module_map.md), then the owning subsystem and source |
 | Explain an answer | [Answering](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Traces](trace_recording.md) |
-| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, source-root binding, reconciliation and conflict-safe editing. |
+| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, reconciliation and conflict-safe editing. |
 | Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
@@ -95,7 +95,7 @@ still applies after a focused subset passes.
 | Change model loading or generation controls | [Models](model_management.md) | Backend/tokenizer, history, completion metadata, download policy, cleanup and saved configuration. | [Runtime](../tests/kilin/test_runtime.py), [chat units](../tests/kilin/test_chat.py), [embedding units](../tests/kilin/test_embeddings.py) |
 | Change defaults or saved settings | [Configuration](configuration.md) | Owning JSON/validator, initialization versus reopening, GUI controls and cache invalidation. | [Core defaults](../tests/kilin/test_defaults.py), [tool settings](../tests/kilin/test_tool_settings.py), [documented values](../tests/setup/test__documentation_assets.py) |
 | Change conversation fields or writer ownership | [Conversation ownership](conversation_ownership.md), [conversation memory](conversation_memory.md), [traces](trace_recording.md) | Store/logger/RAG/GUI writers, old-state fixtures, lock cleanup and trace consumers. | [Format](../tests/kilin/test_conversation_format.py), [ownership](../tests/kilin/test_conversation_ownership.py), [lifecycle](../tests/kilin/test__conversation_lifecycle.py) |
-| Change GUI commands, events or Stop | [Protocol](gui_protocol.md), [GUI lifecycle](gui_architecture.md) | Bridge, input thread/dispatcher, interactive waits, page state and actual committed results. | [Protocol](../tests/kilin/gui/test__protocol.py), [resume](../tests/kilin/gui/test_engine__resume.py), [native smoke](../tests/kilin/gui/test__webengine_smoke.py) |
+| Change GUI commands, events or Stop | [Protocol](gui_protocol.md), [GUI lifecycle](gui_architecture.md) | Bridge, input thread/dispatcher, interactive waits, page state and actual committed results. | [Commands](../tests/kilin/gui/test_engine__protocol.py), [bridge](../tests/kilin/gui/test_window__bridge.py), [resume](../tests/kilin/gui/test_engine__resume.py), [native smoke](../tests/kilin/gui/test__webengine_smoke.py) |
 | Change tracing or performance analysis | [Traces](trace_recording.md), [measurements](performance.md) | Event producers, projection, checkpoint/failure policy, parser fixtures and privacy. | [Trace logger](../tests/kilin/test_trace_logging.py), [benchmark parser](../tests/test__trace_benchmark.py) |
 
 ## Coverage and limits

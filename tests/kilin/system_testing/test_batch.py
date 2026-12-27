@@ -131,7 +131,7 @@ class TestPackagedNotebooks(unittest.TestCase):
 
     def test_resources_exist_and_contain_one_marker(self):
         resources = files("kilin.system_testing").joinpath("_notebooks")
-        for _, name, _ in NOTEBOOKS:
+        for name in NOTEBOOKS.values():
             with self.subTest(name=name):
                 resource = resources.joinpath(name)
                 self.assertTrue(resource.is_file())
@@ -165,10 +165,14 @@ class TestPackagedNotebooks(unittest.TestCase):
                 self.assertEqual(rows[0]["status"], "NOT ANALYZED")
                 return rows[0]["notebooks"]
 
+            paths = {"comparison": original.with_name("café's.ipynb"),
+                     "answers": original.with_name("café's_answers.ipynb")}
             created = generate()
-            self.assertEqual(len(created), 2)
-            for kind, template, suffix in NOTEBOOKS:
-                path = original.with_name("café's" + suffix)
+            self.assertEqual({kind: entry["path"] for kind, entry
+                              in created.items()},
+                             {kind: str(path) for kind, path in paths.items()})
+            for kind, path in paths.items():
+                template = NOTEBOOKS[kind]
                 self.assertEqual(created[kind]["status"], "created")
                 nb = nbformat.read(path, as_version=4)
                 nbformat.validate(nb)
@@ -185,17 +189,15 @@ class TestPackagedNotebooks(unittest.TestCase):
                 (root / template).write_text("invalid local notebook",
                                              encoding="utf-8")
             retained = generate(refresh=False)
-            for kind, _, suffix in NOTEBOOKS:
-                path = original.with_name("café's" + suffix)
+            for kind, path in paths.items():
                 self.assertEqual(retained[kind]["status"], "retained")
                 self.assertEqual(path.read_text(encoding="utf-8"),
                                  "retained local artifact")
             refreshed = generate()
-            for kind, template, suffix in NOTEBOOKS:
+            for kind, path in paths.items():
                 self.assertEqual(refreshed[kind]["status"], "refreshed")
-                path = original.with_name("café's" + suffix)
                 nbformat.validate(nbformat.read(path, as_version=4))
-                self.assertEqual((root / template).read_text(
+                self.assertEqual((root / NOTEBOOKS[kind]).read_text(
                     encoding="utf-8"), "invalid local notebook")
 
     @unittest.skipUnless(find_spec("nbformat"), "nbformat is optional")

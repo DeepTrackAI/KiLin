@@ -18,51 +18,48 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestStepsInThePage(PageFixture):
+
+    def test_steps_of_the_core_are_listed_live_and_then_as_saved(self):
+        self.page(r"""
+const last = () => at("conversation").children.at(-1);
+const line = () => last().querySelector(".answer-duration");
+const steps = () => line().querySelectorAll("li").map(text);
+const step = (index, label) => send("answer_activity", {
+  index, label, phase: "routed" });
+send("opened", E.opened);
+enter("question", "Why not?");
+click("send");
+assert.equal(line().open, false);
+click(line().querySelector("summary"));
+step(0, "Reading the question");
+pass(1500);
+step(1, "Searching");
+// A phase changes what the page says, but is no step of its own.
+send("answer_phase", { phase: "generating" });
+pass(300);
+paintPendingTurn();
+assert.deepEqual(steps(), ["Reading the question1.5s", "Searching0.3s"]);
+assert.match(line().children.at(-1).children.at(-1).className, /running/);
+send("answer_delta", { text: "It" });
+assert.equal(last().querySelectorAll(".answer-duration").length, 1);
+// The saved times replace those of the page.
+send("answered", E.answered);
+const { timeline } = E.answered.turn;
+assert.deepEqual(steps().map((item) => item.replace(/<?[\d.]+s$/, "")),
+  timeline.steps.map(({ label }) => label));
+assert.equal(last().querySelectorAll(".answer-duration").length, 1);
+""")
+
+
 class TestLiveStepsFrontend(unittest.TestCase):
     """Follow the route of an answer while it is made."""
-
-    def test_pending_answer_lists_steps_live(self):
-        """A folded list from the start, refreshed by the ticker."""
-
-        source = _APP.read_text(encoding="utf-8")
-        pending = _function(source, "addPendingTurn")
-        self.assertIn('document.createElement("details")', pending)
-        self.assertNotIn("durationLine.open = true;", pending)
-        self.assertIn(
-            "item.append(questionNode, ...folded, durationLine, answer);",
-            pending,
-        )
-        paint = _function(source, "paintPendingTurn")
-        self.assertIn(
-            "appendTimelineRows(list, timelineSteps(pendingTurn.timeline, "
-            "performance.now()), true);",
-            paint,
-        )
-        # Streaming no longer creates a second time line.
-        self.assertNotIn(
-            "current.durationLine = document.createElement",
-            _function(source, "appendAnswerText"),
-        )
-
-    def test_live_and_saved_lists_share_one_renderer(self):
-        """The saved "Took …" list uses the same rows."""
-
-        source = _APP.read_text(encoding="utf-8")
-        self.assertIn(
-            "appendTimelineRows(list, record?.steps || []);",
-            _function(source, "renderTimeline"),
-        )
-        complete = _function(source, "completePendingTurn")
-        self.assertIn(
-            "renderTimeline(turn.timeline || null, turn);", complete,
-        )
-        self.assertNotIn("timelineRecord", source)
-        self.assertNotIn("saveAnswerTimeline", source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_completed_rows_show_core_measured_durations(self):
@@ -142,12 +139,12 @@ assert.deepEqual(labels({ parameters: {
   "Model: other-model (thinking requested: off, T=0.3, 1,024 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
-  usage, chat_model: "legacy-override", thinking: true,
+  usage, chat_model: "other-model", thinking: true,
   thinking_effective: false, temperature: 0.9,
   max_new_tokens: 8192,
 } }), [
   "Tokens: 5,127 read, 545 written",
-  "Model: legacy-override (thinking requested: off, T=0.9, 8,192 max tokens)",
+  "Model: other-model (thinking requested: off, T=0.9, 8,192 max tokens)",
 ]);
 assert.deepEqual(labels({ parameters: {
   usage, chat_model: "configured-model", thinking: true,
@@ -200,21 +197,6 @@ console.log("saved model settings passed");
         result = run_node(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("saved model settings passed", result.stdout)
-
-    def test_no_frontend_activity_inference(self) -> None:
-        """Only core activity messages may append to the live timeline."""
-        source = _APP.read_text(encoding="utf-8")
-        self.assertIn(
-            'data.event === "answer_activity"', source,
-        )
-        handler = _function(source, "markTimelineStep")
-        self.assertIn("activity.index", handler)
-        self.assertIn("label: activity.label", handler)
-        self.assertNotIn("intentName", source)
-        self.assertNotIn("describeHistory", source)
-        self.assertNotIn("markTimelineStep(detail)", source)
-        self.assertNotIn('markTimelineStep("Waiting', source)
-        self.assertNotIn('markTimelineStep("Generating', source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_step_durations(self):

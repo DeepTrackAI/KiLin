@@ -20,8 +20,53 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
+
+
+class TestThinkingInThePage(PageFixture):
+
+    def test_effort_menu_sets_thinking_and_its_temperature(self) -> None:
+        """Both are the settings of the tab Answers."""
+
+        self.page(r"""
+send("settings", E.settings);
+send("opened", E.opened);
+const { model } = currentLevels()[DEFAULT_LEVEL];
+send("settings", { ...E.settings, thinking_switches: { [model]: true } });
+send("opened", E.opened);
+const { nonthinking_temperature, thinking_temperature } = E.opened;
+click("effort-button");
+assert.equal(shown("effort-thinking"), false);
+click("effort-name");
+assert.ok(shown("effort-thinking"));
+assert.equal(at("effort-name").getAttribute("aria-expanded"), "true");
+assert.equal(Number(at("effort-temperature").value), nonthinking_temperature);
+const [on] = page.querySelectorAll('input[name="effort-thinking"]');
+click(on);
+const saved = () => JSON.parse(asked("saveAnswerSettings")[0][0]);
+const request = saved();
+assert.deepEqual([request.project, request.settings.thinking],
+  [E.opened.project, true]);
+assert.ok(at("thinking").checked);
+assert.equal(Number(at("effort-temperature").value), thinking_temperature);
+send("answer_settings_saved", { ...request.settings, project: request.project,
+  request_id: request.request_id });
+enter("effort-temperature", "0.4");
+assert.equal(at("temperature").value, "0.4");
+assert.equal(saved().settings.thinking_temperature, 0.4);
+""")
+
+    def test_thinking_is_not_changed_while_kilin_is_busy(self) -> None:
+        self.page(r"""
+send("settings", E.settings);
+send("opened", E.opened);
+setBusy(true);
+enter("thinking", true);
+assert.equal(at("thinking").checked, false);
+assert.deepEqual(asked("saveAnswerSettings"), []);
+""")
 
 
 class TestEffortThinkingFrontend(unittest.TestCase):
@@ -50,18 +95,6 @@ class TestEffortThinkingFrontend(unittest.TestCase):
                 f'value="{value}">',
                 menu,
             )
-        # The switch sets the Answers checkbox, which is what is saved.
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'byId("thinking").checked = input.value === "on";', source
-        )
-        # Thinking uses the same serialized project save as the numbers.
-        start = source.index('byId("thinking").addEventListener("change"')
-        changed = source[start : source.index("\n});\n", start)]
-        self.assertIn("if (ready && busy) {", changed)
-        self.assertIn("saveAnswerNumbers();", changed)
-        self.assertIn("renderEffortPicker();", changed)
-        self.assertIn('request_id: request.id', source)
 
     def test_temperature_is_shown_next_to_thinking(self):
         """Share the Answers temperature rather than create a new setting."""
@@ -81,15 +114,6 @@ class TestEffortThinkingFrontend(unittest.TestCase):
         # block a question while the user edits this separate setting.
         self.assertIn('form="effort-settings"', menu)
         self.assertNotIn('id="effort-settings"', page)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'byId("effort-temperature").value = byId("temperature").value;',
-            _function(source, "renderEffortPicker"),
-        )
-        self.assertIn(
-            'byId("temperature").dispatchEvent(new Event("change"));',
-            source,
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_temperature_uses_existing_validation_and_save_queue(self):
@@ -171,7 +195,6 @@ console.log("effort temperature confirmed save passed");
         self.assertIn('id="effort-thinking-status"', page)
         self.assertIn('id="effort-thinking-note"', page)
         self.assertIn("This is a saved request, not a guarantee", page)
-        self.assertNotIn("Enable model thinking, if supported", page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_switch_follows_the_setting_and_the_model(self):

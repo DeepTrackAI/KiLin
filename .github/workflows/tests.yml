@@ -46,6 +46,10 @@ jobs:
       - name: Run independent unittest discovery
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync python -m tests
+      # The result is the same on every system.
+      - name: Check the code with Ruff
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: uv run --locked --only-group lint ruff check kilin setup tests
 
   experimental:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }} (experimental)
@@ -127,10 +131,18 @@ jobs:
         run: >-
           uv run --no-sync python -m pytest -q
           tests/kilin/gui/test__report_pdf.py
-      - name: Test GUI protocol separately
+      - name: Test the window and its bridge separately
         run: >-
           uv run --no-sync python -m pytest -q
-          tests/kilin/gui/test__protocol.py
+          tests/kilin/gui/test__activation.py
+          tests/kilin/gui/test__outline.py
+          tests/kilin/gui/test_window__bridge.py
+          tests/kilin/gui/test_window__commands.py
+          tests/kilin/gui/test_window__drops.py
+          tests/kilin/gui/test_window__engine.py
+          tests/kilin/gui/test_window__reference_preview.py
+          tests/kilin/gui/test_window__saved_turns.py
+          tests/kilin/gui/test_window__shutdown.py
 
   ocr:
     name: PDF OCR / Python 3.12 / ${{ matrix.os }}
@@ -169,4 +181,4 @@ jobs:
           tests/kilin/test__ocr_project.py
           tests/kilin/test__ocr_progress.py
           tests/kilin/test__ocr_tool_boundary.py
-          tests/kilin/gui/test__pdf_ocr_diagnostics.py
+          tests/kilin/gui/test__pdf_ocr_diagnostics_frontend.py

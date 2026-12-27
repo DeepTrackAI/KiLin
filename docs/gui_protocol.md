@@ -47,7 +47,8 @@ engine.py (sequential dispatcher; separate input-reader thread)
 For orientation, a command and an event look like:
 
 ```json
-{"action": "ask", "question": "Explain this file", "effort": "lagom",
+{"action": "ask", "question": "Explain this file",
+ "effort": {"model": 2, "search_depth": 2},
  "generation_settings": {"temperature": 0.0}}
 ```
 
@@ -78,7 +79,6 @@ include that field as part of their turn objects. Qt's read-only
 that the engine sends with `outline` for the open chat. The page
 maintains only display estimates while an answer is in flight; the
 completed summary and activity durations come exclusively from the core.
-There is no `save_answer_timeline` command or companion timing file.
 
 Every saved completed turn must contain `timeline`; explicit `null` means
 the answer was untimed. Missing fields, coercible scalar values, and
@@ -125,7 +125,7 @@ paths and source paths remain subject to downstream core validation.
 | `install_required_models` | None | Download missing required models |
 | `use_installed_models` | None | Substitute available models where supported |
 | `settings` | `type_id`, `workspace` | Read project profile or new-project defaults |
-| `apply_models` | `settings` | Apply model and search-depth choices |
+| `apply_models` | `settings` | Apply model and search-depth choices to the open project |
 | `model_generation_settings` | `request` | Inspect or save one model/backend/mode sampling record; identity and expected record revision are checked. |
 | `download_model` | `model_id` | Download selected catalog model |
 | `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |
@@ -133,7 +133,7 @@ paths and source paths remain subject to downstream core validation.
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](answering_pipeline.md#questions-about-the-chat) from the documents instead. |
+| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `effort` has the zero-based positions of the effort level (`model`) and the search-depth step (`search_depth`), as an object or as its JSON text. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](answering_pipeline.md#questions-about-the-chat) from the documents instead. |
 | `regenerate` | `turn_uuid` | Answer the last question again and replace this answer, which has to be the last one. The other fields are those of `ask`: the settings of this request count, not those of the earlier answer. |
 | `regeneration` | `request` | Ask whether the last answer can be regenerated: `project`, `conversation_id`, `effort` as for `ask`, and `request_id`. No model is loaded or called. |
 | `outline` | `request` | Ask for the outline of the open chat: `project`, `conversation_id` and `request_id`. No model is loaded or called. |
@@ -430,11 +430,7 @@ model is activated. Omitting the field selects the most recently updated
 conversation. An `opened` event reports the actual selected ID when
 activation succeeds. This restores the active chat after Stop or engine
 restart; it does not recover unsaved partial model output. `new_conversation`
-may reuse an unused empty chat. The direct engine `reset()` operation
-remains available to recorded-experiment replay, where it always creates
-a new registered empty chat and emits `reset` with `archived: null`. It
-is not a desktop command and does not call the core `RAGSession.reset()`
-or archive the previous conversation.
+may reuse an unused empty chat.
 
 `readiness` applies to **new-project creation**, not `resume`. The page can
 close Settings and issue `resume` from either saved-project list when the
@@ -515,7 +511,7 @@ The `settings` and `opened` events include a `pdf_ocr` object:
 - `environment_diagnostics`: grouped runtime failures, each with a
   `message`, `severity: error`, `page_count`, and `sources` (objects with
   `path` and a list of physical `pages`). The source layer derives both
-  classified lists from the accepted page records, including legacy errors.
+  classified lists from the accepted page records.
 - `missing_cache_count`: accepted PDFs whose recorded extraction is missing
   or incompatible with the loaded generation.
 
@@ -680,13 +676,13 @@ reaches preview execution, it invalidates the previous preview even if the
 new proposal fails. Apply and other accepted semantic mutations also
 consume the preview. Closing/activating the project or refreshing sources
 invalidates it. Apply accepts only the identifier, never a client-supplied
-replacement manifest. The core revalidates exact bytes, inventory, root binding and
+replacement manifest. The core revalidates exact bytes, inventory and
 proposal before committing. Conflicts require a new inspection and preview.
 
 `inspection` includes `revision`, `sha256`, canonical `source_organization`,
-`source_root`, `binding_matches`, `selected`, `active_files`, `current_files`,
-`active_relations`, `inactive_files`, `inactive_relations`, `pending`,
-`pending_roles` and `retained_versions`. Successful apply/initialize/reconcile
+`selected`, `active_files`, `current_files`, `active_relations`,
+`inactive_files`, `inactive_relations`, `pending`, `pending_roles` and
+`retained_versions`. Successful apply/initialize/reconcile
 replies retain the committed revision/digest/state at the top level, and
 include `changed`, `discovery` and the refreshed inspection. The metadata
 refresh uses no model generation or physical index rebuild. `error` denotes
@@ -909,11 +905,9 @@ identifiers are errors; there is no silent fallback vocabulary. Other GUI
 settings and project profiles do not override this protocol resource.
 
 The GUI forwards codes from directory-scan reports unchanged. Explicitly
-selected individual files bypass filename and suffix filtering, as before;
-empty or oversized individual files carry the same `empty_file` or
-`file_too_large` code. The text of `reason`, selected-file ordering, and
-file-copy behavior remain unchanged. This is an additive protocol field,
-without a compatibility fallback to interpreting the English message.
+selected individual files bypass filename and suffix filtering; empty or
+oversized ones carry the same `empty_file` or `file_too_large` code. The page
+never interprets the English message.
 
 ### Answer phases and event ordering
 
@@ -1033,8 +1027,11 @@ input thread, interactive wait and frontend agree about when it is usable.
 
 Review `kilin/gui/window.py`, `kilin/gui/engine.py`, `kilin/gui/web/app.js`
 and the core phase definitions in `kilin/rag.py` together. Update the command
-or event inventory in this page, the affected lifecycle description and
-[protocol tests](../tests/kilin/gui/test__protocol.py). Exercise
+or event inventory in this page, the affected lifecycle description and the
+tests of the [commands](../tests/kilin/gui/test_engine__protocol.py), the
+[events](../tests/kilin/gui/test_engine__events.py), the
+[bridge](../tests/kilin/gui/test_window__bridge.py) and the
+[shared names](../tests/kilin/gui/test__protocol.py). Exercise
 [exact resume](../tests/kilin/gui/test_engine__resume.py) and relevant
 frontend recovery/confirmation tests. The
 [source-backed inventory check](../tests/setup/test__documentation_assets.py)

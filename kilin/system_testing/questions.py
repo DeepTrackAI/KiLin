@@ -87,7 +87,7 @@ from .replay import _Runner
 from .timeline import (
     QUESTION_KINDS, TimelineOperation, build_timeline, one,
 )
-from .traces import Recording, read_recording
+from .traces import TRACES, Recording, read_recording
 from .validation import validate_recording
 
 if TYPE_CHECKING:
@@ -97,12 +97,10 @@ __all__ = [
     "QuestionRepeat", "repeat_question", "repeat_questions", "repeat_report",
 ]
 
-_TRACES = "logs/traces"
 _PROFILES = {CONFIGURATION_EVENT: "profile",
              "project.configuration.saved": "effective"}
 _NAMES = ("gui.conversation.catalog.opened", "gui.conversation.create.result",
-          "gui.conversation.reset.result", "gui.conversation.renamed",
-          "conversation.title.generated")
+          "gui.conversation.renamed", "conversation.title.generated")
 _RATINGS = ("gui.conversation.feedback.saved",
             "gui.conversation.memory_exclusion.saved")
 
@@ -230,9 +228,8 @@ def _created(operations: Iterable[TimelineOperation]) -> dict[str, int]:
         identity = None
         if op.kind == "create_project":
             identity = op.request["open"]["conversation_id"]
-        elif op.kind in ("create_conversation", "reset_conversation"):
-            word = op.kind.split("_", maxsplit=1)[0]
-            identity = one(op.events, f"gui.conversation.{word}.result"
+        elif op.kind == "create_conversation":
+            identity = one(op.events, "gui.conversation.create.result"
                            ).details["conversation_id"]
         elif op.kind == "delete_conversation":
             identity = one(op.events, "gui.conversation.deleted"
@@ -504,7 +501,7 @@ def _restore(reference: _Reference, op: TimelineOperation, copy: Path) -> None:
                                                               "memory")]
 
     copytree(reference.root, copy, ignore=skipped)
-    traces = copy / _TRACES
+    traces = copy / TRACES
     traces.mkdir(parents=True)
     chats = _chats_before(reference, op)
     owners = {}

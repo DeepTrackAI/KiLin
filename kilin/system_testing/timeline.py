@@ -10,6 +10,8 @@ Module Structure
 ----------------
 - ``TimelineOperation`` describes one command and its recorded diagnostics.
 - ``build_timeline`` groups supported command boundaries in allocation order.
+- ``QUESTION_KINDS`` names the operations that save an answer.
+- ``one`` finds the only event of a type.
 
 Examples
 --------
@@ -24,7 +26,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
-from .traces import Recording, TraceEvent
+from .traces import PROJECT_TRACE, Recording, TraceEvent
 
 __all__ = ["QUESTION_KINDS", "TimelineOperation", "build_timeline"]
 
@@ -39,14 +41,12 @@ _SPANS = {
     "gui.conversation.select": "select_conversation",
     "gui.conversation.rename": "rename_conversation",
     "gui.conversation.delete": "delete_conversation",
-    "gui.conversation.reset": "reset_conversation",
     "gui.conversation.feedback": "feedback",
     "gui.conversation.memory_exclusion": "memory_exclusion",
     "gui.conversation.remembered": "remembered",
     "gui.conversation.memory.sync": "sync_memory",
     "project.source_cards.regenerate": "regenerate_source_cards",
 }
-_PROJECT = "logs/traces/project.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +102,7 @@ def one(events: tuple[TraceEvent, ...] | list[TraceEvent],
 
     Parameters
     ----------
-    events: sequence of TraceEvent
+    events: tuple[TraceEvent, ...] | list[TraceEvent]
         Candidate events in an operation or recording.
     *types: str
         Alternative exact event types.
@@ -111,6 +111,11 @@ def one(events: tuple[TraceEvent, ...] | list[TraceEvent],
     -------
     TraceEvent
         The sole matching event.
+
+    Raises
+    ------
+    ValueError
+        If there is none, or more than one.
 
     """
     found = [event for event in events if event.event_type in types]
@@ -129,7 +134,7 @@ def _batch_end(recording: Recording, start: TraceEvent,
         Issue collector.
     start: TraceEvent
         Batch start.
-    ends: dict
+    ends: dict[str, list[TraceEvent]]
         Candidate terminal events by event type.
 
     Returns
@@ -162,6 +167,11 @@ def _historical_directory(value: object) -> PurePath:
     pathlib.PurePath
         Absolute, lexical path in its recorded platform's path syntax.
 
+    Raises
+    ------
+    ValueError
+        If this is no absolute path of a folder.
+
     """
     if not isinstance(value, str) or not value or "\x00" in value:
         raise ValueError("Missing historical project directory.")
@@ -184,6 +194,11 @@ def _opening_directory(op: TimelineOperation) -> PurePath:
     -------
     pathlib.PurePath
         Historical directory, independent of the inspection machine.
+
+    Raises
+    ------
+    ValueError
+        If the configuration or its path is missing.
 
     """
     config = one(op.events, "gui.project.configuration.effective").details
@@ -257,7 +272,7 @@ def _relocations(recording: Recording,
                       and e.details.get("scope") == "project"]
             if (len(starts) != 1 or _historical_directory(
                     starts[0].details.get("output_path")) !=
-                    destination / "logs" / "traces" / "project.json"):
+                    destination / PROJECT_TRACE):
                 raise ValueError("Relocation project trace path differs.")
             lower = operations[i - 2].end_sequence
             upper = (operations[i + 1].start_sequence
@@ -276,7 +291,8 @@ def _relocations(recording: Recording,
             identity = request.details.get("rename_id")
             if (not isinstance(identity, str) or not identity or
                     identity in identities or
-                    request.path != _PROJECT or result.path != _PROJECT or
+                    request.path != PROJECT_TRACE or
+                    result.path != PROJECT_TRACE or
                     not lower < request.sequence < close.start_sequence <
                     op.start_sequence <= op.end_sequence <
                     result.sequence < upper or
@@ -356,7 +372,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         request: dict
             Original command data.
         status: str, optional
-            Recorded outcome.
+            Recorded outcome. Defaults to ``"completed"``.
 
         """
         last = end.sequence if end is not None else start.sequence
@@ -388,7 +404,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
                         (start.span_id, prefix + suffix), [])
                     if e.path == start.path and e.sequence > start.sequence]
             end = ends[0] if len(ends) == 1 else None
-            if (kind in QUESTION_KINDS) == (start.path == _PROJECT):
+            if (kind in QUESTION_KINDS) == (start.path == PROJECT_TRACE):
                 recording.issue("command.scope", "Command in wrong trace.",
                                 start.path, start.sequence)
             if kind == "open_project":
@@ -454,8 +470,8 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         if (len(suffix) != 2 or suffix[0] not in (
                 "inspect", "preview", "apply", "initialize", "reconcile")
                 or suffix[1] not in ("requested", "completed", "failed")
-                or event.path != _PROJECT or not isinstance(identifier, str)
-                or not identifier):
+                or event.path != PROJECT_TRACE
+                or not isinstance(identifier, str) or not identifier):
             recording.issue("command.scope", "Invalid semantic command.",
                             event.path, event.sequence)
             continue
@@ -504,7 +520,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
     # is not a replay operation. Never use its historical absolute path as
     # an input to the replay writer.
     for event in by_type.get("project.llm_settings.changed", []):
-        if event.path != _PROJECT:
+        if event.path != PROJECT_TRACE:
             recording.issue("command.scope", "LLM save in wrong trace.",
                             event.path, event.sequence)
         add("save_llm_settings", event, event, {
@@ -555,7 +571,7 @@ def build_timeline(recording: Recording) -> tuple[TimelineOperation, ...]:
         "gui.sources.sync.failed", "gui.source_cards.regenerate.failed",
         "gui.conversation_create.failed", "gui.conversation_select.failed",
         "gui.conversation_rename.failed", "gui.conversation_delete.failed",
-        "gui.conversation_reset.failed", "gui.command.failed",
+        "gui.command.failed",
     }
     cursor = 0
     for event in events:

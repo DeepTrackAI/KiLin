@@ -167,6 +167,7 @@ from typing import Final
 from kilin._document_resolution import resolve_documents
 from kilin._evidence_provenance import _chunk_evidence
 from kilin._model_completion import IncompleteModelResponse
+from kilin._paths import is_linked
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import (
@@ -2753,7 +2754,7 @@ def _paper_file(path: Path, context: ToolContext) -> Path | None:
     if (path.parts and path.parts[0] == OUTPUTS_FOLDER
             and candidate.is_file() and not candidate.is_symlink()
             and candidate.resolve().is_relative_to(folder.resolve())
-            and not folder.is_symlink()):
+            and not is_linked(folder)):
         return candidate
     return None
 

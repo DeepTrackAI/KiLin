@@ -410,7 +410,7 @@ class TestWorkspaceValidation(WorkspaceFixture):
         original = self._file("code.py")
         alias = self.root / "alias.py"
         alias.symlink_to(original)
-        with self.assertRaisesRegex(ValueError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "Do not add a link"):
             self._prepare([alias])
         self.assertFalse(self.destination.exists())
 
@@ -438,7 +438,7 @@ class TestWorkspaceValidation(WorkspaceFixture):
         copy = project.source / "code.py"
         copy.unlink()
         copy.symlink_to(target)
-        with self.assertRaisesRegex(ValueError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "Do not copy through a link"):
             self._prepare([original])
         self.assertEqual(target.read_text(encoding="utf-8"), "protected")
 
@@ -455,7 +455,7 @@ class TestWorkspaceValidation(WorkspaceFixture):
         (snapshot / "code.py").unlink()
         snapshot.rmdir()
         snapshot.symlink_to(outside, target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             self._prepare([folder])
         self.assertFalse((outside / "code.py").exists())
 
@@ -592,8 +592,8 @@ class TestWorkspaceValidation(WorkspaceFixture):
             self.skipTest(f"No links on this system: {error}")
         for name, message in (
             ("folder.py", "not a regular file"),
-            ("link.py", "symbolic link"),
-            ("linked/kept.py", "symbolic link"),
+            ("link.py", "Do not copy through a link"),
+            ("linked/kept.py", "must not be a link"),
         ):
             with self.subTest(name=name):
                 with self.assertRaisesRegex(ValueError, message):

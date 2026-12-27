@@ -68,6 +68,11 @@ def _candidate(request: dict, kind: str, operation: str) -> Path:
     pathlib.Path
         Absolute candidate selected by the native file chooser.
 
+    Raises
+    ------
+    ValueError
+        If no absolute path was chosen, or if a replacement has another ID.
+
     """
 
     value = request.get("path")
@@ -97,6 +102,12 @@ def _apply(request: dict, operation: str) -> dict:
     -------
     dict
         Validation result or published pending-operation record.
+
+    Raises
+    ------
+    ValueError
+        If the category, the operation or the name is invalid, or if Python
+        would run without the user's trust.
 
     """
 
