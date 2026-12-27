@@ -63,7 +63,7 @@ interface or the documented engine methods to open a project.
 
 from __future__ import annotations
 
-from configparser import ConfigParser, Error as ConfigError
+from configparser import Error as ConfigError
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
@@ -81,6 +81,7 @@ from uuid import uuid4
 from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
 from kilin._paths import is_linked
+from kilin._profile_file import PROFILE_FILE, read_profile
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
     GenerationSettings, inspect_llm_settings, read_llm_settings,
@@ -136,7 +137,6 @@ from kilin.source_manifest import SourceLifecycleResult, read_source_manifest
 from kilin.gui.model_settings import (
     DEFAULT_LEVEL,
     LEVEL_COUNT,
-    PROFILE_FILE,
     read_effort_levels,
     read_router_model,
     read_search_depth,
@@ -1259,12 +1259,11 @@ class ChatEngine:
             marker = folder / ".kilin-creating"
             if marker.exists() or marker.is_symlink():
                 continue
-            profile_path = folder / "profile.ini"
+            profile_path = folder / PROFILE_FILE
             if not profile_path.is_file() or profile_path.is_symlink():
                 continue
-            parser = ConfigParser(interpolation=None)
             try:
-                parser.read(profile_path, encoding="utf-8")
+                parser = read_profile(folder)
                 saved_type_id = parser.get("project", "type_id")
                 source_text = parser.get("project", "source")
                 if not _ID_PATTERN.fullmatch(saved_type_id):
@@ -1633,7 +1632,7 @@ class ChatEngine:
                         project_type_error=str(error),
                     )
                     return
-            profile_path = Path(workspace).expanduser() / "profile.ini"
+            profile_path = Path(workspace).expanduser() / PROFILE_FILE
             profile = (
                 open_project(profile_path.parent).profile
                 if workspace.strip() and profile_path.is_file()

@@ -74,11 +74,9 @@ Examples
 
 """
 
-from configparser import ConfigParser
-from io import StringIO
 from pathlib import Path
 
-from kilin.atomic_writes import atomic_write_text
+from kilin._profile_file import read_profile, write_profile
 from kilin.gui.preferences import (
     LEVEL_COUNT,
     MAX_LEVEL_NAME,
@@ -97,7 +95,6 @@ __all__ = [
     "LEVEL_COUNT",
     "MAX_LEVEL_NAME",
     "MAX_SEARCH_DEPTH",
-    "PROFILE_FILE",
     "read_effort_levels",
     "read_router_model",
     "read_search_depth",
@@ -107,8 +104,6 @@ __all__ = [
     "write_search_depth",
 ]
 
-# The project's settings file, shared with the core library.
-PROFILE_FILE = "profile.ini"
 # The level whose model is also the project's default chat model.
 DEFAULT_LEVEL = 2
 # Sections and keys in profile.ini.
@@ -141,7 +136,7 @@ def read_effort_levels(
 
     if root is None:
         return default_effort_levels(backend)
-    profile = _read(root)
+    profile = read_profile(root)
     section = _EFFORT_SECTION.format(backend=backend)
     if profile.has_section(section):
         levels = []
@@ -176,7 +171,7 @@ def write_effort_levels(
     """
 
     levels = validate_effort_levels(levels)
-    profile = _read(root)
+    profile = read_profile(root)
     section = _EFFORT_SECTION.format(backend=backend)
     if not profile.has_section(section):
         profile.add_section(section)
@@ -186,7 +181,7 @@ def write_effort_levels(
             f"level{index}",
             f"{level['name']}{_SEPARATOR}{level['model']}",
         )
-    _write(root, profile)
+    write_profile(root, profile)
 
 
 def read_search_depth(root: Path | None) -> list[int]:
@@ -212,7 +207,7 @@ def read_search_depth(root: Path | None) -> list[int]:
 
     if root is None:
         return default_search_depth()
-    profile = _read(root)
+    profile = read_profile(root)
     if profile.has_option(_SEARCH_SECTION, "depth"):
         try:
             steps = [
@@ -240,11 +235,11 @@ def write_search_depth(root: Path, steps: list[int]) -> None:
     """
 
     steps = validate_search_depth(steps)
-    profile = _read(root)
+    profile = read_profile(root)
     if not profile.has_section(_SEARCH_SECTION):
         profile.add_section(_SEARCH_SECTION)
     profile.set(_SEARCH_SECTION, "depth", ", ".join(map(str, steps)))
-    _write(root, profile)
+    write_profile(root, profile)
 
 
 def save_project_settings(root: Path) -> bool:
@@ -275,7 +270,7 @@ def save_project_settings(root: Path) -> bool:
 
     """
 
-    profile = _read(root)
+    profile = read_profile(root)
     pending_levels = {}
     pending_routers = {}
     # Read current settings first, so invalid settings cannot trigger a
@@ -301,42 +296,3 @@ def save_project_settings(root: Path) -> bool:
     if pending_depth:
         write_search_depth(root, depth)
     return bool(pending_levels or pending_routers or pending_depth)
-
-
-def _read(root: Path) -> ConfigParser:
-    # No interpolation: model IDs and level names are taken literally.
-    """Read the project profile without interpolating its values.
-
-    Parameters
-    ----------
-    root: Path
-        Directory holding the project profile.
-
-    Returns
-    -------
-    ConfigParser
-        Parser loaded from the current project profile.
-
-    """
-
-    profile = ConfigParser(interpolation=None)
-    profile.read(Path(root) / PROFILE_FILE, encoding="utf-8")
-    return profile
-
-
-def _write(root: Path, profile: ConfigParser) -> None:
-    """Write the project profile using an atomic replacement.
-
-    Parameters
-    ----------
-    root: Path
-        Project or workspace root directory.
-    profile: ConfigParser
-        Profile contents to write to disk.
-
-    """
-
-    path = Path(root) / PROFILE_FILE
-    stream = StringIO()
-    profile.write(stream)
-    atomic_write_text(path, stream.getvalue())

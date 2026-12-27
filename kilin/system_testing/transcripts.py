@@ -76,7 +76,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from configparser import ConfigParser
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from hashlib import sha256
@@ -87,6 +86,7 @@ import re
 import sys
 from typing import Final
 
+from kilin._profile_file import read_profile
 from kilin.conversation_format import (
     read_conversation_json, validate_conversation_payload,
 )
@@ -449,8 +449,7 @@ def _profile_line(original: Path) -> str:
 
     """
 
-    profile = ConfigParser(interpolation=None)
-    profile.read(original / "profile.ini", encoding="utf-8")
+    profile = read_profile(original)
     backend = profile.get("models", "backend", fallback=None)
     values = [
         ("Project type", profile.get("project", "type_id", fallback=None)),

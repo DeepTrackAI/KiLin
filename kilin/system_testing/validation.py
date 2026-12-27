@@ -35,6 +35,7 @@ from pathlib import Path
 
 import kilin
 from kilin._paths import is_linked, workspace_child_path
+from kilin._profile_file import parse_profile
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_format import validate_conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -1729,9 +1730,7 @@ def _configuration_checks(recording: Recording,
     try:
         profile_path = workspace_child_path(recording.root, "profile.ini")
         workspace_child_path(recording.root, "sources")
-        parser = ConfigParser(interpolation=None)
-        with profile_path.open(encoding="utf-8") as stream:
-            parser.read_file(stream)
+        parser = parse_profile(profile_path.read_text(encoding="utf-8"))
         _require(parser.get("project", "source") == "sources",
                  "Reference must use its managed source directory.")
         project = _read_project(
