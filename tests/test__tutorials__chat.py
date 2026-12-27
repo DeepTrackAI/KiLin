@@ -19,11 +19,12 @@ import unittest
 import kilin
 
 from tests._tutorial_support import (
-    run_tutorial, tutorial_root, writing_llm,
+    TUTORIALS, run_tutorial, tutorial_root, writing_llm,
 )
 
 
 RETRIEVAL = "kilin/retrievals/strategies"
+PILOT = "tutorials/data/200_research_pilot"
 
 
 def _write(messages: list[dict[str, str]], seed: int | None) -> str:
@@ -128,6 +129,44 @@ class TestChatTutorials(unittest.TestCase):
             run.names["archived_path"].read_text(encoding="utf-8")
         )
         self.assertIn(run.names["other_answer"], json.dumps(saved))
+
+    def test_the_capstone_without_a_model(self) -> None:
+        root = tutorial_root(self.enterContext(TemporaryDirectory()), PILOT)
+
+        run = run_tutorial(200, root)
+
+        self.assertIn("Capstone model-free checks: PASS", run.output)
+        self.assertFalse(run.names["retrieval_file"].exists())
+
+    def test_the_capstone_with_a_model(self) -> None:
+        root = tutorial_root(self.enterContext(TemporaryDirectory()), PILOT)
+
+        run = run_tutorial(
+            200, root, changes={"RUN_REAL_MODEL": "True"},
+            create_llm=writing_llm(_write),
+        )
+
+        names = run.names
+        self.assertIn("[1]", names["answer"])
+        self.assertLessEqual(
+            {"automated_tracking.md", "manual_tracking.md"},
+            {item.path.as_posix() for item in names["real_evidence"]},
+        )
+        self.assertTrue(names["retrieval_file"].is_file())
+        self.assertTrue(names["trace_file"].is_file())
+        self.assertIn("Capstone model-free checks: PASS", run.output)
+
+    def test_the_notes_of_the_capstone_say_that_they_are_invented(
+        self,
+    ) -> None:
+        notes = sorted((TUTORIALS / "data/200_research_pilot").iterdir())
+        self.assertEqual(len(notes), 4)
+        for note in notes:
+            with self.subTest(note=note.name):
+                self.assertIn(
+                    "Fictional teaching dataset",
+                    note.read_text(encoding="utf-8"),
+                )
 
 
 if __name__ == "__main__":

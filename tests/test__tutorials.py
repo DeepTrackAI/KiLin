@@ -138,42 +138,6 @@ class TestTutorials(unittest.TestCase):
                 with self.subTest(file=file.name, link=link):
                     self.assertTrue((file.parent / target).exists())
 
-    def test_capstone_bundled_corpus_and_model_gate(self) -> None:
-        """Keep the capstone offline-first and its data complete."""
-
-        path = TUTORIALS / "200_end_to_end_research_assistant.ipynb"
-        notebook = json.loads(path.read_text(encoding="utf-8"))
-        code = "\n".join(
-            "".join(cell["source"])
-            for cell in notebook["cells"]
-            if cell["cell_type"] == "code"
-        )
-        for name in (
-            "prepare_project_workspace", "read_repository_files",
-            "chunk_source_units", "build_lexical_index", "lexical_search",
-            "source_coverage", "sha256", "TraceConfig",
-        ):
-            with self.subTest(api=name):
-                self.assertIn(name, code)
-        self.assertIn("RUN_REAL_MODEL = False", code)
-        self.assertIn("allow_download", code)
-        self.assertNotIn("download_model(", code)
-
-        source_dir = TUTORIALS / "data" / "200_research_pilot"
-        expected = {
-            "study_plan.md", "automated_tracking.md",
-            "manual_tracking.md", "interpretation.md",
-        }
-        self.assertEqual(
-            {path.name for path in source_dir.iterdir()}, expected
-        )
-        for file in sorted(source_dir.glob("*.md")):
-            with self.subTest(source=file.name):
-                self.assertIn(
-                    "Fictional teaching dataset",
-                    file.read_text(encoding="utf-8"),
-                )
-
 
 if __name__ == "__main__":
     unittest.main()
