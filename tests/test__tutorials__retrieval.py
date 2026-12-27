@@ -135,6 +135,30 @@ class TestRetrievalTutorials(unittest.TestCase):
         scores = [score for score, _ in ranking]
         self.assertEqual(scores, sorted(scores, reverse=True))
 
+    def test_semantic_retrieval(self) -> None:
+        run = self._run(80, self._root(
+            "kilin/runtime.py", "kilin/chat.py",
+            "kilin/retrievals/strategies/retrieval_semantic.py",
+        ))
+
+        found = {result.chunk.symbol for result in run.names["results"]}
+        self.assertIn("choose_backend", found)
+        self.assertEqual(run.names["loop_ids"], run.names["numpy_ids"])
+        # The text says that a project compares with the default, the loop.
+        search = inspect.signature(kilin.semantic_search)
+        self.assertEqual(search.parameters["backend"].default, "loop")
+
+    def test_lexical_retrieval(self) -> None:
+        run = self._run(90, self._root("kilin/retrievals"))
+
+        self.assertEqual(
+            run.names["results"][0].chunk.symbol, "lexical_terms",
+        )
+        self.assertIn("build_lexical_index", {
+            result.chunk.symbol
+            for result in run.names["identifier_results"]
+        })
+
 
 if __name__ == "__main__":
     unittest.main()
