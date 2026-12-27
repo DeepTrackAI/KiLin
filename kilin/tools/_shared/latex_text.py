@@ -59,6 +59,8 @@ import re
 from typing import Final
 import unicodedata
 
+from kilin.sources.extensions.sources_tex import _ACCENTS, _LETTERS
+
 __all__ = [
     "LATEX_CITE",
     "LATEX_COMMENT",
@@ -131,13 +133,11 @@ _SILENT: Final[re.Pattern[str]] = re.compile(
     r"|[hmf]box|makebox|[hv]?phantom"
 )
 # Letters written as commands ("S\o{}ren", "{\AA}str\"om"), with the braces
-# or the space that end the command.
-_LETTERS: Final[dict[str, str]] = {
-    "aa": "å", "AA": "Å", "ae": "æ", "AE": "Æ", "oe": "œ", "OE": "Œ",
-    "o": "ø", "O": "Ø", "l": "ł", "L": "Ł", "ss": "ß", "i": "ı", "j": "ȷ",
-}
+# or the space that end the command. "\j" is a j without its dot, for an
+# accent ("\v{\j}").
+_COMMAND_LETTERS: Final[dict[str, str]] = {**_LETTERS, "j": "ȷ"}
 _LETTER: Final[re.Pattern[str]] = re.compile(
-    r"\\(" + "|".join(_LETTERS) + r")(?![A-Za-z])(?:\{\}|[ \t]*)"
+    r"\\(" + "|".join(_COMMAND_LETTERS) + r")(?![A-Za-z])(?:\{\}|[ \t]*)"
 )
 # Signs written as commands, mostly in math ("15\times15\,\mu m").
 _SYMBOLS: Final[dict[str, str]] = {
@@ -164,13 +164,6 @@ _SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
     ("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
 )
-# The combining marks of accents ("\'e", "\"{o}", "\v{c}").
-_MARKS: Final[dict[str, str]] = {
-    "`": "\u0300", "'": "\u0301", "^": "\u0302", "~": "\u0303",
-    "=": "\u0304", ".": "\u0307", '"': "\u0308", "u": "\u0306",
-    "r": "\u030a", "H": "\u030b", "v": "\u030c", "c": "\u0327",
-    "k": "\u0328",
-}
 # A command that writes a letter with an accent. An accent named by a letter
 # counts only with braces: "\d x" and "\u of" are commands of the author.
 _ACCENT: Final[re.Pattern[str]] = re.compile(
@@ -278,7 +271,7 @@ def readable_latex(
     text = LATEX_CITE.sub(cite, text)
     text = _INLINE_MATH.sub(_math, text)
     text = _SYMBOL.sub(lambda match: _SYMBOLS[match[1]], text)
-    text = _LETTER.sub(lambda match: _LETTERS[match[1]], text)
+    text = _LETTER.sub(lambda match: _COMMAND_LETTERS[match[1]], text)
     text = _WORD.sub(
         lambda match: "" if _SILENT.fullmatch(match[1]) else match[1],
         text,
@@ -371,6 +364,6 @@ def _accented(match: re.Match[str]) -> str:
 
     letter = {"ı": "i", "ȷ": "j"}.get(match[3], match[3])
     composed = unicodedata.normalize(
-        "NFC", letter + _MARKS.get(match[1] or match[2], "")
+        "NFC", letter + _ACCENTS.get(match[1] or match[2], "")
     )
     return composed if len(composed) == 1 else letter

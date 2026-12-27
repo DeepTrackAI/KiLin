@@ -51,6 +51,9 @@ OcrMode = Literal["off", "auto", "force"]
 OCR_MODES = ("off", "auto", "force")
 _OCR_UNAVAILABLE_PREFIX = "OCR unavailable: "
 _PAGE_FAILURE_PREFIX = re.compile(r"^OCR failed on page [1-9][0-9]*: ")
+# A glyph of a PDF without a character ("(cid:31)"), such as some bullets and
+# math symbols.
+_UNMAPPED_GLYPH = re.compile(r"\(cid:\d+\)")
 
 
 @dataclass(frozen=True, slots=True)
