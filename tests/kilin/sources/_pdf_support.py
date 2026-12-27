@@ -24,8 +24,9 @@ class Font:
     unicode: Mapping[int, str], optional
         What the PDF says that a code means. Defaults to nothing.
     encoding: str | None, optional
-        The signs of all other codes. None leaves them to the font. Defaults
-        to ``"WinAnsiEncoding"``.
+        The signs of all other codes. None leaves them to the font. With
+        ``"Identity-H"``, a code has two bytes and only counts the characters
+        of a large font. Defaults to ``"WinAnsiEncoding"``.
     file: bytes, optional
         Beginning of the file of the font. Defaults to none.
 
@@ -151,15 +152,24 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
     """
 
     objects = {}
-    text = f"<</Type/Font/Subtype/Type1/BaseFont/{font.name}"
-    names = "".join(f" {code}/{name}" for code, name in font.names.items())
-    if names or font.encoding:
-        base = f"/BaseEncoding/{font.encoding}" if font.encoding else ""
-        text += f"/Encoding<</Type/Encoding{base}/Differences[{names}]>>"
+    large = font.encoding == "Identity-H"
+    text = f"<</Type/Font/BaseFont/{font.name}/Subtype"
+    if large:
+        text += "/Type0/Encoding/Identity-H/DescendantFonts[<</Type/Font"
+        text += f"/BaseFont/{font.name}/Subtype/CIDFontType2/W[0 255 500]"
+        text += "/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)"
+        text += f"/Supplement 0>>/FontDescriptor {number + 1} 0 R>>]"
+    else:
+        text += "/Type1"
+        names = "".join(f" {code}/{name}" for code, name in font.names.items())
+        if names or font.encoding:
+            base = f"/BaseEncoding/{font.encoding}" if font.encoding else ""
+            text += f"/Encoding<</Type/Encoding{base}/Differences[{names}]>>"
     if font.name != "Helvetica":
         # A reader only knows the widths of a few fonts by itself.
-        text += f"/FirstChar 0/LastChar 255/Widths[{'500 ' * 256}]"
-        text += f"/FontDescriptor {number + 1} 0 R"
+        if not large:
+            text += f"/FirstChar 0/LastChar 255/Widths[{'500 ' * 256}]"
+            text += f"/FontDescriptor {number + 1} 0 R"
         file = f"/FontFile {number + 3} 0 R" if font.file else ""
         objects[number + 1] = (
             f"<</Type/FontDescriptor/FontName/{font.name}/Flags 4{file}"
@@ -171,15 +181,16 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
             )
     if font.unicode:
         text += f"/ToUnicode {number + 2} 0 R"
+        digits = 4 if large else 2
         pairs = "".join(
-            f"<{code:02x}> <{sign.encode('utf-16-be').hex()}>\n"
+            f"<{code:0{digits}x}> <{sign.encode('utf-16-be').hex()}>\n"
             for code, sign in font.unicode.items()
         )
-        objects[number + 2] = _stream(
-            "begincmap\n1 begincodespacerange\n<00> <FF>\n"
-            f"endcodespacerange\n{len(font.unicode)} beginbfchar\n{pairs}"
-            "endbfchar\nendcmap\n".encode()
-        )
+        objects[number + 2] = _stream((
+            f"begincmap\n1 begincodespacerange\n<{'0' * digits}>"
+            f" <{'F' * digits}>\nendcodespacerange\n"
+            f"{len(font.unicode)} beginbfchar\n{pairs}endbfchar\nendcmap\n"
+        ).encode())
     objects[number] = f"{text}>>".encode()
     return objects
 

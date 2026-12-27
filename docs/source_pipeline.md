@@ -135,7 +135,9 @@ reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
 provides the primary layout-aware extraction. The same PDF always gives the
 same text: text boxes at equal distances, as in tables, keep the order in
-which they are found. Invalid and encrypted PDFs are rejected. By default
+which they are found. Some PDFs lose signs such as "−" and "≤", or give another
+one; a [table](pdf_signs.md) that everybody can extend tells what the page shows.
+Invalid and encrypted PDFs are rejected. By default
 the reader takes the text that a PDF contains and rejects a PDF without any;
 project indexing also recognizes scanned pages. See [PDF OCR](#pdf-ocr).
 
@@ -394,7 +396,8 @@ contain, and are not read each time.
 identity of an extraction, the checks before reuse, and the page diagnostics.
 For a PDF the entry holds the mode, the extractor and the OCR packages and
 models beside the hash of the file, and an entry that does not match or is
-damaged is not used. Entries of other formats depend on the hash of the file,
+damaged is not used. A new sign in the [table for PDFs](pdf_signs.md) changes the
+extractor. Entries of other formats depend on the hash of the file,
 and those of HTML files also on whether they were read as code. Some formats
 also have a version of their reader (`_READER_VERSIONS`). It is raised when a
 reader gives another text, other passages or other names for the same file. The

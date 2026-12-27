@@ -73,6 +73,7 @@ from kilin.sources.extensions._pdf_layout import page_text, read_pages
 from kilin.sources._extraction import (
     OCR_MODES, _UNMAPPED_GLYPH, _validate_page_records,
 )
+from kilin.sources.pdf_signs import FINGERPRINT
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -89,8 +90,11 @@ __all__ = [
 
 PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
-# projects that read PDFs, because their extracted text changes.
-PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v2"
+# projects that read PDFs, because their extracted text changes. A new sign in
+# the table changes it by itself.
+PDF_TEXT_EXTRACTOR: Final[str] = (
+    f"pdfminer.six layout v2, signs {FINGERPRINT}"
+)
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 
 

@@ -125,6 +125,38 @@ class TestEncoding(unittest.TestCase):
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
+class TestPrintedSigns(unittest.TestCase):
+
+    def test_font_gets_the_signs_of_the_table(self) -> None:
+        for font, text, expected in (
+            # Numbers, names, and a table of characters.
+            (Font("ABCDEF+AdvPi1", encoding=None), b"A 5 0", "A < 0"),
+            (Font("ABCDEF+AdvPi1", {1: "five"}), b"A \1 0", "A < 0"),
+            (Font("ABCDEF+AdvPi1", unicode={1: "5"}), b"A \1 0", "A < 0"),
+            (Font("ABCDEF+Journal", {1: "H11021"}), b"A \1 0", "A < 0"),
+            (Font("ABCDEF+Journal", {1: "H11021"}, {1: "≪"}), b"\1", "≪"),
+            # The same for a large font, and one that only has numbers.
+            (Font("ABCDEF+AdvPi1", encoding="Identity-H",
+                  unicode={1: "A", 2: "5"}), b"\0\1\0\2", "A<"),
+            (Font("ABCDEF+SymbolMT", encoding="Identity-H"),
+             b"\0\x44\0\x57\0\1", "ατ(cid:1)"),
+        ):
+            with self.subTest(font=font):
+                self.assertEqual(_read(text, font), expected)
+
+    def test_font_keeps_what_the_pdf_says(self) -> None:
+        """Look up what the PDF says, not a sign that was looked up before."""
+
+        font = Font("AdvPS586B", unicode={1: ",", 2: "."})
+        pages = [Page([(72, 700, b"\1\2", 10, 0)])] * 2
+        texts = [
+            _pdf_layout.page_text(page)
+            for page in _pdf_layout.read_pages(make_pdf(*pages, fonts=[font]))
+        ]
+        self.assertEqual(texts, ["<>\n\n"] * 2)
+
+
+@unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
 class TestPageText(unittest.TestCase):
 
     def test_text_is_that_of_the_package(self) -> None:

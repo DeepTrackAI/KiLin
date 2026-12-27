@@ -13,9 +13,10 @@ Key Features
 
     Everything that depends on how a PDF is read stands here once.
 
-- **All signs that the PDF standard gives**
+- **The signs that the page shows**
 
-    Also those that a PDF leaves to the file of a font.
+    Signs that a PDF leaves to the standard are read as well, and those that
+    it loses or names wrongly come from ``kilin.sources.pdf_signs``.
 
 - **A fixed order**
 
@@ -49,8 +50,9 @@ import re
 from typing import Final
 
 from pdfminer import layout as _pdfminer_layout
+from pdfminer.cmapdb import FileUnicodeMap
 from pdfminer.converter import PDFPageAggregator
-from pdfminer.encodingdb import EncodingDB, name2unicode
+from pdfminer.encodingdb import EncodingDB
 from pdfminer.layout import (
     LAParams, LTContainer, LTItem, LTPage, LTText, LTTextBox,
 )
@@ -61,6 +63,8 @@ from pdfminer.pdftypes import (
     dict_value, list_value, resolve1, stream_value,
 )
 from pdfminer.psparser import PSLiteral, literal_name
+
+from kilin.sources.pdf_signs import known_name, printed_sign
 
 __all__ = ["page_text", "read_pages"]
 
@@ -115,7 +119,7 @@ class _Fonts(PDFResourceManager):
     def get_font(
         self, objid: object, spec: Mapping[str, object],
     ) -> PDFFont:
-        """Return a font with all signs that the PDF standard gives it.
+        """Return a font with the signs that the page shows.
 
         Parameters
         ----------
@@ -127,19 +131,57 @@ class _Fonts(PDFResourceManager):
         Returns
         -------
         PDFFont
-            The font.
+            The font. Its ``kilin_characters`` has for each number what the
+            PDF says about the character, as ``printed_sign`` takes it.
 
         """
 
-        new = objid not in self._cached_fonts
         font = super().get_font(objid, spec)
-        if new and isinstance(font, PDFSimpleFont):
-            names, signs = _encoding(spec)
-            font.cid2unicode = font.cid2unicode | signs | {
-                number: sign for number, name in names.items()
-                if (sign := _known_name(name)) is not None
-            }
+        if not hasattr(font, "kilin_characters"):
+            font.kilin_characters = _characters(font, spec)
+            _write_signs(font)
         return font
+
+
+def _characters(
+    font: PDFFont, spec: Mapping[str, object],
+) -> dict[int, tuple[str, int | None, str | None, str | None]]:
+    """Collect what a PDF says about the characters of a font.
+
+    Parameters
+    ----------
+    font: PDFFont
+        The font as ``pdfminer.six`` reads it.
+    spec: Mapping[str, object]
+        What the PDF says about it.
+
+    Returns
+    -------
+    dict[int, tuple[str, int | None, str | None, str | None]]
+        For the number of a character: the name of the font, the number if it
+        has a meaning, the name of the character, and its text. If the PDF
+        only counts the characters in the file of a font and says nothing
+        else, the name of number 21 is "g21", as other PDFs write it.
+
+    """
+
+    base = str(getattr(font, "basefont", ""))
+    mapped = {}
+    if isinstance(font.unicode_map, FileUnicodeMap):
+        mapped = font.unicode_map.cid2unichr
+    if not isinstance(font, PDFSimpleFont):
+        return {
+            code: (base, None, None if code in mapped else f"g{code}",
+                   mapped.get(code))
+            for code in {*font.widths, *mapped}
+        }
+    names, signs = _encoding(spec)
+    return {
+        code: (base, code, names.get(code), mapped.get(
+            code, None if code in names else signs.get(code),
+        ))
+        for code in range(256)
+    }
 
 
 def _encoding(
@@ -193,34 +235,45 @@ def _encoding(
     return names, signs
 
 
-def _known_name(name: str) -> str | None:
-    """Return the sign that Adobe's list has for a name.
+def _write_signs(font: PDFFont) -> None:
+    """Put the signs of its characters into a font.
 
     Parameters
     ----------
-    name: str
-        Name of a character in a PDF.
-
-    Returns
-    -------
-    str | None
-        The sign, or None if the list does not have the name.
+    font: PDFFont
+        The font, with what the PDF says about its characters.
 
     """
 
-    try:
-        return name2unicode(name)
-    except (KeyError, ValueError):
-        return None
+    signs = {}
+    for number, (*character, text) in font.kilin_characters.items():
+        sign = printed_sign(*character, text)
+        if sign is None:
+            sign = text or known_name(character[2])
+        if sign is not None:
+            signs[number] = sign
+    if isinstance(font, PDFSimpleFont):
+        font.cid2unicode = font.cid2unicode | signs
+    elif font.unicode_map is None:
+        font.unicode_map = FileUnicodeMap()
+    if isinstance(font.unicode_map, FileUnicodeMap):
+        font.unicode_map.cid2unichr = font.unicode_map.cid2unichr | signs
 
 
-def read_pages(file: Path | str | bytes) -> Iterator[LTPage]:
+def read_pages(
+    file: Path | str | bytes,
+    *,
+    _device: type[PDFPageAggregator] = PDFPageAggregator,
+) -> Iterator[LTPage]:
     """Read the pages of a PDF one after the other.
 
     Parameters
     ----------
     file: pathlib.Path | str | bytes
         The PDF on disk or its content.
+    _device: type[PDFPageAggregator], optional
+        Internal: the class that puts the characters on a page. Defaults to
+        that of ``pdfminer.six``.
 
     Yields
     ------
@@ -239,7 +292,7 @@ def read_pages(file: Path | str | bytes) -> Iterator[LTPage]:
         file, "rb"
     ) as stream:
         fonts = _Fonts()
-        device = PDFPageAggregator(fonts, laparams=LAParams())
+        device = _device(fonts, laparams=LAParams())
         interpreter = PDFPageInterpreter(fonts, device)
         for page in PDFPage.get_pages(stream):
             interpreter.process_page(page)

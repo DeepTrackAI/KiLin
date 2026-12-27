@@ -200,6 +200,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/extensions/sources_tex.py`](../kilin/sources/extensions/sources_tex.py) | Partition LaTeX document text at sectioning commands. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_tex.py) |
 | [`kilin/sources/extensions/sources_txt.py`](../kilin/sources/extensions/sources_txt.py) | Split plain-text sources into nonblank paragraph units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_txt.py) |
 | [`kilin/sources/source_kinds.py`](../kilin/sources/source_kinds.py) | Name the kinds of code passages the built-in readers produce. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_source_kinds.py) |
+| [`kilin/sources/pdf_signs/__init__.py`](../kilin/sources/pdf_signs/__init__.py) | Find the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Look-up tests](../tests/kilin/sources/pdf_signs/test__pdf_signs.py) |
+| [`kilin/sources/pdf_signs/__main__.py`](../kilin/sources/pdf_signs/__main__.py) | List the characters of a PDF whose signs need a look. | [Signs in PDFs](pdf_signs.md) | [Command tests](../tests/kilin/sources/pdf_signs/test__command.py) |
+| [`kilin/sources/pdf_signs/table.py`](../kilin/sources/pdf_signs/table.py) | List the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Table tests](../tests/kilin/sources/pdf_signs/test_table.py) |
 | [`kilin/sources/sources.py`](../kilin/sources/sources.py) | Read selected repository files and extract provenance-bearing text units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_sources.py) |
 | [`kilin/tools/__init__.py`](../kilin/tools/__init__.py) | Tools that intents in a project type can use. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_contract.py`](../kilin/tools/_contract.py) | Define what KíLín gives a tool and what the tool returns. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -393,6 +396,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project workspaces | 8 |
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
+| Signs in PDFs | 3 |
 | Source manifest | 5 |
 | Source pipeline | 30 |
 | System testing | 41 |
@@ -402,7 +406,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 356.**
+**Total production Python modules: 359.**
 
 ## Non-Python resources and UI assets
 
