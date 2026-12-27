@@ -151,6 +151,10 @@ include = ["kilin*"]
 dev = [
     "ipykernel==7.3.0",
     "jupyterlab==4.6.3",
+    {include-group = "lint"},
+]
+# Alone, for the check on GitHub.
+lint = [
     "ruff==0.16.6",
 ]
 test = [

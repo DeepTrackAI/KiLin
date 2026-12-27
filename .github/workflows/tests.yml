@@ -46,6 +46,10 @@ jobs:
       - name: Run independent unittest discovery
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync python -m tests
+      # The result is the same on every system.
+      - name: Check the code with Ruff
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: uv run --locked --only-group lint ruff check kilin setup tests
 
   experimental:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }} (experimental)

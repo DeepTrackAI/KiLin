@@ -99,7 +99,8 @@ rationale, preconditions or constraints rather than restating an assignment.
 Python source follows a strict **79-character** line limit, with the
 repository's normal Pylint suppression header retained in test files where
 needed. No tool formats the code: an editor should not do it when a file is
-saved. Public exports should follow each module's `__all__` convention.
+saved. Ruff finds longer lines, and names that are unused or not defined.
+Public exports should follow each module's `__all__` convention.
 `private` (`_`-prefixed) modules and names are not made public by describing
 them here. The authoritative workflow includes baseline comparison,
 preservation of tests and review of design changes **one at a time**.
@@ -326,7 +327,7 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests, offline OCR | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF and OCR tests; all on Ubuntu, macOS and Windows |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests, offline OCR, Ruff | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF and OCR tests; all on Ubuntu, macOS and Windows; Ruff on Ubuntu |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
@@ -404,6 +405,12 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 python -m unittest tests.setup.test__documentation_assets -v
 uv build
+```
+
+The core job on Ubuntu ends with Ruff, in the version of the group `lint`:
+
+```sh
+uv run --locked --only-group lint ruff check kilin setup tests
 ```
 
 The CI service provides the macOS and Windows environments; a local Linux
