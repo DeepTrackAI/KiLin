@@ -247,7 +247,7 @@ def load_output(project_root: Path, name: Path | str) -> OutputDocument:
 
     if not (folder / relative).is_file():
         available = ", ".join(
-            str(path) for path in output_files(project_root)
+            path.as_posix() for path in output_files(project_root)
         )
         raise FileNotFoundError(
             f"{OUTPUTS_FOLDER}/{relative.as_posix()} does not exist. Files "
