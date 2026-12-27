@@ -264,7 +264,6 @@ from kilin.conversation_outline import (
 )
 from kilin.conversation_ownership import (
     ConversationFileLock,
-    ConversationLockedError,
     conversation_write_ownership,
 )
 from kilin._seeds import MAX_SEED, new_seed, turn_seed
@@ -3523,8 +3522,8 @@ class RAGSession:
 
         Notes
         -----
-        The answer is already saved. A failure is therefore recorded and
-        does not hide it.
+        The answer is already saved. Whatever fails here is therefore
+        recorded and does not hide it.
 
         """
 
@@ -3542,7 +3541,7 @@ class RAGSession:
                     state["conversation_id"], turn.conversation_turn_uuid,
                     USER_ROLE, **asdict(marks),
                 )
-        except (OSError, ValueError) as error:
+        except Exception as error:
             trace.exception(
                 "turn.regeneration.marks_failed", error, component="rag",
                 data={"replaced_turn_uuid": replaced}, turn_id=turn_id,
@@ -8813,8 +8812,9 @@ class RAGSession:
 
         Notes
         -----
-        The answer is already saved. A failure is therefore recorded and does
-        not hide it. Whoever shows what is remembered reads it from the file.
+        The answer is already saved. Whatever fails here is therefore
+        recorded and does not hide it. Whoever shows what is remembered reads
+        it from the file.
 
         """
 
@@ -8825,7 +8825,7 @@ class RAGSession:
             snapshot = RememberedStore(self.project.root).remember(
                 state["conversation_id"], turn.conversation_turn_uuid,
                 USER_ROLE, confirmation.entries)
-        except (OSError, ValueError, ConversationLockedError) as error:
+        except Exception as error:
             trace.exception("turn.to_remember.failed", error,
                             component="rag", turn_id=turn_id)
             return

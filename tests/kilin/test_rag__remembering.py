@@ -249,7 +249,8 @@ class TestRemembering(RememberingFixture):
         self.assertEqual(self._entries(), [(_METRES, True)])
 
     def test_answer_stays_if_the_entry_cannot_be_saved(self):
-        for error in (OSError("full"), ConversationLockedError("busy")):
+        for error in (OSError("full"), ConversationLockedError("busy"),
+                      KeyError("conversation_id")):
             with self.subTest(error=error), patch.object(
                     RememberedStore, "remember", side_effect=error):
                 turn = self._ask(_BOAT)
