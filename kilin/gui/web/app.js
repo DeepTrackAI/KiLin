@@ -3450,6 +3450,16 @@ function pdfOcrApplies(extensions = null) {
 }
 
 /**
+ * Say what to do when the saved text of PDFs is missing.
+ * @param count Number of PDFs, at least one.
+ * @returns The warning, for the settings and for the workspace.
+ */
+function missingTextWarning(count) {
+  return count === 1 ? "The saved text of 1 PDF is missing. Open the project again to read it."
+    : `The saved text of ${count} PDFs is missing. Open the project again to read them.`;
+}
+
+/**
  * Show local PDF resources and page outcomes without initiating extraction.
  */
 function showPdfOcrFields() {
@@ -3470,7 +3480,7 @@ function showPdfOcrFields() {
   const informational = diagnostics.length - attention;
   const affected = environment.reduce((count, issue) => count + issue.page_count, 0);
   byId("pdf-ocr-availability").textContent = environment.length
-    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín, then refresh sources."
+    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín and open the project again."
     : pdfOcrStatus.available
       ? "Local OCR resources available · RapidOCR, CPU"
       : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
@@ -3479,7 +3489,7 @@ function showPdfOcrFields() {
       + (affected ? ` ${affected} pages could not be assessed or recognized because of runtime failures.` : "")
       + (attention ? ` ${attention} pages have extraction warnings or errors.` : "")
       + (informational ? ` ${informational} pages produced no recognized text; inspect them if text was expected.` : "")
-      + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
+      + (missing ? ` ${missingTextWarning(missing)}` : "")
     : "";
   const list = byId("pdf-ocr-diagnostics");
   list.replaceChildren();
@@ -3987,7 +3997,7 @@ function renderWorkspace(paths) {
     const unavailable = byId("source-read-warning");
     unavailable.classList.toggle("hidden", !failures.length);
     unavailable.textContent = failures.length
-      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Correct the files: KíLín reads them again before your next question.` : "";
   }
   const diagnostics = pdfOcrStatus.page_diagnostics.filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
@@ -4014,10 +4024,10 @@ function renderWorkspace(paths) {
   byId("pdf-ocr-open-details").classList.toggle("hidden", hidden);
   const affectedPages = environment.reduce((count, issue) => count + issue.page_count, 0);
   warning.textContent = (affectedPages
-    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín, then refresh sources. ` : "")
+    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín and open the project again. ` : "")
     + (diagnostics.length
       ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? " needs" : "s need"} attention in ${counts.size} PDF${counts.size === 1 ? "" : "s"}. ` : "")
-    + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
+    + (missing ? missingTextWarning(missing) : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);

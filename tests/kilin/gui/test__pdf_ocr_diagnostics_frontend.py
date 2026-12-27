@@ -37,6 +37,32 @@ assert.equal(text("pdf-ocr-diagnostics"),
 """)
 
 
+    def test_each_warning_says_what_to_do(self) -> None:
+        self.page(r"""
+const profile = { ...E.opened.profile, extensions: [".md", ".pdf"] };
+const open = (pdf_ocr, more = {}) => send("opened", { ...E.opened, profile,
+  pdf_ocr: { ...E.opened.pdf_ocr, ...pdf_ocr }, ...more });
+const repair = "Repair or update KíLín and open the project again.";
+open({ environment_diagnostics: [{ message: "No engine", severity: "error",
+  page_count: 2, sources: [{ path: "a.pdf", pages: [1, 2] }] }] });
+assert.ok(text("pdf-ocr-warning").endsWith(repair));
+assert.ok(text("pdf-ocr-availability").endsWith(repair));
+for (const [count, files, pronoun] of [[1, "1 PDF", "it"],
+                                       [2, "2 PDFs", "them"]]) {
+  const words = `The saved text of ${files} is missing. `
+    + `Open the project again to read ${pronoun}.`;
+  open({ missing_cache_count: count });
+  assert.equal(text("pdf-ocr-warning"), words);
+  assert.ok(text("pdf-ocr-summary").endsWith(` ${words}`));
+}
+open({}, { source_read_failures: [{ path: "a.docx", message: "Damaged" }] });
+assert.equal(shown("pdf-ocr-warning"), false);
+assert.equal(text("source-read-warning"), "1 source could not be indexed. "
+  + "Other sources remain available. Correct the files: KíLín reads them "
+  + "again before your next question.");
+""")
+
+
 class TestPdfOcrDiagnosticFrontend(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
@@ -78,7 +104,8 @@ let pdfOcrStatus = { available: false, selected_pdf_count: 2,
       {path: "a.pdf", pages: [1, 2]}, {path: "b.pdf", pages: [3]}
     ]}] };
 """
-        for name in ("showPdfOcrFields", "renderWorkspace"):
+        for name in ("missingTextWarning", "showPdfOcrFields",
+                     "renderWorkspace"):
             script += extract_function(source, name)
         script += r"""
 showPdfOcrFields();
