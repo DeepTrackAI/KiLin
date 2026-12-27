@@ -189,6 +189,79 @@ class TestHeaders(unittest.TestCase):
             ("Dye", "Dose of it low", "Dose of it high"), *ROWS[1:],
         ]))
 
+    def test_header_of_several_lines_without_a_line_below_it(self) -> None:
+        """Take a line that lacks headings of the next one for its part."""
+
+        below = [("Dye", "low", "high"), *ROWS[1:]]
+        for name, words, rows in (
+            ("a heading over two columns", [(243, 698, "Dose")],
+             [("Dye", "Dose low", "Dose high"), *ROWS[1:]]),
+            ("a heading in two lines", [(300, 698, "Very")],
+             [("Dye", "low", "Very high"), *ROWS[1:]]),
+            ("a first row without numbers",
+             set_rows([("Name", "Dose", "Dose")], 698),
+             [("Name", "Dose", "Dose"), *below]),
+        ):
+            with self.subTest(first_line=name):
+                table, = tables_of(
+                    [CAPTION, *words, *set_rows(below, 688, step=12)],
+                    lines(706, 640),
+                )
+                self.assertEqual(table, written(rows))
+        # The first line lacks a heading, but few of the rows have numbers.
+        rows = [("Dye", "Room", ""), ("Red", "dark", "warm"), ROWS[1],
+                ("Blue", "clear", "cold"), ("Green", "dark", "cold")]
+        table, = tables_of([CAPTION, *set_rows(rows)], lines(706, 620))
+        self.assertEqual(table, written(rows))
+        group = [below[0], ("Dyes in water", "", ""), *ROWS[1:]]
+        table, = tables_of(
+            [CAPTION, (243, 698, "Dose"), *set_rows(group, 688, step=12)],
+            lines(706, 630),
+        )
+        self.assertEqual(table, written([
+            ("Dye", "Dose low", "Dose high"), *group[1:],
+        ]))
+
+    def test_headings_of_groups_above_a_line(self) -> None:
+        """Do not take a line without the first column for the end."""
+
+        lefts = (72, 160, 240, 320, 400)
+        rows = [(*row, *row[1:]) for row in ROWS[1:]]
+        table, = tables_of(
+            [CAPTION, (188, 700, "Dose of it"), (347, 700, "Time of it"),
+             *set_rows([("Dye", "low", "high", "low", "high")], 684,
+                       lefts=lefts), *set_rows(rows, 664, lefts=lefts)],
+            [*lines(712, 678, 610), (125, 696, 480, 696)],
+        )
+        self.assertEqual(table, written([
+            ("Dye", "Dose of it low", "Dose of it high", "Time of it low",
+             "Time of it high"), *rows,
+        ]))
+
+    def test_an_edge_of_a_shaded_area_inside_of_the_header(self) -> None:
+        """Do not take it for the end, as a line would be."""
+
+        lefts = (72, 180, 280, 400)
+        rows = [(*row, row[1]) for row in ROWS[1:]]
+        words = [
+            CAPTION, *set_rows([("", "Low", "High", "")], 700, lefts=lefts),
+            *set_rows([("Dye", "(n = 12)", "(n = 14)", "P < 0.05")], 684,
+                      lefts=lefts),
+            *set_rows(rows, 664, lefts=lefts),
+        ]
+        shaded = [(72, y, 480, y + 16, 0.8) for y in (660, 628)]
+        table, = tables_of(words, [
+            *lines(712, 612), (72, 697, 480, 735, 0.9), *shaded,
+        ])
+        self.assertEqual(table, written([
+            ("Dye", "Low (n = 12)", "High (n = 14)", "P < 0.05"), *rows,
+        ]))
+        table, = tables_of(words, [*lines(712, 697, 612), *shaded])
+        self.assertEqual(table, written([
+            ("", "Low", "High", ""),
+            ("Dye", "(n = 12)", "(n = 14)", "P < 0.05"), *rows,
+        ]))
+
     def test_header_above_the_first_line(self) -> None:
         """Read it whole, also if its last heading is wider than the rows."""
 

@@ -371,8 +371,19 @@ def read_table(
         raise UnclearTableError("no columns")
     columns = Columns(strips, bounds, size, rows)
     header = _header_above(columns, print_lines(above), frame.y1)
+    drawn = bool(header)
     if not header and titled:
         header, parts = parts[0], parts[1:]
+        drawn = any(
+            base(parts[0][0]) < rule.y < base(header[-1]) and rule.x1 - rule.x0
+            > _WHOLE_WIDTH * (frame.x1 - frame.x0) and rule.x0 < start + size
+            for rule in page.rules
+        )
+    if not drawn:
+        # No line stands below the header, or only the edge of a shaded area,
+        # which can also go through it, or a line without the first column,
+        # below the headings of groups.
+        header, parts = _whole_header(columns, header, parts)
     body = _without_notes(_useful_parts([
         _TableLine(line, *columns.cells(line), number)
         for number, part in enumerate(parts) for line in part
@@ -631,6 +642,59 @@ def _header_above(
     if any(sum(map(bool, columns.cells(line)[0])) > 1 for line in header):
         return header
     return []
+
+
+def _whole_header(
+    columns: Columns, header: list[Line], parts: list[list[Line]],
+) -> tuple[list[Line], list[list[Line]]]:
+    """Add the lines to a header that belong to it, but stand below its end.
+
+    Parameters
+    ----------
+    columns: Columns
+        The columns of the table.
+    header: list[list[Word]]
+        The lines of the header that were found.
+    parts: list[list[list[Word]]]
+        The other lines of the table, in parts.
+
+    Returns
+    -------
+    tuple[list[list[Word]], list[list[list[Word]]]]
+        The header and the parts. The same as before if it is not clear where
+        the header ends.
+
+    """
+
+    cells = [
+        columns.cells(line)[0] for part in [header, *parts] for line in part
+    ]
+    numbers = [
+        any(is_number(cell) and not any(
+            character.isalpha() for word in cell for character in word.text
+        ) for cell in line[1:]) for line in cells
+    ]
+    full = [
+        has_number for line, has_number in zip(cells, numbers)
+        if sum(map(bool, line)) > 0.5 * columns.count
+    ]
+    if sum(full) <= 0.5 * len(full):
+        return header, parts
+    end = numbers.index(True)
+    # The first rows can have a heading of their own.
+    while end and not any(cells[end - 1][1:]):
+        end -= 1
+    # Each line above the last one has no text where the last one has a
+    # heading. Otherwise the last one can be a row.
+    if not 1 < end <= _MOST_HEADER_LINES or not all(
+        any(
+            below and not above
+            for below, above in zip(cells[end - 1][1:], line[1:])
+        ) for line in cells[:end - 1]
+    ):
+        return header, parts
+    more = max(0, end - len(header))
+    return [*header, *parts[0][:more]], [parts[0][more:], *parts[1:]]
 
 
 def _useful_parts(lines: list[_TableLine]) -> list[_TableLine]:
