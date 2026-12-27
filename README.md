@@ -207,6 +207,9 @@ authorization. Choose a projects folder that is not cloud-synchronized when
 working with sensitive data; KíLín does not control synchronization by
 services such as iCloud or OneDrive.
 
+Many PDFs lose signs such as "−" and "≤", or give another one. KíLín has a table
+of such signs, and you can [add one](docs/pdf_signs.md) or tell us about it.
+
 Conversations, source snapshots, and diagnostic traces may contain sensitive
 material. KíLín does not provide encrypted workspaces, an execution
 sandbox, or guaranteed scientific correctness. Never share a workspace or

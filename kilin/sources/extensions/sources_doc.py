@@ -13,7 +13,8 @@ executed.
 
 Paragraphs become blocks separated by blank lines, each table row becomes
 one line with its cells separated by `` | ``, and a note stands below the
-paragraph or table row that has its mark, as for ``.docx``.
+paragraph or table row that has its mark, as for ``.docx``. If the rows of a
+table have different numbers of cells, each row is a block of its own.
 Field codes, such as the target of a link, are dropped and the shown text
 kept. Line numbers refer to the extracted text, not to Word pages.
 
@@ -74,6 +75,8 @@ except ModuleNotFoundError as error:
         name=error.name,
     ) from error
 
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import table_text, with_table_parts
 from kilin.sources.extensions import sources_md
 from kilin.sources.extensions.sources_md import (
     _BLOCK_SEPARATOR,
@@ -91,6 +94,8 @@ __all__ = [
     "read_source_file",
     "extract_source_units",
 ]
+
+_WORDS: Final = DOCUMENTS.papers
 
 # First bytes of a zip (.docx) file.
 _ZIP_SIGNATURE: Final[bytes] = b"PK\x03\x04"
@@ -136,7 +141,7 @@ _BREAKS: Final[re.Pattern[str]] = re.compile(r"[\x0b\x0c\x0e]")
 # What ends a paragraph, or the table row that a mark of a note stands in.
 _BLOCK_END: Final[re.Pattern[str]] = re.compile(r"\x07\x07|[\r\x0c]")
 # Other control characters (pictures, notes, optional hyphens) carry no text.
-_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0f-\x1f]")
+_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x06\x08\x0f-\x1f]")
 _NON_BREAKING_HYPHEN: Final[str] = "\x1e"
 
 
@@ -204,7 +209,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    return sources_md.extract_source_units(source_file)
+    return list(map(
+        with_table_parts, sources_md.extract_source_units(source_file)
+    ))
 
 
 class _DocumentProblem(Exception):
@@ -430,7 +437,7 @@ def _stored_text(word: bytes, clx: bytes) -> bytes:
 
 
 def _blocks(raw: str) -> list[str]:
-    """Turn stored Word text into paragraph blocks and table rows.
+    """Turn stored Word text into paragraphs and tables.
 
     Parameters
     ----------
@@ -443,26 +450,69 @@ def _blocks(raw: str) -> list[str]:
         Nonempty blocks in reading order, with spaces normalized and
         Markdown markup escaped.
 
-    Notes
-    -----
-    A table cell ends with one cell mark and a row with two. An empty last
-    cell therefore also ends the row, so such a row may split in two.
-
     """
 
-    text = _shown_text(raw)
-    text = text.replace(_ROW_END, _PARAGRAPH_END)
-    text = text.replace(_CELL_END, _CELL_SEPARATOR)
-    text = text.replace(_NON_BREAKING_HYPHEN, "-")
+    text = _shown_text(raw).replace(_NON_BREAKING_HYPHEN, "-")
     text = _BREAKS.sub(_PARAGRAPH_END, text)
     text = _CONTROL.sub("", text)
 
-    blocks = []
+    blocks: list[str] = []
     for paragraph in text.split(_PARAGRAPH_END):
-        line = " ".join(paragraph.split())
-        if line:
-            blocks.append(_plain_line(line))
+        *cells, rest = paragraph.split(_CELL_END)
+        rows = _table_rows(cells)
+        above = blocks[-1] if blocks else ""
+        table = table_text(
+            rows, above if _WORDS.TABLE_CAPTION.match(above) else "",
+        )
+        # Without clear rows, two marks after each other end one, and each row
+        # is a block of its own.
+        lines = [] if rows else [
+            line.replace(_CELL_END, _CELL_SEPARATOR)
+            for line in "".join(
+                f"{cell}{_CELL_END}" for cell in cells
+            ).split(_ROW_END)
+        ]
+        blocks += [
+            "\n".join(map(_plain_line, block.splitlines())) for block in (
+                table.rstrip("\n"),
+                *(" ".join(line.split()) for line in [*lines, rest]),
+            ) if block
+        ]
     return blocks
+
+
+def _table_rows(cells: list[str]) -> list[list[str]]:
+    """Divide the cells of a table into rows.
+
+    Parameters
+    ----------
+    cells: list[str]
+        The texts in front of all cell marks.
+
+    Returns
+    -------
+    list[list[str]]
+        The rows. None if there is only one row or column, or if the rows
+        have different numbers of cells.
+
+    Notes
+    -----
+    Each cell ends with a mark, and each row with one more. After an empty cell
+    this looks the same as at the end of a row. So the number of columns is the
+    smallest one with which every row ends where nothing stands before a mark.
+
+    """
+
+    for count in range(1, len(cells) // 2):
+        size = count + 1
+        if len(cells) % size == 0 and not any(
+            cell.strip() for cell in cells[count::size]
+        ):
+            return [
+                cells[start:start + count]
+                for start in range(0, len(cells), size)
+            ] if count > 1 else []
+    return []
 
 
 def _shown_text(raw: str) -> str:

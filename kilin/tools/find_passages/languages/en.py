@@ -27,10 +27,10 @@ import re
 from typing import Final
 
 __all__ = [
-    "BATCH", "BATCH_FAILED", "EXACT", "FILES_FOUND", "FOUND", "INCOMPLETE",
-    "LINE", "LISTED", "LIST_SAVED", "NO_FILE", "NO_FILE_SO_FAR", "NO_SENTENCE",
-    "NO_SENTENCE_SO_FAR", "NO_TOPIC", "PART_SAVED", "QUICK", "REQUEST_WORDS",
-    "SENTENCES",
+    "BATCH", "BATCH_FAILED", "COLUMNS", "EXACT", "FILES_FOUND", "FOUND",
+    "INCOMPLETE", "LINE", "LISTED", "LIST_SAVED", "NO_FILE", "NO_FILE_SO_FAR",
+    "NO_SENTENCE", "NO_SENTENCE_SO_FAR", "NO_TOPIC", "PART_SAVED", "QUICK",
+    "REQUEST_WORDS", "SENTENCES",
 ]
 
 # Words that ask for passages rather than name the topic; they are removed
@@ -71,7 +71,8 @@ QUICK: Final[str] = (
 INCOMPLETE: Final[str] = (
     "Only {read} of {number} sentences could be read; coverage is incomplete."
 )
-# Behind a sentence.
+# Behind a sentence; the first is for a row of a table.
+COLUMNS: Final[str] = "columns: {header}"
 LINE: Final[str] = "line {number}"
 LISTED: Final[str] = "Listed the first {listed} of {number} sentences."
 # Nothing was found, in all files or in those that could be read.

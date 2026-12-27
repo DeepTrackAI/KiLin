@@ -47,8 +47,7 @@ SAMPLE_TEXT = (
     "Study title\n\n"
     "First paragraph with café and naïve — “quotes”, α and β.\n\n"
     "\\# not a heading\n\n"
-    "Name | Value\n\n"
-    "alpha | 1\n\n"
+    "Name | Value\nalpha | 1\n\n"
     "See the website for more.\n\n"
     "Last line.\n"
 )
@@ -176,6 +175,30 @@ class TestDocReading(unittest.TestCase):
                     (0, 0, 0, len(body), len(notes), 0, 0, 0, 0), places,
                 ), [(4, f"{labels[0]}: \x02 A "),
                     (10, f"{labels[1]}: \x02 B ")])
+
+    def test_rows_with_empty_cells(self) -> None:
+        """Tell the mark of an empty cell from the end of a row."""
+
+        def stored(*rows: str) -> str:
+            """Mark the ends of cells and rows as Word does."""
+
+            return "".join(
+                row.replace("|", "\x07") + "\x07\x07" for row in rows
+            )
+
+        for rows, blocks in (
+            (("Dye|low|high", "Red||5 mg", "Blue|7|", "||9"),
+             ["Dye | low | high\nRed |  | 5 mg\nBlue | 7 |\n |  | 9"]),
+            (("|low|high", "Red|1|2"), [" | low | high\nRed | 1 | 2"]),
+            # One column, and rows with other numbers of cells.
+            (("one", "two"), ["one", "two"]),
+            (("Dye|low|high", "Warm", "Red|1|2"),
+             ["Dye | low | high", "Warm", "Red | 1 | 2"]),
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(sources_doc._blocks(
+                    f"Table 1. Doses.\r{stored(*rows)}Text.\r"
+                ), ["Table 1. Doses.", *blocks, "Text."])
 
     def test_field_codes_are_dropped(self) -> None:
         """Keep what a field shows, also for a field inside another one."""

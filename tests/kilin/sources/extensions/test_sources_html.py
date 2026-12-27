@@ -16,6 +16,7 @@ import re
 import tempfile
 import unittest
 
+from kilin.chunking import chunk_source_units
 from kilin.sources import extract_source_units, read_repository_files
 from kilin.sources.extensions import sources_html
 from kilin.sources.sources import SourceFile
@@ -120,7 +121,7 @@ class TestPageStructure(unittest.TestCase):
                    "a | b", "after")
         self.check("<table><caption>Doses<thead><tr><th>Dye<th>Dose"
                    "<tbody><tr><td>Red<td>5 mg<tr><td>Blue<td>9 mg</table>",
-                   "Doses", "Dye | Dose", "Red | 5 mg", "Blue | 9 mg")
+                   "Doses", "Dye | Dose\nRed | 5 mg\nBlue | 9 mg")
         self.check("<table><td>a<td>b</table>", "a | b")
         self.check("<table><tr><td># 5<td>b</table>", "\\# 5 | b")
 
@@ -133,7 +134,7 @@ class TestPageStructure(unittest.TestCase):
     def test_what_needs_its_own_lines_interrupts_a_row(self) -> None:
         self.check("<table><tr><td>Doses<td>see <table><tr><td>low<td>5 mg"
                    "<tr><td>high<td>9 mg</table> and more<td>last</table>",
-                   "Doses | see", "low | 5 mg", "high | 9 mg",
+                   "Doses | see", "low | 5 mg\nhigh | 9 mg",
                    "and more | last")
         self.check("<table><tr><td>1\n2</td><td><pre>a = 1\n  b</pre></td>"
                    "</tr></table>", "1 2", "```\na = 1\n  b\n```")
@@ -141,6 +142,55 @@ class TestPageStructure(unittest.TestCase):
                    "</table><p>after</p>",
                    "menu", "## Aims", "We test.", "after")
         self.check("<table><tr><td><h2>Aims<td>b</table>", "## Aims", "b")
+
+    def test_each_value_stands_below_its_header(self) -> None:
+        """Keep empty cells, and count wide and high cells for each column."""
+
+        self.check(
+            "<table><tr><th rowspan=2>Dye<th colspan=2>Dose<th rowspan='2'>"
+            "Note<tr><th>low<th>high<tr><td colspan=4>Warm<tr><td>Red<td>1"
+            "<td><td>new<tr><td rowspan=2>Blue<td>3<td>4<td><tr><td>5<td>6"
+            "<td>P(a | b)<tr><td><td>7</td> mg <td>8<td></table>",
+            "Dye | Dose | Dose | Note\nDye | low | high | Note\nWarm |  |  |\n"
+            "Red | 1 |  | new\nBlue | 3 | 4 |\nBlue | 5 | 6 | P(a|b)\n"
+            " | 7 mg | 8 |",
+        )
+        # A number that is no number, too small or too large.
+        for size in ("x", "", "0", "-1", "²", "9" * 9):
+            with self.subTest(size=size):
+                text = sources_html.page_text(
+                    f"<table><tr><td>a<td>b<tr><td>c<td colspan='{size}'>d"
+                    f"<tr><td>e<td rowspan='{size}'>f</table>")
+                self.assertLess(len(text), 2000)
+                self.assertEqual(text.split("\n")[1][:5], "c | d")
+
+    def test_a_table_can_arrange_the_page(self) -> None:
+        """Keep its rows apart when a cell has a part of the page."""
+
+        text = "word " * 300
+        self.check(f"<table><tr><td>menu<td><td>{text}<tr><td>a<td>b<td>c"
+                   "</table>", f"menu | {text.strip()}", "a | b | c")
+        self.check("<table><tr><td>a<td>b<tr><td>c<td><h2>Aims</h2>We test."
+                   "<tr><td>d<td>e</table>",
+                   "a | b", "c", "## Aims", "We test.", "d | e")
+
+    def test_passages_of_a_long_table_have_its_header(self) -> None:
+        rows = "".join(f"<tr><td>Dye {n}<td>{n}.5<td>{n}.7"
+                       for n in range(200))
+        page = ("<h1>Dyes</h1><p>We measured these.</p><table><caption>Table "
+                f"1. Doses.</caption><tr><th>Dye<th>low<th>high{rows}</table>")
+        units = sources_html.extract_source_units(
+            SourceFile(Path("a.html"), sources_html.page_text(page))
+        )
+        passages = chunk_source_units(
+            units, count_tokens=lambda text: len(text.split())
+        )
+        self.assertGreater(len(passages), 2)
+        for passage in passages:
+            self.assertIn("Dye | low | high\nDye ", passage.text)
+            self.assertIn("Table 1. Doses.", passage.text)
+        self.assertEqual(
+            sum(passage.text.count(".7") for passage in passages), 200)
 
     def test_tags_of_a_table_mean_nothing_outside_one(self) -> None:
         self.check("<p>a</td></tr></table><p>b</p><td><p>c</p><p>d</p>",

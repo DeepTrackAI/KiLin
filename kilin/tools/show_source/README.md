@@ -12,7 +12,8 @@ about?" It works on what the earlier answer cited, and searches nothing else.
    which sentence of them is meant.
 2. Each passage is looked up in the index, by its file, its place and its text.
    The meant sentence is marked and shown with the sentences before and after
-   it, also across passages.
+   it, also across passages. A row of a table is a sentence of its own; rows
+   are shown below each other, under the header of their columns.
 3. The model explains what the shown text is about, from this text only. It
    gets the instructions of the project and of the intent, and what the user
    wishes for answers, such as their language. It does not get what the user

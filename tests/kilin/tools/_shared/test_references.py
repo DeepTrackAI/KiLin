@@ -16,6 +16,7 @@ from dataclasses import FrozenInstanceError, replace
 import unittest
 
 from kilin.tools._shared.references import (
+    _accents_joined,
     ReferenceList,
     joined_text,
     numbered_reference_entries,
@@ -319,6 +320,25 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertIn("joss.02668", entries[1].text)
         self.assertTrue(entries[3].text.endswith("p. 87–90."))
         self.assertIn("Genome-wide atlas", entries[4].text)
+
+    def test_accents_printed_before_or_after_their_letter(self) -> None:
+        for printed, name in {
+            "Fu¨ rth": "Fürth", "Bostr¨om": "Boström",
+            "¨Osterberg": "Österberg", "J¨a¨askel¨ainen": "Jääskeläinen",
+            "Rı´o": "Río", "R´ıo": "Río", "Garc´ıa": "García",
+            "Fern´andez": "Fernández", "Investigaci´on": "Investigación",
+            "Milic´, V": "Milic´, V", "Juri´c": "Jurić", "Qu´ebec": "Québec",
+            "Woz´niak": "Woźniak", "´Ecole": "École", "Tama´s": "Tamás",
+            "Carle` re": "Carlère", "Carl`ere": "Carlère",
+            "Mun˜oz": "Muñoz", "Mu˜noz": "Muñoz", "Caama˜no": "Caamaño",
+            "Sa˜o": "São", "S˜ao": "São",
+            "Franc¸ois": "François", "Fran¸cois": "François",
+            # These are no accents.
+            "Alzheimer´s": "Alzheimer´s", "Pick`s": "Pick`s",
+            "5´UTR": "5´UTR", "`Omics": "`Omics",
+        }.items():
+            with self.subTest(printed=printed):
+                self.assertEqual(_accents_joined(printed), name)
 
     def test_dois_broken_over_lines(self) -> None:
         # A DOI broken over lines is joined without a space, and a line

@@ -111,6 +111,9 @@ __all__ = [
 # A word: three or more letters or digits. Shorter words, such as "of" or
 # "is", say little about which sentence is meant.
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]{3,}")
+# Begins another line in a quotation. Without the two spaces, Markdown would
+# join the lines.
+_QUOTED_LINE: Final[str] = "  \n> "
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,7 +336,9 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append("> " + _join(sentences, focus, "**", "**"))
+        lines.append(
+            "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
+        )
         lines.append("")
 
     services.validate()
@@ -569,7 +574,8 @@ def _window(
 
 
 def _join(
-    sentences: Sequence[Sentence], focus: int | None, before: str, after: str
+    sentences: Sequence[Sentence], focus: int | None, before: str, after: str,
+    new_line: str = "\n",
 ) -> str:
     """Join sentences, marking the focus sentence with the given marks.
 
@@ -583,15 +589,38 @@ def _join(
         Mark in front of it.
     after: str
         Mark behind it.
+    new_line: str, optional
+        What begins another line. Defaults to a line break.
 
     Returns
     -------
     str
-        The sentences as one text.
+        The sentences as one text. Each row of a table has its own line, below
+        the header of its columns.
 
     """
 
-    return " ".join(
-        f"{before}{sentence.text}{after}" if index == focus else sentence.text
-        for index, sentence in enumerate(sentences)
-    )
+    lines: list[str] = []
+    # The header of the table that the last lines show, if they are rows.
+    above, in_table = "", False
+    for index, sentence in enumerate(sentences):
+        text = (
+            f"{before}{sentence.text}{after}" if index == focus
+            else sentence.text
+        )
+        if sentence.header is None:
+            if lines and not in_table:
+                lines[-1] += f" {text}"
+            else:
+                lines.append(text)
+            above, in_table = "", False
+            continue
+        if not sentence.header:
+            above = f"{above} / {sentence.text}" if above else sentence.text
+        elif sentence.header != above:
+            # The header, or the heading of a group, is not shown yet.
+            lines.append(sentence.header.removeprefix(f"{above} / "))
+            above = sentence.header
+        lines.append(text)
+        in_table = True
+    return new_line.join(lines)

@@ -120,6 +120,21 @@ class TestCitingSentences(ReferenceCheckFixture):
             "The third case study builds the Memory Capacity distribution.",
         )
 
+    def test_context_of_a_row_is_the_header_of_its_table(self) -> None:
+        sentences = split_sentences([chunk(
+            "a", "Many groups have measured this.\n"
+            "| Study | Mice | Age |\n|---|---|---|\n"
+            "| Ada et al. [1] | 20 | 45 |\n| Emmy et al. [2] | 30 | 47 |\n"
+            "\nThey agree on this [3].",
+        )], min_words=1)
+        text, header, first, second, after = sentences
+        before, following = _citation_context(
+            sentences, {sentence: [] for sentence in sentences},
+        )
+        self.assertEqual(before, {first: header.text, second: header.text})
+        self.assertEqual(following, {})
+        self.assertEqual((text.header, after.header), (None, None))
+
     def test_context_respects_paragraphs_and_word_budget(self) -> None:
         text = (
             "A previous paragraph discusses an unrelated experiment.\n\n"

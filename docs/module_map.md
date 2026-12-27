@@ -179,10 +179,16 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/source_eligibility.py`](../kilin/source_eligibility.py) | Distinguish bibliography containers from independent document candidates. | [Source pipeline](source_pipeline.md) | [Eligibility tests](../tests/kilin/test_source_eligibility.py), [Bibliography tests](../tests/kilin/test__bibliography_eligibility.py) |
 | [`kilin/sources/__init__.py`](../kilin/sources/__init__.py) | Expose source-file records and structured source extraction. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
 | [`kilin/sources/_extraction.py`](../kilin/sources/_extraction.py) | Own immutable extraction records, source-coordinate validation and passage metadata serialization. | [Source pipeline](source_pipeline.md) | [Page record tests](../tests/kilin/sources/test__extraction.py) |
+| [`kilin/sources/_tables.py`](../kilin/sources/_tables.py) | Write tables as text, long ones in parts with their header, and find them again. | [Source pipeline](source_pipeline.md) | [Table tests](../tests/kilin/sources/test__tables.py) |
 | [`kilin/sources/_text_cache.py`](../kilin/sources/_text_cache.py) | Own extracted-text cache identity, representation reuse and accepted-manifest extraction summaries. | [Source pipeline](source_pipeline.md) | [OCR cache tests](../tests/kilin/sources/test__text_cache.py) |
 | [`kilin/sources/_word_metadata.py`](../kilin/sources/_word_metadata.py) | Read optional title/author properties from Word files for citations and search. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test__word_metadata.py) |
 | [`kilin/sources/extensions/__init__.py`](../kilin/sources/extensions/__init__.py) | Group optional suffix-specific source readers and extractors. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
+| [`kilin/sources/extensions/_pdf_columns.py`](../kilin/sources/extensions/_pdf_columns.py) | Find the lines of print and the columns of a table on a PDF page. | [Source pipeline](source_pipeline.md) | [Column tests](../tests/kilin/sources/extensions/test__pdf_columns.py) |
+| [`kilin/sources/extensions/_pdf_layout.py`](../kilin/sources/extensions/_pdf_layout.py) | Read the pages of a PDF with the places of their letters. | [Source pipeline](source_pipeline.md) | [Page tests](../tests/kilin/sources/extensions/test__pdf_layout.py) |
 | [`kilin/sources/extensions/_pdf_ocr.py`](../kilin/sources/extensions/_pdf_ocr.py) | Assess candidate PDF pages and perform bounded, local OCR with extraction metadata. | [Source pipeline](source_pipeline.md) | [OCR tests](../tests/kilin/sources/extensions/test__pdf_ocr.py) |
+| [`kilin/sources/extensions/_pdf_print.py`](../kilin/sources/extensions/_pdf_print.py) | Collect the words, lines and shaded areas of a PDF page. | [Source pipeline](source_pipeline.md) | [Page content tests](../tests/kilin/sources/extensions/test__pdf_print.py) |
+| [`kilin/sources/extensions/_pdf_table_rows.py`](../kilin/sources/extensions/_pdf_table_rows.py) | Read the header and the rows of a table on a PDF page. | [Source pipeline](source_pipeline.md) | [Row tests](../tests/kilin/sources/extensions/test__pdf_table_rows.py) |
+| [`kilin/sources/extensions/_pdf_tables.py`](../kilin/sources/extensions/_pdf_tables.py) | Find the tables of a PDF page and write them row by row. | [Source pipeline](source_pipeline.md) | [Table tests](../tests/kilin/sources/extensions/test__pdf_tables.py) |
 | [`kilin/sources/extensions/sources_bib.py`](../kilin/sources/extensions/sources_bib.py) | Index BibTeX entries as individually searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bib.py) |
 | [`kilin/sources/extensions/sources_bbl.py`](../kilin/sources/extensions/sources_bbl.py) | Index compiled LaTeX bibliography entries as searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bbl.py) |
 | [`kilin/sources/extensions/sources_doc.py`](../kilin/sources/extensions/sources_doc.py) | Read the body text of old binary Word `.doc` files. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_doc.py) |
@@ -199,6 +205,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/extensions/sources_tex.py`](../kilin/sources/extensions/sources_tex.py) | Partition LaTeX document text at sectioning commands. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_tex.py) |
 | [`kilin/sources/extensions/sources_txt.py`](../kilin/sources/extensions/sources_txt.py) | Split plain-text sources into nonblank paragraph units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_txt.py) |
 | [`kilin/sources/source_kinds.py`](../kilin/sources/source_kinds.py) | Name the kinds of code passages the built-in readers produce. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_source_kinds.py) |
+| [`kilin/sources/pdf_signs/__init__.py`](../kilin/sources/pdf_signs/__init__.py) | Find the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Look-up tests](../tests/kilin/sources/pdf_signs/test__pdf_signs.py) |
+| [`kilin/sources/pdf_signs/__main__.py`](../kilin/sources/pdf_signs/__main__.py) | List the characters of a PDF whose signs need a look. | [Signs in PDFs](pdf_signs.md) | [Command tests](../tests/kilin/sources/pdf_signs/test__command.py) |
+| [`kilin/sources/pdf_signs/table.py`](../kilin/sources/pdf_signs/table.py) | List the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Table tests](../tests/kilin/sources/pdf_signs/test_table.py) |
 | [`kilin/sources/sources.py`](../kilin/sources/sources.py) | Read selected repository files and extract provenance-bearing text units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_sources.py) |
 | [`kilin/tools/__init__.py`](../kilin/tools/__init__.py) | Tools that intents in a project type can use. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_contract.py`](../kilin/tools/_contract.py) | Define what KíLín gives a tool and what the tool returns. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -392,8 +401,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project workspaces | 8 |
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
+| Signs in PDFs | 3 |
 | Source manifest | 5 |
-| Source pipeline | 29 |
+| Source pipeline | 35 |
 | System testing | 41 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
@@ -401,7 +411,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 355.**
+**Total production Python modules: 364.**
 
 ## Non-Python resources and UI assets
 

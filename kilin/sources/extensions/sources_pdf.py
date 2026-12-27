@@ -13,8 +13,8 @@ stable visual layout in the PDF.
 ``read_source_file`` takes only the text that a PDF contains.
 ``read_pdf_with_ocr``, which project indexing uses, also recognizes scanned
 pages and can keep a PDF without text as empty pages. Encrypted files are
-rejected. Equations, columns, and reading order are limited by the
-underlying text extractor.
+rejected. Tables with a caption are written row by row; equations, all other
+tables and the reading order are limited by the underlying text extractor.
 
 Key Features
 ------------
@@ -27,6 +27,11 @@ Key Features
 - **Page provenance**
 
     Preserve original page numbers even when blank pages yield no unit.
+
+- **Tables with their header**
+
+    Keep each table in a passage of its own, and repeat the header in each
+    part of a long one.
 
 - **Explicit limitations**
 
@@ -46,7 +51,7 @@ Module Structure
 
 - ``extract_source_units``
 
-    Return one natural unit for each non-empty PDF page.
+    Return one natural unit for each non-empty PDF page, divided at its tables.
 
 Examples
 --------
@@ -62,20 +67,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from itertools import count
 from pathlib import Path
 import re
 from typing import Final
 
-from pdfminer import layout as _pdfminer_layout
-from pdfminer.high_level import extract_text as _pdfminer_text
-from pdfminer.layout import LAParams
 from pypdf import PdfReader
 
 from kilin.sources.extensions import _pdf_ocr
+from kilin.sources.extensions._pdf_layout import read_pages
+from kilin.sources.extensions._pdf_tables import text_with_tables
 from kilin.sources._extraction import (
-    OCR_MODES, _UNMAPPED_GLYPH, _validate_page_records,
+    OCR_MODES, _readable_signs, _validate_page_records,
 )
+from kilin.sources._tables import with_table_parts
+from kilin.sources.pdf_signs import FINGERPRINT
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -92,42 +97,12 @@ __all__ = [
 
 PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
-# projects that read PDFs, because their extracted text changes.
-PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
+# projects that read PDFs, because their extracted text changes. A new sign in
+# the table changes it by itself.
+PDF_TEXT_EXTRACTOR: Final[str] = (
+    f"pdfminer.six layout v4, signs {FINGERPRINT}"
+)
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
-_BOX_NUMBERS = count()
-
-
-def _box_number(box: object) -> int:
-    """Number the text boxes of a page in the order in which they are found.
-
-    Parameters
-    ----------
-    box: object
-        Text box, or a group of them.
-
-    Returns
-    -------
-    int
-        The number of this box, always the same.
-
-    Notes
-    -----
-    To find the reading order, ``pdfminer.six`` joins the closest boxes
-    first. Among pairs at the same distance, as in a table, it takes the one
-    with the lowest ``id()``: an address in memory, which differs each time.
-    So the same page could give another text in the next reading.
-
-    """
-
-    if not hasattr(box, "kilin_number"):
-        box.kilin_number = next(_BOX_NUMBERS)
-    return box.kilin_number
-
-
-# The version of pdfminer.six is fixed, and the module uses ``id()`` for
-# nothing else.
-_pdfminer_layout.id = _box_number
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -370,16 +345,10 @@ def _layout_pages(target: Path, page_count: int) -> list[str] | None:
     """
 
     try:
-        text = _pdfminer_text(str(target), laparams=LAParams())
+        pages = [text_with_tables(page) for page in read_pages(target)]
     except Exception:  # Any parser failure falls back to pypdf.
         return None
-    pages = text.split(PAGE_BREAK)
-    # pdfminer ends every page, including the last, with a form feed.
-    if pages and not pages[-1].strip():
-        pages = pages[:-1]
-    if len(pages) != page_count:
-        return None
-    return pages
+    return pages if len(pages) == page_count else None
 
 
 def _clean_extracted_text(text: str) -> str:
@@ -407,7 +376,7 @@ def _clean_extracted_text(text: str) -> str:
 
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     text = text.replace(PAGE_BREAK, "\n")
-    text = _UNMAPPED_GLYPH.sub("", text)
+    text = _readable_signs(text)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return _BLANK_LINES.sub("\n\n", text)
 
@@ -423,7 +392,8 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Non-empty page units in document order.
+        Non-empty page units in document order. The tables of a page are its
+        ``children``, with the text between them.
 
     """
 
@@ -444,6 +414,6 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
             pdf_extraction=metadata[page_number - 1] if metadata else None,
         )
         if unit is not None:
-            units.append(unit)
+            units.append(with_table_parts(unit))
 
     return units

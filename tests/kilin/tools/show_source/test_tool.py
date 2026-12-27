@@ -11,6 +11,11 @@ from __future__ import annotations
 import unittest
 
 from kilin.tools import show_source as tool
+from kilin.tools._shared.sentences import split_sentences
+from kilin.tools.show_source.tool import _join
+from tests.kilin.tools._shared._support import chunk
+
+HEADER = "Variable | Control | Treated"
 
 
 class TestShowSource(unittest.TestCase):
@@ -50,6 +55,29 @@ class TestShowSource(unittest.TestCase):
         self.assertEqual(
             tool.explain_prompt("Explain this", passage, "In German."),
             (system, prompt + "\n\nIn German."))
+
+    def test_rows_have_lines_of_their_own_below_their_header(self) -> None:
+        sentences = split_sentences([chunk(
+            "a", "All mice were quite old. All of them were weighed.\n\n"
+            f"{HEADER}\nWomen |  |\nAge | 45.2 | 47.1\nWeight | 60 | 61\n"
+            "Men |  |\nAge | 50.2 | 51.1\n\nAll of them were healthy.",
+        )])
+        text = "All mice were quite old. All of them were weighed."
+        for first, focus, shown in (
+            (0, 3, [text, HEADER, "Women", "**Age | 45.2 | 47.1**",
+                    "Weight | 60 | 61", f"{HEADER} / Men",
+                    "Age | 50.2 | 51.1", "All of them were healthy."]),
+            # The first line that is shown is a row.
+            (4, 0, [f"{HEADER} / Women", "**Weight | 60 | 61**",
+                    f"{HEADER} / Men", "Age | 50.2 | 51.1",
+                    "All of them were healthy."]),
+            (6, None, ["All of them were healthy."]),
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(
+                    _join(sentences[first:], focus, "**", "**", "\n> "),
+                    "\n> ".join(shown),
+                )
 
 
 if __name__ == "__main__":

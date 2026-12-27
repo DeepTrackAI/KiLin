@@ -21,7 +21,9 @@ judge every sentence. The sentences are then copied word for word.
    sentences of the best-ranked passages.
 4. The text of each file is divided into sentences, in the order of its pages.
    A sentence in two overlapping passages counts once. Sentences of fewer than
-   four words, such as headings and labels, are left out. In the quick version,
+   four words, such as headings and labels, are left out. Each row of a table
+   is a sentence of its own, however short; the model and the answer get it
+   with the header of its columns. In the quick version,
    passages that do not follow each other are divided separately, so that no
    sentence is put together across a gap.
 5. The model gets the sentences in batches and answers with the numbers of

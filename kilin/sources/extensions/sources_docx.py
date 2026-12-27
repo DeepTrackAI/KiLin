@@ -3,10 +3,12 @@
 The specialized reader opens the document with ``python-docx`` and walks the
 body in reading order. Headings become Markdown ``#`` lines, list items
 become ``-`` lines, and each table row becomes one line with its cells
-separated by `` | ``. Blocks are separated by blank lines. Because the text
-is Markdown-style, extraction reuses the Markdown heading sections, so a
-Word passage is cited by its line range and its heading like a Markdown
-passage. Line numbers refer to the extracted text, not to Word pages.
+separated by `` | ``. Empty cells stay, and a merged cell counts for each of
+its columns and rows, so that each value stands below its header. Blocks are
+separated by blank lines. Because the text is Markdown-style, extraction
+reuses the Markdown heading sections, so a Word passage is cited by its line
+range and its heading like a Markdown passage. Line numbers refer to the
+extracted text, not to Word pages.
 
 Tracked changes count as accepted: inserted text is read, deleted text is
 not. Footnotes and endnotes stand below the paragraph or table that has their
@@ -80,19 +82,19 @@ except ModuleNotFoundError as error:
         name=error.name,
     ) from error
 
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import table_text, with_table_parts
 from kilin.sources._word_metadata import OLE_SIGNATURE
 from kilin.sources.extensions import sources_md
-from kilin.sources.extensions.sources_md import (
-    _BLOCK_SEPARATOR,
-    _CELL_SEPARATOR,
-    _plain_line,
-)
+from kilin.sources.extensions.sources_md import _BLOCK_SEPARATOR, _plain_line
 from kilin.sources.sources import SourceFile, SourceUnit, _read_failure
 
 __all__ = [
     "read_source_file",
     "extract_source_units",
 ]
+
+_WORDS: Final = DOCUMENTS.papers
 
 # Word style names such as "Heading 1"; Markdown has six heading levels.
 _HEADING_STYLE: Final[re.Pattern[str]] = re.compile(r"^Heading ([1-9])$")
@@ -355,7 +357,12 @@ def _block_texts(blocks: Iterable[Paragraph | Table]) -> list[str]:
     texts: list[str] = []
     for block in blocks:
         if isinstance(block, Table):
-            text = "\n".join(_plain_line(row) for row in _table_rows(block))
+            above = texts[-1] if texts else ""
+            title = above if _WORDS.TABLE_CAPTION.match(above) else ""
+            text = "\n".join(map(
+                _plain_line,
+                table_text(_table_rows(block), title).splitlines(),
+            ))
         else:
             text = _paragraph_text(block)
         if text:
@@ -491,8 +498,8 @@ def _list_depth(paragraph: Paragraph) -> int | None:
     return 0
 
 
-def _table_rows(table: Table) -> list[str]:
-    """Return each nonblank table row as one line of cell texts.
+def _table_rows(table: Table) -> list[list[str]]:
+    """Return the cells of each table row.
 
     Parameters
     ----------
@@ -501,26 +508,29 @@ def _table_rows(table: Table) -> list[str]:
 
     Returns
     -------
-    list[str]
-        Row lines with cells separated by ``" | "``.
+    list[list[str]]
+        The text of each cell.
 
     Notes
     -----
-    A merged cell appears once per row, not once per grid column it spans.
+    A merged cell counts for each column and row over which it goes. If a row
+    has only one, such as the heading of a group, its text stands in the first
+    column.
 
     """
 
-    rows: list[str] = []
+    rows: list[list[str]] = []
     for row in table.rows:
-        cells: list[str] = []
-        seen: set[int] = set()
-        for cell in row.cells:
-            if id(cell._tc) in seen:
-                continue
-            seen.add(id(cell._tc))
-            cells.append(_cell_text(cell))
-        if any(cells):
-            rows.append(_CELL_SEPARATOR.join(cells))
+        cells = row.cells
+        # The same merged cell is there once for each column.
+        texts = {cell._tc: _cell_text(cell) for cell in cells}
+        if len(texts) == 1:
+            rows.append(list(texts.values()))
+        else:
+            rows.append([
+                *[""] * row.grid_cols_before,
+                *(texts[cell._tc] for cell in cells),
+            ])
     return rows
 
 
@@ -542,7 +552,7 @@ def _cell_text(cell: _Cell) -> str:
     parts: list[str] = []
     for block in cell.iter_inner_content():
         if isinstance(block, Table):
-            parts.extend(_table_rows(block))
+            parts.append(table_text(_table_rows(block)))
         else:
             parts.append(block.text)
     return " ".join(" ".join(parts).split())
@@ -564,4 +574,6 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    return sources_md.extract_source_units(source_file)
+    return list(map(
+        with_table_parts, sources_md.extract_source_units(source_file)
+    ))

@@ -224,6 +224,22 @@ class TestMarkdownAndText(unittest.TestCase):
             [(None, 1, 1, 2, "One. Two."), (None, 2, 4, 4, "Three.")],
         )
 
+    def test_rows_of_a_table_are_not_prose(self) -> None:
+        # KíLín writes the tables of PDFs and Word files so. The second one
+        # is a further part of a long table.
+        rows = "Age | Control\n20 | 1.2\n30 | 1.3\n"
+        text = (f"One.\n\n{rows}\nTwo | three.\n\nTable 1. The age of …\n"
+                f"{rows}\nFour.\n")
+        for name in ("a.txt", "a.md"):
+            with self.subTest(name=name):
+                document = read_document(Path(name), text)
+                self.assertEqual(
+                    [(p.position, p.start_line, p.text)
+                     for p in document.paragraphs],
+                    [(1, 1, "One."), (2, 7, "Two | three."),
+                     (3, 14, "Four.")],
+                )
+
 
 class TestPdf(unittest.TestCase):
 

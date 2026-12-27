@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-import random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -21,9 +20,7 @@ from unittest.mock import Mock, patch
 from kilin.sources.sources import SourceFile
 
 try:
-    from pdfminer.layout import (
-        LAParams, LTLayoutContainer, LTTextBoxHorizontal, LTTextGroup,
-    )
+    from pdfminer.layout import LTPage
     from pypdf.errors import PdfReadError
     from kilin.sources.extensions import sources_pdf
 except ModuleNotFoundError as error:
@@ -99,38 +96,6 @@ class TestPdfReading(unittest.TestCase):
         self.assertEqual([unit.text for unit in units],
                          ["First\n", "Third\n"])
 
-    def test_boxes_at_equal_distances_keep_one_order(self) -> None:
-        """Read a table of equal cells in the same order each time.
-
-        The cells are made in another order each time, so that they lie at
-        other places in the memory.
-
-        """
-
-        def read(chance: random.Random) -> list[int]:
-            made, memory = list(range(9)), []
-            chance.shuffle(made)
-            cells = [None] * 9
-            for number in made:
-                memory.append(bytearray(chance.randrange(5000)))
-                cells[number] = LTTextBoxHorizontal()
-            for number, cell in enumerate(cells):
-                row, column = divmod(number, 3)
-                x, y = 30 * column, 80 - 20 * row
-                cell.set_bbox((x, y, x + 20, y + 10))
-            order = LTLayoutContainer((0, 0, 100, 100)).group_textboxes(
-                LAParams(), cells,
-            )
-            while len(order) < len(cells):
-                order = [part for item in order for part in (
-                    item if isinstance(item, LTTextGroup) else [item]
-                )]
-            return [cells.index(cell) for cell in order]
-
-        orders = [read(random.Random(seed)) for seed in range(40)]
-        self.assertEqual(sorted(orders[0]), list(range(9)))
-        self.assertEqual(orders, orders[:1] * 40)
-
     def test_unparsable_layout_falls_back_to_plain_text(self) -> None:
         """Use pypdf when the layout parser raises an exception."""
 
@@ -140,7 +105,7 @@ class TestPdfReading(unittest.TestCase):
         with (
             patch.object(sources_pdf, "PdfReader", return_value=reader),
             patch.object(
-                sources_pdf, "_pdfminer_text", side_effect=ValueError("bad")
+                sources_pdf, "read_pages", side_effect=ValueError("bad")
             ),
         ):
             file = sources_pdf.read_source_file(
@@ -153,14 +118,14 @@ class TestPdfReading(unittest.TestCase):
 
         logger = logging.getLogger("pdfminer")
         logger.setLevel(logging.DEBUG)
-        for result in ("Page\f", ValueError("invalid PDF")):
+        for result in ([LTPage(1, (0, 0, 9, 9))], ValueError("invalid PDF")):
             with self.subTest(result=result):
                 kwargs = (
                     {"side_effect": result}
                     if isinstance(result, Exception)
                     else {"return_value": result}
                 )
-                with patch.object(sources_pdf, "_pdfminer_text", **kwargs):
+                with patch.object(sources_pdf, "read_pages", **kwargs):
                     sources_pdf._layout_pages(Path("paper.pdf"), 1)
                 self.assertEqual(logger.level, logging.DEBUG)
 
@@ -173,7 +138,10 @@ class TestPdfReading(unittest.TestCase):
         )
         with (
             patch.object(sources_pdf, "PdfReader", return_value=reader),
-            patch.object(sources_pdf, "_pdfminer_text", return_value="Only\f"),
+            patch.object(
+                sources_pdf, "read_pages",
+                return_value=[LTPage(1, (0, 0, 9, 9))],
+            ),
         ):
             file = sources_pdf.read_source_file(
                 Path("paper.pdf"), Path("paper.pdf")
@@ -243,9 +211,9 @@ class TestPdfReading(unittest.TestCase):
     def test_unicode_surrogates_and_unmapped_glyphs_are_cleaned(self) -> None:
         """Preserve valid Unicode while repairing malformed glyph text."""
 
-        raw = "Valid \ud835\udcbf and broken \ud835 (cid:14)text."
+        raw = "Valid \ud835\udcbf and broken \ud835 (cid:14)text, (cid:1)5."
         clean = sources_pdf._clean_extracted_text(raw)
-        self.assertEqual(clean, "Valid 𝒿 and broken � text.")
+        self.assertEqual(clean, "Valid 𝒿 and broken � text, □5.")
         self.assertNotIn("(cid:", clean)
 
     def test_repeated_blank_lines_are_normalized(self) -> None:

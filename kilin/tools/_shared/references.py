@@ -102,7 +102,6 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from io import BytesIO
 from pathlib import Path
 import re
 from typing import Final
@@ -110,6 +109,7 @@ import unicodedata
 
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES, counted
+from kilin.sources._extraction import _readable_signs
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -209,10 +209,27 @@ _OPEN_RANGE: Final[re.Pattern[str]] = re.compile(r"\d\s*[–-]\s*$")
 _SHORT_PMID: Final[re.Pattern[str]] = re.compile(r"PMID:\s*\d{1,6}\s*$")
 _DIGITS_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\.?\s*$")
 _BARE_DIGITS: Final[re.Pattern[str]] = re.compile(r"^\s*\d+\s*$")
-# Accents printed apart from their letter ("Fu¨ rth", "Rı´o", "Carle´ n").
+# Accents printed apart from their letter, after it ("Fu¨ rth", "Rı´o",
+# "Carle´ n") or before it ("Bostr¨om", "Fern´andez"). "Alzheimer´s", "5´UTR"
+# and "`Omics" have none.
 _SPACING_ACCENT: Final[re.Pattern[str]] = re.compile(
-    r"([A-Za-zı])\s?([¨´`ˆ˜¸])\s?(?=\w)"
+    r"([A-Za-zı])\s?(?!(?<=[^AEIOUaeiouı])[´`]s\b)([¨´`ˆ˜¸])\s?(?=\w)"
 )
+# An accent, the letters that have it if it stands behind them, and those that
+# have it otherwise. PDFs print it behind "ı", but in front of "i".
+_ACCENT_FIRST: Final[re.Pattern[str]] = re.compile("|".join([
+    r"[¨´`ˆ]ı", r"(?<=[Uu])´e", *(
+        rf"(?<![{behind}\d])(?<![{behind}\d]\s)(?:{accent}[{before}])+"
+        for accent, behind, before in (
+            ("¨", "aeouyıAEOUY", "aeiouyAEIOUY"),
+            ("´", "aeouyıAEOUY", "aeiouyAEIOUY"),
+            (r"(?!´s\b)´", "aeouyıcnszAEOUYCNSZ", "cnszCNSZ"),
+            (r"(?<=\w)`", "aeouıAEOU", "aeiouAEIOU"),
+            ("ˆ", "aeouıAEOU", "aeiouAEIOU"),
+            ("˜", "anoANO", "aoAO"), ("˜", "nN", "nN"), ("¸", "csCS", "csCS"),
+        )
+    ),
+]))
 _COMBINING: Final[dict[str, str]] = {
     "¨": "\u0308", "´": "\u0301", "`": "\u0300", "ˆ": "\u0302",
     "˜": "\u0303", "¸": "\u0327",
@@ -1267,17 +1284,20 @@ def _accents_joined(line: str) -> str:
     -------
     str
         With "u¨ " written "ü", "ı´" written "í", "e´ " written "é"
-        (``_SPACING_ACCENT``), in composed form.
+        (``_SPACING_ACCENT``) and "r¨o" written "rö" (``_ACCENT_FIRST``), in
+        composed form.
 
     """
 
-    def joined(match: re.Match[str]) -> str:
-        """Return one letter with its accent.
+    def joined(letter: str, accent: str) -> str:
+        """Return a letter with its accent.
 
         Parameters
         ----------
-        match: re.Match[str]
-            A letter, an accent printed apart, and spaces around it.
+        letter: str
+            The letter. "ı", which PDFs print below an accent, is an "i".
+        accent: str
+            The accent as a character of its own.
 
         Returns
         -------
@@ -1286,12 +1306,14 @@ def _accents_joined(line: str) -> str:
 
         """
 
-        letter = "i" if match.group(1) == "ı" else match.group(1)
         return unicodedata.normalize(
-            "NFC", letter + _COMBINING[match.group(2)]
+            "NFC", letter.replace("ı", "i") + _COMBINING[accent]
         )
 
-    return _SPACING_ACCENT.sub(joined, line)
+    line = _ACCENT_FIRST.sub(lambda match: "".join(
+        map(joined, match[0][1::2], match[0][::2])
+    ), line)
+    return _SPACING_ACCENT.sub(lambda match: joined(match[1], match[2]), line)
 
 
 def _joined_numbers(lines: list[str]) -> list[str]:
@@ -1735,31 +1757,26 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     del modified, size  # Part of the cache key only.
     try:
-        from pdfminer.high_level import extract_pages
-        from pdfminer.layout import LAParams, LTTextContainer, LTTextLine
+        from kilin.sources.extensions._pdf_layout import read_pages
+        from kilin.sources.extensions._pdf_tables import lines_with_tables
 
-        pages = list(extract_pages(
-            BytesIO(file) if isinstance(file, bytes) else file,
-            laparams=LAParams(),
-        ))
+        pages = [
+            (page.width / 2, lines_with_tables(page))
+            for page in read_pages(file)
+        ]
     except Exception:  # Unreadable PDF: the caller uses the passages.
         return ""
 
     texts: list[str] = []
-    for page in pages:
-        lines = [
-            line
-            for box in page
-            if isinstance(box, LTTextContainer)
-            for line in box
-            if isinstance(line, LTTextLine)
-        ]
-        middle = page.width / 2
-        right = sum(line.x0 >= middle for line in lines)
+    for middle, lines in pages:
+        places = [(box.x0 >= middle, -box.y1) for box, _ in lines]
+        right = sum(is_right for is_right, _ in places)
         if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
-            lines.sort(key=lambda line: (line.x0 >= middle, -line.y1))
-        texts.append(
-            "\n".join(line.get_text().rstrip("\r\n") for line in lines)
-        )
+            order = sorted(range(len(lines)), key=places.__getitem__)
+            lines = [lines[index] for index in order]
+        # As in the passages, with which these lines are compared.
+        texts.append(_readable_signs(
+            "\n".join(text.rstrip("\r\n") for _, text in lines)
+        ))
 
     return "\f".join(texts)

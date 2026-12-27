@@ -96,14 +96,13 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 import re
 import statistics
 from typing import Final
 
 from kilin.chunking import Chunk
-from kilin.sources._extraction import _UNMAPPED_GLYPH
+from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from .languages import DOCUMENTS as _PAPER
@@ -418,18 +417,10 @@ def superscript_runs(
     """
 
     try:
-        from pdfminer.high_level import extract_pages
-        from pdfminer.layout import (
-            LAParams,
-            LTChar,
-            LTTextContainer,
-            LTTextLine,
-        )
+        from pdfminer.layout import LTChar, LTTextContainer, LTTextLine
+        from kilin.sources.extensions._pdf_layout import read_pages
 
-        pages = list(extract_pages(
-            BytesIO(file) if isinstance(file, bytes) else str(file),
-            laparams=LAParams(),
-        ))
+        pages = list(read_pages(file))
     except Exception:  # Unreadable PDF: no superscripts are confirmed.
         return {}
 
@@ -732,7 +723,10 @@ def _superscripts(
     previous = ""
     for sentence in sentences:
         written = list(_REF_WORD.finditer(sentence.text))
-        if _byline(sentence.text, rules) or _equation(sentence.text):
+        # A row of a table is made of names and numbers.
+        if sentence.header is None and (
+            _byline(sentence.text, rules) or _equation(sentence.text)
+        ):
             found.extend((sentence, match) for match in written)
             previous = sentence.text
             continue
@@ -1021,10 +1015,11 @@ def _flat(text: str) -> str:
     Returns
     -------
     str
-        Lowercase, without whitespace and unmapped glyphs, so the PDF's
-        glyph text and the extracted text compare; symbols are kept
-        ("H = α/2" gives "h=α/2"), so a short line start still has context.
+        Lowercase, without whitespace, signs that nobody knows and the "|"
+        between the cells of a table, so the PDF's glyph text and the
+        extracted text compare; symbols are kept ("H = α/2" gives "h=α/2"),
+        so a short line start still has context.
 
     """
 
-    return re.sub(r"\s+", "", _UNMAPPED_GLYPH.sub("", text.casefold()))
+    return re.sub(r"\s+|[□|]", "", _readable_signs(text).casefold())
