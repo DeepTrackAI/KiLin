@@ -13,14 +13,10 @@ loads models, downloads files or touches a real user's project.
 
 from __future__ import annotations
 
-from contextlib import redirect_stdout
-from io import StringIO
 import json
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,30 +137,3 @@ class TestTutorials(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class TestGenerationSweepTutorial(unittest.TestCase):
-    def test_planning_and_assessment_do_not_load_or_write_by_default(self):
-        notebook = json.loads((
-            TUTORIALS / "230_evaluate_llm_generation.ipynb"
-        ).read_text(encoding="utf-8"))
-        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
-            namespace = {"root": Path(directory), "Path": Path}
-            with (
-                patch("kilin.system_testing.sweep.create_llm",
-                      side_effect=AssertionError("Unexpected model load")),
-                patch.object(Path, "cwd", return_value=Path(directory)),
-            ):
-                for cell in notebook["cells"]:
-                    if (cell["cell_type"] != "code" or cell["id"] in {
-                        "llm-root", "llm-import-path", "llm-environment",
-                    }):
-                        continue
-                    exec(compile("".join(cell["source"]), cell["id"],
-                                 "exec"), namespace)
-            self.assertEqual(namespace["planned"], 8)
-            self.assertFalse(namespace["RUN_SWEEP"])
-            self.assertFalse(namespace["ALLOW_DOWNLOAD"])
-            self.assertEqual(namespace["OUTPUT"].name,
-                             "generation-sweep-230")
-            self.assertFalse(namespace["OUTPUT"].exists())

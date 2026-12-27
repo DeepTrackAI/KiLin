@@ -117,6 +117,63 @@ class TestModelTutorials(unittest.TestCase):
         )
         self.assertIsNone(run.names["llm"]._runtime.model)
 
+    def test_a_sweep_is_planned_but_not_run(self) -> None:
+        run = run_tutorial(230, self.root)
+
+        self.assertEqual(run.names["planned"], 8)
+        self.assertEqual(run.names["BACKEND"], "torch")
+        self.assertEqual(
+            run.names["OUTPUT"],
+            self.root / "sandbox/tutorial_230_generation_sweep",
+        )
+        self.assertFalse((self.root / "sandbox").exists())
+
+    def test_a_sweep_has_a_new_folder_for_each_run(self) -> None:
+        def write(messages: list[dict[str, str]], seed: int | None) -> str:
+            """Answer one question right and the other one wrong."""
+
+            right = "23 + 19" in messages[-1]["content"]
+            return "<think>Count.</think>" + ("42" if right else "14")
+
+        for name in (
+            "tutorial_230_generation_sweep",
+            "tutorial_230_generation_sweep_2",
+        ):
+            run = run_tutorial(
+                230, self.root, changes={"RUN_SWEEP": "True"},
+                create_llm=writing_llm(write),
+            )
+            self.assertEqual(run.names["OUTPUT"].name, name)
+            for configuration in ("think-06", "think-10"):
+                self.assertIn(
+                    f"cached, {configuration}: 4 of 4 complete, 0 not run, "
+                    "0 repetitions, quality 0.50, ",
+                    run.output,
+                )
+            self.assertNotIn("Not loaded", run.output)
+
+    def test_a_sweep_says_why_a_model_was_not_loaded(self) -> None:
+        def create_llm(model_id: str, **_: object) -> object:
+            """Fail as a computer without the backend does."""
+
+            raise RuntimeError(f"No backend for {model_id}.")
+
+        run = run_tutorial(
+            230, self.root, changes={"RUN_SWEEP": "True"},
+            create_llm=create_llm,
+        )
+
+        model = kilin.DEFAULT_CHAT_MODEL_TORCH
+        self.assertIn(
+            f"Status: finished\nNot loaded: cached: No backend for {model}.",
+            run.output,
+        )
+        self.assertIn(
+            "0 of 0 complete, 4 not run, 0 repetitions, quality -, "
+            "- tokens, - ms",
+            run.output,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
