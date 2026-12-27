@@ -234,6 +234,45 @@ class TestRetrievalTutorials(unittest.TestCase):
             names["loaded_indexes"].embedding_model_identity,
         )
 
+    def test_hybrid_ranking(self) -> None:
+        run = self._run(120, self._root(*RETRIEVAL))
+
+        self.assertIn("code", {
+            channel
+            for result in run.names["hybrid_results"]
+            if result.chunk.symbol == "semantic_search"
+            for channel in result.channels
+        })
+        labels = [
+            run.names["chunk_label"](result.chunk)
+            for result in run.names["hybrid_results"]
+        ]
+        self.assertEqual(len(labels), len(set(labels)))
+
+    def test_context_expansion(self) -> None:
+        run = self._run(130, self._root(*RETRIEVAL))
+
+        self.assertEqual(
+            {
+                label: plan.signals
+                for label, plan in run.names["plans"].items()
+            },
+            {
+                "Q1": ("name words",),
+                "Q2": ("exact file",),
+                "Q3": ("exact function", "callees"),
+                "Q4": ("exact function", "relationship"),
+            },
+        )
+        plans = run.names["plans"]
+        self.assertIn(
+            f"{SEMANTIC}.semantic_search", plans["Q1"].related_functions,
+        )
+        self.assertIn(
+            "kilin.rag.RAGSession._retrieve",
+            plans["Q4"].related_functions,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
