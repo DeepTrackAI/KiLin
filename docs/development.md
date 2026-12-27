@@ -98,7 +98,8 @@ rationale, preconditions or constraints rather than restating an assignment.
 
 Python source follows a strict **79-character** line limit, with the
 repository's normal Pylint suppression header retained in test files where
-needed. Public exports should follow each module's `__all__` convention.
+needed. No tool formats the code: an editor should not do it when a file is
+saved. Public exports should follow each module's `__all__` convention.
 `private` (`_`-prefixed) modules and names are not made public by describing
 them here. The authoritative workflow includes baseline comparison,
 preservation of tests and review of design changes **one at a time**.
@@ -464,7 +465,7 @@ generated PyPI description and all tag-pinned documentation URLs.
    The generated description points to `v<version>`, not to `main` or
    `develop`. Review its tag-pinned images and links, and confirm the
    current artwork's redistribution rights before publication.
-2. Run both complete test suites on Python 3.12, the formatting checks,
+2. Run both complete test suites on Python 3.12, Ruff, the
    documentation checks, and the package/installation CI workflows.
    Check `kilin --version`, `kilin --versions --json`, and the desktop
    Versions section against the release manifest. Check that the generated
