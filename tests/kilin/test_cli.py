@@ -267,7 +267,7 @@ class TestGUIEnvironment(unittest.TestCase):
             ) as invalidate,
         ):
             with self.assertRaisesRegex(
-                RuntimeError, "uv sync --extra gui --extra torch"
+                RuntimeError, "uv sync --inexact --extra gui --extra torch"
             ):
                 cli._ensure_gui_environment(BACKEND_TORCH)
 
@@ -293,7 +293,7 @@ class TestGUIEnvironment(unittest.TestCase):
                 ) as invalidate,
             ):
                 with self.assertRaisesRegex(
-                    RuntimeError, "uv sync --extra gui --extra mlx"
+                    RuntimeError, "uv sync --inexact --extra gui --extra mlx"
                 ):
                     cli._ensure_gui_environment(BACKEND_MLX)
 
@@ -362,7 +362,7 @@ class TestGUIEnvironment(unittest.TestCase):
                     # The CLI canonicalizes __file__ before choosing cwd.
                     run.assert_called_once_with(
                         [
-                            "/fake/uv", "sync", "--extra", "gui",
+                            "/fake/uv", "sync", "--inexact", "--extra", "gui",
                             "--extra", extra,
                         ],
                         cwd=root.resolve(),

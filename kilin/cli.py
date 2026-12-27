@@ -95,7 +95,8 @@ def _ensure_gui_environment(backend: Backend) -> None:
     Notes
     -----
     Discoverability checks do not import or validate the dependencies.
-    Successful synchronization can install packages and access the network.
+    Successful synchronization can install packages and access the network. It
+    does not remove any, such as those of the notebooks or another backend.
 
     """
 
@@ -119,7 +120,7 @@ def _ensure_gui_environment(backend: Backend) -> None:
 
     print(f"Preparing the KíLín GUI ({selected.upper()})…")
     subprocess.run(
-        [uv, "sync", "--extra", "gui", "--extra", selected],
+        [uv, "sync", "--inexact", "--extra", "gui", "--extra", selected],
         cwd=project,
         check=True,
     )

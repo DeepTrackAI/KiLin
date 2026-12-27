@@ -331,11 +331,11 @@ class TestGUIPaths(unittest.TestCase):
         ):
             self.assertEqual(
                 _paths.gui_install_command("mlx"),
-                "uv sync --extra gui --extra mlx",
+                "uv sync --inexact --extra gui --extra mlx",
             )
             self.assertEqual(
                 _paths.gui_install_command("torch"),
-                "uv sync --extra gui --extra torch",
+                "uv sync --inexact --extra gui --extra torch",
             )
 
     def test_engine_entry_point_uses_resolved_workspace(self) -> None:

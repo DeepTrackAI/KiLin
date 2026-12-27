@@ -21,12 +21,12 @@ uv run kilin --gui
 
 `uv run` synchronizes the project environment, including the core OCR
 runtime after a repository update. The `kilin` command checks
-the required modules and may invoke `uv sync --extra gui --extra mlx` on an
-Apple Silicon Mac, or `uv sync --extra gui --extra torch` on other supported
-platforms, when GUI/backend modules are missing. This can modify the local
-environment and contact package repositories. Its `--backend` argument chooses
-the packages that are prepared; it does not change the backend of a project.
-Models are managed separately.
+the required modules and may invoke `uv sync --inexact --extra gui --extra mlx`
+on an Apple Silicon Mac, or `uv sync --inexact --extra gui --extra torch` on
+other supported platforms, when GUI/backend modules are missing. This adds
+packages to the local environment, removes none, and contacts package
+repositories. Its `--backend` argument chooses the packages that are prepared;
+it does not change the backend of a project. Models are managed separately.
 
 To use an already-installed environment **without synchronization**, run:
 
@@ -43,7 +43,8 @@ KíLín's launcher can still call `uv sync` if dependencies are missing.
 
 When a selected backend is missing, setup displays a command for that
 backend, not the platform-default `app` extra. A checkout uses
-`uv sync --extra gui --extra mlx` or `--extra torch`. An ordinary
+`uv sync --inexact --extra gui --extra mlx` or `--extra torch`, which keeps the
+other backend. An ordinary
 installed Python environment uses the matching `kilin[gui,mlx]` or
 `kilin[gui,torch]` extra with that interpreter; if pip is absent, uv
 can install into the same interpreter using `uv pip install --python`.
