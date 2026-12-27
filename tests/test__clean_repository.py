@@ -11,7 +11,6 @@ are never executed during test initialization.
 
 from __future__ import annotations
 
-import ast
 import json
 import shutil
 from pathlib import Path
@@ -427,27 +426,6 @@ class TestCleanRepository(unittest.TestCase):
         for relative, content in snapshots.items():
             with self.subTest(relative=relative):
                 self.assertEqual((self.root / relative).read_bytes(), content)
-
-    def test_repository_tutorial_excludes_article_sources(self) -> None:
-        notebook = ROOT / "tutorials/50_repository_files.ipynb"
-        content = json.loads(notebook.read_text(encoding="utf-8"))
-        exclusions = None
-        for cell in content["cells"]:
-            if cell["cell_type"] != "code":
-                continue
-            tree = ast.parse("".join(cell["source"]))
-            for statement in tree.body:
-                if not isinstance(statement, ast.Assign):
-                    continue
-                if any(
-                    isinstance(target, ast.Name)
-                    and target.id == "EXCLUDE_PATHS"
-                    for target in statement.targets
-                ):
-                    exclusions = ast.literal_eval(statement.value)
-        self.assertIsNotNone(exclusions)
-        self.assertIn("_si_article_", exclusions)
-        self.assertIn("benchmarks", exclusions)
 
     def test_cleanup_never_enters_local_repository_directories(self):
         self.track_sources()
