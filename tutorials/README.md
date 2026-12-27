@@ -36,7 +36,7 @@ reopening an existing project preserves its saved setting.
 ## Tutorials
 
 - [10 · Setup](./10_setup.ipynb): Check the environment and computation backend without loading a model.
-- [20 · Hugging Face models](./20_huggingface_models.ipynb): Inspect the model cache and optionally download a chat model.
+- [20 · Hugging Face models](./20_huggingface_models.ipynb): Inspect the model cache and optionally download the chat, router, and embedding models.
 - [30 · Independent LLM generation](./30_llm_generation.ipynb): Inspect parameters without loading weights, optionally generate structured results, compare call overrides, and share a loaded LLM between conversations.
 - [40 · Model chat](./40_model_chat.ipynb): Give a loaded LLM to a conversation, exchange messages, and close the borrowing conversation and then the separately owned LLM.
 - [50 · Repository files](./50_repository_files.ipynb): Select the files KíLín will read from a repository.

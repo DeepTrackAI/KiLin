@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import kilin
 
@@ -34,6 +34,42 @@ class TestModelTutorials(unittest.TestCase):
 
         check.assert_called_once_with("auto", a=2, b=3)
         self.assertIn("Checked: 2 + 3 = 5\n", run.output)
+
+    def test_models_are_listed_and_downloaded_only_on_request(self) -> None:
+        models = {
+            "chat": kilin.DEFAULT_CHAT_MODEL_TORCH,
+            "router": kilin.DEFAULT_ROUTER_MODEL_TORCH,
+            "embedding": kilin.DEFAULT_EMBEDDING_MODEL_TORCH,
+        }
+        cached = [{"model_id": models["chat"], "size_bytes": 16_400_000_000}]
+        for wanted in ([], ["router", "embedding"]):
+            with (
+                self.subTest(wanted=wanted),
+                patch.object(kilin, "available_models", return_value=cached),
+                patch.object(
+                    kilin, "model_is_available",
+                    side_effect=lambda model: model == models["chat"],
+                ),
+                patch.object(
+                    kilin, "download_model", side_effect="folder of {}".format,
+                ) as download,
+            ):
+                run = run_tutorial(
+                    20, self.root,
+                    changes={"DOWNLOAD": repr(wanted)} if wanted else None,
+                )
+                self.assertEqual(run.names["MODELS"], models)
+                self.assertEqual(
+                    download.mock_calls, [call(models[k]) for k in wanted],
+                )
+                for purpose, model in models.items():
+                    state = "cached" if purpose == "chat" else "missing"
+                    self.assertRegex(
+                        run.output, rf"(?m)^{purpose} +{state} +{model}$",
+                    )
+                self.assertEqual(
+                    "Download skipped." in run.output, not wanted,
+                )
 
     def test_generation_settings_need_no_model(self) -> None:
         names = run_tutorial(30, self.root).names
