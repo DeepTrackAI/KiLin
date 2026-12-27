@@ -68,6 +68,10 @@ class TestScopedIndexes(unittest.TestCase):
         self.assertEqual(scoped.lexical.vectors, tuple(
             self.lexical.vectors[position] for position in (0, 2, 3)
         ))
+        self.assertEqual(
+            scoped.code_graph,
+            scoped_graph(self.graph, frozenset((self.a, self.c))),
+        )
 
     def test_weights_of_the_words_stay_those_of_all_documents(self) -> None:
         self.assertIs(self._scoped(self.b).lexical.inverse_document_frequency,
