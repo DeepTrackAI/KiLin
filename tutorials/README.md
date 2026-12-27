@@ -52,7 +52,7 @@ reopening an existing project preserves its saved setting.
 - [150 · Project chat](./150_project_chat.ipynb): Prepare or synchronize a project, explicitly resume a saved conversation, and ask questions with citations.
 - [160 · Execution traces](./160_logging_trace.ipynb): Inspect project and conversation traces, exact available generation evidence, call outcomes and timings.
 - [170 · Project types](./170_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
-- [180 · Conversation memory](./180_conversation_memory.ipynb): Explore project-local indexing, Save/Like/Dislike, exclusion, branch origins, and verified historical recall using a model-free example.
+- [180 · Conversation memory](./180_conversation_memory.ipynb): Ask KíLín to remember something, outline a chat and a project, ask what was said, and steer the search in earlier messages with Like, Dislike, and Exclude, without a model.
 - [190 · Custom tools](./190_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
 - [200 · Research-assistant capstone](./200_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
 - [210 · Develop project types with an LLM](./210_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
@@ -95,8 +95,8 @@ under `sandbox/` for the source organization exercise. Its fictional files
 are generated locally; no model is loaded by this exercise. You can reopen
 the resulting project in the GUI to inspect the accepted roles and links.
 
-Tutorial 180 uses fictional saved conversation turns and a deterministic
-stand-in embedding model; it does not download weights or call an LLM.
+Tutorial 180 uses invented chats and a small stand-in for the embedding model;
+it does not download weights or call an LLM.
 Tutorial 200 instead uses four small, fictional Markdown research notes
 from `tutorials/data/200_research_pilot/`. Its deterministic steps work
 without a language model; the full RAG run is explicitly opt-in. The
