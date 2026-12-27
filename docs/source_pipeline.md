@@ -137,13 +137,15 @@ provides the primary layout-aware extraction. The same PDF always gives the
 same text: text boxes at equal distances, as in tables, keep the order in
 which they are found. Some PDFs lose signs such as "−" and "≤", or give another
 one; a [table](pdf_signs.md) that everybody can extend tells what the page shows.
+Tables with a caption are written row by row; see [Tables](#tables).
 Invalid and encrypted PDFs are rejected. By default
 the reader takes the text that a PDF contains and rejects a PDF without any;
 project indexing also recognizes scanned pages. See [PDF OCR](#pdf-ocr).
 
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
-lines, and each table row becomes one line of cells separated by ` | `.
+lines, and each table row becomes one line of cells separated by ` | `; see
+[Tables](#tables).
 Indented paragraphs without numbering are not turned into list items. Signs of
 the font "Symbol", such as µ and ≤, become ordinary characters. A binary Word
 `.doc` file is read with `olefile`: paragraphs, table rows and notes are kept
@@ -184,7 +186,7 @@ It does **not execute source files or notebook cells**.
 Web pages may leave out end tags. In the page text, a paragraph, list item,
 cell or row ends where the next one begins, and headings, preformatted text
 and tables inside a cell stand on their own lines between the parts of the
-row.
+row. Such a table only arranges the page; see [Tables](#tables).
 
 Footnotes and endnotes of Word files stand below the paragraph or table that
 has their mark, with the number that Word shows: `Footnote 2: Smith (2020),
@@ -292,6 +294,59 @@ project. Tools that read whole files can record `raw_text` or
 `extracted_text`, because their lines count through the file. Altering a
 reader's coordinate convention is a compatibility-sensitive change; update
 tests and evidence consumers.
+
+### Tables
+
+A passage with a value from a table is only useful if it shows to which row and
+column the value belongs. So a table is one paragraph in the text of a source,
+with a line for each row:
+
+```text
+Table 1. Age and weight of the patients.
+
+Variable | Control | Treated
+Women |  |
+Age (years) | 45.2 | 47.1
+Weight (kg) | 61.0 |
+Men |  |
+Age (years) | 50.2 | 51.1
+```
+
+- **Each value stands below its header.** Empty cells stay. A cell that goes
+  over several columns counts for each of them. If a row has only one cell,
+  such as the heading of a group, its text stands in the first column.
+- **Long tables have parts.** A part has at most about 600 tokens, so that it
+  fits into one passage. Each further part begins with the start of the caption
+  and "…", the header, and the heading of the group to which its rows belong.
+- **A table is a passage of its own**, with its caption and a short note below
+  it, if the page or section around it is too long for one passage.
+
+[`_tables.py`](../kilin/sources/_tables.py) writes tables in this form and
+finds them again in the text; nothing is saved beside it. The tools take each
+row as a sentence of its own and add the header of its columns. The writing
+check leaves the rows out. Markdown and LaTeX files keep the tables that their
+authors wrote; in Markdown, the tools find the rows as well.
+
+**PDFs.** A PDF does not say what a table is. It only has letters and lines
+with their places, and `pdfminer.six` gives the cells in any order, often
+column by column. The reader looks for a caption, such as "Table 1", "TABLE IV"
+or "Extended Data Table 2", and for the printed lines or shaded areas beside
+it. Printed lines, or strips without words, divide the columns. Printed lines,
+the distance of the lines and empty cells show where a row begins. The table
+then stands right behind its caption. No word of the page is lost, and all
+other text stays as it is.
+
+If something is in doubt, the text of the table stays as `pdfminer.six` gives
+it. This is so for a table without a caption, also if it is the rest of one
+from the page before; for one whose columns or rows are not clear; for one that
+is printed sideways; and for one in a scan or a picture.
+
+**Web pages and Word files.** A cell over several rows counts for each of them.
+Many web pages use tables only to arrange their parts. If a cell has a heading,
+code, another table or more than 1,000 characters, each row is a paragraph of
+its own, without empty cells. In an old `.doc` file, the end of a row looks
+like an empty cell; if the rows have different numbers of cells, each of them
+is a paragraph of its own.
 
 ### PDF OCR
 
@@ -443,7 +498,9 @@ tracks.ipynb
 
 A unit that fits `max_tokens` stays whole. A longer one is divided into its
 child units if they cover it, otherwise at line ends near `target_tokens`,
-and neighbors share whole lines up to `overlap_tokens`. Only a single line
+and neighbors share whole lines up to `overlap_tokens`. The child units of a
+page or section with [tables](#tables) are each table with its caption, each
+further part of a long one, and the text between them. Only a single line
 that is too long is divided inside. Lines count through the file, but in a PDF
 through the page and in a notebook through the cell.
 
