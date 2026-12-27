@@ -67,6 +67,7 @@ from time import monotonic, sleep
 from typing import Final, TypeAlias
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin._trace_json import trace_json_dumps
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
@@ -133,8 +134,8 @@ def project_trace_directory(
     Raises
     ------
     ValueError
-        If an explicit workspace does not own the trace, or a managed
-        directory or trace is a symbolic link.
+        If an explicit workspace does not own the trace, a managed folder is
+        a link or a junction, or the trace is a link.
 
     """
 
@@ -155,8 +156,11 @@ def project_trace_directory(
         root = Path(project_directory).expanduser().resolve()
     logs = root / "logs"
     directory = logs / "traces"
-    if logs.is_symlink() or directory.is_symlink() or path.is_symlink():
-        raise ValueError("Project trace paths must not be symbolic links.")
+    for folder in (logs, directory):
+        if is_linked(folder):
+            raise ValueError(linked_folder_message(folder))
+    if path.is_symlink():
+        raise ValueError(f"A project trace must not be a link: {path}")
     if not path.resolve().is_relative_to(logs.resolve()):
         raise ValueError("A project trace must stay inside project logs.")
     return directory.resolve()
@@ -179,8 +183,8 @@ def _short_ownership(path: Path) -> Iterator[None]:
     Raises
     ------
     OSError
-        If ownership cannot be obtained within the bounded wait or the
-        target is a symbolic link.
+        If ownership cannot be obtained within the bounded wait, or the
+        target or its folder is linked.
 
     Notes
     -----
@@ -191,7 +195,9 @@ def _short_ownership(path: Path) -> Iterator[None]:
 
     """
 
-    if path.is_symlink() or path.parent.is_symlink():
+    if is_linked(path.parent):
+        raise OSError(linked_folder_message(path.parent))
+    if path.is_symlink():
         raise OSError(f"Shared trace path cannot be a link: {path}")
     owner = ConversationFileLock(path)
     deadline = monotonic() + _LOCK_TIMEOUT
@@ -327,16 +333,16 @@ class ProjectTraceSequence:
             # Never use numbers again if the counter disappeared. Only a trace
             # with project-wide numbers shows that there was one.
             logs = self.path.parent.parent
-            if logs.is_symlink():
-                raise OSError(f"Linked trace directory: {logs}")
+            if is_linked(logs):
+                raise OSError(linked_folder_message(logs))
             for folder, directories, files in logs.walk(
                 on_error=_raise_scan_error, follow_symlinks=False
             ):
                 for name in directories + files:
                     candidate = folder / name
-                    linked = candidate.is_symlink()
+                    linked = is_linked(candidate)
                     if linked and candidate.is_dir():
-                        raise OSError(f"Linked trace directory: {candidate}")
+                        raise OSError(linked_folder_message(candidate))
                     if candidate.suffix.lower() != ".json":
                         continue
                     if linked:

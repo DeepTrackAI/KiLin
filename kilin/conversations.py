@@ -65,6 +65,7 @@ import re
 from uuid import uuid4
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_memory.models import require_saved_turn_ids
 from kilin.conversation_ownership import (
     ConversationFileLock,
@@ -227,7 +228,7 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the traces directory is a symbolic link, or existing invalid
+            If the traces folder is a link or a junction, or existing invalid
             records leave no valid registered conversation to select.
         OSError
             If storage cannot be created, scanned, or written.
@@ -244,8 +245,8 @@ class ConversationStore:
         """
 
         self.root.mkdir(parents=True, exist_ok=True)
-        if self.root.is_symlink():
-            raise ValueError("The traces folder must not be a link.")
+        if is_linked(self.root):
+            raise ValueError(linked_folder_message(self.root))
         previous_items = dict(self._items)
         previous_paths = dict(self._paths)
         self._scan()
@@ -614,8 +615,8 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the identifier is invalid or the deleted-conversations folder
-            is a symbolic link.
+            If the identifier is invalid, or the folder of the deleted
+            conversations is a link or a junction.
         OSError
             If the folder cannot be created or the file cannot be moved.
 
@@ -632,10 +633,8 @@ class ConversationStore:
         item = self._require(conversation_id)
         source = self.state_path(item)
         deleted = self.root / ".deleted"
-        if deleted.is_symlink():
-            raise ValueError(
-                "The deleted-conversations folder must not be a link."
-            )
+        if is_linked(deleted):
+            raise ValueError(linked_folder_message(deleted))
 
         with conversation_write_ownership(
             source, ownership=ownership
@@ -714,7 +713,7 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the traces directory is a symbolic link.
+            If the traces folder is a link or a junction.
 
         Notes
         -----
@@ -725,8 +724,8 @@ class ConversationStore:
 
         """
 
-        if self.root.is_symlink():
-            raise ValueError("The traces folder must not be a link.")
+        if is_linked(self.root):
+            raise ValueError(linked_folder_message(self.root))
         for _, item, record in self._saved_files({}):
             yield item, record.get("turns", [])
 

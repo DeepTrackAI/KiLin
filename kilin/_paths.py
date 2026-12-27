@@ -11,13 +11,15 @@ Key Features
   empty, ``.`` or ``..`` part (so no empty path and no leading slash).
 - A portable variant that rejects Windows device names, forbidden
   characters, and parts ending in a dot or a space.
-- One check for links, which recognizes Windows junctions too.
+- One check for links, which recognizes Windows junctions too, and one text
+  about a folder of a project that is linked.
 - A workspace boundary check that rejects links and junctions before use.
 
 Module Structure
 ----------------
 - ``relative_posix_path``: return whether a path follows the rule.
 - ``is_linked``: tell whether a path is a link or a junction.
+- ``linked_folder_message``: say what to do about a linked folder.
 - ``workspace_child_path``: validate a physical managed child path.
 - ``portable_path_identity``: compare resolved paths before deletion.
 
@@ -105,6 +107,32 @@ def is_linked(path: Path) -> bool:
     """
 
     return path.is_symlink() or path.is_junction()
+
+
+def linked_folder_message(folder: Path) -> str:
+    """Say that a folder of a project is linked, and what to do about it.
+
+    KíLín does not follow links in a project: what it saves, moves or deletes
+    there would be somewhere else than the project.
+
+    Parameters
+    ----------
+    folder: pathlib.Path
+        Folder of a project, or the project itself, that ``is_linked``
+        recognizes.
+
+    Returns
+    -------
+    str
+        Error message for the user, with the folder.
+
+    """
+
+    return (
+        f"A folder of a project must not be a link or a junction: {folder}. "
+        "Put the real folder in its place, or choose a projects folder on "
+        "the other drive."
+    )
 
 
 def workspace_child_path(root: Path, relative: str) -> Path:

@@ -144,7 +144,7 @@ class TestChatsKeptOut(RememberedFixture):
             memory.symlink_to(elsewhere, target_is_directory=True)
         except (NotImplementedError, OSError) as error:
             self.skipTest(f"Symbolic links are not available: {error}")
-        with self.assertRaisesRegex(ValueError, "memory folder is invalid"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             self.store.keep_out(self.one)
         memory.unlink()
         memory.mkdir()

@@ -253,7 +253,7 @@ class TestProjectTrace(unittest.TestCase):
             self.skipTest("Symbolic links are unavailable.")
         before = trace.read_bytes()
         for operation in (self.counter.next, self.counter.mark_incomplete):
-            with self.assertRaisesRegex(OSError, "Linked trace directory"):
+            with self.assertRaisesRegex(OSError, "must not be a link"):
                 operation()
             self.assertFalse(self.counter.path.exists())
         self.assertEqual(trace.read_bytes(), before)
@@ -360,7 +360,7 @@ class TestProjectTrace(unittest.TestCase):
         (outside / "project.json").write_text("{}", encoding="utf-8")
         path = self.directory / "project.json"
         self._link(path, outside / "project.json")
-        with self.assertRaisesRegex(ValueError, "symbolic links"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             project_trace_directory(path, self.root)
         with self.assertRaisesRegex(OSError, "cannot be a link"):
             write_project_trace(path, "a", {}, {})
@@ -392,7 +392,7 @@ class TestProjectTrace(unittest.TestCase):
         other.mkdir()
         self._link(other / "logs", elsewhere, directory=True)
         counter = ProjectTraceSequence(other / "logs" / "traces")
-        with self.assertRaisesRegex(OSError, "Linked trace directory"):
+        with self.assertRaisesRegex(OSError, "must not be a link"):
             counter.next()
         self.assertFalse(counter.path.exists())
 

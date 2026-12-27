@@ -52,6 +52,23 @@ class TestSourceFormatPreview(unittest.TestCase):
         self.assertEqual(folder["files"], [text.name])
 
 
+    def test_linked_folder_is_not_offered(self) -> None:
+        """What is behind a junction is somewhere else than it seems."""
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            linked = root / "library"
+            linked.mkdir()
+            events = []
+            engine = ChatEngine(root / "projects", events.append)
+            self.addCleanup(engine.close)
+            with patch.object(Path, "is_junction", autospec=True,
+                              side_effect=lambda path: path == linked):
+                engine.preview([str(linked)], [".md"], 1000)
+        self.assertEqual(events[-1]["event"], "error")
+        self.assertIn(f"Do not add a link or a junction: {linked}",
+                      events[-1]["message"])
+
     def test_resumed_project_reports_unsupported_copy(self) -> None:
         """Use the real resume path and check its opened-project payload."""
 

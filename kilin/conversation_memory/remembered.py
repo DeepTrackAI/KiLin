@@ -67,6 +67,7 @@ from time import monotonic, sleep
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_memory.models import (
     FeedbackRole, require_feedback_role, require_turn_uuid,
 )
@@ -268,9 +269,9 @@ class RememberedStore:
         """
 
         directory = self.path.parent
-        if directory.is_symlink() or (
-            directory.exists() and not directory.is_dir()
-        ):
+        if is_linked(directory):
+            raise ValueError(linked_folder_message(directory))
+        if directory.exists() and not directory.is_dir():
             raise ValueError("The project memory folder is invalid.")
         if self.path.is_symlink():
             raise ValueError(_INVALID)

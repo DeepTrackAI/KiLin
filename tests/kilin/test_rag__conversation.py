@@ -1003,17 +1003,6 @@ class TestRAGConversationPersistence(unittest.TestCase):
                 "logs/outside/conversation_escape.json"
             )
 
-    def test_conversation_path_rechecks_symlink_before_creation(self) -> None:
-        """Revalidate resolved paths before creating conversation files."""
-        with TemporaryDirectory() as directory:
-            session = _session(Path(directory))
-            session.project.logs.mkdir()
-            with patch.object(Path, "is_symlink", return_value=True):
-                with self.assertRaisesRegex(ValueError, "folder"):
-                    session._resolve_conversation_path(
-                        "logs/conversation_test.json"
-                    )
-
     def test_archive_conversation_moves_existing_file(self) -> None:
         """Archive an existing conversation without destroying its file."""
         session = self.session

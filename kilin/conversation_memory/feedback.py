@@ -60,6 +60,7 @@ from types import MappingProxyType
 from typing import Final, Mapping
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_ownership import conversation_write_ownership
 from kilin.conversations import ConversationStore
 from kilin.conversation_memory.models import (
@@ -182,9 +183,9 @@ class FeedbackStore:
         """
 
         directory = self.path.parent
-        if directory.is_symlink() or (
-            directory.exists() and not directory.is_dir()
-        ):
+        if is_linked(directory):
+            raise ValueError(linked_folder_message(directory))
+        if directory.exists() and not directory.is_dir():
             raise ValueError("The project memory folder is invalid.")
         if self.path.is_symlink():
             raise ValueError("The project feedback file cannot be a link.")
@@ -319,9 +320,9 @@ class FeedbackStore:
                 "The feedback target is not an active project turn."
             )
         directory = self.path.parent
-        if directory.is_symlink() or (
-            directory.exists() and not directory.is_dir()
-        ):
+        if is_linked(directory):
+            raise ValueError(linked_folder_message(directory))
+        if directory.exists() and not directory.is_dir():
             raise ValueError("The project memory folder is invalid.")
         directory.mkdir(exist_ok=True)
         with conversation_write_ownership(self.path):

@@ -80,6 +80,7 @@ from uuid import uuid4
 
 from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
+from kilin._paths import is_linked
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.llm import (
     GenerationSettings, inspect_llm_settings, read_llm_settings,
@@ -1253,7 +1254,7 @@ class ChatEngine:
 
         projects: list[tuple[float, Path, str]] = []
         for folder in folders:
-            if not folder.is_dir() or folder.is_symlink():
+            if not folder.is_dir() or is_linked(folder):
                 continue
             marker = folder / ".kilin-creating"
             if marker.exists() or marker.is_symlink():
@@ -2021,9 +2022,9 @@ class ChatEngine:
             for index, value in enumerate(sources):
                 try:
                     original = Path(value).expanduser()
-                    if original.is_symlink():
+                    if is_linked(original):
                         raise ValueError(
-                            f"Do not add a symbolic link: {original}"
+                            f"Do not add a link or a junction: {original}"
                         )
                     source = original.resolve(strict=True)
                     if source.is_file():

@@ -180,6 +180,8 @@ from pathlib import Path
 import re
 from typing import Final, Literal, TypeAlias
 
+from kilin._paths import is_linked, linked_folder_message
+
 
 __all__ = [
     "SECTION_SOURCE_CHOICES",
@@ -560,13 +562,13 @@ def template_names(directory: Path) -> list[str]:
     Raises
     ------
     ValueError
-        If the template directory itself is a symbolic link.
+        If the template folder itself is a link or a junction.
 
     """
 
     folder = Path(directory)
-    if folder.is_symlink():
-        raise ValueError(f"Template folder cannot be a link: {folder}")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     return sorted(
         path.stem
         for path in folder.glob("*.md")
@@ -604,8 +606,8 @@ def load_template(
     """
 
     folder = Path(directory)
-    if folder.is_symlink():
-        raise ValueError(f"Template folder cannot be a link: {folder}")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     valid_name = (
         isinstance(name, str)
         and bool(name)

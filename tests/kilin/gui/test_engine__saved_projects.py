@@ -188,6 +188,24 @@ class TestEngineSavedProjects(unittest.TestCase):
                 marker.read_text(encoding="utf-8"), "pid=42\ncreated=1\n",
             )
 
+    def test_a_project_behind_a_junction_is_not_listed(self):
+        with TemporaryDirectory() as temporary:
+            sandbox = Path(temporary).resolve()
+            for name in ("ordinary", "linked"):
+                (sandbox / name / "sources").mkdir(parents=True)
+                (sandbox / name / "profile.ini").write_text(
+                    "[project]\ntype_id = code\nsource = sources\n",
+                    encoding="utf-8")
+            linked = sandbox / "linked"
+            events = []
+            engine = ChatEngine(sandbox, events.append)
+            with patch.object(Path, "is_junction", autospec=True,
+                              side_effect=lambda path: path == linked):
+                engine.list_saved_projects("")
+                engine.list_saved_projects(str(linked))
+        self.assertEqual([[row["name"] for row in event["projects"]]
+                          for event in events], [["ordinary"], []])
+
     def test_catalog_accounts_for_recent_conversation_activity(self):
         """Recent conversation files can make an older project newer."""
 

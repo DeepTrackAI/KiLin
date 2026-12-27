@@ -499,8 +499,8 @@ A tool package may also contain its own Python modules, `defaults.json`,
 `settings_info.json` and resources. Use relative imports for package-local
 code. The loader imports a user package in its own namespace, without
 adding its directory to `sys.path`, and uses source rather than cached
-bytecode. A package must consist of regular files and directories (no
-symlinks, except ignored cache files). Dependencies must already be
+bytecode. A package must consist of regular files and directories (no links
+or junctions, except ignored cache files). Dependencies must already be
 available in KíLín's Python environment. Do not import other plugins.
 
 Project types refer to tool IDs, not Python module paths. For example,

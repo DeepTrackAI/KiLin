@@ -25,8 +25,8 @@ Key Features
 
 - **Safe installation**
 
-    Reject invalid destinations, symbolic links, and conflicting resources;
-    preserve existing files instead of overwriting them.
+    Reject invalid destinations, links, junctions, and conflicting
+    resources; preserve existing files instead of overwriting them.
 
 - **Project-owned files**
 
@@ -80,7 +80,8 @@ import shutil
 from typing import Final
 
 from kilin._paths import (
-    is_linked, relative_posix_path, workspace_child_path,
+    is_linked, linked_folder_message, relative_posix_path,
+    workspace_child_path,
 )
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
@@ -300,12 +301,12 @@ def _safe_directory(path: Path) -> None:
     Raises
     ------
     ValueError
-        If a directory is a symbolic link or a non-directory path.
+        If the folder is a link or a junction, or the path is no folder.
 
     """
 
     if is_linked(path):
-        raise ValueError(f"Workspace directory cannot be a link: {path}")
+        raise ValueError(linked_folder_message(path))
     if path.exists() and not path.is_dir():
         raise ValueError(f"Workspace directory is not a folder: {path}")
     path.mkdir(exist_ok=True)
@@ -322,7 +323,7 @@ def ensure_project_folders(root: Path) -> None:
     Raises
     ------
     ValueError
-        If a managed folder is a symlink or not a directory.
+        If a managed folder is a link, a junction or no folder.
 
     Notes
     -----
@@ -440,7 +441,7 @@ def validate_project_sources(
                 "Project source must be the project's sources folder."
             )
     if is_linked(canonical):
-        raise ValueError(f"Project sources must not be a link: {canonical}")
+        raise ValueError(linked_folder_message(canonical))
     canonical = canonical.resolve(strict=True)
     if not canonical.is_dir():
         raise NotADirectoryError(f"Choose a source folder: {canonical}")

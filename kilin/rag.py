@@ -9969,9 +9969,8 @@ class RAGSession:
         Raises
         ------
         ValueError
-            If the resolved path leaves project logs, lacks the required
-            conversation_*.json naming, or fails the implemented folder-link
-            check.
+            If the path without its links leaves the project logs, or lacks
+            the required conversation_*.json naming.
 
         Notes
         -----
@@ -10010,8 +10009,6 @@ class RAGSession:
             raise ValueError(
                 "Conversation state must use conversation_<timestamp>.json."
             )
-        if candidate.parent.is_symlink():
-            raise ValueError("Conversation folder must not be a link.")
         candidate.parent.mkdir(parents=True, exist_ok=True)
         return candidate
 

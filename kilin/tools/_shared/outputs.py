@@ -101,6 +101,7 @@ import stat
 import tempfile
 from typing import Final, Iterator
 
+from kilin._paths import is_linked, linked_folder_message
 from kilin.chunking import Chunk, chunk_source_units
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources import extract_source_units, read_repository_files
@@ -167,15 +168,15 @@ def output_folder(project_root: Path) -> Path:
     Raises
     ------
     ValueError
-        If the outputs folder is a symbolic link or resolves elsewhere.
+        If the outputs folder is a link or a junction, or resolves elsewhere.
     OSError
         If the output folder cannot be created or inspected.
 
     """
 
     folder = Path(project_root) / OUTPUTS_FOLDER
-    if folder.is_symlink():
-        raise ValueError(f"Workspace output folder cannot be a link: {folder}")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     folder.mkdir(parents=True, exist_ok=True)
     if folder.resolve() != Path(project_root).resolve() / OUTPUTS_FOLDER:
         raise ValueError(f"Workspace output folder cannot be a link: {folder}")

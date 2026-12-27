@@ -244,7 +244,7 @@ class TestProjectWorkspace(ProjectFixture):
             first.root.symlink_to(target, target_is_directory=True)
         except (NotImplementedError, OSError):
             self.skipTest("Creating directory symlinks is unavailable")
-        with self.assertRaisesRegex(ValueError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
             project.synchronize_project_workspace(self.source, first.root)
         self.assertTrue((target / "source_snapshot.json").is_file())
 

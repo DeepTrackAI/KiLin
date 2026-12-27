@@ -126,7 +126,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
-from kilin._paths import is_linked
+from kilin._paths import is_linked, linked_folder_message
 from kilin._profile_file import (
     PROFILE_FILE, parse_profile, profile_text, read_profile, write_profile,
 )
@@ -1292,7 +1292,7 @@ def synchronize_project_workspace(
 
     requested = Path(project_directory).expanduser()
     if is_linked(requested):
-        raise ValueError("Managed workspace root must not be a symbolic link.")
+        raise ValueError(linked_folder_message(requested))
     project = open_project(project_directory)
     saved = read_mirror_manifest(project.root)
     source = Path(source_directory).expanduser().resolve(strict=True)
@@ -1747,8 +1747,8 @@ def _read_project(
 
     for name in CORE_PROJECT_FOLDERS:
         folder = root / name
-        if folder.is_symlink():
-            raise ValueError(f"Project folder must not be a link: {folder}")
+        if is_linked(folder):
+            raise ValueError(linked_folder_message(folder))
         if folder.exists() and not folder.is_dir():
             raise ValueError(f"Project folder must be a directory: {folder}")
     indexes = root / "indexes"
@@ -1786,8 +1786,8 @@ def delete_project(directory: str | Path) -> Path:
     FileNotFoundError
         If the folder or its profile.ini is missing.
     ValueError
-        If the folder or the ``.deleted`` folder is a link, or ``.deleted`` is
-        itself a project.
+        If the folder or the ``.deleted`` folder is a link or a junction, or
+        ``.deleted`` is itself a project.
     OSError
         If the folder cannot be created or the project cannot be moved.
 
@@ -1799,14 +1799,14 @@ def delete_project(directory: str | Path) -> Path:
     """
 
     given = Path(directory).expanduser()
-    if given.is_symlink():
-        raise ValueError(f"Project folder must not be a link: {given}")
+    if is_linked(given):
+        raise ValueError(linked_folder_message(given))
     root = given.resolve(strict=True)
     if not (root / "profile.ini").is_file():
         raise FileNotFoundError(f"Missing project profile: {root}")
     deleted = root.parent / DELETED_PROJECTS_FOLDER
-    if deleted.is_symlink():
-        raise ValueError(f"The deleted folder must not be a link: {deleted}")
+    if is_linked(deleted):
+        raise ValueError(linked_folder_message(deleted))
     if (deleted / "profile.ini").exists():
         raise ValueError(f"{deleted} is a project, so nothing is moved there.")
     deleted.mkdir(exist_ok=True)

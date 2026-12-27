@@ -123,9 +123,11 @@ something is missing or a download runs.
 A chosen projects folder that is missing or not mounted is skipped with a
 note, and setup asks again. Changing the folder restarts the engine, so it is
 offered only on the start screen. Existing projects are never moved, and KíLín
-does not search other locations. The operating system, iCloud, OneDrive or
-another service may synchronize the folder; choose one that is not
-synchronized for sensitive data.
+does not search other locations. A project folder that is a link or a Windows
+junction is not listed, and a project with a linked folder inside does not
+open: put the real folder in its place, or choose a projects folder on the
+other drive. The operating system, iCloud, OneDrive or another service may
+synchronize the folder; choose one that is not synchronized for sensitive data.
 
 ## A new project and its sources
 

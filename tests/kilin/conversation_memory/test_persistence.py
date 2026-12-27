@@ -107,7 +107,7 @@ class TestMemoryIndexFile(unittest.TestCase):
             folder.symlink_to(elsewhere, target_is_directory=True)
         except (NotImplementedError, OSError) as error:
             self.skipTest(f"Symbolic links are not available: {error}")
-        refused("directory is invalid")
+        refused("must not be a link")
         folder.unlink()
         folder.mkdir()
         self.path.symlink_to(elsewhere / "index.json")

@@ -76,7 +76,7 @@ class TestSharedOutputs(unittest.TestCase):
                 linked.symlink_to(elsewhere, target_is_directory=True)
             except (NotImplementedError, OSError):
                 self.skipTest("Symbolic links are unavailable")
-            with self.assertRaisesRegex(ValueError, "cannot be a link"):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
                 output_folder(root)
             self.assertEqual(list(elsewhere.iterdir()), [])
 

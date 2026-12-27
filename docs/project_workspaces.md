@@ -83,6 +83,18 @@ rejected in both the core and GUI. The physical `sources/` entry must exist
 as a real directory: files, symbolic links, and junctions are rejected.
 Opening and validation never move, rename or delete anything.
 
+### Links instead of folders
+
+The folders of a project are real folders. KíLín does not follow a symbolic
+link or a Windows junction in the place of `sources/`, `indexes/`, `logs/`,
+`memory/`, `outputs/` or `templates/`, or of a folder in them: what it saves,
+moves or deletes there would be outside of the project. It names the folder
+and changes nothing. A project folder that is itself a link is not in the
+app's list of projects, and is not deleted.
+
+Put the real folder in its place. To keep projects on another drive, choose a
+projects folder there.
+
 ### Selected sources and authorized reads
 
 A project tool's source-data access is limited to files **selected into the
@@ -476,7 +488,7 @@ source folders for **new eligible files**, including files in newly created
 subfolders. It reports workspace-relative paths in four categories: `added`,
 `changed`, `deleted`, and `edited`. Empty folders and folders with no eligible
 files do not create additions. New-file discovery uses the saved project's
-file-extension, protected-name, symlink, file-size, and source-format
+file-extension, protected-name, link, file-size, and source-format
 selection policies.
 
 Matching size and nanosecond modification time are treated as unchanged; this

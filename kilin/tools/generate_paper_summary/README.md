@@ -193,7 +193,7 @@ A new project gets the shipped template that each of its intents names, and
 with `choose` all of them and the guide. A template that is not shipped is not
 installed: write the file yourself. Opening a project never replaces, restores
 or deletes its templates, and a missing one is reported, not read from the
-package. Symbolic links are not accepted. See
+package. Links and Windows junctions are not accepted. See
 [Tool resource contract](../../../docs/project_workspaces.md#tool-resource-contract).
 
 ## Settings

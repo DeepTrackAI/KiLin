@@ -63,6 +63,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._paths import is_linked, linked_folder_message
 from kilin.answering import strip_thinking
 from kilin.conversation_format import (
     conversation_state,
@@ -209,14 +210,14 @@ def _manifest(root: Path) -> tuple[tuple[str, int, int], ...]:
     Raises
     ------
     ValueError
-        If the conversation folder or a file is a symbolic link, the folder
-        is not a directory, or a file is too large.
+        If the conversation folder or a file is linked, the folder is not a
+        directory, or a file is too large.
 
     """
 
     folder = root / "logs" / "traces"
-    if folder.is_symlink():
-        raise ValueError("The conversation folder must not be a link.")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     if not folder.exists():
         return ()
     if not folder.is_dir():

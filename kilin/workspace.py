@@ -153,8 +153,8 @@ import unicodedata
 
 from kilin._json import unique_keys
 from kilin._paths import (
-    is_linked, portable_path_identity, relative_posix_path,
-    workspace_child_path,
+    is_linked, linked_folder_message, portable_path_identity,
+    relative_posix_path, workspace_child_path,
 )
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
@@ -735,7 +735,7 @@ def _chosen_source(value: str | Path, workspace: Path | None) -> Path:
 
     source = Path(value).expanduser()
     if is_linked(source):
-        raise ValueError(f"Do not add a symbolic link: {source}")
+        raise ValueError(f"Do not add a link or a junction: {source}")
     source = source.resolve(strict=True)
     if not source.is_file() and not source.is_dir():
         raise ValueError(f"Choose a regular file or folder: {source}")
@@ -1425,8 +1425,8 @@ def _copy_file(
     Raises
     ------
     ValueError
-        If the destination or one of its parents is a symbolic link, or an
-        existing destination is not a regular file.
+        If the destination or one of its parents is a link or a junction, or
+        an existing destination is not a regular file.
     OSError
         If creating directories, copying metadata/content, or replacing the
         target fails.
@@ -1442,10 +1442,11 @@ def _copy_file(
     """
 
     if is_linked(destination):
-        raise ValueError(f"Do not copy through a symbolic link: {destination}")
+        raise ValueError(
+            f"Do not copy through a link or a junction: {destination}")
     for parent in destination.parents:
         if is_linked(parent):
-            raise ValueError(f"Do not copy through a symbolic link: {parent}")
+            raise ValueError(linked_folder_message(parent))
     if destination.exists():
         if not destination.is_file():
             raise ValueError(
@@ -1672,7 +1673,7 @@ def _validate_import_paths(
             parent /= component
     for parent, selected in children.items():
         if is_linked(parent):
-            raise ValueError(f"Do not copy through a symbolic link: {parent}")
+            raise ValueError(linked_folder_message(parent))
         if not parent.exists():
             continue
         if not parent.is_dir():
@@ -1690,7 +1691,8 @@ def _validate_import_paths(
     for relative in paths:
         target = root / relative
         if is_linked(target):
-            raise ValueError(f"Do not copy through a symbolic link: {target}")
+            raise ValueError(
+                f"Do not copy through a link or a junction: {target}")
         if target.exists() and not target.is_file():
             raise ValueError(
                 f"Snapshot destination is not a regular file: {target}"
