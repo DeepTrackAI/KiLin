@@ -64,7 +64,7 @@ interface or the documented engine methods to open a project.
 from __future__ import annotations
 
 from configparser import Error as ConfigError
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
 import json
@@ -75,9 +75,10 @@ import re
 import sys
 from threading import Event, Lock, Thread
 from time import perf_counter
-from typing import Callable, Final
+from typing import Callable, Final, TypeAlias
 from uuid import uuid4
 
+from kilin._conversation_values import ConversationValues
 from kilin._evidence_provenance import _source_location
 from kilin._model_completion import GenerationCancelled
 from kilin._paths import is_linked
@@ -181,10 +182,6 @@ from kilin.project_files import (
     remove_project_files,
     replace_project_file,
 )
-from kilin.conversation_format import (
-    conversation_state,
-    read_conversation_json,
-)
 from kilin.conversation_memory.feedback import (
     FeedbackSnapshot, FeedbackStore,
 )
@@ -268,6 +265,8 @@ _INDEXING_SETTINGS: Final[frozenset[str]] = frozenset(
 )
 EventSink = Callable[[dict[str, object]], None]
 _WORDS: Final = MESSAGES.chats
+# Identity of a turn, tokens that the models read, and tokens they wrote.
+_AnswerTokens: TypeAlias = tuple[str, int, int]
 
 
 class _AnswerStream:
@@ -350,6 +349,38 @@ def _answer_settings_payload(profile: ProjectProfile) -> dict[str, object]:
         "max_new_tokens": profile.max_new_tokens,
         "seed": _seed_text(profile.seed),
     }
+
+
+def _answer_tokens(
+    turns: Iterable[tuple[str, object]],
+) -> tuple[_AnswerTokens, ...]:
+    """Take the tokens of every answer that has valid counts.
+
+    Parameters
+    ----------
+    turns: Iterable[tuple[str, object]]
+        Identity and parameters of each turn.
+
+    Returns
+    -------
+    tuple[_AnswerTokens, ...]
+        Identity and tokens of the answers, in the same order.
+
+    """
+
+    answers = []
+    for turn_uuid, parameters in turns:
+        usage = (
+            parameters.get("usage") if isinstance(parameters, dict) else None
+        )
+        if not isinstance(usage, dict):
+            continue
+        read, written = (
+            usage.get("input_tokens"), usage.get("output_tokens")
+        )
+        if all(type(count) is int and count >= 0 for count in (read, written)):
+            answers.append((turn_uuid, read, written))
+    return tuple(answers)
 
 
 def _seed_text(seed: int | None) -> str | None:
@@ -583,6 +614,12 @@ class ChatEngine:
         self.session: RAGSession | None = None
         self.conversation_store: ConversationStore | None = None
         self.active_conversation: ConversationInfo | None = None
+        self._saved_tokens = ConversationValues(
+            lambda path, state: _answer_tokens(
+                (turn["conversation_turn_uuid"], turn["parameters"])
+                for turn in state.get("turns", [])
+            )
+        )
 
     @property
     def active_trace(self) -> TraceSink:
@@ -4897,62 +4934,52 @@ class ChatEngine:
 
         """
 
-        def add(total: dict[str, int], parameters: object) -> bool:
-            """Accumulate token counts and answer count from a usage record.
+        def add_up(answers: Collection[_AnswerTokens]) -> dict[str, int]:
+            """Add up the tokens of answers.
 
             Parameters
             ----------
-            total: dict[str, int]
-                Mutable token counters accumulated across records.
-            parameters: object
-                Model usage record, expected to contain a usage dictionary.
+            answers: Collection[_AnswerTokens]
+                Answers as from ``_answer_tokens``.
 
             Returns
             -------
-            bool
-                True when a complete valid usage record was accumulated.
+            dict[str, int]
+                ``input_tokens``, ``output_tokens``, and ``answers``.
 
             """
 
-            usage = (
-                parameters.get("usage")
-                if isinstance(parameters, dict)
-                else None
-            )
-            if isinstance(usage, dict):
-                counts = [usage.get(key) for key in (
-                    "input_tokens", "output_tokens",
-                )]
-                if any(type(value) is not int or value < 0
-                       for value in counts):
-                    return False
-                total["input_tokens"] += counts[0]
-                total["output_tokens"] += counts[1]
-                total["answers"] += 1
-                return True
-            return False
+            return {
+                "input_tokens": sum(read for _, read, _ in answers),
+                "output_tokens": sum(written for _, _, written in answers),
+                "answers": len(answers),
+            }
 
-        empty = {"input_tokens": 0, "output_tokens": 0, "answers": 0}
-        chat = dict(empty)
-        project = dict(empty)
-        if self.session is None:
-            return {"chat": chat, "project": project}
-        for turn in self.session.turns:
-            add(chat, getattr(turn, "parameters", None))
-        seen: set[str] = set()
-        traces = self.session.project.root / "logs" / "traces"
-        for path in sorted(traces.rglob("conversation_*.json")):
-            try:
-                state = conversation_state(
-                    read_conversation_json(path.read_text(encoding="utf-8"))
-                )
-            except (OSError, ValueError):
-                continue  # An unreadable file is left out of the total.
-            for turn in state.get("turns", []):
-                key = turn["conversation_turn_uuid"]
-                if key not in seen and add(project, turn["parameters"]):
-                    seen.add(key)
-        return {"chat": chat, "project": project}
+        session = self.session
+        if session is None:
+            return {"chat": add_up(()), "project": add_up(())}
+        own = _answer_tokens(
+            (getattr(turn, "conversation_turn_uuid", ""),
+             getattr(turn, "parameters", None))
+            for turn in session.turns
+        )
+        traces = session.project.root / "logs" / "traces"
+        paths = sorted(traces.rglob("conversation_*.json"))
+        self._saved_tokens.keep(paths)
+        answers: dict[str, _AnswerTokens] = {}
+        for path in paths:
+            if path == getattr(session, "conversation_path", None):
+                # The file of the open chat changes with every answer, and
+                # the session has the same turns.
+                saved = own
+            else:
+                try:
+                    saved = self._saved_tokens.read(path)
+                except (OSError, ValueError):
+                    continue  # An unreadable file is left out of the total.
+            for answer in saved:
+                answers.setdefault(answer[0], answer)
+        return {"chat": add_up(own), "project": add_up(answers.values())}
 
     def _wait_for_choice(
         self, kind: str, message: str

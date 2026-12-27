@@ -4,10 +4,13 @@
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import os
 import unittest
 from unittest.mock import patch
 
-from kilin.conversations import ConversationStore
+from kilin import _conversation_values
+from kilin.conversation_format import read_conversation_json
+from kilin.conversations import ConversationInfo, ConversationStore
 from tests.kilin._conversation_support import save_turns, saved_turn
 from tests.kilin.gui._engine_support import EngineRecordingFixture
 
@@ -96,6 +99,47 @@ class TestChats(EngineRecordingFixture):
             "chat": {"input_tokens": 120, "output_tokens": 12, "answers": 2},
             "project": {
                 "input_tokens": 123, "output_tokens": 16, "answers": 3}})
+
+    def test_only_changed_chats_are_read_for_the_tokens(self) -> None:
+        """Do not read the whole project after every answer."""
+        store = self.engine.conversation_store
+        chats = [store.create() for _ in range(3)]
+
+        def save(chat: ConversationInfo, answers: int) -> None:
+            """Give a chat new answers, a long time ago."""
+            save_turns(store, chat, [
+                saved_turn(parameters={"usage": {
+                    "input_tokens": 100, "output_tokens": 10}})
+                for _ in range(answers)])
+            os.utime(store.state_path(chat), ns=(0, 0))
+
+        for chat in chats:
+            save(chat, 1)
+        read = []
+
+        def note(text: str) -> dict[str, object]:
+            """Count the files that are read."""
+            read.append(text)
+            return read_conversation_json(text)
+
+        with patch.object(_conversation_values, "read_conversation_json",
+                          side_effect=note):
+            self._ask("What is RFE?")
+            answered = [event for event in self.events
+                        if event["event"] == "answered"][-1]
+            self.assertEqual(answered["usage"]["project"]["answers"], 4)
+            # The open chat is not read: the session has its turns.
+            self.assertEqual(len(read), 3)
+            self._ask("And why?")
+            self.assertEqual(len(read), 3)
+            save(chats[1], 2)
+            store.state_path(chats[0]).unlink()
+            totals = self.engine._usage_totals()
+            self.assertEqual(len(read), 4)
+        self.assertEqual(totals["chat"]["answers"], 2)
+        self.assertEqual(totals["project"]["answers"], 5)
+        # Nothing is kept of a file that is gone.
+        self.assertEqual(len(self.engine._saved_tokens._values), 2)
 
 
 if __name__ == "__main__":
