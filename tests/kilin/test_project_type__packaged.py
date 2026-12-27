@@ -212,6 +212,10 @@ class TestPackagedProjectTypes(unittest.TestCase):
     def test_descriptions_name_intents_of_their_own_type(self) -> None:
         """The router reads "(fact_finding)" as the intent to take instead."""
 
+        # Literature has no paper_summary. But with research_briefing, the
+        # right name, the router gives some ordinary questions to a tool.
+        # Before this text changes, try the new one with the real router.
+        known = {("literature", "report_generation"): {"paper_summary"}}
         count = 0
         for type_id, definition in load_project_types().items():
             for intent_id, intent in definition.intents.items():
@@ -222,7 +226,10 @@ class TestPackagedProjectTypes(unittest.TestCase):
                     r"(?<![\w/])[a-z]+(?:_[a-z]+)+(?![\w/])", text))
                 count += len(names)
                 with self.subTest(type_id=type_id, intent_id=intent_id):
-                    self.assertEqual(names - set(definition.intents), set())
+                    self.assertEqual(
+                        names - set(definition.intents),
+                        known.get((type_id, intent_id), set()),
+                    )
         self.assertGreater(count, 20)
 
     def test_packaged_conversation_memory_defaults(self) -> None:

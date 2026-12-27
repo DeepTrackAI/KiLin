@@ -458,7 +458,7 @@
       }
     },
     "report_generation": {
-      "description": "Write a structured report or overview of a topic across the documents ('write an overview of how the papers measure stress'). Not for turning one paper into a briefing (research_briefing).",
+      "description": "Write a structured report or overview of a topic across the documents ('write an overview of how the papers measure stress'). Not for turning one paper into a briefing (paper_summary).",
       "system_prompt": "Synthesize the documented findings into a coherent report.",
       "answer_guidance": "Use short headings and up to about 600 words unless the question asks for a different length.",
       "history": {
