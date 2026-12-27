@@ -73,12 +73,14 @@ class TestTextOfCells(unittest.TestCase):
                     words_text(_word(*word) for word in words), text)
 
     def test_lines_of_a_cell(self) -> None:
-        first = [_word("dose-", 0)]
-        self.assertEqual(
-            cell_text([first, [_word("response", 0)], [_word("curve", 0)]]),
-            "dose-response curve",
-        )
-        self.assertEqual(cell_text([]), "")
+        for lines_of_print, text in (
+            ((), ""), (("", "Dye"), "Dye"), (("0.1–", "0.3"), "0.1–0.3"),
+            (("dose-", "response", "curve"), "dose-response curve"),
+            (("warm –", "or cold"), "warm – or cold"),
+            (("-", "not measured"), "- not measured"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(cell_text(lines_of_print), text)
 
     def test_numbers(self) -> None:
         for text in ("7", "-0.35", "<0.001**", "69.4(9.0)", "12/34"):
@@ -240,6 +242,55 @@ class TestRows(unittest.TestCase):
             ("Blue dye of the sky", "3.75", "4.50"),
             ("Green dye", "5.25", "6.50"),
         ]))
+
+    def test_rows_of_a_group_between_two_lines(self) -> None:
+        """Take "–" for a minus if the other cells have new numbers too."""
+
+        rows = [("Dye", "Room", "Change", "Error", "Ratio", "P")]
+        for number, name in enumerate(("Red", "Blue", "Green"), 1):
+            rows += [
+                (name, "warm", f"0.{number}5", f"0.0{number}", "3.45", "0.01"),
+                ("", "cold", f"–0.{number}2", f"0.2{number}", "–1.25", "0.15"),
+            ]
+        table, = tables_of(
+            [CAPTION, *set_rows(rows, lefts=(72, 130, 200, 270, 340, 410))],
+            lines(706, 684, 652, 620, 588),
+        )
+        self.assertEqual(table, written(rows))
+
+    def test_intervals_below_their_values(self) -> None:
+        printed, rows = [ROWS[0]], [ROWS[0]]
+        for name, low, high in ROWS[1:]:
+            printed += [
+                (name, low, high), ("", "(1.15,", "[2.40–"),
+                ("", "8.35)", "8.60]"),
+            ]
+            rows.append((name, f"{low} (1.15, 8.35)", f"{high} [2.40–8.60]"))
+        table, = tables_of(
+            [CAPTION, *set_rows(printed, step=12)], lines(706, 684, 575))
+        self.assertEqual(table, written(rows))
+        # A name with a bracket is another row.
+        rows = [("Dye", "Tracer", "Dose")]
+        for number, (name, dose, _) in enumerate(ROWS[1:]):
+            rows += [(name, f"[11C]P9{number}", dose),
+                     ("", f"[18F]T8{number}", "")]
+        table, = tables_of(
+            [CAPTION, *set_rows(rows, step=12)], lines(706, 684, 610))
+        self.assertEqual(table, written(rows))
+
+    def test_a_value_that_goes_on_in_the_next_line(self) -> None:
+        rows = [ROWS[0], *((name, f"{low} (0.01–", f"{high} (0.02–")
+                           for name, low, high in ROWS[1:])]
+        ends = ("", "0.95)", "0.97)")
+        table, = tables_of(
+            [CAPTION, *set_rows([
+                rows[0], rows[1], ends, rows[2], ends, rows[3], ends,
+            ])], lines(706, 684, 652, 620, 588),
+        )
+        self.assertEqual(table, written([ROWS[0], *(
+            (name, f"{low} (0.01–0.95)", f"{high} (0.02–0.97)")
+            for name, low, high in ROWS[1:]
+        )]))
 
     def test_last_row_goes_on_in_further_lines(self) -> None:
         printed = [(0, ROWS[0]), (4, ("Red dye", "1.25", "It was dark in"))]

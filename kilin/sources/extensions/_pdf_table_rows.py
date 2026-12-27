@@ -73,9 +73,14 @@ _DECIMAL: Final[re.Pattern[str]] = re.compile(
 _IN_BRACKETS: Final[re.Pattern[str]] = re.compile(r"\([^()]*\d[^()]*\)")
 _LONGEST_NUMBER: Final[int] = 24
 _DIGITS_OF_NUMBER: Final[float] = 0.3
+# A word or a range that goes on in the next line without a space.
+_DIVIDED: Final[re.Pattern[str]] = re.compile(r"\S[-–]$")
 # The text of a cell goes on in the next line if it ends or begins so.
 _OPEN_ENDS: Final[tuple[str, ...]] = ("–", "-", "−", "±", ",", "(", "to")
-_BEGINS_INSIDE: Final[str] = "([±–"
+# "[11C]PiB" is a name, not the interval of a value.
+_BEGINS_INSIDE: Final[re.Pattern[str]] = re.compile(
+    r"[(±]|\[(?![^\]]*\]\w)"
+)
 
 # What is no table. The parts are those of its words, lines and width.
 _FEWEST_WORDS: Final[int] = 6
@@ -245,25 +250,26 @@ def words_text(words: Iterable[Word]) -> str:
     return text
 
 
-def cell_text(lines: Iterable[Line]) -> str:
-    """Write the text of a cell on one line.
+def cell_text(lines: Iterable[str]) -> str:
+    """Write the text of a cell or a heading on one line.
 
     Parameters
     ----------
-    lines: Iterable[list[Word]]
+    lines: Iterable[str]
         Its lines of print.
 
     Returns
     -------
     str
-        The text. A "-" at the end of a line stays, without a space.
+        The text. No space is added after a "-" or "–" that ends a line, as in
+        "dose-response" or "0.1–0.3".
 
     """
 
     text = ""
-    for line in lines:
-        added = words_text(line)
-        text += added if not text or text.endswith("-") else f" {added}"
+    for line in filter(None, lines):
+        gap = "" if not text or _DIVIDED.search(text) else " "
+        text = f"{text}{gap}{line}"
     return text
 
 
@@ -817,7 +823,7 @@ class _Rows:
                     if words:
                         cell.append(words)
                 before = [
-                    old or new for old, new in zip(before, line.cells)
+                    [*old, *new] for old, new in zip(before, line.cells)
                 ]
             else:
                 rows.append([[words] if words else [] for words in line.cells])
@@ -831,7 +837,9 @@ class _Rows:
             1, _MOST_DOUBLED * len(numbers)
         ):
             raise MixedCellsError("several numbers in a cell")
-        return [[cell_text(cell) for cell in row] for row in rows]
+        return [
+            [cell_text(map(words_text, cell)) for cell in row] for row in rows
+        ]
 
     def _goes_on(self, index: int, before: Cells, left: float) -> bool:
         """Tell whether a line goes on with the row above it.
@@ -841,7 +849,7 @@ class _Rows:
         index: int
             Position of the line.
         before: list[list[Word]]
-            The cells of this row so far; only the first line of each.
+            The cells of this row so far.
         left: float
             Where its name begins.
 
@@ -864,19 +872,21 @@ class _Rows:
             column for column in both if column
             and is_number(line.cells[column]) and is_number(before[column])
         ]
+        # How the numbers begin that do not go on with a value above them.
+        begins = [
+            line.cells[column][0].text[0] for column in numbers
+            if _is_whole(before[column])
+            and not _BEGINS_INSIDE.match(words_text(line.cells[column]))
+        ]
         if self.ruled and line.part not in self.several:
             # A printed line ends each row. Without it, only a new name that
-            # stands apart, or new numbers in most cells begin another one.
-            new = sum(
-                _is_whole(before[column])
-                and line.cells[column][0].text[0] not in _BEGINS_INSIDE
-                for column in numbers
-            )
-            values = sum(column > 0 for column in both)
+            # stands apart, or new numbers in most cells begin another one. A
+            # "–" is a minus, or stands inside of a range such as "0.1–0.3".
             return not (name and self._is_far(index)) and not (
-                new >= 2 and new > 0.5 * values
+                len(begins) - begins.count("–") >= 2
+                and len(begins) > 0.5 * sum(column > 0 for column in both)
             )
-        if self._is_far(index) or not both or numbers:
+        if self._is_far(index) or not both or begins:
             return False
         indented = self._is_indented(line, left)
         fresh = any(
@@ -1020,7 +1030,7 @@ class _Header:
                     )
                     shown[-1][column] = len(wide) > 1
         self._widen(texts, shown)
-        return [" ".join(filter(None, column)) for column in zip(*texts)]
+        return [cell_text(column) for column in zip(*texts)]
 
     def _between_walls(self, words: Line, height: float) -> list[int]:
         """Find the columns of a heading that stands between vertical lines.
