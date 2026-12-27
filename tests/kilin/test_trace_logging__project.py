@@ -13,6 +13,7 @@ import warnings
 
 from kilin import trace_logging
 from kilin.trace_logging import (
+    _project_trace_logger,
     TRACE_EVENT_ANSWER_ACTIVITY,
     TRACE_EVENT_PROGRESS_UPDATED,
     TraceConfig,
@@ -290,8 +291,6 @@ class TestProjectTraceLogger(unittest.TestCase):
 
         cases = (
             ("conversation.json", "conversation.json"),
-            ("custom.json", "new.json"),
-            ("conversation_old.JSON", "conversation_new.json"),
             ("archived/custom.JSON", "conversation_new.json"),
         )
         for number, (original, target) in enumerate(cases):
@@ -349,6 +348,45 @@ class TestProjectTraceLogger(unittest.TestCase):
                         self.assertEqual(path.read_bytes(), before)
                         if original != target:
                             self.assertFalse(output.exists())
+
+    def test_each_scope_has_its_own_file(self):
+        """Refuse a wrong scope, place or state before a file exists."""
+
+        for name, scope, message in (
+            ("project.json", "conversation", "requires project scope"),
+            ("other.json", "project", "logs/traces/project.json"),
+            ("other.json", "session", "conversation or project"),
+        ):
+            with self.subTest(name=name, scope=scope):
+                with self.assertRaisesRegex(ValueError, message):
+                    self._logger(name, scope)
+        with self.assertRaisesRegex(ValueError, "logs/traces/project.json"):
+            _project_trace_logger(TraceConfig(
+                enabled=True, output_path=self.directory / "other.json",
+            ), self.root)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_a_project_trace_has_no_conversation(self):
+        """Refuse turns there, and every state after the logger is closed."""
+
+        project = self._logger("project.json", "project")
+        with self.assertRaisesRegex(ValueError, "conversation state"):
+            project.update_conversation({"turns": []})
+        with self.assertRaisesRegex(ValueError, "reset conversations"):
+            project.reset_conversation_state()
+        project.close()
+        chat = self._logger("conversation_a.json")
+        for value in (None, [("turns", [])], "turns"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "mappings"):
+                    chat.update_conversation(value)
+        chat.close()
+        for call in (
+            chat.reset_conversation_state,
+            lambda: chat.update_conversation({"turns": []}),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                call()
 
 
 if __name__ == "__main__":

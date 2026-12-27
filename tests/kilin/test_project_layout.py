@@ -28,11 +28,12 @@ from kilin.project import (
     synchronize_project_workspace,
 )
 from kilin.project_layout import (
-    ProjectLayout,
     ensure_project_folders,
     install_project_resources,
     plan_project_layout,
+    ProjectLayout,
     source_scan_exclusions,
+    validate_project_sources,
 )
 from kilin.tools.generate_paper_summary import (
     SummarySettings,
@@ -612,6 +613,67 @@ class TestProjectLayout(unittest.TestCase):
         )
         self.assertTrue(generated.is_file())
         self.assertFalse((root / "outputs/user.md").exists())
+
+    def test_resources_need_a_place_of_their_own(self) -> None:
+        """Refuse no name, the folder of another tool, and a file as folder."""
+
+        source = SHIPPED_TEMPLATES_DIR / "research_briefing.md"
+        for destinations, message in (
+            (("",), "relative destination"),
+            ((None,), "relative destination"),
+            (("templates/project_summary/report.md",),
+             "templates/generate_paper_summary/"),
+            (("guides/style", "guides/style/colors.md"), "Conflicting"),
+            (("guides/style.md", "Guides/other.md"), "Conflicting"),
+        ):
+            with self.subTest(destinations=destinations):
+                with self.assertRaisesRegex(ValueError, message):
+                    self._fake_plan(*(
+                        WorkspaceResource(source, destination)
+                        for destination in destinations
+                    ))
+
+    def test_a_file_in_place_of_a_folder_is_kept(self) -> None:
+        """Neither replace it nor write below it."""
+
+        root = self._project("code")
+        (root / "outputs").rmdir()
+        (root / "outputs").write_text("mine", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "not a folder"):
+            ensure_project_folders(root)
+        self.assertEqual((root / "outputs").read_text("utf-8"), "mine")
+        with self.assertRaisesRegex(NotADirectoryError, "project folder"):
+            validate_project_sources(root / "outputs")
+
+    def test_a_folder_in_place_of_a_resource_is_an_error(self) -> None:
+        """Look again if the name is taken while the file is copied."""
+
+        root = self._project("code")
+        source = SHIPPED_TEMPLATES_DIR / "research_briefing.md"
+        layout = self._fake_plan(WorkspaceResource(source, "styles/own.md"))
+        target = root / "styles" / "own.md"
+        target.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "is not a file"):
+            install_project_resources(root, layout)
+        target.rmdir()
+        opened = Path.open
+
+        def taken(path, mode="r", *args, **kwargs):
+            if path == target and mode == "xb":
+                make()
+            return opened(path, mode, *args, **kwargs)
+
+        for name, make in (("folder", target.mkdir),
+                           ("file", lambda: target.write_text("mine"))):
+            with self.subTest(name), patch.object(Path, "open", taken):
+                if name == "folder":
+                    # Windows says "permission denied", not "file exists".
+                    with self.assertRaises((ValueError, PermissionError)):
+                        install_project_resources(root, layout)
+                    target.rmdir()
+                else:
+                    install_project_resources(root, layout)
+                    self.assertEqual(target.read_text(), "mine")
 
 
 if __name__ == "__main__":

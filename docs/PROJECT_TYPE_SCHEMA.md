@@ -25,6 +25,36 @@ The runtime parser, not a second schema implementation, is authoritative:
 see [project_type.py](../kilin/project_type.py). Schema generation is
 independent of the Python tool API and the application version.
 
+## What a definition consists of
+
+```text
+literature.json                  the file name is the ID of the type
+│
+├─ which type it is              schema_version, version, display_name,
+│                                description
+├─ which files it reads          extensions, max_file_bytes,
+│                                source_organization
+├─ how they are indexed          capabilities, retrieval_instruction
+├─ what every answer is told     system_prompt, conditional_prompts,
+│                                answer_guidance, conditional_answer_guidance
+├─ what counts from earlier      history, conversation_memory
+├─ how a new project starts      generation
+├─ what an empty chat shows      welcome_prompts, welcome_templates,
+│                                suggestions, suggestion_templates
+└─ intents                       one for each kind of question
+   ├─ question_answering         answers with the project's documents
+   │  ├─ when it is chosen       description, shortcuts, cues, requires,
+   │  │                          needs_text; default_intent if none fits
+   │  ├─ what it reads           retrieval, history, memory
+   │  └─ what it is told         system_prompt, answer_guidance, thinking …
+   └─ reference_check            leaves the answer to a tool
+      ├─ when it is chosen       the same fields
+      └─ tool                    its name, and settings that differ
+```
+
+An intent inherits what it does not set. The tables below have every field
+with its accepted values and defaults.
+
 ## Required project-wide fields
 
 | Field | Accepted value |
@@ -64,10 +94,6 @@ retrieval. The memory object accepts exactly:
 | `max_hits` | Integer 1–20; maximum distinct retrieved conversation turns, each with up to two eligible messages within `max_tokens`. |
 | `max_tokens` | Integer 128–20000. |
 
-Generation 2 (beta 3) counts conversation turns rather than individual
-messages for `max_hits`. A generation-1 definition must be deliberately
-reviewed and updated before use; it is not silently reinterpreted.
-
 ## Optional project-wide fields
 
 | Field | Accepted values and defaults |
@@ -98,8 +124,7 @@ capture the accepted vocabulary and exact type identity in the
 [semantic source manifest](source_manifest.md); later changes to installed
 defaults require explicit adoption. Deterministic discovery executes under
 accepted settings. [Source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
-resolve accepted declarations without I/O; ranking integration remains
-subsequent work.
+resolve accepted declarations for each search.
 
 If the object is omitted, the neutral default is the single role
 `unassigned`, the two generic relations, and no automatic rules. If supplied,
@@ -308,8 +333,7 @@ require documentary support. The no-evidence condition does not grant
 permission to invent facts or override role-specific restrictions in
 Literature, Reviewing, Code or Writing.
 
-Older custom type definitions without the field retain their previous
-conditional behavior; schema version 2 is unchanged. The conditions add
+A type without the field has no conditions. The conditions add
 no model requests. System conditions operate only for direct answers and
 tools that supply call-local evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
 
@@ -344,8 +368,8 @@ disable both maps. Grounded writing uses guidance for separate Evidence
 notes. When an intent replaces the citation text, show the notation, for
 example "[1]", in its `evidence_available` guidance. That text is sent only
 with evidence, and without the notation a model may name its sources in
-words instead of citing them. Tool-specific synthesis still uses its existing system-condition
-and ordinary guidance contracts; this field does not change tool prompts.
+words instead of citing them. Tools use the system conditions and the ordinary
+guidance; this field does not reach their prompts.
 
 ### Retrieval object
 
@@ -393,8 +417,7 @@ reviewing ordinary search intents declare `supplement_to` and the generic
 intents of the other bundled types declare `attached_to`, their only
 dependency. A dependent file is not an independent candidate, so without its
 relation it is searched only when the question names it. Other intents default
-to empty arrays. These
-are validated configuration; ordinary search now expands the allowed
+to empty arrays. Ordinary search expands the allowed
 one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its
 selected supplement, but `related_lookup: ["bibliography_for"]` does not

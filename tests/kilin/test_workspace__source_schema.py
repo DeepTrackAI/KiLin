@@ -130,7 +130,7 @@ class TestSourceOwnershipSchema(unittest.TestCase):
                 target = payload if container == "manifest" else (
                     payload["sources"][0]
                 )
-                target["legacy"] = True
+                target["unknown"] = True
                 self._save(payload)
                 self._reject_at_boundaries("workspace source")
 
@@ -666,6 +666,90 @@ class TestSourceOwnershipSchema(unittest.TestCase):
         }]
         self._save(payload)
         self._reject_at_boundaries("version file")
+
+    def test_invalid_version_records_are_rejected(self) -> None:
+        """A version has a file, a path of its own and a digest."""
+
+        version = {
+            "file": "a.py", "path": ".kilin_versions/inputs/a__v0001.py",
+            "sha256": "a" * 64,
+        }
+        for versions in (
+            {}, "a.py", [None], [{"file": "a.py"}],
+            [{**version, "unknown": True}],
+            [{**version, "file": None}],
+            [{**version, "path": None}],
+            [{**version, "path": ".kilin_versions/other/a.py"}],
+            [version, version],
+            [{**version, "sha256": None}],
+            [{**version, "sha256": "a" * 63}],
+            [{**version, "sha256": "A" * 64}],
+        ):
+            with self.subTest(versions=versions):
+                payload = deepcopy(self.valid)
+                payload["sources"][0]["versions"] = versions
+                self._save(payload)
+                self._reject_at_boundaries("workspace source version")
+
+    def test_wrong_documents_are_rejected(self) -> None:
+        """The file is one object with a version and a list of sources."""
+
+        for text, message in (
+            ("{broken", "property name"),
+            ("[]", "format version"), ("{}", "format version"),
+            ('{"version": 2}', "source list"),
+            ('{"version": 2, "sources": null}', "source list"),
+            ('{"version": 2, "sources": {}}', "source list"),
+            ('{"version": 2, "sources": [null]}', "source entry"),
+            ('{"version": 2, "sources": [4]}', "source entry"),
+        ):
+            with self.subTest(text=text):
+                self.manifest.write_text(text, encoding="utf-8")
+                self._reject_at_boundaries(message)
+
+    def test_wrong_values_of_a_source_are_rejected(self) -> None:
+        """No operation corrects a value or takes it for another one."""
+
+        stamp = {"size": 1, "mtime_ns": 1}
+        for field, message, values in (
+            ("original", "source entry", (5, None, "", " ", "/a\0b")),
+            ("name", "source entry", (5, None)),
+            ("name", "source name", (
+                "", ".", "..", "../outside", "sub/a.py", "sub\\a.py",
+                "C:a.py", "a\0b", ".kilin_versions",
+            )),
+            ("files", "files inventory", (
+                "a.py", None, [4], [""], ["."], ["./a.py"], ["/a.py"],
+                ["../a.py"], ["sub/../../a.py"], ["sub//a.py"],
+                ["sub\\a.py"], ["C:/a.py"], ["C:a.py"], ["a.py\0"],
+                ["a.py", "a.py"],
+            )),
+            ("stamps", "copy stamps", (
+                [], {"other.py": stamp}, {"a.py": 1}, {"a.py": {"size": 1}},
+                *({"a.py": {**stamp, "size": size}}
+                  for size in (-1, 1.5, True, "1")),
+            )),
+        ):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    payload = deepcopy(self.valid)
+                    payload["sources"][0][field] = value
+                    self._save(payload)
+                    self._reject_at_boundaries(message)
+
+    def test_records_do_not_share_a_name_or_an_original(self) -> None:
+        """A copy has one owner; a file added alone keeps its own name."""
+
+        record = self.valid["sources"][0]
+        for other, message in (
+            ({**record, "original": "/other"}, "Duplicate or conflicting"),
+            ({**record, "name": "other"}, "Duplicate or conflicting"),
+            ({"original": str(self.extra), "name": "extra.py", "kind": "file",
+              "files": ["other.py"], "stamps": {}}, "files inventory"),
+        ):
+            with self.subTest(other=other):
+                self._save({"version": 2, "sources": [record, other]})
+                self._reject_at_boundaries(message)
 
 
 if __name__ == "__main__":

@@ -50,14 +50,12 @@ Examples
 
 from __future__ import annotations
 
-from configparser import ConfigParser
 from dataclasses import asdict
-from io import StringIO
 import json
 from pathlib import Path
 from typing import Final
 
-from kilin.atomic_writes import atomic_write_text
+from kilin._profile_file import read_profile, write_profile
 from kilin.project import QAProject, open_project
 from kilin.project_type import ProjectTypeId, project_type
 from kilin.tools import ToolUse
@@ -106,7 +104,7 @@ def project_tool_settings(
     saved = _saved_settings(project.root)
     tools = []
     for name, uses in _tool_uses(project.profile.type_id).items():
-        _, type_settings, per_intent = _split_settings(uses)
+        type_settings, per_intent = _split_settings(uses)
         _validate_effective(project, name, uses, saved.get(name, {}))
         tools.append({
             "name": name,
@@ -161,7 +159,7 @@ def save_tool_settings(
     uses = _tool_uses(project.profile.type_id).get(name)
     if uses is None:
         raise ValueError(f"This project type does not use the tool {name}.")
-    _, type_settings, _ = _split_settings(uses)
+    type_settings, _ = _split_settings(uses)
     fixed = sorted(set(settings) - set(type_settings))
     if fixed:
         raise ValueError(
@@ -173,10 +171,7 @@ def save_tool_settings(
         for key, value in values.items()
         if value != type_settings[key]
     }
-    path = project.root / "profile.ini"
-    # JSON values may contain "%", so no interpolation.
-    parser = ConfigParser(interpolation=None)
-    parser.read(path, encoding="utf-8")
+    parser = read_profile(project.root)
     section = f"{TOOL_SECTION_PREFIX}{name}"
     before = _saved_settings(project.root).get(name, {})
     kept = {
@@ -190,9 +185,7 @@ def save_tool_settings(
         parser.add_section(section)
         for key, value in {**kept, **changed}.items():
             parser.set(section, key, json.dumps(value))
-    stream = StringIO()
-    parser.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(project.root, parser)
     active_trace.emit(
         "project.tool_settings.saved",
         component="project",
@@ -314,7 +307,7 @@ def _tool_uses(type_id: ProjectTypeId) -> dict[str, dict[str, ToolUse]]:
 
 def _split_settings(
     uses: dict[str, ToolUse],
-) -> tuple[list[str], dict[str, object], dict[str, dict[str, object]]]:
+) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
     """Separate settings all intents share from those each intent sets.
 
     Parameters
@@ -324,33 +317,31 @@ def _split_settings(
 
     Returns
     -------
-    tuple[list[str], dict[str, object], dict[str, dict[str, object]]]
-        The shared setting names, their project-type values, and the other
+    tuple[dict[str, object], dict[str, dict[str, object]]]
+        The shared settings with their project-type values, and the other
         settings by intent ID.
 
     """
 
-    values = {
+    by_intent = {
         intent_id: _json_values(asdict(use.settings))
         for intent_id, use in uses.items()
     }
-    first = next(iter(values.values()))
-    shared = [
-        key for key in first
-        if all(settings[key] == first[key] for settings in values.values())
-    ]
+    first = next(iter(by_intent.values()))
+    shared = {
+        key: value for key, value in first.items()
+        if all(settings[key] == value for settings in by_intent.values())
+    }
     per_intent = {
         intent_id: {
             key: value for key, value in settings.items()
             if key not in shared
         }
-        for intent_id, settings in values.items()
+        for intent_id, settings in by_intent.items()
     }
-    return (
-        shared,
-        {key: first[key] for key in shared},
-        {key: value for key, value in per_intent.items() if value},
-    )
+    return shared, {
+        intent_id: own for intent_id, own in per_intent.items() if own
+    }
 
 
 def _saved_settings(root: Path) -> dict[str, dict[str, object]]:
@@ -373,8 +364,7 @@ def _saved_settings(root: Path) -> dict[str, dict[str, object]]:
 
     """
 
-    parser = ConfigParser(interpolation=None)
-    parser.read(Path(root) / "profile.ini", encoding="utf-8")
+    parser = read_profile(root)
     saved: dict[str, dict[str, object]] = {}
     for section in parser.sections():
         if not section.startswith(TOOL_SECTION_PREFIX):

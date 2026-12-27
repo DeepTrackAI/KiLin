@@ -23,7 +23,6 @@ import unittest
 from unittest.mock import Mock, patch
 import warnings
 
-import kilin
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
 from kilin import trace_logging
 from kilin.trace_logging import (
@@ -85,29 +84,6 @@ class TestTraceConfig(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             config.enabled = True
 
-    def test_packaged_defaults_do_not_select_trace_modes(self) -> None:
-        """Keep tracing detail out of package-wide settings."""
-        config_path = Path(trace_logging.__file__).with_name(
-            "kilin_defaults.json"
-        )
-        settings = json.loads(config_path.read_text(encoding="utf-8"))
-        self.assertNotIn("TRACE", settings)
-        self.assertNotIn("TraceMode", trace_logging.__all__)
-        self.assertNotIn("TRACE_MODE_STANDARD", trace_logging.__all__)
-        self.assertNotIn("TRACE_MODE_FORENSIC", trace_logging.__all__)
-        for name in (
-            "TraceMode",
-            "TRACE_MODE_STANDARD",
-            "TRACE_MODE_FORENSIC",
-            "TRACE_MODE_CHOICES",
-            "DEFAULT_TRACE_MODE",
-        ):
-            self.assertFalse(hasattr(kilin, name))
-        for mode in ("standard", "forensic"):
-            with self.subTest(mode=mode):
-                with self.assertRaises(TypeError):
-                    TraceConfig(enabled=True, mode=mode)
-
     def test_accepts_supported_policies_and_paths(self) -> None:
         """Allow independent write policies and optional vector recording."""
         for policy in (FAILURE_POLICY_WARN, FAILURE_POLICY_RAISE):
@@ -138,7 +114,6 @@ class TestTraceConfig(unittest.TestCase):
             with self.subTest(settings=settings):
                 with self.assertRaises(ValueError):
                     TraceConfig(**settings)
-
 
     def test_concrete_logger_requires_enabled_configuration(self) -> None:
         """Reject disabled configuration before opening any trace file."""
@@ -331,7 +306,6 @@ class TestTraceLoggerEvents(unittest.TestCase):
             50.0,
         )
 
-
     def test_concurrent_emits_keep_unique_ordered_sequences(self) -> None:
         """Serialize parallel writers inside a single logger instance."""
         logger = self._logger()
@@ -371,7 +345,6 @@ class TestTraceLoggerEvents(unittest.TestCase):
             ]["percent"],
             75.0,
         )
-
 
     def test_event_categories_and_turn_stages_are_distinct(self) -> None:
         """Route source/index/project events independently of turn stages."""
@@ -592,47 +565,8 @@ class TestTraceArtifacts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.logger.artifact("...", 12)
 
-    def test_path_only_artifacts_are_not_read(self) -> None:
-        """Ignore path-only payloads without consulting the filesystem."""
-        (self.root / "payload.json").write_text(
-            '[1, 2]', encoding="utf-8"
-        )
-        outside = self.root.parent / "outside.json"
-        with patch.object(Path, "read_text") as read:
-            for reference in (
-                {"path": "payload.json", "format": "json"},
-                {"path": "../outside.json", "format": "json"},
-                {"path": str(outside), "format": "json"},
-                {"path": "missing.json"},
-            ):
-                with self.subTest(reference=reference):
-                    self.assertIsNone(self.logger._artifact_content(
-                        reference
-                    ))
-            self.assertEqual(self.logger._artifact_content({
-                "inline_content": "preferred", "path": "missing.json"
-            }), "preferred")
-            read.assert_not_called()
-
-    def test_linked_artifact_is_not_read(
-        self,
-    ) -> None:
-        """Do not load content through a path to a symbolic link."""
-        with TemporaryDirectory() as other_directory:
-            outside = Path(other_directory) / "secret.json"
-            outside.write_text('["private"]', encoding="utf-8")
-            link = self.root / "linked.json"
-            try:
-                link.symlink_to(outside)
-            except (OSError, NotImplementedError):
-                self.skipTest("Symbolic links are unavailable")
-            self.assertIsNone(self.logger._artifact_content({
-                "path": "linked.json", "format": "json"
-            }))
-
-
     def test_file_reference_is_not_projected_as_exact_content(self) -> None:
-        """Keep unsupported payloads without inventing exact artifacts."""
+        """Keep a path as it is, without looking for the file."""
         artifact = self.root / "prompt.txt"
         artifact.write_text("unrecorded prompt", encoding="utf-8")
         reference = {"path": artifact.name, "format": "text"}
@@ -655,24 +589,6 @@ class TestTraceArtifacts(unittest.TestCase):
         self.assertIsNotNone(self.logger.artifact("before", "content"))
         self.logger.close()
         self.assertIsNone(self.logger.artifact("after", "content"))
-
-    def test_file_artifact_types_are_ignored(self) -> None:
-        """Ignore file artifacts regardless of content or declared format."""
-        (self.root / "output.txt").write_text(
-            "legacy text", encoding="utf-8"
-        )
-        (self.root / "broken.json").write_text(
-            "not json", encoding="utf-8"
-        )
-        self.assertIsNone(
-            self.logger._artifact_content({"path": "output.txt"})
-        )
-        self.assertIsNone(self.logger._artifact_content({
-            "path": "broken.json", "format": "json"
-        }))
-        self.assertIsNone(self.logger._artifact_content({
-            "path": 5, "format": "json"
-        }))
 
     def test_unknown_event_values_are_serialized_as_strings(self) -> None:
         """Keep otherwise unsupported diagnostics JSON-representable."""
@@ -758,10 +674,8 @@ class TestTracePersistence(unittest.TestCase):
         )
         self.assertEqual(payload["event_count"], 3)
 
-    def test_reopen_preserves_prior_metadata_without_emitting_mode(
-        self,
-    ) -> None:
-        """Keep prior event metadata without emitting obsolete modes."""
+    def test_reopen_preserves_prior_metadata(self) -> None:
+        """Keep the details of an earlier run, and do not repeat them."""
         first = self._open()
         first.emit("custom.earlier", component="test")
         first.close()
@@ -802,7 +716,7 @@ class TestTracePersistence(unittest.TestCase):
         payload = _payload(self.path)
         conversation = payload["sessions"][CONVERSATION_SESSION_KEY]
         conversation["turns"]["turn_0042"] = {
-            "title": "Legacy", "stages": {}, "turn_id": "legacy"
+            "title": "Saved", "stages": {}, "turn_id": "saved"
         }
         conversation["operations"]["35_saved"] = {"event": {}}
         self.path.write_text(json.dumps(payload), encoding="utf-8")
@@ -1046,7 +960,6 @@ class TestTraceFactoryAndNull(unittest.TestCase):
             ))
         sink.close()
         sink.close()
-
 
     def test_explicit_directory_generates_a_conversation_filename(
         self,

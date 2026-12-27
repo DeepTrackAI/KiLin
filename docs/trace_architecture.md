@@ -34,6 +34,45 @@ fingerprints and reference receipts are independent of this formatting.
 Writers use atomic replacement under their ownership and failure policies.
 Files are formatted when written; reading a file does not reformat it.
 
+### Levels of a trace file
+
+Events are grouped, not listed one after the other. This is a chat after one
+question; the sequence number of each event gives the order in time:
+
+```text
+conversation_2026-12-26T13-54-25.json
+├─ trace_format_version, trace_scope, sequence_scope, trace_id …
+└─ sessions
+   ├─ 01_trace                    start and end of a run
+   ├─ 01_trace_2                  the same after the chat was opened again
+   ├─ 04_indexing                 models that were loaded
+   ├─ 05_conversations
+   │  ├─ turns
+   │  │  └─ turn_0001             one question
+   │  │     └─ stages
+   │  │        ├─ 01_question     the question and its settings
+   │  │        ├─ 02_embedding
+   │  │        ├─ 03_retrieval
+   │  │        ├─ 04_llm_input    exact input of the model calls
+   │  │        └─ 05_generation
+   │  │           └─ operations
+   │  │              └─ 01_llm_call
+   │  │                 ├─ event         start: number, time, IDs, status
+   │  │                 ├─ details       its data; exact_content for texts
+   │  │                 ├─ completion    end: number, time, IDs, status
+   │  │                 ├─ result        data of the end
+   │  │                 └─ timing
+   │  ├─ operations               events of the chat outside a question
+   │  └─ resume_state             the chat itself: name, turns, checkpoint
+   └─ 06_runtime                  requests of the app, printed output
+```
+
+An operation that is a single event has no `completion` and no `result`.
+`project.json` has the same levels, with `02_project` and `03_sources`
+instead of `05_conversations`. Several runs write into it, so the name of a
+session ends with the `trace_id` of its run, such as
+`02_project_trace_5e5c744d5367`.
+
 ## Event identity
 
 Each recorded event in a managed project receives a positive project-wide
@@ -209,8 +248,8 @@ match the most recent complete observation, store one direct reference:
 }
 ```
 
-This is the only compact configuration representation, whether the workspace
-path is unchanged or has moved. The digest is SHA-256 of the referenced
+The reference has this form whether or not the workspace has moved. The
+digest is SHA-256 of the referenced
 payload with only `behavior.project` removed, encoded as UTF-8 JSON with
 sorted object keys, compact separators, unescaped Unicode, and no nonfinite
 numbers. Array ordering and scalar representations are significant.
@@ -243,8 +282,7 @@ copies of the complete payload to validation, timeline reconstruction, replay
 and comparison. Publication receipts fingerprint these decoded payloads, so a
 full configuration and its compact representation have the same trace-prefix
 digest. Invalid references are blocking recording issues. Inspection does not
-rewrite the original files. The current format supports both full observations
-and `configuration_content_reference` payloads.
+rewrite the original files.
 
 ### Repeated source snapshots
 
@@ -270,17 +308,15 @@ These group references are local to one project trace and one event type,
 and are used only when the canonical compact representation is smaller.
 Source-snapshot compaction does not apply to empty-index or conversation
 events. Semantic commits and completed applications additionally support the
-independent manifest representation below. Historical event values are not
-compacted retroactively.
+independent manifest representation below.
 
 The inspector expands source snapshots before validation, replay, comparison,
 and publication-receipt fingerprinting, checking that the target is the latest
 preceding full observation of the same event type. Missing, ambiguous, forward,
 chained, superseded, mixed full/reference, and digest-mismatched references are
 blocking recording issues. A compact observation is never reconstructed from
-the current source files or manifest. The current format supports both full
-and compact source snapshots. Direct JSON readers must also handle
-`source_snapshot_reference`.
+the current source files or manifest. Programs that read the JSON directly
+must also handle `source_snapshot_reference`.
 
 Local analysis details also use the recording reader, so references have the
 same meaning in event inventories and exact-text lookup as in replay and
@@ -310,10 +346,9 @@ observation using `source_snapshot_reference`.
 
 Opening observations use complete source-group
 compaction; they supply full manifest targets but do not emit semantic-only
-references. This preserves savings across repeated GUI openings and avoids
-making a later source-group reference depend indirectly on a semantic
-reference. A first opening after a semantic change may therefore retain one
-additional full manifest as its source-group target.
+references. Otherwise a later source-group reference could depend indirectly
+on a semantic reference. A first opening after a semantic change may therefore
+retain one additional full manifest as its source-group target.
 
 All event identities, sequencing, span and command correlations, requests,
 revision chains, errors, refresh results and nested inspection data stay

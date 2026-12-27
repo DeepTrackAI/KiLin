@@ -128,7 +128,7 @@ def destination_path(
         Requested explicit workspace or preferred default path.
     allow_occupied_link: bool, optional
         Preserve a final linked name as an occupied allocation candidate,
-        never following it. Defaults to False for explicit destinations.
+        never following it. Defaults to False.
 
     Returns
     -------
@@ -141,6 +141,8 @@ def destination_path(
         If the path is blank, a home directory, or a filesystem root.
     WorkspaceOccupiedError
         If the final path is a symbolic link or lies inside a project.
+    ProjectAlreadyExistsError
+        If a folder above the destination is a project.
 
     """
 
@@ -216,8 +218,8 @@ def cleanup_stopped_creation(
     Only a directory containing its creation marker and nothing else may be
     removed, using ``rmdir`` rather than recursive deletion. The marker must
     also record that the engine created the directory, rather than claiming
-    an existing empty folder. Older markers without this distinction remain
-    untouched. Populated directories require deliberate recovery.
+    an existing empty folder. Populated directories require deliberate
+    recovery.
 
     Parameters
     ----------
@@ -256,9 +258,8 @@ def cleanup_stopped_creation(
         return [], preserved
 
     removed: list[str] = []
-    owner = f"pid={engine_pid}\ncreated=1\n"
-    old_owner = f"pid={engine_pid}\n"
-    existing_owner = f"{old_owner}created=0\n"
+    created_folder = f"pid={engine_pid}\ncreated=1\n"
+    existing_folder = f"pid={engine_pid}\ncreated=0\n"
     for folder in parent.iterdir():
         if is_linked(folder) or not folder.is_dir():
             continue
@@ -272,11 +273,11 @@ def cleanup_stopped_creation(
             claim = marker.read_text(encoding="ascii")
         except (OSError, UnicodeError):
             continue
-        if claim in {old_owner, existing_owner}:
+        if claim == existing_folder:
             if root != protected:
                 preserved.append(str(root))
             continue
-        if claim != owner or root == protected:
+        if claim != created_folder or root == protected:
             continue
         try:
             entries = list(folder.iterdir())
@@ -324,6 +325,8 @@ def claim_workspace(
         If an explicit destination is occupied or another creator owns it.
     OSError
         If reservation fails for a reason other than a name collision.
+    ProjectAlreadyExistsError
+        If an explicit destination is, or is inside, a project.
 
     Notes
     -----

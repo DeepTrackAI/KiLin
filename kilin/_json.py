@@ -60,6 +60,16 @@ def unique_keys(
         pairs: list[tuple[str, object]]
             Keys and values in the order of the file.
 
+        Returns
+        -------
+        dict[str, object]
+            The object.
+
+        Raises
+        ------
+        ValueError
+            If a key is repeated.
+
         """
 
         result = dict(pairs)

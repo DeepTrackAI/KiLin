@@ -205,7 +205,8 @@ class TestModelWords(unittest.TestCase):
     def test_unusable_replies_give_no_words(self) -> None:
         """Treat prose, broken JSON, and wrong types as no words."""
 
-        for reply in ("No JSON here.", "{broken", '{"topics": "one"}', "[]"):
+        for reply in ("No JSON here.", "{broken", "{broken}", "[]",
+                      '{"topics": "one"}'):
             with self.subTest(reply=reply):
                 words = ask_for_words(CHUNKS, (), Mock(return_value=reply))
                 self.assertEqual(words, SuggestionWords((), ()))
@@ -308,6 +309,32 @@ class TestModelWords(unittest.TestCase):
         self.assertEqual(words.topics, ())
         words = checked_words(SuggestionWords(("t cell",), ()), chunks)
         self.assertEqual(words.topics, ("T cell",))
+
+    def test_code_is_described_by_the_names_it_defines(self) -> None:
+        """The model can pick functions as terms, each name once."""
+
+        chunks = tuple(
+            replace(chunk(f"c{number}", "Load the data.", path="load.py"),
+                    symbol=symbol)
+            for number, symbol in enumerate(
+                ("Loader", "Loader.read", "Loader", None)
+            )
+        )
+        ask = Mock(return_value="{}")
+        ask_for_words(chunks, (), ask)
+        self.assertIn(
+            "- load.py: defines Loader, Loader.read. Load the data.",
+            ask.call_args.args[1],
+        )
+
+    def test_a_bibliography_alone_has_no_topics(self) -> None:
+        """A list of references says little about the papers of a project."""
+
+        chunks = (chunk("b", "@article{one, title={One}}", path="refs.bib"),)
+        ask = Mock()
+        self.assertEqual(ask_for_words(chunks, (), ask, prefer_code=False),
+                         SuggestionWords((), ()))
+        ask.assert_not_called()
 
 
 class TestWordPool(unittest.TestCase):
@@ -419,6 +446,17 @@ class TestWordPool(unittest.TestCase):
             re.findall(r"(?m)^- (p\d+)\.pdf: ", ask.call_args.args[1]),
             sorted(f"p{n}" for n in range(12)),
         )
+
+    def test_a_pool_that_cannot_be_saved_is_used(self) -> None:
+        """A full disk costs a second model call, not the questions."""
+
+        with unittest.mock.patch(
+            "kilin.question_suggestions.atomic_write_text",
+            side_effect=OSError("disk is full"),
+        ):
+            words = self._pool(Mock(return_value=REPLY))
+        self.assertEqual(words.topics, ("variational autoencoders",))
+        self.assertFalse((self.indexes / SUGGESTION_WORDS_FILE).exists())
 
 
 class TestFreshQuestions(unittest.TestCase):

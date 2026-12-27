@@ -204,14 +204,11 @@ class ConversationFileLock:
             _ACTIVE_PATHS.add(self.path)
 
         descriptor: int | None = None
-        stage = "open"
         try:
             self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             flags = os.O_RDWR | os.O_CREAT
             flags |= getattr(os, "O_NOFOLLOW", 0)
-            flags |= getattr(os, "O_CLOEXEC", 0)
             descriptor = os.open(self.lock_path, flags, 0o600)
-            stage = "lock"
             if os.name == "nt":
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
@@ -219,24 +216,20 @@ class ConversationFileLock:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self._descriptor = descriptor
             _OWNERS.add(self)
-        except OSError as error:
+        except BaseException as error:
             if descriptor is not None:
                 os.close(descriptor)
             with _REGISTRY_LOCK:
                 _ACTIVE_PATHS.discard(self.path)
-            if stage == "lock" and (
+            # Only a file that could be opened is locked by another writer.
+            # The same error before that means that the folder is protected.
+            if descriptor is not None and isinstance(error, OSError) and (
                 error.errno in (errno.EACCES, errno.EAGAIN)
                 or getattr(error, "winerror", None) in (32, 33)
             ):
                 raise ConversationLockedError(
                     f"Conversation already has a writer: {self.path}"
                 ) from error
-            raise
-        except BaseException:
-            if descriptor is not None:
-                os.close(descriptor)
-            with _REGISTRY_LOCK:
-                _ACTIVE_PATHS.discard(self.path)
             raise
 
     def holds(self, path: str | Path) -> bool:

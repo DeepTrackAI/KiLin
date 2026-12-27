@@ -14,6 +14,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 import unittest
+from unittest.mock import patch
 
 import kilin
 from kilin.project_behavior import (
@@ -677,6 +678,73 @@ class TestProjectBehavior(ProjectBehaviorFixture):
                 path.write_text(value, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, message):
                     effective_project_type(self.first)
+
+    def test_unusable_files_are_refused_and_kept(self):
+        """Do not read links, folders, long or incomplete files."""
+
+        path = self.first / PROJECT_BEHAVIOR_FILE
+        saved = {
+            "format": "project-behavior", "project_type_id": "literature",
+            "global": {}, "intents": {}, "capabilities": {}, "memory": {},
+        }
+        outside = self.root / "outside.json"
+        outside.write_text(json.dumps(saved), encoding="utf-8")
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "regular project file"):
+            effective_project_type(self.first)
+        path.rmdir()
+        try:
+            path.symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        with self.assertRaisesRegex(ValueError, "regular project file"):
+            effective_project_type(self.first)
+        path.unlink()
+        for value, message in (
+            ([], "must be an object"),
+            ({key: value for key, value in saved.items()
+              if key != "memory"}, "missing required settings"),
+        ):
+            with self.subTest(message=message):
+                path.write_text(json.dumps(value), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    effective_project_type(self.first)
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        size = path.stat().st_size
+        with patch("kilin.project_behavior._MAX_BYTES", size):
+            effective_project_type(self.first)
+        with patch("kilin.project_behavior._MAX_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                effective_project_type(self.first)
+
+    def test_a_change_must_be_complete_and_not_too_long(self):
+        """Refuse it before the file is written."""
+
+        with self.assertRaisesRegex(ValueError, "must be an object"):
+            save_project_behavior(self.first, "global", ["history"])
+        with patch("kilin.project_behavior._MAX_BYTES", 300):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                self.save_global(system_prompt="x" * 300)
+        self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
+
+    def test_disliked_answers_count_without_other_history_settings(self):
+        """The memory editor owns one field of the history."""
+
+        path = self.first / PROJECT_BEHAVIOR_FILE
+        packaged = project_type("literature")
+        for history in ({}, {"history": {"$delete": True}}):
+            with self.subTest(history=history):
+                path.write_text(json.dumps({
+                    "format": "project-behavior",
+                    "project_type_id": "literature", "global": history,
+                    "intents": {}, "capabilities": {},
+                    "memory": {"exclude_disliked_answers": (
+                        not packaged.exclude_disliked_answers
+                    )},
+                }), encoding="utf-8")
+                effective = effective_project_type(self.first)
+                self.assertEqual(effective.exclude_disliked_answers,
+                                 not packaged.exclude_disliked_answers)
 
 
 if __name__ == "__main__":

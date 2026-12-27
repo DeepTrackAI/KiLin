@@ -139,19 +139,6 @@ class TestConversationFileLock(unittest.TestCase):
             with self.assertRaises(ConversationLockedError):
                 ConversationFileLock(self.path).acquire()
 
-    def test_failed_open_removes_process_reservation(self) -> None:
-        """Leave no ownership registration if opening the sidecar fails."""
-
-        owner = ConversationFileLock(self.path)
-        with patch(
-            "kilin.conversation_ownership.os.open",
-            side_effect=PermissionError("not allowed"),
-        ):
-            with self.assertRaisesRegex(PermissionError, "not allowed"):
-                owner.acquire()
-        with ConversationFileLock(self.path):
-            pass
-
     def test_open_permission_error_is_not_reported_as_contention(
         self,
     ) -> None:
@@ -265,6 +252,47 @@ with ConversationFileLock(sys.argv[1]) as owner:
             process.stdin.close()
             process.stdout.close()
             process.stderr.close()
+
+    def test_interrupted_acquisition_leaves_nothing_behind(self) -> None:
+        """Ctrl+C while a file is locked must not block the conversation."""
+
+        system = "msvcrt.locking" if os.name == "nt" else "fcntl.flock"
+        lock = ConversationFileLock(self.path)
+        with patch(f"kilin.conversation_ownership.{system}",
+                   side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                lock.acquire()
+        self.assertFalse(lock.holds(self.path))
+        with ConversationFileLock(self.path) as other:
+            self.assertTrue(other.holds(self.path))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no such lock and links")
+    def test_only_a_refused_lock_means_another_writer(self) -> None:
+        """Pass on other errors, close the file, and follow no link."""
+
+        import fcntl
+
+        opened = []
+
+        def refuse(descriptor: int, operation: int) -> None:
+            """Fail as a file system without locks does."""
+
+            opened.append(descriptor)
+            raise OSError(errno.ENOLCK, "no locks available")
+
+        lock = ConversationFileLock(self.path)
+        with patch.object(fcntl, "flock", refuse):
+            with self.assertRaisesRegex(OSError, "no locks") as caught:
+                lock.acquire()
+        self.assertNotIsInstance(caught.exception, ConversationLockedError)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+        lock.lock_path.unlink()
+        target = self.path.with_name("target")
+        lock.lock_path.symlink_to(target)
+        with self.assertRaises(OSError):
+            lock.acquire()
+        self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":

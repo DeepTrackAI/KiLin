@@ -32,6 +32,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_json.py`](../kilin/_json.py) | Refuse JSON files that repeat a key. | [Conversation ownership](conversation_ownership.md) | [JSON tests](../tests/kilin/test__json.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
 | [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces, and recognize links and junctions. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
+| [`kilin/_profile_file.py`](../kilin/_profile_file.py) | Read and write the `profile.ini` of a project. | [Project workspaces](project_workspaces.md) | [Profile file tests](../tests/kilin/test__profile_file.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_seeds.py`](../kilin/_seeds.py) | Draw, read and calculate the seeds of projects and turns. | [Model management](model_management.md#seeds-of-projects-and-turns) | [Seed tests](../tests/kilin/test__seeds.py) |
@@ -363,7 +364,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/system_testing/run_bundle.py`](../kilin/system_testing/run_bundle.py) | Collect the files needed to assess a system-test run in one zip. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/system_testing/sweep.py`](../kilin/system_testing/sweep.py) | Run explicit independent generation experiments and summarize recorded outcomes offline. | [System testing](system_testing.md) | [System tests](../tests/kilin/system_testing/) |
 | [`kilin/_trace_configuration.py`](../kilin/_trace_configuration.py) | Encode complete effective configurations and verify exact or path-preserving content references. | [Trace architecture](trace_architecture.md) | [Configuration trace tests](../tests/kilin/test_trace_logging__configuration.py) |
-| [`kilin/_trace_snapshots.py`](../kilin/_trace_snapshots.py) | Encode canonical snapshots and verify direct source-group and shared semantic-manifest references. | [Trace architecture](trace_architecture.md) | [Source trace tests](../tests/kilin/test_trace_logging__sources.py), [semantic trace tests](../tests/kilin/test_trace_logging__semantics.py) |
+| [`kilin/_trace_snapshots.py`](../kilin/_trace_snapshots.py) | Encode canonical snapshots and verify direct source-group and shared semantic-manifest references. | [Trace architecture](trace_architecture.md) | [Source trace tests](../tests/kilin/test_trace_logging__sources.py), [semantic trace tests](../tests/kilin/test_trace_logging__semantics.py), [reference tests](../tests/kilin/test__trace_snapshots.py) |
 | [`kilin/_trace_json.py`](../kilin/_trace_json.py) | Format long integer arrays compactly without changing diagnostic JSON values. | [Trace architecture](trace_architecture.md) | [Trace JSON tests](../tests/kilin/test__trace_json.py) |
 | [`kilin/_trace_project.py`](../kilin/_trace_project.py) | Coordinate project-wide event numbering and shared trace publication. | [Trace architecture](trace_architecture.md) | [Project trace tests](../tests/kilin/test__trace_project.py) |
 | [`kilin/topic_turns.py`](../kilin/topic_turns.py) | Choose the earlier turns that concern a topic, without a model. | [Answering pipeline](answering_pipeline.md) | [Choice tests](../tests/kilin/test_topic_turns.py) |
@@ -386,7 +387,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Model management | 21 |
 | Per-tool README | 88 |
 | Plugin API | 9 |
-| Project workspaces | 7 |
+| Project workspaces | 8 |
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
@@ -398,7 +399,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 352.**
+**Total production Python modules: 353.**
 
 ## Non-Python resources and UI assets
 

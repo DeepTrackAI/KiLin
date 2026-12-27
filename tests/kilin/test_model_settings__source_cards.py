@@ -21,6 +21,7 @@ import unittest
 from unittest.mock import patch
 
 from kilin import model_settings
+from kilin.atomic_writes import atomic_write_text
 from kilin.model_defaults import (
     DEFAULT_SOURCE_CARD_MODEL_MLX,
     DEFAULT_SOURCE_CARD_MODEL_TORCH,
@@ -207,7 +208,7 @@ class TestSourceCardModelSettings(unittest.TestCase):
         )
         original = self.file.read_bytes()
         with patch(
-            "kilin.model_settings.atomic_write_text",
+            "kilin._profile_file.atomic_write_text",
             side_effect=OSError("refused"),
         ):
             with self.assertRaises(OSError):
@@ -216,8 +217,8 @@ class TestSourceCardModelSettings(unittest.TestCase):
                 )
         self.assertEqual(self.file.read_bytes(), original)
         with patch(
-            "kilin.model_settings.atomic_write_text",
-            wraps=model_settings.atomic_write_text,
+            "kilin._profile_file.atomic_write_text",
+            wraps=atomic_write_text,
         ) as writer:
             model_settings.write_source_card_generation_settings(
                 self.root, BACKEND_MLX, settings

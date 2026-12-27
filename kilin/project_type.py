@@ -32,10 +32,9 @@ Key Features
 
 - **New-project generation defaults**
 
-    A type may set ``generation.thinking`` or
-    ``generation.temperature`` for new project profiles. Omitted values
-    inherit packaged defaults. Saved profiles and explicit creation
-    settings take precedence.
+    A type may set thinking, the two temperatures and the longest answer for
+    new project profiles, under ``generation``. Omitted values inherit packaged
+    defaults. Saved profiles and explicit creation settings take precedence.
 
 - **Independent conversation-memory policy**
 
@@ -54,8 +53,9 @@ Key Features
 
     A type may declare roles, relationship behaviors and deterministic
     discovery defaults. Ordinary intents may declare separate linked
-    evidence and lookup policies. These immutable records are validated
-    before tool binding and do not yet drive workspace or retrieval IO.
+    evidence and lookup policies. These immutable records are validated before
+    the tools are bound. A new project takes them over into its source
+    manifest, and searches follow the policies of the intent.
 
 - **Validated on load**
 
@@ -124,6 +124,10 @@ Module Structure
 - ``CodeGraphSetting``
 
     Type alias for ``True``, ``False``, or ``"auto"``.
+
+- ``CompactContextSettings``
+
+    Validated settings for excerpts from earlier turns of the active chat.
 
 - ``ConversationMemorySettings``
 
@@ -236,7 +240,8 @@ from kilin.source_organization import (
     parse_source_organization,
 )
 from kilin.tools._contract import (
-    ToolUse, reject_unknown, _validate_tool_policies,
+    ToolUse, check_bool, check_choice, check_int, reject_unknown,
+    _validate_tool_policies,
 )
 from kilin.tools._registry import parse_tool, registered_tools
 
@@ -440,21 +445,21 @@ def _parse_compact_context(
     CompactContextSettings
         Validated settings with packaged fallbacks for missing keys.
 
+    Raises
+    ------
+    ValueError
+        If a field is unknown or its value is invalid.
+
     """
 
     if not isinstance(value, dict):
         raise ValueError(f"{where} must be an object.")
     reject_unknown(where, value, ("enabled", "max_tokens"))
-    enabled = value.get("enabled", _DEFAULT_COMPACT_ENABLED)
-    budget = value.get("max_tokens", _DEFAULT_COMPACT_TOKENS)
-    if type(enabled) is not bool:
-        raise ValueError(f"{where}.enabled must be boolean.")
-    if type(budget) is not int or not 0 <= budget <= _MAX_COMPACT_TOKENS:
-        raise ValueError(
-            f"{where}.max_tokens must be a whole number from "
-            f"0 to {_MAX_COMPACT_TOKENS}."
-        )
-    return CompactContextSettings(enabled, budget)
+    return CompactContextSettings(
+        check_bool(where, value, "enabled", _DEFAULT_COMPACT_ENABLED),
+        check_int(where, value, "max_tokens", _DEFAULT_COMPACT_TOKENS,
+                  0, _MAX_COMPACT_TOKENS),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -749,19 +754,6 @@ class ProjectType:
     conditional_answer_guidance: ConditionalPrompts = ()
     compact_context: CompactContextSettings = CompactContextSettings()
 
-    @property
-    def label(self) -> str:
-        """Alias of ``display_name``.
-
-        Returns
-        -------
-        str
-            Name shown when choosing a type.
-
-        """
-
-        return self.display_name
-
 
 def _text(type_id: str, data: dict, field: str, required: bool = True) -> str:
     """Return one text field, stripped.
@@ -841,16 +833,16 @@ def _texts(type_id: str, data: dict, field: str) -> tuple[str, ...]:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
-        Structured input to inspect or forward.
+        JSON object that holds the field.
     field: str
-        Field name in the JSON configuration.
+        Field name.
 
     Returns
     -------
     tuple[str, ...]
-        a list of nonblank texts, stripped; missing reads as empty.
+        The texts in file order; empty when the field is missing.
 
     Raises
     ------
@@ -878,7 +870,7 @@ def _suggestion_templates(
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
         Project-type JSON object.
     intents: dict[str, Intent]
@@ -922,7 +914,7 @@ def _welcome_templates(type_id: str, data: dict) -> tuple[str, ...]:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
         Project-type JSON object.
 
@@ -946,12 +938,12 @@ def _welcome_templates(type_id: str, data: dict) -> tuple[str, ...]:
 
 
 def _check_template(type_id: str, where: str, template: object) -> None:
-    """Check one fill-in suggested question.
+    """Check one fill-in question or heading.
 
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     where: str
         Location for errors, such as ``suggestion_templates.paper_overview``.
     template: object
@@ -986,16 +978,16 @@ def _object(type_id: str, data: dict, field: str) -> dict:
     Parameters
     ----------
     type_id: str
-        Registered project-type identifier to validate.
+        Type named in error messages.
     data: dict
-        Structured input to inspect or forward.
+        JSON object that holds the field.
     field: str
-        Field name in the JSON configuration.
+        Field name.
 
     Returns
     -------
     dict
-        a nested JSON object; missing reads as empty.
+        The nested object; empty when the field is missing.
 
     Raises
     ------
@@ -1029,6 +1021,11 @@ def _tool_reference(where: str, data: object) -> ToolUse:
         Unbound reference carrying raw settings. Never execute it before
         binding to the registered tool and validating those settings.
 
+    Raises
+    ------
+    ValueError
+        If the value is not an object with a valid tool name.
+
     """
 
     if not isinstance(data, dict):
@@ -1054,6 +1051,11 @@ def _schema_version(data: dict) -> int:
     -------
     int
         Explicit supported schema generation.
+
+    Raises
+    ------
+    ValueError
+        If the field is missing or another generation is declared.
 
     """
 
@@ -1086,6 +1088,11 @@ def _relation_policy(
     -------
     tuple[str, ...]
         Unique declared relation IDs in their supplied order.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a list of different, declared relation IDs.
 
     """
     if not isinstance(value, list) or not all(
@@ -1121,8 +1128,9 @@ def _parse_intent(
     organization: SourceOrganization
         Enclosing type's declared relation vocabulary.
     bind_tools: bool, optional
-        Validate settings against installed tools. False validates only
-        the reference shape; the result must not be used for execution.
+        Validate settings against installed tools. False validates only the
+        reference shape; the result must not be used for execution. Defaults to
+        ``True``.
 
     Returns
     -------
@@ -1171,18 +1179,15 @@ def _parse_intent(
     reject_unknown(f"{where}.history", history, ("policy",))
     memory = _object(where, data, "memory")
     reject_unknown(f"{where}.memory", memory, ("indexing", "read"))
-    memory_indexing = memory.get("indexing", "automatic")
-    if memory_indexing not in MEMORY_INDEXING_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} memory.indexing must be one of: "
-            f"{', '.join(MEMORY_INDEXING_CHOICES)}."
-        )
-    memory_read = memory.get("read", True)
-    if type(memory_read) is not bool:
-        raise ValueError(f"Intent {where!r} memory.read must be boolean.")
+    memory_indexing = check_choice(
+        f"{where}.memory", memory, "indexing", "automatic",
+        MEMORY_INDEXING_CHOICES,
+    )
+    memory_read = check_bool(f"{where}.memory", memory, "read", True)
     retrieval = _object(where, data, "retrieval")
+    retrieval_where = f"{where}.retrieval"
     reject_unknown(
-        f"{where}.retrieval",
+        retrieval_where,
         retrieval,
         (
             "mode",
@@ -1201,12 +1206,10 @@ def _parse_intent(
         ),
     )
 
-    policy = history.get("policy", HISTORY_POLICY_RELEVANT)
-    if policy not in HISTORY_POLICY_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} history policy must be one of: "
-            f"{', '.join(HISTORY_POLICY_CHOICES)}."
-        )
+    policy = check_choice(
+        f"{where}.history", history, "policy", HISTORY_POLICY_RELEVANT,
+        HISTORY_POLICY_CHOICES,
+    )
 
     # A tool replaces retrieval, so its intent defaults to no retrieval.
     tool = None
@@ -1228,8 +1231,9 @@ def _parse_intent(
             "intents; tool-backed intents use tool-owned policies."
         )
     related_evidence, related_lookup = (
-        _relation_policy(f"{where}.retrieval.{key}", retrieval.get(key, []),
-                         organization)
+        _relation_policy(
+            f"{retrieval_where}.{key}", retrieval.get(key, []), organization,
+        )
         for key in relation_fields
     )
     thinking = data.get("thinking")
@@ -1242,33 +1246,23 @@ def _parse_intent(
             f"Intent {where!r} thinking must be null or omitted when "
             "a tool writes the answer."
         )
-    mode = retrieval.get(
-        "mode",
+    mode = check_choice(
+        retrieval_where, retrieval, "mode",
         RETRIEVAL_MODE_NONE if tool is not None else RETRIEVAL_MODE_SEARCH,
+        RETRIEVAL_MODE_CHOICES,
     )
     if tool is not None and mode != RETRIEVAL_MODE_NONE:
         raise ValueError(
             f"Intent {where!r} has a tool, which replaces retrieval; its "
             'retrieval mode must be "none".'
         )
-    if mode not in RETRIEVAL_MODE_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} retrieval mode must be one of: "
-            f"{', '.join(RETRIEVAL_MODE_CHOICES)}."
-        )
 
-    strategy = retrieval.get("strategy", RETRIEVAL_STRATEGY_HYBRID)
-    if strategy not in RETRIEVAL_STRATEGY_CHOICES:
-        raise ValueError(
-            f"Intent {where!r} retrieval strategy must be one of: "
-            f"{', '.join(RETRIEVAL_STRATEGY_CHOICES)}."
-        )
+    strategy = check_choice(
+        retrieval_where, retrieval, "strategy", RETRIEVAL_STRATEGY_HYBRID,
+        RETRIEVAL_STRATEGY_CHOICES,
+    )
 
-    grouped = retrieval.get("grouped", False)
-    if type(grouped) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.grouped must be boolean."
-        )
+    grouped = check_bool(retrieval_where, retrieval, "grouped", False)
     if grouped and (mode != RETRIEVAL_MODE_SEARCH
                     or strategy != RETRIEVAL_STRATEGY_SOURCE_FIRST):
         raise ValueError(
@@ -1283,13 +1277,9 @@ def _parse_intent(
         ("evidence_tokens", 1000, _MAX_DOCUMENT_TOKENS),
     )
     for key, minimum, maximum in numeric_limits:
-        if key not in retrieval:
-            continue
-        value = retrieval[key]
-        if type(value) is not int or not minimum <= value <= maximum:
-            raise ValueError(
-                f"Intent {where!r} retrieval.{key} must be a whole "
-                f"number from {minimum} to {maximum}."
+        if key in retrieval:
+            check_int(
+                retrieval_where, retrieval, key, minimum, minimum, maximum,
             )
     source_only = (
         "max_sources", "passages_per_source", "max_passages",
@@ -1304,36 +1294,19 @@ def _parse_intent(
             f"Intent {where!r} source-first evidence limits require "
             'retrieval.mode="search" and strategy="source_first".'
         )
-    coverage = retrieval.get("coverage", "bounded")
-    if coverage not in COVERAGE_MODES:
-        raise ValueError(
-            f"Intent {where!r} retrieval.coverage must be bounded "
-            "or exhaustive."
-        )
-
-    related = retrieval.get("include_related_evidence", False)
-    if type(related) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.include_related_evidence must be "
-            "true or false."
-        )
-
-    prefer_source = retrieval.get("prefer_source_code", False)
-    if type(prefer_source) is not bool:
-        raise ValueError(
-            f"Intent {where!r} retrieval.prefer_source_code must be "
-            "true or false."
-        )
-
-    max_tokens = retrieval.get("max_tokens", DOCUMENT_MAX_TOKENS)
-    if (
-        type(max_tokens) is not int
-        or not _MIN_DOCUMENT_TOKENS <= max_tokens <= _MAX_DOCUMENT_TOKENS
-    ):
-        raise ValueError(
-            f"Intent {where!r} retrieval.max_tokens must be a whole number "
-            f"from {_MIN_DOCUMENT_TOKENS} to {_MAX_DOCUMENT_TOKENS}."
-        )
+    coverage = check_choice(
+        retrieval_where, retrieval, "coverage", "bounded", COVERAGE_MODES,
+    )
+    related = check_bool(
+        retrieval_where, retrieval, "include_related_evidence", False,
+    )
+    prefer_source = check_bool(
+        retrieval_where, retrieval, "prefer_source_code", False,
+    )
+    max_tokens = check_int(
+        retrieval_where, retrieval, "max_tokens", DOCUMENT_MAX_TOKENS,
+        _MIN_DOCUMENT_TOKENS, _MAX_DOCUMENT_TOKENS,
+    )
 
     guidance = data.get("answer_guidance")
     if guidance is not None and not isinstance(guidance, str):
@@ -1392,8 +1365,8 @@ def _parse_project_type(
     data: object
         Parsed JSON value of the file.
     bind_tools: bool, optional
-        Resolve and validate tool settings. False checks the declarative
-        schema without requiring the tools to be installed.
+        Resolve and validate tool settings. False checks the declarative schema
+        without requiring the tools to be installed. Defaults to ``True``.
 
     Returns
     -------
@@ -1486,26 +1459,19 @@ def _parse_project_type(
             'false, or "auto".'
         )
 
-    document_headers = capabilities.get("document_headers", False)
-    if type(document_headers) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r}: capabilities.document_headers "
-            "must be true "
-            "or false."
-        )
+    document_headers = check_bool(
+        f"{type_id}.capabilities", capabilities, "document_headers", False,
+    )
 
     source_cards = _object(type_id, capabilities, "source_cards")
-    reject_unknown(
-        f"{type_id}.capabilities.source_cards", source_cards,
-        ("enabled", "kind", "automatic"),
+    cards_where = f"{type_id}.capabilities.source_cards"
+    reject_unknown(cards_where, source_cards, ("enabled", "kind", "automatic"))
+    source_cards_enabled = check_bool(
+        cards_where, source_cards, "enabled", False,
     )
-    source_cards_enabled = source_cards.get("enabled", False)
-    source_cards_automatic = source_cards.get(
-        "automatic", source_cards_enabled
+    source_cards_automatic = check_bool(
+        cards_where, source_cards, "automatic", source_cards_enabled,
     )
-    for setting in (source_cards_enabled, source_cards_automatic):
-        if type(setting) is not bool:
-            raise ValueError("Source-card project capability must be boolean.")
     source_card_kind = source_cards.get("kind")
     if source_card_kind is not None and (
         not isinstance(source_card_kind, str)
@@ -1514,8 +1480,9 @@ def _parse_project_type(
         raise ValueError("Source-card kind must be a snake-case identifier.")
 
     history = _object(type_id, data, "history")
+    history_where = f"{type_id}.history"
     reject_unknown(
-        f"{type_id}.history", history,
+        history_where, history,
         ("recent_turns", "exclude_disliked_answers", "compact_context"),
     )
     if "exclude_disliked_answers" not in history:
@@ -1523,25 +1490,16 @@ def _parse_project_type(
             f"Project type {type_id!r} requires "
             "history.exclude_disliked_answers."
         )
-    exclude_disliked = history["exclude_disliked_answers"]
-    if type(exclude_disliked) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} "
-            "history.exclude_disliked_answers must be boolean."
-        )
-    recent_turns = history.get("recent_turns", _DEFAULT_RECENT_TURNS)
-    if (
-        type(recent_turns) is not int
-        or not 0 <= recent_turns <= _MAX_RECENT_TURNS
-    ):
-        raise ValueError(
-            f"Project type {type_id!r} history.recent_turns must be a whole "
-            f"number from 0 to {_MAX_RECENT_TURNS}."
-        )
+    exclude_disliked = check_bool(
+        history_where, history, "exclude_disliked_answers", False,
+    )
+    recent_turns = check_int(
+        history_where, history, "recent_turns", _DEFAULT_RECENT_TURNS,
+        0, _MAX_RECENT_TURNS,
+    )
 
     compact_context = _parse_compact_context(
-        history.get("compact_context", {}),
-        f"{type_id}.history.compact_context",
+        history.get("compact_context", {}), f"{history_where}.compact_context",
     )
 
     if "conversation_memory" not in data:
@@ -1549,47 +1507,32 @@ def _parse_project_type(
             f"Project type {type_id!r} requires conversation_memory."
         )
     memory = _object(type_id, data, "conversation_memory")
+    memory_where = f"{type_id}.conversation_memory"
     memory_fields = frozenset((
         "enabled", "questions", "answers", "max_hits", "max_tokens",
     ))
-    reject_unknown(f"{type_id}.conversation_memory", memory,
-                   memory_fields)
+    reject_unknown(memory_where, memory, memory_fields)
     if set(memory) != memory_fields:
         raise ValueError(
             f"Project type {type_id!r} conversation_memory requires "
             "enabled, questions, answers, max_hits, and max_tokens."
         )
-    if type(memory["enabled"]) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} "
-            "conversation_memory.enabled must be boolean."
-        )
-    if memory["questions"] not in MEMORY_QUESTION_CHOICES:
-        raise ValueError(
-            f"Project type {type_id!r} conversation_memory.questions "
-            f"must be one of: {', '.join(MEMORY_QUESTION_CHOICES)}."
-        )
-    if memory["answers"] not in MEMORY_ANSWER_CHOICES:
-        raise ValueError(
-            f"Project type {type_id!r} conversation_memory.answers "
-            f"must be one of: {', '.join(MEMORY_ANSWER_CHOICES)}."
-        )
-    for key, minimum, maximum in (
-        ("max_hits", 1, _MEMORY_MAX_HITS_LIMIT),
-        ("max_tokens", _MEMORY_MIN_TOKENS, _MEMORY_MAX_TOKENS),
-    ):
-        value = memory[key]
-        if type(value) is not int or not minimum <= value <= maximum:
-            raise ValueError(
-                f"Project type {type_id!r} conversation_memory.{key} "
-                f"must be a whole number from {minimum} to {maximum}."
-            )
+    # Every field is there, so the defaults of these checks are not used.
     memory_settings = ConversationMemorySettings(
-        enabled=memory["enabled"],
-        questions=memory["questions"],
-        answers=memory["answers"],
-        max_hits=memory["max_hits"],
-        max_tokens=memory["max_tokens"],
+        enabled=check_bool(memory_where, memory, "enabled", False),
+        questions=check_choice(
+            memory_where, memory, "questions", "", MEMORY_QUESTION_CHOICES,
+        ),
+        answers=check_choice(
+            memory_where, memory, "answers", "", MEMORY_ANSWER_CHOICES,
+        ),
+        max_hits=check_int(
+            memory_where, memory, "max_hits", 1, 1, _MEMORY_MAX_HITS_LIMIT,
+        ),
+        max_tokens=check_int(
+            memory_where, memory, "max_tokens", _MEMORY_MIN_TOKENS,
+            _MEMORY_MIN_TOKENS, _MEMORY_MAX_TOKENS,
+        ),
     )
 
     generation = _object(type_id, data, "generation")
@@ -1597,12 +1540,10 @@ def _parse_project_type(
         f"{type_id}.generation", generation,
         ("thinking", "temperature", "thinking_temperature", "max_new_tokens"),
     )
-    thinking = generation.get("thinking")
-    if "thinking" in generation and type(thinking) is not bool:
-        raise ValueError(
-            f"Project type {type_id!r} generation.thinking must be "
-            "true or false."
-        )
+    thinking = (
+        check_bool(f"{type_id}.generation", generation, "thinking", False)
+        if "thinking" in generation else None
+    )
     temperatures = {}
     for name in ("temperature", "thinking_temperature"):
         if name not in generation:
@@ -1741,12 +1682,26 @@ class ProjectTypeInfo:
 
     @property
     def available(self) -> bool:
-        """Report whether the definition can be selected for execution."""
+        """Report whether the definition can be selected for execution.
+
+        Returns
+        -------
+        bool
+            True if the tools were resolved and no error was found.
+
+        """
 
         return self.error is None and self.bound
 
     def identity(self) -> dict[str, object]:
-        """Return portable provenance without an absolute user path."""
+        """Return portable provenance without an absolute user path.
+
+        Returns
+        -------
+        dict[str, object]
+            ID, origin, version, schema generation and digest.
+
+        """
 
         return {
             "type_id": self.type_id, "origin": self.origin,
@@ -1777,12 +1732,18 @@ def _read_type_json(path: Path, content: bytes | None = None) -> dict:
     path: pathlib.Path
         Project-type definition file.
     content: bytes | None, optional
-        Captured bytes, if already read by the catalog builder.
+        Captured bytes, if already read by the catalog builder. Defaults to
+        ``None``, reading the file.
 
     Returns
     -------
     dict
         Parsed JSON object before tool binding.
+
+    Raises
+    ------
+    ValueError
+        If the file is not valid JSON, repeats a key, or is not an object.
 
     """
 
@@ -1811,6 +1772,11 @@ def _bind_tools(definition: ProjectType) -> ProjectType:
     -------
     ProjectType
         Fully bound definition with validated settings.
+
+    Raises
+    ------
+    ValueError
+        If a tool is not available or refuses its settings.
 
     """
 
@@ -1849,6 +1815,7 @@ def _type_record(
         Storage scope of the candidate.
     bind_tools: bool, optional
         Resolve tool references and settings after structural validation.
+        Defaults to ``True``.
 
     Returns
     -------
@@ -1907,9 +1874,11 @@ def _build_project_type_catalog(
     directory: pathlib.Path
         Folder containing JSON definitions.
     origin: str, optional
-        Storage scope of discovered definitions.
+        Storage scope of discovered definitions. Defaults to
+        ``"distribution"``.
     reserved: frozenset[str], optional
-        IDs already owned by the distribution. Do not bind duplicates.
+        IDs already owned by the distribution. Do not bind duplicates. Defaults
+        to an empty set.
 
     Returns
     -------
@@ -1940,7 +1909,20 @@ _rejected_types: tuple[ProjectTypeInfo, ...] = ()
 
 
 def _runtime_catalog() -> dict[str, _ProjectTypeRecord]:
-    """Initialize exactly one process-local catalog, on first use."""
+    """Initialize exactly one process-local catalog, on first use.
+
+    Returns
+    -------
+    dict[str, _ProjectTypeRecord]
+        The entries by ID, the packaged ones first. Rejected files are kept in
+        ``_rejected_types``.
+
+    Raises
+    ------
+    RuntimeError
+        If a tool asks for the catalog while it is being built.
+
+    """
 
     global _catalog, _catalog_initializing, _rejected_types
     # Tool discovery precedes type discovery, including lock acquisition.
@@ -1999,7 +1981,14 @@ def project_type_catalog() -> Mapping[str, ProjectTypeInfo]:
 
 
 def _project_type_infos() -> tuple[ProjectTypeInfo, ...]:
-    """Return discovered entries and rejected ID conflicts for inspection."""
+    """Return discovered entries and rejected ID conflicts for inspection.
+
+    Returns
+    -------
+    tuple[ProjectTypeInfo, ...]
+        The entries of the catalog, then the rejected ones.
+
+    """
 
     return tuple(record.info for record in _runtime_catalog().values()) + (
         _rejected_types
@@ -2037,6 +2026,11 @@ def _available_record(type_id: ProjectTypeId) -> _ProjectTypeRecord:
     -------
     _ProjectTypeRecord
         Entry with both a raw and a fully bound definition.
+
+    Raises
+    ------
+    ValueError
+        If the type is unknown or unavailable.
 
     """
 
@@ -2098,12 +2092,26 @@ class _AvailableProjectTypes(Mapping[str, ProjectType]):
         return deepcopy(self._records[key].definition)
 
     def __iter__(self) -> Iterator[str]:
-        """Iterate available type IDs in discovery order."""
+        """Iterate available type IDs in discovery order.
+
+        Returns
+        -------
+        Iterator[str]
+            The IDs, the packaged types first.
+
+        """
 
         return iter(self._records)
 
     def __len__(self) -> int:
-        """Return the number of available types."""
+        """Return the number of available types.
+
+        Returns
+        -------
+        int
+            Number of available types.
+
+        """
 
         return len(self._records)
 

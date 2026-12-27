@@ -8,8 +8,6 @@ selection remains an override, not a persistent configuration change.
 
 The GUI may use a different application-wide preference when first saving
 settings for a project. Once saved, the project value is authoritative.
-Only the current profile supplies saved router selections. Historical
-sidecars are neither read nor modified.
 
 Key Features
 ------------
@@ -46,6 +44,10 @@ Module Structure
 
     Validated, immutable settings for dedicated card inference.
 
+- ``default_source_card_generation_settings``
+
+    Return the packaged settings for a selected backend.
+
 - ``read_source_card_generation_settings`` and
   ``write_source_card_generation_settings``
 
@@ -61,10 +63,8 @@ True
 
 from __future__ import annotations
 
-from configparser import ConfigParser
 from dataclasses import dataclass
 from hashlib import sha256
-from io import StringIO
 import json
 from math import isfinite
 from pathlib import Path
@@ -72,7 +72,7 @@ from typing import Final
 
 from huggingface_hub.utils import validate_repo_id
 
-from kilin.atomic_writes import atomic_write_text
+from kilin._profile_file import read_profile, write_profile
 from kilin.defaults import (
     load_defaults_section,
     require_default_bool,
@@ -99,7 +99,6 @@ __all__ = [
 ]
 
 _ROUTER_SECTION: Final[str] = "router"
-_PROFILE_FILE: Final[str] = "profile.ini"
 _SOURCE_CARD_SECTION: Final[str] = "source_card_generation"
 _MAX_SOURCE_CARD_TOKENS: Final[int] = 200_000
 _SOURCE_CARD_DEFAULTS = load_defaults_section("SOURCE_CARD_GENERATION")
@@ -205,17 +204,14 @@ def read_router_model(
 
     Notes
     -----
-    This reader does not read historical sidecars or write project files.
-    A model selection made through the GUI is respected by a core-only
-    session without first initializing a GUI engine.
+    Nothing is written. A session without the GUI uses the router that was
+    chosen in the GUI.
 
     """
 
     default = default_router_model(backend)
     if root is not None:
-        directory = Path(root)
-        profile = ConfigParser(interpolation=None)
-        profile.read(directory / _PROFILE_FILE, encoding="utf-8")
+        profile = read_profile(root)
         if profile.has_option(_ROUTER_SECTION, backend):
             return validate_model_id(
                 profile.get(_ROUTER_SECTION, backend)
@@ -253,15 +249,11 @@ def write_router_model(root: Path, backend: str, model_id: str) -> None:
 
     default_router_model(backend)
     model_id = validate_model_id(model_id)
-    profile = ConfigParser(interpolation=None)
-    path = Path(root) / _PROFILE_FILE
-    profile.read(path, encoding="utf-8")
+    profile = read_profile(root)
     if not profile.has_section(_ROUTER_SECTION):
         profile.add_section(_ROUTER_SECTION)
     profile.set(_ROUTER_SECTION, backend, model_id)
-    stream = StringIO()
-    profile.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(root, profile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,7 +363,7 @@ def default_source_card_generation_settings(
     Returns
     -------
     SourceCardGenerationSettings
-        Qwen3-8B model selection and the packaged inference parameters.
+        Packaged model for the backend and packaged inference parameters.
 
     Raises
     ------
@@ -426,8 +418,7 @@ def read_source_card_generation_settings(
     defaults = default_source_card_generation_settings(backend)
     if root is None:
         return defaults
-    profile = ConfigParser(interpolation=None)
-    profile.read(Path(root) / _PROFILE_FILE, encoding="utf-8")
+    profile = read_profile(root)
     section = _SOURCE_CARD_SECTION
     if not profile.has_section(section):
         return defaults
@@ -447,7 +438,7 @@ def read_source_card_generation_settings(
         section, "max_new_tokens", fallback=defaults.max_new_tokens
     )
     return SourceCardGenerationSettings(
-        model_id=validate_model_id(model_id), thinking=thinking,
+        model_id=model_id, thinking=thinking,
         temperature=temperature, max_input_tokens=max_input_tokens,
         max_new_tokens=max_new_tokens,
     )
@@ -484,20 +475,16 @@ def write_source_card_generation_settings(
         raise ValueError("Expected SourceCardGenerationSettings.")
     # Validate even if a caller circumvented the immutable dataclass.
     settings.__post_init__()
-    profile = ConfigParser(interpolation=None)
-    path = Path(root) / _PROFILE_FILE
-    profile.read(path, encoding="utf-8")
+    profile = read_profile(root)
     if not profile.has_section(_SOURCE_CARD_SECTION):
         profile.add_section(_SOURCE_CARD_SECTION)
     options = {
-        backend: validate_model_id(settings.model_id),
+        backend: settings.model_id,
         "thinking": str(settings.thinking).lower(),
-        "temperature": str(float(settings.temperature)),
+        "temperature": str(settings.temperature),
         "max_input_tokens": str(settings.max_input_tokens),
         "max_new_tokens": str(settings.max_new_tokens),
     }
     for key, setting in options.items():
         profile.set(_SOURCE_CARD_SECTION, key, setting)
-    stream = StringIO()
-    profile.write(stream)
-    atomic_write_text(path, stream.getvalue())
+    write_profile(root, profile)

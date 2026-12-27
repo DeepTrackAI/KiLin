@@ -18,8 +18,8 @@ Key Features
 
 - **Public facade**
 
-    Collect the existing public classes, constants, and functions without
-    wrapping or changing their behavior.
+    Collect the public classes, constants, and functions of the modules,
+    without wrapping them.
 
 - **Separate lifecycles**
 

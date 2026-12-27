@@ -96,28 +96,30 @@ class TestAtomicTextWrites(unittest.TestCase):
     def test_windows_replacement_denial_is_retried(self) -> None:
         """Reuse the closed temporary file after transient Windows denial."""
 
-        atomic_write_text(self.path, "committed")
-        denied = PermissionError("sharing violation")
-        denied.winerror = 5
         replace = Path.replace
-        attempts = []
+        for code in (5, 32, 33):
+            with self.subTest(code=code):
+                atomic_write_text(self.path, "committed")
+                denied = PermissionError("sharing violation")
+                denied.winerror = code
+                attempts = []
 
-        def replace_after_denial(temporary, path):
-            """Simulate a file scanner releasing the destination handle."""
-            attempts.append(temporary)
-            if len(attempts) == 1:
-                raise denied
-            return replace(temporary, path)
+                def replace_after_denial(temporary, path):
+                    """Simulate a scanner that releases the file."""
+                    attempts.append(temporary)
+                    if len(attempts) == 1:
+                        raise denied
+                    return replace(temporary, path)
 
-        with patch.object(Path, "replace", replace_after_denial), patch(
-            "kilin.atomic_writes.sleep"
-        ) as pause:
-            atomic_write_text(self.path, "new")
-        self.assertEqual(len(attempts), 2)
-        self.assertEqual(attempts[0], attempts[1])
-        pause.assert_called_once()
-        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
-        self.assertEqual(self._temporary_files(), [])
+                with patch.object(
+                    Path, "replace", replace_after_denial
+                ), patch("kilin.atomic_writes.sleep") as pause:
+                    atomic_write_text(self.path, "new")
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(attempts[0], attempts[1])
+                pause.assert_called_once()
+                self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+                self.assertEqual(self._temporary_files(), [])
 
     def test_windows_replacement_denial_is_bounded(self) -> None:
         """Persistent denial preserves the destination and cleans up."""

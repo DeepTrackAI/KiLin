@@ -127,8 +127,8 @@ class TestRepeatedQuestions(ReplayFixture):
                                           ("Conversation 1", 2)]),
             "In a new chat": ([], [(branch, 2), ("Conversation 3", 0),
                                    ("Renamed", 2)]),
-            "Last": ([], [(branch, 2), ("Conversation 3", 0),
-                          ("Conversation 3", 1)]),
+            "Last": ([], [(branch, 2), ("Conversation 3", 1),
+                          ("Conversation 4", 0)]),
         })
         liked = {"saved": True, "reaction": "liked", "excluded": False}
         left_out = {**liked, "excluded": True}
