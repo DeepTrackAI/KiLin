@@ -20,7 +20,12 @@ from unittest.mock import Mock
 
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools import ToolRequest
-from kilin.tools.find_passages import PassageSettings, run
+from kilin.tools.find_passages import (
+    PassageSettings,
+    run,
+    split_sentences,
+)
+from kilin.tools.find_passages.tool import _tokens
 from tests.kilin.tools._shared._support import (
     bind_sources,
     chunk,
@@ -146,6 +151,32 @@ class TestPassageSearch(unittest.TestCase):
         self.assertIn("2 sentences", lines[0])
         result = self._run("Which files are about noise in a.md?")
         self.assertFalse(result.summary["by_file"])
+
+    def test_rows_of_a_table_with_their_header(self) -> None:
+        self.context.chunks = [chunk(
+            "a", "Table 1. Properties of the cameras.\n\n"
+            "Property | Camera A | Camera B\nNoise | 1.2 | 3.4\n"
+            "Weight | 200 | 300\n", path="a.md",
+        )]
+        bind_sources(self.context)
+        header = "columns: Property | Camera A | Camera B"
+        result = self._run()
+        prompt = self.context.ask_model.call_args.args[1]
+        self.assertIn(f"\n3. Noise | 1.2 | 3.4 ({header})\n", prompt)
+        self.assertIn(f"- “Noise | 1.2 | 3.4” ({header}; line 4) [1]",
+                      result.answer)
+        # The header counts for the size of a batch.
+        self.assertGreater(
+            _tokens(split_sentences(self.context.chunks)[-1]),
+            _tokens(split_sentences([chunk("b", "Weight | 200 | 300")],
+                                    min_words=1)[0]),
+        )
+        self.context.chunks.append(chunk("b", "It is warm in here.",
+                                         path="b.md"))
+        bind_sources(self.context)
+        self.topic["list"] = "files"
+        result = self._run("Which files are about noise?")
+        self.assertIn(f"“Noise | 1.2 | 3.4” ({header}) [1]", result.answer)
 
     def test_named_file_and_the_others(self) -> None:
         result = self._run(

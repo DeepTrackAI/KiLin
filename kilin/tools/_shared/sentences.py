@@ -17,6 +17,11 @@ Key Features
     Passages of a PDF are joined when their pages and lines follow each
     other; a caption or footer in between is not part of the sentence.
 
+- **Rows of tables**
+
+    Each row of a table is a sentence of its own, with the header of its
+    columns. No sentence goes on across a table.
+
 Module Structure
 ----------------
 
@@ -48,6 +53,7 @@ from typing import Final
 from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
+from kilin.sources._tables import TextTable, find_tables
 
 _COMMON: Final = DOCUMENTS.common_words
 _WORDS: Final = DOCUMENTS.papers
@@ -88,6 +94,11 @@ _NONSPACE: Final[re.Pattern[str]] = re.compile(r"\S")
 # A passage that ends a sentence: its last piece ends with ".", "!" or "?",
 # possibly followed by closing quotes or brackets.
 _ENDED: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'”’)\]]*\s*$")
+# What stands for a table while its passage is divided: a paragraph that ends
+# like a sentence, so that nothing before the table goes on behind it.
+_TABLE: Final[str] = "\n\n\0.\n\n"
+# A row that only has its first cell, such as the heading of a group.
+_ONE_CELL: Final[re.Pattern[str]] = re.compile(r"[^|]+[|\s]*")
 
 __all__ = [
     "Sentence",
@@ -106,7 +117,8 @@ class Sentence:
     line: int
         Its first line in the file.
     text: str
-        The sentence, with whitespace joined.
+        The sentence, with whitespace joined. For a row of a table, its cells
+        with " | " between them.
     chunk: Chunk
         The original passage where the sentence starts, for citations.
     source_offset: int | None, optional
@@ -116,6 +128,9 @@ class Sentence:
         Original passages contributing text after the starting passage.
         Defaults to an empty tuple. Positional metadata does not change
         sentence identity (including citation-scan dictionary keys).
+    header: str | None, optional
+        For a row of a table, the header of its columns; empty for the header
+        itself. Defaults to None, for a sentence of ordinary text.
 
     """
 
@@ -127,6 +142,7 @@ class Sentence:
     continuation_chunks: tuple[Chunk, ...] = field(
         default=(), compare=False, repr=False,
     )
+    header: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +197,9 @@ def split_sentences(
         page provenance and a recognizable continuation; retain the
         caption separately, even when it occupies one or more chunks.
         Missing or inconsistent PDF coordinates do not authorize a join.
+        Each row of a table is a sentence, also a short one, except the
+        heading of a group with fewer than ``min_words`` words. A row that
+        two passages repeat with the same header is kept once.
 
     """
 
@@ -235,6 +254,7 @@ def split_sentences(
             # Keep its physical position for checking the next passage.
             last_chunk = chunk
             continue
+        text, tables = _without_tables(text)
         pieces = _pieces(text, lines)
         if adjacent and unfinished is not None:
             while pieces and _furniture(pieces[0][1], lines, blank=True):
@@ -291,12 +311,18 @@ def split_sentences(
         last_body_chunk = chunk
         unfinished = carried
 
+        ends_with_table = False
         for index, (offset, piece) in enumerate(pieces):
+            if offset in tables:
+                _add_rows(sentences, seen, chunk, tables[offset], min_words)
+                ends_with_table = True
+                continue
             value = " ".join(piece.split())
             last = index == len(pieces) - 1
             open_end = last and bool(value) and not _ENDED.search(piece)
             if not value:
                 continue
+            ends_with_table = False
             sentence = _located_sentence(chunk, text, offset, value)
             if len(value.split()) < min_words:
                 if open_end:
@@ -324,9 +350,74 @@ def split_sentences(
             if open_end:
                 unfinished = _Unfinished(sentence, len(sentences))
             sentences.append(sentence)
+        if ends_with_table:
+            # The next passage does not begin inside of a sentence.
+            last_chunk = None
 
     publish_captions()
     return sentences
+
+
+def _without_tables(text: str) -> tuple[str, dict[int, TextTable]]:
+    """Put one mark in the place of each table of a passage.
+
+    Parameters
+    ----------
+    text: str
+        The passage's text.
+
+    Returns
+    -------
+    tuple[str, dict[int, TextTable]]
+        The text, as long as before, and the tables by the offset of their
+        mark.
+
+    """
+
+    tables = {}
+    for table in find_tables(text):
+        mark = _TABLE.ljust(table.end - table.start)
+        text = f"{text[:table.start]}{mark}{text[table.end:]}"
+        tables[table.start + mark.index("\0")] = table
+    return text, tables
+
+
+def _add_rows(
+    sentences: list[Sentence], seen: set[tuple[Path, str]], chunk: Chunk,
+    table: TextTable, min_words: int,
+) -> None:
+    """Add the rows of a table that are not there yet.
+
+    Parameters
+    ----------
+    sentences: list[Sentence]
+        Sentences so far; the rows are added at the end.
+    seen: set[tuple[pathlib.Path, str]]
+        Sentences already taken, by file and case-folded text. A row counts
+        with its header.
+    chunk: Chunk
+        The passage with the table.
+    table: TextTable
+        The table, or the part of it in this passage.
+    min_words: int
+        Minimum number of words in a row with only one cell.
+
+    """
+
+    for row in table.rows:
+        text = " ".join(row.text.split())
+        words = text.replace("|", " ").split()
+        key = (chunk.path, f"{row.header}\n{text}".casefold())
+        if key in seen or (
+            len(words) < min_words and _ONE_CELL.fullmatch(text)
+        ):
+            continue
+        seen.add(key)
+        line = chunk.start_line + chunk.text.count("\n", 0, row.start)
+        sentences.append(Sentence(
+            chunk.path, line, text, chunk, source_offset=row.start,
+            header=" ".join(row.header.split()),
+        ))
 
 
 def _pieces(text: str, running: set[str]) -> list[tuple[int, str]]:
@@ -576,7 +667,7 @@ def _caption_prefix(
         previous = chunk
 
     top = _page_top(text, running)
-    if top is None:
+    if top is None or find_tables(text[slice(*top)]):
         return None
     start, rest = top
     masks = {

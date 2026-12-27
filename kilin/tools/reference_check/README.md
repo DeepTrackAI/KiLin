@@ -166,7 +166,8 @@ the passages of the cited work that are closest to the sentence
 - **Context.** The model also gets up to two sentences before and one after it
   from the same paragraph, at most 140 words with the sentence itself. If the
   sentence points back with words such as "this", "these" or "it", the
-  sentences before it are also used for the search.
+  sentences before it are also used for the search. For a row of a table, the
+  context is the header of its columns.
 - **Several references in one sentence.** The model is first asked what each of
   them is cited for (one call for the sentence). This only helps the search;
   the sentence of the paper is what is judged. If the sentence does not tell

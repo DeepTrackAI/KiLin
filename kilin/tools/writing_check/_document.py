@@ -15,9 +15,9 @@ from its source file into:
 
 Lines that are not prose are left out: LaTeX setup, math and float
 environments (a float's ``\\caption`` is read), verbatim and code, Markdown
-code fences and tables. Caption paragraphs are marked in every format. A
-paragraph ends at a blank line, a heading, a list item, or a line that
-prints nothing. Plain text has paragraphs and no sections. A PDF's text
+code fences, and the rows of tables. Caption paragraphs are marked in every
+format. A paragraph ends at a blank line, a heading, a list item, or a line
+that prints nothing. Plain text has paragraphs and no sections. A PDF's text
 has sections from the headings found in it (numbered in order, or usual
 names such as "Methods"); a sentence the layout cut with a blank line is
 one paragraph again (on the same page only), and words broken at a line
@@ -69,6 +69,7 @@ from kilin.sources import SourceFile
 from kilin.sources._extraction import (
     PdfPageExtraction, _validate_page_records,
 )
+from kilin.sources._tables import find_tables
 from kilin.sources.extensions.sources_md import markdown_headings
 from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
@@ -691,6 +692,7 @@ def _markdown(lines: list[str]) -> tuple[list[Section], dict[int, str]]:
     """
 
     headings = markdown_headings(lines)
+    rows = _table_lines(lines)
     marks = []
     for line, level, title in headings:
         numbered = _NUMBERED_TITLE.match(title)
@@ -717,7 +719,10 @@ def _markdown(lines: list[str]) -> tuple[list[Section], dict[int, str]]:
             fence = opening.group(1)
             prose[number] = ""
             continue
-        if number in heading_lines or _TABLE_ROW.match(line):
+        if (
+            number in heading_lines or number in rows
+            or _TABLE_ROW.match(line)
+        ):
             prose[number] = ""
             continue
         text = line.lstrip("> ").rstrip()
@@ -740,13 +745,41 @@ def _plain_lines(lines: list[str]) -> dict[int, str]:
     Returns
     -------
     dict[int, str]
-        Each line by number, stripped of trailing space.
+        Each line by number, stripped of trailing space. The rows of a table
+        are not prose.
 
     """
 
+    rows = _table_lines(lines)
     return {
-        number: line.rstrip() for number, line in enumerate(lines, start=1)
+        number: "" if number in rows else line.rstrip()
+        for number, line in enumerate(lines, start=1)
     }
+
+
+def _table_lines(lines: list[str]) -> set[int]:
+    """Return the numbers of the lines that belong to tables.
+
+    Parameters
+    ----------
+    lines: list[str]
+        Lines of Markdown or plain text, without line ends.
+
+    Returns
+    -------
+    set[int]
+        One-based numbers of rows, and of the shortened caption above a
+        further part of a long table.
+
+    """
+
+    text = "\n".join(lines)
+    found = set()
+    for table in find_tables(text):
+        first = text.count("\n", 0, table.start) + 1
+        last = text.count("\n", 0, table.rows[-1].start) + 1
+        found.update(range(first, last + 1))
+    return found
 
 
 def _sections(

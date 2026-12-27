@@ -22,11 +22,13 @@ sentences and one example. A long answer can be saved as a Markdown file
 instead of shown in the chat.
 
 Sentences have at least four words, so headings and labels are never
-listed. A batch has no match only when the model replies NONE. Numbers
-outside the batch are ignored as long as a valid one remains. A batch with
-an incomplete or unusable reply counts as not read: the answer names it, and
-the others go on. Any other error of the model stops the tool. Batches
-beyond ``max_model_calls`` are not read, and the answer says so.
+listed. Each row of a table is a sentence of its own, also a short one; the
+model and the user see the header of its columns with it. A batch has no
+match only when the model replies NONE. Numbers outside the batch are ignored
+as long as a valid one remains. A batch with an incomplete or unusable reply
+counts as not read: the answer names it, and the others go on. Any other
+error of the model stops the tool. Batches beyond ``max_model_calls`` are not
+read, and the answer says so.
 
 Key Features
 ------------
@@ -304,6 +306,7 @@ def judge_prompt(
     )
     listed = "\n".join(
         f"{number}. {sentence.text}"
+        + (f" (columns: {sentence.header})" if sentence.header else "")
         for number, sentence in enumerate(sentences, start=1)
     )
     request = f"The user asked: {question}\n" if question else ""
@@ -577,11 +580,15 @@ def _tokens(sentence: Sentence) -> int:
     Returns
     -------
     int
-        Its own tokens, and those of its number and line break.
+        Its own tokens, those of the header of a row, and those of its number
+        and line break.
 
     """
 
-    return estimate_tokens(sentence.text) + _config.SENTENCE_NUMBER_TOKENS
+    return (
+        estimate_tokens(sentence.text) + _config.SENTENCE_NUMBER_TOKENS
+        + estimate_tokens(sentence.header or "")
+    )
 
 
 def _estimate(batches: list[list[Sentence]]) -> float:
@@ -733,6 +740,27 @@ def _sentence_citations(sentence: Sentence, citations: dict[str, int]) -> str:
     )
 
 
+def _columns(sentence: Sentence) -> list[str]:
+    """Name the columns of a row that is shown without its table.
+
+    Parameters
+    ----------
+    sentence: Sentence
+        A sentence of the answer.
+
+    Returns
+    -------
+    list[str]
+        One text with the header; empty for a sentence that is no row, and
+        for a row whose header is not known.
+
+    """
+
+    if not sentence.header:
+        return []
+    return [_WORDS.COLUMNS.format(header=sentence.header)]
+
+
 def _result(
     *,
     topic: str,
@@ -821,9 +849,10 @@ def _result(
             first = matches[0]
             cite = _sentence_citations(first, citations)
             count = counted(len(matches), _WORDS.SENTENCES)
-            lines.append(
-                f"- **{names[path]}** ({count}): “{first.text}” {cite}"
+            quote = f"“{first.text}”" + "".join(
+                f" ({text})" for text in _columns(first)
             )
+            lines.append(f"- **{names[path]}** ({count}): {quote} {cite}")
     else:
         listed = found[:limit]
         current: Path | None = None
@@ -832,10 +861,10 @@ def _result(
                 current = sentence.path
                 lines.append(f"\n**{names[current]}**\n")
             cite = _sentence_citations(sentence, citations)
-            lines.append(
-                f"- “{sentence.text}” "
-                f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
-            )
+            about = "; ".join([
+                *_columns(sentence), _WORDS.LINE.format(number=sentence.line),
+            ])
+            lines.append(f"- “{sentence.text}” ({about}) {cite}")
         if len(found) > len(listed):
             text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
             lines.append(f"\n{text}")

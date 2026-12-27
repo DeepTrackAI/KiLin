@@ -723,7 +723,10 @@ def _superscripts(
     previous = ""
     for sentence in sentences:
         written = list(_REF_WORD.finditer(sentence.text))
-        if _byline(sentence.text, rules) or _equation(sentence.text):
+        # A row of a table is made of names and numbers.
+        if sentence.header is None and (
+            _byline(sentence.text, rules) or _equation(sentence.text)
+        ):
             found.extend((sentence, match) for match in written)
             previous = sentence.text
             continue
@@ -1012,10 +1015,11 @@ def _flat(text: str) -> str:
     Returns
     -------
     str
-        Lowercase, without whitespace and signs that nobody knows, so the
-        PDF's glyph text and the extracted text compare; symbols are kept
-        ("H = α/2" gives "h=α/2"), so a short line start still has context.
+        Lowercase, without whitespace, signs that nobody knows and the "|"
+        between the cells of a table, so the PDF's glyph text and the
+        extracted text compare; symbols are kept ("H = α/2" gives "h=α/2"),
+        so a short line start still has context.
 
     """
 
-    return re.sub(r"\s+|□", "", _readable_signs(text).casefold())
+    return re.sub(r"\s+|[□|]", "", _readable_signs(text).casefold())

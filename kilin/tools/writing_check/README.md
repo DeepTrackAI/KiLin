@@ -63,14 +63,15 @@ If the file changes during the check, the check stops, and nothing is saved.
   in another file is read as its name when it stands like a word (`\ours{}`),
   and left out otherwise.
 - **Markdown**: headings with `#`, numbered if the title begins with a number
-  ("2.1 Data"). Code blocks and tables are left out, links and emphasis are
-  reduced to their words.
+  ("2.1 Data"). Code blocks are left out, links and emphasis are reduced to
+  their words.
 - **PDF**: the text as it was indexed, page by page. Sections begin at headings
   that are numbered in order or have a usual name, such as "Methods". A
   sentence that the layout interrupts with an empty line is put together again,
   but only on the same page: a paragraph never goes over the end of a page.
   Words that are divided at the end of a line are joined.
 - **Plain text** has only paragraphs.
+- **Tables** are left out in all of these, but their captions are read.
 
 A paragraph ends at an empty line, a heading, a list item or a line that prints
 nothing; a comment line does not end it. It keeps its lines in the file, its

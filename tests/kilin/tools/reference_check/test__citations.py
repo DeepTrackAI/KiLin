@@ -511,6 +511,16 @@ class TestSuperscripts(unittest.TestCase):
         scan = find_citations(passages, 20, runs, RULES)
         self.assertEqual([c.numbers for c in scan.citations], [(12,)])
 
+    def test_superscript_in_a_row_of_a_table(self) -> None:
+        """Find the place, whose line in the PDF has no "|"."""
+
+        passages = (chunk(
+            "a", "Place | Study | Mice\nLund | Ada12 | 20\n",
+        ),)
+        runs = {"12": ("lundada",)}
+        scan = find_citations(passages, 20, runs, RULES)
+        self.assertEqual([c.numbers for c in scan.citations], [(12,)])
+
     def test_unreadable_pdf_has_no_superscripts(self) -> None:
         self.assertEqual(superscript_runs(Path("missing.pdf"), RULES), {})
 

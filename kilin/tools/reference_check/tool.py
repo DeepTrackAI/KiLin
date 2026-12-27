@@ -751,6 +751,9 @@ def _citation_context(
 ) -> tuple[dict[Sentence, str], dict[Sentence, str]]:
     """Collect bounded neighboring sentences from the same paragraph.
 
+    The context of a row of a table is the header of its columns, not the
+    rows beside it.
+
     Parameters
     ----------
     sentences: Sequence[Sentence]
@@ -772,6 +775,11 @@ def _citation_context(
         if sentence not in markers:
             continue
         budget = max(0, _CONTEXT_WORDS - len(sentence.text.split()))
+        if sentence.header is not None:
+            header = " ".join(sentence.header.split()[:budget])
+            if header:
+                before[sentence] = header
+            continue
         previous: list[Sentence] = []
         for earlier in range(
             index - 1,
@@ -823,10 +831,13 @@ def _same_paragraph(left: Sentence, right: Sentence) -> bool:
     -------
     bool
         True when one passage has both, without an empty line between them.
-        Sentences of different passages count as apart.
+        Sentences of different passages count as apart, and so do the rows
+        of a table.
 
     """
 
+    if left.header is not None or right.header is not None:
+        return False
     if left.path != right.path or left.chunk.section != right.chunk.section:
         return False
     if left.chunk is not right.chunk:
