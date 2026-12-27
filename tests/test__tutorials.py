@@ -12,12 +12,13 @@ code cells.
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 import re
 import unittest
 
-from tests._tutorial_support import TUTORIALS
+from tests._tutorial_support import ROOT, TUTORIALS, notebook_cells
 
 
 LINK_PATTERN = re.compile(r"\]\(([^)]+)\)")
@@ -179,6 +180,26 @@ class TestTutorials(unittest.TestCase):
                     self.assertTrue(target.exists())
                     if heading:
                         self.assertIn(heading, anchors(markdown(target)))
+
+    def test_the_check_of_all_tutorials_knows_their_switches(self) -> None:
+        check = json.loads(
+            (ROOT / "assets/check_tutorials.ipynb").read_text(encoding="utf-8")
+        )
+        source, = (
+            "".join(cell["source"]) for cell in check["cells"]
+            if cell["id"] == "optional-parts"
+        )
+        table = ast.literal_eval(source.split("\nOPTIONAL_PARTS = ")[1])
+        self.assertEqual(table, {
+            number: switches
+            for number in (
+                int(path.name.split("_", 1)[0]) for path in notebooks()
+            )
+            if (switches := re.findall(
+                r"(?m)^((?:RUN|START)_\w+) = False$",
+                "\n".join(notebook_cells(number).values()),
+            ))
+        })
 
 
 if __name__ == "__main__":
