@@ -172,6 +172,47 @@ class TestTablesOfAPage(unittest.TestCase):
                         [written(ROWS)],
                     )
 
+    def test_the_last_row_below_a_shaded_one(self) -> None:
+        """Expect no line at the end if the table goes on on the next page."""
+
+        rows = [*ROWS, ("Black", "7.25", "8.50")]
+        shapes = [*lines(706, 684), *(
+            (72, y, 480, y + 16, 0.8) for y in (668, 636)
+        )]
+        for name, below, line, count in (
+            ("nothing", [], (), 5),
+            ("a short note", [(72, 610, "In mg.")], (), 5),
+            ("text over the columns", [
+                word for n in range(6) for word in (
+                    (72, 610 - 16 * n, "All doses were measured in the room"),
+                    (400, 610 - 16 * n, "of all."),
+                )
+            ], (), 5),
+            ("another table", set_rows([ROWS[1]], 596), (), 5),
+            ("a row below the line at the end", [], lines(636), 4),
+        ):
+            with self.subTest(below=name):
+                self.assertEqual(
+                    tables_of([CAPTION, *set_rows(rows), *below],
+                              [*shapes, *line]), [written(rows[:count])],
+                )
+        words = set_rows(rows[:1]) + [
+            word for number, row in enumerate(rows[1:], 1)
+            for word in set_rows(
+                [row, ("", "in the", "in the"), ("", "room", "")],
+                706 - 40 * number, step=12,
+            )
+        ]
+        table, = tables_of([CAPTION, *words], [
+            *lines(706, 684), *(
+                (72, y, 480, y + 44, 0.8) for y in (636, 556)
+            ),
+        ])
+        self.assertEqual(table, written([rows[0], *(
+            (name, f"{low} in the room", f"{high} in the")
+            for name, low, high in rows[1:]
+        )]))
+
     def test_a_table_without_lines_wider_than_its_caption(self) -> None:
         """Take the texts beside it that stand on its lines of print."""
 

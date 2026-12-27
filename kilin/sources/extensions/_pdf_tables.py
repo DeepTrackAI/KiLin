@@ -45,6 +45,7 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from itertools import pairwise
 from statistics import median
 from typing import Final, NamedTuple
@@ -54,7 +55,7 @@ from pdfminer.layout import LTPage, LTTextBox
 from kilin.languages import DOCUMENTS
 from kilin.sources._tables import table_text
 from kilin.sources.extensions._pdf_columns import (
-    base, free_strips, pieces, print_lines, span,
+    Line, Strip, base, free_strips, pieces, print_lines, span,
 )
 from kilin.sources.extensions._pdf_layout import page_text
 from kilin.sources.extensions._pdf_print import (
@@ -82,6 +83,11 @@ _BETWEEN_TABLES: Final[tuple[float, float]] = (4.5, 30)
 _FARTHEST: Final[float] = 45
 _NEXT_LINES: Final[float] = 34
 _MOST_CROSSED: Final[int] = 10
+# A row below the last shaded one is at most this much further away than two
+# lines of print of one cell.
+_NEXT_ROW: Final[float] = 1.6
+# Rows have several lines of print if there are this many for each row.
+_LONG_ROWS: Final[float] = 1.5
 # Words beside a table without lines belong to it if most of their lines, and
 # not less than three, stand on its lines of print, which can differ by this
 # part of their size. Their texts are shorter than this part of the page.
@@ -753,12 +759,7 @@ class _PageTables:
         """
 
         top, left, right = start
-        bounds = self.page.bounds
-        floor = max(bounds.y0 + 0.04 * bounds.y1, *(
-            box.y0 for box in self._others(caption)
-            if box.y0 < top - 5
-            and min(box.x1, right) - max(box.x0, left) > _OVERLAP
-        ), 0)
+        floor = self._floor(caption, Box(left, top, right, top))
         lines = print_lines(
             word for word in self.words
             if left - 4 <= (word.x0 + word.x1) / 2 <= right + 4
@@ -781,11 +782,7 @@ class _PageTables:
             is_text = end - start > 0.6 * (right - left) and (
                 len(parts) == 1 or widest < 1.2 * size
             )
-            crosses = len(parts) < 3 and any(
-                span(part)[0] < strip.x0 - 1 and span(part)[1] > strip.x1 + 1
-                for strip in strips for part in parts
-            )
-            if is_text or crosses:
+            if is_text or len(parts) < 3 and _crosses(parts, strips):
                 break
             table.append(line)
             if len(table) > 1:
@@ -894,6 +891,8 @@ class _PageTables:
             if not tables:
                 continue
             best, place = max(tables, key=lambda item: item[0].size)
+            if side != _ABOVE:
+                best, place = self._to_last_row(caption, best, place, side)
             # Larger tables that are there, but cannot be read.
             larger = [
                 box for error, box in zip(read, boxes)
@@ -911,6 +910,96 @@ class _PageTables:
         box = self._open_box(caption)
         table = self._try(caption, box, _BELOW) if box is not None else None
         return [table] if isinstance(table, TableOnPage) else []
+
+    def _to_last_row(
+        self, caption: _Caption, table: TableOnPage, place: Box, side: int,
+    ) -> tuple[TableOnPage, Box]:
+        """Go on below the last shaded row of a table.
+
+        If every second row is shaded, and no line is printed at the end
+        because the table goes on on the next page, the last row can stand
+        below the last printed edge.
+
+        Parameters
+        ----------
+        caption: _Caption
+            The caption.
+        table: TableOnPage
+            The table down to this edge.
+        place: Box
+            Its place.
+        side: int
+            Where it stands beside its caption.
+
+        Returns
+        -------
+        tuple[TableOnPage, Box]
+            The table with the rows below the edge, and its place. The same as
+            before if what stands there does not fit to its columns, or stands
+            further away than its rows do.
+
+        """
+
+        rows = print_lines(table.words)
+        if len(rows) < 3 or any(
+            abs(rule.y - place.y0) < 2 and rule.x0 < place.x0 + _SAME_END
+            for rule in self.page.rules
+        ):
+            return table, place
+        size = median(word.size for word in table.words)
+        steps = sorted(base(one) - base(two) for one, two in pairwise(rows))
+        farthest = _NEXT_ROW * steps[len(steps) // 5]
+        # Whether a line of print with one text can go on with a row.
+        has_long_rows = len(rows) > _LONG_ROWS * len(table.rows)
+        strips = free_strips(rows, [], place.x0, place.x1, size)
+        floor = self._floor(caption, place)
+        last = rows[-1]
+        for line in print_lines(
+            word for word in self.words
+            if place.x0 <= (word.x0 + word.x1) / 2 <= place.x1
+            and floor < word.middle < place.y0
+        ):
+            parts = pieces(line)
+            if (
+                base(last) - base(line) > farthest
+                or len(parts) < 2 and (last is rows[-1] or not has_long_rows)
+                or _crosses(parts, strips)
+            ):
+                break
+            last = line
+        longer = place._replace(y0=base(last) - 0.4 * size)
+        more = self._try(caption, longer, side) if (
+            last is not rows[-1]
+        ) else None
+        if isinstance(more, TableOnPage) and (
+            more.rows[:len(table.rows)] == table.rows
+        ):
+            return more, longer
+        return table, place
+
+    def _floor(self, caption: _Caption, place: Box) -> float:
+        """Find how far down a table can go.
+
+        Parameters
+        ----------
+        caption: _Caption
+            Its caption.
+        place: Box
+            The place of the table, or of its upper end.
+
+        Returns
+        -------
+        float
+            Height of the next caption below it, or of the end of the text.
+
+        """
+
+        bounds = self.page.bounds
+        return max(bounds.y0 + 0.04 * bounds.y1, *(
+            box.y0 for box in self._others(caption)
+            if box.y0 < place.y1 - 5
+            and min(box.x1, place.x1) - max(box.x0, place.x0) > _OVERLAP
+        ), 0)
 
     def _try(
         self, caption: _Caption, box: Box, side: int | None,
@@ -1088,6 +1177,30 @@ class _PageTables:
             if tables:
                 return max(tables, key=lambda item: item[0].size)
         return None
+
+
+def _crosses(parts: Iterable[Line], strips: Iterable[Strip]) -> bool:
+    """Tell whether a text goes over the strip between two columns.
+
+    Parameters
+    ----------
+    parts: Iterable[list[Word]]
+        The pieces of a line of print.
+    strips: Iterable[Strip]
+        What divides the columns.
+
+    Returns
+    -------
+    bool
+        True if one of the pieces begins before a strip and ends behind it.
+
+    """
+
+    ends = list(map(span, parts))
+    return any(
+        start < strip.x0 - 1 and end > strip.x1 + 1
+        for strip in strips for start, end in ends
+    )
 
 
 def _around(lines: tuple[TextLine, ...]) -> Box:
