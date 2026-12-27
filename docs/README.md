@@ -20,7 +20,7 @@ replace one another. The supported environment is defined in
 | --- | --- | --- |
 | Understand the system | [Architecture](architecture.md) | [Module map](module_map.md), then the owning subsystem and source |
 | Explain an answer | [Answering](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Traces](trace_recording.md) |
-| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, source-root binding, reconciliation and conflict-safe editing. |
+| Import/update local data | [Accepted source organization](source_manifest.md) | Accepted file roles, relations, settings, reconciliation and conflict-safe editing. |
 | Understand source selection and extraction | [Source pipeline](source_pipeline.md) | [Workspaces](project_workspaces.md), [index identity](retrieval_pipeline.md#index-persistence-and-identity) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |

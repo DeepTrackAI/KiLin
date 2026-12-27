@@ -964,9 +964,8 @@ Membership and availability differ: a selected file without extracted
 passages can be a member, reported as `unindexed`. A missing or unresolved
 related path is reported as `unselected` or `unresolved` and is not included
 in usable membership. `raw_unavailable` identifies missing captured byte
-identity; it need not imply that indexed evidence is absent. Noncanonical
-source roots are rejected before creating a view. The view does not assert
-that a source was read or that its content supports a claim.
+identity; it need not imply that indexed evidence is absent. The view does
+not assert that a source was read or that its content supports a claim.
 
 ### Capturing and validating an operation
 
@@ -979,9 +978,9 @@ applicable indexing configuration (not just a chunk/graph fingerprint).
 Unindexed selected paths without captured hashes are visible but cannot be
 verified for a raw read. Stale index entries outside the selection are
 rejected. A `SourceOperation` freezes semantic revision, exact manifest-byte
-digest, source-root binding, physical inventory/generation, retained-version
-identities, scope and effective policy. Do not refresh one service's view
-mid-operation while another service uses the old snapshot.
+digest, physical inventory/generation, retained-version identities, scope and
+effective policy. Do not refresh one service's view mid-operation while
+another service uses the old snapshot.
 
 For a host/notebook that already captured its physical state, for example:
 

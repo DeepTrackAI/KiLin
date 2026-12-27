@@ -176,7 +176,6 @@ from .source_views import (
 from .source_manifest import (
     SOURCE_MANIFEST_FILE,
     SOURCE_ORGANIZATION_FORMAT,
-    SourceRoot,
     OrganizationIdentity,
     AcceptedOrganization,
     SourceRole,
@@ -606,7 +605,6 @@ __all__ = [
     "SourceOrganization",
     "SOURCE_MANIFEST_FILE",
     "SOURCE_ORGANIZATION_FORMAT",
-    "SourceRoot",
     "OrganizationIdentity",
     "OutlineEntry",
     "OutlineTopic",

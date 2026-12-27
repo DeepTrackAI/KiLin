@@ -138,10 +138,10 @@ performed by the editor.
 The panel correlates replies by project, request ID and operation. Reopening,
 engine recovery, physical lifecycle observations and draft changes invalidate
 local preview state. Errors after a possible commit require fresh inspection
-rather than an automatic retry. The Workspace tree's role labels and chain buttons are derived
-only when the source-root binding exactly matches `sources/`. Active
-relationships determine chain tooltips and dependency styling; associations
-alone do not subdue files. Context-menu role changes and exact-edge
+rather than an automatic retry. In the Workspace tree, the files in
+`sources/` have role labels and chain buttons. Active relationships determine
+chain tooltips and dependency styling; associations alone do not subdue
+files. Context-menu role changes and exact-edge
 disconnects open focused previews, while linking supports either dependency
 direction. The tree remains a physical inventory with its existing nested
 paths, drag targets and file operations. Ordinary settings edit the same

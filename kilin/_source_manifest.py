@@ -11,12 +11,12 @@ Key Features
 
 Module Structure
 ----------------
-- ``SourceManifest`` holds the accepted state: ``SourceRoot``,
-  ``AcceptedOrganization`` with ``OrganizationIdentity``, ``SourceRole``,
-  ``SourceRelation`` with ``RelationKey``, and ``UnresolvedSource``.
+- ``SourceManifest`` holds the accepted state: ``AcceptedOrganization`` with
+  ``OrganizationIdentity``, ``SourceRole``, ``SourceRelation`` with
+  ``RelationKey``, and ``UnresolvedSource``.
 - ``parse_manifest`` and ``manifest_data`` own the disk representation.
-- ``canonical_path``, ``check_aliases``, ``root_binding`` and
-  ``relation_key`` check paths, the root and links.
+- ``canonical_path``, ``check_aliases`` and ``relation_key`` check paths and
+  links.
 - ``active_roles`` and ``active_relations`` keep what is available now.
 
 Examples
@@ -45,28 +45,14 @@ __all__ = []
 
 SOURCE_ORGANIZATION_FORMAT: Final[str] = "kilin-source-manifest-v2"
 SOURCE_MANIFEST_FILE: Final[str] = "source_manifest.json"
+# The folder of the documents, as each file names it: the same in every
+# project, so that a project can be moved.
+_SOURCE_ROOT: Final[dict[str, str]] = {"base": "project", "path": "sources"}
 _MAX_BYTES: Final[int] = 16 * 1024 * 1024
 _MAX_FILES: Final[int] = 10_000
 _MAX_LINKS: Final[int] = 40_000
 _MAX_DECLARATIONS: Final[int] = 256
 _MAX_REVISION: Final[int] = 2**63 - 1
-
-
-@dataclass(frozen=True, slots=True)
-class SourceRoot:
-    """Bind accepted file identities to the canonical project sources.
-
-    Attributes
-    ----------
-    base: str
-        ``project``; other source-root bases are unsupported.
-    path: str
-        ``sources``; identities remain relative when the workspace moves.
-
-    """
-
-    base: str
-    path: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,8 +185,6 @@ class SourceManifest:
     ----------
     revision: int
         Monotonic semantic revision; initialization starts at zero.
-    source_root: SourceRoot
-        Accepted source-root binding.
     organization: AcceptedOrganization
         Accepted declarations and captured provenance.
     files: tuple[SourceRole, ...]
@@ -215,7 +199,6 @@ class SourceManifest:
     """
 
     revision: int
-    source_root: SourceRoot
     organization: AcceptedOrganization
     files: tuple[SourceRole, ...] = ()
     relations: tuple[SourceRelation, ...] = ()
@@ -362,31 +345,6 @@ def check_aliases(paths: object) -> None:
                 raise ValueError(
                     f"Source path alias: {previous!r}, {prefix!r}."
                 )
-
-
-def root_binding(value: object) -> SourceRoot:
-    """Validate the saved root identity without opening its path.
-
-    Parameters
-    ----------
-    value: object
-        JSON root binding.
-
-    Returns
-    -------
-    SourceRoot
-        Validated binding to the project's ``sources`` directory.
-
-    Raises
-    ------
-    ValueError
-        If the root is not the ``sources`` folder of the project.
-
-    """
-    raw = _exact(value, "base path", "source_root")
-    if raw["base"] != "project" or raw["path"] != "sources":
-        raise ValueError("Source root must be the project sources directory.")
-    return SourceRoot("project", "sources")
 
 
 def _identity(value: object) -> OrganizationIdentity:
@@ -622,7 +580,8 @@ def parse_manifest(value: object) -> SourceManifest:
     Raises
     ------
     ValueError
-        If the format, a field, a path or a link is invalid or repeated.
+        If the format, a field, a path or a link is invalid or repeated, or
+        if the file names another folder of documents than ``sources``.
 
     """
     raw = _exact(value, (
@@ -634,7 +593,8 @@ def parse_manifest(value: object) -> SourceManifest:
     revision = raw["revision"]
     if type(revision) is not int or not 0 <= revision <= _MAX_REVISION:
         raise ValueError("Invalid source-manifest revision.")
-    binding = root_binding(raw["source_root"])
+    if raw["source_root"] != _SOURCE_ROOT:
+        raise ValueError("Source root must be the project sources directory.")
     organization = _organization(raw["organization"])
     declaration = organization.declaration
     files = []
@@ -683,7 +643,7 @@ def parse_manifest(value: object) -> SourceManifest:
     check_aliases((*paths, *(p for key in (*keys, *suppressed)
                              for p in (key.source, key.target))))
     manifest = SourceManifest(
-        revision, binding, organization, tuple(sorted(files)),
+        revision, organization, tuple(sorted(files)),
         tuple(sorted(relations, key=lambda item: item.key)),
         tuple(sorted(suppressed)), tuple(sorted(unresolved)),
     )
@@ -710,7 +670,7 @@ def manifest_data(manifest: SourceManifest) -> dict:
     return {
         "format": SOURCE_ORGANIZATION_FORMAT,
         "revision": manifest.revision,
-        "source_root": asdict(manifest.source_root),
+        "source_root": dict(_SOURCE_ROOT),
         "organization": {
             "derived_from": asdict(org.derived_from),
             "roles": list(declaration.roles),

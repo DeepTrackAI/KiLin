@@ -148,7 +148,7 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
     from hashlib import sha256
     from kilin._source_manifest import (
         AcceptedOrganization, OrganizationIdentity, RelationKey,
-        SourceManifest, SourceRelation, SourceRole, SourceRoot,
+        SourceManifest, SourceRelation, SourceRole,
     )
     from kilin._source_access import selected_source_file
     from kilin.project_type import project_type
@@ -178,18 +178,17 @@ def bind_sources(context, *, selected=None, links=(), roles=None):
         states.append(SourceFileState(path, digest, path in indexed))
     inventory = SourceInventory(tuple(states), "b" * 64)
     declaration = project_type("literature").source_organization
-    binding = SourceRoot("project", "sources")
     assignments = tuple(SourceRole(
         p.as_posix(), (roles or {}).get(p.as_posix(),
                                        declaration.default_role), "user",
     ) for p in paths)
     edges = tuple(SourceRelation(RelationKey(*link), "user") for link in links)
-    manifest = SourceManifest(0, binding, AcceptedOrganization(
+    manifest = SourceManifest(0, AcceptedOrganization(
         OrganizationIdentity("literature", "0.1.0", 1, "distribution",
                              "c" * 64), declaration, (),
     ), assignments, edges)
     inspection = SourceManifestInspection(
-        SourceManifestSnapshot(manifest, "d" * 64), binding,
+        SourceManifestSnapshot(manifest, "d" * 64),
         tuple(p.as_posix() for p in paths), assignments, edges, (), (), (),
     )
 

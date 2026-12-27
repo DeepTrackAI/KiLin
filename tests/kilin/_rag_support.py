@@ -20,7 +20,6 @@ from unittest.mock import DEFAULT, MagicMock, Mock, PropertyMock, patch
 from kilin import rag
 from kilin._source_manifest import (
     AcceptedOrganization, OrganizationIdentity, SourceManifest, SourceRole,
-    SourceRoot,
 )
 from kilin.answering import RouteDecision
 from kilin.llm._core import _CompactContextPreflight
@@ -152,18 +151,17 @@ def _accepted_sources(
 
     paths = tuple(sorted(files, key=Path.as_posix))
     declaration = project_type("literature").source_organization
-    folder = SourceRoot("project", "sources")
     roles = tuple(SourceRole(
         path.as_posix(), declaration.default_role
         if document_candidate(path) else "bibliography", "user",
     ) for path in paths)
-    manifest = SourceManifest(0, folder, AcceptedOrganization(
+    manifest = SourceManifest(0, AcceptedOrganization(
         OrganizationIdentity(
             "literature", "0.1.0", 1, "distribution", "c" * 64),
         declaration, (),
     ), roles, ())
     return SourceManifestInspection(
-        SourceManifestSnapshot(manifest, "d" * 64), folder,
+        SourceManifestSnapshot(manifest, "d" * 64),
         tuple(path.as_posix() for path in paths), roles, (), (), (), (),
     ), SourceInventory(tuple(
         SourceFileState(path, "a" * 64, files[path]) for path in paths

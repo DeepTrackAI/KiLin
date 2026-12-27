@@ -83,7 +83,8 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(identity.origin, info.origin)
         self.assertEqual(identity.project_type, info.type_id)
         self.assertEqual(snapshot.manifest.files, ())
-        self.assertEqual(snapshot.manifest.source_root.path, "sources")
+        self.assertEqual(self.data()["source_root"],
+                         {"base": "project", "path": "sources"})
         with self.assertRaises(FrozenInstanceError):
             snapshot.manifest.revision = 42
         self.assertEqual(kilin.open_project(self.project.root), self.project)
@@ -243,7 +244,7 @@ class TestSourceManifest(unittest.TestCase):
                                   for p in self.root.rglob("*")
                                   if p.is_file()})
 
-    def test_other_formats_and_root_bindings_are_rejected(self):
+    def test_other_formats_and_source_folders_are_rejected(self):
         self.edit(RoleEdit(self.a, "primary"))
         baseline = self.data()
         invalid = [
@@ -271,13 +272,12 @@ class TestSourceManifest(unittest.TestCase):
                                           for p in self.root.rglob("*")
                                           if p.is_file()})
 
-    def test_relative_binding_survives_workspace_move(self):
+    def test_roles_survive_a_move_of_the_workspace(self):
         self.edit(RoleEdit(self.a, "primary"))
         relocated = self.root / "relocated"
         self.project.root.rename(relocated)
         reopened = kilin.open_project(relocated)
         view = inspect_source_manifest(reopened)
-        self.assertTrue(view.binding_matches)
         self.assertIn(SourceRole(self.a, "primary", "user"), view.active_files)
         self.assertFalse(preview_source_manifest(reopened).changed)
 

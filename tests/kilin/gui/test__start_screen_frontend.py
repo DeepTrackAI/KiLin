@@ -56,6 +56,13 @@ send("settings", E.settings);
 assert.deepEqual(sent(), defaults);
 """)
 
+    def test_no_source_can_be_edited_yet(self) -> None:
+        self.page(r"""
+const organization = globalThis.kilinSourceOrganizationPanel;
+assert.equal(organization.canEditRole("a.md"), false);
+assert.equal(organization.workspaceSource("sources/a.md"), null);
+""")
+
     def test_models_tell_whether_thinking_can_be_switched(self) -> None:
         """For answers and intents, not for the embeddings."""
 

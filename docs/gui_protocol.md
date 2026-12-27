@@ -676,13 +676,13 @@ reaches preview execution, it invalidates the previous preview even if the
 new proposal fails. Apply and other accepted semantic mutations also
 consume the preview. Closing/activating the project or refreshing sources
 invalidates it. Apply accepts only the identifier, never a client-supplied
-replacement manifest. The core revalidates exact bytes, inventory, root binding and
+replacement manifest. The core revalidates exact bytes, inventory and
 proposal before committing. Conflicts require a new inspection and preview.
 
 `inspection` includes `revision`, `sha256`, canonical `source_organization`,
-`source_root`, `binding_matches`, `selected`, `active_files`, `current_files`,
-`active_relations`, `inactive_files`, `inactive_relations`, `pending`,
-`pending_roles` and `retained_versions`. Successful apply/initialize/reconcile
+`selected`, `active_files`, `current_files`, `active_relations`,
+`inactive_files`, `inactive_relations`, `pending`, `pending_roles` and
+`retained_versions`. Successful apply/initialize/reconcile
 replies retain the committed revision/digest/state at the top level, and
 include `changed`, `discovery` and the refreshed inspection. The metadata
 refresh uses no model generation or physical index rebuild. `error` denotes

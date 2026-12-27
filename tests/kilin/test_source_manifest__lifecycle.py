@@ -311,7 +311,7 @@ class TestSourceLifecycle(unittest.TestCase):
                          "old.md")
         self.assertFalse((project.source / "c.md").exists())
 
-    def test_changed_source_root_is_rejected_without_rebinding(self):
+    def test_a_profile_with_another_source_folder_is_rejected(self):
         project = self.create(self.file("a.md"))
         self.edit(project, kilin.RoleEdit("a.md", "primary"))
         external = self.file("external/a.md").parent
@@ -449,7 +449,6 @@ class TestSourceLifecycle(unittest.TestCase):
         relocated = self.root / "relocated"
         project.root.rename(relocated)
         project = kilin.open_project(relocated)
-        self.assertTrue(self.inspect(project).binding_matches)
         self.assertEqual(self.inspect(project).selected, ("a.md",))
         self.assertEqual(self.roles(project), {"a.md": "primary"})
         self.assertFalse(kilin.refresh_source_manifest(project).changed)

@@ -88,8 +88,8 @@ same files on purpose, a stronger boundary is needed.
 ## Sensitive data paths
 
 The original sources, copied `sources/` tree, `sources.json` provenance,
-`source_snapshot.json` mirror inventory, `source_manifest.json` roles, links
-and source-root identity, `indexes/` vectors and cached exact text,
+`source_snapshot.json` mirror inventory, `source_manifest.json` roles and
+links, `indexes/` vectors and cached exact text,
 `logs/traces/conversation_*.json`, archived/deleted conversations, feedback and
 remembered entries in `memory/`, `outputs/`, `templates/`, user preferences and
 model caches can each expose private information. Embeddings are **derived

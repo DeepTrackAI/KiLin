@@ -105,8 +105,8 @@ def observation(kind, value=1, reason="open"):
     return {"project": reason, "reason": reason, "revision": value,
             "sha256": "b" * 64, "source_organization": {"files": files},
             "selected": list(files), "pending": [], "pending_roles": [],
-            "retained_versions": [], "binding_matches": True,
-            "changed": reason != "open", "error": None}
+            "retained_versions": [], "changed": reason != "open",
+            "error": None}
 
 
 def _observations(payload):

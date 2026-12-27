@@ -143,6 +143,16 @@ assert.equal(panel.inspection, null);
 assert.match(panel.notice, /Refresh inspection/);
 ''')
 
+    def test_no_file_can_be_edited_without_an_inspection(self):
+        self._run(r'''
+assert.equal(panel.canEditRole("manuscript.md"), true);
+panel.accept({});
+assert.equal(panel.canEditRole("manuscript.md"), false);
+assert.equal(panel.canResolve("manuscript.md"), false);
+assert.equal(panel.workspaceSource("sources/manuscript.md"), null);
+assert.deepEqual(panel.pendingAttachments(["sources/supplement.md"]), []);
+''')
+
     def test_exact_scope_and_declaration_options(self):
         self._run(r'''
 assert.equal(panel.workspaceSource("sources/manuscript.md"), "manuscript.md");

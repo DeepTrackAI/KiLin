@@ -344,7 +344,7 @@ a command that no longer succeeds stops replay and retains the partial
 workspace. Initialization of an already initialized manifest is replayable as
 a no-op; external deletion of metadata is not a supported replay input.
 Physical source history is still additive: replacement, detachment and removal
-remain unsupported, and arbitrary source-root relocation is not replayed.
+remain unsupported.
 
 Comparison reports include semantic snapshots and bound source-view scope,
 policy, group membership and coverage observations, including at questions.

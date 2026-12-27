@@ -14,8 +14,7 @@ from unittest.mock import patch
 
 import kilin
 from kilin.source_manifest import (
-    RelationEdit, RoleEdit, SourceManifestSnapshot, SourceRoot,
-    SourceRole,
+    RelationEdit, RoleEdit, SourceManifestSnapshot, SourceRole,
     apply_source_manifest, inspect_source_manifest, preview_source_manifest,
 )
 from kilin.source_views import (
@@ -446,24 +445,11 @@ class TestSourceViews(unittest.TestCase):
                 read_source_bytes(self.project.root, self.project.source,
                                   view, self.bib)
 
-    def test_external_root_is_not_a_raw_read_authorization(self):
-        external = SourceRoot("absolute", self.root.as_posix())
-        snapshot = SourceManifestSnapshot(
-            replace(self.inspection.snapshot.manifest, source_root=external),
-            "a" * 64,
-        )
-        inspected = replace(self.inspection, snapshot=snapshot,
-                            source_root=external)
-        with self.assertRaisesRegex(ValueError, "project sources"):
-            resolve_source_view(inspected, self.inventory,
-                                SourcePolicy(purpose="raw"), self.scope)
+    def test_a_raw_read_uses_only_the_sources_folder_of_the_project(self):
         view = self.view()
         with patch.object(Path, "read_bytes", side_effect=AssertionError):
             with self.assertRaisesRegex(SourceViewConflict, "Source root"):
                 read_source_bytes(self.project.root, self.root, view, self.a)
-        with self.assertRaisesRegex(SourceViewConflict, "project sources"):
-            resolve_source_view(replace(self.inspection, source_root=external),
-                                self.inventory)
 
     def test_coverage_never_claims_unread_anchor_or_duplicate_chunk(self):
         view = self.view()
@@ -540,7 +526,7 @@ class TestSourceViews(unittest.TestCase):
         for record, changes, message in (
             (view.operation, {"revision": -1}, "revision"),
             (view.operation, {"revision": True}, "revision"),
-            (view.operation, {"source_root": "sources"}, "declaration"),
+            (view.operation, {"inventory": ()}, "declaration"),
             (view.operation, {"retained_versions": (absent,)},
              "must be selected"),
             (view.operation,

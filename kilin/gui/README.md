@@ -234,8 +234,7 @@ dependency is disconnected.
   disable). Disabling removes that rule from the declaration; restore it in
   Advanced settings or explicitly adopt the installed type's declarations.
   Advanced settings retain relationship types, rule definitions, explicit
-  JSON mappings and detector adoption. All project sources use `sources/`;
-  the editor does not support changing the source root.
+  JSON mappings and detector adoption. All project sources use `sources/`.
   The core validates all declaration fields against the
   [source organization schema](../../docs/PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
 - Review the ordered staged changes and choose **Preview / reconcile**. The

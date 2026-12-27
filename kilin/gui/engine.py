@@ -3697,8 +3697,7 @@ class ChatEngine:
         inspection = payload.get("inspection")
         identity = ({key: inspection[key] for key in (
             "revision", "sha256", "source_organization",
-            "source_root", "binding_matches", "selected", "pending",
-            "pending_roles", "retained_versions",
+            "selected", "pending", "pending_roles", "retained_versions",
         )} if inspection is not None else {})
         details = {key: value for key, value in payload.items()
                    if key != "inspection"}

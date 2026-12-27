@@ -188,7 +188,7 @@ These declarations are not project assignments or a new index configuration.
 New projects capture these defaults in the [accepted source manifest](source_manifest.md).
 Project-local organization settings are edited through its preview/apply API.
 Imports and refreshes use the accepted settings, not newly installed defaults.
-Moving the whole workspace preserves the relative binding of its manifest.
+Moving the whole workspace preserves its accepted roles and links.
 Missing/corrupt manifests and detector mismatches are reported rather than
 implicitly repaired or adopted.
 

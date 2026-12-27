@@ -45,11 +45,11 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from kilin._source_access import selected_source_file
 from kilin._source_manifest import (
-    SourceRoot, active_relations, active_roles, canonical_path, check_aliases,
-    root_binding,
+    active_relations, active_roles, canonical_path, check_aliases,
 )
 from kilin.source_eligibility import document_candidate
 from kilin.source_organization import SourceOrganization, _identifier
+from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 if TYPE_CHECKING:
     from kilin.source_manifest import SourceManifestInspection
@@ -310,8 +310,6 @@ class SourceOperation:
         Accepted semantic revision.
     manifest_sha256: str
         Exact saved semantic-manifest digest.
-    source_root: SourceRoot
-        Accepted portable or external source binding.
     inventory: SourceInventory
         Physical identities captured independently of semantic state.
     policy: SourcePolicy
@@ -325,7 +323,6 @@ class SourceOperation:
 
     revision: int
     manifest_sha256: str
-    source_root: SourceRoot
     inventory: SourceInventory
     policy: SourcePolicy
     scope: SourceScope
@@ -336,13 +333,10 @@ class SourceOperation:
         if type(self.revision) is not int or self.revision < 0:
             raise ValueError("Invalid semantic revision.")
         _digest(self.manifest_sha256, "Semantic manifest")
-        if (type(self.source_root) is not SourceRoot
-                or type(self.inventory) is not SourceInventory
+        if (type(self.inventory) is not SourceInventory
                 or type(self.policy) is not SourcePolicy
                 or type(self.scope) is not SourceScope):
             raise ValueError("Invalid source-operation declaration.")
-        root_binding({"base": self.source_root.base,
-                      "path": self.source_root.path})
         _paths(self.retained_versions, "Retained versions")
         selected = {path.as_posix() for path in self.inventory.selected}
         if not {p.as_posix() for p in self.retained_versions} <= selected:
@@ -613,16 +607,12 @@ def _operation(
     Raises
     ------
     SourceViewConflict
-        If the root or the selection has changed.
+        If the selection has changed.
     ValueError
         If an argument is invalid, or the scope names files that are not
         selected.
 
     """
-    if not inspection.binding_matches:
-        raise SourceViewConflict(
-            "Source root does not match the project sources directory."
-        )
     if type(inventory) is not SourceInventory or type(policy) is not (
         SourcePolicy
     ) or type(scope) is not SourceScope:
@@ -643,8 +633,7 @@ def _operation(
     retained = tuple(Path(canonical_path(name))
                      for name in inspection.retained_versions)
     return SourceOperation(manifest.revision, inspection.snapshot.sha256,
-                           manifest.source_root, inventory, policy, scope,
-                           retained)
+                           inventory, policy, scope, retained)
 
 
 def _matches(role: str | None, roles: tuple[str, ...] | None) -> bool:
@@ -887,11 +876,9 @@ def read_source_bytes(
     members = {p.as_posix() for p in (*view.evidence, *view.lookup)}
     if path.as_posix() not in members:
         raise SourceViewConflict("Source is outside the operation view.")
-    binding = operation.source_root
-    if binding.base != "project":
-        raise SourceViewConflict("Raw reads require a workspace source root.")
     try:
-        expected = (project_root / binding.path).resolve(strict=True)
+        expected = (project_root / PROJECT_SOURCES_DIRECTORY).resolve(
+            strict=True)
         if source_root.resolve(strict=True) != expected:
             raise SourceViewConflict("Source root changed; restart operation.")
         candidate = selected_source_file(

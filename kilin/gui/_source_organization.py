@@ -97,8 +97,6 @@ def inspection_payload(inspection: SourceManifestInspection) -> dict:
     """
     return {
         **snapshot_payload(inspection.snapshot),
-        "source_root": asdict(inspection.source_root),
-        "binding_matches": inspection.binding_matches,
         "selected": list(inspection.selected),
         "active_files": [asdict(item) for item in inspection.active_files],
         "current_files": [asdict(item) for item in inspection.current_files],
@@ -292,7 +290,7 @@ class SourceOrganizationCommands:
     """Own one opaque, single-use preview for the active engine project.
 
     Preview state is private to the engine process. The core revalidates
-    the saved bytes, inventory, binding and discovery before publication.
+    the saved bytes, inventory and discovery before publication.
     The adapter neither implements a second graph validator nor accepts
     an arbitrary destination workspace from the frontend.
 

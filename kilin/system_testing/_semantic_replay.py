@@ -77,8 +77,8 @@ def _snapshot(data: dict) -> SourceManifestSnapshot:
     Raises
     ------
     ValueError
-        If the state, its revision and its hash do not fit together, or if the
-        sources are not those of the workspace.
+        If the state is not valid, or if its revision or its hash is another
+        one.
 
     """
     state = parse_manifest(data["source_organization"])
@@ -87,9 +87,6 @@ def _snapshot(data: dict) -> SourceManifestSnapshot:
              data["revision"] == state.revision and
              data.get("sha256") == digest,
              "Semantic source identity does not match canonical state.")
-    _require(state.source_root.base == "project" and
-             state.source_root.path == "sources",
-             "Semantic source root is not the managed directory.")
     return SourceManifestSnapshot(state, digest)
 
 
@@ -119,9 +116,7 @@ def _inspection(data: dict, state: SourceManifestSnapshot,
         from the index.
 
     """
-    _require(_snapshot(data) == state and data.get("binding_matches") is True
-             and data.get("source_root") == {
-                 "base": "project", "path": "sources"},
+    _require(_snapshot(data) == state,
              "Semantic observation differs from accepted state.")
     selected = data["selected"]
     _require(isinstance(selected, list) and
@@ -286,9 +281,8 @@ def _validate_transition(before: SourceManifest, after: SourceManifest,
     elif detectors:
         candidate = replace(candidate, organization=new)
     candidate = _propose(candidate, tuple(sorted(selected)),
-                         before.source_root, _edits(request.get("edits", [])))
-    _require(candidate.source_root == after.source_root and
-             set(candidate.files) == set(after.files) and
+                         _edits(request.get("edits", [])))
+    _require(set(candidate.files) == set(after.files) and
              set(candidate.unresolved) == set(after.unresolved) and
              set(candidate.suppressed_automatic) ==
              set(after.suppressed_automatic) and

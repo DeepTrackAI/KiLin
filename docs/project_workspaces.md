@@ -56,10 +56,9 @@ accepted defaults and relationships once per completed batch. The optional
 `on_organization` observer reports new assignments, pending roles, retained
 versions, proposals and reconciliation errors without changing physical API
 return types. Use `refresh_source_manifest()` for manually arrived files.
-The semantic format is `kilin-source-manifest-v2`, with a canonical
-`project:sources` binding. Unsupported formats and bindings are rejected
-without modifying the manifest. Moving a complete workspace preserves its
-relative binding and accepted assignments.
+The semantic format is `kilin-source-manifest-v2`. Other formats are rejected
+without modifying the manifest. Moving a complete workspace preserves the
+accepted assignments.
 See [Accepted source organization](source_manifest.md) for the schema,
 editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
