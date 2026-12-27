@@ -111,13 +111,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     model = args.model or default_router_model(backend)
     project = kilin.project_type("code")
     print(f"Router model: {model} ({backend})")
-    router = kilin.ChatSession(
-        model,
-        backend=backend,
-        thinking=False,
-        temperature=0.0,
-        allow_download=args.allow_download,
+    llm = kilin.create_llm(
+        model, backend=backend, allow_download=args.allow_download,
     )
+    router = kilin.ChatSession(llm)
     failures = 0
     try:
         for expected, question in cases():
@@ -133,6 +130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
     finally:
         router.close()
+        llm.close()
     total = len(cases())
     print(f"\n{total - failures} of {total} routed as expected.")
     return 1 if failures else 0
