@@ -146,7 +146,7 @@ from uuid import uuid4
 import warnings
 
 from kilin.atomic_writes import atomic_write_text
-from kilin._trace_json import trace_json_dumps
+from kilin._trace_json import JSONText, trace_json_dumps
 from kilin._trace_configuration import CONFIGURATION_EVENT
 from kilin._trace_snapshots import (
     SEMANTIC_SNAPSHOT_WRITERS, SOURCE_SNAPSHOT_FIELDS,
@@ -505,6 +505,11 @@ class TraceLogger:
         self._events: list[dict[str, object]] = []
         self._conversation: dict[str, object] = {}
         self._previous_sessions: dict[str, object] = {}
+        # What does not change is formatted once, however often the file is
+        # written: finished operations, by the number of their first event,
+        # and the saved conversation state, with the state of the text.
+        self._operation_texts: dict[int, JSONText] = {}
+        self._state_text: tuple[object, JSONText | None] = (None, None)
         self._previous_incomplete = False
         self._last_readable_write = 0.0
         self._pending_events = False
@@ -576,11 +581,12 @@ class TraceLogger:
                     raise ValueError(
                         f"The conversation trace is invalid: {error}"
                     ) from error
-            # Keep prior trace state immutable during current writes.
-            self._conversation = deepcopy(self._conversation)
             previous_conversation = self._previous_sessions.get(
                 CONVERSATION_SESSION_KEY, {}
             )
+            # Each write puts the current state here. The earlier runs keep
+            # only its place, so that no write copies the old state.
+            previous_conversation[CONVERSATION_RESUME_STATE_KEY] = None
             self._turn_offset = _numbered_record_offset(
                 previous_conversation.get("turns", {}),
                 r"turn_([0-9]+)",
@@ -589,6 +595,7 @@ class TraceLogger:
                 previous_conversation.get("operations", {}),
                 r"([0-9]+)_.+",
             )
+            _format_saved_records(self._previous_sessions)
             if scope == "conversation":
                 _restrict_permissions(self.output_path, 0o600)
             self.emit(
@@ -1283,6 +1290,7 @@ class TraceLogger:
                     for event in self._events
                     if not _is_conversation_event(event)
                 ]
+            self._operation_texts = {}
             self._turn_offset = 0
             self._conversation_operation_offset = 0
 
@@ -1422,7 +1430,9 @@ class TraceLogger:
         when the file was opened. Merging into a deep copy preserves the loaded
         baseline and prevents nested turn, operation, or resume-state mappings
         from being changed by a write. Repeated writes replace this run's
-        projection without duplicating it or overwriting earlier runs.
+        projection without duplicating it or overwriting earlier runs. In a
+        conversation, only what changed since the last write is formatted:
+        finished operations, earlier runs and the saved state keep their text.
 
         A uniquely created temporary JSON file replaces the target while
         the exclusive companion-file lock is held. This is not an
@@ -1465,6 +1475,7 @@ class TraceLogger:
                 publish_project(self.trace_id, current_sessions, metadata)
             self._pending_events = False
             return
+        self._format_operations(current_sessions)
         sessions = deepcopy(self._previous_sessions)
         for key, value in current_sessions.items():
             if key == CONVERSATION_SESSION_KEY and key in sessions:
@@ -1485,8 +1496,12 @@ class TraceLogger:
         # operations. Persist both groups so every saved record is canonical.
         conversation_session.setdefault("turns", {})
         conversation_session.setdefault("operations", {})
+        if self._state_text[0] is not self._conversation:
+            self._state_text = (
+                self._conversation, JSONText(self._conversation, 3)
+            )
         conversation_session[CONVERSATION_RESUME_STATE_KEY] = (
-            self._conversation
+            self._state_text[1]
         )
         sessions = dict(
             sorted(
@@ -1508,6 +1523,38 @@ class TraceLogger:
         content = trace_json_dumps(payload) + "\n"
         atomic_write_text(self.output_path, content)
         self._pending_events = False
+
+    def _format_operations(self, sessions: dict[str, object]) -> None:
+        """Put the text of each finished operation in its place.
+
+        Parameters
+        ----------
+        sessions: dict[str, object]
+            Sessions of this run, as from ``_readable_sessions``. Their
+            operations are replaced.
+
+        Notes
+        -----
+        An operation that still runs changes with its last event, so it is
+        formatted with every write until then.
+
+        """
+
+        for session in sessions.values():
+            groups = [(session.get("operations", {}), 4)]
+            for turn in session.get("turns", {}).values():
+                groups.extend((stage["operations"], 8)
+                              for stage in turn["stages"].values())
+            for operations, depth in groups:
+                for key, operation in operations.items():
+                    event = operation["event"]
+                    if event["status"] == "running":
+                        continue
+                    text = self._operation_texts.get(event["sequence"])
+                    if text is None:
+                        text = JSONText(operation, depth)
+                        self._operation_texts[event["sequence"]] = text
+                    operations[key] = text
 
     def _readable_event(
         self,
@@ -2224,6 +2271,27 @@ def _numbered_record_offset(
         if (match := re.fullmatch(pattern, key)) is not None
     )
     return max(numbers, default=0)
+
+
+def _format_saved_records(sessions: dict[str, object]) -> None:
+    """Replace the records of earlier runs by their text.
+
+    Parameters
+    ----------
+    sessions: dict[str, object]
+        Saved sessions of a conversation. Their turns, operations and
+        progress checkpoints never change, whatever they contain.
+
+    """
+
+    for session in sessions.values():
+        if not isinstance(session, dict):
+            continue
+        for name in ("turns", "operations", "progress_checkpoints"):
+            records = session.get(name)
+            if isinstance(records, dict):
+                for key, record in records.items():
+                    records[key] = JSONText(record, 4)
 
 
 def _is_conversation_event(event: Mapping[str, object]) -> bool:
