@@ -51,6 +51,21 @@ def _seeds(run):
             for call in run.call_args_list]
 
 
+def _third_chat(test):
+    """Open the third chat of a project whose seed is 42."""
+
+    temporary = TemporaryDirectory()
+    test.addCleanup(temporary.cleanup)
+    root = Path(temporary.name).resolve()
+    store = ConversationStore(root)
+    chats = [store.create() for _ in range(3)]
+    session = _session(root)
+    session.project.profile.seed = 42
+    session.conversation_path = store.state_path(chats[-1])
+    session._load_conversation()
+    return session
+
+
 class TestSeedRules(unittest.TestCase):
     """The numbers themselves."""
 
@@ -172,10 +187,8 @@ class TestTurnSeed(unittest.TestCase):
     """Which seed a turn gets, and that it is saved with the answer."""
 
     def setUp(self):
-        self.session = _session()
+        self.session = _third_chat(self)
         self.session.trace = _Trace()
-        self.session.project.profile.seed = 42
-        self.session._chat_number = 3
 
     def _ask(self, question="Question", *, intent=None, **options):
         intent = intent or _intent(RETRIEVAL_MODE_NONE)
@@ -299,13 +312,11 @@ class TestTurnSeed(unittest.TestCase):
         self.assertIsNone(self.session._chat_number)
 
     def test_reset_leaves_the_number_with_the_archived_chat(self):
-        """The new history counts as after reopening it: without a number."""
+        """The next question starts another chat, with the next number."""
 
         self._ask()
-        with patch.object(self.session, "_archive_conversation",
-                          return_value=None):
-            self.session.reset()
-        self.assertEqual(self._ask()["seed"], turn_seed(42, chat=0, turn=1))
+        self.session.reset()
+        self.assertEqual(self._ask()["seed"], turn_seed(42, chat=4, turn=1))
 
     def test_unreadable_chat_keeps_the_active_number(self):
         temporary = TemporaryDirectory()
@@ -321,9 +332,7 @@ class TestToolChoices(unittest.TestCase):
     """A tool draws its random choices from the seed of the turn."""
 
     def setUp(self):
-        self.session = _session()
-        self.session.project.profile.seed = 42
-        self.session._chat_number = 3
+        self.session = _third_chat(self)
 
     def _ask(self, tool, **options):
         """Run a stand-in for the tool with the context of a real turn."""

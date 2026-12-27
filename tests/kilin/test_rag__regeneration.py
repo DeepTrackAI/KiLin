@@ -63,10 +63,9 @@ class RegenerationFixture(unittest.TestCase):
         self.chat = self.store.create()
         self.session = session = _session(self.root)
         session.conversation_path = self.store.state_path(self.chat)
+        session._load_conversation()
         session.trace = _Trace()
         session.project.profile.seed = 42
-        session._chat_number = self.chat.number
-        session._checkpoint_id = None
         session.chat_session.sampled_calls = 1
         self.model = session.chat_session.reply
 

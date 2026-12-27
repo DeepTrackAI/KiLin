@@ -65,6 +65,7 @@ class RememberingFixture(unittest.TestCase):
         self.chat = self.chats.create()
         self.session = session = _session(self.root)
         session.conversation_path = self.chats.state_path(self.chat)
+        session._load_conversation()
         session.trace = _Trace()
         session.project.profile.seed = 42
         self.intent = _intent()

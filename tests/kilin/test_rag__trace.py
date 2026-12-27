@@ -116,6 +116,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         info = store.create()
         self.session.conversation_path = store.state_path(info)
+        self.session._load_conversation()
         trace = self._bind_trace()
         chat = self.session.chat_session
         chat.reply.side_effect = rag.GenerationCancelled("Stopped")
@@ -145,6 +146,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         info = store.create()
         self.session.conversation_path = store.state_path(info)
+        self.session._load_conversation()
         trace = self._bind_trace()
         chat = self.session.chat_session
         chat.reply.return_value = "First saved answer."
@@ -176,6 +178,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         parent = store.create()
         self.session.conversation_path = store.state_path(parent)
+        self.session._load_conversation()
         trace = self._bind_trace()
         self.session.chat_session.reply.return_value = "Parent answer."
         self._ask_with_real_save("Parent question", _intent())
@@ -207,6 +210,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         info = store.create()
         path = store.state_path(info)
         self.session.conversation_path = path
+        self.session._load_conversation()
         self.session.chat_session.reply.return_value = "Untraced answer."
         self._ask_with_real_save("Untraced question", _intent())
         self.assertEqual(self._conversation()["turns"], {})
