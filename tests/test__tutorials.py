@@ -1,9 +1,8 @@
-"""Check that the tutorial notebooks remain runnable source examples.
+"""Check the form of the tutorial notebooks: series, cells and links.
 
-Most tests inspect notebook JSON as data. Selected model-free exercises
-also execute their actual code cells in temporary directories. Capture
-notebook display text independently of the host console encoding. No test
-loads models, downloads files or touches a real user's project.
+These tests read the notebooks as data. The files ``test__tutorials__*.py``,
+``test__trace_tutorial.py`` and ``test__llm_plugin_tutorials.py`` run their
+code cells.
 
 """
 
@@ -18,10 +17,11 @@ from pathlib import Path
 import re
 import unittest
 
+from tests._tutorial_support import TUTORIALS
 
-ROOT = Path(__file__).resolve().parents[1]
-TUTORIALS = ROOT / "tutorials"
+
 LINK_PATTERN = re.compile(r"\]\(([^)]+)\)")
+FENCE_PATTERN = re.compile(r"(?ms)^ {0,3}```.*?^ {0,3}```\s*$")
 
 
 def notebooks() -> list[Path]:
@@ -38,6 +38,59 @@ def notebooks() -> list[Path]:
         TUTORIALS.glob("[0-9]*_*.ipynb"),
         key=lambda path: int(path.name.split("_", 1)[0]),
     )
+
+
+def markdown(path: Path) -> str:
+    """Return the text of a Markdown file, or of a notebook's text cells.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Markdown file or notebook.
+
+    Returns
+    -------
+    str
+        Its text without code blocks.
+
+    """
+
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".ipynb":
+        text = "\n\n".join(
+            "".join(cell["source"])
+            for cell in json.loads(text)["cells"]
+            if cell["cell_type"] == "markdown"
+        )
+    return FENCE_PATTERN.sub("", text)
+
+
+def anchors(text: str) -> set[str]:
+    """Return the names under which GitHub finds the headings of a text.
+
+    Parameters
+    ----------
+    text: str
+        Markdown without code blocks.
+
+    Returns
+    -------
+    set[str]
+        Names of the headings; the second one with the same words ends in
+        ``-1``.
+
+    """
+
+    found: set[str] = set()
+    for title in re.findall(r"(?m)^#{1,6} +(.+?) *$", text):
+        title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", title).lower()
+        name = re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", title))
+        number = sum(
+            re.fullmatch(rf"{re.escape(name)}(-\d+)?", other) is not None
+            for other in found
+        )
+        found.add(f"{name}-{number}" if number else name)
+    return found
 
 
 class TestTutorials(unittest.TestCase):
@@ -114,25 +167,18 @@ class TestTutorials(unittest.TestCase):
                     self.assertIsNone(cell.get("execution_count"))
                     self.assertFalse(cell.get("outputs"))
 
-    def test_static_local_links_exist(self) -> None:
+    def test_local_links_lead_to_a_file_and_a_heading(self) -> None:
         for file in [*notebooks(), TUTORIALS / "README.md"]:
-            if file.suffix == ".ipynb":
-                document = json.loads(file.read_text(encoding="utf-8"))
-                content = "\n".join(
-                    "".join(cell["source"])
-                    for cell in document["cells"]
-                    if cell["cell_type"] == "markdown"
-                )
-            else:
-                content = file.read_text(encoding="utf-8")
-            for link in LINK_PATTERN.findall(content):
-                if link.startswith(("http:", "https:", "#")):
+            text = markdown(file)
+            for link in LINK_PATTERN.findall(text):
+                if link.startswith(("http:", "https:", "../sandbox/")):
                     continue
-                target = link.split("#", 1)[0]
-                if not target or target.startswith("../sandbox/"):
-                    continue
+                path, _, heading = link.partition("#")
+                target = file.parent / path if path else file
                 with self.subTest(file=file.name, link=link):
-                    self.assertTrue((file.parent / target).exists())
+                    self.assertTrue(target.exists())
+                    if heading:
+                        self.assertIn(heading, anchors(markdown(target)))
 
 
 if __name__ == "__main__":
