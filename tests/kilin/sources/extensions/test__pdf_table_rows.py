@@ -175,12 +175,32 @@ class TestHeaders(unittest.TestCase):
             )
             self.assertEqual(table, written(rows))
 
-    def test_header_above_the_first_line(self) -> None:
+    def test_a_frame_that_is_wider_than_the_table(self) -> None:
+        """Find the end of the header by a line that is as long as the rows."""
+
+        lefts = (72, 130, 190)
         table, = tables_of(
-            [(72, 740, CAPTION[2]), *set_rows(ROWS[:1], 712),
-             *set_rows(ROWS[1:], 690)], lines(706, 640),
+            [CAPTION, (146, 698, "Dose of it"),
+             *set_rows([("Dye", "low", "high")], 688, lefts=lefts),
+             *set_rows(ROWS[1:], 670, lefts=lefts)],
+            [*lines(706, 632), *lines(684, right=215)],
         )
-        self.assertEqual(table, written(ROWS))
+        self.assertEqual(table, written([
+            ("Dye", "Dose of it low", "Dose of it high"), *ROWS[1:],
+        ]))
+
+    def test_header_above_the_first_line(self) -> None:
+        """Read it whole, also if its last heading is wider than the rows."""
+
+        wide = [("Dye", "Low", "High dose of it in the first room"), *ROWS[1:]]
+        for rows, lefts in ((ROWS, (72, 200, 300)), (wide, (72, 130, 190))):
+            with self.subTest(heading=rows[0][2]):
+                table, = tables_of(
+                    [(72, 740, CAPTION[2]),
+                     *set_rows(rows[:1], 712, lefts=lefts),
+                     *set_rows(rows[1:], 690, lefts=lefts)], lines(706, 640),
+                )
+                self.assertEqual(table, written(rows))
 
     def test_headings_that_stand_close_together(self) -> None:
         """Divide them where the cells of their columns begin."""

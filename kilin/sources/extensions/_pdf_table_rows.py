@@ -347,6 +347,15 @@ def read_table(
     lines = print_lines(inside)
     _check_text(inside, lines, frame.x1 - frame.x0)
     _check_sides(inside, words)
+    above = [] if roof is None else [
+        word for word in nearby if frame.y1 + _ABOVE < word.middle
+        < min(frame.y1 + _HIGHEST_HEADER, roof)
+    ]
+    # Lines of a wider table above this one can be a part of the frame.
+    start = min(word.x0 for word in [*inside, *above])
+    end = max(word.x1 for word in [*inside, *above])
+    if end - start < _WHOLE_WIDTH * (frame.x1 - frame.x0):
+        frame = frame._replace(x0=start - _BESIDE, x1=end + _BESIDE)
 
     parts = _parts(page, frame, lines, size)
     titled = len(parts) > 1 and len(parts[0]) <= min(
@@ -361,13 +370,7 @@ def read_table(
     if not strips:
         raise UnclearTableError("no columns")
     columns = Columns(strips, bounds, size, rows)
-    header = [] if roof is None else _header_above(
-        columns, print_lines(
-            word for word in nearby
-            if frame.y1 + _ABOVE < word.middle
-            < min(frame.y1 + _HIGHEST_HEADER, roof)
-        ), frame.y1,
-    )
+    header = _header_above(columns, print_lines(above), frame.y1)
     if not header and titled:
         header, parts = parts[0], parts[1:]
     body = _without_notes(_useful_parts([
