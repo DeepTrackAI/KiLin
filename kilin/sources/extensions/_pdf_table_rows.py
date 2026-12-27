@@ -1034,7 +1034,13 @@ class _Rows:
                 len(begins) - begins.count("–") >= 2
                 and len(begins) > 0.5 * sum(column > 0 for column in both)
             )
-        if self._is_far(index) or not both or begins:
+        # Numbers below texts, such as "N" and "–", are those of another row.
+        below_texts = sum(
+            is_number(line.cells[column]) and not is_number(before[column])
+            and not _BEGINS_INSIDE.match(words_text(line.cells[column]))
+            for column in both if column
+        )
+        if self._is_far(index) or not both or begins or below_texts > 1:
             return False
         indented = self._is_indented(line, left)
         fresh = any(

@@ -502,6 +502,23 @@ class TestRows(unittest.TestCase):
             ))
         self._check(printed, rows, lines(706, 684, 500))
 
+    def test_numbers_below_texts_begin_another_row(self) -> None:
+        for name, rows in {
+            "headings inside of the table, and names further to the right": [
+                ROWS[0], ("Age", "Number", "Mean"),
+                ("  Below 50", "10", "3.25"), ("  Above 50", "22", "8.50"),
+            ],
+            "values of two sides": [
+                ("Area", "Left", "Error", "Right"),
+                ("Red area", "–", "–", "1.25"), ("", "2.50", "0.25", "–"),
+                ("Blue area", "–", "–", "3.75"), ("", "4.50", "0.75", "–"),
+            ],
+        }.items():
+            with self.subTest(rows=name):
+                self._check([(0, row) for row in rows], [
+                    [cell.strip() for cell in row] for row in rows
+                ])
+
     def test_a_value_that_goes_on_in_the_next_line(self) -> None:
         rows = [ROWS[0], *((name, f"{low} (0.01–", f"{high} (0.02–")
                            for name, low, high in ROWS[1:])]
