@@ -102,7 +102,6 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from io import BytesIO
 from pathlib import Path
 import re
 from typing import Final
@@ -1735,13 +1734,10 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     del modified, size  # Part of the cache key only.
     try:
-        from pdfminer.high_level import extract_pages
-        from pdfminer.layout import LAParams, LTTextContainer, LTTextLine
+        from pdfminer.layout import LTTextContainer, LTTextLine
+        from kilin.sources.extensions._pdf_layout import read_pages
 
-        pages = list(extract_pages(
-            BytesIO(file) if isinstance(file, bytes) else file,
-            laparams=LAParams(),
-        ))
+        pages = list(read_pages(file))
     except Exception:  # Unreadable PDF: the caller uses the passages.
         return ""
 

@@ -96,7 +96,6 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 import re
 import statistics
@@ -418,18 +417,10 @@ def superscript_runs(
     """
 
     try:
-        from pdfminer.high_level import extract_pages
-        from pdfminer.layout import (
-            LAParams,
-            LTChar,
-            LTTextContainer,
-            LTTextLine,
-        )
+        from pdfminer.layout import LTChar, LTTextContainer, LTTextLine
+        from kilin.sources.extensions._pdf_layout import read_pages
 
-        pages = list(extract_pages(
-            BytesIO(file) if isinstance(file, bytes) else str(file),
-            laparams=LAParams(),
-        ))
+        pages = list(read_pages(file))
     except Exception:  # Unreadable PDF: no superscripts are confirmed.
         return {}
 

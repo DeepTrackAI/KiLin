@@ -62,17 +62,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from itertools import count
 from pathlib import Path
 import re
 from typing import Final
 
-from pdfminer import layout as _pdfminer_layout
-from pdfminer.high_level import extract_text as _pdfminer_text
-from pdfminer.layout import LAParams
 from pypdf import PdfReader
 
 from kilin.sources.extensions import _pdf_ocr
+from kilin.sources.extensions._pdf_layout import page_text, read_pages
 from kilin.sources._extraction import (
     OCR_MODES, _UNMAPPED_GLYPH, _validate_page_records,
 )
@@ -95,39 +92,6 @@ PAGE_BREAK = "\f"
 # projects that read PDFs, because their extracted text changes.
 PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
-_BOX_NUMBERS = count()
-
-
-def _box_number(box: object) -> int:
-    """Number the text boxes of a page in the order in which they are found.
-
-    Parameters
-    ----------
-    box: object
-        Text box, or a group of them.
-
-    Returns
-    -------
-    int
-        The number of this box, always the same.
-
-    Notes
-    -----
-    To find the reading order, ``pdfminer.six`` joins the closest boxes
-    first. Among pairs at the same distance, as in a table, it takes the one
-    with the lowest ``id()``: an address in memory, which differs each time.
-    So the same page could give another text in the next reading.
-
-    """
-
-    if not hasattr(box, "kilin_number"):
-        box.kilin_number = next(_BOX_NUMBERS)
-    return box.kilin_number
-
-
-# The version of pdfminer.six is fixed, and the module uses ``id()`` for
-# nothing else.
-_pdfminer_layout.id = _box_number
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -370,16 +334,10 @@ def _layout_pages(target: Path, page_count: int) -> list[str] | None:
     """
 
     try:
-        text = _pdfminer_text(str(target), laparams=LAParams())
+        pages = [page_text(page) for page in read_pages(target)]
     except Exception:  # Any parser failure falls back to pypdf.
         return None
-    pages = text.split(PAGE_BREAK)
-    # pdfminer ends every page, including the last, with a form feed.
-    if pages and not pages[-1].strip():
-        pages = pages[:-1]
-    if len(pages) != page_count:
-        return None
-    return pages
+    return pages if len(pages) == page_count else None
 
 
 def _clean_extracted_text(text: str) -> str:

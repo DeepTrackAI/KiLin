@@ -182,6 +182,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/_text_cache.py`](../kilin/sources/_text_cache.py) | Own extracted-text cache identity, representation reuse and accepted-manifest extraction summaries. | [Source pipeline](source_pipeline.md) | [OCR cache tests](../tests/kilin/sources/test__text_cache.py) |
 | [`kilin/sources/_word_metadata.py`](../kilin/sources/_word_metadata.py) | Read optional title/author properties from Word files for citations and search. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test__word_metadata.py) |
 | [`kilin/sources/extensions/__init__.py`](../kilin/sources/extensions/__init__.py) | Group optional suffix-specific source readers and extractors. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/) |
+| [`kilin/sources/extensions/_pdf_layout.py`](../kilin/sources/extensions/_pdf_layout.py) | Read the pages of a PDF with the places of their letters. | [Source pipeline](source_pipeline.md) | [Page tests](../tests/kilin/sources/extensions/test__pdf_layout.py) |
 | [`kilin/sources/extensions/_pdf_ocr.py`](../kilin/sources/extensions/_pdf_ocr.py) | Assess candidate PDF pages and perform bounded, local OCR with extraction metadata. | [Source pipeline](source_pipeline.md) | [OCR tests](../tests/kilin/sources/extensions/test__pdf_ocr.py) |
 | [`kilin/sources/extensions/sources_bib.py`](../kilin/sources/extensions/sources_bib.py) | Index BibTeX entries as individually searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bib.py) |
 | [`kilin/sources/extensions/sources_bbl.py`](../kilin/sources/extensions/sources_bbl.py) | Index compiled LaTeX bibliography entries as searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bbl.py) |
@@ -393,7 +394,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
 | Source manifest | 5 |
-| Source pipeline | 29 |
+| Source pipeline | 30 |
 | System testing | 41 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
@@ -401,7 +402,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 355.**
+**Total production Python modules: 356.**
 
 ## Non-Python resources and UI assets
 
