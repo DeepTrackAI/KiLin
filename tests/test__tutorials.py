@@ -176,54 +176,6 @@ class TestTutorials(unittest.TestCase):
         self.assertNotIn("SourceCardGenerator(", code)
         self.assertNotIn("download_model(", code)
 
-    def test_llm_tutorial_explores_parameters_without_loading_by_default(
-        self,
-    ) -> None:
-        """Execute settings exercises while rejecting real model creation."""
-
-        import kilin
-
-        notebook = json.loads((
-            TUTORIALS / "30_llm_generation.ipynb"
-        ).read_text(encoding="utf-8"))
-        code = "\n".join(
-            "".join(cell["source"])
-            for cell in notebook["cells"]
-            if cell["cell_type"] == "code"
-        )
-        for api in (
-            "GenerationSettings", "parameter_schema", "describe_llm",
-            "create_llm", "resolved_settings", "requested_settings",
-            "configure_generation", "ChatSession",
-        ):
-            with self.subTest(api=api):
-                self.assertIn(api, code)
-        self.assertIn("RUN_REAL_MODEL = False", code)
-        self.assertIn("ALLOW_DOWNLOAD = False", code)
-        self.assertNotIn("download_model(", code)
-
-        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
-            namespace = {"root": Path(directory), "Path": Path}
-            with (
-                patch.object(kilin, "create_llm", side_effect=AssertionError(
-                    "The tutorial must not load a real model by default."
-                )),
-                patch.object(kilin, "ChatSession", side_effect=AssertionError(
-                    "Model-free exercises must not construct a conversation."
-                )),
-            ):
-                for cell in notebook["cells"]:
-                    if (cell["cell_type"] != "code" or cell["id"] in {
-                        "llm-root", "llm-import-path", "llm-environment",
-                    }):
-                        continue
-                    exec(compile("".join(cell["source"]), cell["id"],
-                                 "exec"), namespace)
-            self.assertEqual(namespace["defaults"].temperature, 0.0)
-            self.assertEqual(namespace["configured"].max_new_tokens, 128)
-            self.assertIsNone(namespace["automatic"].max_new_tokens)
-            self.assertIsNone(namespace["llm"])
-
     def test_source_organization_tutorial_runs_without_models(self) -> None:
         """Execute the actual source-organization exercise in isolation."""
 

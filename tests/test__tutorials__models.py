@@ -1,0 +1,86 @@
+"""Run the tutorials on the setup and the models without loading a model.
+
+A test gives a tutorial what it would get from the computer: the result of a
+backend, the models in the cache, or the replies of a language model.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import kilin
+
+from tests._tutorial_support import run_tutorial, tutorial_root, writing_llm
+
+
+class TestModelTutorials(unittest.TestCase):
+    def setUp(self) -> None:
+        """Make a small checkout without any file."""
+
+        self.root = tutorial_root(self.enterContext(TemporaryDirectory()))
+
+    def test_setup(self) -> None:
+        with patch(
+            "setup.check_setup.check_setup", return_value={"result": 5.0},
+        ) as check:
+            run = run_tutorial(10, self.root)
+
+        check.assert_called_once_with("auto", a=2, b=3)
+        self.assertIn("Checked: 2 + 3 = 5\n", run.output)
+
+    def test_generation_settings_need_no_model(self) -> None:
+        names = run_tutorial(30, self.root).names
+
+        self.assertEqual(names["defaults"].temperature, 0.0)
+        self.assertEqual(names["configured"].max_new_tokens, 128)
+        self.assertIsNone(names["automatic"].max_new_tokens)
+        self.assertIsNone(names["llm"])
+
+    def test_generation_with_a_model(self) -> None:
+        run = run_tutorial(
+            30, self.root,
+            changes={
+                "RUN_REAL_MODEL": "True", "RUN_SAMPLING_EXPERIMENTS": "True",
+            },
+            create_llm=writing_llm(lambda messages, seed: "A short answer."),
+        )
+
+        self.assertIn("A short answer.", run.output)
+        self.assertIsNone(run.names["llm"])
+
+    def test_a_chat_remembers_its_earlier_messages(self) -> None:
+        prompts = []
+
+        def write(messages: list[dict[str, str]], seed: int | None) -> str:
+            """Greet the user, then repeat the name."""
+
+            prompts.append(messages)
+            return "Hello, Iok-ui!" if len(prompts) == 1 else "Iok-ui"
+
+        with patch.object(kilin, "available_models", return_value=[]):
+            run = run_tutorial(
+                40, self.root, create_llm=writing_llm(write),
+            )
+
+        self.assertEqual(run.names["answer_2"], "Iok-ui")
+        self.assertEqual(
+            [(item["role"], item["content"]) for item in prompts[1]],
+            [
+                ("system", "Answer clearly and briefly."),
+                ("user", run.names["question_1"]),
+                ("assistant", "Hello, Iok-ui!"),
+                ("user", run.names["question_2"]),
+            ],
+        )
+        self.assertIsNone(run.names["llm"]._runtime.model)
+
+
+if __name__ == "__main__":
+    unittest.main()
