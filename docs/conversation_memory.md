@@ -482,7 +482,7 @@ it never loads an embedding model. Entries are shared across branches by
 turn UUID and role. An Eligible label denotes eligibility **at the next
 synchronization**, not proof that a message is present in the last index.
 The index may remain stale until the next normal retrieval or manual sync.
-**Update memory index** explicitly invokes
+**Update conversation memory** explicitly invokes
 `RAGSession.sync_conversation_memory()` through the GUI engine. It may
 embed new messages, but does not rebuild document/source indexes. The
 **Intents** tab edits each intent's indexing (`automatic`, `explicit`,
