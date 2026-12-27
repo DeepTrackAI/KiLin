@@ -140,16 +140,17 @@ NO_EVIDENCE: Final[str] = (
     "sources."
 )
 NO_REFERENCES: Final[str] = (
-    "No previous references match the current source view and indexed "
-    "content. Search again for evidence."
+    "The passages cited before cannot be used for this answer, for example "
+    "because a file has changed. Please ask for a new search of the files."
 )
+# Documents with the files that are linked to them, such as a supplement.
 GROUPS_INCOMPLETE: Final[str] = (
-    "Coverage incomplete: original anchor evidence represents {represented} "
-    "of {requested} requested logical documents. Supporting passages do not "
-    "establish that an unrepresented anchor was read."
+    "Not all documents were read: this answer uses {represented} of "
+    "{requested}. A passage from a supplement does not mean that its paper "
+    "was read."
 )
 PARTS_OMITTED: Final[str] = (
-    "Some physical evidence members were omitted or unavailable."
+    "Some linked files were left out or could not be read."
 )
 SOURCES_INCOMPLETE: Final[str] = (
     "Coverage incomplete: evidence was included from {represented} of "

@@ -6564,11 +6564,13 @@ class RAGSession:
         incomplete = (limits.coverage == COVERAGE_EXHAUSTIVE
                       and not coverage["complete"])
         if grouped and (coverage["missing_anchors"] or incomplete):
-            notice = _TEXTS.GROUPS_INCOMPLETE.format(
-                represented=represented,
-                requested=coverage["requested_groups"])
-            if not coverage["physical_complete"]:
-                notice += f" {_TEXTS.PARTS_OMITTED}"
+            missing = coverage["missing_anchors"]
+            if missing:
+                notice = _TEXTS.GROUPS_INCOMPLETE.format(
+                    represented=represented,
+                    requested=coverage["requested_groups"])
+            if set(coverage["missing_sources"]).difference(missing):
+                notice = f"{notice} {_TEXTS.PARTS_OMITTED}".lstrip()
         elif incomplete:
             notice = _TEXTS.SOURCES_INCOMPLETE.format(
                 represented=coverage["represented_sources"],

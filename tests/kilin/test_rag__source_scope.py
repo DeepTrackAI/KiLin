@@ -1513,20 +1513,20 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
         session.embedding_session.embed_query.assert_called_once()
 
-    def ask_grouped(self, question):
+    def ask_grouped(self, question, **limits):
         """Answer from one group of documents, after an earlier answer.
 
-        Return the turn and the function that writes the prompt.
+        Other limits can allow more groups. Return the turn and the function
+        that writes the prompt.
         """
         session = self.session
         session.turns = [self.earlier_turn()]
-        intent = replace(
-            _intent(related=True), retrieval_strategy="source_first",
-            grouped=True, max_sources=1, passages_per_source=2,
-            max_passages=3, evidence_tokens=2000,
-            related_evidence=("supplement_to",),
-            related_lookup=("bibliography_for",),
-        )
+        intent = replace(_intent(related=True), **{
+            "retrieval_strategy": "source_first", "grouped": True,
+            "max_sources": 1, "passages_per_source": 2, "max_passages": 3,
+            "evidence_tokens": 2000, "related_evidence": ("supplement_to",),
+            "related_lookup": ("bibliography_for",), **limits,
+        })
         config = _type_config(intent)
         config.retrieval_instruction = "Retrieve evidence"
         config.conditional_prompts = (
@@ -1556,7 +1556,26 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(coverage["requested_groups"], 3)
         self.assertEqual(coverage["selected_groups"], 1)
         self.assertFalse(coverage["complete"])
-        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertTrue(turn.answer.endswith(
+            "Not all documents were read: this answer uses 1 of 3. A passage "
+            "from a supplement does not mean that its paper was read. Some "
+            "linked files were left out or could not be read."), turn.answer)
+
+    def test_answer_tells_whether_documents_or_linked_files_are_missing(self):
+        documents, linked = "Not all documents were read", "Some linked files"
+        for question, missing in (
+            # All papers are read, but not the supplement.
+            ("Compare manuscript.md with unrelated.md.", (linked,)),
+            # A paper without readable text has no linked files.
+            ("Compare unrelated.md with empty.md.", (documents,)),
+        ):
+            with self.subTest(question=question):
+                turn, _ = self.ask_grouped(
+                    question, coverage="exhaustive", max_sources=2,
+                    passages_per_source=1, max_passages=2)
+                self.assertEqual(tuple(
+                    text for text in (documents, linked)
+                    if text in turn.answer), missing)
 
     def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
         session = self.session
@@ -1574,7 +1593,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                       **prompt.call_args.kwargs)
         self.assertIn("LOGICAL DOCUMENT GROUPS", rendered)
         self.assertIn("do not count a supplement as another paper", rendered)
-        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertIn("this answer uses 1 of 2.", turn.answer)
         self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
         messages = session.chat_session.restore_history.call_args.args[0]
         system = messages[0]["content"]

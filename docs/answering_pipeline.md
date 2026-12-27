@@ -251,7 +251,9 @@ counts logical anchors, original anchor passages receive priority, and
 shared physical evidence is charged only once. The answer prompt lists
 selected logical groups with their original physical citation numbers.
 Coverage distinguishes evidence-bearing groups from represented anchors;
-a supplement-only match cannot satisfy a request for a read manuscript.
+a supplement-only match cannot satisfy a request for a read manuscript. The
+notice then says how many of the documents were read, and whether linked files
+were left out.
 Lookup-only members do not provide scientific supporting evidence.
 Details and example per-intent JSON are in
 [Retrieval pipeline](retrieval_pipeline.md#per-intent-source-first-configuration).

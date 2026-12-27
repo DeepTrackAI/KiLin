@@ -784,8 +784,9 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                                  token_callback=pieces.append)
         self.assertEqual(session.turns[-1].evidence, ())
         notice = (
-            "\n\nNo previous references match the current source view and "
-            "indexed content. Search again for evidence.")
+            "\n\nThe passages cited before cannot be used for this answer, "
+            "for example because a file has changed. Please ask for a new "
+            "search of the files.")
         self.assertEqual(answer, "model answer" + notice)
         self.assertEqual("".join(pieces), notice)
 
