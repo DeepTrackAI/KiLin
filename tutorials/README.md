@@ -15,9 +15,10 @@ checkout: they import the local `kilin/` package and the repository's
    check the environment; if they request a kernel switch, switch and rerun.
 3. Start with [Tutorial 10](./10_setup.ipynb) to check the computing backend.
    Choose `auto`, `mlx` (Apple Silicon), or `torch` where supported.
-4. Cache chat and embedding models deliberately. Model IDs depend on the
-   selected backend and may require substantial disk space and memory.
-   Tutorial 20 explains inspecting and downloading Hugging Face models.
+4. A project needs three models: a chat model, a router and an embedding
+   model. Which ones depends on the backend, and they may require substantial
+   disk space and memory. [Tutorial 20](./20_huggingface_models.ipynb) shows
+   which of them are missing, and downloads them.
 
 The `prepare_notebook()` helper may invoke `uv sync` or a platform
 setup script to repair missing Python dependencies. That step can
@@ -25,9 +26,10 @@ require network access even when model downloads are disabled. Install
 dependencies before working offline and review setup commands if
 automatic package installation is not acceptable.
 
-The notebooks that load models use `ALLOW_DOWNLOAD = False` by default.
-Set it to `True` only when you intend to access the network and download
-missing weights. The Hugging Face cache is shared outside the checkout.
+No notebook downloads a model by itself. In Tutorial 20, name the models that
+you want in `DOWNLOAD`. In the others, set `ALLOW_DOWNLOAD = True` only when you
+intend to access the network and download missing weights. The Hugging Face
+cache is shared outside the checkout.
 An already-cached model may still require a substantial first load.
 Tutorials 150 and 160 use the download setting saved in each project
 profile: newly created tutorial projects disable downloads, while
@@ -49,7 +51,7 @@ reopening an existing project preserves its saved setting.
 - [120 · Hybrid ranking](./120_hybrid_ranking.ipynb): Combine semantic, lexical, and code-aware rankings.
 - [130 · Retrieval expansion](./130_context_expansion.ipynb): Add context for explicitly named files, functions, and code relationships.
 - [140 · Source cards](./140_source_cards.ipynb): Inspect scientific-paper cards, provenance, independent persistence, and four-channel source-first retrieval without loading a model.
-- [150 · Project chat](./150_project_chat.ipynb): Prepare or synchronize a project, explicitly resume a saved conversation, and ask questions with citations.
+- [150 · Project chat](./150_project_chat.ipynb): Ask a project questions with citations, get another version of an answer, read the outline of the chat, and resume a saved conversation.
 - [160 · Execution traces](./160_logging_trace.ipynb): Inspect project and conversation traces, exact available generation evidence, call outcomes and timings.
 - [170 · Project types](./170_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [180 · Conversation memory](./180_conversation_memory.ipynb): Ask KíLín to remember something, outline a chat and a project, ask what was said, and steer the search in earlier messages with Like, Dislike, and Exclude, without a model.
@@ -70,11 +72,11 @@ reopening an existing project preserves its saved setting.
 | Understand semantic retrieval and persistent indexes | [70](./70_embeddings.ipynb), [80](./80_semantic_retrieval.ipynb), [110](./110_persistent_indexes.ipynb) | Embedding |
 | Combine evidence and examine retrieval guarantees | [120](./120_hybrid_ranking.ipynb), [130](./130_context_expansion.ipynb) | Embedding |
 | Inspect source-card indexing and source-first retrieval | [140](./140_source_cards.ipynb) | No |
-| Use the complete project-question-answering workflow | [150](./150_project_chat.ipynb), [160](./160_logging_trace.ipynb) | Chat and embedding |
+| Use the complete project-question-answering workflow | [150](./150_project_chat.ipynb), [160](./160_logging_trace.ipynb) | Chat and embedding; 150 also the router |
 | Organize manuscripts, supplements and bibliographies | [170, source organization exercise](./170_project_types.ipynb) | No |
 | Configure project behavior and conversation memory | [170](./170_project_types.ipynb), [180](./180_conversation_memory.ipynb) | No for the memory exercise (deterministic stand-in vectors) |
 | Design tools for research workflows | [190](./190_create_custom_tool.ipynb) | No for the main example; real-model section optional |
-| Apply and verify the complete research workflow | [200](./200_end_to_end_research_assistant.ipynb) | No for the core checks; chat and embedding models optional |
+| Apply and verify the complete research workflow | [200](./200_end_to_end_research_assistant.ipynb) | No for the core checks; the part with all three models is optional |
 | Develop plugins with an LLM | [210](./210_develop_project_types_with_llm.ipynb), [220](./220_develop_tools_with_llm.ipynb) | No for reference checks; external LLM optional |
 | Evaluate generation settings | [30](./30_llm_generation.ipynb), [230](./230_evaluate_llm_generation.ipynb) | No for planning; explicit inference optional |
 
@@ -120,22 +122,21 @@ start from the retrieval package and `rag.py`. Broaden `include_paths`
 after checking the smaller examples. Some notebooks use embedding batches
 to avoid processing the entire corpus in one model call.
 
-Example workspaces and indexes are created below `sandbox/`, not in the
-original source directory. Tutorial 150 creates a new managed mirror by
-default. To synchronize an existing mirror, set `RESUME_WORKSPACE` and
+Everything that a tutorial writes goes below `sandbox/`, not into the original
+source directory. Tutorial 150 creates a new managed mirror by default. To
+synchronize an existing mirror, set `RESUME_WORKSPACE` and
 select its original source directory. Synchronization may replace local
 edits to tracked source copies. Reopening a workspace does not resume its
 conversation history. To resume a saved chat, also set
 `RESUME_CONVERSATION` to its existing `session.conversation_path` (absolute
 or relative to that workspace). Leave it as `None` for a new conversation.
 
-Tutorials 160, 180, 190, and 200 automatically choose a new numbered
-workspace if an earlier run exists; they do not
-recursively delete an earlier one. Tutorials 210 and 220 create a fresh
-draft folder under `sandbox/` and run their optional acceptance tests in a
-disposable store. Other tutorials may write to documented paths below
-`sandbox/`; inspect these paths before changing them. Do not add
-`sandbox/`, Hugging Face model caches, or source PDFs to version control.
+Tutorials 150, 160, 180, 190, 200 and 230 choose a new numbered folder if an
+earlier run exists, and never delete an earlier one. Tutorials 210 and 220
+create a fresh draft folder and run their optional acceptance tests in a
+disposable store. Tutorial 110 replaces its own index, and Tutorial 170 its own
+example types. Do not add `sandbox/`, Hugging Face model caches, or source PDFs
+to version control.
 
 Traces may contain prompts, retrieved passages, model output, paths, and
 other sensitive information. A trace file may also contain the resumable
@@ -144,6 +145,13 @@ traces, the shared `.sequence.json` counter, configuration and source files
 together. Keep workspaces private and review the
 [trace-recording guide](../docs/trace_recording.md) before deleting or
 sharing them. Disable detailed tracing in Tutorial 150 if not needed.
+
+## Test a project of your own
+
+Tutorial 230 compares settings of a model. To ask a whole project the same
+questions again after each change, and to see which answers differ, write system
+tests. [A test suite of your own](../docs/system_testing.md#a-test-suite-of-your-own)
+explains it step by step, with a small [example](../examples/system_tests/README.md).
 
 ## After a tutorial
 
