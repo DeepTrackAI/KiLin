@@ -23,6 +23,10 @@ from kilin.sources.extensions import _pdf_ocr
 from tests._tutorial_support import TutorialRun, run_tutorial, tutorial_root
 
 
+RETRIEVAL = ("kilin/retrievals", "kilin/rag.py")
+SEMANTIC = "kilin.retrievals.strategies.retrieval_semantic"
+
+
 class TestRetrievalTutorials(unittest.TestCase):
     def _root(self, *sources: str) -> Path:
         """Make a small checkout that is deleted after the test."""
@@ -158,6 +162,55 @@ class TestRetrievalTutorials(unittest.TestCase):
             result.chunk.symbol
             for result in run.names["identifier_results"]
         })
+
+    def test_code_aware_retrieval(self) -> None:
+        run = self._run(100, self._root(*RETRIEVAL))
+
+        self.assertIn(
+            ("kilin.rag.RAGSession._retrieve", "calls"),
+            {
+                (relation.source, relation.relation)
+                for relation in run.names["incoming"]
+            },
+        )
+        self.assertIn(
+            ("calls", f"{SEMANTIC}._cosine_similarity"),
+            {
+                (relation.relation, relation.target)
+                for relation in run.names["outgoing"]
+            },
+        )
+        self.assertEqual(
+            {result.distance for result in run.names["results"]}, {0, 1},
+        )
+
+    def test_a_call_on_an_object_is_linked_by_its_name(self) -> None:
+        """Keep the warning in tutorial 100 true, or correct it."""
+
+        root = self._root()
+        (root / "kilin/reader.py").write_text(
+            "from pathlib import Path\n\n\n"
+            "def read(path):\n    return Path(path).resolve(), len(path)\n",
+            encoding="utf-8",
+        )
+        (root / "kilin/names.py").write_text(
+            "def resolve(name):\n    return name\n", encoding="utf-8",
+        )
+        files = kilin.read_repository_files(kilin.scan_repository(root))
+        graph = kilin.build_code_graph(
+            files, kilin.extract_source_units(files),
+        )
+        self.assertLessEqual(
+            {
+                ("kilin.reader.read", "kilin.names.resolve"),
+                ("kilin.reader.read", "len"),
+            },
+            {
+                (relation.source, relation.target)
+                for relation in graph.relations
+                if relation.relation == "calls"
+            },
+        )
 
 
 if __name__ == "__main__":
