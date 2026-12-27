@@ -162,6 +162,13 @@ class TestStrips(unittest.TestCase):
         self.assertEqual([strip.printed for strip in strips],
                          [((640, 700),), None])
         self.assertEqual(round(strips[1].x1), 60)
+        # Between two lines that are close together is no column.
+        double = find_strips(
+            lines, [], (0, 200), 10,
+            [Upright(95, whole.pieces), Upright(105, whole.pieces)],
+            (640, 700),
+        )
+        self.assertEqual(len(double), 3)
 
 
 class TestColumns(unittest.TestCase):
@@ -192,6 +199,13 @@ class TestColumns(unittest.TestCase):
                 found = self.columns.cells(_line(*words))
                 self.assertEqual((_texts(found[0]), found[1]),
                                  (cells, one_text))
+
+    def test_where_the_cells_of_a_column_stand(self) -> None:
+        rows = [_line(("Dye", 0), ("1.55", 60))] * 2
+        marks = Columns(
+            [Strip(20, 58), Strip(82, 118)], (0, 200), 10, rows,
+        ).marks
+        self.assertEqual([mark[0] for mark in marks], [0, 60, None])
 
     def test_headings_of_the_columns(self) -> None:
         for words, headings in (

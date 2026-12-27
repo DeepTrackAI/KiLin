@@ -95,6 +95,14 @@ class TestTablesOfAPage(unittest.TestCase):
                 (72, 684, 480, 706, 0.8), (72, 652, 480, 668, 0.9),
                 *lines(636),
             ],
+            "a shaded area for each cell": [
+                (left, low, right, high, gray)
+                for low, high, gray in (
+                    (684, 706, 0.8), (668, 684, 0.9), (652, 668, 0.8),
+                    (636, 652, 0.9),
+                )
+                for left, right in ((72, 200), (200, 300), (300, 480))
+            ],
             "thin areas as lines": [
                 (72, height, 480, height + 1, 0) for height in (706, 684, 636)
             ],
@@ -110,6 +118,7 @@ class TestTablesOfAPage(unittest.TestCase):
         for name, caption in {
             "above the table": [CAPTION],
             "below the table": [(72, 618, CAPTION[2])],
+            "below the table, without a title": [(72, 618, "TABLE IV")],
             "with its title in another line": [
                 (72, 732, "TABLE IV"), (72, 718, "Doses of the dyes"),
             ],
@@ -125,18 +134,43 @@ class TestTablesOfAPage(unittest.TestCase):
         ]
         self.assertEqual(
             tables_of([(72, 698, "Table 1. Doses."), *beside],
-                    lines(706, 684, 636, left=220, right=560)),
+                      lines(706, 684, 636, left=220, right=560)),
             [written(ROWS)],
         )
 
+    def test_captions_that_are_narrower_than_the_table(self) -> None:
+        """Take the title, or the rest of the line, as a part of them."""
+
+        rows = [(x + 120, y, text) for x, y, text in set_rows(ROWS)]
+        for name, caption in {
+            "the title below it": [
+                (72, 742, "Table 1"), (100, 720, "Doses of the dyes in 2020"),
+            ],
+            "the rest of its line": [
+                (72, 720, "Table 1. Doses"),
+                (151, 720, "of the dyes in the first room"),
+            ],
+        }.items():
+            with self.subTest(caption=name):
+                self.assertEqual(
+                    tables_of([*caption, *rows],
+                              lines(706, 684, 636, left=190, right=540)),
+                    [written(ROWS)],
+                )
+
     def test_a_table_without_a_line_at_its_end(self) -> None:
-        text = [(72, 600 - 12 * n, "This text goes over all of the columns "
-                 "of the table, and it is not a part of it.")
-                for n in range(3)]
-        self.assertEqual(
-            tables_of([CAPTION, *set_rows(ROWS), *text], lines(706, 684)),
-            [written(ROWS)],
-        )
+        for shapes in (lines(706, 684), ()):
+            for top in (620, 600):
+                with self.subTest(shapes=len(shapes), text=top):
+                    text = [
+                        (72, top - 12 * n, "This text goes over all of the "
+                         "columns of the table, and it is not a part of it.")
+                        for n in range(3)
+                    ]
+                    self.assertEqual(
+                        tables_of([CAPTION, *set_rows(ROWS), *text], shapes),
+                        [written(ROWS)],
+                    )
 
     def test_several_tables_of_one_caption(self) -> None:
         other = (("Dye", "Cold", "Warm", "Hot"), ("Red", "7.5", "8.5", "9.5"),
@@ -153,19 +187,54 @@ class TestTablesOfAPage(unittest.TestCase):
     def test_two_tables_with_a_line_between_them(self) -> None:
         """Read them apart, because their columns do not fit together."""
 
-        first, second = (
+        many, few = (
             [("Dye", *(f"Day {n}" for n in range(count))), *(
                 (name, *(f"{n}.{number}{more}" for n in range(count)))
                 for number, name in enumerate(("Red", "Blue", "Green"), 1)
             )] for count, more in ((6, ""), (3, " (0.05 to 0.25)"))
         )
+        lefts = {7: (72, 130, 180, 230, 280, 330, 380), 4: (72, 130, 240, 350)}
+        below = (72, 548, CAPTION[2])
+        for caption, upper, lower in (
+            (CAPTION, many, few), (below, few, many),
+        ):
+            with self.subTest(caption=caption[1]):
+                self.assertEqual(set(tables_of(
+                    [caption, *set_rows(upper, lefts=lefts[len(upper[0])]),
+                     *set_rows(lower, 620, lefts=lefts[len(lower[0])])],
+                    lines(706, 684, 636, 614, 566),
+                )), {written(many), written(few)})
+
+    def test_a_further_table_that_is_almost_as_wide(self) -> None:
         self.assertEqual(
             tables_of(
-                [CAPTION,
-                 *set_rows(first, lefts=(72, 130, 180, 230, 280, 330, 380)),
-                 *set_rows(second, 620, lefts=(72, 130, 240, 350))],
-                lines(706, 684, 636, 614, 566),
-            ), [written(first), written(second)],
+                [CAPTION, *set_rows(ROWS),
+                 *set_rows(ROWS, 610, lefts=(110, 210, 310))],
+                [*lines(706, 684, 636),
+                 *lines(626, 604, 556, left=90, right=460)],
+            ), [written(ROWS)] * 2,
+        )
+
+    def test_each_caption_with_its_own_table_below_it(self) -> None:
+        other = [(name, high, low) for name, low, high in ROWS]
+        self.assertEqual(
+            tables_of(
+                [CAPTION, *set_rows(ROWS),
+                 (72, 616, "Table 2. Doses of the dyes in the other room."),
+                 *set_rows(other, 586)],
+                lines(706, 684, 636, 602, 580, 532),
+            ), [written(ROWS), written(other)],
+        )
+
+    def test_one_table_between_two_captions(self) -> None:
+        """Give it to the caption beside which it stands."""
+
+        other = (72, 596, "Table 2. Doses of the dyes in the other room.")
+        page = read_page(
+            [CAPTION, *set_rows(ROWS), other], lines(706, 684, 636))
+        self.assertEqual(
+            text_with_tables(page),
+            f"{CAPTION[2]}\n\n{written(ROWS)}\n\n{other[2]}\n\n",
         )
 
     def test_two_tables_side_by_side(self) -> None:
@@ -200,6 +269,12 @@ class TestWhatIsNoTable(unittest.TestCase):
                 self._check_unchanged(
                     [(72, 720, text), *set_rows(ROWS)], lines(706, 684, 636),
                 )
+
+    def test_words_without_a_line_near_the_caption(self) -> None:
+        """Expect no table where the lines belong to something else."""
+
+        self._check_unchanged([CAPTION, *set_rows(ROWS)], lines(600, 560))
+        self._check_unchanged([CAPTION], lines(706))
 
     def test_a_sentence_that_names_a_table(self) -> None:
         self._check_unchanged(

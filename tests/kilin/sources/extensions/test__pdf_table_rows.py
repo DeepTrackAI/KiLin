@@ -66,6 +66,8 @@ class TestTextOfCells(unittest.TestCase):
             # A raised number over a lowered one.
             ([("7.1", 0), ("-0.2", 15, 697, 6), ("+0.3", 15, 704, 6)],
              "7.1+0.3 -0.2"),
+            ([("7.1", 0), ("+0.3", 15, 704, 6), ("-0.2", 15.5, 697, 6)],
+             "7.1+0.3 -0.2"),
             ([], ""),
         ):
             with self.subTest(text=text):
@@ -401,8 +403,15 @@ class TestRefusedTables(unittest.TestCase):
                 )
             ),
         ]
+        sparse = [
+            *set_rows(ROWS[:2]),
+            *[(72, 658 - 16 * n, f"Another dye {n}") for n in range(4)],
+        ]
         for words, error, reason in (
             (set_rows(ROWS[:1]), UnclearTableError, "few words"),
+            (set_rows([("Name of dye", "Dose in mg"), ("Red dye", "2.5 mg")]),
+             UnclearTableError, "few rows"),
+            (sparse, UnclearTableError, "few cells"),
             ([(72 + 20 * n, 690 - 12 * m, "x") for n in range(5)
               for m in range(4)], UnclearTableError, "turned text"),
             ([(72, 690 - 12 * n, text) for n in range(6)],
@@ -413,7 +422,8 @@ class TestRefusedTables(unittest.TestCase):
             (joined, MixedCellsError, "several numbers"),
         ):
             with self.subTest(reason=reason):
-                page = printed_page(read_page(words))
+                page = printed_page(read_page(
+                    words, lines(684) if reason == "few rows" else ()))
                 with self.assertRaisesRegex(error, reason):
                     read_table(page, Box(72, 600, 480, 706), page.words())
 

@@ -175,6 +175,15 @@ class TestTableParts(unittest.TestCase):
             self.assertEqual(
                 "".join(lines[part.start_line - 1:part.end_line]), part.text)
 
+    def test_a_page_number_stays_with_the_table_above_it(self) -> None:
+        table = "Dye | low | high\n" + "Red | 1.75 | 2.75\n" * 5
+        before = "We measured all dyes in the dark, and again in light." * 5
+        table = f"Table 1. Doses.\n\n{table}\n12\n"
+        self.assertEqual([
+            part.text for part in
+            with_table_parts(_unit(f"{before}\n\n{table}")).children
+        ], [f"{before}\n\n", table])
+
     def test_what_stays_outside_of_the_table(self) -> None:
         table = "Dye | low | high\n" + "Red | 1.75 | 2.75\n" * 5
         long = "This paragraph is much longer than a caption or a note. " * 20

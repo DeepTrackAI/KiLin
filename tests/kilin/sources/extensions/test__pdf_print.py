@@ -9,7 +9,12 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+from pdfminer.layout import LTFigure, LTImage, LTLine, LTPage
+from pdfminer.pdftypes import PDFStream
+
+from kilin.sources.extensions import _pdf_print
 from kilin.sources.extensions._pdf_layout import read_pages
 from kilin.sources.extensions._pdf_print import (
     Box,
@@ -48,11 +53,11 @@ class TestPrintedPage(unittest.TestCase):
     def test_words_with_their_line_and_size(self) -> None:
         page = _read([
             (72, 700, "Mean dose", 10, 0), (118, 703, "2", 6, 0),
-            (72, 600, "Range", 8, 0),
+            (69, 603, "b", 5, 0), (72, 600, "Range", 8, 0),
         ])
         words = page.words()
         self.assertEqual([word.text for word in words],
-                         ["Mean", "dose2", "Range"])
+                         ["Mean", "dose2", "bRange"])
         self.assertEqual([(word.base, word.size) for word in words],
                          [(700, 10), (700, 10), (600, 8)])
         self.assertEqual([(word.line, word.place) for word in words],
@@ -100,6 +105,29 @@ class TestPrintedPage(unittest.TestCase):
         self.assertEqual(sorted(page.areas), [
             (72, 600, 300, 650), (72, 684, 300, 706),
         ])
+
+    def test_lines_that_are_pictures_or_areas(self) -> None:
+        """Ghostscript prints a line as a picture of one dot."""
+
+        page = LTPage(1, (0, 0, 612, 792))
+        figure = LTFigure("figure", (0, 0, 612, 792), (1, 0, 0, 1, 0, 0))
+        for name, dots, top in (("line", 1, 700.5), ("photo", 300, 600.5)):
+            figure.add(LTImage(
+                name, PDFStream({"Width": dots, "Height": dots}, b""),
+                (72, top - 0.5, 300, top),
+            ))
+        page.add(figure)
+        page.add(LTLine(20, (72, 500), (300, 500), stroke=True))
+        printed = printed_page(page)
+        self.assertEqual([(rule.x0, rule.x1) for rule in printed.rules],
+                         [(72, 300)])
+        self.assertAlmostEqual(printed.rules[0].y, 700.25, delta=0.1)
+        self.assertEqual(printed.areas, ((72, 490, 300, 510),))
+
+    def test_a_drawing_with_very_many_lines(self) -> None:
+        shapes = [(72, 700 - 10 * n, 300, 700 - 10 * n) for n in range(9)]
+        with patch.object(_pdf_print, "_MOST_LINES", 5):
+            self.assertEqual(len(_read(shapes=shapes).rules), 5)
 
     def test_ends_of_shaded_areas(self) -> None:
         """Join those that stand side by side at the same height."""
