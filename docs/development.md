@@ -209,6 +209,9 @@ is covered by `test__matching.py`. Prefer private, non-discovered support
 modules for shared fixtures rather than importing another test module.
 For example, `tests/kilin/_project_type_support.py` supplies independent
 project-type definitions to the loader and cross-module contract tests,
+`tests/kilin/_project_support.py` makes projects,
+`tests/kilin/_workspace_support.py` a workspace with sources, and
+`tests/kilin/_conversation_store_support.py` a store of chats.
 `tests/kilin/_conversation_support.py` writes saved chats,
 `tests/kilin/_llm_fakes.py` has models without weights, and
 `tests/kilin/gui/_window_support.py` has the desktop window without a Qt
@@ -226,13 +229,15 @@ and without a browser:
   is only ``}``, and ``run_node()`` runs a script, with optional ``args``
   (``process.argv[1:]``), a timeout and environment overrides.
 
-`tests/kilin/tools/_contract_support.py` owns common tool registry and
-packaged-default assertions; each package retains its own tests for
-invalid settings and tool-specific behavior.
+`tests/kilin/tools/` has the tests of what all tools have in common, such as
+the registration and the packaged defaults, and
+`tests/kilin/tools/_shared/_support.py` small sources and contexts for them.
+Each package retains its own tests for invalid settings and tool-specific
+behavior.
 
 The large RAG coordinator tests are organized by contract:
 `test_rag.py` retains records, evidence, and coordinator helpers;
-`test_rag__retrieval.py`, `test_rag__answering.py`,
+`test_rag__index.py`, `test_rag__retrieval.py`, `test_rag__answering.py`,
 `test_rag__conversation.py`, and `test_rag__trace.py` exercise focused
 subsystems. The private `tests/kilin/_rag_support.py` holds deterministic
 session, evidence, intent, and model-patching fixtures used by those tests
