@@ -29,6 +29,10 @@ class Font:
         of a large font. Defaults to ``"WinAnsiEncoding"``.
     file: bytes, optional
         Beginning of the file of the font. Defaults to none.
+    lowest, highest: int, optional
+        The lowest and highest points of its characters, in thousandths of
+        its size. They count for all fonts except Helvetica. Default to
+        ``-250`` and ``750``.
 
     """
 
@@ -37,6 +41,8 @@ class Font:
     unicode: Mapping[int, str] = field(default_factory=dict)
     encoding: str | None = "WinAnsiEncoding"
     file: bytes = b""
+    lowest: int = -250
+    highest: int = 750
 
 
 @dataclass(frozen=True)
@@ -173,7 +179,8 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
         file = f"/FontFile {number + 3} 0 R" if font.file else ""
         objects[number + 1] = (
             f"<</Type/FontDescriptor/FontName/{font.name}/Flags 4{file}"
-            "/Ascent 750/Descent -250/ItalicAngle 0/FontBBox[0 -250 500 750]>>"
+            f"/Ascent {font.highest}/Descent {font.lowest}/ItalicAngle 0"
+            f"/FontBBox[0 {font.lowest} 500 {font.highest}]>>"
         ).encode()
         if font.file:
             objects[number + 3] = _stream(

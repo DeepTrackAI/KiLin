@@ -157,6 +157,32 @@ class TestPrintedSigns(unittest.TestCase):
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
+class TestDepth(unittest.TestCase):
+
+    def test_deep_font_does_not_leave_its_line(self) -> None:
+        """Keep a sign in its line, whatever the depth of its font."""
+
+        for lowest, highest, rise in (
+            (-250, 750, 0), (-960, 775, 0), (-2463, 3117, 0),
+            # Large signs begin at the top of the line and hang down.
+            (-2959, 40, 8), (-600, 40, 8),
+        ):
+            font = Font("Signs", {1: "less"}, lowest=lowest, highest=highest)
+            page = Page([
+                (72, 700, "The value p"), (126, 700 + rise, b"\1", 10, 1),
+                (133, 700, "0.05 is"), (72, 688, "in the text above"),
+            ])
+            with self.subTest(lowest=lowest, highest=highest):
+                [page] = _pdf_layout.read_pages(
+                    make_pdf(page, fonts=[Font(), font])
+                )
+                self.assertEqual(
+                    _pdf_layout.page_text(page),
+                    "The value p < 0.05 is\nin the text above\n\n",
+                )
+
+
+@unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
 class TestPageText(unittest.TestCase):
 
     def test_text_is_that_of_the_package(self) -> None:

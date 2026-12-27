@@ -79,6 +79,12 @@ _STANDARD_IN_FILE: Final[re.Pattern[bytes]] = re.compile(
 _NAME_IN_FILE: Final[re.Pattern[bytes]] = re.compile(
     rb"dup\s+(\d+)\s*/([^\s/]+)\s+put"
 )
+# How deep letters go below their line, as a part of the size of the font. More
+# than the first is not possible for letters. The others are usual: for most
+# fonts, and for one whose large signs begin at the line and hang down.
+_TOO_DEEP: Final[float] = 0.7
+_USUAL_DEPTH: Final[float] = 0.25
+_HANGING_DEPTH: Final[float] = 0.6
 
 
 def _box_number(box: object) -> int:
@@ -140,6 +146,7 @@ class _Fonts(PDFResourceManager):
         if not hasattr(font, "kilin_characters"):
             font.kilin_characters = _characters(font, spec)
             _write_signs(font)
+            _correct_depth(font)
         return font
 
 
@@ -258,6 +265,30 @@ def _write_signs(font: PDFFont) -> None:
         font.unicode_map = FileUnicodeMap()
     if isinstance(font.unicode_map, FileUnicodeMap):
         font.unicode_map.cid2unichr = font.unicode_map.cid2unichr | signs
+
+
+def _correct_depth(font: PDFFont) -> None:
+    """Keep the characters of a font in the line in which they are printed.
+
+    Parameters
+    ----------
+    font: PDFFont
+        The font, with the depth that the PDF gives.
+
+    Notes
+    -----
+    ``pdfminer.six`` finds the lines of a page from the depth of the fonts,
+    which tells how far their letters go below the line. Some programs give
+    the lowest point of the largest sign instead. In fonts for formulas it is
+    so deep that "−" and "≤" were found in the line below.
+
+    """
+
+    if -font.get_descent() > _TOO_DEEP:
+        _, low, _, high = font.bbox
+        hanging = -low > 2 * high
+        depth = _HANGING_DEPTH if hanging else _USUAL_DEPTH
+        font.descent = -depth / font.vscale
 
 
 def read_pages(
