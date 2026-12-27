@@ -92,7 +92,7 @@ _ENTITIES: Final[str] = (
     r"paths|formats|types)"
 )
 # "All of these classes" has a demonstrative determiner, not a pronoun.
-# Explicit document phrases are already handled by ``_ALL_SOURCES``.
+# Explicit document phrases are already recognized by ``ALL_SOURCES``.
 ALL_OF_THEM: Final[re.Pattern[str]] = re.compile(
     r"\b(?:all|each(?:\s+one)?|every\s+one)\s+of\s+"
     rf"(?:them|(?:these|those)(?!\s+{_COUNTED_MODIFIERS}"

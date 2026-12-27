@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
-from typing import Protocol
+from typing import Final, Protocol
 
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk

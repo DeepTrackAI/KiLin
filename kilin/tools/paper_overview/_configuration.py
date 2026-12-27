@@ -41,9 +41,7 @@ from kilin.tools._defaults import (
     load_tool_defaults,
     require_int,
     require_keys,
-    require_number,
     require_section,
-    require_string,
 )
 
 from kilin.tools._model_calls import (

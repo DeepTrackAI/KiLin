@@ -1,4 +1,4 @@
-"""Verify model-aware generation and sparse project-local configuration.
+"""Verify the model settings that a project saves for each model.
 
 These tests exercise actual configuration and persistence without loading
 weights; adapter generation alone is substituted.
@@ -16,126 +16,15 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from kilin.chat import ChatSession
+from kilin.conversation_ownership import ConversationFileLock
 from kilin.llm import (
-    GenericLLM, LLMRegistry, ModelSignature, Qwen3LLM, Qwen38LLM,
-    create_llm, describe_llm, read_llm_overrides, read_llm_settings,
-    write_llm_overrides,
+    GenericLLM, read_llm_overrides, read_llm_settings, write_llm_overrides,
 )
 from kilin.llm._preferences import initialize_llm_settings
 from kilin.project import initialize_project
 from tests.kilin._llm_fakes import fake_llm, mock_generation
 
 _MESSAGES = [{"role": "user", "content": "Question"}]
-_TEMPLATE = "{% if enable_thinking %}<think>{% else %}Answer{% endif %}"
-
-
-class TestMetadataProfiles(TestCase):
-    def test_metadata_selection_requires_architecture_evidence(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "chat_template.jinja").write_text(_TEMPLATE, "utf-8")
-            for model, architecture, expected in (
-                ("Qwen/Qwen3-8B", "qwen3", Qwen3LLM),
-                ("vendor/Qwen3.8-27B-4bit", "qwen3_5", Qwen38LLM),
-                ("vendor/Qwen3.5-27B", "qwen3_5", GenericLLM),
-                ("vendor/Qwen3.8-27B", "unrelated", GenericLLM),
-            ):
-                with self.subTest(model=model):
-                    (root / "config.json").write_text(json.dumps({
-                        "model_type": architecture, "vocab_size": 100,
-                    }), "utf-8")
-                    (root / "generation_config.json").write_text(
-                        '{"top_p": 0.9}', "utf-8",
-                    )
-                    with patch(
-                        "kilin.llm._registry.cached_model_snapshot",
-                        return_value=root,
-                    ), patch("kilin.llm._registry.load_backend") as load:
-                        info = describe_llm(model, backend="torch")
-                    load.assert_not_called()
-                    self.assertTrue(info.implementation.endswith(
-                        "." + expected.__name__
-                    ))
-                    self.assertEqual(info.thinking_capability, "controllable")
-                    self.assertEqual(dict(info.native_recommendations),
-                                     {"top_p": 0.9})
-                    if expected is not GenericLLM:
-                        self.assertEqual(
-                            info.recommended_thinking_temperature,
-                            1.0 if expected is Qwen38LLM else 0.6,
-                        )
-                        self.assertEqual(
-                            info.recommended_nonthinking_temperature, 0.7,
-                        )
-                        self.assertEqual(dict(info.thinking_recommendations)
-                                         ["top_p"], 0.95)
-                        self.assertEqual(
-                            dict(info.nonthinking_recommendations)["top_p"],
-                            0.8,
-                        )
-                        self.assertNotIn("presence_penalty", dict(
-                            info.nonthinking_recommendations
-                        ))
-
-    def test_missing_metadata_falls_back_without_loading(self):
-        with patch(
-            "kilin.llm._registry.cached_model_snapshot",
-            side_effect=FileNotFoundError,
-        ), patch("kilin.llm._registry.load_backend") as load:
-            info = describe_llm("vendor/Qwen3.8-27B", backend="torch")
-        load.assert_not_called()
-        self.assertTrue(info.implementation.endswith(".GenericLLM"))
-        self.assertEqual(info.thinking_capability, "unknown")
-        self.assertFalse(info.thinking_recommendations)
-        self.assertTrue(info.parameters)
-
-    def test_profile_precedence_and_independent_native_policy(self):
-        class Exact(Qwen3LLM):
-            @classmethod
-            def model_recommendations(cls, signature, thinking):
-                return {"top_p": 0.85, "top_k": 9}
-
-        base = fake_llm(model_id="vendor/Qwen3-8B", temperature=0.6,
-                        max_new_tokens=8)
-        runtime = base._runtime
-        runtime.model.config.model_type = "qwen3"
-        runtime.tokenizer.chat_template = _TEMPLATE
-        runtime.native_sampling = {"top_p": 0.7, "top_k": 12}
-        runtime.native_sampling_sources = {
-            key: "model_native" for key in runtime.native_sampling
-        }
-        registry = LLMRegistry()
-        registry.register(Exact)
-        with patch("kilin.llm._registry.load_backend", return_value=runtime):
-            model = create_llm("vendor/Qwen3-8B", backend="torch",
-                               registry=registry, temperature=0.6,
-                               top_k=7, max_new_tokens=8)
-        self.assertIsInstance(model, Exact)
-        chat = ChatSession(model)
-        with mock_generation(chat):
-            result = chat.generate(_MESSAGES)
-            values = result.resolved_settings.to_dict()
-            self.assertEqual(values["top_p"], 0.85)
-            self.assertEqual(values["top_k"], 7)
-            self.assertEqual(dict(result.settings_sources)["top_p"],
-                             "model_profile")
-            result = chat.generate(_MESSAGES, inherit_sampling=False,
-                                   temperature=0)
-            self.assertEqual(result.resolved_settings.to_dict()["top_k"], 12)
-            self.assertEqual(result.resolved_settings.to_dict()["top_p"], 0.7)
-        model.close()
-
-    def test_qwen38_supports_backend_specific_recommendations(self):
-        signature = ModelSignature("vendor/Qwen3.8-27B", "mlx", "qwen3_5",
-                                   chat_template=_TEMPLATE)
-        self.assertTrue(Qwen38LLM.matches(signature))
-        self.assertEqual(Qwen38LLM.recommended_parameters(signature, False)
-                         ["presence_penalty"], 1.5)
-        self.assertEqual(Qwen38LLM.recommended_parameters(signature, True)
-                         ["presence_penalty"], 0.0)
-        self.assertFalse(Qwen38LLM.recommended_parameters(
-            ModelSignature(signature.model_id, "mlx", "qwen3_5"), True,
-        ))
 
 
 class TestProjectOverrides(TestCase):
@@ -261,6 +150,67 @@ class TestProjectOverrides(TestCase):
         write_llm_overrides(*key, {"top_p": 0.8})
         self.assertEqual(read_llm_overrides(*key), {"top_p": 0.8})
 
+    def test_malformed_files_are_refused_and_kept(self):
+        path = self.root / "llm_settings.json"
+        for content, message in (
+            ('{"a": {}, "a": {}}',
+             "Repeated keys in llm_settings.json: 'a'"),
+            ("[]", "must be a JSON object"),
+            ('{"a": []}', "model settings must be an object"),
+            ('{" ": {"mlx": {}}}', "Enter a model identifier"),
+            ('{"a": {"auto": {}}}', "require a selected backend"),
+            ('{"a": {"mlx": []}}', "Invalid LLM settings mode"),
+            ('{"a": {"mlx": {"fast": {}}}}', "Invalid LLM settings mode"),
+            ('{"a": {"mlx": {"thinking": []}}}', "overrides must be an obj"),
+        ):
+            with self.subTest(content=content):
+                path.write_text(content, "utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    read_llm_settings(self.root)
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(self.root, "a", "mlx", False, {})
+                self.assertEqual(path.read_text("utf-8"), content)
+
+    def test_settings_need_a_project_a_model_and_a_mapping(self):
+        self.assertEqual(read_llm_settings(None), {})
+        for root, model, backend, values, message in (
+            (self.root.parent, "a", "mlx", {}, "existing project"),
+            (self.root, None, "mlx", {}, "Enter a model identifier"),
+            (self.root, "a", "auto", {}, "require a selected backend"),
+            (self.root, "a", "mlx", [], "must be a mapping"),
+            (self.root, "a", "mlx", {"block_unrequested_cjk": 1}, "block"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(root, model, backend, False, values)
+        self.assertFalse((self.root / "llm_settings.json").exists())
+        write_llm_overrides(self.root, "a", "mlx", False,
+                            {"block_unrequested_cjk": False})
+        self.assertEqual(read_llm_overrides(self.root, "a", "mlx", False),
+                         {"block_unrequested_cjk": False})
+
+    def test_links_and_folders_are_refused(self):
+        path = self.root / "llm_settings.json"
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "Invalid LLM settings file"):
+            read_llm_settings(self.root)
+        path.rmdir()
+        elsewhere = self.root / "elsewhere.json"
+        for link, message in (
+            (path, "Invalid LLM settings file"),
+            (ConversationFileLock(path).lock_path, "settings lock path"),
+        ):
+            with self.subTest(link=link.name):
+                try:
+                    link.symlink_to(elsewhere)
+                except (NotImplementedError, OSError) as error:
+                    self.skipTest(f"Symbolic links unavailable: {error}")
+                with self.assertRaisesRegex(ValueError, message):
+                    write_llm_overrides(self.root, "a", "mlx", False,
+                                        {"seed": 1})
+                link.unlink()
+        self.assertFalse(elsewhere.exists())
+
     def test_initial_overrides_cannot_replace_existing_file(self):
         record = {self.model.model_id: {"torch": {"thinking": {"seed": 2}}}}
         initialize_llm_settings(self.root, record)
@@ -268,6 +218,20 @@ class TestProjectOverrides(TestCase):
         with self.assertRaises(FileExistsError):
             initialize_llm_settings(self.root, record)
         self.assertEqual(read_llm_settings(self.root), record)
+
+    def test_initial_overrides_have_to_be_supported(self):
+        path = self.root / "llm_settings.json"
+        initialize_llm_settings(self.root, {"a": {"torch": {"thinking": {}}}})
+        self.assertFalse(path.exists())
+        with self.assertRaisesRegex(ValueError, "presence_penalty"):
+            initialize_llm_settings(self.root, {"a": {"torch": {
+                "thinking": {"presence_penalty": 0.3}}}})
+        self.assertFalse(path.exists())
+        initialize_llm_settings(self.root, {
+            "a": {"mlx": {"thinking": {"seed": 1}, "nonthinking": {}}},
+        })
+        self.assertEqual(read_llm_settings(self.root),
+                         {"a": {"mlx": {"thinking": {"seed": 1}}}})
 
     def test_fixed_mode_selects_correct_temperature_without_edit(self):
         class AlwaysThinking(GenericLLM):

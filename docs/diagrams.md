@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Eleven editable SVG schematics illustrate implemented KíLín components,
+Twelve editable SVG schematics illustrate implemented KíLín components,
 execution paths and ownership boundaries. Each figure belongs to one
 technical reference. The diagrams complement the documented contracts;
 they do not describe unimplemented capabilities.
@@ -37,6 +37,7 @@ necessarily a normal part of an offline RAG operation.
 | [configuration-precedence.svg](figures/configuration-precedence.svg) | [Configuration](configuration.md) | How do creation defaults differ from saved settings? |
 | [tool-contract.svg](figures/tool-contract.svg) | [Extension interfaces](extension_interfaces.md) | How does an intent invoke a registered tool? |
 | [conversation-ownership.svg](figures/conversation-ownership.svg) | [Conversation ownership](conversation_ownership.md) | How do locks and atomic checkpoints interact? |
+| [earlier-messages.svg](figures/earlier-messages.svg) | [Conversation memory](conversation_memory.md) | How does what was said reach a later answer? |
 | [trust-boundaries.svg](figures/trust-boundaries.svg) | [Security](security.md) | What remains untrusted or potentially external? |
 
 The retrieval-indexes figure depicts the three-channel `hybrid` path.
@@ -50,6 +51,14 @@ rather than claiming every intent executes them; the configuration diagram
 does not imply that application-wide appearance settings overwrite saved
 project profiles; and the source pipeline distinguishes policy checks from
 the two managed source-import APIs.
+
+## Text sketches
+
+A small sketch in plain text stands directly in its Markdown page, where a
+few lines show an order, a tree or a layout faster than a sentence. It is a
+`text` code block of at most 79 characters per line, and the text next to it
+says the same. Use an SVG when colors, ownership or more than about ten
+parts matter. Docstrings have no sketches; they link to the page.
 
 ## Maintaining the figures
 

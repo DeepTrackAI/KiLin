@@ -197,15 +197,18 @@ and the README synchronization test detects stale content. Review
 and commit any locally regenerated README with its source changes.
 Keep new tests discoverable by **both** runners. Its naming convention is
 `test_<module>.py` for a module, `test_<module>__<aspect>.py` for a focused
-aspect, and `test__<topic>.py` for a cross-module concern. Tests under
-`tests/kilin/gui/`, `tests/kilin/retrievals/`,
-`tests/kilin/sources/` and `tests/kilin/tools/` mirror the package.
+aspect, and `test__<topic>.py` for a cross-module concern. The folders of
+`tests/kilin/` mirror those of the package: `conversation_memory/`, `gui/`,
+`languages/`, `llm/`, `plugins/`, `retrievals/`, `sources/`,
+`system_testing/` and `tools/`.
 
 Preserve a private production module's leading underscore: `_matching.py`
 is covered by `test__matching.py`. Prefer private, non-discovered support
 modules for shared fixtures rather than importing another test module.
 For example, `tests/kilin/_project_type_support.py` supplies independent
-project-type definitions to the loader and cross-module contract tests.
+project-type definitions to the loader and cross-module contract tests,
+`tests/kilin/_conversation_support.py` writes saved chats, and
+`tests/kilin/_llm_fakes.py` has models without weights.
 
 Shared test adapters belong in private, non-discovered support modules.
 `tests/kilin/gui/_frontend_support.py` owns the existing top-level

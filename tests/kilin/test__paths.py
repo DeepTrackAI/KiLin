@@ -1,12 +1,15 @@
-"""Verify the shared rule for stored relative paths and its variant."""
+"""Verify the shared rules for stored paths and for links."""
 
 # pylint: disable=C0115:missing-class-docstring
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from kilin._paths import relative_posix_path
+from kilin._paths import is_linked, relative_posix_path
 
 
 class TestRelativePosixPath(unittest.TestCase):
@@ -40,6 +43,35 @@ class TestRelativePosixPath(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(relative_posix_path(path))
                 self.assertFalse(relative_posix_path(path, portable=True))
+
+
+class TestIsLinked(unittest.TestCase):
+    """One rule for links and junctions, whatever they lead to."""
+
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "file").touch()
+        (self.root / "folder").mkdir()
+
+    def test_symbolic_links_are_linked(self) -> None:
+        for name in ("file", "folder", "missing"):
+            with self.subTest(name=name):
+                self.assertFalse(is_linked(self.root / name))
+                link = self.root / f"link to {name}"
+                try:
+                    link.symlink_to(self.root / name)
+                except OSError:
+                    self.skipTest("Symbolic links are unavailable.")
+                self.assertTrue(is_linked(link))
+
+    def test_junctions_are_linked(self) -> None:
+        folder = self.root / "folder"
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == folder):
+            self.assertTrue(is_linked(folder))
+            self.assertFalse(is_linked(self.root / "file"))
 
 
 if __name__ == "__main__":

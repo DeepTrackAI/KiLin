@@ -222,7 +222,6 @@ from kilin.tools._shared.outputs import (
 from kilin.tools import (
     CONFIRMATION_ALWAYS,
     CONFIRMATION_CHOICES,
-    CONFIRMATION_WHEN_LARGE,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,

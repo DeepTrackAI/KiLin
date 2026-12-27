@@ -50,6 +50,8 @@ import stat
 from typing import Iterator, Literal, TypeAlias
 import warnings
 
+from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin._source_discovery import (
     DiscoveryDiagnostic, SourceDiscovery, detector_versions,
     reconcile_discovery,
@@ -330,29 +332,6 @@ class SourceLifecycleResult:
     trace_error: str | None = None
 
 
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON keys, including inside nested records.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered object members from the JSON decoder.
-
-    Returns
-    -------
-    dict
-        Object without duplicate keys.
-
-    """
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate source-manifest key {key!r}.")
-        result[key] = value
-    return result
-
-
 def _regular_entry(path: Path, *, missing: bool = False) -> None:
     """Reject linked, nonregular or multiply linked metadata entries.
 
@@ -406,7 +385,7 @@ def _read_manifest_file(path: Path) -> SourceManifestSnapshot:
         raise ValueError("Semantic source manifest exceeds the size limit.")
     try:
         data = json.loads(content.decode("utf-8"),
-                          object_pairs_hook=_unique_keys)
+                          object_pairs_hook=unique_keys(path.name))
         manifest = parse_manifest(data)
     except (ValueError, TypeError, RecursionError) as error:
         raise ValueError(f"Invalid source manifest {path}: {error}") from error
@@ -513,7 +492,7 @@ def _selected(project: QAProject) -> tuple[str, ...]:
         current = root
         for part in name.split("/"):
             current = current / part
-            if current.is_symlink() or current.is_junction():
+            if is_linked(current):
                 raise ValueError(f"Linked selected source: {name!r}.")
         if (not current.is_file()
                 or not current.resolve(strict=True).is_relative_to(root)):

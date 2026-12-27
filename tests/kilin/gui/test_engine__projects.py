@@ -9,7 +9,6 @@ Use real project and conversation files with a fake RAG session.
 # pylint: disable=C0103:invalid-name
 
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,13 +16,12 @@ from unittest.mock import patch
 
 
 from kilin.atomic_writes import atomic_write_text
-from kilin.conversation_format import conversation_state
 from kilin.conversations import ConversationStore
 from kilin.gui.engine import ChatEngine
 from kilin.project import configure_project, open_project
 
 from kilin.workspace import prepare_sources_workspace
-from tests.kilin._conversation_support import saved_turn
+from tests.kilin._conversation_support import save_turns, saved_turn
 from tests.kilin.gui._engine_support import FakeSession
 
 
@@ -41,13 +39,9 @@ class TestEngineProjectRecovery(unittest.TestCase):
         )
         store = ConversationStore(self.project.root)
         self.active = store.ensure()
-        self.history_path = store.state_path(self.active)
-        payload = json.loads(self.history_path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [
-            saved_turn("Original question", "Original answer.")
-        ]
-        self.history_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.history_path = save_turns(store, self.active, [
+            saved_turn("Original question", "Original answer."),
+        ])
         # Ensure the selected chat is not the most recently created one.
         store.create()
         store.select(self.active.conversation_id)

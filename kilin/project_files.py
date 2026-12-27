@@ -51,7 +51,8 @@ import shutil
 from tempfile import NamedTemporaryFile
 
 from kilin._paths import (
-    portable_path_identity, relative_posix_path, workspace_child_path,
+    is_linked, portable_path_identity, relative_posix_path,
+    workspace_child_path,
 )
 from kilin.project import QAProject, _read_project
 from kilin.project_layout import (
@@ -248,7 +249,7 @@ def _inputs(paths: Sequence[str | Path]) -> list[Path]:
         if not isinstance(value, (str, Path)) or not str(value):
             raise ValueError("Choose files or folders.")
         path = Path(value).expanduser()
-        if path.is_symlink() or path.is_junction():
+        if is_linked(path):
             raise ValueError(f"Do not copy a link or junction: {path}")
         path = path.resolve(strict=True)
         if not (path.is_file() or path.is_dir()):
@@ -292,7 +293,7 @@ def _validate_copy_tree(root: Path) -> None:
             if not relative_posix_path(name, portable=True):
                 raise ValueError(f"Invalid workspace filename: {name}")
             child = directory / name
-            if child.is_symlink() or child.is_junction():
+            if is_linked(child):
                 raise ValueError(
                     f"Do not copy a folder containing links: {child}"
                 )
@@ -320,8 +321,7 @@ def _free_path(directory: Path, name: str) -> Path:
     candidate = directory / name
     stem, suffix = candidate.stem, candidate.suffix
     number = 2
-    while (candidate.exists() or candidate.is_symlink()
-           or candidate.is_junction()):
+    while candidate.exists() or is_linked(candidate):
         candidate = directory / f"{stem}-{number}{suffix}"
         number += 1
     return candidate
@@ -630,21 +630,18 @@ def list_project_files(project: QAProject) -> list[str]:
     found = ["profile.ini"]
     for name in sorted(names):
         directory = root / name
-        if (not directory.is_dir() or directory.is_symlink()
-                or directory.is_junction()):
+        if not directory.is_dir() or is_linked(directory):
             continue
         found.append(f"{name}/")
         for current, folders, files in directory.walk(top_down=True):
             # Prune before descent: filtering a yielded junction alone does
             # not stop recursive globbing from enumerating its target.
             folders[:] = sorted(
-                name for name in folders
-                if not (current / name).is_symlink()
-                and not (current / name).is_junction()
+                name for name in folders if not is_linked(current / name)
             )
             for name in (*folders, *sorted(files)):
                 entry = current / name
-                if entry.is_symlink() or entry.is_junction():
+                if is_linked(entry):
                     continue
                 if entry.is_dir():
                     found.append(entry.relative_to(root).as_posix() + "/")

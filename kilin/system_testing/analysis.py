@@ -40,6 +40,8 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from kilin._paths import is_linked
+
 from .comparison import COMPARISON_FORMAT_VERSION
 from .traces import read_recording
 
@@ -641,8 +643,7 @@ def discover_reports(directory: str | Path) -> tuple[dict, dict]:
 
     """
     directory = Path(directory)
-    if (directory.is_symlink() or directory.is_junction()
-            or not directory.is_dir()):
+    if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a real directory: {directory}")
     reports, errors = {}, {}
     for path in sorted(directory.glob(f"*{SUFFIX}")):
@@ -966,11 +967,8 @@ def _local_trace_data(root):
     try:
         root = Path(root)
         trace_dir = root / "logs" / "traces"
-        if (root.is_symlink() or root.is_junction()
-                or (root / "logs").is_symlink()
-                or (root / "logs").is_junction()
-                or trace_dir.is_symlink() or trace_dir.is_junction()
-                or not trace_dir.is_dir()):
+        if (is_linked(root) or is_linked(root / "logs")
+                or is_linked(trace_dir) or not trace_dir.is_dir()):
             raise ValueError("Local trace directory unavailable.")
         recording = read_recording(root)
     except (OSError, ValueError, TypeError, RecursionError) as error:
@@ -2246,9 +2244,8 @@ def _md_table(headers, rows):
         Markdown table lines.
 
     """
-    line = lambda row: "| " + " | ".join(_md(x) for x in row) + " |"
-    return [line(headers), line(["---"] * len(headers)),
-            *(line(row) for row in rows), ""]
+    lines = (headers, ["---"] * len(headers), *rows)
+    return [*("| " + " | ".join(map(_md, line)) + " |" for line in lines), ""]
 
 
 def _md_bar(value, maximum=1, width=12):
@@ -2500,7 +2497,7 @@ def save_analysis(report_path: str | Path, *, overwrite: bool = False
     report_path = Path(report_path)
     if not report_path.name.endswith(SUFFIX):
         raise ValueError("Expected a *_comparison.json report.")
-    if report_path.parent.is_symlink() or report_path.parent.is_junction():
+    if is_linked(report_path.parent):
         raise ValueError("Linked report directory rejected.")
     data = load_report(report_path)
     stem = report_path.name.removesuffix(SUFFIX)

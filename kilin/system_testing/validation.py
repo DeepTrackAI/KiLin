@@ -34,6 +34,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import kilin
+from kilin._paths import is_linked
 from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.conversation_format import validate_conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
@@ -505,7 +506,7 @@ class _SourceHistory:
                 for name in sorted(dirs + files):
                     path = Path(parent) / name
                     relative = path.relative_to(self.root).as_posix()
-                    if path.is_symlink() or path.is_junction():
+                    if is_linked(path):
                         recording.issue("source.link", "Linked source path.",
                                         relative)
                         if name in dirs:

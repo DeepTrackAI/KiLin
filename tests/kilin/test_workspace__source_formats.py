@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from kilin import rag, workspace
+from kilin import workspace
 from kilin.project import configure_project, initialize_project, open_project
 from kilin.repository import scan_repository, build_repository_manifest
 from kilin.repository_reason_codes import (

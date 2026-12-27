@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 import unicodedata
 
 from kilin.languages import MESSAGES
@@ -52,7 +52,7 @@ _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 if TYPE_CHECKING:
-    from kilin.tools._contract import EarlierTurn, ToolRequest
+    from kilin.tools._contract import ToolRequest
 
 __all__ = []
 

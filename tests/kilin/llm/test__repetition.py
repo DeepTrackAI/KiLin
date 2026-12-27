@@ -14,6 +14,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 from kilin._model_completion import (
     GenerationCancelled, IncompleteModelResponse, require_complete_reply,
 )
@@ -28,7 +30,7 @@ from kilin.llm._repetition import (
 )
 from kilin.llm._preferences import resolve_overrides
 from kilin.trace_logging import NullTraceLogger
-from tests.kilin._llm_fakes import fake_llm, _trace
+from tests.kilin._llm_fakes import _trace, fake_llm, fake_torch
 
 
 # Dedicated markers are deliberately outside the synthetic ordinary tokens.
@@ -181,6 +183,16 @@ class TestDetector(unittest.TestCase):
                                                 True, True)
                     self.assertEqual(_feed(monitor, rows), expected)
 
+    def test_detection_is_final_and_can_be_disabled(self):
+        monitor = _monitor()
+        self.assertEqual(_feed(monitor, [1] * 1000), 640)
+        self.assertTrue(monitor.observe(2))
+        self.assertEqual(monitor.generated, 640)
+        monitor = _monitor()
+        monitor.disable("Unknown tokens.")
+        self.assertIsNone(_feed(monitor, [1] * 1000))
+        self.assertEqual(monitor.generated, 0)
+
     def test_marker_detection_requires_dedicated_distinct_ids(self):
         tokenizer = Mock()
         tokenizer.get_added_vocab.return_value = {
@@ -191,6 +203,9 @@ class TestDetector(unittest.TestCase):
                       {"<think>": True, "</think>": 2}):
             tokenizer.get_added_vocab.return_value = vocab
             self.assertIsNone(thinking_markers(tokenizer))
+        for other in (object(), Mock(get_added_vocab=lambda: None),
+                      Mock(get_added_vocab=Mock(side_effect=ValueError))):
+            self.assertIsNone(thinking_markers(other))
         for kwargs in ({"window": 0}, {"stride": 999}, {"density": 0},
                        {"answer_density": 0}, {"answer_density": 1.1},
                        {"answer_density": True}, {"answer_patterns": ()},
@@ -394,13 +409,28 @@ class TestBackendRepetition(unittest.TestCase):
         detokenizer.finalize.assert_called_once()
         self.assertEqual(callback.call_args.args, (" tail",))
 
-    def test_torch_stopping_criterion_observes_generated_ids_only(self):
-        from importlib.util import find_spec
+    def test_finalized_text_replaces_fragments_that_it_corrects(self):
+        """A character of several tokens can be complete only at the end."""
+        for finalized, text in (("\u00e9" * 640, "\u00e9" * 640),
+                                ("", "x" * 640), (None, "x" * 640)):
+            with self.subTest(finalized=finalized):
+                llm = fake_llm(backend="mlx", max_new_tokens=1000)
+                self.addCleanup(llm.close)
+                llm._runtime.tokenizer.detokenizer.text = finalized
+                backend, callback = Mock(), Mock()
+                backend.stream_generate.return_value = (SimpleNamespace(
+                    text="x", token=1, finish_reason=None,
+                ) for _ in range(1000))
+                state = CallState(NullTraceLogger(), token_callback=callback,
+                                  repetition=_monitor())
+                with patch("kilin.llm._backends.import_module",
+                           return_value=backend):
+                    result = llm._runtime.generate([1], llm.settings, state)
+                self.assertEqual(result.text, text)
+                self.assertEqual(callback.call_count, 640)
 
-        if find_spec("torch") is None:
-            self.skipTest("PyTorch is not installed.")
-        import torch
-
+    def _torch(self, generate, monitor, limit=1000):
+        """Run the Torch adapter with a stand-in for its generation."""
         runtime = TorchBackend("example/model")
         runtime.device = "cpu"
         runtime.tokenizer = Mock(eos_token_id=9999)
@@ -408,29 +438,52 @@ class TestBackendRepetition(unittest.TestCase):
         runtime.model = Mock(generation_config=SimpleNamespace(
             eos_token_id=9999,
         ))
-        prompt = [4] * 800
-        seen = []
+        runtime.model.generate.side_effect = generate
+        settings = GenerationSettings(max_new_tokens=limit).updated({
+            "detect_repetition_thinking": True,
+        })
+        with patch("kilin.llm._backends.import_module",
+                   return_value=fake_torch()):
+            result = runtime.generate([4] * 800, settings, CallState(
+                NullTraceLogger(), repetition=monitor,
+            ))
+        self.assertNotIn("detect_repetition_thinking",
+                         runtime.model.generate.call_args.kwargs)
+        return result
 
+    def test_torch_stopping_criterion_observes_generated_ids_only(self):
         def generate(**options):
             ids = options["input_ids"]
-            for i in range(1000):
-                ids = torch.cat((ids, torch.tensor([[2]])), dim=1)
-                seen.append(i)
-                if bool(options["stopping_criteria"][0](ids, None)[0]):
+            for _ in range(limit):
+                ids = np.append(ids, [[2]], axis=1)
+                if options["stopping_criteria"][0](ids, None)[0]:
                     break
             return ids
 
-        runtime.model.generate.side_effect = generate
-        settings = GenerationSettings(max_new_tokens=1000).updated({
-            "detect_repetition_thinking": True,
-        })
-        state = CallState(NullTraceLogger(), repetition=_monitor())
-        result = runtime.generate(prompt, settings, state)
-        self.assertEqual(len(seen), 640)
-        self.assertEqual(result.finish_reason, "repetition")
-        self.assertEqual(result.output_token_count, 640)
-        self.assertNotIn("detect_repetition_thinking",
-                         runtime.model.generate.call_args.kwargs)
+        # The last token of the limit ends the reply before a repetition.
+        for limit, count, reason in ((1000, 640, "repetition"),
+                                     (640, 640, "length")):
+            with self.subTest(limit=limit):
+                result = self._torch(generate, _monitor(), limit)
+                self.assertEqual(result.output_token_count, count)
+                self.assertEqual(result.finish_reason, reason)
+
+    def test_torch_observes_neither_eos_nor_several_sequences(self):
+        def generate(**options):
+            [stop] = options["stopping_criteria"]
+            ids = np.append(options["input_ids"], [[2] * 639], axis=1)
+            stopped.extend(stop(ids, None))
+            stopped.extend(stop(np.append(ids, [[9999]], axis=1), None))
+            stopped.extend(stop(np.repeat(ids, 2, axis=0), None))
+            stopped.extend(stop(np.append(ids, [[2] * 9], axis=1), None))
+            return ids
+
+        stopped = []
+        monitor = _monitor()
+        self._torch(generate, monitor)
+        self.assertEqual(stopped, [False] * 5)
+        self.assertEqual(monitor.generated, 639)
+        self.assertEqual(monitor.unavailable, "Multiple decoding sequences.")
 
     def test_cancellation_precedes_detection(self):
         llm = fake_llm(backend="mlx", max_new_tokens=1000)

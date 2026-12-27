@@ -183,8 +183,7 @@ OUTPUT_CLAUSE: Final[re.Pattern[str]] = re.compile(
     r"\s+(?:as|to|in)\b", re.I,
 )
 
-# One matched paper is not a complete scope for a comparison whose other
-# target may be unresolved. Do not spend an additional router model call.
+# "Compare A with B", "How do they differ?", "A versus B".
 COMPARES: Final[re.Pattern[str]] = re.compile(
     r"\b(?:compar(?:e|es|ed|ing|ison|isons)|contrast(?:s|ed)?"
     r"|differ(?:s|ent|ences)?|versus|vs\.?|between)\b",

@@ -9,7 +9,6 @@ closed JSON files rather than relying on emission calls to a mock logger.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
-from contextlib import nullcontext
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,7 +25,7 @@ from kilin._model_completion import (
 from kilin.chat import ChatSession
 from kilin.llm._backends import BackendResult
 from kilin.trace_logging import TraceConfig, TraceLogger
-from tests.kilin._llm_fakes import fake_llm
+from tests.kilin._llm_fakes import fake_llm, fake_torch
 
 
 _MESSAGES = [{"role": "user", "content": "Question"}]
@@ -90,13 +89,8 @@ class TestGenerationTraces(unittest.TestCase):
         runtime.model.generation_config = SimpleNamespace(eos_token_id=99)
         runtime.model.generate = Mock(side_effect=generate)
         runtime.tokenizer.decode.return_value = "  AB\n"
-        native = SimpleNamespace(
-            tensor=lambda value, **kwargs: np.array(value),
-            ones_like=np.ones_like, long="long", inference_mode=nullcontext,
-            full=lambda shape, value, **kwargs: np.full(shape, value),
-            bool=np.bool_,
-        )
-        return patch("kilin.llm._backends.import_module", return_value=native)
+        return patch("kilin.llm._backends.import_module",
+                     return_value=fake_torch())
 
     def _read(self, kind):
         self.trace.close()
@@ -342,15 +336,9 @@ class TestGenerationTraces(unittest.TestCase):
         llm = self._llm("torch")
         usage = Mock()
 
-        class Sequence:
-            shape = (1, 5)
-            device = "cpu"
-
-            def __getitem__(self, key):
-                return np.array([[4, 5, 6, 70, 71]])[key]
-
         def generate(**options):
-            options["stopping_criteria"][0](Sequence(), None)
+            options["stopping_criteria"][0](
+                np.array([[4, 5, 6, 70, 71]]), None)
             raise RuntimeError("native failure")
 
         with self._torch(llm, generate), self.assertRaisesRegex(
@@ -362,6 +350,44 @@ class TestGenerationTraces(unittest.TestCase):
         self._assert_output(outcome="failed", raw="  AB\n", ids=[70, 71],
                             complete=False,
                             source="stopping_criteria_token_ids")
+
+    def test_torch_failed_call_survives_an_unreadable_snapshot(self):
+        llm = self._llm("torch")
+
+        def generate(**options):
+            options["stopping_criteria"][0](
+                SimpleNamespace(shape=(1, 5), device="cpu"), None)
+            raise RuntimeError("native failure")
+
+        with self._torch(llm, generate), self.assertRaisesRegex(
+            RuntimeError, "native failure",
+        ):
+            llm.generate(_MESSAGES, trace=self.trace,
+                         stop_requested=lambda: False, usage_callback=Mock())
+        details = self._one("llm.call.output")["details"]
+        self.assertEqual(details["outcome"], "failed")
+        self.assertIsNone(details["output_token_count"])
+        self.assertEqual(
+            details["observation_errors"]["token_extraction"]["error_type"],
+            "TypeError",
+        )
+
+    def test_torch_failing_observers_do_not_hide_the_output(self):
+        """A stop that fails is the error; a usage observer is a note."""
+        llm = self._llm("torch")
+        usage = Mock(side_effect=[None, RuntimeError("usage")])
+        with self._torch(
+            llm, lambda **kw: np.array([[4, 5, 6, 70]]),
+        ), self.assertRaisesRegex(RuntimeError, "stop button"):
+            llm.generate(
+                _MESSAGES, trace=self.trace, usage_callback=usage,
+                stop_requested=Mock(side_effect=RuntimeError("stop button")),
+            )
+        data = self._assert_output(outcome="failed", raw="  AB\n",
+                                   ids=[70], complete=True)
+        self.assertEqual(data["observation_errors"]["usage_callback"], {
+            "error_type": "RuntimeError", "message": "usage",
+        })
 
     def test_empty_reply_records_rejection_and_native_observations(self):
         llm = self._llm()
@@ -405,11 +431,15 @@ class TestGenerationTraces(unittest.TestCase):
         self.assertEqual(data["repetition"]["phase"], "answer")
 
     def test_error_before_output_leaves_text_and_usage_unknown(self):
+        def stream():
+            raise RuntimeError("native failure")
+            yield
+
         llm = self._llm()
-        with patch.object(llm._runtime, "generate",
-                          side_effect=RuntimeError("native failure")):
-            with self.assertRaisesRegex(RuntimeError, "native failure"):
-                llm.generate(_MESSAGES, trace=self.trace)
+        with self._mlx(stream()), self.assertRaisesRegex(
+            RuntimeError, "native failure",
+        ):
+            llm.generate(_MESSAGES, trace=self.trace)
         node = self._one("llm.call.output")
         self.assertEqual(node["details"]["outcome"], "failed")
         self.assertIsNone(node["details"]["output_token_count"])

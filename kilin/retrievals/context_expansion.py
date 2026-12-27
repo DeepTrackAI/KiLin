@@ -85,6 +85,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 import re
+from typing import Final
 
 from kilin.chunking import Chunk
 from kilin.defaults import (

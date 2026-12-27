@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kilin._paths import is_linked
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_overrides, write_llm_overrides
@@ -198,12 +199,12 @@ def _destination(reference: Path, destination: str | Path | None) -> Path:
         if not str(destination).strip():
             raise ValueError("Choose a replay destination.")
         path = Path(destination).expanduser()
-    if path.is_symlink() or path.is_junction():
+    if is_linked(path):
         raise ValueError("Replay destination must not be a symbolic link.")
     path = path.resolve()
     if path == reference or path.parent != reference.parent:
         raise ValueError("Replay must be a separate sibling workspace.")
-    if path.exists() or path.is_symlink() or path.is_junction():
+    if path.exists() or is_linked(path):
         raise FileExistsError(f"Replay destination already exists: {path}")
     if not path.parent.is_dir():
         raise ValueError("Replay destination parent does not exist.")

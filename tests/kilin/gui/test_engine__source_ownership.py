@@ -30,7 +30,7 @@ from kilin.project import initialize_project
 from kilin.repository import _MANIFEST_VERSION
 from kilin.source_manifest import read_source_manifest
 from kilin.workspace import SOURCE_MANIFEST_VERSION
-from tests.kilin._conversation_support import resumable_state, saved_turn
+from tests.kilin._conversation_support import save_turns, saved_turn
 
 
 class TestEngineSourceOwnership(unittest.TestCase):
@@ -350,12 +350,9 @@ class TestEngineSourceOwnership(unittest.TestCase):
     def test_saved_conversations_and_metadata_remain_readable(self):
         store = ConversationStore(self.project.root)
         conversation = store.ensure()
-        path = store.state_path(conversation)
-        value = json.loads(path.read_text())
-        conversation_state(value).update(resumable_state([
+        path = save_turns(store, conversation, [
             saved_turn("Saved question", "Saved answer"),
-        ]))
-        path.write_text(json.dumps(value))
+        ])
         saved = read_source_manifest(self.project)
         self.ownership("conflict")
         before = self.inventory(self.project.root)

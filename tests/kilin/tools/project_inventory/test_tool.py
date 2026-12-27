@@ -63,7 +63,6 @@ class TestProjectInventory(unittest.TestCase):
 
         """
 
-        from pathlib import Path
         from unittest.mock import Mock
         from kilin.tools._contract import ToolRequest
         from tests.kilin.tools._shared._support import chunk

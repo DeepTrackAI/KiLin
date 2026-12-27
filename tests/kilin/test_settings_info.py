@@ -28,6 +28,7 @@ from kilin.project_behavior import (
 )
 from kilin.settings_info import (
     _load_resource,
+    _read_tool_info,
     get_setting_info,
     get_settings_info,
     get_tool_settings_info,
@@ -168,14 +169,33 @@ class TestSettingsInfo(unittest.TestCase):
         for field in ("temperature", "thinking", "max_new_tokens"):
             self.assertIn(f"answer.generation_settings.{field}", keys)
 
-    def test_invalid_json_and_duplicate_keys_are_rejected(self):
+    def test_repeated_keys_are_refused(self):
+        entry = '"x": {"title": "X", "summary": "X", "description": "X"}'
+        document = '{"format": "settings-info-v1", "settings": {%s}}'
+        with TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            (package / "defaults.json").write_text(
+                '{"SETTINGS": {"X": 1, "X": 2}}', encoding="utf-8"
+            )
+            for entries, message in (
+                (f"{entry}, {entry}", "settings_info.json of .*: 'x'"),
+                (entry, "defaults.json: 'X'"),
+            ):
+                with self.subTest(message=message):
+                    (package / "settings_info.json").write_text(
+                        document % entries, encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(
+                        ValueError, f"Repeated keys in .*{message}"
+                    ):
+                        _read_tool_info("example", package)
+
+    def test_invalid_documents_are_rejected(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             path = root / "settings_info.json"
             for raw in (
                 "not json",
-                '{"format":"settings-info-v1","settings":{},'
-                '"settings":{}}',
                 '{"format":"unexpected","settings":{"x":{}}}',
                 '{"format":"settings-info-v1","settings":{}}',
                 '{"format":"settings-info-v1","settings":'

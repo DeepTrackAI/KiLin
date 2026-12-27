@@ -38,6 +38,7 @@ from ._helpers import (
     _check_bool,
     _check_max_new_tokens,
     _check_temperature,
+    _config_value,
     _freeze_mapping,
 )
 
@@ -69,11 +70,12 @@ class GenerationParameter:
     nullable: bool, optional
         Whether ``None`` is a supported explicit value. Defaults to False.
     maximum: float | int | None, optional
-        Inclusive upper bound when applicable.
+        Inclusive upper bound when applicable. Defaults to ``None``.
     minimum_exclusive: bool, optional
-        Whether the minimum itself is excluded.
+        Whether the minimum itself is excluded. Defaults to False.
     group: str, optional
-        Semantic settings group used by schema-driven editors.
+        Semantic settings group used by schema-driven editors. Defaults to
+        ``Other generation settings``.
 
     Notes
     -----
@@ -104,18 +106,18 @@ class GenerationSettings:
         Requested thinking value passed to a compatible template. It does not
         prove that a model can obey the request. Defaults to False.
     temperature: float, optional
-        Finite nonnegative native sampling temperature. Zero requests the
-        existing nonsampling path. Defaults to ``0.0``.
+        Finite nonnegative native sampling temperature. At zero, the model
+        always takes the most probable token. Defaults to ``0.0``.
     max_new_tokens: int | None, optional
         Positive output-token limit, or ``None`` for remaining-context Auto.
         Defaults to ``None``.
     block_unrequested_cjk: bool, optional
-        Apply the existing best-effort user-language safeguard. Defaults to
-        True.
-
+        Suppress Chinese, Japanese and Korean script that the user did not
+        ask for, as far as possible. Defaults to True.
     sampling: Mapping[str, object] | tuple, optional
         Sparse native sampling overrides. Omitted values inherit the backend
-        and model defaults; use ``updated`` with flat sampling keys.
+        and model defaults; use ``updated`` with flat sampling keys. Defaults
+        to none.
 
     Raises
     ------
@@ -257,6 +259,41 @@ class ModelSignature:
         object.__setattr__(self, "architectures", tuple(self.architectures))
 
 
+def _model_signature(
+    config: object, chat_template: object, **identity: str | None,
+) -> ModelSignature:
+    """Read the format evidence about a model from its configuration.
+
+    Parameters
+    ----------
+    config: object
+        Configuration of a loaded model or from its files.
+    chat_template: object
+        Template of its tokenizer, if there is one.
+    **identity: str | None
+        Model, backend and revisions of the signature.
+
+    Returns
+    -------
+    ModelSignature
+        Evidence in which everything of another type counts as unknown.
+
+    """
+
+    model_type = _config_value(config, "model_type")
+    architectures = _config_value(config, "architectures")
+    return ModelSignature(
+        model_type=model_type if isinstance(model_type, str) else None,
+        architectures=tuple(
+            value for value in architectures if isinstance(value, str)
+        ) if isinstance(architectures, (list, tuple)) else (),
+        chat_template=(
+            chat_template if isinstance(chat_template, str) else None
+        ),
+        **identity,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ModelDescriptor:
     """Describe selection and parameters without retaining loaded weights.
@@ -268,7 +305,8 @@ class ModelDescriptor:
     implementation: str
         Qualified name of the selected LLM class.
     selection_reason: str
-        ``matched``, ``generic_no_match``, or ``generic_ambiguous``.
+        ``matched``, ``generic_no_match`` or ``generic_ambiguous``, or
+        ``explicit`` for a class that the caller chose.
     parameters: tuple[GenerationParameter, ...]
         Parameters supported by the selected implementation.
     thinking_capability: str, optional
@@ -332,9 +370,11 @@ class GenerationResult:
     finish_reason: str | None
         Backend termination reason, when available.
     thinking_observed: bool
-        Whether the existing delimiter rules observed thinking text.
+        Whether the output contains thinking, the prompt opened it, or the
+        call was stopped because thinking repeated itself.
     prompt_opens_thinking: bool
-        Whether the rendered prompt supplied an unfinished thinking opener.
+        Whether the prompt ends with a thinking opener and the output has no
+        thinking delimiter.
     input_token_count: int
         Actual formatted prompt token count.
     output_token_count: int | None
@@ -371,7 +411,7 @@ class GenerationResult:
     Notes
     -----
     A result describes generated output; it does not assert that final-answer
-    text is complete or correct. Callers retain existing completion validation.
+    text is complete or correct, which callers have to check.
     Cancellation and callback/backend failures propagate instead of returning
     a successful result. Nested settings and source records are immutable.
 

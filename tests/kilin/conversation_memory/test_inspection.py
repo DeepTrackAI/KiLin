@@ -18,7 +18,6 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 import unittest
 
-from kilin import rag
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import (
     FeedbackConflictError, FeedbackStore,
@@ -30,6 +29,7 @@ from kilin.conversation_memory.inspection import (
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from kilin.regeneration import REPLACES_FIELD
+from tests.kilin._conversation_support import save_turns
 from tests.kilin._rag_support import _turn
 
 
@@ -45,11 +45,7 @@ class TestMemoryInspection(unittest.TestCase):
             "We considered an experiment, without deciding.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(self.conversation)
-        data = json.loads(path.read_text())
-        conversation_state(data)["system_prompt"] = "Use project sources."
-        conversation_state(data)["turns"] = [rag._turn_to_data(self.turn)]
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, self.conversation, [self.turn])
         self.config = project_type("writing")
         self.feedback = FeedbackStore(self.root)
 
@@ -99,10 +95,7 @@ class TestMemoryInspection(unittest.TestCase):
             REPLACES_FIELD: self.turn.conversation_turn_uuid})
         branch = self.store.create(
             branch_from=self.conversation.conversation_id)
-        path = self.store.state_path(self.conversation)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data)["turns"].append(rag._turn_to_data(new))
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, self.conversation, [self.turn, new])
 
         def listed():
             return {(item["conversation_id"], item["turn_number"],
@@ -191,17 +184,38 @@ class TestMemoryInspection(unittest.TestCase):
         self.assertEqual(read_memory_summaries(
             self.store, self._summary_references(number=2)
         ), [])
-        invalid = self._summary_references()
+        self.assertEqual(read_memory_summaries(self.store, []), [])
+        references = self._summary_references()[:1]
+        references[0]["origins"].insert(0, {
+            "conversation_id": "conversation_deleted", "turn_number": 1,
+        })
+        self.assertEqual(read_memory_summaries(self.store, references), [{
+            "turn_uuid": self.turn.conversation_turn_uuid, "role": "user",
+            "text": self.turn.question,
+        }])
+        [valid, _] = self._summary_references()
+        [origin] = valid["origins"]
         for malformed in (
-            "invalid", [*invalid, {"role": "assistant"}],
-            [{**invalid[0], "role": "system"}],
-            [{**invalid[0], "origins": [{
-                "conversation_id": "../../foreign", "turn_number": 1,
-            }, {"conversation_id": "known", "turn_number": True}]}],
+            "invalid", [valid] * 101, ["invalid"], [{"role": "assistant"}],
+            [{**valid, "more": 1}], [{**valid, "turn_uuid": "1"}],
+            [{**valid, "role": "system"}], [{**valid, "origins": {}}],
+            [{**valid, "origins": [origin] * 21}],
+            *([{**valid, "origins": [
+                {**origin, "conversation_id": "../../foreign"}, wrong,
+            ]}] for wrong in (
+                "invalid", {**origin, "more": 1},
+                {**origin, "conversation_id": ""},
+                {**origin, "conversation_id": 1},
+                {**origin, "turn_number": 0},
+                {**origin, "turn_number": True},
+            )),
         ):
             with self.subTest(malformed=malformed):
                 with self.assertRaises(ValueError):
                     read_memory_summaries(self.store, malformed)
+        self.assertEqual(len(read_memory_summaries(
+            self.store, [{**valid, "origins": [origin] * 20}] * 100
+        )), 100)
 
     def test_full_summary_at_different_diagnostic_ordinal(self):
         """Resolve the full summary by UUID, not by the saved position."""
@@ -224,6 +238,42 @@ class TestMemoryInspection(unittest.TestCase):
             self.store, references,
         )[1]["text"], full)
         self.assertEqual(path.read_bytes(), before)
+
+    def test_malformed_traces_and_missing_files_have_no_summary(self):
+        path = self.store.state_path(self.conversation)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        parameters = conversation_state(payload)["turns"][0]["parameters"]
+        key, session = next(iter(payload["sessions"].items()))
+        turn = self._diagnostic_turn(
+            "Trace summary", self.turn.conversation_turn_uuid)
+        damaged = deepcopy(turn)
+        damaged["stages"]["05_generation"]["operations"]["00"] = "damaged"
+        damaged["stages"]["01_question"]["operations"][
+            "03_conversation_turn_representation"] = "damaged"
+        other = deepcopy(turn)
+        other["stages"]["01_question"]["operations"] = {
+            "02_other": {"details": {"summary": "Other"}}}
+        unnamed = self._diagnostic_turn("Trace summary")
+        for trace, saved, summary in (
+            (turn, "Saved summary", ["Trace summary"]),
+            (damaged, "Saved summary", ["Trace summary"]),
+            (other, "Saved summary", ["Saved summary"]),
+            (unnamed, "Saved summary", ["Saved summary"]),
+            ("damaged", "Saved summary", ["Saved summary"]),
+            ("damaged", "", []), ("damaged", 1, []),
+        ):
+            with self.subTest(trace=trace, saved=saved):
+                parameters["representation"] = {"summary": saved}
+                payload["sessions"] = {
+                    key: {**session, "turns": {"turn_0001": trace}}}
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual([item["text"] for item in
+                                  read_memory_summaries(
+                                      self.store, self._summary_references())
+                                  ], [self.turn.question, *summary])
+        path.unlink()
+        self.assertEqual(read_memory_summaries(
+            self.store, self._summary_references()), [])
 
     def test_unassociated_trace_summary_uses_saved_representation(self):
         """Never infer a commit association from a diagnostic ordinal."""
@@ -315,6 +365,20 @@ class TestMemoryInspection(unittest.TestCase):
             self.store, references,
         )[1]["text"], full)
 
+    def test_message_has_all_fields_that_the_app_shows(self):
+        turn = replace(self.turn, question="Did we\n\ndiscuss  " + "x" * 200)
+        save_turns(self.store, self.conversation, [turn])
+        [message, _] = self._inspect().messages
+        self.assertEqual(message, {
+            "turn_uuid": turn.conversation_turn_uuid, "role": "user",
+            "preview": "Did we discuss " + "x" * 165,
+            "timestamp": turn.timestamp,
+            "conversation_id": self.conversation.conversation_id,
+            "conversation_name": self.conversation.name, "turn_number": 1,
+            "status": "eligible", "saved": False, "reaction": "neutral",
+            "excluded": False,
+        })
+
     def test_inventory_includes_messages_not_indexed_by_policy(self):
         page = self._inspect()
         self.assertEqual(page.total, 2)
@@ -379,7 +443,7 @@ class TestMemoryInspection(unittest.TestCase):
         self.assertEqual(second.total, 2)
         self.assertNotEqual(first.messages[0]["role"],
                             second.messages[0]["role"])
-        self.assertEqual(self._inspect(offset=2, limit=1).messages, ())
+        self.assertEqual(self._inspect(offset=2, limit=200).messages, ())
         for args in ({"offset": -1}, {"offset": 1.2},
                      {"limit": 0}, {"limit": 201}, {"limit": True}):
             with self.subTest(args=args):
@@ -389,6 +453,25 @@ class TestMemoryInspection(unittest.TestCase):
     def test_archived_origins_are_no_longer_listed(self):
         self.store.archive(self.conversation.conversation_id)
         self.assertEqual(self._inspect().total, 0)
+
+    def test_branches_cannot_disagree_on_a_turn(self):
+        branch = self.store.create(
+            branch_from=self.conversation.conversation_id)
+        self.assertEqual(self._inspect().total, 2)
+        save_turns(self.store, branch, [
+            replace(self.turn, answer="Another answer."),
+        ])
+        with self.assertRaisesRegex(ValueError, "Branches disagree"):
+            self._inspect()
+
+    def test_incomplete_answers_are_not_listed(self):
+        save_turns(self.store, self.conversation, [replace(
+            self.turn, parameters={
+                **self.turn.parameters, "completion": {"status": "stopped"},
+            },
+        )])
+        self.assertEqual([item["role"] for item in self._inspect().messages],
+                         ["user"])
 
     def test_branch_occurrences_share_one_managed_message(self):
         self.store.create(

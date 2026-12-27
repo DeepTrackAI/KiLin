@@ -44,10 +44,12 @@ from kilin.trace_logging import NullTraceLogger, TraceSink
 
 from ._backends import load_backend
 from ._core import GenericLLM, LLM
-from ._helpers import _check_bool
+from ._helpers import _check_bool, _config_value
 from ._profiles import Qwen3LLM, Qwen38LLM, cached_chat_template
 from ._sampling import model_defaults, normalize
-from ._types import GenerationSettings, ModelDescriptor, ModelSignature
+from ._types import (
+    GenerationSettings, ModelDescriptor, ModelSignature, _model_signature,
+)
 
 __all__ = ["LLMRegistry", "create_llm", "describe_llm"]
 
@@ -183,6 +185,14 @@ def create_llm(
     LLM
         Selected implementation owning one loaded backend runtime.
 
+    Raises
+    ------
+    ValueError
+        If the model identifier, a setting or the registry is invalid, or
+        this computer cannot run the backend.
+    RuntimeError
+        If MLX finds no Metal device.
+
     Notes
     -----
     Defaults are validated before model loading. Selection reuses metadata and
@@ -256,6 +266,11 @@ def describe_llm(
         Metadata-only selection and semantic schema. Unknown metadata stays
         unknown; runtime loading revalidates using actual loaded metadata.
 
+    Raises
+    ------
+    ValueError
+        If the model identifier or the registry is invalid.
+
     Notes
     -----
     This operation never downloads model files or imports MLX/Torch. Missing or
@@ -277,53 +292,26 @@ def describe_llm(
         except FileNotFoundError:
             source = None
     config = _metadata_object(source, "config.json")
-    model_type = config.get("model_type")
-    architectures = config.get("architectures")
-    template = (cached_chat_template(source) or None
-                if source is not None else None)
-    vocabulary = config.get("vocab_size")
-    if type(vocabulary) is not int:
-        text_config = config.get("text_config")
-        vocabulary = (text_config.get("vocab_size")
-                      if isinstance(text_config, dict) else None)
+    vocabulary = next((
+        size for part in (config, config.get("text_config"))
+        if type(size := _config_value(part, "vocab_size")) is int
+    ), None)
     native, diagnostics = model_defaults(
         _metadata_object(source, "generation_config.json"), selected,
-        vocabulary_size=vocabulary if type(vocabulary) is int else None,
+        vocabulary_size=vocabulary,
     )
     resolved = None
     if source is not None and source.parent.name == "snapshots":
         if re.fullmatch(r"[0-9a-fA-F]{40}", source.name):
             resolved = source.name.lower()
-    signature = ModelSignature(
+    signature = _model_signature(
+        config, (cached_chat_template(source) or None) if source else None,
         model_id=model_id, backend=selected,
-        model_type=model_type if isinstance(model_type, str) else None,
-        architectures=tuple(
-            value for value in architectures if isinstance(value, str)
-        ) if isinstance(architectures, (list, tuple)) else (),
-        chat_template=template if isinstance(template, str) else None,
         requested_revision=revision, resolved_revision=resolved,
     )
     implementation, reason = catalog.select(signature)
-    return ModelDescriptor(
-        signature,
-        f"{implementation.__module__}.{implementation.__qualname__}",
-        reason, implementation.parameter_schema(selected),
-        implementation.capability(signature),
-        tuple(sorted(implementation.recommended_parameters(
-            signature, False
-        ).items())),
-        tuple(sorted(implementation.recommended_parameters(
-            signature, True
-        ).items())),
-        native_recommendations=tuple(sorted(native.items())),
-        sampling_diagnostics=diagnostics,
-        vocabulary_size=vocabulary if type(vocabulary) is int else None,
-        recommended_nonthinking_temperature=(
-            implementation.advisory_temperature(signature, False)
-        ),
-        recommended_thinking_temperature=(
-            implementation.advisory_temperature(signature, True)
-        ),
+    return implementation._describe(
+        signature, reason, native, diagnostics, vocabulary
     )
 
 
@@ -339,6 +327,11 @@ def _registry_or_default(registry: LLMRegistry | None) -> LLMRegistry:
     -------
     LLMRegistry
         Validated registry, without global registration state.
+
+    Raises
+    ------
+    ValueError
+        If the value is something else.
 
     """
 

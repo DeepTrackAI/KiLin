@@ -10,8 +10,6 @@ Memory is never converted into documentary Evidence during prompt assembly.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
@@ -92,37 +90,36 @@ class TestConversationMemoryRetrieval(unittest.TestCase):
             estimate_tokens(render_memory_hits(hits)), 130,
         )
 
-    def test_memory_prompt_is_independent_of_regenerated_metadata(self):
-        def pair(uid, answer, origin, stamp):
-            texts = (("user", "Foldon architecture"), ("assistant", answer))
-            return tuple(MemoryRecord(
-                uid, role, text, stamp, memory_fingerprint(role, text),
-                0, (MemoryOrigin(origin, 1),),
-            ) for role, text in texts)
+    def test_prompt_is_independent_of_identities_times_and_origins(self):
+        def turn(uid, answer, chat, day):
+            return [MemoryRecord(
+                uid, role, text, day, memory_fingerprint(role, text), 0,
+                (MemoryOrigin(chat, 1),),
+            ) for role, text in (("user", "Foldon architecture"),
+                                 ("assistant", answer))]
 
-        records = (
-            *pair("a" * 32, "Foldon Alpha", "conversation_a", "2026-01-01"),
-            *pair("b" * 32, "Foldon Beta", "conversation_b", "2026-01-02"),
+        saved = (
+            *turn("a" * 32, "Foldon Alpha", "conversation_a", "2026-01-01"),
+            *turn("b" * 32, "Foldon Beta", "conversation_b", "2026-01-02"),
         )
-        # Reverse both identity and time ordering, not the content of turns.
-        other = tuple(replace(
-            record, turn_uuid="d" * 32 if record.turn_uuid == "a" * 32
-            else "c" * 32,
-            timestamp="2027-01-02" if record.turn_uuid == "a" * 32
-            else "2027-01-01",
-            origins=(MemoryOrigin("new_" + record.origins[0].conversation_id,
-                                  1),),
-        ) for record in reversed(records))
-        vectors = {r.fingerprint: (1.0, 0.0, 0.0) for r in records}
+        # The same turns with identities, times and places in reverse order,
+        # in chats whose long names must not use up the budget.
+        again = (
+            *turn("d" * 32, "Foldon Alpha", "conversation_" + "a" * 120,
+                  "2027-01-02"),
+            *turn("c" * 32, "Foldon Beta", "conversation_" + "b" * 120,
+                  "2027-01-01"),
+        )[::-1]
+        vectors = {record.fingerprint: (1.0, 0.0, 0.0) for record in saved}
         for topic in (None, "Foldon architecture"):
             for count, budget in ((2, 200), (4, 1000), (4, 45)):
                 with self.subTest(topic=topic, count=count, budget=budget):
                     hits = [search_memory(
-                        "Foldon architecture", MemoryIndex(
-                            "model-A", entries, vectors
-                        ), self.embedding, max_hits=count, max_tokens=budget,
+                        "Foldon architecture",
+                        MemoryIndex("model-A", records, vectors),
+                        self.embedding, max_hits=count, max_tokens=budget,
                         recall_topic=topic,
-                    ) for entries in (records, other)]
+                    ) for records in (saved, again)]
                     first, second = map(render_memory_hits, hits)
                     self.assertTrue(first)
                     self.assertEqual(first, second)
@@ -131,12 +128,14 @@ class TestConversationMemoryRetrieval(unittest.TestCase):
                     self.assertNotIn("2026-", first)
                     self.assertLessEqual(estimate_tokens(first), budget)
                     self.assertEqual(*[
-                        _answer_prompt("Question", (), memory_hits=h)
-                        for h in hits
+                        _answer_prompt("Question", (), memory_hits=found)
+                        for found in hits
                     ])
-                    if count == 2 and budget == 200:
+                    if budget == 200:
                         self.assertIn("Memory M1 | user | Turn T1", first)
                         self.assertIn("Memory M2 | assistant | Turn T1", first)
+                        self.assertIn("Foldon Alpha", first)
+                        self.assertIn("Foldon Beta", first)
 
     def test_router_and_history_ignore_saved_trace_identity(self):
         turn = dict(question="Did we discuss Foldon?", answer="Yes.",

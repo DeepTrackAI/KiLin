@@ -59,9 +59,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 from kilin.sources._extraction import (
-    OCR_MODES, OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
-    _page_from_data,
-    _validate_page_records,
+    OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
 )
 from kilin.sources.sources import SourceFile
 

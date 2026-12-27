@@ -12,7 +12,6 @@ project conversations. Current source passages retain documentary citations.
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -20,7 +19,6 @@ from unittest.mock import patch
 
 from kilin import rag
 from kilin.answering import RouteDecision
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversation_memory.persistence import memory_index_path
 from kilin.conversations import ConversationStore
@@ -28,9 +26,7 @@ from kilin.project_type import project_type
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _session, _turn,
 )
-from tests.kilin._conversation_support import FakeEmbedding
-
-from tests.kilin._conversation_support import resumable_state
+from tests.kilin._conversation_support import FakeEmbedding, save_turns
 
 
 class TestRAGConversationMemory(unittest.TestCase):
@@ -46,12 +42,7 @@ class TestRAGConversationMemory(unittest.TestCase):
             "We previously preferred foldon modules.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(earlier)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data).update(resumable_state(
-            [rag._turn_to_data(history)]
-        ))
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, earlier, [history])
         current = self.store.create()
         self.session = _session(self.root)
         self.session.conversation_path = self.store.state_path(current)
@@ -109,27 +100,6 @@ class TestRAGConversationMemory(unittest.TestCase):
             for item in references
         ))
         self.assertEqual(stored.evidence, ())
-
-    def test_references_do_not_copy_source_message_text(self):
-        """Retain navigational metadata without persisting previews."""
-
-        self.assertFalse(hasattr(rag, "_memory_reference_preview"))
-        FeedbackStore(self.root).update(
-            self.earlier_id, self.earlier_uuid,
-            "assistant", saved=True, reaction="liked",
-        )
-        with patch.object(
-            self.session, "_behavior_config", return_value=self.config
-        ), _answer_patches(
-            self.session, self.intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        for item in self.session.turns[-1].parameters[
-            "memory_references"
-        ]:
-            self.assertNotIn("preview", item)
-            self.assertNotIn("summary", item)
-            self.assertEqual(item["turn_uuid"], self.earlier_uuid)
 
     def test_memory_retrieval_timeline_and_trace_provenance(self):
         """Expose counts and timing without recording remembered text."""
@@ -232,29 +202,34 @@ class TestRAGConversationMemory(unittest.TestCase):
         references = self.session.turns[-1].parameters["memory_references"]
         self.assertEqual([item["role"] for item in references], ["user"])
 
-    def test_off_or_intent_read_false_does_not_embed(self):
-        disabled = replace(
-            self.config,
-            conversation_memory=replace(
-                self.config.conversation_memory, enabled=False,
-            ),
-        )
-        with patch.object(
-            self.session, "_behavior_config", return_value=disabled
-        ), _answer_patches(
-            self.session, self.intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertFalse(memory_index_path(self.root).exists())
-        self.assertEqual(self.embedding.embedded, [])
-        self.assertEqual(self.embedding.queries, [])
-        self.assertNotIn(
-            "CONVERSATION MEMORY",
-            self.session.chat_session.reply.call_args.args[0],
-        )
-        self.assertNotIn(
-            "memory_references", self.session.turns[-1].parameters
-        )
+    def test_memory_that_is_switched_off_leaves_no_trace(self):
+        """The project or the intent can switch it off."""
+        project = replace(self.config, conversation_memory=replace(
+            self.config.conversation_memory, enabled=False,
+        ))
+        intent = replace(self.config, intents={
+            **self.config.intents,
+            "writing": replace(self.intent, memory_read=False),
+        })
+        for name, config in (("project", project), ("intent", intent)):
+            with self.subTest(switched_off_by=name), patch.object(
+                self.session, "_behavior_config", return_value=config
+            ), _answer_patches(
+                self.session, config.intents["writing"],
+                RouteDecision("writing", True),
+            ):
+                self.session.ask("Recall our foldon terminology")
+                turn = self.session.turns[-1]
+                self.assertFalse(memory_index_path(self.root).exists())
+                self.assertEqual(self.embedding.embedded, [])
+                self.assertEqual(self.embedding.queries, [])
+                self.assertNotIn(
+                    "CONVERSATION MEMORY",
+                    self.session.chat_session.reply.call_args.args[0],
+                )
+                self.assertNotIn("memory_references", turn.parameters)
+                self.assertFalse(any(step.phase.startswith("memory_")
+                                     for step in turn.timeline.steps))
 
     def test_no_memory_hits_still_reports_retrieval_completion(self):
         """Make a zero-hit memory search visible without false references."""
@@ -283,44 +258,6 @@ class TestRAGConversationMemory(unittest.TestCase):
         self.assertNotIn(
             "memory_references", self.session.turns[-1].parameters
         )
-
-    def test_disabled_memory_adds_no_retrieval_timeline_steps(self):
-        """Leave disabled projects' timeline and prompt paths unchanged."""
-        disabled = replace(
-            self.config,
-            conversation_memory=replace(
-                self.config.conversation_memory, enabled=False,
-            ),
-        )
-        with patch.object(
-            self.session, "_behavior_config", return_value=disabled
-        ), _answer_patches(
-            self.session, self.intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertFalse(any(
-            step.phase.startswith("memory_")
-            for step in self.session.turns[-1].timeline.steps
-        ))
-
-    def test_intent_memory_read_disabled_avoids_embeddings(self):
-        config = replace(
-            self.config,
-            intents={
-                **self.config.intents,
-                "writing": replace(self.intent, memory_read=False),
-            },
-        )
-        intent = config.intents["writing"]
-        with patch.object(
-            self.session, "_behavior_config", return_value=config
-        ), _answer_patches(
-            self.session, intent, RouteDecision("writing", True)
-        ):
-            self.session.ask("Recall our foldon terminology")
-        self.assertEqual(self.embedding.embedded, [])
-        self.assertEqual(self.embedding.queries, [])
-        self.assertFalse(memory_index_path(self.root).exists())
 
     def test_memory_qwen_query_differs_from_source_instruction(self):
         self.session.project.profile.query_format = "qwen3"

@@ -811,11 +811,10 @@ def _checked_verdict(
     claimed = fields.get("QUOTE", "").strip().strip("\"“”'")
     if chunk is not None:
         original = _HYPHENATED.sub("", chunk.text)
-        normalized = lambda text: " ".join(text.casefold().split())
-        status = (
-            "exact" if normalized(claimed) in normalized(original)
-            else "approximate"
+        claimed, original = (
+            " ".join(text.casefold().split()) for text in (claimed, original)
         )
+        status = "exact" if claimed in original else "approximate"
     elif claimed and claimed.upper() != "NONE":
         status = (
             "short" if len(claimed) < _QUOTE_MIN_CHARACTERS else "rejected"

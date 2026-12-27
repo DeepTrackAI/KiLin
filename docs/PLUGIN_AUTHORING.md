@@ -162,6 +162,30 @@ not try to refresh it by reloading Python modules.
 
 ## Installation and maintenance
 
+The way of a tool from your folder into KíLín, with the functions of
+`kilin.plugins`:
+
+```text
+drafts/my_tool/               your folder, outside the plugin store
+   │
+   │  validate_tool(path)                 reads the files, runs nothing
+   │  validate_tool(path, trusted=True)   imports it in a separate process
+   │
+   ▼  install_tool(path, trusted=True)    copies it, and checks the copy
+a pending change              KíLín still runs with the plugins it had;
+   │                          pending_changes(), cancel_pending_change()
+   │
+   ▼  close every program and notebook that uses KíLín, then start it
+an installed tool             list_tools(); a project type can now use it
+   │
+   ▼  update_tool(path, trusted=True), uninstall_tool("my_tool")
+a pending change              and so on
+```
+
+If a change cannot be made at the start, the plugin that was there stays, and
+`pending_changes()` tells the reason. A project type is one JSON file and takes
+the same way, without `trusted`: `install_project_type(path)`.
+
 The desktop **Settings > Plugins** section is application-level. Choose the
 folder containing `__init__.py` (not its parent) or the individual JSON file.
 Use Check structure, then Validate after review. Install queues a new entry;
@@ -171,16 +195,13 @@ are read-only. Pending changes can be canceled before activation. Close all
 applications, Python processes and notebook kernels using that directory,
 then start again. Engine recovery or closing one workspace is not enough.
 
-The headless equivalents are `plugins.install_tool(path, trusted=True)`,
-`plugins.install_project_type(path)`, the explicit `update_*` and
-`uninstall_*` operations, `plugins.pending_changes()` and
-`plugins.cancel_pending_change(kind, name)`. Paths and returned records are
+The functions above do the same without the app. Their paths and records are
 described in the [plugin API](PLUGIN_API.md). The queued replacement identity
 is distinct from the active plugin's identity until activation. Dependencies
-must already be available in the active interpreter. The manager does not install wheels,
-PyPI packages or ZIP archives or resolve dependencies. Keep drafts and tests
-under version control separately from the active plugin store. Do not edit
-its private management journal.
+must already be available in the active interpreter. The manager does not
+install wheels, PyPI packages or ZIP archives or resolve dependencies. Keep
+drafts and tests under version control separately from the active plugin store.
+Do not edit its private management journal.
 
 New type IDs appear in project selection only when available. Existing
 workspaces whose type or required tool is absent remain on disk and visible

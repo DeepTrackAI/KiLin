@@ -38,7 +38,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from threading import Lock
 from time import perf_counter
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from kilin.languages import MESSAGES
 from kilin._model_completion import (
@@ -60,6 +60,7 @@ from ._backends import (
 from ._helpers import (
     _allows_cjk,
     _check_bool,
+    _check_temperature,
     _freeze_mapping,
     _text_token_count,
 )
@@ -110,13 +111,14 @@ class LLM:
     model_id: str
         Hugging Face identifier or local model directory.
     backend: "auto" | "mlx" | "torch", optional
-        Backend selected by the existing runtime policy. Defaults to auto.
+        Execution backend. Auto, the default, takes the one that suits this
+        computer.
     thinking: bool, optional
         Default requested thinking mode. Defaults to False.
     temperature: float, optional
         Default native sampling temperature. Defaults to ``0.0``.
     max_new_tokens: int | None, optional
-        Output limit, or ``None`` for remaining-context Auto.
+        Output limit, or ``None``, the default, for remaining-context Auto.
     allow_download: bool, optional
         Whether missing model files may be downloaded. Defaults to True.
     revision: str | None, optional
@@ -124,7 +126,8 @@ class LLM:
     trace: TraceSink | None, optional
         Loading trace only. Every generation supplies its own trace sink.
     block_unrequested_cjk: bool, optional
-        Existing best-effort language safeguard. Defaults to True.
+        Whether to suppress Chinese, Japanese and Korean script that the
+        user did not ask for, as far as possible. Defaults to True.
     **sampling: object
         Explicit native sampling overrides supported by the selected backend.
     _runtime: BackendRuntime | None, optional
@@ -186,6 +189,11 @@ class LLM:
             Factory-owned loaded runtime transferred to this instance.
         **sampling: object
             Explicit native sampling overrides, validated before loading.
+
+        Raises
+        ------
+        ValueError
+            If a value is invalid, or the runtime is that of another model.
 
         """
 
@@ -327,27 +335,56 @@ class LLM:
 
         """
 
-        cls = type(self)
+        return self._describe(
+            self.signature, self.selection_reason,
+            self._runtime.native_sampling, self.sampling_diagnostics,
+            self._runtime.vocabulary_size,
+        )
+
+    @classmethod
+    def _describe(
+        cls, signature: ModelSignature, selection_reason: str,
+        native_sampling: Mapping[str, object], diagnostics: tuple[str, ...],
+        vocabulary_size: int | None,
+    ) -> ModelDescriptor:
+        """Describe this class for a loaded or a cached model.
+
+        Parameters
+        ----------
+        signature: ModelSignature
+            Identity and format evidence of the model.
+        selection_reason: str
+            Why this class was chosen.
+        native_sampling: Mapping[str, object]
+            Valid sampling recommendations in the model's own files.
+        diagnostics: tuple[str, ...]
+            What was ignored or unavailable in them.
+        vocabulary_size: int | None
+            Known vocabulary bound of the model.
+
+        Returns
+        -------
+        ModelDescriptor
+            Immutable descriptor without references to model weights.
+
+        """
+
+        nonthinking, thinking = (
+            tuple(sorted(cls.recommended_parameters(signature, mode).items()))
+            for mode in (False, True)
+        )
         return ModelDescriptor(
-            self.signature, f"{cls.__module__}.{cls.__qualname__}",
-            self.selection_reason, self.parameter_schema(self.backend),
-            self.capability(self.signature),
-            tuple(sorted(self.recommended_parameters(
-                self.signature, False
-            ).items())),
-            tuple(sorted(self.recommended_parameters(
-                self.signature, True
-            ).items())),
-            native_recommendations=tuple(sorted(
-                self._runtime.native_sampling.items()
-            )),
-            sampling_diagnostics=self.sampling_diagnostics,
-            vocabulary_size=self._runtime.vocabulary_size,
+            signature, f"{cls.__module__}.{cls.__qualname__}",
+            selection_reason, cls.parameter_schema(signature.backend),
+            cls.capability(signature), nonthinking, thinking,
+            native_recommendations=tuple(sorted(native_sampling.items())),
+            sampling_diagnostics=diagnostics,
+            vocabulary_size=vocabulary_size,
             recommended_nonthinking_temperature=(
-                cls.advisory_temperature(self.signature, False)
+                cls.advisory_temperature(signature, False)
             ),
             recommended_thinking_temperature=(
-                cls.advisory_temperature(self.signature, True)
+                cls.advisory_temperature(signature, True)
             ),
         )
 
@@ -404,6 +441,12 @@ class LLM:
         thinking: bool
             Requested thinking mode.
 
+        Returns
+        -------
+        bool
+            Mode in which the model answers. It differs from the request if
+            the model always or never thinks.
+
         """
 
         capability = cls.capability(signature)
@@ -429,9 +472,12 @@ class LLM:
         float
             Native temperature. The default uses the identity mapping.
 
-        """
+        Raises
+        ------
+        ValueError
+            If the temperature is outside of this range.
 
-        from ._helpers import _check_temperature
+        """
 
         standard = _check_temperature(standard)
         if standard > 2:
@@ -489,9 +535,14 @@ class LLM:
         Parameters
         ----------
         thinking: bool
-            Requested thinking mode.
+            Effective thinking mode.
         backend: str
             Selected native execution backend.
+
+        Returns
+        -------
+        dict
+            Native sampling values by name. The default is empty.
 
         """
 
@@ -511,7 +562,12 @@ class LLM:
         signature: ModelSignature
             Available model identity, architecture and backend.
         thinking: bool
-            Effective requested mode.
+            Effective thinking mode.
+
+        Returns
+        -------
+        dict
+            Native sampling values by name.
 
         """
 
@@ -529,6 +585,12 @@ class LLM:
             Available model architecture and template evidence.
         thinking: bool
             Requested thinking mode.
+
+        Returns
+        -------
+        dict
+            Native sampling values by name. Empty if it is unknown whether
+            the model can switch its thinking.
 
         """
 
@@ -555,14 +617,16 @@ class LLM:
             Reliable loaded or cached model identity and format evidence.
         thinking: bool
             Requested thinking mode.
-        recommendations: mapping of str to object
+        recommendations: Mapping[str, object]
             Validated native recommendations from the selected revision.
-        recommendation_sources: mapping of str to str
+        recommendation_sources: Mapping[str, str]
             Provenance labels of the native recommendations.
         vocabulary_size: int | None, optional
-            Known vocabulary bound used to validate profile values.
+            Known vocabulary bound used to validate profile values. Defaults
+            to None.
         inherit: bool, optional
-            Whether to use model profiles rather than independent policy.
+            Whether to use the model's profiles. False gives the independent
+            policy of side calls. Defaults to True.
 
         Returns
         -------
@@ -618,6 +682,11 @@ class LLM:
         tuple[GenerationParameter, ...]
             Immutable semantic definitions with class defaults.
 
+        Raises
+        ------
+        ValueError
+            If the backend is another one.
+
         """
 
         common = (
@@ -627,8 +696,8 @@ class LLM:
             ),
             GenerationParameter(
                 "temperature", "number", 0.0,
-                "Finite nonnegative native temperature; zero disables "
-                "sampling through the existing backend policy.",
+                "Native temperature. At zero, the model always takes the "
+                "most probable token.",
                 minimum=0, group="Sampling",
             ),
             GenerationParameter(
@@ -656,30 +725,26 @@ class LLM:
 
         Returns
         -------
-        tuple[int, int] or None
-            Opening and closing IDs, or unknown. Subclasses may specialize
-            the phase protocol when it is supported by completion handling.
+        tuple[int, int] | None
+            Opening and closing IDs, or None if they are unknown. Subclasses
+            may specialize the phase protocol when it is supported by
+            completion handling.
 
         """
 
         return thinking_markers(self._runtime.tokenizer)
 
     @property
-    def sampling_defaults(self) -> dict[str, object]:
-        """Return backend defaults with valid model-native recommendations.
+    def native_recommendation_sources(self) -> dict[str, str]:
+        """Return where the native recommendations come from.
 
         Returns
         -------
-        dict[str, object]
-            Independent native defaults before explicit instance overrides.
+        dict[str, str]
+            For each recommended value ``model_native``, the model's own
+            file, or ``loaded_native``, only seen in the loaded model.
 
         """
-
-        return {**defaults(self.backend), **self._runtime.native_sampling}
-
-    @property
-    def native_recommendation_sources(self) -> dict[str, str]:
-        """Return native recommendation provenance from the loaded model."""
 
         return dict(self._runtime.native_sampling_sources)
 
@@ -798,8 +863,8 @@ class LLM:
 
         Notes
         -----
-        Auto reserves all remaining baseline context for output. No new
-        reserve or explicit-limit clamp is introduced. This method neither
+        Auto reserves all remaining baseline context for output, so nothing
+        that makes the prompt longer is admitted then. This method neither
         loads a model nor calls generation, even when preflight fails.
 
         """
@@ -876,11 +941,16 @@ class LLM:
         trace_turn_id: str | None, optional
             Optional conversation-turn correlation identifier.
 
+        Raises
+        ------
+        ValueError
+            If a setting is unknown, or invalid for this model.
+
         Notes
         -----
         Validation completes before assignment. A running call keeps its old
-        immutable snapshot. As in the existing settings path, a trace failure
-        after assignment does not roll the configured values back.
+        immutable snapshot. A trace failure after assignment does not roll
+        the configured values back.
 
         """
 
@@ -936,7 +1006,7 @@ class LLM:
             Explicit call overrides remain possible. Defaults to True.
         _settings_sources: Mapping[str, str] | None, optional
             Internal provenance for a complete conversation snapshot.
-        _project_context: mapping of str to object | None, optional
+        _project_context: Mapping[str, object] | None, optional
             Standard temperature and saved override provenance for a project.
         _side_call: bool, optional
             Internal mark of a conversation's side call, such as a tool's own
@@ -958,8 +1028,8 @@ class LLM:
             Consumer of prompt/output token deltas, including live MLX output.
         result_callback: Callable[[GenerationResult], None] | None, optional
             Called after a nonempty result is prepared and before final output
-            tracing. Conversation owners use it to preserve their existing
-            commit boundary. Errors propagate.
+            tracing. Conversation owners commit the reply in it. Errors
+            propagate.
 
         Returns
         -------
@@ -975,6 +1045,8 @@ class LLM:
             a usable remaining context.
         IncompleteModelResponse
             If the backend produces no usable text.
+        GenerationCancelled
+            If ``stop_requested`` asks for it.
 
         """
 
@@ -1087,20 +1159,23 @@ class LLM:
         arguments = self._checked_template_arguments(requested)
         frozen_arguments = _freeze_mapping(arguments)
         tokenizer = self._runtime.tokenizer
-        rendered_prompt = None
         detect_thinking = native["detect_repetition_thinking"]
         detect_answer = native["detect_repetition_answer"]
         markers = (self.repetition_markers()
                    if detect_thinking or detect_answer else None)
-        if sink.include_content or markers is not None:
-            try:
-                rendered_prompt = tokenizer.apply_chat_template(
-                    checked, tokenize=False, **arguments
-                )
-            except (TypeError, ValueError):
-                rendered_prompt = None
         tokens = tokenizer.apply_chat_template(
             checked, tokenize=True, return_dict=False, **arguments
+        )
+        try:
+            rendered_prompt = tokenizer.apply_chat_template(
+                checked, tokenize=False, **arguments
+            )
+        except (TypeError, ValueError):
+            rendered_prompt = None
+        # None if this tokenizer cannot give the prompt as text.
+        opens_thinking = (
+            rendered_prompt.rstrip().endswith("<think>")
+            if isinstance(rendered_prompt, str) else None
         )
         token_budget = requested.max_new_tokens
         if token_budget is None:
@@ -1113,14 +1188,10 @@ class LLM:
             and not _allows_cjk(language_context)
         )
         blocked = self._runtime.blocked_token_ids(block_cjk)
-        initial_thinking = (
-            rendered_prompt.rstrip().endswith("<think>")
-            if isinstance(rendered_prompt, str) else None
-        )
         monitor = None
         if detect_thinking or detect_answer:
             monitor = RepetitionMonitor(
-                self.repetition_policy, markers, initial_thinking,
+                self.repetition_policy, markers, opens_thinking,
                 detect_thinking, detect_answer,
             )
             if markers is None and not detect_answer:
@@ -1215,23 +1286,6 @@ class LLM:
                 output = self._runtime.generate(tokens, resolved, call)
             duration = (perf_counter() - generation_started) * 1000
             answer = output.text
-            prompt_opens = False
-            if (
-                isinstance(answer, str)
-                and (answer.strip() or output.finish_reason == "repetition")
-                and "<think>" not in answer and "</think>" not in answer
-            ):
-                if not sink.include_content and rendered_prompt is None:
-                    try:
-                        rendered_prompt = tokenizer.apply_chat_template(
-                            checked, tokenize=False, **arguments
-                        )
-                    except (TypeError, ValueError):
-                        rendered_prompt = None
-                prompt_opens = (
-                    isinstance(rendered_prompt, str)
-                    and rendered_prompt.rstrip().endswith("<think>")
-                )
             if (not isinstance(answer, str) or (not answer.strip() and
                     output.finish_reason != "repetition")):
                 raise IncompleteModelResponse(
@@ -1239,6 +1293,10 @@ class LLM:
                     finish_reason=output.finish_reason,
                     raw_text=answer if isinstance(answer, str) else "",
                 )
+            prompt_opens = (
+                opens_thinking is True
+                and "<think>" not in answer and "</think>" not in answer
+            )
             count, count_source = (
                 output.output_token_count, output.output_token_count_source
             )
@@ -1338,13 +1396,9 @@ class LLM:
         else:
             outcome = "returned"
         answer = observed.text if observed is not None else None
-        count = (observed.output_token_count
-                 if observed is not None else None)
-        source = (observed.output_token_count_source
-                  if observed is not None else None)
-        if result is not None:
-            count = result.output_token_count
-            source = result.output_token_count_source
+        counted = result if result is not None else observed
+        count = getattr(counted, "output_token_count", None)
+        source = getattr(counted, "output_token_count_source", None)
         complete = call.observation.count_complete
         if complete is None and source in (
             "generated_tokens", "generated_token_ids",
@@ -1405,9 +1459,16 @@ class LLM:
 
         Returns
         -------
-        int or None
+        int | None
             Count of re-encoded tokens, or None when unavailable. This is
             not an observation of the original generated token IDs.
+
+        Raises
+        ------
+        RuntimeError
+            If this LLM is closed.
+        ValueError
+            If the value is not text.
 
         """
 

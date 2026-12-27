@@ -34,6 +34,7 @@ from tempfile import NamedTemporaryFile, mkdtemp
 from typing import Final, TYPE_CHECKING
 
 import kilin
+from kilin._paths import is_linked
 
 from ._plugin_provenance import preflight_plugins
 from ._replay_interactions import validate_interaction_policy
@@ -151,12 +152,10 @@ def _archive(destination: Path, directory: Path) -> Path:
         Archive root outside the workspace discovery directory.
 
     """
-    if (not destination.name.endswith("_replay") or
-            destination.is_symlink() or destination.is_junction()
+    if (not destination.name.endswith("_replay") or is_linked(destination)
             or not destination.is_dir()):
         raise ValueError(f"Expected a real replay directory: {destination}")
-    if (directory.is_symlink() or directory.is_junction() or
-            (directory.exists() and not directory.is_dir())):
+    if is_linked(directory) or (directory.exists() and not directory.is_dir()):
         raise ValueError(f"Nonregular replay archive: {directory}")
     directory = directory.resolve()
     if (directory.is_relative_to(destination.parent) or

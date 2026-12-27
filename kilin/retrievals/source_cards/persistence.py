@@ -56,6 +56,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from kilin._json import unique_keys
 from kilin.atomic_writes import atomic_write_text
 from kilin.retrievals.source_cards.index import (
     IndexedSourceCard,
@@ -533,7 +534,7 @@ def _read(path: str | Path, expected_format: str) -> dict | None:
     try:
         payload = json.loads(
             target.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_object,
+            object_pairs_hook=unique_keys("the source-card index"),
         )
     except FileNotFoundError:
         return None
@@ -551,34 +552,6 @@ def _read(path: str | Path, expected_format: str) -> dict | None:
     if not isinstance(saved, str) or saved != _checksum(body):
         raise ValueError("Saved source-card index checksum is invalid.")
     return payload
-
-
-def _unique_object(items: list[tuple[str, object]]) -> dict:
-    """Refuse ambiguous duplicate JSON object keys during loading.
-
-    Parameters
-    ----------
-    items: list[tuple[str, object]]
-        JSON key/value pairs in encounter order.
-
-    Returns
-    -------
-    dict
-        Object with unique keys.
-
-    Raises
-    ------
-    ValueError
-        If an object contains the same key more than once.
-
-    """
-
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError("Duplicate key in source-card index.")
-        result[key] = value
-    return result
 
 
 def _fields(value: object, required: set[str]) -> None:

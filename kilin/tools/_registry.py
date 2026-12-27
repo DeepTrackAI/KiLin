@@ -95,6 +95,7 @@ from threading import RLock
 from types import MappingProxyType, ModuleType
 from typing import Final
 
+from kilin._paths import is_linked
 from kilin.plugins._discovery import (
     ToolPluginInfo, _check_defaults, _check_package, _discard_user_package,
     _load_user_package, _package_digest,
@@ -462,7 +463,7 @@ def _discover_user_tools(
 
     rejected = []
     try:
-        if directory.is_symlink() or directory.is_junction():
+        if is_linked(directory):
             raise ValueError("Linked tools directory.")
         candidates = sorted(directory.iterdir())
     except FileNotFoundError:

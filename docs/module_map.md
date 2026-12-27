@@ -29,8 +29,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/_document_resolution.py`](../kilin/_document_resolution.py) | Resolve explicit documentary operands and historical references without granting source access. | [Answering pipeline](answering_pipeline.md) | [Resolution tests](../tests/kilin/test__document_resolution.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
 | [`kilin/_evidence_provenance.py`](../kilin/_evidence_provenance.py) | Preserve physical and structural source coordinates in evidence. | [Answering pipeline](answering_pipeline.md) | [Page provenance tests](../tests/kilin/test__evidence_provenance.py), [Structural provenance tests](../tests/kilin/test__structural_provenance.py) |
 | [`kilin/_instructions.py`](../kilin/_instructions.py) | Compose immutable request-local behavioral instructions for answering and selected tool operations. | [Answering pipeline](answering_pipeline.md) | [Instruction tests](../tests/kilin/test__instructions.py), [Live scope tests](../tests/kilin/test_rag__source_scope.py) |
+| [`kilin/_json.py`](../kilin/_json.py) | Refuse JSON files that repeat a key. | [Conversation ownership](conversation_ownership.md) | [JSON tests](../tests/kilin/test__json.py) |
 | [`kilin/_model_completion.py`](../kilin/_model_completion.py) | Validate completed model replies and diagnose incomplete output. | [Answering pipeline](answering_pipeline.md) | [Completion tests](../tests/kilin/test__model_completion.py) |
-| [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
+| [`kilin/_paths.py`](../kilin/_paths.py) | Check the relative paths stored in manifests, workspace records, tool resources and traces, and recognize links and junctions. | [Source pipeline](source_pipeline.md) | [Path tests](../tests/kilin/test__paths.py) |
 | [`kilin/_project_creation.py`](../kilin/_project_creation.py) | Reserve empty destinations and allocate independent projects exclusively. | [Project workspaces](project_workspaces.md) | [Creation tests](../tests/kilin/test_project__creation.py) |
 | [`kilin/_latex_sources.py`](../kilin/_latex_sources.py) | Extract literal LaTeX bibliography names and resolve selected paths. | [Source manifest](source_manifest.md) | [Discovery tests](../tests/kilin/test__source_discovery.py) |
 | [`kilin/_seeds.py`](../kilin/_seeds.py) | Draw, read and calculate the seeds of projects and turns. | [Model management](model_management.md#seeds-of-projects-and-turns) | [Seed tests](../tests/kilin/test__seeds.py) |
@@ -51,14 +52,14 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/cli.py`](../kilin/cli.py) | Launch KíLín's optional graphical interface from the command line. | [Architecture](architecture.md) | [Core tests](../tests/kilin/) |
 | [`kilin/conversation_format.py`](../kilin/conversation_format.py) | Validate the canonical conversation envelope, lifecycle groups, turns, evidence, timing, and checkpoint consistency without models or GUI imports. | [Conversation ownership](conversation_ownership.md) | [Schema tests](../tests/kilin/test_conversation_format__schema.py) |
 | [`kilin/conversation_memory/__init__.py`](../kilin/conversation_memory/__init__.py) | Keep project conversation memory distinct from research sources. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
-| [`kilin/conversation_memory/models.py`](../kilin/conversation_memory/models.py) | Define durable turn identities and conversation feedback values. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
-| [`kilin/conversation_memory/feedback.py`](../kilin/conversation_memory/feedback.py) | Persist project-local conversation feedback with independent ownership. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/) |
+| [`kilin/conversation_memory/models.py`](../kilin/conversation_memory/models.py) | Define durable turn identities and conversation feedback values. | [Conversation memory](conversation_memory.md) | [Model tests](../tests/kilin/conversation_memory/test_models.py) |
+| [`kilin/conversation_memory/feedback.py`](../kilin/conversation_memory/feedback.py) | Persist project-local conversation feedback with independent ownership. | [Conversation memory](conversation_memory.md) | [Feedback tests](../tests/kilin/conversation_memory/test_feedback.py) |
 | [`kilin/conversation_memory/remembered.py`](../kilin/conversation_memory/remembered.py) | Keep what the user asked KíLín to remember, and which chats the overview leaves out. | [Conversation memory](conversation_memory.md) | [Remembered tests](../tests/kilin/conversation_memory/test_remembered.py) |
-| [`kilin/conversation_memory/index.py`](../kilin/conversation_memory/index.py) | Synchronize independently indexed project conversation messages. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
-| [`kilin/conversation_memory/inspection.py`](../kilin/conversation_memory/inspection.py) | Inspect active conversation messages without embedding or indexing. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/conversation_memory/test_inspection.py) |
-| [`kilin/conversation_memory/persistence.py`](../kilin/conversation_memory/persistence.py) | Persist rebuildable conversation-memory vectors and occurrence records. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_index.py) |
-| [`kilin/conversation_memory/retrieval.py`](../kilin/conversation_memory/retrieval.py) | Retrieve conversation memory without promoting it to source evidence. | [Conversation memory](conversation_memory.md) | [Memory tests](../tests/kilin/test__conversation_memory_retrieval.py) |
-| [`kilin/conversation_memory/recall.py`](../kilin/conversation_memory/recall.py) | Recognize narrow requests for verifiable conversation history. | [Conversation memory](conversation_memory.md) | [Recall tests](../tests/kilin/test_rag__historical_recall.py) |
+| [`kilin/conversation_memory/index.py`](../kilin/conversation_memory/index.py) | Synchronize independently indexed project conversation messages. | [Conversation memory](conversation_memory.md) | [Index tests](../tests/kilin/conversation_memory/test_index.py) |
+| [`kilin/conversation_memory/inspection.py`](../kilin/conversation_memory/inspection.py) | Inspect active conversation messages without embedding or indexing. | [Conversation memory](conversation_memory.md) | [Inspection tests](../tests/kilin/conversation_memory/test_inspection.py) |
+| [`kilin/conversation_memory/persistence.py`](../kilin/conversation_memory/persistence.py) | Persist rebuildable conversation-memory vectors and occurrence records. | [Conversation memory](conversation_memory.md) | [Index file tests](../tests/kilin/conversation_memory/test_persistence.py) |
+| [`kilin/conversation_memory/retrieval.py`](../kilin/conversation_memory/retrieval.py) | Retrieve conversation memory without promoting it to source evidence. | [Conversation memory](conversation_memory.md) | [Retrieval tests](../tests/kilin/conversation_memory/test_retrieval.py), [Prompt tests](../tests/kilin/conversation_memory/test_retrieval__prompt.py) |
+| [`kilin/conversation_memory/recall.py`](../kilin/conversation_memory/recall.py) | Recognize narrow requests for verifiable conversation history. | [Conversation memory](conversation_memory.md) | [Recall tests](../tests/kilin/conversation_memory/test_recall.py), [Answer tests](../tests/kilin/test_rag__historical_recall.py) |
 | [`kilin/conversation_outline.py`](../kilin/conversation_outline.py) | Outline a conversation: its topics, and what came out of each question. | [Answering pipeline](answering_pipeline.md) | [Outline tests](../tests/kilin/test_conversation_outline.py) |
 | [`kilin/conversation_ownership.py`](../kilin/conversation_ownership.py) | Provide exclusive write ownership for one conversation JSON path. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
 | [`kilin/conversations.py`](../kilin/conversations.py) | Manage named conversation records in a project's trace directory. | [Conversation ownership](conversation_ownership.md) | [Core tests](../tests/kilin/) |
@@ -96,27 +97,27 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/languages/en/reports.py`](../kilin/languages/en/reports.py) | Name reports, templates and lists of references in English. | [Languages](languages.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/languages/en/routing.py`](../kilin/languages/en/routing.py) | Tell in English whether a message asks for something, and for what. | [Languages](languages.md) | [Core tests](../tests/kilin/) |
 | [`kilin/languages/en/to_remember.py`](../kilin/languages/en/to_remember.py) | Recognize in English what KíLín is asked to remember. | [Languages](languages.md) | [Recognition tests](../tests/kilin/test_to_remember.py) |
-| [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_inspection.py`](../kilin/llm/_inspection.py) | Inspect model settings and merge explicit editor changes without loading weights. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_preferences.py`](../kilin/llm/_preferences.py) | Persist sparse model/backend/mode overrides in each project. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_profiles.py`](../kilin/llm/_profiles.py) | Describe built-in model families and shared metadata inspection. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_repetition.py`](../kilin/llm/_repetition.py) | Monitor generated token repetition within identifiable phases. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_rng.py`](../kilin/llm/_rng.py) | Isolate explicitly seeded native inference calls. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_sampling.py`](../kilin/llm/_sampling.py) | Define and resolve the managed native sampling parameters. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
-| [`kilin/llm/_types.py`](../kilin/llm/_types.py) | Describe immutable generation settings, model metadata, and results. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
+| [`kilin/llm/__init__.py`](../kilin/llm/__init__.py) | Expose independent local LLM generation and metadata inspection. | [Model management](model_management.md) | [LLM tests](../tests/kilin/llm/) |
+| [`kilin/llm/_backends.py`](../kilin/llm/_backends.py) | Execute model loading and generation through optional local backends. | [Model management](model_management.md) | [Backend tests](../tests/kilin/llm/test__backends.py) |
+| [`kilin/llm/_core.py`](../kilin/llm/_core.py) | Provide independent LLM generation with immutable per-call configuration. | [Model management](model_management.md) | [Core tests](../tests/kilin/llm/test__core.py) |
+| [`kilin/llm/_helpers.py`](../kilin/llm/_helpers.py) | Keep shared validation and language safeguards independent of conversations. | [Model management](model_management.md) | [Helper tests](../tests/kilin/llm/test__helpers.py), [Language tests](../tests/kilin/test_chat__language_policy.py) |
+| [`kilin/llm/_inspection.py`](../kilin/llm/_inspection.py) | Inspect model settings and merge explicit editor changes without loading weights. | [Model management](model_management.md) | [Inspection tests](../tests/kilin/llm/test__inspection.py) |
+| [`kilin/llm/_preferences.py`](../kilin/llm/_preferences.py) | Persist sparse model/backend/mode overrides in each project. | [Model management](model_management.md) | [Preference tests](../tests/kilin/llm/test__preferences.py) |
+| [`kilin/llm/_profiles.py`](../kilin/llm/_profiles.py) | Describe built-in model families and shared metadata inspection. | [Model management](model_management.md) | [Profile tests](../tests/kilin/llm/test__profiles.py) |
+| [`kilin/llm/_registry.py`](../kilin/llm/_registry.py) | Select LLM behavior from explicit signatures with a generic fallback. | [Model management](model_management.md) | [Registry tests](../tests/kilin/llm/test__registry.py) |
+| [`kilin/llm/_repetition.py`](../kilin/llm/_repetition.py) | Monitor generated token repetition within identifiable phases. | [Model management](model_management.md) | [Repetition tests](../tests/kilin/llm/test__repetition.py) |
+| [`kilin/llm/_rng.py`](../kilin/llm/_rng.py) | Isolate explicitly seeded native inference calls. | [Model management](model_management.md) | [Seed tests](../tests/kilin/llm/test__rng.py) |
+| [`kilin/llm/_sampling.py`](../kilin/llm/_sampling.py) | Define and resolve the managed native sampling parameters. | [Model management](model_management.md) | [Sampling tests](../tests/kilin/llm/test__sampling.py) |
+| [`kilin/llm/_types.py`](../kilin/llm/_types.py) | Describe immutable generation settings, model metadata, and results. | [Model management](model_management.md) | [Type tests](../tests/kilin/llm/test__types.py) |
 | [`kilin/model_defaults.py`](../kilin/model_defaults.py) | Define shared model purposes and default model identifiers. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/model_settings.py`](../kilin/model_settings.py) | Resolve and persist auxiliary model settings in the KíLín core. | [Model management](model_management.md) | [Core tests](../tests/kilin/test_model_settings.py) |
-| [`kilin/plugins/__init__.py`](../kilin/plugins/__init__.py) | Expose headless plugin inspection, validation and management. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
-| [`kilin/plugins/_discovery.py`](../kilin/plugins/_discovery.py) | Load trusted source packages and capture portable identity. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
-| [`kilin/plugins/_lifecycle.py`](../kilin/plugins/_lifecycle.py) | Coordinate plugin activation and process-lifetime runtime leases. | [Plugin API](PLUGIN_API.md) | [Plugin management tests](../tests/kilin/test__plugin_management.py) |
-| [`kilin/plugins/_management.py`](../kilin/plugins/_management.py) | Stage and recover validated user plugin changes before discovery. | [Plugin API](PLUGIN_API.md) | [Plugin management tests](../tests/kilin/test__plugin_management.py) |
-| [`kilin/plugins/_paths.py`](../kilin/plugins/_paths.py) | Resolve and capture user-level plugin storage. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
-| [`kilin/plugins/_validation.py`](../kilin/plugins/_validation.py) | Check candidate packages in a disposable interpreter. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/test__user_plugins.py) |
-| [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/test__plugin_versioning.py) |
+| [`kilin/plugins/__init__.py`](../kilin/plugins/__init__.py) | Expose headless plugin inspection, validation and management. | [Plugin API](PLUGIN_API.md) | [Plugin tests](../tests/kilin/plugins/) |
+| [`kilin/plugins/_discovery.py`](../kilin/plugins/_discovery.py) | Load trusted source packages and capture portable identity. | [Plugin API](PLUGIN_API.md) | [Discovery tests](../tests/kilin/plugins/test__discovery.py) |
+| [`kilin/plugins/_lifecycle.py`](../kilin/plugins/_lifecycle.py) | Coordinate plugin activation and process-lifetime runtime leases. | [Plugin API](PLUGIN_API.md) | [Lock tests](../tests/kilin/plugins/test__lifecycle.py), [Plugin management tests](../tests/kilin/plugins/test__management.py) |
+| [`kilin/plugins/_management.py`](../kilin/plugins/_management.py) | Stage and recover validated user plugin changes before discovery. | [Plugin API](PLUGIN_API.md) | [Queue tests](../tests/kilin/plugins/test__management__queue.py), [Plugin management tests](../tests/kilin/plugins/test__management.py) |
+| [`kilin/plugins/_paths.py`](../kilin/plugins/_paths.py) | Resolve and capture user-level plugin storage. | [Plugin API](PLUGIN_API.md) | [Path tests](../tests/kilin/plugins/test__paths.py) |
+| [`kilin/plugins/_validation.py`](../kilin/plugins/_validation.py) | Check candidate packages in a disposable interpreter. | [Plugin API](PLUGIN_API.md) | [Validation tests](../tests/kilin/plugins/test__validation.py) |
+| [`kilin/plugins/_versioning.py`](../kilin/plugins/_versioning.py) | Validate independent semantic versions without initializing plugin catalogs. | [Plugin API](PLUGIN_API.md) | [Plugin versioning tests](../tests/kilin/plugins/test__versioning.py) |
 | [`kilin/project.py`](../kilin/project.py) | Create and open project workspaces independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/project_files.py`](../kilin/project_files.py) | Manage project-owned outputs and templates independently of the GUI. | [Project workspaces](project_workspaces.md) | [Core tests](../tests/kilin/) |
 | [`kilin/remember_message.py`](../kilin/remember_message.py) | Remember a message that the user points at. | [Conversation memory](conversation_memory.md#what-the-user-asked-to-remember) | [Message tests](../tests/kilin/test_remember_message.py) |
@@ -377,7 +378,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Answering pipeline | 19 |
 | Architecture | 2 |
 | Configuration | 7 |
-| Conversation ownership | 4 |
+| Conversation ownership | 5 |
 | Conversation memory | 10 |
 | GUI architecture | 15 |
 | Languages | 19 |
@@ -396,7 +397,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 350.**
+**Total production Python modules: 351.**
 
 ## Non-Python resources and UI assets
 

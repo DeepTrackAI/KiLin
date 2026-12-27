@@ -144,8 +144,10 @@ from typing import (
 )
 import unicodedata
 
+from kilin._json import unique_keys
 from kilin._paths import (
-    portable_path_identity, relative_posix_path, workspace_child_path,
+    is_linked, portable_path_identity, relative_posix_path,
+    workspace_child_path,
 )
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
@@ -575,7 +577,7 @@ def preview_project_sources(
             raise ValueError("Choose source files or folders.")
         try:
             requested = Path(value).expanduser()
-            if requested.is_symlink() or requested.is_junction():
+            if is_linked(requested):
                 raise ValueError(f"Do not add a symbolic link: {requested}")
             source = requested.resolve(strict=True)
             if not source.is_file() and not source.is_dir():
@@ -768,7 +770,7 @@ def _prepare_sources_workspace(
     chosen: list[Path] = []
     for value in source_paths:
         source = Path(value).expanduser()
-        if source.is_symlink() or source.is_junction():
+        if is_linked(source):
             raise ValueError(f"Do not add a symbolic link: {source}")
         source = source.resolve(strict=True)
         if not source.is_file() and not source.is_dir():
@@ -811,9 +813,7 @@ def _prepare_sources_workspace(
             )
 
     source_root = workspace / PROJECT_SOURCES_DIRECTORY
-    if not allocate and (
-        source_root.is_symlink() or source_root.is_junction()
-    ):
+    if not allocate and is_linked(source_root):
         raise ValueError("The workspace sources folder must not be a link.")
     preparation = (
         nullcontext((existing, None))
@@ -1388,10 +1388,10 @@ def _copy_file(
 
     """
 
-    if destination.is_symlink() or destination.is_junction():
+    if is_linked(destination):
         raise ValueError(f"Do not copy through a symbolic link: {destination}")
     for parent in destination.parents:
-        if parent.is_symlink() or parent.is_junction():
+        if is_linked(parent):
             raise ValueError(f"Do not copy through a symbolic link: {parent}")
     if destination.exists():
         if not destination.is_file():
@@ -1440,11 +1440,11 @@ def _is_regular_snapshot(destination: Path, relative: str) -> bool:
     """
 
     path = destination / relative
-    if path.is_symlink() or path.is_junction() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         return False
     parent = path.parent
     while parent != destination:
-        if parent.is_symlink() or parent.is_junction():
+        if is_linked(parent):
             return False
         parent = parent.parent
     return True
@@ -1612,7 +1612,7 @@ def _validate_import_paths(
             children.setdefault(parent, set()).add(component)
             parent /= component
     for parent, selected in children.items():
-        if parent.is_symlink() or parent.is_junction():
+        if is_linked(parent):
             raise ValueError(f"Do not copy through a symbolic link: {parent}")
         if not parent.exists():
             continue
@@ -1630,7 +1630,7 @@ def _validate_import_paths(
         check_aliases((*selected, *matching))
     for relative in paths:
         target = root / relative
-        if target.is_symlink() or target.is_junction():
+        if is_linked(target):
             raise ValueError(f"Do not copy through a symbolic link: {target}")
         if target.exists() and not target.is_file():
             raise ValueError(
@@ -1679,34 +1679,6 @@ def _source_records(
     return _read_records(root / "sources.json")
 
 
-def _unique_source_fields(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    """Reject duplicate fields before interpreting source ownership JSON.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        JSON object fields in their original order.
-
-    Returns
-    -------
-    dict[str, object]
-        Object containing every distinct field.
-
-    Raises
-    ------
-    ValueError
-        If an object repeats a field with an ambiguous recorded value.
-
-    """
-
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate workspace source fields.")
-    return result
-
-
 def _read_records(path: Path) -> list[_SourceRecord]:
     """Validate persisted source ownership before using destination names.
 
@@ -1740,7 +1712,7 @@ def _read_records(path: Path) -> list[_SourceRecord]:
         return []
     payload = json.loads(
         path.read_text(encoding="utf-8"),
-        object_pairs_hook=_unique_source_fields,
+        object_pairs_hook=unique_keys(path.name),
     )
     if (not isinstance(payload, dict)
             or type(payload.get("version")) is not int
@@ -2037,7 +2009,7 @@ def _prune_removed_records(
         retained: list[_SourceRecord] = []
         for record in records:
             destination = managed / record["name"]
-            if destination.is_symlink() or destination.is_junction():
+            if is_linked(destination):
                 record["files"] = []
             elif record["kind"] == "file" and destination.is_file():
                 record["files"] = [
@@ -2679,7 +2651,7 @@ def _linked_source_parent(original: Path, source: Path) -> bool:
 
     parent = source.parent
     while source != original and parent != original:
-        if parent.is_symlink() or parent.is_junction():
+        if is_linked(parent):
             return True
         parent = parent.parent
     return False
@@ -2728,10 +2700,7 @@ def _differences(
     for record in records:
         original = Path(record["original"])
         destination = managed / record["name"]
-        if (
-            original.is_symlink() or original.is_junction()
-            or destination.is_symlink() or destination.is_junction()
-        ):
+        if is_linked(original) or is_linked(destination):
             continue
         kind = record["kind"]
         if kind == "file":
@@ -2790,9 +2759,7 @@ def _differences(
                 found.append((
                     record, group, original, destination, original.name
                 ))
-        elif original.is_dir() and not (
-            original.is_symlink() or original.is_junction()
-        ):
+        elif original.is_dir() and not is_linked(original):
             excluded = (
                 (root.relative_to(original).as_posix(),)
                 if root.is_relative_to(original) else ()

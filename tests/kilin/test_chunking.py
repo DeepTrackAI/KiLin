@@ -480,10 +480,9 @@ class TestCharacterSplitting(unittest.TestCase):
         """Unsplittable oversized characters produce an explicit error."""
 
         unit = make_unit("abc")
-        counter = lambda text: 2 if text else 0
         with self.assertRaisesRegex(ValueError, "one character"):
             chunk_source_units(
-                [unit], count_tokens=counter,
+                [unit], count_tokens=lambda text: 2 if text else 0,
                 target_tokens=1, max_tokens=1, overlap_tokens=0,
             )
 

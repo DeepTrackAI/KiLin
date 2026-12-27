@@ -28,6 +28,8 @@ False
 from collections.abc import Collection
 from pathlib import Path
 
+from kilin._paths import is_linked
+
 __all__ = []
 
 
@@ -58,5 +60,4 @@ def is_incidental_metadata(
 
     """
     return (path.name == ".DS_Store" and relative not in recorded
-            and not path.is_symlink() and not path.is_junction()
-            and path.is_file())
+            and not is_linked(path) and path.is_file())

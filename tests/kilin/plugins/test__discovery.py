@@ -18,12 +18,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
 from tests.kilin._project_type_support import _type_data
 from tests.kilin._plugin_support import _SOURCE
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[3]
 class TestUserPlugins(unittest.TestCase):
     """Use a fresh registry for each integration scenario."""
 
@@ -315,15 +314,6 @@ use = parse_tool("test", {"name": "evidence_tool"})
 result = run_tool(use, ToolRequest("q", "q"), None)
 assert Evidence(**result.evidence[0]).path == Path("source.txt")
 ''')
-
-    def test_path_policy(self):
-        from kilin.plugins._paths import _resolve_directory
-
-        with patch.dict(os.environ, {"KILIN_PLUGINS_DIR": "relative"}):
-            with self.assertRaisesRegex(ValueError, "absolute"):
-                _resolve_directory()
-        with patch.dict(os.environ, {"KILIN_PLUGINS_DIR": str(self.root)}):
-            self.assertEqual(_resolve_directory(), self.root)
 
     def test_documented_minimal_tool(self):
         text = (_ROOT / "docs/PLUGIN_API.md").read_text(encoding="utf-8")

@@ -211,7 +211,7 @@ class TestSourceCardPersistence(unittest.TestCase):
         self.card_file.parent.mkdir(parents=True, exist_ok=True)
         self.card_file.write_text('{"format":"a","format":"b"}',
                                   encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Duplicate"):
+        with self.assertRaisesRegex(ValueError, "Repeated keys"):
             load_source_cards(self.card_file)
         # Old paper-card data is not used as a migration fallback.
         self.card_file.unlink()

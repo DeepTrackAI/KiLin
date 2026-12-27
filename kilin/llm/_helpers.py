@@ -1,12 +1,11 @@
 """Keep shared validation and language safeguards independent of conversations.
 
-The language heuristics and context-size rules preserve the existing model
-execution policy. Backend modules import the small helpers they need without
-loading optional inference dependencies at import time.
+Backend modules import the small helpers they need without loading optional
+inference dependencies at import time.
 
 Key Features
 ------------
-- Preserve explicit validation and model-context lookup rules.
+- Validate generation values, and look up the context size of a model.
 - Determine CJK permission from original user-authored language context.
 - Build reusable vocabulary suppression and immutable template observations.
 
@@ -14,7 +13,8 @@ Module Structure
 ----------------
 The private ``_check_*`` functions validate generation values. Context and
 token-count helpers inspect supplied metadata or tokenizer objects. The CJK
-helpers retain the existing language heuristic and vocabulary filter.
+helpers tell whether a user asked for Chinese, Japanese or Korean script, and
+find the tokens that contain it.
 ``_freeze_mapping`` copies template and result data into immutable records.
 
 Examples
@@ -284,8 +284,8 @@ def _allows_cjk(user_messages: Sequence[str]) -> bool:
     Notes
     -----
     Ordinary mentions of a language are not requests to use its script.
-    This deterministic English-directive heuristic is not a general natural
-    language interpreter. Unspecified follow-ups retain the latest user
+    Directives are recognized by the patterns of KíLín's language, without
+    understanding the text. Unspecified follow-ups retain the latest user
     decision, including authorization from actual script use.
 
     """

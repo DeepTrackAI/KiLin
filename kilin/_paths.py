@@ -11,11 +11,13 @@ Key Features
   empty, ``.`` or ``..`` part (so no empty path and no leading slash).
 - A portable variant that rejects Windows device names, forbidden
   characters, and parts ending in a dot or a space.
+- One check for links, which recognizes Windows junctions too.
 - A workspace boundary check that rejects links and junctions before use.
 
 Module Structure
 ----------------
 - ``relative_posix_path``: return whether a path follows the rule.
+- ``is_linked``: tell whether a path is a link or a junction.
 - ``workspace_child_path``: validate a physical managed child path.
 - ``portable_path_identity``: compare resolved paths before deletion.
 
@@ -84,6 +86,27 @@ def relative_posix_path(path: str, *, portable: bool = False) -> bool:
     )
 
 
+def is_linked(path: Path) -> bool:
+    """Return whether a path is a symbolic link or a Windows junction.
+
+    ``Path.is_symlink`` alone does not recognize a junction. The folders
+    above the path are not checked.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Path to look at without following it. It need not exist.
+
+    Returns
+    -------
+    bool
+        True for a link or a junction, even if its target is missing.
+
+    """
+
+    return path.is_symlink() or path.is_junction()
+
+
 def workspace_child_path(root: Path, relative: str) -> Path:
     """Check a managed workspace-relative path before filesystem access.
 
@@ -122,7 +145,7 @@ def workspace_child_path(root: Path, relative: str) -> Path:
     path = root
     for part in relative.split("/"):
         path = path / part
-        if path.is_symlink() or path.is_junction():
+        if is_linked(path):
             raise ValueError(
                 f"Linked workspace path (symbolic link or junction): "
                 f"{relative}"

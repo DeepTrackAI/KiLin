@@ -188,7 +188,7 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
                 with self.subTest(old=old):
                     path.write_text(raw.replace(old, new), encoding="utf-8")
                     result = validate_project_type(path, bind_tools=False)
-                    self.assertIn("duplicate", result.error.lower())
+                    self.assertIn("Repeated keys in", result.error)
 
     def test_user_catalog_isolates_bad_organization_and_preserves_copies(self):
         with TemporaryDirectory() as directory:

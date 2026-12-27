@@ -71,7 +71,9 @@ from pathlib import Path, PurePosixPath
 import shutil
 from typing import Final
 
-from kilin._paths import relative_posix_path, workspace_child_path
+from kilin._paths import (
+    is_linked, relative_posix_path, workspace_child_path,
+)
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -176,7 +178,7 @@ def _validated_source(source: Path) -> Path:
     """
 
     path = Path(source)
-    if path.is_symlink() or path.is_junction() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         raise ValueError(f"Missing or invalid packaged resource: {path}")
     return path.resolve(strict=True)
 
@@ -294,7 +296,7 @@ def _safe_directory(path: Path) -> None:
 
     """
 
-    if path.is_symlink() or path.is_junction():
+    if is_linked(path):
         raise ValueError(f"Workspace directory cannot be a link: {path}")
     if path.exists() and not path.is_dir():
         raise ValueError(f"Workspace directory is not a folder: {path}")
@@ -373,8 +375,7 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
                 with target.open("xb") as installed:
                     shutil.copyfileobj(original, installed)
             except FileExistsError:
-                if (target.is_symlink() or target.is_junction()
-                        or not target.is_file()):
+                if is_linked(target) or not target.is_file():
                     raise ValueError(
                         f"Project resource is not a file: {target}"
                     ) from None
@@ -430,7 +431,7 @@ def validate_project_sources(
             raise ValueError(
                 "Project source must be the project's sources folder."
             )
-    if canonical.is_symlink() or canonical.is_junction():
+    if is_linked(canonical):
         raise ValueError(f"Project sources must not be a link: {canonical}")
     canonical = canonical.resolve(strict=True)
     if not canonical.is_dir():

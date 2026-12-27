@@ -24,6 +24,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 
+from kilin._paths import is_linked
 from kilin.llm import read_llm_overrides, write_llm_overrides
 
 from .experiment import Experiment
@@ -430,14 +431,12 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     # Run the complete script once. Preserve failed or unfinished attempts.
     protected = (original, replay, recording, relocated,
                  receipt_path(original))
-    if (staging.is_symlink() or staging.is_junction()
-            or (staging.exists() and not staging.is_dir())):
+    if is_linked(staging) or (staging.exists() and not staging.is_dir()):
         raise ValueError(f"Expected a real staging directory: {staging}")
-    if (workspaces.is_symlink() or workspaces.is_junction()
-            or not workspaces.is_dir()):
+    if is_linked(workspaces) or not workspaces.is_dir():
         raise ValueError(f"Expected a real workspace folder: {workspaces}")
     for path in protected:
-        if path.exists() or path.is_symlink() or path.is_junction():
+        if path.exists() or is_linked(path):
             raise FileExistsError(f"Move the existing workspace first: {path}")
 
     staging.mkdir(exist_ok=True)
@@ -470,7 +469,7 @@ def generate_reference(root: Path, experiment: str, project_type: str,
 
     # Publication is an ordinary move of an already closed recording, not a
     # simulated GUI rename. Never move a live workspace or overwrite a target.
-    if original.exists() or original.is_symlink() or original.is_junction():
+    if original.exists() or is_linked(original):
         raise FileExistsError(original)
     recorder.directory.rename(original)
     recorder.directory = original

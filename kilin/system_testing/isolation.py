@@ -47,7 +47,7 @@ from tempfile import TemporaryDirectory
 from typing import Final
 
 from kilin.plugins._lifecycle import _end_runtime
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._paths import plugin_directory
 
 from .source_identity import git_source, kilin_source
 
@@ -116,7 +116,7 @@ def configure_environment(
             raise RuntimeError("Restart the kernel to test with other "
                                "settings or plugins.")
         return
-    if _runtime_directory.cache_info().currsize:
+    if plugin_directory.cache_info().currsize:
         raise RuntimeError("Restart the kernel: KíLín has read the plugins "
                            "of this computer already.")
     _folder = TemporaryDirectory(

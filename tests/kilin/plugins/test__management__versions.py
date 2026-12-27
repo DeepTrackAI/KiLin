@@ -246,6 +246,12 @@ assert not plugins.pending_changes()
                     with self.assertRaises(PluginManagementError):
                         _read_change(operation, record.kind)
                     self.assertEqual(manifest.read_bytes(), before)
+            repeated = json.dumps(data)[:-1] + ', "format": 1}'
+            manifest.write_text(repeated, encoding="utf-8")
+            with self.assertRaisesRegex(
+                PluginManagementError, "Repeated keys in change.json"
+            ):
+                _read_change(operation, record.kind)
             missing = dict(data)
             del missing["version"]
             manifest.write_text(json.dumps(missing), encoding="utf-8")

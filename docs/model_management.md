@@ -57,10 +57,9 @@ of deterministic output across hardware or backends.
 **Backend policy belongs to the project profile** once a project has been
 created. GUI launch arguments controlling dependency preparation do not
 override the saved project's backend. `gui/model_settings.py` maintains
-per-backend effort levels; PyTorch currently uses a single chat-model
-session and does not implement MLX-style runtime effort-level model
-switching in the answering path. Do not assume two model families offer
-identical streaming or thinking controls.
+per-backend effort levels; PyTorch uses a single chat-model session, without
+the switching between the models of MLX effort levels while answering. Do not
+assume two model families offer identical streaming or thinking controls.
 
 ## Model identity, caching and network behavior
 
@@ -134,15 +133,12 @@ or *Unknown*, with the saved request and a reminder that actual output
 may differ. The Answers checkbox remains a project-wide request, not a
 verified mode or a guarantee; switching models never overwrites it.
 
-The packaged MLX Instant preset uses `mlx-community/Qwen3-1.7B-4bit-DWQ`.
-Its published tokenizer template (revision
+The packaged MLX Instant preset uses `mlx-community/Qwen3-1.7B-4bit-DWQ`,
+because its published tokenizer template (revision
 `4062440d03a3125266530b744e2e0e1226dcd899`) includes the conditional empty
-thinking block for `enable_thinking=False`. The previous Instant preset,
-`Qwen/Qwen3-1.7B-MLX-4bit`, has a published template that ignores the
-switch. This comparison is a template inspection, not native inference
-validation. Existing saved effort levels and preferences are not migrated;
-users can download and select the replacement in the model settings.
-Cached model files are never edited by this change.
+thinking block for `enable_thinking=False`. The template of
+`Qwen/Qwen3-1.7B-MLX-4bit` ignores the switch. This compares the templates,
+not generated text. Effort levels that a user has saved keep their models.
 
 ## Independent LLM generation
 
@@ -192,15 +188,18 @@ output. A template-supplied thinking opener remains available through
 `prompt_opens_thinking`. Cancellation propagates explicitly rather than
 becoming a successful result. Token counts may be unavailable on interrupted
 backend paths; an unavailable value is not zero.
+`LLM.count_text_tokens(text)` counts the tokens of a text with the loaded
+tokenizer, without inference. For a generated text this is an estimate, not
+the exact number of the original token IDs.
 
-The current core settings are:
+The core settings are:
 
 | Parameter | Instance default | Meaning and validation |
 | --- | --- | --- |
 | `thinking` | `False` | Boolean request passed to a compatible chat template; it does not prove the model obeys that request. |
-| `temperature` | `0.0` | Finite nonnegative native sampler temperature; zero requests non-sampling decoding. |
+| `temperature` | `0.0` | Finite nonnegative native temperature. At zero, the model always takes the most probable token. |
 | `max_new_tokens` | `None` | Auto: remaining context after prompt tokenization. A positive non-Boolean integer sets an explicit output cap. |
-| `block_unrequested_cjk` | `True` | Existing best-effort suppression of unsolicited CJK output, described below. |
+| `block_unrequested_cjk` | `True` | [Best-effort suppression](#best-effort-suppression-of-unsolicited-cjk-output) of unsolicited CJK output. |
 
 These defaults are the low-level Python defaults, not a project's saved
 generation settings. `GenericLLM.parameter_schema()` describes these fields
@@ -265,7 +264,7 @@ result = llm.generate(
     [{"role": "user", "content": "Give one Brownian-motion example."}],
     settings={"temperature": 0.6, "seed": 42},
 )
-print(llm.sampling_defaults)             # Backend + native recommendations.
+print(dict(llm.descriptor.native_recommendations))  # In the model's files.
 print(llm.settings.to_dict())            # Sparse explicit overrides + core.
 print(result.requested_settings.to_dict())
 print(result.resolved_settings.to_dict())
@@ -363,6 +362,18 @@ A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
 new turn with the next number, so it gets another calculated seed. A seed that
 is set for the model is left out then, because it would repeat the answer.
 
+For example, in the first chat of a project with the seed 42:
+
+```text
+                         project/chat/turn    seed of the turn
+
+question 1                    42/1/1   ──►   4272641287 ─┬─ first sampled call
+                                                         ├─ second one: + 1
+                                                         └─ choices of a tool
+question 2                    42/1/2   ──►    364848741
+question 2, regenerated       42/1/3   ──►   4273736760
+```
+
 A stopped or failed question saves no turn. Asked again, it is still the same
 turn of the chat and gets the same seed. In the app, a seed that was typed for
 it returns to its field together with the question.
@@ -398,7 +409,7 @@ finally:
     llm.close()  # The owner closes it after all borrowers are finished.
 ```
 
-`reply()` remains a text convenience API. It passes the session's history and
+`reply()` returns the text only. It passes the session's history and
 the new message to the LLM and commits a nonblank reply to that history.
 Per-call `thinking` and `temperature` overrides do not mutate saved session
 settings. Omitting `max_new_tokens` inherits the session setting; explicitly
@@ -406,16 +417,16 @@ passing `None` requests Auto for that reply. Both prompt rendering and
 tokenization receive the resolved thinking request. This does not guarantee
 control over an unsupported template.
 
-Final output tracing follows history commitment for returned results,
-preserving the existing failure boundary: a final trace failure may raise
-after the messages have been retained. A terminal observation is also
-recorded when native generation, validation, or a caller callback raises.
-Raw decoded text, normalized reply, available native IDs and token usage
-remain separate from committed history. Torch accounts for returned tokens
-even on Stop; MLX retains its yielded fragments and IDs. RAG separately
+Final output tracing follows history commitment for returned results: a final
+trace failure may raise after the messages have been retained. A terminal
+observation is also recorded when native generation, validation, or a caller
+callback raises. Raw decoded text, normalized reply, available native IDs and
+token usage remain separate from committed history. Torch accounts for returned
+tokens even on Stop; MLX retains its yielded fragments and IDs. RAG separately
 validates completion and restores its committed history when an answer is
-incomplete or cancelled. See [trace recording](trace_recording.md#model-call-observations-and-outcomes)
-for exact outcome and partial-coverage semantics.
+incomplete or cancelled. See
+[trace recording](trace_recording.md#model-call-observations-and-outcomes) for
+exact outcome and partial-coverage semantics.
 
 RAG passes an explicit intent override through this interface; see
 [Per-intent thinking policy](configuration.md#per-intent-thinking-policy).
@@ -454,12 +465,12 @@ borrowed LLM; `restore_history()` replaces messages with validated records.
 Closing a borrowing chat wrapper does not close its LLM. The caller that
 created the LLM closes it after all borrowers have finished.
 
-**Streaming distinction:** MLX supports tokenwise incremental callbacks.
-The current PyTorch path is blocking, so its first delivered text is not an
-independent backend first-token timestamp. The GUI can further reveal a
+**Streaming distinction:** MLX supports tokenwise incremental callbacks. The
+PyTorch path delivers the complete text at once, so its first delivered text
+says nothing about the time of the first token. The GUI can further reveal a
 completed answer over time as a presentation effect; do not treat that as
-evidence of live model token generation. See [Performance](performance.md)
-for which timings can actually be measured.
+evidence of live model token generation. See [Performance](performance.md) for
+which timings can actually be measured.
 
 ### Best-effort suppression of unsolicited CJK output
 
@@ -636,8 +647,10 @@ support.
 
 ### Regression coverage
 
-Relevant suites cover `runtime`, `huggingface`, `chat`, `embeddings`, `rag`,
-`model_defaults` and GUI model settings/catalogs. Test substitutes cannot
+The tests of `LLM` are in `tests/kilin/llm/`, with a file for each module. Those
+of the modules around it are named after them: `runtime`, `huggingface`, `chat`,
+`embeddings`, `rag`, `model_defaults` and the model settings and catalog of the
+app. Test substitutes cannot
 prove that native MLX and PyTorch models load or produce equivalent results.
 Real model trials should record exact model revision, device, backend,
 profile and tracing state. Performance and backend compatibility must be
@@ -655,20 +668,20 @@ chat-template probe establishes whether the thinking switch changes the
 prompt, not whether the generated answer contains reasoning. Uncertain
 capabilities remain unknown.
 
-Ordinary answers resolve sampling from backend defaults, model-native
-metadata, family profiles, exact-model profiles, explicit LLM instance
-settings, saved project overrides, and explicit call overrides, in that
-order. The Qwen family sampling profiles use documented mode-specific
+The profiles have their place in the
+[order of the sampling settings](#native-sampling-settings): after what the
+model's own files recommend, and before everything that is set by hand. The
+Qwen family sampling profiles use documented mode-specific
 recommendations from the [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) and
 [Qwen3.8](https://huggingface.co/Qwen/Qwen3.8-27B) model cards. Profiles do
 not replace project temperature, thinking, or token allowance. Published
 native temperatures are advisory descriptor metadata only. Unknown
 thinking capability does not activate a mode-specific recommendation.
-Independent internal calls retain their previous native policies.
+Independent internal calls leave the profiles out.
 
 Project `profile.ini` stores `temperature` for nonthinking answers and
 `thinking_temperature` for thinking answers. Both use the standard 0–2
-scale and currently map identically to native temperatures. Thinking
+scale, which is that of the native temperatures. Thinking
 starts off, thinking temperature starts at 1.0, and the shared output
 allowance defaults to Auto. The project's `seed` is not a sampling setting of
 the calls itself; [the seeds of the turns](#seeds-of-projects-and-turns) are
@@ -698,11 +711,12 @@ kilin.write_llm_overrides(project.root, model_id, "mlx", True, {})
 
 Trace snapshots record the standard temperature, the applied native
 value, effective sampling mode, saved override keys and parameter origins.
-The standalone LLM API continues to accept native temperatures. Use
+The standalone LLM API accepts native temperatures. Use
 `ChatSession.reply(..., native_temperature=...)` for an explicit native
 call override, mutually exclusive with its standard `temperature` argument
 in project-bound conversations. Pass `sampling={"top_p": 0.9}` to override
 advanced native values for a single conversation call.
+
 The Settings → Models panel exposes these settings using the same semantic
 parameter schema and native/profile default resolver used during inference.
 Select an answer model, backend and thinking mode independently of the
@@ -742,7 +756,6 @@ applied configuration in trace files; the timeline does not attempt to
 reconstruct settings that were not recorded. Large integers that cannot be
 represented exactly in JavaScript are referred to the trace rather than
 rounded.
-
 
 ## Repetition detection
 
@@ -811,11 +824,6 @@ parameter adjustment, or extra model inference is triggered.
 [Configuration](configuration.md),
 [Retrieval pipeline](retrieval_pipeline.md),
 [Answering pipeline](answering_pipeline.md),
-[GUI architecture](gui_architecture.md).
-
-
-For explicit, researcher-initiated comparisons of generation configurations,
-see [independent generation sweeps](system_testing.md#independent-generation-sweeps).
-`LLM.count_text_tokens(text)` uses the loaded tokenizer to count re-encoded
-text without inference. This best-effort estimate must not be interpreted as
-an exact count of the original generated token IDs.
+[GUI architecture](gui_architecture.md),
+[Independent generation sweeps](system_testing.md#independent-generation-sweeps)
+to compare the settings of the generation.

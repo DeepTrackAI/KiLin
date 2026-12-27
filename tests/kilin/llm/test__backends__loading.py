@@ -7,6 +7,8 @@
 # pylint: disable=C0103:invalid-name
 
 from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -103,6 +105,34 @@ class TestLoadingFailureCleanup(unittest.TestCase):
         self.assertEqual(runtime.requested_revision, "main")
         self.assertEqual(runtime.resolved_revision, "a" * 40)
         self.assertEqual(runtime.signature.resolved_revision, "a" * 40)
+
+    def test_mlx_loads_a_cached_or_local_model_without_a_download(self):
+        mlx_lm = Mock()
+        mlx_lm.load.return_value = (self.model, self.tokenizer, {})
+        modules = {"mlx.core": Mock(), "mlx_lm": mlx_lm}
+        cached = str(Path("cache") / "snapshot")
+        with TemporaryDirectory() as folder, patch(
+            "kilin.llm._backends.import_module",
+            side_effect=modules.__getitem__,
+        ), patch(
+            "kilin.llm._backends.cached_model_snapshot",
+            return_value=Path(cached),
+        ) as snapshot:
+            for model, allow_download, revision, source, loaded in (
+                ("group/model", False, "main", cached, None),
+                (folder, True, "main", folder, "main"),
+            ):
+                with self.subTest(source=source):
+                    runtime = load_backend(
+                        model, "mlx", revision=revision, trace=self.trace,
+                        allow_download=allow_download,
+                    )
+                    self.assertEqual(runtime.model_source, source)
+                    self.assertEqual(mlx_lm.load.call_args.args, (source,))
+                    self.assertEqual(
+                        mlx_lm.load.call_args.kwargs["revision"], loaded,
+                    )
+        snapshot.assert_called_once_with("group/model", revision="main")
 
 
 if __name__ == "__main__":

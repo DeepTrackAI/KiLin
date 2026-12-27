@@ -655,20 +655,27 @@ class TestProjectBehavior(ProjectBehaviorFixture):
 
     def test_corrupted_or_foreign_overrides_fail_closed(self):
         path = self.first / PROJECT_BEHAVIOR_FILE
-        for value in (
-            '{"format":"other-format","project_type_id":'
-            '"code","global":{},"intents":{}}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"intents":{"other":{}}}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"intents":{},"unexpected":1}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"global":{},"intents":{}}',
-            '{not valid json',
+        saved = {
+            "format": "project-behavior", "project_type_id": "literature",
+            "global": {}, "intents": {}, "capabilities": {}, "memory": {},
+        }
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+        for value, message in (
+            (json.dumps({**saved, "project_type_id": "code"}),
+             "belongs to another project type"),
+            (json.dumps({**saved, "intents": {"other": {}}}),
+             "unknown settings: other"),
+            (json.dumps({**saved, "unexpected": 1}),
+             "unknown settings: unexpected"),
+            (json.dumps(saved)[:-1] + ', "global": {}}',
+             "Repeated keys in project_behavior.json: 'global'"),
+            ("{not valid json", "not valid UTF-8 JSON"),
         ):
-            with self.subTest(value=value):
+            with self.subTest(message=message):
                 path.write_text(value, encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, message):
                     effective_project_type(self.first)
 
 

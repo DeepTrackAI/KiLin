@@ -153,7 +153,7 @@ class TestSourceOwnershipSchema(unittest.TestCase):
                 self.assertIn(field, valid)
                 raw = valid.replace(field, f"{field}, {field}", 1)
                 self.manifest.write_text(raw, encoding="utf-8")
-                self._reject_at_boundaries("Duplicate workspace source")
+                self._reject_at_boundaries("Repeated keys in sources.json")
 
     def test_invalid_kinds_are_rejected(self) -> None:
         """Current disk contents never repair missing or invalid kinds."""

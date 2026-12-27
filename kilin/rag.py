@@ -428,8 +428,7 @@ from kilin.sources._extraction import (
     _passage_extraction,
 )
 from kilin.sources._text_cache import (
-    PDF_TEXT_EXTRACTOR, _TEXT_CACHE, _cache_entry_matches,
-    _extraction_only_change,
+    _cache_entry_matches, _extraction_only_change,
     _extraction_settings, _ocr_environment_identity, _pdf_cache_current,
     _pdf_index_metadata, _pdf_ocr_summary, _pdf_source_names,
     _pdf_text_cache_identity as _source_pdf_identity,
@@ -2791,6 +2790,8 @@ class RAGSession:
                         source_limits = replace(
                             source_limits, coverage=COVERAGE_EXHAUSTIVE
                         )
+                # One matched document is not enough for a comparison: the
+                # other one may be unresolved. Wording tells it, not a model.
                 comparison = bool(
                     intent.intent_id == "compare_sources"
                     or _CHOICE.COMPARES.search(question)
@@ -5274,7 +5275,7 @@ class RAGSession:
         embedding tokenizer, and builds the heuristic code graph. A supplied
         incomplete scan is not rejected here.
 
-        Extracted text is cached in ``_TEXT_CACHE`` under the index folder
+        Extracted text is cached in ``source_text.json`` in the index folder
         with the SHA-256 of each file's bytes; a file whose bytes are
         unchanged reuses its text instead of being read again. Every selected
         file is still hashed, and every file's text is still extracted into

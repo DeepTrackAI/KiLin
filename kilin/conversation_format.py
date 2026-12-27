@@ -70,6 +70,7 @@ import math
 import re
 from typing import Final
 
+from kilin._json import unique_keys
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from kilin.answer_timeline import _timeline_from_data
 from kilin.sources._extraction import _passage_extraction
@@ -690,34 +691,6 @@ def validate_conversation_payload(
     return validate_conversation_state(conversation_state(payload))
 
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject repeated JSON object keys before a parser can discard values.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered pairs supplied by the JSON decoder.
-
-    Returns
-    -------
-    dict[str, object]
-        Mapping with every supplied key represented once.
-
-    Raises
-    ------
-    ValueError
-        If any key occurs more than once.
-
-    """
-
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("The saved conversation has duplicate JSON keys.")
-        result[key] = value
-    return result
-
-
 def decode_conversation_json(text: str) -> dict[str, object]:
     """Decode a JSON object without discarding duplicate key values.
 
@@ -741,7 +714,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
 
     try:
         payload = json.loads(
-            text, object_pairs_hook=_unique_json_object,
+            text, object_pairs_hook=unique_keys("the saved conversation"),
         )
     except json.JSONDecodeError as error:
         raise ValueError("The saved conversation JSON is invalid.") from error

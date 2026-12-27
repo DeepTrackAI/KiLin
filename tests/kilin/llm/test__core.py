@@ -13,8 +13,9 @@ from unittest.mock import Mock, patch
 from kilin._model_completion import (
     GenerationCancelled, IncompleteModelResponse,
 )
-from kilin.llm import GenericLLM
+from kilin.llm import GenerationSettings, GenericLLM, ModelSignature
 from kilin.llm._backends import BackendResult
+from kilin.llm._core import _CompactContextPreflight
 from kilin.trace_logging import (
     TRACE_EVENT_LLM_CALL_OUTPUT,
     NullTraceLogger,
@@ -233,10 +234,14 @@ class TestStandaloneCalls(unittest.TestCase):
         self.assertEqual(result.requested_settings.temperature, 0.2)
 
     def test_invalid_inputs_do_not_execute_the_backend(self):
+        complete = GenerationSettings()
         invalid = [
-            ([], {}), ("Question", {}),
+            ([], {}), ("Question", {}), (["Question"], {}),
             ([{"role": "tool", "content": "text"}], {}),
             ([{"role": "user", "content": " "}], {}),
+            ([*self.messages, {"role": "system", "content": "Rule"}], {}),
+            (self.messages, {"settings": complete, "_settings_sources": 1}),
+            (self.messages, {"settings": complete, "_settings_sources": {}}),
             (self.messages, {"token_callback": 3}),
             (self.messages, {"stop_requested": True}),
             (self.messages, {"language_context": "Japanese"}),
@@ -247,7 +252,144 @@ class TestStandaloneCalls(unittest.TestCase):
                 with self.subTest(messages=messages, options=options):
                     with self.assertRaises(ValueError):
                         self.llm.generate(messages, **options)
+            for arguments, message in (
+                ([], "must be a mapping"), ({"tokenize": 1}, "transport"),
+                ({"return_dict": True}, "transport"),
+            ):
+                with self.subTest(arguments=arguments), patch.object(
+                    self.llm, "template_arguments", return_value=arguments,
+                ), self.assertRaisesRegex(ValueError, message):
+                    self.llm.generate(self.messages)
         generate.assert_not_called()
+
+    def test_tokens_of_a_text_are_counted_while_the_model_is_open(self):
+        self.llm._runtime.tokenizer.encode.return_value = [4, 5]
+        self.assertEqual(self.llm.count_text_tokens("Two words"), 2)
+        with self.assertRaisesRegex(ValueError, "text to tokenize"):
+            self.llm.count_text_tokens(None)
+        self.llm.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.llm.count_text_tokens("Two words")
+
+    def test_complete_settings_come_from_the_call(self):
+        settings = GenerationSettings(temperature=0.3, max_new_tokens=4)
+        with patch.object(
+            self.llm._runtime, "generate", return_value=BackendResult("Answer")
+        ):
+            result = self.llm.generate(self.messages, settings=settings)
+        self.assertEqual(result.requested_settings, settings)
+        self.assertEqual(dict(result.settings_sources)["temperature"], "call")
+
+    def test_an_added_setting_is_reported_even_if_it_changes_nothing(self):
+        trace = _trace()
+        changed = "generation.settings.overrides.changed"
+        for settings, added in (({"top_p": 1.0}, ["top_p"]),
+                                ({"top_p": 0.5}, None),
+                                ({"top_k": 5, "seed": 1}, ["seed", "top_k"])):
+            with self.subTest(settings=settings):
+                trace.emit.reset_mock()
+                self.llm.configure_generation(settings, trace=trace)
+                self.assertEqual(
+                    [(entry.args[0], entry.kwargs["data"]["added"])
+                     for entry in trace.emit.call_args_list],
+                    [(changed, added)] if added else [],
+                )
+
+    def test_a_longer_prompt_is_judged_without_generating(self):
+        """The model of these tests has room for 32 tokens."""
+        render = self.llm._runtime.tokenizer.apply_chat_template
+        for limit, lengths, reason in (
+            (16, (10, 14), "accepted"),
+            (16, (10, 15), "actual_budget_exceeded"),
+            (16, (0, 4), "preflight_unavailable"),
+            (16, (17, 17), "baseline_output_no_room"),
+            (16, (14, 17), "context_no_room"),
+            (None, (10, 10), "accepted"),
+            (None, (10, 11), "auto_output_allowance"),
+        ):
+            with self.subTest(limit=limit, lengths=lengths):
+                render.side_effect = [[4] * length for length in lengths]
+                result = self.llm._preflight_compact_context(
+                    self.messages, self.messages,
+                    GenerationSettings(max_new_tokens=limit), 4,
+                )
+                self.assertEqual(result, _CompactContextPreflight(
+                    reason, *lengths,
+                ))
+
+    def test_judging_a_prompt_never_disturbs_generation(self):
+        def judge():
+            return self.llm._preflight_compact_context(
+                self.messages, self.messages, GenerationSettings(), 4)
+
+        unknown = _CompactContextPreflight("preflight_unavailable")
+        render = self.llm._runtime.tokenizer.apply_chat_template
+        with self.llm._generation_lock:
+            self.assertEqual(judge(), unknown)
+        render.side_effect = RuntimeError("template")
+        self.assertEqual(judge(), unknown)
+        render.side_effect = GenerationCancelled("Stop")
+        with self.assertRaises(GenerationCancelled):
+            judge()
+        self.assertFalse(self.llm._generation_lock.locked())
+        self.llm.close()
+        self.assertEqual(judge(), unknown)
+
+
+class TestConstruction(unittest.TestCase):
+    """What the model refuses must not leave it in memory."""
+
+    def _refused(self, message, **options):
+        with patch("kilin.llm._core.choose_backend", return_value="mlx"):
+            with self.assertRaisesRegex(ValueError, message) as caught:
+                GenericLLM(backend="mlx", **options)
+        return caught.exception
+
+    def test_refused_settings_close_only_a_model_loaded_here(self):
+        runtime = fake_llm(backend="mlx")._runtime
+        runtime.model.args.vocab_size = 10
+        runtime.close = Mock()
+        options = {"model_id": "group/model", "top_k": 10}
+        self._refused("top_k", **options, _runtime=runtime)
+        self._refused("does not match", model_id="group/other",
+                      _runtime=runtime)
+        runtime.close.assert_not_called()
+        with patch("kilin.llm._core.load_backend", return_value=runtime):
+            self._refused("top_k", **options)
+            runtime.close.assert_called_once()
+            runtime.close.side_effect = RuntimeError("busy")
+            error = self._refused("top_k", **options)
+        self.assertEqual(error.__notes__, ["Model cleanup also failed: busy"])
+
+    def test_family_decides_the_mode_and_its_values(self):
+        signature = ModelSignature("group/model", "torch")
+        for capability, modes in (
+            ("always_thinking", [True, True]), ("controllable", [False, True]),
+            ("nonthinking_only", [False, False]), ("unknown", [False, True]),
+        ):
+            family = type("Family", (GenericLLM,), {
+                "thinking_capability": capability,
+                "recommended_sampling": classmethod(
+                    lambda cls, thinking, backend: {"top_p": 2, "top_k": 7}),
+            })
+            with self.subTest(capability=capability):
+                self.assertEqual([family.sampling_mode(signature, thinking)
+                                  for thinking in (False, True)], modes)
+                values, sources, notes = family.resolve_sampling_defaults(
+                    signature, False, {}, {})
+                known = capability != "unknown"
+                self.assertEqual(values["top_p"], 1.0)
+                self.assertEqual(values["top_k"], 7 if known else 50)
+                self.assertEqual(sources["top_k"], "family_profile"
+                                 if known else "backend_default")
+                self.assertEqual(len(notes), known)
+                self.assertTrue(all("Ignored family_profile" in note
+                                    for note in notes))
+        self.assertFalse(GenericLLM.matches(signature))
+        with self.assertRaisesRegex(ValueError, "must not exceed 2"):
+            GenericLLM.map_temperature(2.1, False)
+        with self.assertRaisesRegex(ValueError, "mlx or torch"):
+            GenericLLM.parameter_schema("auto")
 
 
 if __name__ == "__main__":

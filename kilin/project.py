@@ -130,6 +130,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 from typing import Callable, Final, Iterator, Literal, TYPE_CHECKING, cast
 
+from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin._source_ownership import (
     read_mirror_manifest, source_ownership, validate_mirror_manifest,
@@ -1326,7 +1327,7 @@ def synchronize_project_workspace(
     """
 
     requested = Path(project_directory).expanduser()
-    if requested.is_symlink() or requested.is_junction():
+    if is_linked(requested):
         raise ValueError("Managed workspace root must not be a symbolic link.")
     project = open_project(project_directory)
     saved = read_mirror_manifest(project.root)
@@ -1397,13 +1398,12 @@ def _mirror_target(
 
     """
     current = snapshot
-    if (current.is_symlink() or current.is_junction()
-            or not current.is_dir()):
+    if is_linked(current) or not current.is_dir():
         raise ValueError("Managed sources must be an ordinary directory.")
     parts = Path(relative).parts
     for part in parts[:-1]:
         current = current / part
-        if current.is_symlink() or current.is_junction():
+        if is_linked(current):
             raise ValueError(f"Mirror parent cannot be a link: {relative}")
         if current.exists() and not current.is_dir():
             raise ValueError(f"Mirror parent is not a folder: {relative}")
@@ -1871,7 +1871,7 @@ def _remove_empty_directories(root: Path, removed: tuple[str, ...]) -> None:
     for directory in sorted(
         directories, key=lambda path: len(path.parts), reverse=True,
     ):
-        if directory.is_symlink() or directory.is_junction():
+        if is_linked(directory):
             continue
         try:
             directory.rmdir()

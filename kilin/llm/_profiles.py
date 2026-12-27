@@ -14,7 +14,8 @@ Key Features
 Module Structure
 ----------------
 ``Qwen3LLM`` and ``Qwen38LLM`` implement matching and recommendation hooks.
-``thinking_switch`` inspects a template using a sandboxed renderer.
+``cached_chat_template`` reads the template of a cached model, and
+``thinking_switch`` inspects one using a sandboxed renderer.
 
 Examples
 --------
@@ -88,6 +89,11 @@ def _raise_template_error(message: str) -> None:
     message: str
         Diagnostic emitted by the template.
 
+    Raises
+    ------
+    ValueError
+        Always.
+
     """
 
     raise ValueError(message)
@@ -158,6 +164,11 @@ class Qwen3LLM(GenericLLM):
         signature: ModelSignature
             Available model architecture and template evidence.
 
+        Returns
+        -------
+        bool
+            Whether the model type, or without one the architecture, is Qwen3.
+
         """
 
         return signature.model_type == "qwen3" or (
@@ -172,7 +183,12 @@ class Qwen3LLM(GenericLLM):
         Parameters
         ----------
         thinking: bool
-            Effective requested mode.
+            Effective thinking mode.
+
+        Returns
+        -------
+        float
+            Advisory value; it does not replace the project's temperature.
 
         """
 
@@ -185,7 +201,7 @@ class Qwen3LLM(GenericLLM):
         Parameters
         ----------
         thinking: bool
-            Effective requested mode.
+            Effective thinking mode.
         backend: str
             Selected native backend.
 
@@ -218,6 +234,11 @@ class Qwen38LLM(Qwen3LLM):
         signature: ModelSignature
             Available model architecture and template evidence.
 
+        Returns
+        -------
+        bool
+            Whether both the model type and the model's name fit.
+
         """
 
         architecture = signature.model_type in (
@@ -236,7 +257,12 @@ class Qwen38LLM(Qwen3LLM):
         Parameters
         ----------
         thinking: bool
-            Effective requested mode.
+            Effective thinking mode.
+
+        Returns
+        -------
+        float
+            Advisory value; it does not replace the project's temperature.
 
         """
 
@@ -249,9 +275,14 @@ class Qwen38LLM(Qwen3LLM):
         Parameters
         ----------
         thinking: bool
-            Requested thinking mode.
+            Effective thinking mode.
         backend: str
             Selected native execution backend.
+
+        Returns
+        -------
+        dict
+            Sparse recommendations; project temperature is never replaced.
 
         """
 

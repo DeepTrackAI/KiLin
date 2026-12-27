@@ -732,7 +732,9 @@ class TestProjectTypeLoading(ProjectTypeFixture):
                 (folder / "samples.json").write_text(
                     content, encoding="utf-8"
                 )
-                with self.assertRaisesRegex(ValueError, "Duplicate IDs"):
+                with self.assertRaisesRegex(
+                    ValueError, "Repeated keys in .*samples.json"
+                ):
                     load_project_types(folder)
 
     def test_writing_default_intent_has_source_first_retrieval(self) -> None:
