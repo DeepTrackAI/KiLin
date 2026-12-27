@@ -40,7 +40,8 @@ KEPT = {
     f"_replay_archive/{OTHER}_replay-20261225/{OTHER}_replay/a.ini",
     f"_run_bundles/{STEM}.zip", "suite.py"}
 PAGES = {f"transcripts/{STEM}.md", f"transcripts/{OTHER}.md",
-         "transcripts/040_gone.md", "transcripts/README.md"}
+         "transcripts/040_gone.md", "transcripts/README.md",
+         "transcripts/COMMENTS.md"}
 
 
 class TestClearing(unittest.TestCase):
@@ -95,7 +96,8 @@ class TestClearing(unittest.TestCase):
         notes = self.root / "transcripts" / "NOTES.md"
         self._clear(clear_transcripts, [STEM])
         self.assertEqual(self._files(), self.all - {
-            f"transcripts/{STEM}.md", "transcripts/README.md"})
+            f"transcripts/{STEM}.md", "transcripts/README.md",
+            "transcripts/COMMENTS.md"})
         self._clear(clear_transcripts)
         self.assertEqual(self._files(), self.all - PAGES)
         self.assertEqual(notes.read_text(encoding="utf-8"), "Mine.\n")

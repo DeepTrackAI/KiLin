@@ -25,7 +25,8 @@ Key Features
 - The reports next to the workspaces add both KíLín versions, how the replay
   ended and the review findings at the question that they concern.
 - Reviewers' comments are shown at the original question and answer, and
-  marked when the answer has changed since.
+  marked when the answer has changed since. ``COMMENTS.md`` lists all of
+  them, each with a link to its question.
 - Everything that belongs to one test suite is an argument: its folders, the
   helpers in its recipes and its own script.
 - A command writes the pages again, for example after new comments::
@@ -75,6 +76,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -105,12 +107,16 @@ __all__ = [
 ]
 
 _INDEX = "README.md"
+_COMMENTS = "COMMENTS.md"
 _COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
 # recipe_support.ask_report(recorder, label, question, ...)
 _HELPERS: Final[Mapping[str, int]] = {"ask_report": 1}
 
 _LABEL = re.compile(r"Q\d+")
 _CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+# A comment as ``_comment_cell`` writes it. It can begin with a word such as
+# "TODO:". Asterisks of a reviewer or a question are escaped.
+_COMMENT = re.compile(r"\*\*[\w\\-]+( \(STALE\))?:\*\* (?:([A-Z]+):)?")
 
 _FACT_ROWS = (("intent", "Intent"), ("tool", "Tool"), ("model", "Model"),
               ("finish", "Finish"), ("sources", "Cited sources"))
@@ -652,6 +658,77 @@ def _comment_cell(reviews: dict, key: str, target: Target | None) -> str:
         label = _comment_text(username) + (" (STALE)" if stale else "")
         lines.append(f"**{label}:** {_comment_text(record['text'])}")
     return "<br>".join(lines) or "—"
+
+
+def _anchor(heading: str) -> str:
+    """Return the fragment that leads to a heading, as GitHub makes it.
+
+    Parameters
+    ----------
+    heading: str
+        Text of a Markdown heading.
+
+    Returns
+    -------
+    str
+        Such as ``turn-3--q03`` for ``Turn 3 · Q03``.
+
+    """
+
+    return re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-")
+
+
+def _comment_row(page: str, title: str, question: str, comment: str,
+                 status: str) -> str:
+    """Write one row of the overview of all comments.
+
+    Parameters
+    ----------
+    page: str
+        File name of the experiment's page.
+    title: str
+        Turn title, which is the heading on that page.
+    question: str
+        Question that the comment belongs to.
+    comment: str
+        Cell from ``_comment_cell``.
+    status: str
+        What the replay made of the answer.
+
+    Returns
+    -------
+    str
+        Table row with a link to the heading.
+
+    """
+
+    return (f"| [{title}]({page}#{_anchor(title)}): "
+            f"{_comment_text(_shorten(question))} | {comment} | {status} |")
+
+
+def _comment_counts(text: str) -> str:
+    """Count comments by the word that they begin with.
+
+    Parameters
+    ----------
+    text: str
+        Rows of the overview.
+
+    Returns
+    -------
+    str
+        Such as ``3 TODO, 1 CHECK, 1 other, 1 stale``. Without a word in
+        capital letters and a colon, a comment counts as other. Empty if
+        there are no comments.
+
+    """
+
+    found = _COMMENT.findall(text)
+    labels = Counter(label for _, label in found)
+    parts = [f"{labels[label]} {label or 'other'}"
+             for label in sorted(labels, reverse=True)]
+    stale = sum(bool(mark) for mark, _ in found)
+    return ", ".join([*parts, f"{stale} stale"] if stale else parts)
 
 
 def _marked_cells(first: str, second: str) -> tuple[str, str]:
@@ -1792,7 +1869,8 @@ def _workspace_links(original: Path, replay: Path | None, output: Path, *,
 
 def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                 suite: _Suite, *, current: dict | None = None,
-                comparison_data: dict | None = None) -> tuple[str, dict]:
+                comparison_data: dict | None = None,
+                ) -> tuple[str, dict, list[str]]:
     """Render an experiment's reference and replay side by side.
 
     Parameters
@@ -1812,8 +1890,9 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
 
     Returns
     -------
-    tuple[str, dict]
-        Complete Markdown page and its status counts.
+    tuple[str, dict, list[str]]
+        Complete Markdown page, its status counts, and its rows for the
+        overview of all comments.
 
     """
 
@@ -1838,6 +1917,10 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
     counts = {key: 0 for key in _STATUS_TEXT}
     counts.update(extra=0, facts=0, review=0, turns=len(ordered),
                   replayed=replay is not None)
+    page = f"{stem}.md"
+    overall = _comment_cell(reviews, "experiment", targets["experiment"])
+    commented = [f"| [The whole experiment]({page}) | {overall} | |"
+                 ] * (overall != "—")
     lines = [generated_marker(suite.script), "", f"# {stem}", ""]
     profile = _profile_line(original)
     if profile:
@@ -1899,12 +1982,16 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                               else ""),
             )
             findings = info.findings.get(at + 1, []) if info.numbered else []
+            comment = _comment_cell(reviews, comment_keys[at],
+                                    targets[comment_keys[at]])
             body, status, differing = _compare_turn(
                 turn, other, title(uuid), replay is not None, details,
-                findings, _comment_cell(reviews, comment_keys[at],
-                                        targets[comment_keys[at]]),
-                _replacement_note(turn, chat, title))
+                findings, comment, _replacement_note(turn, chat, title))
             sections += body
+            if comment != "—":
+                commented.append(_comment_row(
+                    page, title(uuid), turn["question"], comment,
+                    _STATUS_TEXT[status]))
             counts[status] += 1
             counts["facts"] += bool(differing)
             counts["review"] += bool(findings)
@@ -1940,9 +2027,12 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
         for key in historical:
             record = next(comments[key] for comments in reviews.values()
                           if key in comments)
-            sections += [f"**{record['question_id']} (saved):** "
-                         + _comment_text(record["question"]), "",
-                         _comment_cell(reviews, key, None), ""]
+            question = _comment_text(record["question"])
+            comment = _comment_cell(reviews, key, None)
+            sections += [f"**{record['question_id']} (saved):** {question}",
+                         "", comment, ""]
+            commented.append(f"| {record['question_id']} (saved): "
+                             f"{question} | {comment} | |")
     turns = f"{len(ordered)} turn{'s' if len(ordered) != 1 else ''}"
     if replay is None:
         summary = (f"{turns} · No replay yet: the reference execution is "
@@ -1969,15 +2059,14 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                   "retrieval, coverage, source versions, tool results and "
                   "generation settings; any that differ are named in the "
                   "turn's status.", ""]
-    lines += ["## Experiment-level user comments", "",
-              _comment_cell(reviews, "experiment", targets["experiment"]),
-              ""]
+    lines += ["## Experiment-level user comments", "", overall, ""]
     if overview:
         lines += ["| Turn | Status | Question |", "| --- | --- | --- |",
                   *overview, ""]
     else:
         lines += ["*No saved conversations.*", ""]
-    return "\n".join(lines + sections).rstrip("\n") + "\n", counts
+    text = "\n".join(lines + sections).rstrip("\n") + "\n"
+    return text, counts, commented
 
 
 def render_transcript(
@@ -2028,13 +2117,16 @@ def render_transcript(
                        None if replay is None else Path(replay), suite)[0]
 
 
-def _index(rows: Sequence[tuple[str, dict]], suite: _Suite) -> str:
+def _index(rows: Sequence[tuple[str, dict]], comments: Mapping[str, str],
+           suite: _Suite) -> str:
     """Render the index of the transcripts.
 
     Parameters
     ----------
     rows: Sequence[tuple[str, dict]]
         Experiment stem and the status counts of its transcript.
+    comments: Mapping[str, str]
+        Sections of the overview of all comments, by experiment stem.
     suite: _Suite
         The suite's choices.
 
@@ -2047,14 +2139,17 @@ def _index(rows: Sequence[tuple[str, dict]], suite: _Suite) -> str:
 
     text = ("Each page shows the reference execution of an experiment "
             "beside its repeat (replay) execution, turn by turn.")
+    if comments:
+        text += (f" [{_COMMENTS}]({_COMMENTS}) lists all comments of the "
+                 "reviewers.")
     if suite.command:
         text += (f" Regenerate with `{suite.command}`; review changes "
                  f"with `git diff {suite.output.name}/`.")
     lines = [generated_marker(suite.script), "", "# Transcripts", "",
              text, "",
              "| Experiment | Turns | Same | Different | Not matched "
-             "| Other facts differ |",
-             "| --- | ---: | ---: | ---: | ---: | ---: |"]
+             "| Other facts differ | Comments |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | --- |"]
     for stem, c in rows:
         if c["replayed"]:
             unmatched = c["question"] + c["missing"] + c["extra"]
@@ -2062,8 +2157,60 @@ def _index(rows: Sequence[tuple[str, dict]], suite: _Suite) -> str:
                      f"| {c['facts']}")
         else:
             cells = "no replay | | |"
-        lines.append(f"| [{stem}]({stem}.md) | {c['turns']} | {cells} |")
+        written = ""
+        if stem in comments:
+            written = (f" [{_comment_counts(comments[stem])}]"
+                       f"({_COMMENTS}#{_anchor(stem)})")
+        lines.append(f"| [{stem}]({stem}.md) | {c['turns']} | {cells} "
+                     f"|{written} |")
     return "\n".join(lines) + "\n"
+
+
+def _comments_page(comments: Mapping[str, str], suite: _Suite) -> str:
+    """Render the overview of all comments.
+
+    Parameters
+    ----------
+    comments: Mapping[str, str]
+        Its sections, by experiment stem; at least one.
+    suite: _Suite
+        The suite's choices.
+
+    Returns
+    -------
+    str
+        Markdown page ending in a newline.
+
+    """
+
+    lines = [generated_marker(suite.script), "", "# Comments", "",
+             f"[All transcripts]({_INDEX})", "",
+             _comment_counts("\n".join(comments.values()))
+             + ". A stale comment was written for an answer that has changed "
+             "since. *Replay* says whether the last repeat execution gave "
+             "the same answer as the reference.", ""]
+    for stem, section in sorted(comments.items()):
+        lines += [f"## {stem}", "", section, ""]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _saved_comments(page: str) -> dict[str, str]:
+    """Read the sections of a saved overview.
+
+    Parameters
+    ----------
+    page: str
+        Text from ``_comments_page``.
+
+    Returns
+    -------
+    dict[str, str]
+        The sections by experiment stem.
+
+    """
+
+    return {stem: section.strip("\n") for stem, _, section in (
+        part.partition("\n") for part in page.split("\n## ")[1:])}
 
 
 def _merged_index(index: str, old: str, selected: set[str],
@@ -2169,9 +2316,9 @@ def export_transcripts(
         Folder with the reviewers' comments. Defaults to None, for
         ``comments`` beside the folder of the workspaces.
     stems: Iterable[str] | None, optional
-        Experiments to export. The index keeps its other entries. Defaults to
-        None, for all of them; then generated pages whose reference no longer
-        exists are removed.
+        Experiments to export. The index and the overview of the comments
+        keep their other entries. Defaults to None, for all of them; then
+        generated pages whose reference no longer exists are removed.
     check: bool, optional
         Only report what is out of date; write nothing. Defaults to False.
     results: Iterable[dict] | None, optional
@@ -2216,7 +2363,7 @@ def export_transcripts(
         for row in results
     }
     expected: dict[Path, str] = {}
-    rows, failed = [], set()
+    rows, failed, commented = [], set(), {}
     for stem, original in references(workspaces).items():
         if not original.is_dir() or (
                 selected is not None and stem not in selected):
@@ -2228,7 +2375,7 @@ def export_transcripts(
         if current is not None and current.get("snapshot") == "saved":
             data = None
         try:
-            text, counts = _transcript(
+            text, counts, comment_rows = _transcript(
                 original, files.recipe,
                 files.replay if _shows_replay(current)
                 and files.replay.is_dir() else None,
@@ -2241,21 +2388,36 @@ def export_transcripts(
             failed.add(stem)
             continue
         rows.append((stem, counts))
+        if comment_rows:
+            commented[stem] = "\n".join([
+                "| Question | Comment | Replay |", "| --- | --- | --- |",
+                *comment_rows])
         expected[suite.output / f"{stem}.md"] = text
-    index, saved_index = _index(rows, suite), suite.output / _INDEX
+    marker = generated_marker(suite.script)
+    overview, saved = suite.output / _COMMENTS, {}
+    if selected is not None and overview.is_file():
+        page = overview.read_text(encoding="utf-8")
+        saved = _saved_comments(page) if page.startswith(marker) else {}
+        commented.update((stem, section) for stem, section in saved.items()
+                         if stem not in selected or stem in failed)
+    index = _index(rows, commented, suite)
+    saved_index = suite.output / _INDEX
     if selected is not None and saved_index.is_file():
         index = _merged_index(index, saved_index.read_text(encoding="utf-8"),
                               selected, failed)
     expected[saved_index] = index
+    if commented:
+        expected[overview] = _comments_page(commented, suite)
     changed = [path for path, text in expected.items()
                if not path.is_file()
                or path.read_text(encoding="utf-8") != text]
     stale = []
     if selected is None and suite.output.is_dir():
-        marker = generated_marker(suite.script)
         stale = [path for path in sorted(suite.output.glob("*.md"))
                  if path not in expected
                  and path.read_text(encoding="utf-8").startswith(marker)]
+    elif saved and not commented:
+        stale = [overview]
     if not check:
         suite.output.mkdir(exist_ok=True)
         for path in changed:

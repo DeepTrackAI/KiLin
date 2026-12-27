@@ -1025,7 +1025,7 @@ is a small complete suite that you can copy.
 | `run_all.ipynb` | Your settings, and a few calls | You |
 | `workspaces/<name>_original/`, `<name>_reference.json` | The reference and its receipt | The first run |
 | `workspaces/<name>_replay/`, `_comparison.*`, `_analysis.md` | The last replay, and what is different | Every run |
-| `transcripts/` | Both, side by side, for people to read | Every run |
+| `transcripts/` | Both, side by side, for people to read, and a list of all comments | Every run |
 | `comments/` | What reviewers think of the answers | [The form](#reviewers-comments) |
 | `_run_bundles/` | One zip for each run | Every run |
 
@@ -1268,6 +1268,13 @@ it was written for. If that answer changes, the comment is shown as stale until
 the reviewer edits or reconfirms it. If the question is gone, it moves to the
 historical comments. A new replay changes neither. `save_review` refuses to
 overwrite a file that changed since it was loaded.
+
+`transcripts/COMMENTS.md` lists the comments of all experiments, to keep track of what
+has to improve. Each one has a link to its question and says whether the last replay
+gave the same answer. The index of the transcripts links to it, and counts the comments
+of each experiment by the word that they begin with, such as `TODO:` or `CHECK:`. Any
+word in capital letters works, if a colon follows. The list is written together with the
+transcripts, also when the form saves, as soon as there is a comment.
 
 ### Which code ran
 

@@ -142,6 +142,7 @@ class TranscriptRepository(unittest.TestCase):
         self.recipe = self.workspaces / f"{STEM}_generator.ipynb"
         self.page = self.root / "transcripts" / f"{STEM}.md"
         self.index = self.page.with_name("README.md")
+        self.overview = self.page.with_name("COMMENTS.md")
         (self.original / "indexes").mkdir(parents=True)
         (self.original / "profile.ini").write_text(PROFILE, encoding="utf-8")
         store = ConversationStore(self.original)
