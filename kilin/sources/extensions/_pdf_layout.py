@@ -13,6 +13,10 @@ Key Features
 
     Everything that depends on how a PDF is read stands here once.
 
+- **All signs that the PDF standard gives**
+
+    Also those that a PDF leaves to the file of a font.
+
 - **A fixed order**
 
     A page gives its text boxes in the same order in every reading.
@@ -37,20 +41,40 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from io import BytesIO
 from itertools import count
 from pathlib import Path
+import re
+from typing import Final
 
 from pdfminer import layout as _pdfminer_layout
-from pdfminer.high_level import extract_pages
+from pdfminer.converter import PDFPageAggregator
+from pdfminer.encodingdb import EncodingDB, name2unicode
 from pdfminer.layout import (
     LAParams, LTContainer, LTItem, LTPage, LTText, LTTextBox,
 )
+from pdfminer.pdffont import PDFFont, PDFSimpleFont
+from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+from pdfminer.pdfpage import PDFPage
+from pdfminer.pdftypes import (
+    dict_value, list_value, resolve1, stream_value,
+)
+from pdfminer.psparser import PSLiteral, literal_name
 
 __all__ = ["page_text", "read_pages"]
 
 _BOX_NUMBERS = count()
+# Numbers that the encoding of Windows does not use. They show a bullet (ISO
+# 32000-1, annex D.2).
+_BULLETS: Final[tuple[int, ...]] = (127, 129, 141, 143, 144, 157)
+# The encoding in the file of a font: a usual one, or a name for each number.
+_STANDARD_IN_FILE: Final[re.Pattern[bytes]] = re.compile(
+    rb"/Encoding\s+StandardEncoding\s+def"
+)
+_NAME_IN_FILE: Final[re.Pattern[bytes]] = re.compile(
+    rb"dup\s+(\d+)\s*/([^\s/]+)\s+put"
+)
 
 
 def _box_number(box: object) -> int:
@@ -85,6 +109,111 @@ def _box_number(box: object) -> int:
 _pdfminer_layout.id = _box_number
 
 
+class _Fonts(PDFResourceManager):
+    """Give the characters of the fonts in a PDF their signs."""
+
+    def get_font(
+        self, objid: object, spec: Mapping[str, object],
+    ) -> PDFFont:
+        """Return a font with all signs that the PDF standard gives it.
+
+        Parameters
+        ----------
+        objid: object
+            Number of the font in the PDF, or None.
+        spec: Mapping[str, object]
+            What the PDF says about the font.
+
+        Returns
+        -------
+        PDFFont
+            The font.
+
+        """
+
+        new = objid not in self._cached_fonts
+        font = super().get_font(objid, spec)
+        if new and isinstance(font, PDFSimpleFont):
+            names, signs = _encoding(spec)
+            font.cid2unicode = font.cid2unicode | signs | {
+                number: sign for number, name in names.items()
+                if (sign := _known_name(name)) is not None
+            }
+        return font
+
+
+def _encoding(
+    spec: Mapping[str, object],
+) -> tuple[dict[int, str], Mapping[int, str]]:
+    """Read which characters a font has at which numbers.
+
+    Parameters
+    ----------
+    spec: Mapping[str, object]
+        What the PDF says about the font.
+
+    Returns
+    -------
+    tuple[dict[int, str], Mapping[int, str]]
+        The names of its characters, and the signs of those without a name.
+        Both are empty if the PDF leaves the encoding to the reader.
+
+    Notes
+    -----
+    A PDF names a usual encoding, or differences from one. If it does not say
+    from which, the encoding in the file of the font holds (ISO 32000-1,
+    9.6.6). ``pdfminer.six`` then takes the standard encoding, and without
+    differences it only reads the names in the file that Adobe's list has.
+
+    """
+
+    encoding, differences = resolve1(spec.get("Encoding")), []
+    if isinstance(encoding, dict):
+        differences = list_value(encoding.get("Differences"))
+        encoding = resolve1(encoding.get("BaseEncoding"))
+    names, signs = {}, {}
+    if encoding is not None:
+        signs = EncodingDB.get_encoding(literal_name(encoding))
+        if literal_name(encoding) == "WinAnsiEncoding":
+            signs = dict.fromkeys(_BULLETS, "•") | signs
+    else:
+        descriptor = dict_value(spec.get("FontDescriptor"))
+        data = stream_value(descriptor.get("FontFile")).get_data()
+        if _STANDARD_IN_FILE.search(data):
+            signs = EncodingDB.std2unicode
+        for number, name in _NAME_IN_FILE.findall(data):
+            names[int(number)] = name.decode("latin-1")
+    number = 0
+    for item in differences:
+        if isinstance(item, int):
+            number = item
+        elif isinstance(item, PSLiteral):
+            names[number] = literal_name(item)
+            number += 1
+    return names, signs
+
+
+def _known_name(name: str) -> str | None:
+    """Return the sign that Adobe's list has for a name.
+
+    Parameters
+    ----------
+    name: str
+        Name of a character in a PDF.
+
+    Returns
+    -------
+    str | None
+        The sign, or None if the list does not have the name.
+
+    """
+
+    try:
+        return name2unicode(name)
+    except (KeyError, ValueError):
+        return None
+
+
 def read_pages(file: Path | str | bytes) -> Iterator[LTPage]:
     """Read the pages of a PDF one after the other.
 
@@ -106,10 +235,15 @@ def read_pages(file: Path | str | bytes) -> Iterator[LTPage]:
 
     """
 
-    yield from extract_pages(
-        BytesIO(file) if isinstance(file, bytes) else file,
-        laparams=LAParams(),
-    )
+    with BytesIO(file) if isinstance(file, bytes) else open(
+        file, "rb"
+    ) as stream:
+        fonts = _Fonts()
+        device = PDFPageAggregator(fonts, laparams=LAParams())
+        interpreter = PDFPageInterpreter(fonts, device)
+        for page in PDFPage.get_pages(stream):
+            interpreter.process_page(page)
+            yield device.get_result()
 
 
 def page_text(page: LTPage) -> str:

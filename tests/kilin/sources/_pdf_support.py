@@ -23,12 +23,19 @@ class Font:
         Names of single characters by their code. Defaults to none.
     unicode: Mapping[int, str], optional
         What the PDF says that a code means. Defaults to nothing.
+    encoding: str | None, optional
+        The signs of all other codes. None leaves them to the font. Defaults
+        to ``"WinAnsiEncoding"``.
+    file: bytes, optional
+        Beginning of the file of the font. Defaults to none.
 
     """
 
     name: str = "Helvetica"
     names: Mapping[int, str] = field(default_factory=dict)
     unicode: Mapping[int, str] = field(default_factory=dict)
+    encoding: str | None = "WinAnsiEncoding"
+    file: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -39,8 +46,8 @@ class Page:
     ----------
     words: Sequence[tuple], optional
         Words, ``(x, y, text)`` or ``(x, y, text, size, font)`` with the
-        number of the font. The size is 10 if it is left out. Defaults to
-        none.
+        number of the font. The size is 10 if it is left out. A text can be
+        the codes themselves, as bytes. Defaults to none.
     shapes: Sequence[tuple], optional
         Lines, ``(x0, y0, x1, y1)``, and shaded areas, ``(x0, y0, x1, y1,
         gray)``. Defaults to none.
@@ -119,9 +126,9 @@ def _drawn(page: Page) -> bytes:
             parts.append(f"{x0} {y0} m {x1} {y1} l S")
     for x, y, text, *more in page.words:
         size, font = (*more, *(10, 0)[len(more):])
+        codes = text.encode("cp1252") if isinstance(text, str) else text
         parts.append(
-            f"BT /F{font} {size} Tf {x} {y} Td"
-            f" <{text.encode('cp1252').hex()}> Tj ET"
+            f"BT /F{font} {size} Tf {x} {y} Td <{codes.hex()}> Tj ET"
         )
     return "\n".join(parts).encode()
 
@@ -146,16 +153,22 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
     objects = {}
     text = f"<</Type/Font/Subtype/Type1/BaseFont/{font.name}"
     names = "".join(f" {code}/{name}" for code, name in font.names.items())
-    text += "/Encoding<</Type/Encoding/BaseEncoding/WinAnsiEncoding"
-    text += f"/Differences[{names}]>>"
+    if names or font.encoding:
+        base = f"/BaseEncoding/{font.encoding}" if font.encoding else ""
+        text += f"/Encoding<</Type/Encoding{base}/Differences[{names}]>>"
     if font.name != "Helvetica":
         # A reader only knows the widths of a few fonts by itself.
         text += f"/FirstChar 0/LastChar 255/Widths[{'500 ' * 256}]"
         text += f"/FontDescriptor {number + 1} 0 R"
+        file = f"/FontFile {number + 3} 0 R" if font.file else ""
         objects[number + 1] = (
-            f"<</Type/FontDescriptor/FontName/{font.name}/Flags 4"
+            f"<</Type/FontDescriptor/FontName/{font.name}/Flags 4{file}"
             "/Ascent 750/Descent -250/ItalicAngle 0/FontBBox[0 -250 500 750]>>"
         ).encode()
+        if font.file:
+            objects[number + 3] = _stream(
+                font.file, f"/Length1 {len(font.file)}",
+            )
     if font.unicode:
         text += f"/ToUnicode {number + 2} 0 R"
         pairs = "".join(
@@ -171,13 +184,15 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
     return objects
 
 
-def _stream(content: bytes) -> bytes:
+def _stream(content: bytes, more: str = "") -> bytes:
     """Write an object that holds content.
 
     Parameters
     ----------
     content: bytes
-        The commands of a page, or a table of characters.
+        The commands of a page, a table of characters, or a font.
+    more: str, optional
+        What else to say about it. Defaults to nothing.
 
     Returns
     -------
@@ -186,4 +201,6 @@ def _stream(content: bytes) -> bytes:
 
     """
 
-    return b"<</Length %d>>stream\n%b\nendstream" % (len(content), content)
+    return b"<</Length %d%b>>stream\n%b\nendstream" % (
+        len(content), more.encode(), content,
+    )

@@ -12,7 +12,7 @@ import random
 from tempfile import TemporaryDirectory
 import unittest
 
-from tests.kilin.sources._pdf_support import Page, make_pdf
+from tests.kilin.sources._pdf_support import Font, Page, make_pdf
 from tests.kilin.sources._support import fixture_path
 
 try:
@@ -77,6 +77,51 @@ class TestReadPages(unittest.TestCase):
         orders = [read(random.Random(seed)) for seed in range(40)]
         self.assertEqual(sorted(orders[0]), list(range(9)))
         self.assertEqual(orders, orders[:1] * 40)
+
+
+def _read(text: bytes, font: Font) -> str:
+    """Return what is read from a page with a line in a font."""
+
+    page = Page([(72, 700, text, 10, 0)])
+    [page] = _pdf_layout.read_pages(make_pdf(page, fonts=[font]))
+    return _pdf_layout.page_text(page).rstrip("\n")
+
+
+@unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
+class TestEncoding(unittest.TestCase):
+
+    def test_encoding_in_the_file_of_a_font_counts(self) -> None:
+        """Read the signs that a PDF only gives in the file of a font."""
+
+        names = (b"dup 1 /minus put\ndup 65 /less put\ndup 66/greater put\n")
+        for encoding, expected in (
+            (b"StandardEncoding def", "– A ﬁ"),
+            (b"256 array\n" + names + b"readonly def", "− < (cid:174)"),
+        ):
+            file = (b"%!PS-AdobeFont-1.0: Journal\n/Encoding " + encoding
+                    + b"\ncurrentfile eexec\n\x01/Encoding")
+            text = b"\1 A \256" if names in file else b"\261 A \256"
+            with self.subTest(encoding=encoding):
+                font = Font("ABCDEF+Journal", encoding=None, file=file)
+                self.assertEqual(
+                    _read(text, font).replace("(cid:32)", " "), expected
+                )
+        with self.subTest("differences from it"):
+            font = Font(
+                "ABCDEF+Journal", {66: "plusminus"}, encoding=None, file=file,
+            )
+            self.assertEqual(_read(b"\1AB", font), "−<±")
+
+    def test_unused_numbers_of_windows_show_a_bullet(self) -> None:
+        for font, expected in (
+            (Font(), "• First • Second"),
+            (Font(names={129: "arrowright"}), "→ First • Second"),
+            (Font(encoding="MacRomanEncoding"), "Å First (cid:127) Second"),
+        ):
+            with self.subTest(font=font):
+                self.assertEqual(
+                    _read(b"\201 First \177 Second", font), expected
+                )
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")

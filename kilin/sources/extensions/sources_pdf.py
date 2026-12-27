@@ -90,7 +90,7 @@ __all__ = [
 PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
 # projects that read PDFs, because their extracted text changes.
-PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
+PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v2"
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 
 
