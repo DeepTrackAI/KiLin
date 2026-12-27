@@ -1,8 +1,8 @@
 """Choose a single current documentary operand without guessing.
 
-Use the shared typed resolver before asking the user to select among
-eligible alternatives. Only an unambiguous or explicitly confirmed
-operand authorizes the subsequent reading operation.
+A tool that reads one document needs to know which. A document that the
+question names is taken; otherwise the user chooses. Only a document that is
+unambiguous or that the user confirmed is read.
 
 When nothing names or points back to a document, the user chooses from at
 most four eligible files, the likeliest first, each with why it is offered:
@@ -22,13 +22,11 @@ Key Features
 Module Structure
 ----------------
 - ``choose_document``: select one source or return a clarification.
-- ``earlier_file``: resolve the linked documentary antecedent.
-- ``document_scope``: return a typed documentary resolution.
 
 Examples
 --------
->>> from kilin.tools._shared.choose_document import document_scope
->>> callable(document_scope)
+>>> from kilin.tools._shared.choose_document import choose_document
+>>> callable(choose_document)
 True
 
 """
@@ -36,37 +34,31 @@ True
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from kilin._document_resolution import (
-    DocumentResolution, _antecedent, resolve_documents,
-)
+from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import dominant_path
-from kilin.source_views import SourcePolicy
-from kilin.tools._shared.search_sources import (
-    discover_documents, record_resolution,
-)
 from kilin.source_eligibility import (
     bibliography_lookup, document_candidate,
 )
+from kilin.source_views import SourcePolicy
 from kilin.tools._contract import (
-    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+    ToolContext, ToolRequest, require_source_services,
 )
 from kilin.tools._shared.planning import ask_choice
+from kilin.tools._shared.search_sources import (
+    discover_documents, record_resolution,
+)
 
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 if TYPE_CHECKING:
     from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 
-__all__ = [
-    "choose_document",
-    "document_scope",
-    "earlier_file",
-]
+__all__ = ["choose_document"]
 
 # Most files offered in a choice list. The list is ranked, so the likeliest
 # files are shown; any other file can still be named in the question.
@@ -80,13 +72,11 @@ def choose_document(
     question: str,
     example: str,
     prefer: tuple[str, ...] = (),
-    avoid: frozenset[Path] = frozenset(),
     paper_only: bool = False,
-    services: ToolSourceServices | None = None,
     allow_unindexed: bool = False,
     policy: SourcePolicy | None = None,
     decision: DocumentResolution | None = None,
-) -> tuple[Path, str, bool] | str:
+) -> tuple[Path, str] | str:
     """Choose one indexed source file for a request.
 
     Parameters
@@ -104,28 +94,23 @@ def choose_document(
     prefer: tuple[str, ...], optional
         File suffixes preferred as the best match and offered first among
         the other files, such as ``(".pdf",)``. Defaults to ``()``.
-    avoid: frozenset[pathlib.Path], optional
-        Files not to choose or offer unless the question names them, such
-        as the papers already discussed when the user asks for "another
-        paper". Defaults to an empty set.
     paper_only: bool, optional
         Require independent documents even for an explicit bibliography
         operand. Defaults to False (explicit file lookup is permitted).
-    services: ToolSourceServices | None, optional
-        Bound target view and ranking service. Defaults to None for
-        existing physical-document consumers.
     allow_unindexed: bool, optional
-        Include eligible anchors without indexed passages for group reading.
+        Whether a file without indexed text can be chosen, because files
+        that are linked to it may have some. Defaults to ``False``.
     policy: SourcePolicy | None, optional
-        Accepted role and purpose restrictions.
+        The files that the tool may choose. Defaults to papers, or to all
+        files when the question asks for a bibliography.
     decision: DocumentResolution | None, optional
-        Previously resolved operands for this operation.
+        What the question names, if the tool has determined it already.
 
     Returns
     -------
-    tuple[pathlib.Path, str, bool] | str
-        The file, reason and False (selection is never a guess), or a
-        clarification when no precise operand was selected.
+    tuple[pathlib.Path, str] | str
+        The file and why it was chosen, or a clarification when no precise
+        operand was selected.
 
     """
 
@@ -133,21 +118,13 @@ def choose_document(
         purpose="lookup" if bibliography_lookup(request.question)
         and not paper_only else "document",
     )
-    if (services is not None or getattr(context, "source_view", None)
-            or getattr(context, "source_discovery", None)):
-        view, known, cards = discover_documents(context, policy, services)
-        selected = view.operation.inventory.selected
-        sources = list(view.targets)
-        if not allow_unindexed:
-            indexed = {item.path for item in view.operation.inventory.files
-                       if item.indexed}
-            sources = [path for path in sources if path in indexed]
-    else:
-        selected = known = tuple(dict.fromkeys(
-            chunk.path for chunk in context.chunks
-        ))
-        sources = list(selected)
-        cards = {}
+    view, known, cards = discover_documents(context, policy)
+    selected = view.operation.inventory.selected
+    sources = list(view.targets)
+    if not allow_unindexed:
+        indexed = {item.path for item in view.operation.inventory.files
+                   if item.indexed}
+        sources = [path for path in sources if path in indexed]
     if paper_only or policy.purpose == "document":
         sources = [path for path in sources if document_candidate(path)]
     resolution = decision or resolve_documents(
@@ -161,11 +138,10 @@ def choose_document(
         return _TEXTS.NO_PAPER
     if resolution.status == "restricted" and len(resolution.paths) == 1:
         record_resolution(context, resolution)
-        return resolution.paths[0], resolution.reason, False
+        return resolution.paths[0], resolution.reason
     ranked = resolution.status == "project"
     if ranked:
-        eligible = [path for path in sources if path not in avoid]
-        eligible.sort(key=lambda path: (
+        eligible = sorted(sources, key=lambda path: (
             path.suffix.lower() not in prefer, path.as_posix().casefold(),
         ))
         options = [(path, "in this project") for path in eligible]
@@ -188,11 +164,11 @@ def choose_document(
         record_resolution(context, DocumentResolution(
             "restricted", (path,), "only eligible document",
         ))
-        return path, "only eligible document", False
+        return path, "only eligible document"
     if ranked:
         options = _ranked_options(
             request, context, eligible, prefer,
-            _ranking(context, policy, services),
+            require_source_services(context, policy).rank,
         )
 
     # Ask rather than choosing an arbitrary document by passage dominance:
@@ -209,7 +185,7 @@ def choose_document(
             record_resolution(context, DocumentResolution(
                 "restricted", (path,), reason,
             ))
-            return path, reason, False
+            return path, reason
     negative = DocumentResolution(
         "ambiguous", tuple(path for path, _ in options),
         _TEXTS.NONE_CHOSEN,
@@ -222,45 +198,10 @@ def choose_document(
             f"{_TEXTS.FOR_EXAMPLE.format(example=example)}")
 
 
-def _ranking(
-    context: ToolContext, policy: SourcePolicy,
-    services: ToolSourceServices | None,
-) -> Callable[[str], list[HybridResult]] | None:
-    """Return the ranking service for a choice list.
-
-    Scoped hosts rank within the operation's view, bound only now that a
-    list is needed. A host with only the physical inventory ranks every
-    chunk; the caller keeps only eligible files.
-
-    Parameters
-    ----------
-    context: ToolContext
-        KíLín's services.
-    policy: SourcePolicy
-        Accepted role and purpose restrictions of the operation.
-    services: ToolSourceServices | None
-        Services already bound by the caller, if any.
-
-    Returns
-    -------
-    callable | None
-        ``rank(text)``, or None when a scoped host offers no source view:
-        the list is then not ranked.
-
-    """
-    if services is not None:
-        return services.rank
-    if callable(getattr(context, "source_view", None)):
-        return require_source_services(context, policy).rank
-    if getattr(context, "source_discovery", None) is not None:
-        return None
-    return getattr(context, "rank", None)
-
-
 def _ranked_options(
     request: ToolRequest, context: ToolContext, eligible: list[Path],
     prefer: tuple[str, ...],
-    rank: Callable[[str], list[HybridResult]] | None,
+    rank: Callable[[str], list[HybridResult]],
 ) -> list[tuple[Path, str]]:
     """Return at most four eligible files, the likeliest first.
 
@@ -274,8 +215,8 @@ def _ranked_options(
         Files that may be offered, preferred types first, then by path.
     prefer: tuple[str, ...]
         Preferred file suffixes.
-    rank: callable | None
-        Ranking service, or None to offer files without ranking.
+    rank: Callable[[str], list[HybridResult]]
+        Ranks the passages that may be read for the question.
 
     Returns
     -------
@@ -284,13 +225,14 @@ def _ranked_options(
         the question", "matches the question" or "in this project".
 
     """
+
     known = set(eligible)
     candidates: list[tuple[Path, str]] = []
     for turn in request.earlier:
         counts = Counter(path for path in turn.paths if path in known)
         candidates += [(path, f"used in turn {turn.number}")
                        for path, _ in counts.most_common(2)]
-    top = [result for result in (rank(request.text) if rank else ())
+    top = [result for result in rank(request.text)
            if result.chunk.path in known][:context.retrieval_count]
     preferred = [path for path in eligible if path.suffix.lower() in prefer]
     best = dominant_path(top, preferred or None) or dominant_path(top)
@@ -304,70 +246,3 @@ def _ranked_options(
     for path, why in candidates:
         options.setdefault(path, why)
     return list(options.items())[:_MAX_CHOICES]
-
-
-def earlier_file(
-    request: ToolRequest, sources: list[Path], known: set[Path],
-    *, authors: bool = True,
-) -> tuple[Path, str] | None:
-    """Return the file the newest earlier turn names or clearly discusses.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        The question, with the earlier turns it points back to.
-    sources: list[pathlib.Path]
-        Indexed files.
-    known: set[pathlib.Path]
-        The same files, as a set.
-    authors: bool, optional
-        Allow author-prefix inference in earlier questions. Defaults to
-        ``True``. Explicit filenames and evidence-based focus are
-        considered independently of this setting.
-
-    Returns
-    -------
-    tuple[pathlib.Path, str] | None
-        The file and why, or None when no earlier turn settles one.
-
-    """
-
-    decision = _antecedent(request, sources, {}, authors)
-    if decision.resolved and decision.paths[0] in known:
-        return decision.paths[0], decision.reason
-    return None
-
-
-def document_scope(
-    request: ToolRequest,
-    ask_router: Callable[[str, str, int], str],
-    sources: list[Path],
-    cards: Mapping[Path, Mapping[str, str]] | None = None,
-    *, authors: bool = True,
-) -> DocumentResolution:
-    """Return a typed decision for the original documentary request.
-
-    Parameters
-    ----------
-    request: ToolRequest
-        Original request and eligible earlier turns.
-    ask_router: callable
-        Existing router fallback for ambiguous topical follow-ups.
-    sources: list[pathlib.Path]
-        Source identities considered by this caller.
-    cards: mapping | None, optional
-        Accepted identifying metadata.
-    authors: bool, optional
-        Permit author-prefix inference for documentary requests.
-
-    Returns
-    -------
-    DocumentResolution
-        Interpretation that distinguishes project-wide requests from
-        unsuccessful operand resolution.
-
-    """
-
-    return resolve_documents(
-        request, ask_router, sources, cards=cards, authors=authors,
-    )

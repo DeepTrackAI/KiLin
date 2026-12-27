@@ -29,7 +29,7 @@ Module Structure
 
 - ``load_model_call_settings``
 
-    Read and cache one tool's policy from its packaged configuration.
+    The policy of one tool, read from its packaged defaults.
 
 Examples
 --------
@@ -46,20 +46,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, TypeAlias
+from typing import Literal, TypeAlias, get_args
 
 from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_keys,
-    require_section,
-    require_string,
+    DefaultValues, load_tool_defaults, refuse_unread, require_section,
 )
 
 __all__ = [
     "ModelCallSettings",
     "ThinkingPolicy",
     "load_model_call_settings",
-    "load_optional_model_call_settings",
 ]
 
 ThinkingPolicy: TypeAlias = Literal["inherit", "on", "off"]
@@ -110,12 +106,12 @@ class ModelCallSettings:
 
 @lru_cache(maxsize=None)
 def load_model_call_settings(path: Path) -> ModelCallSettings:
-    """Load a tool's internal generation policy without repeated I/O.
+    """Return a tool's policy, inheriting when the tool declares none.
 
     Parameters
     ----------
     path: pathlib.Path
-        Path to the tool-owned ``defaults.json``.
+        Path to the tool-owned ``defaults.json``, which may be absent.
 
     Returns
     -------
@@ -126,43 +122,20 @@ def load_model_call_settings(path: Path) -> ModelCallSettings:
     Raises
     ------
     ValueError
-        If the section is missing or contains unknown keys or values.
+        If the file is invalid, or its section ``MODEL_CALLS`` holds anything
+        but a known policy under ``THINKING``.
     OSError
-        If the configuration cannot be read.
+        If the file cannot be read.
 
     """
 
-    where = f"{path.parent.name}.MODEL_CALLS"
-    data = require_section(load_tool_defaults(path), "MODEL_CALLS", where)
-    require_keys(data, {"THINKING"}, where)
-    return ModelCallSettings(thinking=require_string(data, "THINKING", where))
-
-
-@lru_cache(maxsize=None)
-def load_optional_model_call_settings(path: Path) -> ModelCallSettings:
-    """Resolve a tool policy, inheriting when no policy is declared.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Path to the tool-owned ``defaults.json``.
-
-    Returns
-    -------
-    ModelCallSettings
-        Validated declared policy, or the session-inheritance policy.
-
-    Raises
-    ------
-    ValueError
-        If a supplied defaults document or policy is invalid.
-    OSError
-        If a supplied defaults file cannot be read.
-
-    """
-
-    if not path.exists():
+    defaults = load_tool_defaults(path) if path.exists() else {}
+    if "MODEL_CALLS" not in defaults:
         return ModelCallSettings()
-    if "MODEL_CALLS" not in load_tool_defaults(path):
-        return ModelCallSettings()
-    return load_model_call_settings(path)
+    tool = path.parent.name
+    section = DefaultValues(
+        f"{tool}.MODEL_CALLS", require_section(defaults, "MODEL_CALLS", tool),
+    )
+    policy = section.choice("THINKING", get_args(ThinkingPolicy))
+    refuse_unread(section)
+    return ModelCallSettings(policy)

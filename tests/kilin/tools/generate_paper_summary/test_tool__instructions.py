@@ -35,7 +35,7 @@ STUDY = (
 
 
 class TestReportInstructions(unittest.TestCase):
-    """Follow 120 Q2's popular-science report of study_a.txt."""
+    """Write a popular-science report with the instructions of a project."""
 
     def setUp(self):
         """Use the shipped template and the literature instructions."""
@@ -52,7 +52,7 @@ class TestReportInstructions(unittest.TestCase):
             tool, "_choose_paper", return_value=GroupReading(
                 Path("study_a.txt"),
                 (chunk("1", STUDY, path="study_a.txt"),),
-                (Path("study_a.txt"),), (), "named", False,
+                (Path("study_a.txt"),), (), "named",
             ),
         ))
         self.notes.side_effect = take_notes

@@ -1,211 +1,133 @@
 """Validate the defaults owned by the batch_classify tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-MODEL_CALLS owns the internal thinking policy, independently of the GUI.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``MODEL_CALLS``
+- ``DEFAULT_...``
 
-    Validated policy for internal answering-model requests.
+    Values of ``SETTINGS``.
 
-- ``DEFAULT_*`` and internal constants
+- ``check_categories``
 
-    Validated settings and algorithm parameters.
+    The check of a list of categories, also used for the setting of a
+    project type.
+
+- The other names
+
+    Values of ``ESTIMATES``: how long the plan expects the work to take,
+    and how many missing labels are asked for together.
 
 Examples
 --------
 >>> from kilin.tools.batch_classify import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_BATCH_TOKENS > 0
 True
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Mapping
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_number,
-    require_section,
-    require_string,
-)
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
-)
+from kilin.tools import CONFIRMATION_CHOICES
+from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "MODEL_CALLS",
-    "DEFAULT_CASE_SENSITIVE",
-    "DEFAULT_WHOLE_WORDS",
-    "DEFAULT_CONTEXT_LINES",
-    "DEFAULT_MAX_LISTED",
-    "DEFAULT_CATEGORIES",
-    "DEFAULT_BATCH_TOKENS",
-    "DEFAULT_MAX_MODEL_CALLS",
-    "DEFAULT_CONFIRMATION",
-    "DEFAULT_LARGE_BATCHES",
-    "PROMPT_TOKENS_PER_SECOND",
-    "REPLY_TOKENS_PER_SECOND",
-    "REPLY_TOKENS_PER_ITEM",
-    "PROMPT_OVERHEAD_TOKENS",
-    "RETRY_GROUP",
+    "DEFAULT_BATCH_TOKENS", "DEFAULT_CASE_SENSITIVE", "DEFAULT_CATEGORIES",
+    "DEFAULT_CONFIRMATION", "DEFAULT_CONTEXT_LINES", "DEFAULT_LARGE_BATCHES",
+    "DEFAULT_MAX_LISTED", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_WHOLE_WORDS",
+    "PROMPT_OVERHEAD_TOKENS", "REPLY_TOKENS_PER_ITEM", "RETRY_GROUP", "SPEED",
+    "check_categories",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
-)
-require_keys(_DEFAULTS, {
-    "MODEL_CALLS",
-    "SETTINGS",
-    "ESTIMATES",
-}, "batch_classify")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "batch_classify"
-)
-require_keys(
-    _SETTINGS, {
-        "CASE_SENSITIVE",
-        "WHOLE_WORDS",
-        "CONTEXT_LINES",
-        "MAX_LISTED",
-        "CATEGORIES",
-        "BATCH_TOKENS",
-        "MAX_MODEL_CALLS",
-        "CONFIRMATION",
-        "LARGE_BATCHES",
-    }, "batch_classify.SETTINGS"
-)
-DEFAULT_CASE_SENSITIVE: Final[bool] = _SETTINGS["CASE_SENSITIVE"]
-if type(DEFAULT_CASE_SENSITIVE) is not bool:
-    raise ValueError("batch_classify.SETTINGS.CASE_SENSITIVE must be boolean.")
-DEFAULT_WHOLE_WORDS: Final[bool] = _SETTINGS["WHOLE_WORDS"]
-if type(DEFAULT_WHOLE_WORDS) is not bool:
-    raise ValueError("batch_classify.SETTINGS.WHOLE_WORDS must be boolean.")
-DEFAULT_CONTEXT_LINES: Final[int] = (
-    require_int(_SETTINGS, "CONTEXT_LINES", "batch_classify.SETTINGS", 0, 5)
-)
-DEFAULT_MAX_LISTED: Final[int] = (
-    require_int(_SETTINGS, "MAX_LISTED", "batch_classify.SETTINGS", 1, 1000)
-)
-_CATEGORIES = _SETTINGS["CATEGORIES"]
-if (
-    not isinstance(_CATEGORIES, list)
-    or len(_CATEGORIES) == 1
-    or len(_CATEGORIES) > 8
-    or not all(
-        isinstance(item, str) and 0 < len(item.strip()) <= 40
-        for item in _CATEGORIES
-    )
-    or len({item.strip().casefold() for item in _CATEGORIES})
-    != len(_CATEGORIES)
-):
-    raise ValueError(
-        "batch_classify.SETTINGS.CATEGORIES must contain 2-8 "
-        "distinct labels of at most 40 characters, or be empty."
-    )
-DEFAULT_CATEGORIES: Final[tuple[str, ...]] = tuple(
-    item.strip() for item in _CATEGORIES
-)
-DEFAULT_BATCH_TOKENS: Final[int] = (
-    require_int(
-        _SETTINGS,
-        "BATCH_TOKENS",
-        "batch_classify.SETTINGS",
-        500,
-        8000,
-    )
-)
-DEFAULT_MAX_MODEL_CALLS: Final[int] = (
-    require_int(
-        _SETTINGS,
-        "MAX_MODEL_CALLS",
-        "batch_classify.SETTINGS",
-        1,
-        200,
-    )
-)
-DEFAULT_CONFIRMATION: Final[str] = (
-    require_string(_SETTINGS, "CONFIRMATION", "batch_classify.SETTINGS")
-)
-if DEFAULT_CONFIRMATION not in ('always', 'when_large', 'never'):
-    raise ValueError("batch_classify.SETTINGS.CONFIRMATION is not supported.")
-DEFAULT_LARGE_BATCHES: Final[int] = (
-    require_int(_SETTINGS, "LARGE_BATCHES", "batch_classify.SETTINGS", 0, 100)
-)
-_ESTIMATES = require_section(
-    _DEFAULTS, "ESTIMATES", "batch_classify"
-)
-require_keys(
-    _ESTIMATES, {
-        "PROMPT_TOKENS_PER_SECOND",
-        "REPLY_TOKENS_PER_SECOND",
-        "REPLY_TOKENS_PER_ITEM",
-        "PROMPT_OVERHEAD_TOKENS",
-        "RETRY_GROUP",
-    }, "batch_classify.ESTIMATES"
-)
-PROMPT_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "PROMPT_TOKENS_PER_SECOND",
-        "batch_classify.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-REPLY_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "REPLY_TOKENS_PER_SECOND",
-        "batch_classify.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-REPLY_TOKENS_PER_ITEM: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "REPLY_TOKENS_PER_ITEM",
-        "batch_classify.ESTIMATES",
-        0,
-        100000,
-    )
-)
-PROMPT_OVERHEAD_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "PROMPT_OVERHEAD_TOKENS",
-        "batch_classify.ESTIMATES",
-        0,
-        100000,
-    )
-)
-RETRY_GROUP: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "RETRY_GROUP",
-        "batch_classify.ESTIMATES",
-        1,
-        10000,
-    )
-)
 
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
+def check_categories(
+    where: str, data: Mapping[str, object], name: str,
+    default: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Return the categories of a setting, or its default.
+
+    Parameters
+    ----------
+    where: str
+        Location for the error.
+    data: Mapping[str, object]
+        The settings.
+    name: str
+        Setting name.
+    default: tuple[str, ...], optional
+        Value when the setting is absent. Defaults to ``()``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The labels without surrounding spaces; ``()`` lets the tool choose
+        them from the question.
+
+    Raises
+    ------
+    ValueError
+        If the setting is not an empty list or 2-8 distinct labels of at
+        most 40 characters.
+
+    """
+
+    if name not in data:
+        return default
+    labels = data[name]
+    if (
+        not isinstance(labels, list)
+        or len(labels) == 1
+        or len(labels) > 8
+        or not all(
+            isinstance(label, str) and 0 < len(label.strip()) <= 40
+            for label in labels
+        )
+        or len({label.strip().casefold() for label in labels}) < len(labels)
+    ):
+        raise ValueError(
+            f"{where!r} {name} must be 2-8 distinct labels of at most 40 "
+            "characters, or empty."
+        )
+    return tuple(label.strip() for label in labels)
+
+
+_settings, _estimates = read_sections(__file__, "SETTINGS", "ESTIMATES")
+
+DEFAULT_CASE_SENSITIVE: Final = _settings.flag("CASE_SENSITIVE")
+DEFAULT_WHOLE_WORDS: Final = _settings.flag("WHOLE_WORDS")
+DEFAULT_CONTEXT_LINES: Final = _settings.integer("CONTEXT_LINES", 0, 5)
+DEFAULT_MAX_LISTED: Final = _settings.integer("MAX_LISTED", 1, 1000)
+DEFAULT_CATEGORIES: Final = _settings.checked("CATEGORIES", check_categories)
+DEFAULT_BATCH_TOKENS: Final = _settings.integer("BATCH_TOKENS", 500, 8000)
+DEFAULT_MAX_MODEL_CALLS: Final = _settings.integer("MAX_MODEL_CALLS", 1, 200)
+DEFAULT_CONFIRMATION: Final = _settings.choice(
+    "CONFIRMATION", CONFIRMATION_CHOICES
 )
+DEFAULT_LARGE_BATCHES: Final = _settings.integer("LARGE_BATCHES", 0, 100)
+
+SPEED: Final = read_speed(_estimates)
+REPLY_TOKENS_PER_ITEM: Final = _estimates.integer(
+    "REPLY_TOKENS_PER_ITEM", 0, 100000
+)
+PROMPT_OVERHEAD_TOKENS: Final = _estimates.integer(
+    "PROMPT_OVERHEAD_TOKENS", 0, 100000
+)
+RETRY_GROUP: Final = _estimates.integer("RETRY_GROUP", 1, 10000)
+
+refuse_unread(_settings, _estimates)

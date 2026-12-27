@@ -329,20 +329,20 @@ so weak matches could incorrectly narrow or prioritize the search.
 
 ### Follow-up questions
 
-Which document a follow-up means (`document_scope` in
-`tools/_shared/choose_document.py`) is decided by its wording when that is
-clear: words for one document ("What are its limitations?", "that study") keep
-the document the earlier turns were about, and ask when there is none. A
-pronoun that can refer to something in the question itself ("the calibration
-procedure and its limits") also keeps that document, but when the earlier turns
-were not about one document it is no reason to ask. Words for several ("these
-articles", "the other papers", "all") or for the project itself ("the project
-evidence", "summarize this collection") search the whole project. After a
-preposition ("one paper in this collection"), project wording only locates
-something else and does not widen the request. The router model judges only the
-remaining requests: SAME keeps the earlier document, ALL or DIFFERENT (another
-document that the question does not name) searches the whole project, and an
-unclear or failed reply asks the user to name the document.
+Which document a follow-up means (`resolve_documents` in
+`kilin/_document_resolution.py`) is decided by its wording when that is clear:
+words for one document ("What are its limitations?", "that study") keep the
+document the earlier turns were about, and ask when there is none. A pronoun
+that can refer to something in the question itself ("the calibration procedure
+and its limits") also keeps that document, but when the earlier turns were not
+about one document it is no reason to ask. Words for several ("these articles",
+"the other papers", "all") or for the project itself ("the project evidence",
+"summarize this collection") search the whole project. After a preposition
+("one paper in this collection"), project wording only locates something else
+and does not widen the request. The router model judges only the remaining
+requests: SAME keeps the earlier document, ALL or DIFFERENT (another document
+that the question does not name) searches the whole project, and an unclear or
+failed reply asks the user to name the document.
 
 Tools that need exactly one document (`choose_document`: paper overviews,
 templated reports, full reading, reference and writing checks) ask the
@@ -431,11 +431,14 @@ turn's document when the question says "it", or its documents when it says
 | "Compare A with another paper", "Compare these studies with A" in a new chat | Nothing: the answer asks for the name |
 
 So **a comparison is refused only if it refers to a document that is neither
-named nor known from an earlier turn.** A tool that reads documents takes the
-named ones alone, also if the project would be searched with them first, unless
-the question names the rest of the project ("all other papers"). For "Which
-papers cite A?" it takes the project. No scope resolution guarantees that every
-requested source fits the evidence budget.
+named nor known from an earlier turn.** Tools that search, such as `find_fact`,
+follow the same rules; see
+[Which files a search reads](tool_packages.md#which-files-a-search-reads). A
+tool that reads whole documents takes the named ones alone, also if the project
+would be searched with them first, unless the question names the rest of the
+project ("all other papers"). For "Which papers cite A?" it takes the project.
+No scope resolution guarantees that every requested source fits the evidence
+budget.
 
 An explicit follow-up to a previous comparison or contrast (for example,
 "summarize that comparison" or "our first comparison") can inherit its exact

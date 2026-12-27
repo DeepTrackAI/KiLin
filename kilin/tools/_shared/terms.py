@@ -35,6 +35,10 @@ Module Structure
 
     Compile a robust exact-term search pattern.
 
+- ``either``
+
+    Write the terms in an answer.
+
 Examples
 --------
 >>> from kilin.tools._shared.terms import quoted_terms
@@ -45,17 +49,19 @@ Examples
 
 from __future__ import annotations
 
-import json
+from collections.abc import Iterable
 import re
 from typing import Final
 
 from kilin.languages import MESSAGES
+from kilin.tools._shared.model_results import reply_object
 
 __all__ = [
     "CATEGORIES_REPLY_TOKENS",
     "MAX_TERMS",
     "TERMS_REPLY_TOKENS",
     "document_phrase",
+    "either",
     "quoted_terms",
     "term_pattern",
     "terms_prompt",
@@ -68,13 +74,11 @@ _WORDS: Final = MESSAGES.document_names
 # More terms would make one answer hard to read; ask again for others.
 MAX_TERMS: Final[int] = 5
 
-# Settings shared by tools that collect mentions.
 # Phrases in double quotes, curly quotes, or backticks. Single quotes are
 # not used because they also serve as apostrophes.
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r'"([^"\n]{1,80})"|“([^”\n]{1,80})”|`([^`\n]{1,80})`'
 )
-
 
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
@@ -88,6 +92,24 @@ _CATEGORY_FIELD: Final[str] = """
 "categories": 2 to 6 short labels for the groups the user wants each mention
 sorted into, taken from the message (for example "own code" and "citation
 of other work")."""
+
+
+def either(terms: Iterable[str]) -> str:
+    """Write terms for an answer, in quotation marks and joined by "or".
+
+    Parameters
+    ----------
+    terms: Iterable[str]
+        The terms.
+
+    Returns
+    -------
+    str
+        For example "“MRI” or “EEG”".
+
+    """
+
+    return f" {MESSAGES.common_words.OR} ".join(f"“{term}”" for term in terms)
 
 
 def quoted_terms(text: str) -> tuple[str, ...]:
@@ -184,7 +206,7 @@ def validated_terms(reply: str, text: str) -> tuple[str, ...]:
 
     """
 
-    value = _reply_json(reply)
+    value = reply_object(reply)
     if not isinstance(value.get("terms"), list):
         return ()
 
@@ -219,7 +241,7 @@ def validated_document(reply: str, text: str) -> str | None:
 
     """
 
-    phrase = _reply_json(reply).get("document")
+    phrase = reply_object(reply).get("document")
     if not isinstance(phrase, str):
         return None
 
@@ -283,27 +305,3 @@ def term_pattern(
             body = rf"{body}(?!\w)"
 
     return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
-
-
-def _reply_json(reply: str) -> dict:
-    """Return the JSON object in a model reply, or {} when there is none.
-
-    Parameters
-    ----------
-    reply: str
-        Model reply to parse.
-
-    Returns
-    -------
-    dict
-        the JSON object in a model reply, or {} when there is none.
-
-    """
-
-    match = re.search(r"\{.*\}", reply, flags=re.S)
-    try:
-        value = json.loads(match.group(0)) if match else None
-    except ValueError:
-        value = None
-
-    return value if isinstance(value, dict) else {}

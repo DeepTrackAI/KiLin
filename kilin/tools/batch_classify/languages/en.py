@@ -24,9 +24,9 @@ from __future__ import annotations
 from typing import Final
 
 __all__ = [
-    "BATCH", "BATCH_LABELS", "BY_GROUP", "CANCELLED", "CLASSIFIED", "FILES",
-    "LISTED", "NOT_CLASSIFIED", "NOT_READABLE", "NOT_SENT", "NO_GROUPS",
-    "QUICK", "SCANNED",
+    "BATCH", "BATCH_LABELS", "BY_GROUP", "CALLS", "CANCELLED", "CLASSIFIED",
+    "FILES", "LISTED", "MENTIONS", "NOT_CLASSIFIED", "NOT_READABLE",
+    "NOT_SENT", "NO_GROUPS", "QUICK", "SCANNED",
 ]
 
 # The question names no groups.
@@ -56,9 +56,11 @@ LISTED: Final[str] = (
 )
 # The last lines: what was read.
 SCANNED: Final[str] = "Scanned all indexed text in {where}."
-NOT_SENT: Final[str] = (
+NOT_SENT: Final[tuple[str, str]] = (
+    "{number} mention was not sent to the model because the model-call limit "
+    "was reached.",
     "{number} mentions were not sent to the model because the model-call "
-    "limit was reached."
+    "limit was reached.",
 )
 NOT_READABLE: Final[str] = (
     "Selected files without searchable text were not classified: {names}."
@@ -66,9 +68,10 @@ NOT_READABLE: Final[str] = (
 # When the user stops the plan.
 CANCELLED: Final[str] = (
     "Cancelled before classifying; no model calls were made. The plan was to "
-    "classify {number} mentions of {terms} in {calls} model calls (about "
-    "{duration})."
+    "classify {mentions} of {terms} in {calls} (about {duration})."
 )
+MENTIONS: Final[tuple[str, str]] = ("{number} mention", "{number} mentions")
+CALLS: Final[tuple[str, str]] = ("{number} model call", "{number} model calls")
 # What could not be done, in the list of incomplete items.
 BATCH: Final[str] = "Classification batch {number}"
 BATCH_LABELS: Final[str] = "Classification batch {number}, missing labels"

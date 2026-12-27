@@ -66,7 +66,6 @@ from typing import Final
 import unicodedata
 
 from kilin._citation_matching import _DIVIDED, _sentences
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
@@ -147,7 +146,7 @@ class SourcePassage:
     Attributes
     ----------
     source: int
-        Physical citation number of its file.
+        Citation number of its file.
     words: str
         Its words by ``plain_text``, with a space before and after.
     stems: frozenset[str]
@@ -177,9 +176,9 @@ def source_passage(source: int, text: str) -> SourcePassage:
     Parameters
     ----------
     source: int
-        Physical citation number of its file.
+        Citation number of its file.
     text: str
-        Original indexed text.
+        Its indexed text.
 
     Returns
     -------
@@ -223,7 +222,7 @@ def confirm(
     Returns
     -------
     tuple[str, tuple[int, ...]]
-        The text, and the physical sources of the passages that support it.
+        The text, and the citation numbers of the files that support it.
         An ending without support is replaced by an ellipsis. Both are
         empty if not even the beginning has support.
 
@@ -282,7 +281,7 @@ def _supported_beginning(
     Returns
     -------
     tuple[str, int]
-        The supported text and the physical source, or ``("", 0)``.
+        The supported text and the citation number, or ``("", 0)``.
 
     """
 
@@ -313,7 +312,7 @@ def _source_of(
     Returns
     -------
     int | None
-        Physical source, or None if no passage supports the sentence.
+        Its citation number, or None if no passage supports the sentence.
 
     Notes
     -----
@@ -386,7 +385,7 @@ def _quoted(text: str, passages: Sequence[SourcePassage]) -> int | None:
     Returns
     -------
     int | None
-        Physical source, or None if no passage has all words in a row.
+        Its citation number, or None if no passage has all words in a row.
 
     """
 
@@ -783,8 +782,8 @@ def plain_text(text: str) -> str:
     text = (_same_spelling(text).replace("\u2264", "<=")
             .replace("\u2265", ">=").replace("\u2260", "!="))
     text = re.sub(r"(\d)\s+%", r"\1%", text)
-    # Preserve numerical sign, decimal, exponent and percentage meaning.
-    # Ignore ordinary punctuation and hyphens in prose as before.
+    # The sign, decimals, exponent and percentage of a number stay; other
+    # punctuation and the hyphens between words go.
     return " ".join(re.findall(
         r"<=|>=|!=|[<>=\u00b1]|(?<!\w)[+-]?\d+(?:[.,]\d+)*"
         r"(?:e[+-]?\d+)?%?|\w+", text.casefold()

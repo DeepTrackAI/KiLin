@@ -107,7 +107,6 @@ class TestMarkers(unittest.TestCase):
             with self.subTest(text=text):
                 markers = find_markers(text)
                 self.assertEqual([m.text for m in markers], [shown])
-                self.assertTrue(markers[0].narrative)
                 self.assertEqual(text[markers[0].start:markers[0].end],
                                  shown)
                 self.assertEqual(_cited(text), cited)

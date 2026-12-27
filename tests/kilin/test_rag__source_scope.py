@@ -33,6 +33,7 @@ from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
 from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
 from tests.kilin._rag_support import _intent, _session, _turn, _type_config
 from tests.kilin.retrievals._support import chunk
+from tests.kilin.tools._shared._support import tool_context
 
 
 class TestLiveSourceScope(unittest.TestCase):
@@ -186,7 +187,7 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin.tools.suggest_reference import tool
 
         host = ToolSourceHost(self.session, None)
-        context = SimpleNamespace(
+        context = tool_context(
             source_view=host.bind, progress=Mock(), done=Mock(),
             trace=Mock(), trace_turn_id=None, confirm=None,
             ask_router=Mock(return_value="NONE"),
@@ -219,7 +220,7 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin._tool_sources import ToolSourceHost
 
         host = ToolSourceHost(self.session, None)
-        return SimpleNamespace(
+        return tool_context(
             instruct=lambda system, **kwargs: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,
@@ -370,7 +371,7 @@ class TestLiveSourceScope(unittest.TestCase):
             target_roles=("primary",), related_evidence=("supplement_to",),
         ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
         self.assertEqual([e["path"] for e in result.evidence], [self.si])
-        self.assertIn("empty.md (anchor): 0/0", result.answer)
+        self.assertIn("empty.md: no searchable text", result.answer)
         self.assertFalse(result.summary["member_coverage"][0]["complete"])
 
     def test_group_batch_review_uses_one_reading_call_limit(self):
@@ -388,7 +389,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(result.summary["plan"]["batches"], 2)
         self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
         self.assertFalse(result.summary["reading_complete"])
-        self.assertIn("supplement.md (related source): 0/1", result.answer)
+        self.assertIn("supplement.md (linked file): 0 of 1", result.answer)
 
     def test_reviewing_instructions_reach_synthesis_not_notes(self):
         """Apply the saved role boundary to the answer, not to the notes.
@@ -508,7 +509,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
     def test_group_report_saves_partial_only_and_anchor_metadata(self):
         from kilin.tools.generate_paper_summary import tool
-        from kilin.tools.generate_paper_summary._report_template import (
+        from kilin.tools._shared.report_templates import (
             ReportTemplate, TemplateSection,
         )
 
@@ -539,7 +540,7 @@ class TestLiveSourceScope(unittest.TestCase):
         pdf.assert_not_called()
         saved = self.project.root / result.summary["saved"]
         self.assertTrue(saved.name.endswith("_summary_partial.md"))
-        self.assertIn("supplement.md (related source): 0/1",
+        self.assertIn("supplement.md (linked file): 0 of 1",
                       saved.read_text(encoding="utf-8"))
 
     def project_report_context(self, template=None):
@@ -619,7 +620,7 @@ class TestLiveSourceScope(unittest.TestCase):
                          [self.b.as_posix()])
         self.assertEqual([e["path"] for e in result.evidence],
                          [self.a, self.si])
-        self.assertIn("1 of 2 eligible logical documents", result.answer)
+        self.assertIn("it covers only 1 of 2 documents", result.answer)
         self.assertFalse(result.summary["valid"])
         self.assertNotIn("private distractor",
                          context.ask_model.call_args.args[1])
@@ -637,7 +638,9 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual([row["status"] for row in rows],
                          ["read", "omitted"])
         self.assertEqual([e["path"] for e in result.evidence], [self.a])
-        self.assertIn("not all group members read", result.answer)
+        self.assertIn("not all of its files were read", result.answer)
+        self.assertIn("can still be in a part that was not read",
+                      result.answer)
         self.assertFalse(result.summary["valid"])
 
     def test_project_report_unindexed_related_member_is_disclosed(self):
@@ -713,7 +716,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 if repair:
                     self.assertIn("robust response [2].", result.answer)
                 else:
-                    self.assertIn("unresolved source attribution",
+                    self.assertIn("could not be traced to",
                                   result.answer)
                 self.assertNotIn("robust response [1].", result.answer)
 
@@ -1575,6 +1578,26 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertEqual(tuple(
                     text for text in (documents, linked)
                     if text in turn.answer), missing)
+
+    def test_answer_about_a_document_without_text_says_so(self):
+        for grouped in (True, False):
+            with self.subTest(grouped=grouped):
+                turn, prompt = self.ask_grouped(
+                    "What does empty.md report?", grouped=grouped)
+                self.assertEqual(
+                    turn.answer,
+                    "No usable text was found in the requested documents, so "
+                    "this question cannot be answered from them. For "
+                    "example, a file is a scan without text, or it has "
+                    "changed. Please ask for a new search of the files, or "
+                    "choose other documents.",
+                )
+                self.assertEqual(turn.evidence, ())
+                self.assertEqual(
+                    turn.parameters["source_resolution"]["reason"],
+                    "No current searchable evidence.",
+                )
+                prompt.assert_not_called()
 
     def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
         session = self.session

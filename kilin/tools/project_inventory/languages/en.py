@@ -27,11 +27,11 @@ import re
 from typing import Final
 
 __all__ = [
-    "ALL_SEARCHABLE", "BY_FOLDER", "BY_TYPE", "FILES", "FILES_OF_TYPE",
-    "IN_FOLDERS", "LIST_WORDS", "MORE_FILES", "MORE_FOLDERS", "NOTE",
-    "NOT_SEARCHABLE", "NO_ENDING", "PARTS", "R_FILES", "SOME_SEARCHABLE",
-    "SOURCE_FILES", "TEXT_FILES", "TOP_LEVEL", "TYPE_NAMES", "TYPE_WORDS",
-    "UNREADABLE_WORDS", "WITHOUT_TEXT", "WORD_FILES",
+    "ALL_SEARCHABLE", "AS_FOLDER", "BY_FOLDER", "BY_TYPE", "FILES",
+    "FILES_OF_TYPE", "IN_FOLDERS", "LIST_WORDS", "MORE_FILES", "MORE_FOLDERS",
+    "NOTE", "NOT_SEARCHABLE", "NO_ENDING", "NO_FILES", "NO_FOLDERS", "PARTS",
+    "R_FILES", "SOME_SEARCHABLE", "TEXT_FILES", "TOP_LEVEL", "TYPE_NAMES",
+    "TYPE_WORDS", "UNREADABLE_WORDS", "WITHOUT_TEXT", "WORD_FILES",
 ]
 
 # Words that name file types, mapped to suffixes.
@@ -100,33 +100,50 @@ LIST_WORDS: Final[re.Pattern[str]] = re.compile(
     r"\b(list|which|what files|show|name|names|enumerate)\b", flags=re.I
 )
 
-# What the tool answers.
-SOURCE_FILES: Final[tuple[str, str]] = (
-    "{number} source file", "{number} source files")
-ALL_SEARCHABLE: Final[str] = (
-    "This project has **{files}**, all with searchable text."
+# Words that name a folder only as in ``AS_FOLDER``, like those for a type of
+# file: "how many files are in this project?" names no folder "project".
+NO_FOLDERS: Final[frozenset[str]] = frozenset({
+    "file", "files", "folder", "folders", "project", "r", "source", "sources",
+    "text", "word",
+})
+# A folder that is named as one: "in drafts", "the folder drafts", "the drafts
+# folder", "drafts/".
+AS_FOLDER: Final[str] = (
+    r"\b(?:in|inside|from|under|(?:folder|directory)(?:\s+(?:called|named))?)"
+    r"\s+[\"“'`]?{name}(?!\w|/\w)"
+    r"|(?<![\w/]){name}(?:/(?!\w)|[\"”'`]?\s+(?:folder|directory)\b)"
 )
-SOME_SEARCHABLE: Final[str] = (
-    "This project has **{files}**; {searchable} have searchable text and "
-    "{others} do not."
+
+# What the tool answers.
+NO_FILES: Final[str] = "This project has no source files yet."
+ALL_SEARCHABLE: Final[tuple[str, str]] = (
+    "This project has **{number} source file**, with searchable text.",
+    "This project has **{number} source files**, all with searchable text.",
+)
+SOME_SEARCHABLE: Final[tuple[str, str]] = (
+    "This project has **{number} source file**, without searchable text.",
+    "This project has **{number} source files**: {searchable} with searchable "
+    "text and {others} without.",
 )
 # Titles of the lists.
 BY_TYPE: Final[str] = "**By type**"
 BY_FOLDER: Final[str] = "**By folder**"
 WITHOUT_TEXT: Final[str] = "**No searchable text**"
-# Files that are in no folder.
+# Files that were added without a folder.
 TOP_LEVEL: Final[str] = "(top level)"
 # A file without an ending.
 NO_ENDING: Final[str] = "no extension"
 # The title of a list that the user asked for: "3 PDF files in papers".
-FILES: Final[str] = "files"
-FILES_OF_TYPE: Final[str] = "{types} files"
+FILES: Final[tuple[str, str]] = ("{number} file", "{number} files")
+FILES_OF_TYPE: Final[tuple[str, str]] = (
+    "{number} {types} file", "{number} {types} files")
 IN_FOLDERS: Final[str] = "{files} in {folders}"
 # How much of a file can be searched.
-PARTS: Final[str] = "{number} parts"
+PARTS: Final[tuple[str, str]] = ("{number} part", "{number} parts")
 NOT_SEARCHABLE: Final[str] = "no searchable text"
 # The rest of a long list.
-MORE_FOLDERS: Final[str] = "- and {number} more folders"
+MORE_FOLDERS: Final[tuple[str, str]] = (
+    "- and {number} more folder", "- and {number} more folders")
 MORE_FILES: Final[str] = "- and {number} more"
 # The last line.
 NOTE: Final[str] = (

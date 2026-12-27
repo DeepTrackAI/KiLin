@@ -47,9 +47,11 @@ LISTED: Final[str] = (
 # The last lines: what was read.
 SCANNED_ONE: Final[str] = "Scanned all indexed text in {name}."
 SCANNED_ALL: Final[str] = "Scanned all indexed text in {files} files."
-NOT_SCANNED: Final[str] = (
+NOT_SCANNED: Final[tuple[str, str]] = (
+    "{number} source file has no searchable text (for example a scanned PDF) "
+    "and was not scanned: {names}.",
     "{number} source files have no searchable text (for example scanned PDFs) "
-    "and were not scanned: {names}."
+    "and were not scanned: {names}.",
 )
 AND_MORE: Final[str] = "{names}, and {number} more"
 SAVED: Final[str] = "The full list of {number} mentions is saved as `{path}`."

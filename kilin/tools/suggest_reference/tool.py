@@ -10,8 +10,8 @@ is about one statement and the project's papers. The tool:
    I cite for BRAPH2?", ``named_subject``, or a name the router model
    reports) becomes the statement that the paper introduces it.
 2. Ranks project passages and keeps the papers with the best-ranked
-   passages (``candidate_files``). Only a document explicitly identified
-   as a draft is excluded; verbatim similarity does not prove identity.
+   passages (``candidate_files``). A paper that contains the statement
+   word for word is kept: it need not be the user's own draft.
 3. Judges each paper with the answering model (``_shared.claims``): its
    passages most related to the statement, a verdict, the passage sentence
    it rests on (checked to be in the passages), and a critical comment.
@@ -44,9 +44,9 @@ Key Features
     introduces TrackMate, not for support of a claim, and is judged
     that way.
 
-- **No false draft identification**
+- **No paper left out for its words**
 
-    A paper containing the exact statement can still be verified.
+    A paper that contains the exact statement is judged like any other.
 
 Module Structure
 ----------------
@@ -54,6 +54,10 @@ Module Structure
 - ``SuggestReferenceSettings`` and ``parse_settings``
 
     Settings of ``suggest_reference`` in a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``request_of``
 
@@ -72,10 +76,6 @@ Module Structure
 - ``chat_answer``
 
     The answer, with rated suggestions first.
-
-- ``_rating.citation_suitability``
-
-    Deterministic suitability score, with no extra model calls.
 
 - ``run``
 
@@ -107,24 +107,36 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import counted
-from kilin.tools import partial_result
-from kilin.source_eligibility import document_candidate
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.languages import counted
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
+from kilin.source_eligibility import document_candidate
 from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
     SourcePolicy,
     SourceScope,
-    check_source_ids,
-    require_source_services,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
     check_choice,
     check_int,
+    confirm_plan,
+    partial_result,
     reject_unknown,
+    require_source_services,
+)
+from kilin.tools._shared._rating import (
+    SuitabilityRating,
+    citation_suitability,
+    quote_check,
+    suitability_stars,
+    unconfirmed,
 )
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
@@ -143,23 +155,12 @@ from kilin.tools._shared.claims import (
     quote_line_range,
     verdict_label,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
+from kilin.tools._shared.group_reading import (
+    group_passages, reading_policy, role_fields,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
-from kilin.tools._shared._rating import (
-    SuitabilityRating,
-    citation_suitability,
-    quote_check,
-    suitability_stars,
-    unconfirmed,
-)
 
 __all__ = [
     "SuggestReferenceSettings",
@@ -184,8 +185,7 @@ _CITABLE: Final[tuple[str, ...]] = (VERDICT_SUPPORTED, VERDICT_PARTLY)
 _ORDER: Final[dict[str, int]] = {
     verdict: index
     for index, verdict in enumerate((
-        *_SUGGESTED, VERDICT_BACKGROUND, VERDICT_CONTRADICTED,
-        VERDICT_NOT_SUPPORTED,
+        *_SUGGESTED, VERDICT_CONTRADICTED, VERDICT_NOT_SUPPORTED,
         VERDICT_NOT_FOUND, VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
     ))
 }
@@ -219,23 +219,22 @@ class SuggestReferenceSettings:
         Papers judged by the quick version (1-20).
     confirmation: ConfirmationPolicy
         When to ask before judging: always, when_large, or never.
-    discovery_strategy: "hybrid" | "source_first"
-        Candidate discovery strategy; hybrid preserves prior behavior.
-    discovery_tokens: int
-        Maximum estimated tokens in source-first discovery evidence.
     large_batches: int
         With ``when_large``, plans with more papers than this ask first
         (0-1000).
-
+    discovery_strategy: "hybrid" | "source_first"
+        How the papers are found: by their best-ranked passage, or by a
+        ranking of the papers that also uses their source cards.
+    discovery_tokens: int
+        Most estimated tokens of the passages that ``source_first``
+        compares (300-16000).
     candidate_roles: tuple[str, ...]
-        Eligible roles of independent publications.
-        Empty means unrestricted roles.
+        Roles that a suggested paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible roles of related supporting sources.
-        Empty means unrestricted roles.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Relation types permitted for scientific support.
-        Empty means no related expansion.
+        Relations of the linked files whose passages can support the
+        statement too; empty uses only the paper.
 
     """
 
@@ -318,14 +317,9 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
             where, data, "discovery_tokens",
             defaults.discovery_tokens, 300, 16000,
         ),
-        candidate_roles=check_source_ids(
-            where, data, "candidate_roles", defaults.candidate_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "candidate_roles", "evidence_roles", "related_evidence",
         ),
     )
 
@@ -333,24 +327,24 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
 def source_policies(
     settings: SuggestReferenceSettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the effective source policies of this tool.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: SuggestReferenceSettings
-        Validated tool settings, including project overrides.
+        The validated settings.
 
     Returns
     -------
     tuple[SourcePolicy, ...]
-        Policies requiring validation against the accepted vocabulary.
+        One policy, for a paper with its linked files.
 
     """
-    return (SourcePolicy(
-        target_roles=settings.candidate_roles or None,
-        evidence_roles=settings.evidence_roles or None,
-        related_evidence=settings.related_evidence,
-    ),)
+
+    return (reading_policy(settings.candidate_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def request_of(
@@ -572,8 +566,7 @@ def candidate_files(
     by_file: dict[Path, list[Chunk]],
     rank: Callable[[str], list],
     count: int,
-    excluded: Sequence[Path] = (),
-) -> tuple[list[Path], list[Path]]:
+) -> list[Path]:
     """Return the papers most related to a statement.
 
     Parameters
@@ -587,27 +580,24 @@ def candidate_files(
         ``chunk``.
     count: int
         Most papers.
-    excluded: Sequence[pathlib.Path], optional
-        Explicitly identified draft paths to leave out. A verbatim
-        sentence match is not a reliable draft-identity check.
 
     Returns
     -------
-    tuple[list[pathlib.Path], list[pathlib.Path]]
-        Ranked papers and explicitly excluded document paths.
+    list[pathlib.Path]
+        The papers, best first. A paper that contains the statement word
+        for word is one of them: it need not be the user's draft.
 
     """
 
-    holding = [path for path in excluded if path in by_file]
     picked: list[Path] = []
     for result in rank(statement):
         path = result.chunk.path
         if (document_candidate(path) and path in by_file
-                and path not in holding and path not in picked):
+                and path not in picked):
             picked.append(path)
             if len(picked) == count:
                 break
-    return picked, holding
+    return picked
 
 
 def chat_answer(
@@ -655,10 +645,7 @@ def chat_answer(
     to_check = [s for s in ordered if unconfirmed(s)]
     suggested = confirmed + to_check
     background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
-    others = [
-        s for s in ordered
-        if s.verdict not in _SUGGESTED and s.verdict != VERDICT_BACKGROUND
-    ]
+    others = [s for s in ordered if s.verdict not in _SUGGESTED]
     lines = [
         _WORDS.LOOKING_FOR.format(name=_escape(name)) if name
         else _WORDS.STATEMENT.format(statement=_escape(statement)),
@@ -683,9 +670,7 @@ def chat_answer(
                 evidence, "   ",
             )]
     else:
-        lines.append(
-            _WORDS.NONE.format(checked=len(ordered))
-        )
+        lines.append(counted(len(ordered), _WORDS.NONE))
 
     if background:
         lines += [
@@ -788,7 +773,9 @@ def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
     """
 
     if not to_check:
-        return _WORDS.CONFIRMED.format(confirmed=confirmed, checked=checked)
+        return counted(checked, _WORDS.CONFIRMED, confirmed=confirmed)
+    if checked == 1:
+        return _WORDS.ONE_TO_CHECK
     if not confirmed:
         return counted(to_check, _WORDS.NONE_CONFIRMED, checked=checked)
     return counted(to_check, _WORDS.SOME_CONFIRMED, confirmed=confirmed,
@@ -824,9 +811,10 @@ def run(
     candidates = require_source_services(context, replace(
         policy, related_evidence=(), evidence_roles=None,
     ))
+    papers = frozenset(candidates.view.candidates)
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in candidates.chunks:
-        if chunk.path in candidates.view.candidates:
+        if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     if not by_file:
         context.done("No paper to check", evidence_count=0)
@@ -836,11 +824,9 @@ def run(
         )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
     # introduces BRAPH2, judged as a statement that it does.
-    statement, name = request_of(
-        request.question, getattr(context, "ask_router", None)
-    )
+    statement, name = request_of(request.question, context.ask_router)
     if name:
-        summary["name"] = name
+        summary["subject"] = name
     summary["statement"] = statement
     if len(_words(statement)) < _config.MIN_WORDS:
         context.done("No statement", evidence_count=0)
@@ -871,16 +857,12 @@ def run(
         files = [
             path for path in discovery.sources if path in by_file
         ][:settings.files]
-        holding: list[Path] = []
         summary["discovery_coverage"] = discovery.coverage
         # Verification ranks the supporting view using the same query cache.
         summary["discovery_passages"] = len(discovery.passages)
     else:
-        files, holding = candidate_files(
-            statement, by_file, rank, settings.files
-        )
+        files = candidate_files(statement, by_file, rank, settings.files)
     summary["discovery_strategy"] = settings.discovery_strategy
-    summary["left_out"] = [path.as_posix() for path in holding]
     if not files:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
@@ -892,17 +874,17 @@ def run(
     plan = ToolPlan(
         tool="suggest_reference",
         summary=(
-            f"Check whether the {len(files)} papers most related to the "
-            "statement support it, one model call each."
+            f"Check {number_of(len(files), 'paper')} for support of the "
+            "statement, the most related first, one model call each."
         ),
-        scope=f"{settings.passages} passages of each paper.",
+        scope=f"{number_of(settings.passages, 'passage')} of each paper.",
         items=len(files),
         batches=len(files),
         batches_to_run=len(files),
         estimated_seconds=len(files) * _paper_seconds(settings),
         quick_items=quick,
         quick_seconds=quick * _paper_seconds(settings),
-        quick_label=f"The {quick} most related papers",
+        quick_label=f"The {number_of(quick, 'most related paper')}",
     )
     choice, _asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
@@ -919,11 +901,7 @@ def run(
     support_sources = require_source_services(
         context, policy, SourceScope("restricted", tuple(to_check)),
     )
-    supporting = {
-        group.anchor: [chunk for chunk in support_sources.chunks
-                       if chunk.path in group.evidence]
-        for group in support_sources.view.groups
-    }
+    supporting = group_passages(support_sources)
     support_rank = cache(support_sources.rank)
     supports: list[Support] = []
     for index, path in enumerate(to_check, start=1):
@@ -963,12 +941,7 @@ def run(
     notes = []
     if len(to_check) < len(files):
         notes.append(
-            _WORDS.QUICK.format(checked=len(to_check), number=len(files))
-        )
-    if holding:
-        left_out = ", ".join(f"`{path.as_posix()}`" for path in holding)
-        notes.append(
-            _WORDS.LEFT_OUT.format(papers=left_out)
+            counted(len(to_check), _WORDS.QUICK, total=len(files))
         )
     failures = [
         {"item": support.cited.as_posix(), "message": support.comment,
@@ -1007,7 +980,8 @@ def run(
         }
     )
     context.done(
-        f"Checked {len(supports)} papers", evidence_count=len(quoted)
+        f"Checked {number_of(len(supports), 'paper')}",
+        evidence_count=len(quoted),
     )
     evidence = tuple(
         _chunk_evidence(chunk, number)
@@ -1037,11 +1011,7 @@ def _paper_seconds(settings: SuggestReferenceSettings) -> float:
     prompt = _config.PROMPT_OVERHEAD_TOKENS + settings.passage_tokens
     # Expected output is a planning estimate, never a generation cap.
     reply = _config.JUDGE_REPLY_TOKENS * _config.REPLY_SHARE
-    return (
-        _config.CALL_SECONDS
-        + prompt / _config.PROMPT_TOKENS_PER_SECOND
-        + reply / _config.REPLY_TOKENS_PER_SECOND
-    )
+    return _config.SPEED.seconds(prompt, reply)
 
 
 def _words(text: str) -> list[str]:

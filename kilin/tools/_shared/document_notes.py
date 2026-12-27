@@ -69,25 +69,25 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 import re
 import sys
 from time import perf_counter
 from typing import Final
 
 from kilin._citation_matching import matching_passages
-from kilin.languages import MESSAGES
-from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
     _has_structural_location, _located_text, _page_number,
     _source_location,
 )
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.planning import pack
 
 __all__ = [
     "NOTHING",
@@ -142,17 +142,11 @@ def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
 
     """
 
-    parts: list[list[int]] = []
-    used = 0
-    for index, chunk in enumerate(chunks):
-        size = estimate_tokens(_located_text(chunk))
-        if parts and used + size <= part_tokens:
-            parts[-1].append(index)
-            used += size
-        else:
-            parts.append([index])
-            used = size
-    return parts
+    return pack(
+        range(len(chunks)),
+        lambda index: estimate_tokens(_located_text(chunks[index])),
+        part_tokens,
+    )
 
 
 def notes_prompt(
@@ -400,19 +394,12 @@ def quote_citations(
             citation = inspect_citations(
                 groups[0].group(0), max(passages, default=0)
             )
-            if (
-                not citation.valid or citation.invalid_numbers
-                or citation.invalid_groups
-            ):
-                pieces.append(sentence)
-                if end is not None:
-                    pieces.append(end.group(0))
-                    position = end.end()
-                continue
-            cited = citation.valid
-            if not any(
+            valid = bool(citation.valid) and not (
+                citation.invalid_numbers or citation.invalid_groups
+            )
+            if valid and not any(
                 quote in texts.get(number, "")
-                for quote in quotes for number in cited
+                for quote in quotes for number in citation.valid
             ):
                 found = {
                     number
@@ -611,9 +598,9 @@ def take_notes(
         True when the parts cover the whole document; False for a quick
         reading of its most relevant passages. Defaults to ``True``.
     failures: list[dict[str, object]] | None, optional
-        Collect independent failed parts and continue when supplied. Failed
-        parts are omitted from notes, never represented as NOTHING. None
-        retains strict failure propagation.
+        Gets every failed part, so that the reading goes on without it.
+        Such a part is left out of the notes, never represented as
+        NOTHING. With ``None``, the default, a failed part raises.
     paths: Sequence[Path] | None, optional
         Physical identity for each passage. Group-reading callers plan
         parts within a single member and retain global citation numbers.

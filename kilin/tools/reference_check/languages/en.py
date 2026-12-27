@@ -47,7 +47,8 @@ __all__ = [
     "PROVISIONAL_MATCH", "PUBLICATION_ATTRIBUTION", "QUERIES", "QUICK",
     "QUOTE_CLOSE", "REFERENCE", "REFERENCES_SHORT", "REFERENCE_NUMBER",
     "REFERENCE_SHORT", "RELATED_SAYS", "RELATED_SOURCE", "REPORT_LISTS",
-    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "STATUSES", "STYLES",
+    "REPORT_OF", "REQUESTS", "SAVED", "SOME_LINES", "SOURCE_KIND", "STATUSES",
+    "STYLES",
     "TITLE", "TOO_MANY", "TOO_SHORT", "VERDICT", "WHY", "WITHOUT_AUTHOR",
     "WITH_AUTHOR",
 ]
@@ -55,7 +56,8 @@ __all__ = [
 
 # What a message asks for.
 
-# A request for bibliographic links must not run the expensive claim audit.
+# A message that wants links to the missing works, and no check of claims:
+# "find links for the missing references", "look up the DOIs".
 LINK_REQUEST: Final[re.Pattern[str]] = re.compile(
     r"\b(?:links?|urls?|dois?|online|web)\b",
     flags=re.I,
@@ -107,13 +109,13 @@ ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"suggested|done|introduced)\b",
     flags=re.I,
 )
-# Anaphoric claims need the antecedent to retrieve relevant passages.
+# Words that point back to an earlier sentence: "This method was used ...".
 ANAPHORA: Final[re.Pattern[str]] = re.compile(
     r"\b(?:this|these|those|such|its|their|it|they)\b",
     flags=re.I,
 )
-# Source-attribution sentences must be matched to the actual study, not
-# to a passage containing the otherwise uninformative word "published".
+# A sentence that only says where the study of the sentence before was
+# published: "The results of this study were published [22]".
 PUBLICATION_ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"^(?:the\s+)?(?:"
     r"(?:results|findings)\s+of\s+(?:this|the)\s+"
@@ -137,11 +139,25 @@ COVER_BOX: Final[re.Pattern[str]] = re.compile(
     flags=re.I | re.S,
 )
 
-# Words that do not tell whether an entry and a paper belong together.
+# Words of an entry that belong to many entries.
 IGNORED_IN_ENTRIES: Final[frozenset[str]] = frozenset(
     {"journal", "volume", "press", "article", "research", "issue",
      "pages", "et al", "https", "doi", "the", "with", "from"}
 )
+
+# The kind of a source that stands in a reference where a title could stand:
+# "GitHub repository", "[Computer software]", "Web page, accessed 2024".
+SOURCE_KIND: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|(?<=\. )|(?<=\[))(?:"
+    r"(?:github|gitlab|bitbucket|zenodo)(?:\s+(?:repository|release))?|"
+    r"(?:(?:computer|open-source)\s+)?(?:software|program|source code)"
+    r"(?:\s+(?:package|library|repository))?|"
+    r"(?:python|r|matlab|julia)\s+package|"
+    r"web\s?(?:page|site)|(?:online\s+)?documentation"
+    r")(?=\s*(?:[],(\[]|\. |\.?$))",
+    flags=re.I,
+)
+
 
 # What the tool answers.
 
@@ -200,8 +216,9 @@ NOT_ISOLATED: Final[str] = (
 )
 
 # The first lines: the references, and the citations in the text.
-OVERVIEW: Final[str] = (
-    "{number} references ({numbering}). In the project: {counts}."
+OVERVIEW: Final[tuple[str, str]] = (
+    "{number} reference ({numbering}). In the project: {counts}.",
+    "{number} references ({numbering}). In the project: {counts}.",
 )
 NUMBERED: Final[str] = "numbered as printed"
 NOT_NUMBERED: Final[str] = "unnumbered, numbered in list order"
@@ -212,8 +229,9 @@ IN_PROJECT: Final[str] = (
     "{found} found, {probable} probable, {missing} missing"
 )
 AND_TOO_SHORT: Final[str] = "{counts}, {number} too short to identify"
-CITATIONS: Final[str] = (
-    "{number} {style} citations in the text cite {cited} of them."
+CITATIONS: Final[tuple[str, str]] = (
+    "{number} {style} citation in the text cites {cited} of them.",
+    "{number} {style} citations in the text cite {cited} of them.",
 )
 # How the text cites: "[3]", "(3)", "³", "ref. 3" or "(Smith 2020)".
 STYLES: Final[dict[str, str]] = {
@@ -293,14 +311,18 @@ ATTEMPTS: Final[str] = (
     "initial, {second_look} second looks), counting any recovery."
 )
 # When not all claims were checked.
-QUICK: Final[str] = (
-    "{unchecked} of {number} claims were not checked (the quick version)."
+QUICK: Final[tuple[str, str]] = (
+    "{number} of {total} claims was not checked (the quick version).",
+    "{number} of {total} claims were not checked (the quick version).",
 )
-TOO_MANY: Final[str] = (
-    "{unchecked} of {number} claims were not checked (the checked-claims "
-    "limit)."
+TOO_MANY: Final[tuple[str, str]] = (
+    "{number} of {total} claims was not checked (the checked-claims limit).",
+    "{number} of {total} claims were not checked (the checked-claims limit).",
 )
-CANCELLED: Final[str] = "The {number} claims were not checked (cancelled)."
+CANCELLED: Final[tuple[str, str]] = (
+    "The claim was not checked (cancelled).",
+    "The {number} claims were not checked (cancelled).",
+)
 # One claim: the reference, and what the model had to go by.
 REFERENCE_NUMBER: Final[str] = "reference {number}"
 BEFORE: Final[str] = "*Preceding context used:*"
@@ -325,11 +347,13 @@ PAPER_SAYS: Final[str] = "The cited paper says"
 RELATED_SOURCE: Final[str] = "Related source `{path}`"
 RELATED_SAYS: Final[str] = "Related source says"
 # Behind the comment of the model.
-FOUND_LATER: Final[str] = (
-    "(Found in a second, wider reading of {number} more passages.)"
+FOUND_LATER: Final[tuple[str, str]] = (
+    "(Found in a second, wider reading of {number} more passage.)",
+    "(Found in a second, wider reading of {number} more passages.)",
 )
-NOT_FOUND_LATER: Final[str] = (
-    "(A second reading of {number} more passages found no support either.)"
+NOT_FOUND_LATER: Final[tuple[str, str]] = (
+    "(A second reading of {number} more passage found no support either.)",
+    "(A second reading of {number} more passages found no support either.)",
 )
 # "[40]" in a comment, which would read as a link to a passage.
 REFERENCE_SHORT: Final[str] = "ref. {numbers}"
@@ -350,11 +374,16 @@ NOT_ASKED: Final[str] = (
     "unavailable. Search links work offline."
 )
 DECLINED: Final[str] = "Online lookup declined; offline links shown."
-APPROVED: Final[str] = (
+APPROVED: Final[tuple[str, str]] = (
+    "Online lookup approved for {number} reference; links are not proof of "
+    "download permission.",
     "Online lookup approved for {number} references; links are not proof of "
-    "download permission."
+    "download permission.",
 )
-OFFLINE_LEFT: Final[str] = "{number} references retain offline links."
+OFFLINE_LEFT: Final[tuple[str, str]] = (
+    "{number} reference retains an offline link.",
+    "{number} references retain offline links.",
+)
 
 # The answer in the chat.
 NO_REFERENCES: Final[str] = "I found no references in {name}."

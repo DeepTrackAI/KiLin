@@ -1,7 +1,8 @@
-"""Verify which documents a request is limited to after earlier turns.
+"""Verify the ranked document choice list of single-document tools.
 
-Clear wording decides without the router model; the router is a mock that
-records whether it was asked.
+"Give me a short overview of one paper in this collection." leaves open which
+of three files is meant, so the user chooses. Ranking is a deterministic stub;
+the scoped source services are the real resolver's.
 
 """
 
@@ -12,209 +13,126 @@ records whether it was asked.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.tools._contract import EarlierTurn, ToolRequest
-from kilin.tools._shared.choose_document import document_scope as resolve_scope
+from kilin.tools._shared.group_reading import choose_group, reading_policy
+from kilin.trace_logging import NullTraceLogger
+from tests.kilin.tools._shared._support import bind_sources, chunk
 
-def document_scope(*args, **kwargs):
-    """Express positive typed scopes in the legacy assertion notation."""
-    decision = resolve_scope(*args, **kwargs)
-    if decision.status == "project":
-        return [], None
-    if decision.status == "restricted":
-        return list(decision.paths), decision.reason
-    raise AssertionError(f"Unexpected negative decision: {decision}")
-
-
-SOURCES = [Path("tiunn26braph2.pdf"), Path("patil25deep.pdf")]
-EARLIER = (EarlierTurn(1, "Summarize the BRAPH 2 article.",
-                       paths=(Path("tiunn26braph2.pdf"),) * 4),)
+BRAPH = Path("tiunn26braph2.pdf")
+STUDY = Path("study_a.txt")
+DIVA = Path("patil25deep.pdf")
+QUESTION = "Give me a short overview of one paper in this collection."
+CHOICE = "Which paper should I summarize?"
+EXAMPLE = "give me a short summary of smith2020.pdf"
+OPTIONS = ("tiunn26braph2.pdf (best match for the question)",
+           "study_a.txt (matches the question)",
+           "patil25deep.pdf (in this project)")
 
 
-class TestDocumentScopeWording(unittest.TestCase):
+def ranking(*hits):
+    """Return a rank stub listing passages best first."""
+    def rank(text):
+        return [HybridResult(1.0 / (60 + i), item, ("semantic",))
+                for i, item in enumerate(hits)]
+    return Mock(side_effect=rank)
 
-    def _scope(self, question, reply="ALL"):
-        router = Mock(return_value=reply)
-        scope, _ = document_scope(
-            ToolRequest(question, question, earlier=EARLIER), router,
-            SOURCES,
+
+class TestRankedChoice(unittest.TestCase):
+
+    def context(self, files=(BRAPH, STUDY, DIVA), hits=None, choose=0):
+        """Return a model-free tool context over the given files."""
+        chunks = [chunk(f"{path.stem}-{i}", f"{path.stem} passage {i}.",
+                        path=path.as_posix(), line=10 * i + 1)
+                  for path in files for i in range(4)]
+        by_id = {item.identifier: item for item in chunks}
+        if hits is None:
+            # Four passages of the first file and one of the second are the
+            # best five; the third file ranks below them.
+            hits = ("tiunn26braph2-0", "tiunn26braph2-1", "study_a-0",
+                    "tiunn26braph2-2", "tiunn26braph2-3", "patil25deep-0")
+        context = SimpleNamespace(
+            instruct=lambda system, **kwargs: system,
+            chunks=chunks, rank=ranking(*(by_id[h] for h in hits
+                                          if h in by_id)),
+            retrieval_count=5, progress=Mock(), done=Mock(),
+            trace=NullTraceLogger(), trace_turn_id=None,
+            choose=Mock(return_value=choose),
+            ask_router=Mock(return_value="ALL"),
+            record_source_resolution=Mock(),
         )
-        return scope, router
+        bind_sources(context)
+        return context
 
-    def test_words_for_one_document_mean_the_earlier_file(self):
-        for question in ("What are its main limitations?",
-                         "What kind of measurements does that study "
-                         "analyze?"):
-            with self.subTest(question=question):
-                scope, router = self._scope(question)
-                self.assertEqual(scope, [Path("tiunn26braph2.pdf")])
-                router.assert_not_called()
-
-    def test_words_for_several_documents_mean_the_project(self):
-        for question in ("Which of these articles mention BRAPH?",
-                         "Compare its methods with the other papers.",
-                         "Summarize all of them."):
-            with self.subTest(question=question):
-                scope, router = self._scope(question, reply="SAME")
-                self.assertEqual(scope, [])
-                router.assert_not_called()
-
-    def test_other_requests_ask_the_router(self):
-        scope, router = self._scope("Summarize the main findings.",
-                                    reply="SAME")
-        self.assertEqual(scope, [Path("tiunn26braph2.pdf")])
-        router.assert_called_once()
-
-    def test_described_documents_resolve_through_cards(self):
-        sources = [*SOURCES, Path("mijalkov17braph.pdf")]
-        cards = {
-            Path("mijalkov17braph.pdf"): {"title": "BRAPH: graph software",
-                                          "year": "2017"},
-            Path("tiunn26braph2.pdf"): {"title": "BRAPH 2: a framework",
-                                        "year": "2026"},
-            Path("patil25deep.pdf"): {"title": "Deep learning of spectra",
-                                      "year": "2025"},
-        }
-        router = Mock(return_value="ALL")
-        cases = (
-            # "it" keeps the earlier file next to the described one.
-            ("How does it compare with the 2017 paper?",
-             [Path("tiunn26braph2.pdf"), Path("mijalkov17braph.pdf")]),
-            ("How does BRAPH 2 differ from the earlier BRAPH framework?",
-             [Path("tiunn26braph2.pdf"),
-              Path("mijalkov17braph.pdf")]),
-        )
-        for question, expected in cases:
-            with self.subTest(question=question):
-                scope, why = document_scope(
-                    ToolRequest(question, question, earlier=EARLIER),
-                    router, sources, cards,
-                )
-                self.assertEqual(scope, expected)
-                self.assertEqual(why, "described in the question")
-        router.assert_not_called()
-        # Without cards, descriptions are not resolved.
-        decision = resolve_scope(
-            ToolRequest("Summarize the 2017 paper.",
-                        "Summarize the 2017 paper.", earlier=EARLIER),
-            router, sources,
-        )
-        self.assertEqual(decision.status, "unresolved")
-
-    def test_unresolved_comparison_does_not_narrow_to_one_paper(self):
-        sources = [Path("mijalkov17braph.pdf"),
-                   Path("tiunn26braph2.pdf")]
-        cards = {
-            sources[0]: {"title": "BRAPH: graph software", "year": "2017"},
-            sources[1]: {"title": "BRAPH 2: a framework", "year": "2026"},
-        }
-        router = Mock(return_value="SAME")
-        for question in (
-            "Compare these articles with the 2017 paper.",
-            "How does the 2017 paper differ from an unrelated study?",
-            "Compare mijalkov17braph.pdf with an unknown article.",
-        ):
-            with self.subTest(question=question):
-                decision = resolve_scope(
-                    ToolRequest(question, question), router, sources, cards,
-                )
-                self.assertEqual(decision.status, "unresolved")
-        router.assert_not_called()
-        # "All" modifies functions here, not the document scope.
-        focused = "List all functions in mijalkov17braph.pdf."
-        self.assertEqual(
-            document_scope(ToolRequest(focused, focused), router,
-                           sources, cards),
-            ([sources[0]], "named in the question"),
-        )
-        single = "Summarize the 2017 paper."
-        self.assertEqual(
-            document_scope(ToolRequest(single, single), router,
-                           sources, cards),
-            ([sources[0]], "described in the question"),
+    def overview(self, context, question=QUESTION, earlier=()):
+        """Choose like paper_overview: PDFs preferred, papers only."""
+        return choose_group(
+            ToolRequest(question, question, earlier=earlier), context,
+            reading_policy((), (), ()), question=CHOICE, example=EXAMPLE,
+            prefer=(".pdf",), paper_only=True,
         )
 
-    def test_named_and_described_comparison_targets_are_combined(self):
-        sources = [Path("patil25deep.pdf"), Path("tiunn26braph2.pdf")]
-        cards = {
-            sources[1]: {"title": "BRAPH 2: a framework", "year": "2026"},
-        }
-        question = "Compare patil25deep.pdf with the BRAPH2 paper."
-        router = Mock()
-        scope, why = document_scope(
-            ToolRequest(question, question), router, sources, cards,
+    def test_080_q1_offers_the_b3_options(self):
+        context = self.context()
+        reading = self.overview(context)
+        context.choose.assert_called_once_with(CHOICE, OPTIONS)
+        self.assertEqual(reading.anchor, BRAPH)
+        self.assertEqual(reading.reason,
+                         "chosen by you (best match for the question)")
+        context.rank.assert_called_once()
+
+    def test_earlier_turn_files_come_first(self):
+        earlier = (EarlierTurn(2, "Summarize study_a.txt.",
+                               paths=(STUDY,) * 3),)
+        context = self.context()
+        self.overview(context, earlier=earlier)
+        self.assertEqual(context.choose.call_args.args[1], (
+            "study_a.txt (used in turn 2)",
+            "tiunn26braph2.pdf (best match for the question)",
+            "patil25deep.pdf (in this project)",
+        ))
+
+    def test_at_most_four_files_preferred_types_first(self):
+        files = (BRAPH, STUDY, DIVA, Path("a_notes.md"), Path("b2020.pdf"),
+                 Path("c2021.pdf"))
+        context = self.context(files, hits=("study_a-0", "study_a-1"))
+        self.overview(context)
+        self.assertEqual(context.choose.call_args.args[1], (
+            "study_a.txt (best match for the question)",
+            "b2020.pdf (in this project)",
+            "c2021.pdf (in this project)",
+            "patil25deep.pdf (in this project)",
+        ))
+
+    def test_refusal_names_the_best_matches(self):
+        """Nobody to ask, or a cancel, never selects a file."""
+        expected = ("No single document was chosen. Name one, for example: "
+                    "give me a short summary of smith2020.pdf. Best "
+                    "matches: tiunn26braph2.pdf, study_a.txt, "
+                    "patil25deep.pdf.")
+        for chooser in (None, Mock(return_value=None)):
+            with self.subTest(chooser=chooser):
+                context = self.context()
+                context.choose = chooser
+                self.assertEqual(self.overview(context), expected)
+                decision = context.record_source_resolution.call_args.args[0]
+                self.assertEqual(decision.status, "ambiguous")
+                self.assertEqual(decision.paths, (BRAPH, STUDY, DIVA))
+
+    def test_named_paper_is_not_ranked(self):
+        """The question names the paper: no list, no ranking."""
+        context = self.context()
+        reading = self.overview(
+            context, "Give me a short overview of patil25deep.pdf.",
         )
-        self.assertEqual(scope, sources)
-        self.assertEqual(why, "named in the question")
-        router.assert_not_called()
+        self.assertEqual(reading.anchor, DIVA)
+        context.choose.assert_not_called()
+        context.rank.assert_not_called()
 
-    def test_explicit_file_wins_over_earlier_its_reference(self):
-        router = Mock(return_value="ALL")
-        question = "Explain its methods in patil25deep.pdf."
-        scope, why = document_scope(
-            ToolRequest(question, question, earlier=EARLIER),
-            router, SOURCES,
-        )
-        self.assertEqual(
-            (scope, why), ([Path("patil25deep.pdf")], "named in the question")
-        )
-        router.assert_not_called()
-
-    def test_named_documents_and_no_earlier_file(self):
-        router = Mock()
-        scope, why = document_scope(
-            ToolRequest("Its methods in patil25deep.pdf?", "x"), router,
-            SOURCES,
-        )
-        self.assertEqual((scope, why),
-                         ([Path("patil25deep.pdf")], "named in the question"))
-        decision = resolve_scope(ToolRequest("Its methods?", "x"), router,
-                                 SOURCES)
-        self.assertEqual(decision.status, "unresolved")
-        router.assert_not_called()
-
-
-    def test_generic_file_words_do_not_limit_the_search(self):
-        # Issue 156: "configuration file" is not docs/configuration.md.
-        sources = [Path("docs/architecture.md"),
-                   Path("docs/configuration.md"),
-                   Path("docs/module_map.md")]
-        router = Mock(return_value="ALL")
-        question = ("Revise this section about the configuration file "
-                    "(\\texttt{profile.ini}) and the architecture.")
-        scope, why = document_scope(ToolRequest(question, question),
-                                    router, sources)
-        self.assertEqual((scope, why), ([], None))
-        for question, expected in (
-            ("Summarize docs/configuration.md.", [sources[1]]),
-            ("Explain configuration.md.", [sources[1]]),
-            ("Compare architecture.md and module_map.md.",
-             [sources[0], sources[2]]),
-        ):
-            with self.subTest(question=question):
-                scope, why = document_scope(
-                    ToolRequest(question, question), router, sources,
-                )
-                self.assertEqual((scope, why),
-                                 (expected, "named in the question"))
-        router.assert_not_called()
-
-    def test_code_words_do_not_limit_the_search(self):
-        sources = [Path("kilin/chat.py"), Path("kilin/config.py")]
-        router = Mock(return_value="ALL")
-        for question, expected in (
-            ("Which config file does the app read?", []),
-            ("How does the chat window scroll?", []),
-            ("What does the chat module do?", [sources[0]]),
-        ):
-            with self.subTest(question=question):
-                scope, _ = document_scope(
-                    ToolRequest(question, question), router, sources,
-                )
-                self.assertEqual(scope, expected)
-        router.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

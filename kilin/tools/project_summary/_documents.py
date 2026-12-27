@@ -7,13 +7,17 @@ methods, findings), its opening passages (title, abstract), and the
 passages that best match what the template asks for, within a token
 budget.
 
+A document is a file with the files that are linked to it, as far as the
+settings permit them. Documents and files are numbered on their own: a file
+that two documents share has one citation number.
+
 Key Features
 ------------
 
 - **Every document**
 
-    Logical documents are independent anchors with authorized members.
-    Physical evidence IDs are allocated independently of row numbers.
+    Also one without indexed text is listed, so that the report can say
+    that it was not read.
 
 - **Focused excerpts**
 
@@ -24,18 +28,21 @@ Key Features
 Module Structure
 ----------------
 
-- ``ProjectDocument``
+- ``ProjectDocument`` and ``group_documents``
 
-    A logical anchor and its original evidence members.
+    A document with its files and passages, and all of the project.
 
-- ``DocumentExcerpt``, ``group_documents``, ``physical_citations``
+- ``physical_citations``
 
-    Bound logical inventory, physical IDs and actual excerpt membership.
+    The citation number of each file.
 
-- ``prepare_excerpt``
+- ``query_words``
 
-    Bounded excerpt text and its original physical passages, for both
-    individual documents and logical groups.
+    The words of a template that choose the passages.
+
+- ``DocumentExcerpt`` and ``prepare_excerpt``
+
+    What is read of a document: the text for the model, and its passages.
 
 Examples
 --------
@@ -56,10 +63,9 @@ from typing import Final
 
 from kilin._evidence_provenance import _located_text, _source_location
 from kilin.chunking import Chunk
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.source_views import UnavailableMember
 from kilin.tools import ToolSourceServices
-from kilin.retrievals.document_reading import estimate_tokens
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
@@ -89,19 +95,19 @@ class ProjectDocument:
     Attributes
     ----------
     number: int
-        Its logical group number, from 1. Not a physical citation ID.
+        Its number in the report, from 1; not a citation number.
     path: pathlib.Path
-        Its source path, as indexed.
+        Its main file.
     title: str
-        The card's title, or the file name.
+        The title on the source card, or the name of the main file.
     passages: tuple[Chunk, ...]
-        Its indexed passages, in order.
+        The indexed passages of all its files, in order.
     card: Mapping[str, str] | None
-        Its anchor card fields, or None without a card.
+        The fields of the main file's source card, or None without one.
     members: tuple[Path, ...]
-        Authorized evidence paths, anchor first.
+        All its files, the main file first; empty for this one only.
     unavailable: tuple[UnavailableMember, ...]
-        Unavailable evidence members, without granting access.
+        Linked files that cannot be read, with the reason.
 
     """
 
@@ -115,7 +121,15 @@ class ProjectDocument:
 
     @property
     def paths(self) -> tuple[Path, ...]:
-        """Return the group's physical evidence identities."""
+        """Return the files of the document.
+
+        Returns
+        -------
+        tuple[Path, ...]
+            The main file first.
+
+        """
+
         return self.members or (self.path,)
 
 
@@ -145,23 +159,24 @@ def _passage_order(chunk: Chunk) -> tuple[int, int, int]:
 def group_documents(
     services: ToolSourceServices, *, card_limit: int,
 ) -> list[ProjectDocument]:
-    """Enumerate independent anchors using a bound project-wide view.
+    """Return the documents of the project with their files and passages.
 
     Parameters
     ----------
     services: ToolSourceServices
-        Document-purpose source services; no unrestricted rank or inventory
-        callback is used.
+        The files that the report may read.
     card_limit: int
-        Read cards only for the anchors inside the report limit.
+        Number of documents in the report; the source cards of the others
+        are not read.
 
     Returns
     -------
     list[ProjectDocument]
-        Logical documents in deterministic anchor order. Unindexed anchors
-        and unavailable related members remain visible for coverage.
+        The documents in alphabetical order of their main files, also those
+        without indexed text.
 
     """
+
     by_path: dict[str, list[Chunk]] = defaultdict(list)
     for chunk in services.chunks:
         by_path[chunk.path.as_posix()].append(chunk)
@@ -199,15 +214,23 @@ def group_documents(
 def physical_citations(
     documents: Sequence[ProjectDocument],
 ) -> dict[str, int]:
-    """Allocate stable physical IDs, independently of logical row IDs.
+    """Number the files for citations.
 
     Parameters
     ----------
     documents: Sequence[ProjectDocument]
-        Selected logical groups. Shared members receive one ID. Anchor
-        identities precede supporting paths to retain single-file numbering.
+        The documents of the report.
+
+    Returns
+    -------
+    dict[str, int]
+        Numbers by path, from 1. The main files come first, in the order of
+        the documents, so that in a project of single files each document
+        and its file have the same number. A file that documents share has
+        one number.
 
     """
+
     paths = dict.fromkeys(doc.path.as_posix() for doc in documents)
     for document in documents:
         paths.update(dict.fromkeys(path.as_posix() for path in document.paths))
@@ -216,14 +239,14 @@ def physical_citations(
 
 @dataclass(frozen=True, slots=True)
 class DocumentExcerpt:
-    """A bounded group excerpt and the original passages it actually holds.
+    """What is read of one document.
 
     Attributes
     ----------
     text: str
-        Model input, including explicitly labelled physical sources.
+        The text for the model, with the place of each passage.
     passages: tuple[Chunk, ...]
-        Only original passages supplied to the model, in source order.
+        The passages in it, in the order of the document.
 
     """
 
@@ -268,18 +291,20 @@ def prepare_excerpt(
     words: set[str]
         What the template asks about (``query_words``).
     tokens: int
-        Approximate aggregate excerpt budget.
-    citations: Mapping[str, int] | None
-        Physical source IDs for labelled group excerpts.
+        Most estimated tokens of the excerpt.
+    citations: Mapping[str, int] | None, optional
+        The citation numbers of the files, which stand in front of the
+        passages when a document has several files. Defaults to ``None``.
 
     Returns
     -------
     DocumentExcerpt
-        The card's fields ("Aim: ..."), then the opening passages, then
-        the passages sharing most of ``words``, in document order, within
-        ``tokens``; passages are separated by blank lines. For a physical
-        document, the first passage is always read. Grouped excerpts skip
-        every passage that does not fit. Passages are never cut.
+        The card's fields ("Aim: ..."), then the opening passages and the
+        passages sharing most of ``words``, in document order, within
+        ``tokens``; passages are separated by blank lines and never cut.
+        Of a single file, the first passage is always read, however long.
+        Of several files, the first passage of each is offered first, and
+        every passage that does not fit is left out.
 
     """
 
@@ -316,8 +341,7 @@ def prepare_excerpt(
         return len(words & {w.casefold() for w in _WORD.findall(chunk.text)})
 
     if grouped:
-        # Offer one opening from each physical member before spending the
-        # remaining budget on further anchor or topical passages.
+        # Every file gets a chance before the first one uses up the tokens.
         by_path: dict[str, list[Chunk]] = defaultdict(list)
         for chunk in document.passages:
             by_path[chunk.path.as_posix()].append(chunk)
@@ -330,18 +354,20 @@ def prepare_excerpt(
         rest = sorted(
             document.passages[_OPENING_PASSAGES:], key=score, reverse=True
         )
+
     def rendered(chunk: Chunk) -> str:
-        """Use identical source labels in budgeting and the map input.
+        """Return a passage as the model reads it.
 
         Parameters
         ----------
         chunk: Chunk
-            Indexed passage to include with its source location.
+            The passage.
 
         Returns
         -------
         str
-            Original passage text with its applicable source label.
+            Its text with its place, and with the number of its file when
+            the document has several.
 
         """
 

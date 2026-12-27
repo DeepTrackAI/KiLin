@@ -1,42 +1,50 @@
 """Expose the registered ``find_passages`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool lists the sentences about a topic, or the files that have such
+sentences.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Words of the documents**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    Every sentence is read, and those about the topic are copied word for
+    word.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``PassageSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
+
+- ``topic_prompt`` and ``judge_prompt``
+
+    The prompts that ask for the topic, and for the sentences about it.
+
+- ``split_sentences``
+
+    The sentences of some passages, from ``kilin.tools._shared.sentences``.
 
 Examples
 --------
 >>> from kilin.tools.find_passages import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"max_listed": 20}, "example").max_listed
+20
 
 """
 
 from kilin.tools import Tool
 
-from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin.tools._shared.sentences import split_sentences
 from .tool import (
     PassageSettings,
     judge_prompt,
@@ -48,7 +56,6 @@ from .tool import (
 __all__ = [
     "PLUGIN",
     "PassageSettings",
-    "Sentence",
     "judge_prompt",
     "parse_settings",
     "run",

@@ -1,7 +1,8 @@
-"""Check scoped remaining tools against mixed physical source roles.
+"""Test which files tools read when files have roles and links.
 
-Exercise accepted views, historical evidence and export validation without
-loading a model. The fixture uses the real source-view resolver.
+Check papers, their supplements and bibliographies in searches, saved
+passages of changed files, and the check before an export, with the real
+source-view resolver and without a model.
 
 """
 
@@ -19,7 +20,8 @@ from kilin.source_views import SourceViewConflict
 from kilin.tools import EarlierTurn, ToolRequest
 from kilin.tools._shared.long_lists import offer_export
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    resolved_search_sources,
+    unindexed_sources,
 )
 from kilin.tools.scan_and_list import tool as scan_tool
 from kilin.tools.show_source import tool as show_tool
@@ -27,7 +29,7 @@ from kilin.trace_logging import NullTraceLogger
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 
-class TestRemainingSourceConsumers(unittest.TestCase):
+class TestSourceScopes(unittest.TestCase):
     def setUp(self) -> None:
         self.parent = Path("study.md")
         self.child = Path("appendix.md")
@@ -59,24 +61,20 @@ class TestRemainingSourceConsumers(unittest.TestCase):
         )
 
     def _request(self, question):
-        """Build a standalone request with identical original wording."""
+        """Build a request for a question without earlier turns."""
         return ToolRequest(question, question)
 
     def test_document_and_physical_scopes_are_distinct(self) -> None:
-        documents = search_sources(
+        documents, _ = resolved_search_sources(
             self._request('List papers mentioning "marker"'), self.context,
         )
         self.assertEqual({c.path for c in documents.chunks}, {self.parent})
         self.assertEqual(unindexed_sources(documents), (self.missing,))
-        physical = search_sources(
+        physical, _ = resolved_search_sources(
             self._request('List files mentioning "marker"'), self.context,
         )
         self.assertEqual({c.path for c in physical.chunks},
                          {self.parent, self.child, self.bib})
-        narrow = restrict_sources(self.context, physical, (self.child,))
-        self.assertEqual([c.path for c in narrow.chunks], [self.child])
-        with self.assertRaises(ValueError):
-            restrict_sources(self.context, documents, (self.child,))
 
     def test_paper_scan_counts_only_independent_targets(self) -> None:
         result = scan_tool.run(
@@ -115,7 +113,7 @@ class TestRemainingSourceConsumers(unittest.TestCase):
             self._request('List mentions of "marker" in unread.pdf'),
             self.context,
         )
-        self.assertIn("cannot be established", result.answer)
+        self.assertIn("cannot tell whether", result.answer)
         self.assertEqual(result.summary["unsearchable_files"],
                          [self.missing.as_posix()])
         self.assertEqual(result.evidence, ())

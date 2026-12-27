@@ -21,7 +21,6 @@ list) and maps each to reference numbers. These styles are supported:
    ten are rejected.
 3. **Written out** in any style: ``Ref. 50``, ``refs. 12,13``, ``refs 8,19``.
    These need no confirmation.
-
 4. **Author-year** (``(Smith et al., 2020; Lee 2019a)``, ``Smith and Lee
    (2020)``), for a list that prints no numbers: each cited work is
    resolved to the entry with its first author and year
@@ -66,9 +65,10 @@ Module Structure
 
     The caller's thresholds and vocabulary.
 
-- ``Superscripts`` and ``superscript_runs``
+- ``Superscripts``, ``LINE_START`` and ``superscript_runs``
 
-    The digits a PDF prints as superscripts, with the text before them.
+    The digits a PDF prints as superscripts, with the text before them or,
+    at the start of a line, the text after them.
 
 - ``cited_numbers``
 
@@ -77,6 +77,11 @@ Module Structure
 - ``Citation``, ``CitationScan`` and ``find_citations``
 
     Find every citation in a paper's body.
+
+- ``STYLE_BRACKETS``, ``STYLE_PARENTHESES``, ``STYLE_SUPERSCRIPT``,
+  ``STYLE_WRITTEN``, ``STYLE_AUTHOR_YEAR`` and ``STYLE_NONE``
+
+    How a paper cites.
 
 Examples
 --------
@@ -91,8 +96,8 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 import re
 import statistics
 from typing import Final
@@ -100,7 +105,6 @@ from typing import Final
 from kilin.chunking import Chunk
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
@@ -495,7 +499,8 @@ def find_citations(
     Parameters
     ----------
     passages: Sequence[Chunk]
-        The paper's body, in order (``reference_body``).
+        The paper's body, in order: the passages without the reference
+        list, whose own numbers are no citations.
     entry_count: int
         Number of entries in the paper's reference list.
     superscripts: Superscripts | None

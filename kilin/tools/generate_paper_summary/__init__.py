@@ -1,46 +1,61 @@
 """Produce a validated paper summary using project-owned templates.
 
-This tool package owns its code, ``defaults.json`` and shipped Markdown
-templates. A project type may override the tool's ordinary settings; only
-its selected packaged template is installed in a new project's workspace.
-Shared model execution, output handling, and planning remain private
-infrastructure in ``kilin.tools`` rather than other executable tools.
+The tool reads one paper, writes a report on it by a template, checks the
+report, and saves it.
 
 Key Features
 ------------
 
-- **Tool-local configuration**
+- **Templates of the project**
 
-    Validate per-tool defaults and merge project-type settings explicitly.
-
-- **Own packaged resources**
-
-    Declare template files for project creation without GUI involvement.
-
-- **Report validation**
-
-    Parse templates, check report structure, and preserve user edits.
+    A new project gets the templates of this package that its project type
+    uses. The user can change, add and delete them.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``SummarySettings``, ``parse_settings``, ``run`` and
-  ``workspace_resources``
+- ``SummarySettings`` and ``parse_settings``
 
-    Validated tool settings, execution, and packaged resource selection.
+    The settings, and their check.
 
-- ``ReportTemplate``, ``TemplateSection``, ``load_template`` and
-  ``check_report``
+- ``source_policies``
 
-    Tool-owned template parsing and deterministic report checks.
+    Which files the settings let the tool read.
 
-- ``SHIPPED_TEMPLATES_DIR``
+- ``run``
 
-    Resource folder owned by this tool package.
+    Answer one question.
+
+- ``routing``
+
+    The words and the description by which the router finds the project's
+    templates.
+
+- ``workspace_resources`` and ``SHIPPED_TEMPLATES_DIR``
+
+    The templates that a new project gets, and the folder of this package they
+    come from.
+
+- ``TEMPLATE_CHOOSE``, ``choose_template`` and ``template_names``
+
+    The setting that leaves the choice to the question and the user, the
+    choice, and the names of the templates in a folder.
+
+- ``templates_answer``
+
+    The answer to a question about the templates.
+
+- ``load_template``, ``parse_template`` and ``check_report``
+
+    Read a template and check a report, with the limits of this tool.
+
+- ``paper_citation`` and ``REFERENCE_LAYOUT``
+
+    How a paper is cited, and how its list of references is read.
 
 Examples
 --------
@@ -52,41 +67,23 @@ Examples
 
 from kilin.tools import Tool
 
+from kilin.tools._shared.report_templates import template_names
 from ._report_template import (
-    LIMIT_TOLERANCE,
-    SECTION_SOURCE_CHOICES,
-    SECTION_SOURCE_CITATION,
-    SECTION_SOURCE_NOTES,
-    SECTION_SOURCE_REFERENCES,
     SHIPPED_TEMPLATES_DIR,
-    ReportCheck,
-    ReportTemplate,
-    SectionSource,
-    TemplateSection,
     check_report,
-    count_items,
-    count_words,
     load_template,
     parse_template,
-    section_problem,
-    template_names,
 )
 from .tool import (
     REFERENCE_LAYOUT,
     TEMPLATE_CHOOSE,
     SummarySettings,
     choose_template,
-    fix_prompt,
-    headline_prompt,
-    paper_beginning,
     paper_citation,
     parse_settings,
     source_policies,
-    references_prompt,
     routing,
     run,
-    section_prompt,
-    summary_file_text,
     templates_answer,
     workspace_resources,
 )
@@ -94,36 +91,18 @@ from .tool import (
 __all__ = [
     "source_policies",
     "PLUGIN",
-    "LIMIT_TOLERANCE",
     "REFERENCE_LAYOUT",
-    "SECTION_SOURCE_CHOICES",
-    "SECTION_SOURCE_CITATION",
-    "SECTION_SOURCE_NOTES",
-    "SECTION_SOURCE_REFERENCES",
     "SHIPPED_TEMPLATES_DIR",
-    "ReportCheck",
-    "ReportTemplate",
-    "SectionSource",
     "SummarySettings",
     "TEMPLATE_CHOOSE",
-    "TemplateSection",
     "check_report",
     "choose_template",
-    "count_items",
-    "count_words",
-    "fix_prompt",
-    "headline_prompt",
     "load_template",
-    "paper_beginning",
     "paper_citation",
     "parse_settings",
     "parse_template",
-    "references_prompt",
     "routing",
     "run",
-    "section_problem",
-    "section_prompt",
-    "summary_file_text",
     "template_names",
     "templates_answer",
     "workspace_resources",

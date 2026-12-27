@@ -69,6 +69,7 @@ from dataclasses import dataclass
 import re
 from typing import Final
 
+from kilin.languages import counted
 from ._document import Document, Paragraph, Section
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
@@ -312,9 +313,8 @@ def _position_scope(
         candidates
     ) or position == 0:
         return ScopeProblem(
-            _WORDS.TOO_FEW.format(
-                where=f"{where[:1].upper()}{where[1:]}",
-                number=len(candidates)),
+            counted(len(candidates), _WORDS.TOO_FEW,
+                    where=f"{where[:1].upper()}{where[1:]}"),
             _headings(document),
         )
     index = candidates[position - 1 if position > 0 else position]

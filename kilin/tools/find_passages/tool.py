@@ -12,21 +12,21 @@ One router call names the topic, any one document the question names, and
 whether the user wants sentences or files. When its reply is unusable, the
 topic is the question without its request words ("list the sentences
 that ..."). A document the question names, or points at, narrows the
-scope; otherwise every indexed file is read. The plan can be confirmed
-first. Its quick version is an exact match without the model when the
-question names exact terms, and otherwise the sentences of the
-best-ranked passages. When the question asks for files ("which papers use
-XYZ 2 as an analysis tool?") and more than one file is in scope, the
-answer lists the matching files, each with its number of matching
+scope; otherwise, or if the question needs others too, every indexed file
+is read. The plan can be confirmed first. Its quick version is an exact
+match without the model when the question names exact terms, and otherwise
+the sentences of the best-ranked passages. When the question asks for files
+("which papers use XYZ 2 as an analysis tool?") and more than one file is in
+scope, the answer lists the matching files, each with its number of matching
 sentences and one example. A long answer can be saved as a Markdown file
 instead of shown in the chat.
 
 Sentences have at least four words, so headings and labels are never
-listed. An incomplete or failed batch stops the operation instead of
-reporting zero matches. Numbers outside the current batch are ignored
-only when valid selected numbers remain; zero matches require NONE.
-Batches beyond ``max_model_calls`` are
-not read, and the answer says so.
+listed. A batch has no match only when the model replies NONE. Numbers
+outside the batch are ignored as long as a valid one remains. A batch with
+an incomplete or unusable reply counts as not read: the answer names it, and
+the others go on. Any other error of the model stops the tool. Batches
+beyond ``max_model_calls`` are not read, and the answer says so.
 
 Key Features
 ------------
@@ -62,14 +62,6 @@ Module Structure
 
     Validate ``find_passages`` settings from a project type.
 
-- ``Sentence``
-
-    One sentence of a passage, with its file and first line.
-
-- ``split_sentences``
-
-    Split passages into sentences, without repeats.
-
 - ``topic_prompt``
 
     Prompts that ask the router model for the topic and any one document.
@@ -81,9 +73,6 @@ Module Structure
 - ``run``
 
     List every sentence in scope that talks about the question's topic.
-
-Private helpers find the topic, pack and judge the batches, estimate the
-time, and write the answer; they are not part of the public API.
 
 Examples
 --------
@@ -105,30 +94,29 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-import json
 from pathlib import Path
 import re
 from typing import Final
 
-from kilin._evidence_provenance import _chunk_evidence
-from kilin.languages import MESSAGES, counted
-from kilin.tools import partial_result
-from kilin._model_completion import IncompleteModelResponse
-from kilin.retrievals.document_reading import estimate_tokens
 from kilin._document_resolution import DocumentResolutionError
-from kilin.tools._shared.search_sources import (
-    resolved_search_sources, unindexed_sources,
-)
-from . import _configuration as _config
-from .languages import MESSAGES as _WORDS
-from kilin.tools._shared.model_results import selected_numbers
-from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import MESSAGES, counted
+from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    PlanChoice,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
     check_choice,
     check_int,
+    confirm_plan,
+    partial_result,
     reject_unknown,
 )
 from kilin.tools._shared.long_lists import (
@@ -136,50 +124,27 @@ from kilin.tools._shared.long_lists import (
     file_name,
     offer_export,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    PlanChoice,
-    ToolPlan,
-    confirm_plan,
-)
+from kilin.tools._shared.model_results import reply_object, selected_numbers
 from kilin.tools._shared.paths import short_names
-from kilin.tools._shared.terms import term_pattern
+from kilin.tools._shared.planning import all_of, number_of, pack
+from kilin.tools._shared.search_sources import (
+    resolved_search_sources, searched_files, unindexed_sources,
+)
+from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools._shared.term_filter import term_hits, term_label
+from kilin.tools._shared.terms import either, term_pattern
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "PassageSettings",
-    "Sentence",
     "judge_prompt",
     "parse_settings",
     "run",
-    "split_sentences",
     "topic_prompt",
 ]
 
-_COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
-
-# A sentence ends at ".", "!", or "?" followed by space and a capital,
-# digit, quote, or bracket, or at a blank line.
-
-# A passage that starts with a lowercase letter starts inside a sentence.
-
-# Shorter pieces, such as headings and labels, are not sentences.
-# Longest replies: the router's line of JSON and a batch's numbers.
-_TOPIC_REPLY_TOKENS: Final[int] = _config.TOPIC_REPLY_TOKENS
-# Estimated tokens that a sentence's number and line break add to a batch.
-_SENTENCE_NUMBER_TOKENS: Final[int] = _config.SENTENCE_NUMBER_TOKENS
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-# For estimates only: a judge prompt without its sentences, a typical judge
-# reply, and the fixed cost of one model call.
-_JUDGE_PROMPT_TOKENS: Final[int] = _config.JUDGE_PROMPT_TOKENS
-_JUDGE_REPLY_ESTIMATE_TOKENS: Final[int] = _config.JUDGE_REPLY_ESTIMATE_TOKENS
-_CALL_SECONDS: Final[float] = _config.CALL_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,11 +350,10 @@ def run(
         return ToolResult(error.decision.message(), (), {
             **summary, "source_resolution": error.decision.record(),
         })
-    scope = (list(resolution.paths)
-             if resolution.status == "restricted" else [])
-    summary["unsearchable_files"] = [
-        p.as_posix() for p in unindexed_sources(sources)
-    ]
+    named = resolution.paths
+    scope = named if resolution.status == "restricted" else ()
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
@@ -407,48 +371,33 @@ def run(
             summary,
         )
 
-    unavailable = unindexed_sources(sources)
-    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
-    eligible = {chunk.path for chunk in sources.chunks}
-    if not eligible:
-        context.done("No eligible documents", evidence_count=0)
-        return ToolResult(
-            _TEXTS.NO_DOCUMENTS_THERE,
-            (), summary,
-        )
     chunks = sorted(
         sources.chunks,
-        # PDF line numbers are page-local. Stable sorting preserves the
-        # host's physical index order within each PDF.
+        # The documents that the question names come first. PDF line numbers
+        # are page-local. Stable sorting preserves the host's physical index
+        # order within each PDF.
         key=lambda chunk: (
-            str(chunk.path), 0 if chunk.kind == "pdf_page"
-            else chunk.start_line,
+            chunk.path not in named, str(chunk.path),
+            0 if chunk.kind == "pdf_page" else chunk.start_line,
         ),
     )
     sentences = split_sentences(chunks, min_words=_config.MIN_WORDS)
-    batches = _batches(sentences, settings.batch_tokens)
+    batches = pack(sentences, _tokens, settings.batch_tokens)
     to_run = batches[: settings.max_model_calls]
 
     # Quick: with exact terms in the question, every sentence that contains
     # one, found by Python without the model; otherwise the sentences of
     # the best-ranked passages, judged by the model.
     terms, hits = term_hits(request.question, context, chunks)
-    ranked = [
-        result for result in sources.rank(topic)
-        if result.chunk.path in eligible
-    ] if eligible else []
     if terms:
         quick_chunks = [chunks[index] for index in hits]
     else:
-        quick_chunks = [
-            result.chunk
-            for result in ranked[: settings.quick_passages]
-            if not scope or result.chunk.path in scope
-        ]
+        ranked = sources.rank(topic)[: settings.quick_passages]
+        quick_chunks = [result.chunk for result in ranked]
     quick_sentences = split_sentences(
         quick_chunks, min_words=_config.MIN_WORDS, join_across_chunks=False,
     )
-    quick = _batches(quick_sentences, settings.batch_tokens)
+    quick = pack(quick_sentences, _tokens, settings.batch_tokens)
     patterns = [term_pattern(term, False, True) for term in terms]
     exact = [
         sentence
@@ -467,13 +416,13 @@ def run(
     plan = ToolPlan(
         tool="find_passages",
         summary=(
-            f"Read all {len(sentences)} sentences in {files} files and list "
-            f"the ones about “{topic}”."
+            f"Read {all_of(len(sentences), 'sentence')} in "
+            f"{number_of(files, 'file')} and list the ones about “{topic}”."
         ),
         scope=(
             ", ".join(path.name for path in scope)
             if scope
-            else f"All {files} indexed files"
+            else searched_files(files, resolution)
         ),
         items=len(sentences),
         batches=len(batches),
@@ -519,7 +468,8 @@ def run(
         summary["exact_terms"] = list(terms)
     sources.validate()
     context.done(
-        f"Found {len(found)} sentences", evidence_count=len(found)
+        f"Found {number_of(len(found), 'sentence')}",
+        evidence_count=len(found),
     )
 
     # Files are listed when the user asked for files and more than one
@@ -583,23 +533,25 @@ def _topic(
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The question.
     context: ToolContext
-        Tool context providing router data and sources.
+        KíLín's services (``ask_router``).
 
     Returns
     -------
     tuple[str, str | None, bool]
-        the topic, any document phrase, and whether files are wanted.
+        The topic, which is empty when the question has none; the words
+        that name a document, for the summary of the turn; and whether the
+        user wants files.
 
     """
 
     system, prompt = topic_prompt(question)
     topic, document, by_file = "", None, False
     try:
-        reply = context.ask_router(system, prompt, _TOPIC_REPLY_TOKENS)
-        match = re.search(r"\{.*\}", reply, flags=re.S)
-        data = json.loads(match.group(0)) if match else {}
+        data = reply_object(context.ask_router(
+            system, prompt, _config.TOPIC_REPLY_TOKENS
+        ))
         topic = str(data.get("topic") or "").strip()
         value = data.get("document")
         if isinstance(value, str) and value.casefold() in question.casefold():
@@ -614,36 +566,22 @@ def _topic(
     return topic, document, by_file
 
 
-def _batches(sentences: list[Sentence], tokens: int) -> list[list[Sentence]]:
-    """Pack consecutive sentences into batches of about ``tokens`` tokens.
-
-    A sentence larger than ``tokens`` gets a batch of its own.
+def _tokens(sentence: Sentence) -> int:
+    """Return the estimated tokens that a sentence adds to a batch.
 
     Parameters
     ----------
-    sentences: list[Sentence]
-        Sentences to arrange or render.
-    tokens: int
-        Approximate token budget or limit.
+    sentence: Sentence
+        The sentence.
 
     Returns
     -------
-    list[list[Sentence]]
-        Consecutive sentence batches respecting the token budget.
+    int
+        Its own tokens, and those of its number and line break.
 
     """
 
-    batches: list[list[Sentence]] = []
-    used = 0
-    for sentence in sentences:
-        size = estimate_tokens(sentence.text) + _SENTENCE_NUMBER_TOKENS
-        if batches and used + size <= tokens:
-            batches[-1].append(sentence)
-            used += size
-        else:
-            batches.append([sentence])
-            used = size
-    return batches
+    return estimate_tokens(sentence.text) + _config.SENTENCE_NUMBER_TOKENS
 
 
 def _estimate(batches: list[list[Sentence]]) -> float:
@@ -652,24 +590,21 @@ def _estimate(batches: list[list[Sentence]]) -> float:
     Parameters
     ----------
     batches: list[list[Sentence]]
-        Consecutive sentence groups to evaluate.
+        The sentences of each call.
 
     Returns
     -------
     float
-        the approximate seconds to judge the batches.
+        The seconds, for the plan.
 
     """
 
-    total = 0.0
-    for batch in batches:
-        prompt = _JUDGE_PROMPT_TOKENS + sum(
-            estimate_tokens(sentence.text) + _SENTENCE_NUMBER_TOKENS
-            for sentence in batch
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _JUDGE_REPLY_ESTIMATE_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(batches) * _config.JUDGE_PROMPT_TOKENS
+        + sum(_tokens(sentence) for batch in batches for sentence in batch),
+        len(batches) * _config.JUDGE_REPLY_ESTIMATE_TOKENS,
+        calls=len(batches),
+    )
 
 
 def _judge(
@@ -681,26 +616,30 @@ def _judge(
 ) -> list[Sentence]:
     """Return the sentences the model judges to be about the topic.
 
-    Only an explicit NONE reply establishes that a batch contains no matches.
-    An optional collector lets independent batches continue after failure.
-
     Parameters
     ----------
     topic: str
-        Topic against which sentence batches are classified.
+        The topic.
     batches: Sequence[Sequence[Sentence]]
-        Consecutive sentence groups to evaluate.
+        The sentences of each call.
     question: str
-        Question or request to analyze.
+        The question.
     context: ToolContext
-        Tool context for the current request.
+        KíLín's services.
     failures: list[dict[str, object]] | None, optional
-        Collect failed batches and continue; None propagates failures.
+        Gets the batches without a usable reply, so that the others are
+        still read. With ``None``, the default, such a batch raises.
 
     Returns
     -------
     list[Sentence]
-        the sentences the model judges to be about the topic.
+        The chosen sentences in their order.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If the model fails with any other error, or a reply is unusable and
+        ``failures`` is ``None``. An empty list never stands for a failure.
 
     """
 
@@ -854,7 +793,7 @@ def _result(
             matching=in_files, files=files)]
 
     if exact_terms:
-        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in exact_terms)
+        quoted = either(exact_terms)
         lines.append(
             _WORDS.EXACT.format(terms=quoted)
         )
@@ -885,38 +824,28 @@ def _result(
             lines.append(
                 f"- **{names[path]}** ({count}): “{first.text}” {cite}"
             )
-        if not found:
+    else:
+        listed = found[:limit]
+        current: Path | None = None
+        for sentence in listed:
+            if sentence.path != current:
+                current = sentence.path
+                lines.append(f"\n**{names[current]}**\n")
+            cite = _sentence_citations(sentence, citations)
             lines.append(
-                _WORDS.NO_FILE_SO_FAR
-                if summary.get("incomplete_items") or unavailable
-                else _WORDS.NO_FILE
+                f"- “{sentence.text}” "
+                f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
             )
-        return partial_result(
-            ToolResult("\n".join(lines), tuple(evidence), summary),
-            summary.get("incomplete_items", []),
-            completed=summary.get("batches_completed", 1) > 0,
-        )
-
-    listed = found[:limit]
-    current: Path | None = None
-    for sentence in listed:
-        if sentence.path != current:
-            current = sentence.path
-            lines.append(f"\n**{names[current]}**\n")
-        cite = _sentence_citations(sentence, citations)
-        lines.append(
-            f"- “{sentence.text}” "
-            f"({_WORDS.LINE.format(number=sentence.line)}) {cite}"
-        )
-    if len(found) > len(listed):
-        text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
-        lines.append(f"\n{text}")
+        if len(found) > len(listed):
+            text = _WORDS.LISTED.format(listed=len(listed), number=len(found))
+            lines.append(f"\n{text}")
     if not found:
-        lines.append(
-            _WORDS.NO_SENTENCE_SO_FAR
-            if summary.get("incomplete_items") or unavailable
-            else _WORDS.NO_SENTENCE
+        nothing, so_far = (
+            (_WORDS.NO_FILE, _WORDS.NO_FILE_SO_FAR) if by_file
+            else (_WORDS.NO_SENTENCE, _WORDS.NO_SENTENCE_SO_FAR)
         )
+        lines.append(so_far if summary.get("incomplete_items") or unavailable
+                     else nothing)
     return partial_result(
         ToolResult("\n".join(lines), tuple(evidence), summary),
         summary.get("incomplete_items", []),

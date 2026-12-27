@@ -36,6 +36,10 @@ Module Structure
 
     One problem found, and what the model is told about the document.
 
+- ``LEVEL_GRAMMAR``, ``LEVEL_STYLE`` and ``LEVEL_CONSISTENCY``
+
+    The kinds of findings.
+
 - ``check_document``
 
     Every check of this module, and the glossary.
@@ -263,11 +267,10 @@ def _acronyms(
     Returns
     -------
     tuple[dict[str, str], list[Finding]]
-        Captions not considered: each acronym's long form (from its first
-        definition), and the
-        findings: the first use before a definition, the first use of
-        an acronym never defined (unless commonly known), and each
-        definition after the first.
+        Each acronym's long form, from its first definition, and the
+        findings: the first use before a definition, the first use of an
+        acronym never defined (unless commonly known), and each definition
+        after the first. Captions are not read for them.
 
     """
 

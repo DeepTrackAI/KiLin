@@ -1,50 +1,57 @@
 """Tool ``batch_review``: read a whole document in parts, then answer.
 
-A long document does not fit a small model's prompt well: on an 8B model,
-one 27,000-token paper took 105 seconds and the answer missed what the
-paper said. This tool reads the document in order, a few thousand tokens at
-a time. For each part the model writes short notes that cite passage
-numbers; a final call answers the question from all the notes, and that
-answer streams to the user. Every passage of the document is evidence, so
-each citation opens the exact passage, and citations are checked against
-the passages that exist.
+A long document does not fit a small model's prompt well: the call is slow,
+and the answer misses much of what the document says. This tool reads the
+document in order, a few thousand tokens at a time. For each part the model
+writes short notes that cite passage numbers; a final call answers the
+question from all the notes, and that answer streams to the user. Every
+passage that was read is evidence, so each citation opens the exact passage,
+and citations are checked against the passages that exist.
 
-The document is chosen as for document reading: a function named in the
-question, a file it names, or the file that dominates a search for the
-question (see ``kilin.retrievals.document_reading``). Like other
-expensive tools, the plan can be confirmed first; the quick version reads
-only the parts most relevant to the question.
+The document is the one that the question names or points back to; when that
+is unclear, the user chooses. In a project with code, a question that names
+a function reads that function. Like other expensive tools, the plan can be
+confirmed first. The quick version reads the passages that mention the exact
+terms of the question or, when it has none, the most relevant passages that
+fit one part.
 
 Key Features
 ------------
 
 - **Parts in order**
 
-    Shared ``plan_parts`` packs consecutive passages by estimated
-    tokens.
+    A part has consecutive passages of one file, up to ``part_tokens``
+    estimated tokens. Files that are linked to the document follow it, as
+    far as the settings permit.
 
 - **Notes with passage numbers**
 
-    Shared ``notes_prompt`` and ``clean_notes`` keep lines citing passages in
-    the part, so notes cannot point elsewhere.
+    Only note lines that cite a passage of the part are kept, so notes
+    cannot point elsewhere (``kilin.tools._shared.document_notes``).
 
 - **Checked answer**
 
-    ``answer_prompt`` writes the final answer; ``inspect_citations`` checks
-    citation numbers and ranges against available passages.
+    The summary of the turn lists the citations to passages that do not
+    exist or were not read.
 
 Module Structure
 ----------------
 
-- ``ReviewSettings``
-- ``parse_settings``
+- ``ReviewSettings`` and ``parse_settings``
+
+    Settings of ``batch_review`` in a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
+
 - ``run``
-- ``plan_parts``
-- ``take_notes``
-- ``notes_prompt``
-- ``clean_notes``
+
+    Read the document the question is about, in parts, then answer.
+
 - ``answer_prompt``
-- ``kilin.tools._shared.citations.inspect_citations``
+
+    Prompts that answer from all the notes.
 
 Examples
 --------
@@ -56,9 +63,37 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from time import perf_counter
+from typing import Final
+
+from kilin._document_resolution import DocumentResolution
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.languages import MESSAGES
-from kilin.tools import partial_result
+from kilin.retrievals._scope import scoped_graph
+from kilin.retrievals.document_reading import (
+    DOCUMENT_REASON_NAMED_FUNCTION,
+    estimate_tokens,
+    read_document,
+)
+from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    SourcePolicy,
+    ToolContext,
+    ToolPlan,
+    ToolRequest,
+    ToolResult,
+    check_choice,
+    check_int,
+    confirm_plan,
+    partial_result,
+    reject_unknown,
+    require_source_services,
+)
 from kilin.tools._shared.citations import (
     inspect_citations, link_worded_citations,
 )
@@ -66,47 +101,17 @@ from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
 )
-
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from time import perf_counter
-from typing import Final
-
-from kilin.retrievals.document_reading import (
-    DOCUMENT_REASON_NAMED_FUNCTION,
-    estimate_tokens,
-    read_document,
+from kilin.tools._shared.group_reading import (
+    bind_group, choose_group, reading_policy, role_fields,
 )
-from kilin.retrievals._scope import scoped_graph
-from kilin._document_resolution import DocumentResolution
+from kilin.tools._shared.planning import all_of, number_of
 from kilin.tools._shared.search_sources import (
     resolve_tool_documents, record_resolution,
 )
-from kilin.tools._shared.group_reading import (
-    choose_group, reading_policy, bind_group,
-)
-from kilin.tools import (
-    SourcePolicy, check_source_ids, require_source_services,
-)
 from kilin.tools._shared.term_filter import term_hits, term_label
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from .languages import MESSAGES as _WORDS
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
-)
 
 __all__ = [
     "source_policies",
@@ -116,14 +121,7 @@ __all__ = [
     "run",
 ]
 
-_COMMON: Final = MESSAGES.common_words
 _TEXTS: Final = MESSAGES.incomplete_answers
-
-# What a part's notes say when it has nothing relevant.
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-_PROMPT_OVERHEAD_TOKENS: Final[int] = _config.PROMPT_OVERHEAD_TOKENS
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,13 +140,13 @@ class ReviewSettings:
     large_batches: int
         With ``when_large``, plans with more parts than this ask first
         (0-100).
-
     target_roles: tuple[str, ...]
-        Eligible anchor roles; empty means unrestricted.
+        Roles that the document may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible related evidence roles; empty means unrestricted.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relation identifiers to expand; empty reads only the anchor.
+        Relations of the linked files that are read too; empty reads only
+        the document.
 
     """
 
@@ -212,27 +210,30 @@ def parse_settings(data: dict, where: str) -> ReviewSettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 
 
 def source_policies(settings: ReviewSettings) -> tuple[SourcePolicy, ...]:
-    """Declare the reading policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: ReviewSettings
-        Validated settings for this tool.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the document with its linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -325,8 +326,8 @@ def run(
     decision = resolve_tool_documents(request, context, discovery)
     summary: dict[str, object] = {"name": "batch_review"}
     selection = None
-    # Code-function reading is allowed only for a genuinely project-wide
-    # request. Explicit documentary operands resolve before any ranking.
+    # A function is read only when the question names no document: a named
+    # one is taken before anything is ranked.
     if decision.status == "project" and context.graph.entities:
         targets = require_source_services(context, discovery)
         ranked = targets.rank(request.text)
@@ -343,7 +344,7 @@ def run(
         ))
         reading = bind_group(
             context, SourcePolicy(target_roles=policy.target_roles),
-            selection.path, selection.reason, False,
+            selection.path, selection.reason,
         )
         reading = replace(reading, chunks=tuple(selection.chunks),
                           functions=selection.functions)
@@ -391,8 +392,8 @@ def run(
     plan = ToolPlan(
         tool="batch_review",
         summary=(
-            f"Read all {len(passages)} passages for {name} in "
-            f"{len(parts)} parts, then answer from the notes."
+            f"Read {all_of(len(passages), 'passage')} for {name} in "
+            f"{number_of(len(parts), 'part')}, then answer from the notes."
         ),
         scope=f"{reading.anchor.as_posix()} ({reading.reason})",
         items=len(passages),
@@ -412,11 +413,11 @@ def run(
             else 0.0,
             1,
         ),
-        details=(
+        details=tuple(filter(None, (
             f"About {sum(estimate_tokens(t) for t in texts):,} tokens",
-            reading.notice(()),
+            reading.files(),
             f"Model: {context.model_id}",
-        ),
+        ))),
         quick_label=label,
         quick_note=note,
     )
@@ -445,7 +446,7 @@ def run(
 
     if choice == PLAN_CHOICE_QUICK and terms and not hits:
         # No passage mentions the terms: answered without the model.
-        quoted = f" {_COMMON.OR} ".join(f"“{term}”" for term in terms)
+        quoted = either(terms)
         context.done(f"No passage mentions {quoted}", evidence_count=0)
         summary.update({"terms": list(terms), "term_hits": 0})
         return ToolResult(
@@ -505,7 +506,7 @@ def run(
         request.question, name, notes, len(runs), request.guidance
     )
     if notice:
-        prompt += "\n\n" + notice
+        prompt += "\n\n" + reading.prompt_notice(read)
     prompt += reading.part_sources(runs, notes)
     if failures:
         prompt += (
@@ -529,9 +530,8 @@ def run(
     if choice == PLAN_CHOICE_QUICK or len(read) < len(passages):
         which = _WORDS.INCOMPLETE
         if choice == PLAN_CHOICE_QUICK:
-            which = (_WORDS.THOSE_WITH.format(
-                terms=f" {_COMMON.OR} ".join(terms))
-                if terms else _WORDS.MOST_RELEVANT)
+            which = (_WORDS.THOSE_WITH.format(terms=either(terms))
+                     if terms else _WORDS.MOST_RELEVANT)
         text = _WORDS.READ.format(
             read=len(read), number=len(passages), name=name, which=which)
         answer += f"\n\n*{text}*"
@@ -582,21 +582,22 @@ def run(
 def _fit(
     order: Sequence[int], texts: Sequence[str], part_tokens: int
 ) -> list[int]:
-    """The leading indices of ``order`` that fit one part.
+    """Return the first passages of an order that fit one part.
 
     Parameters
     ----------
     order: Sequence[int]
-        Order in which items should be examined.
+        Passage indices, the most relevant first.
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
     part_tokens: int
-        Token budget for a single batch.
+        Estimated tokens of one part.
 
     Returns
     -------
     list[int]
-        Leading item indexes that fit within one token budget.
+        The indices in this order. A passage that no longer fits is left
+        out; later, shorter ones can still be in it.
 
     """
 
@@ -620,25 +621,24 @@ def _estimate(
     Parameters
     ----------
     parts: Sequence[Sequence[int]]
-        Parts of the document to process.
+        Passage indices per part.
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
 
     Returns
     -------
     float
-        Estimated seconds needed to process the supplied parts.
+        The seconds, for the plan.
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _PROMPT_OVERHEAD_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += 1.0 + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _config.NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(parts) * _config.PROMPT_OVERHEAD_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS,
+        calls=len(parts),
+    )
 
 
 def _answer_seconds() -> float:
@@ -647,8 +647,9 @@ def _answer_seconds() -> float:
     Returns
     -------
     float
-        Estimated seconds for final answer generation.
+        The seconds, for the plan.
 
     """
 
-    return 2.0 + _config.ANSWER_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
+    # One second more, for the notes that the call reads.
+    return 1.0 + _config.SPEED.seconds(0, _config.ANSWER_REPLY_TOKENS)

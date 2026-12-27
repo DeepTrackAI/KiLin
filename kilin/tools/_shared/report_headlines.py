@@ -44,8 +44,8 @@ from collections.abc import Callable
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
+from kilin.languages import MESSAGES
 
 __all__ = ["generate_headline"]
 
@@ -117,8 +117,8 @@ def generate_headline(
     Raises
     ------
     IncompleteModelResponse
-        If no usable headline is produced. Model completion failures
-        propagate to the caller's existing recovery boundary.
+        If no usable headline is produced. A failed model call raises its
+        own error; the caller decides what stands in for the headline.
 
     """
 

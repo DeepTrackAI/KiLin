@@ -1,7 +1,8 @@
 """Plan source-ordered reading of one authorized logical document.
 
-The host resolves relationships. This module only chooses an anchor and
-orders its physical members, preserving original chunks and citation numbers.
+A document can consist of several files, such as a paper with its
+supplement. The host knows these relations; this module chooses the main
+file, the anchor, and puts the passages of all files in reading order.
 
 Key Features
 ------------
@@ -14,8 +15,12 @@ Module Structure
 ----------------
 
 - ``GroupReading``: chosen anchor, physical passages and member coverage.
-- ``choose_group``: choose and bind one target through the tool host.
-- ``reading_policy``: construct the effective document policy.
+- ``choose_group`` and ``bind_group``: choose a document with the linked
+  files that belong to it, or read them for a document already chosen.
+- ``group_passages``: the passages of every document with its linked files.
+- ``why_unavailable``: words for the reason that a file cannot be read.
+- ``role_fields`` and ``reading_policy``: check the settings that name roles
+  and relations of files, and build the policy for reading from them.
 
 Examples
 --------
@@ -27,26 +32,66 @@ Examples
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from kilin._document_resolution import DocumentResolution, resolve_documents
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
 from kilin.tools import (
-    ToolContext, ToolRequest, ToolSourceServices, require_source_services,
+    ToolContext, ToolRequest, ToolSourceServices, check_source_ids,
+    require_source_services,
 )
-from kilin._document_resolution import DocumentResolution, resolve_documents
-from .search_sources import discover_documents, record_resolution
 from .choose_document import choose_document
 from .document_notes import plan_parts
+from .planning import number_of
+from .search_sources import discover_documents, record_resolution
 
-__all__ = ["GroupReading", "choose_group", "reading_policy", "bind_group"]
+__all__ = [
+    "GroupReading", "bind_group", "choose_group", "group_passages",
+    "reading_policy", "role_fields", "why_unavailable",
+]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
+
+
+def role_fields(
+    data: dict, where: str, defaults: object, *names: str,
+) -> dict[str, tuple[str, ...]]:
+    """Check the settings of a tool that name roles and relations of files.
+
+    Parameters
+    ----------
+    data: dict
+        Tool settings.
+    where: str
+        Location for errors.
+    defaults: object
+        The settings of the tool with their defaults.
+    *names: str
+        The settings to check, such as ``"target_roles"``.
+
+    Returns
+    -------
+    dict[str, tuple[str, ...]]
+        The value of each setting by its name.
+
+    Raises
+    ------
+    ValueError
+        If a setting is not a list of different identifiers.
+
+    """
+
+    return {
+        name: check_source_ids(where, data, name, getattr(defaults, name))
+        for name in names
+    }
 
 
 def reading_policy(
@@ -64,7 +109,13 @@ def reading_policy(
     related_evidence: tuple[str, ...]
         Permitted direct evidence relationships.
 
+    Returns
+    -------
+    SourcePolicy
+        The policy; an empty tuple of roles does not restrict them.
+
     """
+
     return SourcePolicy(
         target_roles=target_roles or None,
         evidence_roles=evidence_roles or None,
@@ -88,8 +139,6 @@ class GroupReading:
         Missing or unresolved members reported by the host.
     reason: str
         How the anchor was selected.
-    guessed: bool
-        Whether the selection needs user confirmation where available.
     services: ToolSourceServices | None
         Bound generation; None only for the separate output operand.
     functions: tuple[str, ...]
@@ -102,7 +151,6 @@ class GroupReading:
     members: tuple[Path, ...]
     unavailable: tuple[UnavailableMember, ...]
     reason: str
-    guessed: bool
     services: ToolSourceServices | None = None
     functions: tuple[str, ...] = ()
 
@@ -114,10 +162,16 @@ class GroupReading:
         ----------
         limit: int
             Estimated token target for each physical reading part.
-        indices: Sequence[int] | None
-            Optional global passage indices to include.
+        indices: Sequence[int] | None, optional
+            Indices of the passages to include. Defaults to all.
+
+        Returns
+        -------
+        list[list[int]]
+            Passage indices of each part, file by file.
 
         """
+
         selected = list(range(len(self.chunks))) if indices is None else (
             sorted(set(indices))
         )
@@ -137,7 +191,15 @@ class GroupReading:
         read: Iterable[int]
             Global indices of successfully processed passages.
 
+        Returns
+        -------
+        list[dict[str, object]]
+            Per file its path, whether it is the anchor, its passages, how
+            many of them were read, why it is unavailable, and whether it
+            was read completely.
+
         """
+
         indices = set(read)
         paths = tuple(dict.fromkeys((*self.members, *(
             item.path for item in self.unavailable
@@ -161,26 +223,90 @@ class GroupReading:
         return result
 
     def notice(self, read: Iterable[int]) -> str:
-        """Describe incomplete or multi-file coverage without attribution.
+        """Say in an answer how much was read of each file.
 
         Parameters
         ----------
         read: Iterable[int]
             Global indices of successfully processed passages.
 
+        Returns
+        -------
+        str
+            How much of each file, and what that means if only a part was
+            read; empty for a single file that was read completely.
+
         """
+
         rows = self.coverage(read)
-        if len(rows) == 1 and rows[0]["complete"]:
+        complete = all(row["complete"] for row in rows)
+        if len(rows) == 1 and complete:
             return ""
         details = []
         for row in rows:
-            reasons = ", ".join(row["unavailable"])
-            suffix = f"; {reasons}" if reasons else ""
-            text = (_TEXTS.MAIN_READ if row["anchor"]
-                    else _TEXTS.RELATED_READ).format(
-                path=row["path"], read=row["read"], passages=row["passages"])
-            details.append(f"{text}{suffix}")
-        return _TEXTS.READING_COVERAGE.format(details="; ".join(details))
+            path = row["path"]
+            if not row["anchor"]:
+                path = _TEXTS.LINKED_FILE.format(path=path)
+            if row["unavailable"]:
+                details.append(_TEXTS.FILE_UNAVAILABLE.format(
+                    path=path, why=why_unavailable(row["unavailable"])))
+            else:
+                details.append(_TEXTS.PASSAGES_READ.format(
+                    path=path, read=row["read"], passages=row["passages"]))
+        text = _TEXTS.READING_COVERAGE.format(details="; ".join(details))
+        if complete or not any(row["read"] for row in rows):
+            return text
+        return f"{text} {_TEXTS.PARTS_UNREAD}"
+
+    def prompt_notice(self, read: Iterable[int]) -> str:
+        """Say the same as ``notice`` in a prompt.
+
+        Parameters
+        ----------
+        read: Iterable[int]
+            Global indices of successfully processed passages.
+
+        Returns
+        -------
+        str
+            Two sentences; empty for a single file that was read completely.
+
+        """
+
+        rows = self.coverage(read)
+        if len(rows) == 1 and rows[0]["complete"]:
+            return ""
+        details = "; ".join(
+            f"{row['path']} "
+            f"({'anchor' if row['anchor'] else 'related source'}): "
+            f"{row['read']}/{row['passages']} indexed passages read"
+            + (f"; {', '.join(row['unavailable'])}"
+               if row["unavailable"] else "")
+            for row in rows
+        )
+        return (f"Reading coverage: {details}. Unread or unavailable material "
+                "is not negative evidence.")
+
+    def files(self) -> str:
+        """Name the files of the document in a plan.
+
+        Returns
+        -------
+        str
+            Each file with its number of passages, or why it cannot be read;
+            empty for a document of one file, which the plan names anyway.
+
+        """
+
+        rows = self.coverage(())
+        if len(rows) == 1:
+            return ""
+        return "Files: " + ", ".join(
+            row["path"] + " (" + (
+                why_unavailable(row["unavailable"])
+                or number_of(row["passages"], "passage")
+            ) + ")" for row in rows
+        )
 
     def part_sources(
         self, parts: Sequence[Sequence[int]],
@@ -195,7 +321,14 @@ class GroupReading:
         notes: Sequence[tuple[int, list[str]]]
             Successfully processed part numbers and their notes.
 
+        Returns
+        -------
+        str
+            Lines for the prompt that writes the answer; empty for a
+            document of one file.
+
         """
+
         if len(self.members) == 1:
             return ""
         lines = [f"Part {n}: {self.chunks[parts[n - 1][0]].path.as_posix()}"
@@ -208,9 +341,55 @@ class GroupReading:
             self.services.validate()
 
 
+def why_unavailable(reasons: Iterable[str]) -> str:
+    """Say why nothing of a file could be read.
+
+    Parameters
+    ----------
+    reasons: Iterable[str]
+        The reasons that ``UnavailableMember`` knows.
+
+    Returns
+    -------
+    str
+        For example "no searchable text"; empty without any reason.
+
+    """
+
+    return ", ".join(_TEXTS.WHY_UNAVAILABLE[reason] for reason in reasons)
+
+
+def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:
+    """Return the passages of every document with its linked files.
+
+    Parameters
+    ----------
+    services: ToolSourceServices
+        The files that the request may read.
+
+    Returns
+    -------
+    dict[Path, list[Chunk]]
+        By main file, its passages and those of the linked files that the
+        policy permits as evidence, in index order. A file that belongs to
+        several documents is in each of them.
+
+    """
+
+    passages: dict[Path, list[Chunk]] = {}
+    documents: dict[Path, list[list[Chunk]]] = defaultdict(list)
+    for group in services.view.groups:
+        own = passages[group.anchor] = []
+        for path in set(group.evidence):
+            documents[path].append(own)
+    for chunk in services.chunks:
+        for own in documents.get(chunk.path, ()):
+            own.append(chunk)
+    return passages
+
+
 def bind_group(
-    context: ToolContext, policy: SourcePolicy, anchor: Path,
-    reason: str, guessed: bool,
+    context: ToolContext, policy: SourcePolicy, anchor: Path, reason: str,
 ) -> GroupReading:
     """Bind a single target and order its original indexed members.
 
@@ -224,10 +403,14 @@ def bind_group(
         Selected physical document identity.
     reason: str
         Description of how the document was selected.
-    guessed: bool
-        Whether selection is a guess requiring confirmation.
+
+    Returns
+    -------
+    GroupReading
+        The file with the members that the policy permits.
 
     """
+
     service = require_source_services(
         context, policy, SourceScope("restricted", (anchor,)),
     )
@@ -238,21 +421,20 @@ def bind_group(
     chunks = tuple(chunk for path in members for chunk in service.chunks
                    if chunk.path.as_posix() == path.as_posix())
     return GroupReading(anchor, chunks, members, group.unavailable,
-                        reason, guessed, service)
+                        reason, service)
 
 
 def choose_group(
     request: ToolRequest, context: ToolContext, policy: SourcePolicy,
     *, question: str, example: str, prefer: tuple[str, ...] = (),
     paper_only: bool = False,
-    targets: ToolSourceServices | None = None,
 ) -> GroupReading | str:
     """Choose an eligible anchor or an explicitly named physical file.
 
-    An explicit dependent or retained file is a single-file operation,
-    not an independent publication candidate. Role restrictions remain
-    binding. Bibliography files are permitted only for non-paper reading.
-    Unindexed anchors may be chosen when their permitted members have text.
+    A supplement or another dependent file that the question names is read
+    on its own. A tool that restricts the roles, or reads only papers, does
+    not accept it. A document without indexed text can be chosen, because
+    its other files may have text.
 
     Parameters
     ----------
@@ -266,17 +448,21 @@ def choose_group(
         Prompt for choosing an ambiguous document.
     example: str
         Example of an explicitly named request.
-    prefer: tuple[str, ...]
-        Preferred filename suffixes for selection.
-    paper_only: bool
-        Whether bibliography containers must be excluded.
-    targets: ToolSourceServices | None
-        Optional prebound anchor-only selection services.
+    prefer: tuple[str, ...], optional
+        Preferred filename suffixes for selection. Defaults to none.
+    paper_only: bool, optional
+        Whether bibliography files are excluded. Defaults to ``False``.
+
+    Returns
+    -------
+    GroupReading | str
+        The document, or the answer when none could be chosen.
 
     """
+
     discovery = SourcePolicy(target_roles=policy.target_roles)
     # Discover names and roles without opening all candidate passages.
-    view, known, cards = discover_documents(context, discovery, targets)
+    view, known, cards = discover_documents(context, discovery)
     selected = view.operation.inventory.selected
     decision = resolve_documents(
         request, context.ask_router, known, selected=selected,
@@ -300,13 +486,13 @@ def choose_group(
                 return _TEXTS.NOT_A_CHOICE
             record_resolution(context, decision)
             return bind_group(context, SourcePolicy(purpose="lookup"),
-                              path, "named physical file", False)
+                              path, "named physical file")
         record_resolution(context, decision)
-        return bind_group(context, policy, path, decision.reason, False)
+        return bind_group(context, policy, path, decision.reason)
     chosen = choose_document(
         request, context, question=question, example=example,
-        prefer=prefer, paper_only=paper_only, services=targets,
-        policy=discovery, allow_unindexed=True, decision=decision,
+        prefer=prefer, paper_only=paper_only, policy=discovery,
+        allow_unindexed=True, decision=decision,
     )
     if isinstance(chosen, str):
         return chosen

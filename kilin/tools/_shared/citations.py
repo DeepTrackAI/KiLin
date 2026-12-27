@@ -86,7 +86,7 @@ class CitationReport:
     Attributes
     ----------
     valid: frozenset[int]
-        Existing one-based passage numbers.
+        Cited numbers of passages that exist, from one.
     invalid_numbers: tuple[int, ...]
         Missing individual passage numbers, in first-seen order.
     invalid_groups: tuple[str, ...]

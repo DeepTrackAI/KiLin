@@ -1,24 +1,21 @@
 """Tool ``generate_paper_summary``: turn one paper into a templated report.
 
-The tool turns one paper into a report that follows a Markdown template
-from ``report_template``, such as ``research_briefing`` (the one-page
-Research Briefing format of Nature-family journals), and saves it in the
-project's ``outputs/`` folder. Templates live in the project's
-``templates/generate_paper_summary/`` folder, which receives the required
-templates on creation; the question picks one by title or name, and the
-intent's default applies otherwise. It is KíLín's reference example of a
-custom tool (see tutorial 190): it composes existing capabilities instead
-of re-implementing them.
+The tool turns one paper into a report that follows a Markdown template,
+such as ``research_briefing`` (the one-page Research Briefing format of
+Nature-family journals), and saves it in the project's ``outputs/`` folder.
+Templates live in the project's ``templates/generate_paper_summary/``
+folder, which receives the required templates on creation; the question
+picks one by title or name, and the intent's default applies otherwise.
+Tutorial 190 explains how a tool is made with this one as the example.
 
-1. Choose the paper: a file in ``outputs/`` the question names by its
-   file name or path, the only ``outputs/`` file for "my paper"
-   without a named source, the sole saved PDF for "this PDF" when no
-   sources are indexed, or else the indexed source
-   ``choose_document`` picks (asking the user when unclear). Reports KíLín
-   saved in ``outputs/`` are never taken for a paper the question names
-   only by its source's name.
-2. Show the plan when the confirmation setting asks for it; a paper is
-   never guessed.
+1. Choose the paper: a file in ``outputs/`` that the question names by its
+   file name or path; the only file in ``outputs/`` for "my paper" without a
+   named source; the only PDF there for "this PDF" in a project without
+   sources; or else the source that the question names or points back to.
+   When that is unclear, the user chooses; a paper is never guessed. A
+   report in ``outputs/`` is never taken for the paper when the question
+   names only the source.
+2. Show the plan when the confirmation setting asks for it.
 3. Read it in parts: the shared note-taking service writes notes with passage
    numbers, because a whole paper is too long for one small-model prompt.
 4. Write the headline and each section in separate calls; Python
@@ -35,10 +32,12 @@ of re-implementing them.
 
 A template or paper that cannot be read gives an answer saying so, without
 model calls. Problems that remain after the allowed fixes are recorded in
-the result summary and the trace. With complete reading coverage and
-successful synthesis, a report with length violations, numbers that the
-document does not contain, or explicitly marked unavailable reference sections
-may be saved with user approval and visible warnings.
+the result summary and the trace. When everything was read and written, but
+a length is wrong, a number is not in the document, or the list of
+references could not be read, the user is asked whether to save the report;
+the file then names these problems. When a part could not be read or written,
+the report is saved as a partial one with the gaps marked, as long as one
+section is complete.
 Except for the numbers, the checks verify structure and length, not truth: the
 model can still misstate what the paper says. The citation uses PDF or Word
 metadata and the opening passages; without a metadata title it names the file.
@@ -76,17 +75,14 @@ Key Features
 Module Structure
 ----------------
 
-- ``SummarySettings``
+- ``SummarySettings`` and ``parse_settings``
 
     Settings of ``generate_paper_summary`` in a project type.
 
-- ``parse_settings``
+- ``source_policies`` and ``workspace_resources``
 
-    Validate the settings from a project type.
-
-- ``_choose_paper``
-
-    Choose the paper and its authorized reading group.
+    Declare which files the tool may read, and which templates a new project
+    gets.
 
 - ``choose_template``
 
@@ -139,9 +135,6 @@ Module Structure
 
     Summarize one paper with a template and save it to ``outputs/``.
 
-Private helpers write, fix, trim, and assemble the pieces of the report;
-they are not part of the public API.
-
 Examples
 --------
 >>> from kilin.tools.generate_paper_summary import (
@@ -171,45 +164,48 @@ import re
 from time import perf_counter
 from typing import Final
 
-from kilin.languages import DOCUMENTS, MESSAGES
-from kilin.tools._shared.model_results import (
-    incomplete_notice,
-    partial_result,
-)
-from kilin._model_completion import IncompleteModelResponse
+from kilin._document_resolution import resolve_documents
 from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
-from kilin.source_views import SourceViewConflict
+from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import (
     estimate_tokens,
     named_paths,
 )
+from kilin.source_views import SourceViewConflict
+from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
+    SourcePolicy,
+    ToolContext,
+    ToolPlan,
+    ToolRequest,
+    ToolResult,
+    ToolRouting,
+    ask_choice,
+    check_choice,
+    check_int,
+    confirm_plan,
+    reject_unknown,
+)
+from kilin.tools._registry import (
+    TOOL_GENERATE_PAPER_SUMMARY,
+    TOOL_PROJECT_SUMMARY,
+)
+from kilin.tools._shared.citations import inspect_citations
 from kilin.tools._shared.document_notes import (
     NOTHING,
     take_notes,
 )
-from kilin._document_resolution import resolve_documents
-from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.group_reading import (
-    GroupReading, choose_group, reading_policy,
+    GroupReading, choose_group, reading_policy, role_fields,
 )
-from kilin.tools import (
-    SourcePolicy, check_source_ids,
-)
-from kilin.tools._shared.source_access import optional_source_bytes
-from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.references import (
-    ReferenceLayout,
-    reference_entries,
-)
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    ToolRouting,
-    check_choice,
-    check_int,
-    reject_unknown,
+from kilin.tools._shared.model_results import (
+    incomplete_notice,
+    partial_result,
 )
 from kilin.tools._shared.outputs import (
     OUTPUTS_FOLDER,
@@ -219,82 +215,41 @@ from kilin.tools._shared.outputs import (
     save_output_file,
     staged_output_file,
 )
-from kilin.tools import (
-    CONFIRMATION_ALWAYS,
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    ask_choice,
-    confirm_plan,
-)
-from kilin.workspace_resources import (
-    WorkspaceResource,
-    template_resource,
-    templates_folder,
-)
-from . import _configuration as _config
-from ._configuration import (
-    BEGINNING_CHARACTERS,
-    BEGINNING_PASSAGES,
-    CALL_SECONDS,
-    COMMON_WORDS,
-    DEFAULT_CONFIRMATION,
-    DEFAULT_LARGE_BATCHES,
-    DEFAULT_MAX_MODEL_CALLS,
-    DEFAULT_PART_TOKENS,
-    DEFAULT_REFERENCE_ITEMS,
-    DEFAULT_REPAIR_ATTEMPTS,
-    DEFAULT_TEMPLATE,
-    EARLIER_SECTION_WORDS,
-    ENTRY_MIN_WORDS,
-    HEADLINE_TOKENS,
-    NUMBERED_ENTRIES_MIN,
-    NOTE_REPLY_TOKENS,
-    SECTION_REPLY_TOKENS,
-    ORGANISATION_WORDS,
-    PART_PROMPT_TOKENS,
-    PROMPT_TOKENS_PER_SECOND,
-    REFERENCES_REPLY_TOKENS,
-    REFERENCES_TOKENS,
-    REFERENCE_CHARACTERS,
-    REPLY_SHARE,
-    REPLY_TOKENS_PER_SECOND,
-    RUNNING_LINE_REPEATS,
-    RUNNING_LINE_WORDS,
-    SECTION_PROMPT_TOKENS,
-)
-from kilin.tools._registry import (
-    TOOL_GENERATE_PAPER_SUMMARY,
-    TOOL_PROJECT_SUMMARY,
-)
-from kilin.tools._shared.report_templates import (
-    SCOPE_DOCUMENT, without_request,
+from kilin.tools._shared.planning import number_of
+from kilin.tools._shared.references import (
+    reference_entries,
 )
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools._shared.report_selection import (
-    ReportEntry,
-    ReportSelectionMessages,
-    TEMPLATE_CHOOSE,
-    choose_report_template,
-    report_entries,
-    report_matches,
-    report_routing,
-    sibling_report_entries,
-    without_report_references,
+    TEMPLATE_CHOOSE, ReportEntry, ReportSelectionMessages,
+    choose_report_template, report_entries, report_matches, report_routing,
+    shipped_templates, sibling_report_entries, without_report_references,
 )
-from ._report_template import (
+from kilin.tools._shared.report_templates import (
+    SCOPE_DOCUMENT,
     SECTION_SOURCE_CITATION,
     SECTION_SOURCE_NOTES,
     SECTION_SOURCE_REFERENCES,
-    SHIPPED_TEMPLATES_DIR,
-    TEMPLATE_RULES,
+    ReportCheck,
     ReportTemplate,
     TemplateSection,
-    check_report,
+    check_template_name,
     count_words,
+    length_target,
+    without_request,
+)
+from kilin.tools._shared.search_sources import discover_documents
+from kilin.tools._shared.source_access import optional_source_bytes
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    templates_folder,
+)
+from . import _configuration as _config
+from ._configuration import REFERENCE_LAYOUT, TEMPLATE_RULES
+from ._report_template import (
+    SHIPPED_TEMPLATES_DIR,
+    check_report,
     load_template,
     section_problem,
 )
@@ -336,58 +291,19 @@ _FILE_REFERENCE = re.compile(
 )
 # File types in outputs/ that can be a paper.
 _SUFFIXES: Final[tuple[str, ...]] = (".pdf", ".doc", ".docx", ".md", ".txt")
-# Template setting: a plain file name, so it cannot point outside templates/.
-_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 # Templates described to the router, and characters of each description.
 _ROUTED_TEMPLATES: Final[int] = 30
 _ROUTED_DESCRIPTION: Final[int] = 120
 
-# Numeric and vocabulary heuristics come from this tool's defaults.json.
-_BEGINNING_PASSAGES: Final[int] = BEGINNING_PASSAGES
-_BEGINNING_CHARACTERS: Final[int] = BEGINNING_CHARACTERS
-_ORGANISATION_WORDS: Final[frozenset[str]] = ORGANISATION_WORDS
-
-# Thresholds of the shared reference-entry extractor, from defaults.json.
-REFERENCE_LAYOUT: Final[ReferenceLayout] = ReferenceLayout(
-    max_characters=REFERENCE_CHARACTERS,
-    numbered_entries_min=NUMBERED_ENTRIES_MIN,
-    running_line_repeats=RUNNING_LINE_REPEATS,
-    running_line_words=RUNNING_LINE_WORDS,
-    entry_min_words=ENTRY_MIN_WORDS,
-)
-# Item range of a references section that has no item limit of its own.
-_DEFAULT_REFERENCE_ITEMS: Final[tuple[int, int]] = DEFAULT_REFERENCE_ITEMS
-# Vocabulary used to identify distinctive reference terms.
-_COMMON_WORDS: Final[tuple[str, ...]] = COMMON_WORDS
-
-# Prompt rule shared by the writing and the fixing prompts.
 # Unknown numbers named in one problem; the rest are only counted.
 _NUMBERS_SHOWN: Final[int] = 8
 
+# Prompt rule shared by the writing and the fixing prompts.
 _NO_PLACEHOLDERS: Final[str] = (
     "Never write placeholders such as 'Author, A.', 'Title', 'Journal', "
     "'volume', 'pages', or '(year)'; leave out any detail the notes do not "
     "give."
 )
-# Words of each earlier section shown to the model, so it does not repeat
-# them.
-_EARLIER_SECTION_WORDS: Final[int] = EARLIER_SECTION_WORDS
-# Longest replies: a one-line headline, and a few reference numbers.
-_HEADLINE_TOKENS: Final[int] = HEADLINE_TOKENS
-_REFERENCES_TOKENS: Final[int] = REFERENCES_TOKENS
-
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = REPLY_TOKENS_PER_SECOND
-# Fixed time of one model call, in seconds, for estimates only.
-_CALL_SECONDS: Final[float] = CALL_SECONDS
-# Instruction tokens around one reading part, and around one section.
-_PART_PROMPT_TOKENS: Final[int] = PART_PROMPT_TOKENS
-_SECTION_PROMPT_TOKENS: Final[int] = SECTION_PROMPT_TOKENS
-# Share of its reply room a reply uses on average, for estimates only.
-_REPLY_SHARE: Final[float] = REPLY_SHARE
-# Estimated reply of a reference choice ("4, 17").
-_REFERENCES_REPLY_TOKENS: Final[int] = REFERENCES_REPLY_TOKENS
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,22 +326,22 @@ class SummarySettings:
     large_batches: int
         With ``when_large``, plans with more parts than this ask first
         (0-100).
-
     target_roles: tuple[str, ...]
-        Eligible anchor roles; empty means unrestricted.
+        Roles that the paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible related evidence roles; empty means unrestricted.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relation identifiers to expand; empty reads only the anchor.
+        Relations of the linked files that are read too; empty reads only
+        the paper.
 
     """
 
-    template: str = DEFAULT_TEMPLATE
-    part_tokens: int = DEFAULT_PART_TOKENS
-    repair_attempts: int = DEFAULT_REPAIR_ATTEMPTS
-    max_model_calls: int = DEFAULT_MAX_MODEL_CALLS
-    confirmation: ConfirmationPolicy = DEFAULT_CONFIRMATION
-    large_batches: int = DEFAULT_LARGE_BATCHES
+    template: str = _config.DEFAULT_TEMPLATE
+    part_tokens: int = _config.DEFAULT_PART_TOKENS
+    repair_attempts: int = _config.DEFAULT_REPAIR_ATTEMPTS
+    max_model_calls: int = _config.DEFAULT_MAX_MODEL_CALLS
+    confirmation: ConfirmationPolicy = _config.DEFAULT_CONFIRMATION
+    large_batches: int = _config.DEFAULT_LARGE_BATCHES
     target_roles: tuple[str, ...] = _config.DEFAULT_TARGET_ROLES
     evidence_roles: tuple[str, ...] = _config.DEFAULT_EVIDENCE_ROLES
     related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
@@ -467,16 +383,10 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
     reject_unknown(where, data, names)
 
     defaults = SummarySettings()
-    template = data.get("template", defaults.template)
-    if not isinstance(template, str) or not _TEMPLATE_NAME.fullmatch(
-        template
-    ):
-        raise ValueError(
-            f"{where!r} template must be a template file name without .md."
-        )
-
     return SummarySettings(
-        template=template,
+        template=check_template_name(
+            where, data, "template", defaults.template
+        ),
         part_tokens=check_int(
             where, data, "part_tokens", defaults.part_tokens, 1000, 16000
         ),
@@ -496,27 +406,30 @@ def parse_settings(data: dict, where: str) -> SummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 
 
 def source_policies(settings: SummarySettings) -> tuple[SourcePolicy, ...]:
-    """Declare the reading policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: SummarySettings
-        Validated settings for this tool.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the paper with its linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -546,17 +459,9 @@ def workspace_resources(
 
     """
 
-    if settings.template == TEMPLATE_CHOOSE:
-        return tuple(
-            template_resource(source, TOOL_GENERATE_PAPER_SUMMARY)
-            for source in sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
-        )
-    name = f"{settings.template}.md"
-    source = SHIPPED_TEMPLATES_DIR / name
-    if not source.exists():
-        # A custom project-type template may be supplied by the user later.
-        return ()
-    return (template_resource(source, TOOL_GENERATE_PAPER_SUMMARY),)
+    return shipped_templates(
+        SHIPPED_TEMPLATES_DIR, settings.template, TOOL_GENERATE_PAPER_SUMMARY,
+    )
 
 
 def _mentions_output_name(text: str, name: str) -> bool:
@@ -591,20 +496,33 @@ def _choose_paper(
     request: ToolRequest, context: ToolContext, what: str,
     settings: SummarySettings,
 ) -> GroupReading | str:
-    """Resolve a report's explicit output operand or one logical group.
+    """Choose a file in ``outputs/``, or a source with its linked files.
 
     Parameters
     ----------
     request: ToolRequest
-        Question and earlier-turn context.
+        The question, with the earlier turns it points back to.
     context: ToolContext
-        Host services for the current tool operation.
+        KíLín's services.
     what: str
-        Description of the requested report type.
+        Kind of report, for a question to the user: "research briefing".
     settings: SummarySettings
-        Validated settings for this tool.
+        The intent's settings.
+
+    Returns
+    -------
+    GroupReading | str
+        The paper with its passages, or the answer when none was chosen.
+
+    Raises
+    ------
+    FileNotFoundError
+        If a named file in ``outputs/`` is gone.
+    ValueError
+        If it cannot be read or has no text.
 
     """
+
     root = context.project_root
     # A qualified report path names a format, never a source or output.
     question = without_report_references(request.question)
@@ -622,25 +540,26 @@ def _choose_paper(
     def from_outputs(
         name: Path, reason: str
     ) -> GroupReading:
-        """Load an ``outputs/`` file; it is never a guess.
+        """Load an ``outputs/`` file.
 
         Parameters
         ----------
         name: Path
-            Filename or project name to use.
+            Its path in ``outputs/``.
         reason: str
-            Description of how the output file was selected.
+            How it was chosen.
 
         Returns
         -------
         GroupReading
-            Separate physical output operand without a bound source view.
+            The file with its passages. It is no source of the project, so
+            it has no source services.
 
         """
 
         document = load_output(root, name)
         return GroupReading(document.path, document.passages,
-                            (document.path,), (), reason, False)
+                            (document.path,), (), reason)
 
     # Prefer a complete outputs/ path over an unqualified basename.
     # A full path disambiguates reports with the same name in subfolders.
@@ -666,20 +585,11 @@ def _choose_paper(
         return _WORDS.SAME_NAME
     if qualified or bare:
         path = (qualified or bare)[0]
-        # Outputs and sources occupy different namespaces. A second
-        # documentary operand must not be discarded by the output shortcut.
-        if (getattr(context, "source_discovery", None) is not None
-                or getattr(context, "source_view", None) is not None):
-            view, known, cards = discover_documents(
-                context, SourcePolicy(purpose="lookup"),
-            )
-            selected = view.operation.inventory.selected
-        else:
-            # Output-only notebook hosts do not need source services.
-            known = selected = tuple(dict.fromkeys(
-                chunk.path for chunk in getattr(context, "chunks", ())
-            ))
-            cards = {}
+        # A question that names a source as well asks for something else
+        # than a report on this file.
+        view, known, cards = discover_documents(
+            context, SourcePolicy(purpose="lookup"),
+        )
         if not qualified and any(
             candidate.name.casefold() == path.name.casefold()
             for candidate in known
@@ -695,9 +605,8 @@ def _choose_paper(
                 r"(?!(?:[\w/-]|\.[\w./-]))", " ", remainder,
             )
         other = resolve_documents(
-            ToolRequest(remainder, remainder),
-            getattr(context, "ask_router", lambda *args: "ALL"),
-            known, selected=selected,
+            ToolRequest(remainder, remainder), context.ask_router, known,
+            selected=view.operation.inventory.selected,
             cards=cards, route=False, allow_revision=False,
         )
         if other.status != "project":
@@ -708,7 +617,8 @@ def _choose_paper(
     view, _, _ = discover_documents(
         context, SourcePolicy(target_roles=policy.target_roles),
     )
-    # Output shortcuts must not widen a role-restricted source request.
+    # Files in outputs/ have no role: with required roles, "my paper" and
+    # "this PDF" do not stand for them.
     sources = list(view.targets)
     has_file_name = bool(_FILE_REFERENCE.search(text))
     if (
@@ -760,8 +670,9 @@ def choose_template(
         ``ToolContext.choose``, to ask which template when the default is
         ``TEMPLATE_CHOOSE`` and the question names none. Defaults to
         ``None``.
-    other: list[ReportEntry] or None, optional
-        Validated whole-project entries for cross-scope diagnostics.
+    other: list[ReportEntry] | None, optional
+        The templates of ``project_summary``, so that the answer can say
+        that a named one is for the whole project. Defaults to ``None``.
 
     Returns
     -------
@@ -781,7 +692,6 @@ def choose_template(
 
     """
 
-    # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
         ambiguous=_WORDS.SEVERAL_TEMPLATES,
         invalid_named="{error}",
@@ -803,17 +713,18 @@ def choose_template(
 
 
 def _templates(folder: Path) -> list[ReportEntry]:
-    """Inspect the individual-document template namespace.
+    """Read the project's templates for one paper.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The tool's template directory.
+        The tool's templates folder in the project.
 
     Returns
     -------
     list[ReportEntry]
-        Entries and problems in filename order, including misplaced files.
+        Every template in the order of the file names, or what is wrong
+        with it.
 
     """
 
@@ -828,14 +739,15 @@ def templates_answer(
     Parameters
     ----------
     folder: pathlib.Path
-        Individual-document template directory.
-    other: list[ReportEntry] or None, optional
-        Whole-project entries, already checked with their own rules.
+        The tool's templates folder in the project.
+    other: list[ReportEntry] | None, optional
+        The templates of ``project_summary``. Defaults to ``None``.
 
     Returns
     -------
     str
-        Template names, descriptions, validation problems and guide paths.
+        The templates with their descriptions, those with a problem, and
+        where the guide to the format is.
 
     """
 
@@ -877,21 +789,22 @@ def templates_answer(
 def _template_check(
     question: str, folder: Path, other: list[ReportEntry],
 ) -> str:
-    """Check a named report template in either report namespace.
+    """Answer whether a template can be used.
 
     Parameters
     ----------
     question: str
-        Request naming the template.
+        The question, which names the template.
     folder: pathlib.Path
-        Individual-document template directory.
+        The tool's templates folder in the project.
     other: list[ReportEntry]
-        Validated whole-project entries.
+        The templates of ``project_summary``.
 
     Returns
     -------
     str
-        Sections and limits, a diagnostic, or the template inventory.
+        Its sections and limits, or what is wrong with it; the list of all
+        templates when the question names none.
 
     """
 
@@ -985,9 +898,11 @@ def paper_citation(
     passages: tuple[Chunk, ...]
         The paper's passages, for the DOI, year, and author count.
     name: pathlib.Path | None, optional
-        Physical anchor name when using captured bytes.
+        The paper's path in the project, for its name and type. Defaults to
+        ``file``.
     original: bytes | None, optional
-        Content-verified original bytes supplied by the source host.
+        The paper's content, when it is a source of the project. Defaults to
+        ``None``, which reads ``file``.
 
     Returns
     -------
@@ -1094,7 +1009,7 @@ def _author(name: str) -> tuple[str, str]:
 
     words = name.split()
     if len(words) == 1 or len(words) > 4 or any(
-        word.isdigit() or word.casefold() in _ORGANISATION_WORDS
+        word.isdigit() or word.casefold() in _config.ORGANISATION_WORDS
         for word in words
     ):
         return " ".join(words), ""
@@ -1117,12 +1032,14 @@ def paper_beginning(passages: tuple[Chunk, ...]) -> str:
     Returns
     -------
     str
-        The first 1,500 characters of the first three passages.
+        The first ``BEGINNING_CHARACTERS`` characters of the first
+        ``BEGINNING_PASSAGES`` passages.
 
     """
 
-    return "\n".join(chunk.text for chunk in passages[:_BEGINNING_PASSAGES])[
-        :_BEGINNING_CHARACTERS
+    opening = passages[:_config.BEGINNING_PASSAGES]
+    return "\n".join(chunk.text for chunk in opening)[
+        :_config.BEGINNING_CHARACTERS
     ]
 
 
@@ -1138,14 +1055,14 @@ def _distinctive(text: str) -> list[str]:
     -------
     list[str]
         Lowercase words of at least four letters, in order, without the
-        common words in ``_COMMON_WORDS``.
+        common words in ``COMMON_WORDS``.
 
     """
 
     return [
         word
         for word in re.findall(r"[a-z]{4,}", text.casefold())
-        if word not in _COMMON_WORDS
+        if word not in _config.COMMON_WORDS
     ]
 
 
@@ -1230,7 +1147,7 @@ def section_prompt(
         Part numbers and note lines.
     written: list[tuple[str, str]]
         Sections written so far, so they are not repeated; the prompt shows
-        the first 30 words of each.
+        the first ``EARLIER_SECTION_WORDS`` words of each.
 
     Returns
     -------
@@ -1246,7 +1163,7 @@ def section_prompt(
     )
     earlier = "\n".join(
         f"- {heading}: "
-        + " ".join(content.split()[:_EARLIER_SECTION_WORDS])
+        + " ".join(content.split()[:_config.EARLIER_SECTION_WORDS])
         + " ..."
         for heading, content in written
     )
@@ -1254,7 +1171,7 @@ def section_prompt(
 {name}.
 
 What it contains: {section.guidance}
-Length: {_length(section)}
+Length: {length_target(section)}
 
 Rules:
 - Use only information in the notes. If they do not cover this section,
@@ -1306,7 +1223,7 @@ def references_prompt(
 
     """
 
-    low, high = section.items or _DEFAULT_REFERENCE_ITEMS
+    low, high = section.items or _config.DEFAULT_REFERENCE_ITEMS
     system = (
         "You choose references for KíLín. You reply with entry numbers "
         "only, separated by commas, and nothing else."
@@ -1375,7 +1292,7 @@ from it, and put no other numbers in their place. If the reading notes
 report no results, say so plainly.""" if unknown_numbers else ""
     user = f"""Problem: {problem}
 
-Rewrite the "{section.name}" section so it has {_length(section)}. Keep
+Rewrite the "{section.name}" section so it has {length_target(section)}. Keep
 its facts and passage citations. To make it longer, add relevant details
 from the reading notes below, never filler; to make it shorter, keep the
 most important points. Add nothing the notes do not support.{numbers}
@@ -1427,40 +1344,6 @@ def numbers_problem(
         + ", ".join(missing[:_NUMBERS_SHOWN])
         + (f" and {more} more." if more > 0 else ".")
     )
-
-
-def _length(section: TemplateSection) -> str:
-    """Describe a section's length for a prompt.
-
-    Parameters
-    ----------
-    section: TemplateSection
-        The section.
-
-    Returns
-    -------
-    str
-        For example "about 135 words (120-150)": the midpoint is the
-        target, so the sections together fit the page. Labelled lines are
-        "one line only", and sections without limits "a few concise
-        sentences".
-
-    """
-
-    if section.inline:
-        return "one line only"
-
-    if section.words:
-        low, high = section.words
-        return f"about {(low + high) // 2} words ({low}-{high})"
-
-    if section.items:
-        return (
-            f"{section.items[0]}-{section.items[1]} items, one per line "
-            "starting with '- '"
-        )
-
-    return "a few concise sentences"
 
 
 def _content(reply: str, section: TemplateSection) -> str:
@@ -1565,13 +1448,204 @@ def run(
     Raises
     ------
     IncompleteModelResponse
-        If no usable cited notes can be produced for a report. The
-        normal template and paper-selection errors return ToolResult.
+        If every part was read, but none gave a note that cites a passage.
 
     """
 
-    trace = context.trace
     summary: dict[str, object] = {"name": "generate_paper_summary"}
+    template = _requested_template(settings, request, context, summary)
+    if isinstance(template, ToolResult):
+        return template
+    summary["template"] = template.name
+
+    context.progress("Choosing the paper to summarize")
+    try:
+        chosen = _choose_paper(
+            replace(request, question=without_report_references(
+                request.question, selected_name=template.name,
+            )), context, template.title.lower(), settings,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        context.done("Could not load the paper", evidence_count=0)
+        return ToolResult(str(error), (), summary)
+
+    if isinstance(chosen, str):
+        context.done("No paper chosen", evidence_count=0)
+        return ToolResult(chosen, (), summary)
+
+    path, passages = chosen.anchor, chosen.chunks
+    if not passages:
+        summary["member_coverage"] = chosen.coverage(())
+        context.done("No indexed passages", evidence_count=0)
+        return ToolResult(_TEXTS.NO_PASSAGES + " " + chosen.notice(()),
+                          (), summary)
+    context.trace.emit(
+        "tool.generate_paper_summary.loaded",
+        component="tool",
+        data={
+            "paper": path.as_posix(),
+            "reason": chosen.reason,
+            "passages": len(passages),
+            "template": template.name,
+        },
+        turn_id=context.trace_turn_id,
+    )
+
+    parts = chosen.parts(settings.part_tokens)
+    to_read = parts[: settings.max_model_calls]
+    plan = _plan(chosen, template, parts, to_read, context)
+    choice, asked = confirm_plan(
+        plan, settings.confirmation, settings.large_batches, context
+    )
+    summary.update(
+        {
+            "paper": path.as_posix(),
+            "reason": chosen.reason,
+            "passages": len(passages),
+            "plan": plan.to_dict(),
+            "choice": choice,
+            "asked": asked,
+        }
+    )
+    summary["member_coverage"] = chosen.coverage(())
+    if choice == PLAN_CHOICE_CANCEL:
+        context.done("Cancelled before reading", evidence_count=0)
+        return ToolResult(
+            _WORDS.CANCELLED.format(name=path.name),
+            (),
+            summary,
+        )
+
+    chosen.validate()
+    started = perf_counter()
+    quick = choice == PLAN_CHOICE_QUICK
+    reading = _read(
+        chosen, template, parts[:1] if quick else to_read, context,
+        quick=quick,
+    )
+    read = len(reading.indices)
+    summary["member_coverage"] = reading.coverage
+    if not reading.note_count:
+        if reading.failures:
+            return partial_result(
+                ToolResult(
+                    _WORDS.NO_NOTES,
+                    (), {**summary, "valid": False, "saved": None,
+                         "saved_pdf": None, "passages_read": read},
+                ), reading.failures, completed=False,
+            )
+        raise IncompleteModelResponse(
+            _WORDS.NO_CITED_NOTES,
+            reason="no_notes",
+        )
+
+    # A template asks for findings, also of a document that has none. What
+    # the model then invents are mostly measured values.
+    known = DocumentNumbers([
+        path.name, *(" ".join(filter(None, (c.section, c.symbol, c.text)))
+                     for c in passages),
+    ])
+    report = _write_report(chosen, template, reading, known, settings, context)
+    checks = _check(report, template, known, path.name, context)
+    if checks.approved is not None:
+        summary["validation_override"] = checks.approved
+    # A partial report names the numbers itself, without asking.
+    if (not checks.structure.valid or checks.omissions or report.failures or (
+        checks.numbers and not reading.incomplete
+    )) and not (
+        (report.failures and report.accepted) or checks.approved
+    ):
+        return _not_saved(
+            report, reading, checks, perf_counter() - started, context,
+            summary,
+        )
+
+    saved = _save(report, chosen, template, reading, checks, context)
+    summary.update(
+        {
+            "passages_read": read,
+            "notes": reading.note_count,
+            "valid": not checks.problems and not report.partial,
+            "reading_complete": not reading.incomplete,
+            "problems": checks.problems,
+            "repairs": len(report.fixes),
+            "saved": saved.file.as_posix(),
+            "saved_pdf": saved.pdf.as_posix() if saved.pdf else None,
+            "seconds": round(perf_counter() - started, 1),
+            "model": context.model_id,
+        }
+    )
+    if report.partial:
+        summary.update({
+            "status": "partial", "reason": "item_completion",
+            "message": "Report reading or report items are incomplete.",
+            "incomplete_items": report.failures,
+        })
+    elif checks.approved:
+        summary.update({
+            "status": "partial", "reason": "report_validation",
+            "message": "Report saved with approved validation warnings.",
+        })
+    context.trace.emit(
+        "tool.generate_paper_summary.result",
+        component="tool",
+        data={
+            key: value
+            for key, value in summary.items()
+            if key not in ("name", "plan")
+        },
+        turn_id=context.trace_turn_id,
+    )
+    context.done(
+        f"Saved {saved.file.as_posix()}"
+        + (" with validation warnings" if checks.approved else ""),
+        evidence_count=read,
+    )
+
+    # The answer says where the files are and then shows the saved file
+    # itself, so the chat and the file never differ. Checks and fixes are
+    # recorded in the turn and the trace.
+    lead = saved.note
+    if read < len(passages):
+        lead += " " + (_WORDS.QUICK if quick else _WORDS.READ_PART).format(
+            read=read, number=len(passages))
+    evidence = tuple(
+        _chunk_evidence(chunk, index + 1)
+        for index, chunk in enumerate(passages)
+        if index in reading.indices
+    )
+    return ToolResult(
+        f"{lead}\n\n---\n\n{saved.text.strip()}", evidence, summary
+    )
+
+
+def _requested_template(
+    settings: SummarySettings, request: ToolRequest, context: ToolContext,
+    summary: dict[str, object],
+) -> ReportTemplate | ToolResult:
+    """Return the template to use, or the answer when there is none.
+
+    A question about the templates themselves is answered here, too: which
+    ones the project has, and whether one can be used.
+
+    Parameters
+    ----------
+    settings: SummarySettings
+        The intent's settings.
+    request: ToolRequest
+        The question.
+    context: ToolContext
+        KíLín's services.
+    summary: dict[str, object]
+        The result summary, which notes what was answered.
+
+    Returns
+    -------
+    ReportTemplate | ToolResult
+        The template, or the tool's result without one.
+
+    """
+
     try:
         folder = templates_folder(
             context.project_root, TOOL_GENERATE_PAPER_SUMMARY
@@ -1598,7 +1672,7 @@ def run(
     # before waiting for the callback, and validates the returned index.
     chooser = (
         partial(ask_choice, context=context)
-        if getattr(context, "choose", None) is not None
+        if context.choose is not None
         else None
     )
     try:
@@ -1615,55 +1689,48 @@ def run(
     if template is None:
         context.done("No template chosen", evidence_count=0)
         return ToolResult(_WORDS.NO_TEMPLATE, (), summary)
-    summary["template"] = template.name
+    return template
 
-    context.progress("Choosing the paper to summarize")
-    try:
-        chosen = _choose_paper(
-            replace(request, question=without_report_references(
-                request.question, selected_name=template.name,
-            )), context, template.title.lower(), settings,
-        )
-    except (FileNotFoundError, ValueError) as error:
-        context.done("Could not load the paper", evidence_count=0)
-        return ToolResult(str(error), (), summary)
 
-    if isinstance(chosen, str):
-        context.done("No paper chosen", evidence_count=0)
-        return ToolResult(chosen, (), summary)
+def _plan(
+    chosen: GroupReading, template: ReportTemplate, parts: list[list[int]],
+    to_read: list[list[int]], context: ToolContext,
+) -> ToolPlan:
+    """Describe the work for the user, with estimated times.
 
-    path, passages = chosen.anchor, chosen.chunks
-    reason, guessed = chosen.reason, chosen.guessed
-    if not passages:
-        summary["member_coverage"] = chosen.coverage(())
-        context.done("No indexed passages", evidence_count=0)
-        return ToolResult(_TEXTS.NO_PASSAGES + " " + chosen.notice(()),
-                          (), summary)
-    texts = [chunk.text for chunk in passages]
-    trace.emit(
-        "tool.generate_paper_summary.loaded",
-        component="tool",
-        data={
-            "paper": path.as_posix(),
-            "reason": reason,
-            "passages": len(passages),
-            "template": template.name,
-        },
-        turn_id=context.trace_turn_id,
-    )
+    Parameters
+    ----------
+    chosen: GroupReading
+        The paper with its passages.
+    template: ReportTemplate
+        The template.
+    parts: list[list[int]]
+        Passage indices of every part of the paper.
+    to_read: list[list[int]]
+        The parts that the settings allow to read.
+    context: ToolContext
+        KíLín's services (``model_id``).
 
-    parts = chosen.parts(settings.part_tokens)
-    to_read = parts[: settings.max_model_calls]
+    Returns
+    -------
+    ToolPlan
+        What is read and written; the quick version reads the first part.
+
+    """
+
+    path = chosen.anchor
+    texts = [chunk.text for chunk in chosen.chunks]
     paper_tokens = sum(estimate_tokens(text) for text in texts)
-    plan = ToolPlan(
+    return ToolPlan(
         tool="generate_paper_summary",
         summary=(
             f"Summarize {path.name} as a {template.title}: read "
-            f"{len(passages)} passages in {len(parts)} parts, then write "
-            f"{len(template.sections)} sections."
+            f"{number_of(len(texts), 'passage')} in "
+            f"{number_of(len(parts), 'part')}, then write "
+            f"{number_of(len(template.sections), 'section')}."
         ),
-        scope=f"{path.as_posix()} ({reason})",
-        items=len(passages),
+        scope=f"{path.as_posix()} ({chosen.reason})",
+        items=len(texts),
         batches=len(parts),
         batches_to_run=len(to_read),
         estimated_seconds=round(
@@ -1673,115 +1740,203 @@ def run(
         quick_seconds=round(
             _estimate(parts[:1], texts, template), 1
         ),
-        details=(
-            *(
-                (
-                    "KíLín chose this paper from your question; name the "
-                    "file if it is not the right one.",
-                )
-                if guessed
-                else ()
-            ),
+        details=tuple(filter(None, (
             f"About {paper_tokens:,} tokens",
-            chosen.notice(()),
+            chosen.files(),
             f"Saved to {OUTPUTS_FOLDER}/{path.stem}_summary.md",
             f"Model: {context.model_id}",
-        ),
+        ))),
     )
-    # A guessed paper is always shown before any work, whatever its size.
-    choice, asked = confirm_plan(
-        plan,
-        CONFIRMATION_ALWAYS if guessed else settings.confirmation,
-        settings.large_batches,
-        context,
-    )
-    summary.update(
-        {
-            "paper": path.as_posix(),
-            "reason": reason,
-            "passages": len(passages),
-            "plan": plan.to_dict(),
-            "choice": choice,
-            "asked": asked,
-        }
-    )
-    summary["member_coverage"] = chosen.coverage(())
-    if choice == PLAN_CHOICE_CANCEL:
-        context.done("Cancelled before reading", evidence_count=0)
-        return ToolResult(
-            _WORDS.CANCELLED.format(name=path.name),
-            (),
-            summary,
-        )
 
-    chosen.validate()
-    started = perf_counter()
-    runs = parts[:1] if choice == PLAN_CHOICE_QUICK else to_read
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """The notes of a paper, and what they come from.
+
+    Attributes
+    ----------
+    notes: list[tuple[int, list[str]]]
+        Number and cited notes of each part that was read.
+    indices: set[int]
+        Indices of the passages that were read.
+    coverage: list[dict[str, object]]
+        How much was read of each file of the reading group.
+    notice: str
+        The same as a sentence; empty when all was read.
+    failures: list[dict[str, object]]
+        Parts without a complete reply.
+
+    """
+
+    notes: list[tuple[int, list[str]]]
+    indices: set[int]
+    coverage: list[dict[str, object]]
+    notice: str
+    failures: list[dict[str, object]]
+
+    @property
+    def incomplete(self) -> bool:
+        """Whether some of the files was not read.
+
+        Returns
+        -------
+        bool
+            True when a file of the reading group is not complete.
+
+        """
+
+        return any(not row["complete"] for row in self.coverage)
+
+    @property
+    def note_count(self) -> int:
+        """Return the number of notes.
+
+        Returns
+        -------
+        int
+            The notes of all parts.
+
+        """
+
+        return sum(len(lines) for _, lines in self.notes)
+
+
+def _read(
+    chosen: GroupReading, template: ReportTemplate, parts: list[list[int]],
+    context: ToolContext, *, quick: bool,
+) -> _Reading:
+    """Take notes for the template's sections from the parts of a paper.
+
+    Parameters
+    ----------
+    chosen: GroupReading
+        The paper with its passages.
+    template: ReportTemplate
+        The template.
+    parts: list[list[int]]
+        Passage indices of the parts to read.
+    context: ToolContext
+        KíLín's services.
+    quick: bool
+        Whether only the first part is read.
+
+    Returns
+    -------
+    _Reading
+        The notes, with the numbers of the paper's passages.
+
+    """
+
+    passages = chosen.chunks
     failures: list[dict[str, object]] = []
     notes = take_notes(
         _notes_task(template),
-        path.name,
-        texts,
-        runs,
+        chosen.anchor.name,
+        [chunk.text for chunk in passages],
+        parts,
         context,
         what="paper",
-        whole=choice != PLAN_CHOICE_QUICK and all(
+        whole=not quick and all(
             row["complete"] for row in chosen.coverage(
-                i for part in runs for i in part
+                i for part in parts for i in part
             )
         ),
         failures=failures,
         paths=[c.path for c in passages],
         passages=passages,
     )
-    read_indices = {index for number, _ in notes for index in runs[number - 1]}
-    read = len(read_indices)
-    coverage = chosen.coverage(read_indices)
-    summary["member_coverage"] = coverage
-    reading_incomplete = any(not row["complete"] for row in coverage)
-    notice = chosen.notice(read_indices)
-
-    if not any(lines for _, lines in notes):
-        if failures:
-            return partial_result(
-                ToolResult(
-                    _WORDS.NO_NOTES,
-                    (), {**summary, "valid": False, "saved": None,
-                         "saved_pdf": None, "passages_read": read},
-                ), failures, completed=False,
-            )
-        raise IncompleteModelResponse(
-            _WORDS.NO_CITED_NOTES,
-            reason="no_notes",
-        )
-
+    read = {index for number, _ in notes for index in parts[number - 1]}
     # Label notes by member before synthesis; citation numbers stay global.
     if len(chosen.members) > 1:
         notes = [(n, [
             f"{line} (physical source: "
-            f"{passages[runs[n - 1][0]].path.as_posix()})"
+            f"{passages[parts[n - 1][0]].path.as_posix()})"
             for line in lines
         ]) for n, lines in notes]
+    return _Reading(
+        notes, read, chosen.coverage(read), chosen.notice(read), failures
+    )
 
-    # A template asks for findings, also of a document that has none. What
-    # the model then invents are mostly measured values.
-    known = DocumentNumbers([
-        path.name, *(" ".join(filter(None, (c.section, c.symbol, c.text)))
-                     for c in passages),
-    ])
 
-    # Python owns the structure: the model writes the headline and each
-    # section separately, and each piece is checked against its limit.
+@dataclass(slots=True)
+class _Report:
+    """The pieces of a report.
+
+    Attributes
+    ----------
+    headline: str
+        The headline, or the template's title without one.
+    sections: list[tuple[str, str]]
+        Name and text of every section. One that could not be written says
+        why.
+    accepted: list[tuple[str, str]]
+        The sections that the model or the code completed.
+    fixes: list[str]
+        The problems that the model was asked to fix.
+    omissions: list[str]
+        Why a list of references is missing.
+    failures: list[dict[str, object]]
+        Parts of the paper and pieces of the report that are not complete.
+    partial: bool
+        Whether something of the paper or the report is missing.
+    draft: str
+        The report's text.
+
+    """
+
+    headline: str
+    sections: list[tuple[str, str]]
+    accepted: list[tuple[str, str]]
+    fixes: list[str]
+    omissions: list[str]
+    failures: list[dict[str, object]]
+    partial: bool = False
+    draft: str = ""
+
+
+def _write_report(
+    chosen: GroupReading, template: ReportTemplate, reading: _Reading,
+    known: DocumentNumbers, settings: SummarySettings, context: ToolContext,
+) -> _Report:
+    """Write the headline and each section from the notes.
+
+    Python owns the structure: the model writes the headline and each
+    section separately, and each piece is checked against its limit.
+
+    Parameters
+    ----------
+    chosen: GroupReading
+        The paper with its passages.
+    template: ReportTemplate
+        The template.
+    reading: _Reading
+        The notes.
+    known: DocumentNumbers
+        The numbers that the paper contains.
+    settings: SummarySettings
+        The intent's settings.
+    context: ToolContext
+        KíLín's services.
+
+    Returns
+    -------
+    _Report
+        The pieces and what is missing.
+
+    """
+
+    path, passages, notes = chosen.anchor, chosen.chunks, reading.notes
+    report = _Report(template.title, [], [], [], [], [*reading.failures])
     try:
-        headline, fixes = _write_headline(
+        report.headline, report.fixes = _write_headline(
             template, path.name, notes, context,
             repair_attempts=settings.repair_attempts,
         )
     except IncompleteModelResponse as error:
-        headline, fixes = template.title, []
-        failures.append({"item": _WORDS.HEADLINE, **error.to_dict()})
-    # Publication metadata belongs to the anchor, not the related files.
-    # Only the output operand has a separate workspace-file access path.
+        report.failures.append({"item": _WORDS.HEADLINE, **error.to_dict()})
+    # The citation and the references are those of the paper, not those of
+    # the files linked to it. A source gives its content through its
+    # services; only a file in outputs/ is opened by its path.
     anchor_passages = tuple(c for c in passages if c.path == path)
     anchor_file = None
     original = None
@@ -1794,9 +1949,6 @@ def run(
         original if path.suffix.lower() == ".pdf" and original is not None
         else anchor_file,
     )
-    written: list[tuple[str, str]] = []
-    accepted: list[tuple[str, str]] = []
-    reference_omissions: list[str] = []
     for section in template.sections:
         try:
             if section.source == SECTION_SOURCE_CITATION:
@@ -1813,179 +1965,336 @@ def run(
                 if problem:
                     # An omission belongs in the report, not in the list
                     # of completed sections or later synthesis prompts.
-                    reference_omissions.append(problem)
-                    written.append((section.name, content))
+                    report.omissions.append(problem)
+                    report.sections.append((section.name, content))
                     continue
             else:
                 content, section_fixes = _write_section(
-                    template, section, path.name, notes, accepted, settings,
-                    context, known, incomplete_reading=reading_incomplete,
+                    template, section, path.name, notes, report.accepted,
+                    settings, context, known,
+                    incomplete_reading=reading.incomplete,
                 )
-                fixes.extend(section_fixes)
+                report.fixes.extend(section_fixes)
             if section.source == SECTION_SOURCE_NOTES:
                 cited = inspect_citations(content, len(passages))
                 invalid = set(cited.invalid_numbers) | (
-                    cited.valid - {i + 1 for i in read_indices}
+                    cited.valid - {i + 1 for i in reading.indices}
                 )
                 if invalid or cited.invalid_groups:
                     raise IncompleteModelResponse(
                         _WORDS.UNREAD_CITED,
                         reason="invalid_output", raw_text=content,
                     )
-            accepted.append((section.name, content))
+            report.accepted.append((section.name, content))
         except IncompleteModelResponse as error:
-            failures.append({"item": section.name, **error.to_dict()})
+            report.failures.append({"item": section.name, **error.to_dict()})
             content = f"*{_WORDS.NOT_COMPLETED.format(why=error)}*"
-        # Failed placeholders remain visible, but never feed later sections.
-        written.append((section.name, content))
+        # The report shows what is missing; later sections do not see it.
+        report.sections.append((section.name, content))
 
     if template.max_total_words:
-        written = _fit_total(written, template)
-    if failures:
-        # A partial artifact may contain validated sections and explicit
-        # omissions, never an unmarked invalid section rescued by another's
-        # failure. Validate after any document-wide shortening as well.
-        accepted_names = {name for name, _ in accepted}
-        for index, (section, (name, content)) in enumerate(
-            zip(template.sections, written)
-        ):
-            if name not in accepted_names:
-                continue
-            problem = section_problem(section, content)
-            if problem:
-                failures.append({
-                    "item": name, "message": problem,
-                    "reason": "report_validation",
-                })
-                written[index] = (
-                    name, f"*{_WORDS.NOT_COMPLETED.format(why=problem)}*")
-                accepted_names.remove(name)
-        accepted = [(name, text) for name, text in accepted
-                    if name in accepted_names]
-    draft = _draft(headline, written, template)
+        report.sections = _fit_total(report.sections, template)
+    if report.failures:
+        _drop_invalid(report, template)
+    report.partial = bool(report.failures) or reading.incomplete
+    report.draft = _draft(report.headline, report.sections, template)
+    return report
+
+
+def _drop_invalid(report: _Report, template: ReportTemplate) -> None:
+    """Replace the sections outside their limits in a report with failures.
+
+    A partial report may contain validated sections and explicit omissions,
+    never an unmarked invalid section rescued by another's failure.
+
+    Parameters
+    ----------
+    report: _Report
+        The report after any document-wide shortening; it is changed.
+    template: ReportTemplate
+        The template.
+
+    """
+
+    accepted = {name for name, _ in report.accepted}
+    for index, (section, (name, content)) in enumerate(
+        zip(template.sections, report.sections)
+    ):
+        if name not in accepted:
+            continue
+        problem = section_problem(section, content)
+        if problem:
+            report.failures.append({
+                "item": name, "message": problem,
+                "reason": "report_validation",
+            })
+            report.sections[index] = (
+                name, f"*{_WORDS.NOT_COMPLETED.format(why=problem)}*")
+            accepted.remove(name)
+    report.accepted = [(name, text) for name, text in report.accepted
+                       if name in accepted]
+
+
+@dataclass(frozen=True, slots=True)
+class _Checks:
+    """What the checks found in a report.
+
+    Attributes
+    ----------
+    structure: ReportCheck
+        Its headline, its sections and their limits.
+    omissions: list[str]
+        Why a list of references is missing.
+    numbers: list[str]
+        Per piece, the numbers that the paper does not contain.
+    approved: bool | None
+        Whether the user wants the report saved despite its problems;
+        None when it has none or cannot be saved with them.
+
+    """
+
+    structure: ReportCheck
+    omissions: list[str]
+    numbers: list[str]
+    approved: bool | None = None
+
+    @property
+    def problems(self) -> list[str]:
+        """Return all problems, one sentence each.
+
+        Returns
+        -------
+        list[str]
+            Of the structure, the references and the numbers.
+
+        """
+
+        return self.structure.problems() + self.omissions + self.numbers
+
+
+def _check(
+    report: _Report, template: ReportTemplate, known: DocumentNumbers,
+    name: str, context: ToolContext,
+) -> _Checks:
+    """Check the whole report and ask about problems that can be accepted.
+
+    Parameters
+    ----------
+    report: _Report
+        The report.
+    template: ReportTemplate
+        The template.
+    known: DocumentNumbers
+        The numbers that the paper contains.
+    name: str
+        The paper's file name.
+    context: ToolContext
+        KíLín's services (``choose``, ``progress``, ``trace``).
+
+    Returns
+    -------
+    _Checks
+        The problems and what the user decided.
+
+    """
 
     context.progress("Checking the template")
-    check = check_report(draft, template)
+    structure = check_report(report.draft, template)
     from_notes = {
         section.name for section in template.sections
         if section.source == SECTION_SOURCE_NOTES
     }
-    unknown_numbers = [problem for problem in (
-        numbers_problem(part, content, known, path.name)
-        for part, content in (("The headline", headline), *(
-            item for item in accepted if item[0] in from_notes
+    numbers = [problem for problem in (
+        numbers_problem(part, content, known, name)
+        for part, content in (("The headline", report.headline), *(
+            item for item in report.accepted if item[0] in from_notes
         ))
     ) if problem]
-    repairs = len(fixes)
-    checks = [
-        fixes, check.problems(), reference_omissions, unknown_numbers,
-    ]
-    trace.emit(
+    context.trace.emit(
         "tool.generate_paper_summary.checked",
         component="tool",
-        data={"checks": checks, "repairs": repairs, "valid": check.valid},
+        data={
+            "checks": [report.fixes, structure.problems(), report.omissions,
+                       numbers],
+            "repairs": len(report.fixes),
+            "valid": structure.valid,
+        },
         turn_id=context.trace_turn_id,
     )
 
-    problems = check.problems() + reference_omissions + unknown_numbers
+    checks = _Checks(structure, report.omissions, numbers)
     # A missing bibliography can be disclosed without losing useful
     # synthesis. Never approve a bibliography-only omission, structural
     # errors, failed model calls, invalid citations or incomplete reading.
-    accepted_names = {name for name, _ in accepted}
-    has_summary = any(
-        section.source == SECTION_SOURCE_NOTES
-        and section.name in accepted_names
-        for section in template.sections
-    )
+    has_summary = any(part in from_notes for part, _ in report.accepted)
     can_approve = (
-        bool(problems) and (check.valid or check.only_length_problems)
-        and not failures and not reading_incomplete and bool(accepted)
-        and (not reference_omissions or has_summary)
+        bool(checks.problems)
+        and (structure.valid or structure.only_length_problems)
+        and not report.partial and bool(report.accepted)
+        and (not checks.omissions or has_summary)
     )
-    validation_override = False
-    if can_approve and getattr(context, "choose", None) is not None:
-        validation_override = ask_choice(
-            "The report has the following validation warnings:\n\n"
-            + "\n".join(f"\u2022 {problem}" for problem in problems)
-            + ("\n\nUnavailable references will remain explicitly marked."
-               if reference_omissions else "")
-            + "\n\nSave the report despite these warnings?",
-            ("Save report anyway",), context,
-        ) == 0
-    if can_approve:
-        summary["validation_override"] = validation_override
+    if not can_approve:
+        return checks
+    return replace(checks, approved=context.choose is not None and ask_choice(
+        "The report has the following validation warnings:\n\n"
+        + "\n".join(f"\u2022 {problem}" for problem in checks.problems)
+        + ("\n\nUnavailable references will remain explicitly marked."
+           if checks.omissions else "")
+        + "\n\nSave the report despite these warnings?",
+        ("Save report anyway",), context,
+    ) == 0)
 
-    # A partial report names the numbers itself, without asking.
-    if (not check.valid or reference_omissions or failures or (
-        unknown_numbers and not reading_incomplete
-    )) and not (
-        (failures and accepted) or validation_override
-    ):
-        summary.update({
-            "status": "incomplete",
-            "reason": "report_validation",
-            "message": "The generated report failed its template checks.",
-            "valid": False,
-            "problems": problems,
-            "repairs": repairs,
-            "passages_read": read,
-            "notes": sum(len(lines) for _, lines in notes),
-            "saved": None,
-            "saved_pdf": None,
-            "seconds": round(perf_counter() - started, 1),
-            "model": context.model_id,
-        })
-        trace.emit(
-            "tool.generate_paper_summary.incomplete", component="tool",
-            data=summary, turn_id=context.trace_turn_id,
-        )
-        context.done(
-            "Report validation failed; no file saved", evidence_count=0
-        )
-        return partial_result(
-            ToolResult(
-                _WORDS.NOT_VALID + "\n\n"
-                + "\n".join(f"- {problem}" for problem in problems),
-                (), summary,
-            ), failures, completed=False,
-        )
 
-    file_text = summary_file_text(draft, path)
-    if notice:
-        file_text += "\n\n" + notice + "\n"
+def _not_saved(
+    report: _Report, reading: _Reading, checks: _Checks, seconds: float,
+    context: ToolContext, summary: dict[str, object],
+) -> ToolResult:
+    """Return the result of a report that is not good enough to save.
+
+    Parameters
+    ----------
+    report: _Report
+        The report.
+    reading: _Reading
+        The notes that it was written from.
+    checks: _Checks
+        Its problems.
+    seconds: float
+        Time since the reading began.
+    context: ToolContext
+        KíLín's services.
+    summary: dict[str, object]
+        The result summary, which gets the problems.
+
+    Returns
+    -------
+    ToolResult
+        The problems, without evidence and files.
+
+    """
+
+    read = len(reading.indices)
+    summary.update({
+        "status": "incomplete",
+        "reason": "report_validation",
+        "message": "The generated report failed its template checks.",
+        "valid": False,
+        "problems": checks.problems,
+        "repairs": len(report.fixes),
+        "passages_read": read,
+        "notes": reading.note_count,
+        "saved": None,
+        "saved_pdf": None,
+        "seconds": round(seconds, 1),
+        "model": context.model_id,
+    })
+    context.trace.emit(
+        "tool.generate_paper_summary.incomplete", component="tool",
+        data=summary, turn_id=context.trace_turn_id,
+    )
+    context.done(
+        "Report validation failed; no file saved", evidence_count=0
+    )
+    return partial_result(
+        ToolResult(
+            _WORDS.NOT_VALID + "\n\n"
+            + "\n".join(f"- {problem}" for problem in checks.problems),
+            (), summary,
+        ), report.failures, completed=False,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Saved:
+    """A saved report.
+
+    Attributes
+    ----------
+    file: Path
+        The Markdown file in the project.
+    text: str
+        Its text.
+    pdf: Path | None
+        The PDF next to it, if any.
+    note: str
+        What the answer says about the files.
+
+    """
+
+    file: Path
+    text: str
+    pdf: Path | None
+    note: str
+
+
+def _save(
+    report: _Report, chosen: GroupReading, template: ReportTemplate,
+    reading: _Reading, checks: _Checks, context: ToolContext,
+) -> _Saved:
+    """Save the report, with a PDF when it is complete.
+
+    The file says itself what is missing or wrong, and its name does, too.
+
+    Parameters
+    ----------
+    report: _Report
+        The report.
+    chosen: GroupReading
+        The paper with its passages.
+    template: ReportTemplate
+        The template.
+    reading: _Reading
+        The notes that the report was written from.
+    checks: _Checks
+        Its problems and what the user decided.
+    context: ToolContext
+        KíLín's services.
+
+    Returns
+    -------
+    _Saved
+        The files.
+
+    """
+
+    path = chosen.anchor
+    text = summary_file_text(report.draft, path)
+    if reading.notice:
+        text += "\n\n" + reading.notice + "\n"
     if len(chosen.members) > 1:
         # Keep saved reports interpretable without the conversation turn.
         sources = []
         for member in chosen.members:
-            numbers = [str(i + 1) for i in sorted(read_indices)
-                       if passages[i].path == member]
+            numbers = [str(i + 1) for i in sorted(reading.indices)
+                       if chosen.chunks[i].path == member]
             if numbers:
                 sources.append(f"- {member.as_posix()}: {', '.join(numbers)}")
-        file_text += f"\n\n{_WORDS.CITED_FILES}\n" + "\n".join(sources)
-    suffix = "_summary.md"
-    if validation_override:
-        suffix = "_summary_with_warnings.md"
-        heading, _, body = file_text.partition("\n\n")
-        file_text = (
+        text += f"\n\n{_WORDS.CITED_FILES}\n" + "\n".join(sources)
+    suffix, done = "_summary.md", _WORDS.DONE
+    if checks.approved:
+        suffix, done = "_summary_with_warnings.md", _WORDS.DONE_WITH_WARNINGS
+        heading, _, body = text.partition("\n\n")
+        text = (
             heading
             + f"\n\n*{_WORDS.SAVED_ANYWAY}*\n\n"
-            + "\n".join(f"- {problem}" for problem in problems)
+            + "\n".join(f"- {problem}" for problem in checks.problems)
             + "\n\n" + body
         )
-    elif failures or reading_incomplete:
-        suffix = "_summary_partial.md"
-        file_text = (
+    elif report.partial:
+        suffix, done = "_summary_partial.md", _WORDS.DONE_IN_PART
+        text = (
             f"> {_WORDS.PARTIAL}\n\n"
-            + "".join(f"> {problem}\n\n" for problem in unknown_numbers)
-            + file_text + (incomplete_notice(failures) if failures else "")
+            + "".join(f"> {problem}\n\n" for problem in checks.numbers)
+            + text + (incomplete_notice(report.failures)
+                      if report.failures else "")
             + "\n"
         )
     chosen.validate()
     saved = save_output_file(
-        context.project_root, path.stem + suffix, file_text,
-        validate=getattr(context, "validate_publication", None),
+        context.project_root, path.stem + suffix, text,
+        validate=context.validate_publication,
     )
-    trace.emit(
+    context.trace.emit(
         "tool.generate_paper_summary.saved",
         component="tool",
         data={"file": saved.as_posix()},
@@ -1994,82 +2303,19 @@ def run(
     # A partial draft must not replace the completed report or its PDF.
     pdf, pdf_note = (
         (None, _WORDS.NO_PDF)
-        if failures or reading_incomplete
-        else _write_pdf(file_text, saved, template, context,
+        if report.partial
+        else _write_pdf(text, saved, template, context,
                         validate=chosen.validate)
     )
-
-    # The answer says where the files are and then shows the saved file
-    # itself, so the chat and the file never differ. Checks and fixes are
-    # recorded in the turn and the trace.
     files = f"`{saved.as_posix()}`"
     if pdf:
         files = _WORDS.TWO_FILES.format(
             file=saved.as_posix(), pdf=pdf.as_posix())
-    done = _WORDS.DONE
-    if failures or reading_incomplete:
-        done = _WORDS.DONE_IN_PART
-    elif validation_override:
-        done = _WORDS.DONE_WITH_WARNINGS
-    lead = [done.format(
-        report=template.title.lower(), name=path.name, files=files)]
-    if pdf_note:
-        lead.append(pdf_note)
-    if read < len(passages):
-        lead.append((
-            _WORDS.QUICK if choice == PLAN_CHOICE_QUICK else _WORDS.READ_PART
-        ).format(read=read, number=len(passages)))
-
-    summary.update(
-        {
-            "passages_read": read,
-            "notes": sum(len(lines) for _, lines in notes),
-            "valid": (check.valid and not reference_omissions
-                      and not unknown_numbers and not failures
-                      and not reading_incomplete),
-            "reading_complete": not reading_incomplete,
-            "problems": problems,
-            "repairs": repairs,
-            "saved": saved.as_posix(),
-            "saved_pdf": pdf.as_posix() if pdf else None,
-            "seconds": round(perf_counter() - started, 1),
-            "model": context.model_id,
-        }
+    note = done.format(
+        report=template.title.lower(), name=path.name, files=files)
+    return _Saved(
+        saved, text, pdf, f"{note} {pdf_note}" if pdf_note else note
     )
-    if failures or reading_incomplete:
-        summary.update({
-            "status": "partial", "reason": "item_completion",
-            "message": "Report reading or report items are incomplete.",
-            "incomplete_items": failures,
-        })
-    elif validation_override:
-        summary.update({
-            "status": "partial", "reason": "report_validation",
-            "message": "Report saved with approved validation warnings.",
-        })
-    trace.emit(
-        "tool.generate_paper_summary.result",
-        component="tool",
-        data={
-            key: value
-            for key, value in summary.items()
-            if key not in ("name", "plan")
-        },
-        turn_id=context.trace_turn_id,
-    )
-    context.done(
-        f"Saved {saved.as_posix()}"
-        + (" with validation warnings" if validation_override else ""),
-        evidence_count=read,
-    )
-
-    evidence = tuple(
-        _chunk_evidence(chunk, index + 1)
-        for index, chunk in enumerate(passages)
-        if index in read_indices
-    )
-    answer = " ".join(lead) + "\n\n---\n\n" + file_text.strip()
-    return ToolResult(answer, evidence, summary)
 
 
 def _notes_task(template: ReportTemplate) -> str:
@@ -2108,7 +2354,7 @@ def _write_headline(
     notes: list[tuple[int, list[str]]],
     context: ToolContext,
     *,
-    repair_attempts: int = DEFAULT_REPAIR_ATTEMPTS,
+    repair_attempts: int = _config.DEFAULT_REPAIR_ATTEMPTS,
 ) -> tuple[str, list[str]]:
     """Write a headline and perform bounded repairs of its length or form.
 
@@ -2123,14 +2369,21 @@ def _write_headline(
     context: ToolContext
         KíLín's services.
     repair_attempts: int, optional
-        Maximum number of targeted rewrites after the initial generation.
+        Most rewrites after the first draft. Defaults to the packaged
+        setting.
 
     Returns
     -------
     tuple[str, list[str]]
-        The headline and problems sent for repair. A template without a
-        headline limit gives its title without a model call. A usable
-        overlong headline remains eligible for final warning approval.
+        The headline and the problems that were sent for fixing. A template
+        without a headline limit gives its title without a model call. A
+        headline that is still too long is returned as well: the user can
+        accept it.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If there is no usable headline.
 
     """
 
@@ -2141,7 +2394,7 @@ def _write_headline(
     return generate_headline(
         context.instruct(system), prompt, template.headline_characters,
         repair_attempts, context.ask_model, context.progress,
-        max_tokens=_HEADLINE_TOKENS,
+        max_tokens=_config.HEADLINE_TOKENS,
     )
 
 
@@ -2179,7 +2432,9 @@ def _write_section(
         The numbers of the document. A section with others is sent for
         fixing, too.
     incomplete_reading: bool, optional
-        Warn that failed reading parts are not evidence of absence.
+        Whether parts of the paper were not read: the prompt then says that
+        missing notes do not mean that the paper is silent. Defaults to
+        ``False``.
 
     Returns
     -------
@@ -2302,7 +2557,7 @@ def _fill_references(
 
     """
 
-    low, high = section.items or _DEFAULT_REFERENCE_ITEMS
+    low, high = section.items or _config.DEFAULT_REFERENCE_ITEMS
     if not entries:
         return (
             f"*{_WORDS.NO_REFERENCES}*",
@@ -2312,7 +2567,7 @@ def _fill_references(
     system, prompt = references_prompt(
         template, section, name, notes, entries
     )
-    reply = context.ask_model(system, prompt, _REFERENCES_TOKENS)
+    reply = context.ask_model(system, prompt, _config.REFERENCES_TOKENS)
     chosen: list[int] = []
     for number in re.findall(r"\d+", reply):
         index = int(number) - 1
@@ -2420,8 +2675,9 @@ def _write_pdf(
         The report template, for the PDF's label.
     context: ToolContext
         KíLín's services (``write_pdf``).
-    validate: callable or None, optional
-        Verify the operation before publishing the rendered output.
+    validate: Callable[[], None] | None, optional
+        Checks that the sources are still the same, before the PDF gets its
+        name. Defaults to ``None``.
 
     Returns
     -------
@@ -2429,6 +2685,11 @@ def _write_pdf(
         The PDF's project path, or None when there is no writer or it
         failed; and a note for the answer when the PDF is longer than one
         page or could not be written.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the sources have changed in the meantime.
 
     """
 
@@ -2446,9 +2707,8 @@ def _write_pdf(
                 raise ValueError("The PDF renderer produced an empty file.")
             if validate is not None:
                 validate()
-            publication_check = getattr(context, "validate_publication", None)
-            if publication_check is not None:
-                publication_check()
+            if context.validate_publication is not None:
+                context.validate_publication()
             pdf = publish_output_file(
                 context.project_root, f"{saved.stem}.pdf", staged
             )
@@ -2470,16 +2730,23 @@ def _write_pdf(
 
 
 def _paper_file(path: Path, context: ToolContext) -> Path | None:
-    """Return an explicitly chosen output, never an indexed source alias.
+    """Return the file on the disk of a chosen file in ``outputs/``.
 
     Parameters
     ----------
     path: Path
-        Project-relative explicit output path.
+        Its path in the project.
     context: ToolContext
-        Host services for the current tool operation.
+        KíLín's services (``project_root``).
+
+    Returns
+    -------
+    Path | None
+        The file; None when it is not in ``outputs/``, or a link is on the
+        way.
 
     """
+
     root = context.project_root
     candidate = root / path
     folder = root / OUTPUTS_FOLDER
@@ -2539,7 +2806,7 @@ def _fit_total(
 
 
 def _section_reply_estimate(section: TemplateSection) -> int:
-    """Estimate section output for the plan, not generation control.
+    """Estimate the length of a section's reply, for the plan.
 
     Parameters
     ----------
@@ -2561,7 +2828,7 @@ def _section_reply_estimate(section: TemplateSection) -> int:
     if section.items:
         return 90 * section.items[1] + 40
 
-    return SECTION_REPLY_TOKENS
+    return _config.SECTION_REPLY_TOKENS
 
 
 def _estimate(
@@ -2583,37 +2850,34 @@ def _estimate(
     Returns
     -------
     float
-        Seconds to read the parts (as ``batch_review`` estimates them),
-        then one call for the headline and one per written section, each
-        with all the notes in its prompt.
+        Seconds to read the parts, then one call for the headline and one
+        per written section, each with all the notes in its prompt. No call
+        is limited by them.
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _PART_PROMPT_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        # Planning estimates are independent of generation limits.
-        total += NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-
-    notes = len(parts) * NOTE_REPLY_TOKENS * _REPLY_SHARE
+    reading = _config.SPEED.seconds(
+        len(parts) * _config.PART_PROMPT_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS,
+        calls=len(parts),
+    )
+    notes = len(parts) * _config.NOTE_REPLY_TOKENS * _config.REPLY_SHARE
     written = [
         section
         for section in template.sections
         if section.source != SECTION_SOURCE_CITATION
     ]
-    calls = len(written) + (1 if template.headline_characters else 0)
-    for section in written:
-        reply = (
-            _REFERENCES_REPLY_TOKENS
+    # The headline is written from the notes, too; its reply is short.
+    prompts = len(written) + (1 if template.headline_characters else 0)
+    return reading + _config.SPEED.seconds(
+        prompts * (notes + _config.SECTION_PROMPT_TOKENS),
+        sum(
+            _config.REFERENCES_REPLY_TOKENS
             if section.source == SECTION_SOURCE_REFERENCES
-            else _section_reply_estimate(section) * _REPLY_SHARE
-        )
-        total += _CALL_SECONDS + reply / _REPLY_TOKENS_PER_SECOND
-    total += (
-        calls * (notes + _SECTION_PROMPT_TOKENS) / _PROMPT_TOKENS_PER_SECOND
+            else _section_reply_estimate(section) * _config.REPLY_SHARE
+            for section in written
+        ),
+        calls=len(written),
     )
-
-    return total

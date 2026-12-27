@@ -89,18 +89,17 @@ Module Structure
     A tool's limits: how far word limits may be missed, and the smallest
     ``max_words``.
 
-- ``SectionSource``
+- ``SectionSource``, ``SECTION_SOURCE_NOTES``,
+  ``SECTION_SOURCE_CITATION``, ``SECTION_SOURCE_REFERENCES``,
+  ``SECTION_SOURCE_DOCUMENTS``, ``SECTION_SOURCE_KEY_DOCUMENTS``,
+  ``SECTION_SOURCE_PER_DOCUMENT`` and ``SECTION_SOURCE_CHOICES``
 
-    Type alias for ``"notes"``, ``"citation"``, or ``"references"``.
+    Where the content of a section comes from: the type, its values, and
+    all of them in order.
 
-- ``SECTION_SOURCE_NOTES``, ``SECTION_SOURCE_CITATION``, and
-  ``SECTION_SOURCE_REFERENCES``
+- ``TemplateScope``, ``SCOPE_DOCUMENT`` and ``SCOPE_PROJECT``
 
-    Canonical string values for where a section's content comes from.
-
-- ``SECTION_SOURCE_CHOICES``
-
-    Ordered collection of the section sources.
+    What a template reports on: one document or a whole project.
 
 - ``TemplateSection``
 
@@ -113,6 +112,10 @@ Module Structure
 - ``ReportCheck``
 
     The result of checking a report against its template.
+
+- ``check_template_name``
+
+    Check the setting that names a template.
 
 - ``template_names``
 
@@ -133,6 +136,10 @@ Module Structure
 - ``count_items``
 
     Count the list items in section content.
+
+- ``length_target``
+
+    Say in a prompt how long a section should be.
 
 - ``without_request``
 
@@ -167,6 +174,7 @@ False
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -190,8 +198,10 @@ __all__ = [
     "TemplateScope",
     "TemplateSection",
     "check_report",
+    "check_template_name",
     "count_items",
     "count_words",
+    "length_target",
     "load_template",
     "parse_template",
     "section_problem",
@@ -246,6 +256,8 @@ _PER_DOCUMENT: Final[str] = "per document"
 _MAX_PER_DOCUMENT_SECTIONS: Final[int] = 26
 _TABLE: Final[str] = "table"
 _ALL_DOCUMENTS: Final[str] = "all documents"
+# The setting that names a template: its file name without ".md".
+_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 # "When:" and "Do:" lines of a per-document section; a "Do:" line's
 # optional word limit for each entry: "(max 40 words)", "(20-40 words)".
 _WHEN = re.compile(r"^when\s*:\s*(.*)$", re.I)
@@ -492,6 +504,43 @@ class ReportCheck:
         found.extend(self.lengths)
 
         return found
+
+
+def check_template_name(
+    where: str, data: Mapping[str, object], name: str, default: str = "",
+) -> str:
+    """Return the template that a setting names, or its default.
+
+    Parameters
+    ----------
+    where: str
+        Location for the error.
+    data: Mapping[str, object]
+        The settings.
+    name: str
+        Setting name.
+    default: str, optional
+        Value when the setting is absent. Defaults to ``""``.
+
+    Returns
+    -------
+    str
+        The name of a template file, without ``.md``. Whether the project
+        has this file is checked when it is read.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a plain file name without its ending.
+
+    """
+
+    value = data.get(name, default)
+    if not isinstance(value, str) or not _TEMPLATE_NAME.fullmatch(value):
+        raise ValueError(
+            f"{where!r} {name} must be a template file name without .md."
+        )
+    return value
 
 
 def template_names(directory: Path) -> list[str]:
@@ -1164,6 +1213,33 @@ def count_items(text: str) -> int:
     """
 
     return sum(1 for line in text.splitlines() if _ITEM.match(line))
+
+
+def length_target(section: TemplateSection) -> str:
+    """Return how long a section should be, in words for a prompt.
+
+    Parameters
+    ----------
+    section: TemplateSection
+        The section, with its limits.
+
+    Returns
+    -------
+    str
+        "about 50 words (40-60)", "2-3 items, one per line starting with
+        '- '", "one line only", or "a few concise sentences".
+
+    """
+
+    if section.inline:
+        return "one line only"
+    if section.words:
+        low, high = section.words
+        return f"about {(low + high) // 2} words ({low}-{high})"
+    if section.items:
+        low, high = section.items
+        return f"{low}-{high} items, one per line starting with '- '"
+    return "a few concise sentences"
 
 
 def section_problem(

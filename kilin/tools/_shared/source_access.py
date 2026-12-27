@@ -30,6 +30,10 @@ Module Structure
 
     Resolve one authorized source without searching elsewhere.
 
+- ``optional_source_bytes``
+
+    Read the original bytes of a source, if it is available.
+
 Examples
 --------
 >>> from pathlib import Path
@@ -69,19 +73,9 @@ def selected_paths(context: ToolContext) -> frozenset[Path]:
         Names authorized for the current project. An available but empty
         inventory remains empty and is not replaced by stale index data.
 
-    Raises
-    ------
-    RuntimeError
-        If the host does not provide a callable source inventory.
-
     """
 
-    inventory = getattr(context, "source_files", None)
-    if not callable(inventory):
-        raise RuntimeError(
-            "Source inventory requires ToolContext.source_files."
-        )
-    return frozenset(inventory())
+    return frozenset(context.source_files())
 
 
 def optional_source_bytes(
@@ -103,6 +97,7 @@ def optional_source_bytes(
         identity or unauthorized member is an error, not a fallback.
 
     """
+
     if any(item.path.as_posix() == path.as_posix()
            and item.reason == "raw_unavailable"
            for item in services.view.unavailable):

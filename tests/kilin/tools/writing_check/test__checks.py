@@ -221,8 +221,10 @@ class TestConfiguration(unittest.TestCase):
     def test_bad_pairs_are_rejected(self) -> None:
         for entry in ("color", "color:color", "a:b:c", ":colour"):
             with self.subTest(entry=entry):
-                with self.assertRaises(ValueError):
-                    _configuration._pairs((entry,))
+                with self.assertRaisesRegex(ValueError, "us:uk"):
+                    _configuration._spelling_pairs(
+                        "example", {"PAIRS": [entry]}, "PAIRS"
+                    )
 
 
 if __name__ == "__main__":

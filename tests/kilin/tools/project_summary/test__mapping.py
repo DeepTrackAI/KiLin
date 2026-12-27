@@ -1,7 +1,7 @@
-"""Unit tests for reading each document of a project report.
+"""Test how each document of a project report is read.
 
-Check how documents are chosen and excerpted, the map prompt, and how the
-model's notes and per-document checks are parsed and checked.
+Check the prompt for one document, and how the model's notes and answers
+about it are parsed and compared with its passages.
 
 """
 
@@ -12,26 +12,10 @@ model's notes and per-document checks are parsed and checked.
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
 
-from kilin.chunking import Chunk
-from kilin.source_views import SourceScope
-from kilin.tools._contract import require_source_services
-from kilin.tools.project_summary.tool import (
-    ProjectSummarySettings, SHIPPED_TEMPLATES_DIR, source_policies,
-)
-
-from kilin.tools._shared.report_templates import (
-    TemplateRules,
-    parse_template,
-)
-from kilin.tools.project_summary._documents import (
-    ProjectDocument,
-    prepare_excerpt,
-    group_documents,
-    query_words,
-)
+from kilin.tools._shared.report_templates import TemplateRules, parse_template
+from kilin.tools.project_summary._documents import ProjectDocument
 from kilin.tools.project_summary._mapping import (
     CHECK_NO,
     CHECK_NOT_FOUND,
@@ -44,7 +28,10 @@ from kilin.tools.project_summary._mapping import (
     template_texts,
 )
 from kilin.tools.project_summary._reduce import per_document_markdown
-from tests.kilin.tools._shared._support import bind_sources, chunk
+from kilin.tools.project_summary.tool import SHIPPED_TEMPLATES_DIR
+from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools.project_summary._support import _documents
+
 
 TEMPLATE = parse_template("""---
 title: Lab Overview
@@ -69,105 +56,12 @@ Do: name the architecture (max 5 words).
 When: the document uses a public dataset.
 Do: | Dataset | Size |
 """, "lab_overview", TemplateRules(0.1, 50))
+
+
 EXCERPT = (
     "We trained a U-Net on 40 annotated images from the public\n"
     "BBBC dataset."
 )
-
-
-def _documents(chunks, card=None, scope=SourceScope()):
-    """Bind the current report policy to model-free source fixtures."""
-
-    context = SimpleNamespace(chunks=chunks, card=card)
-    bind_sources(context)
-    policy = source_policies(ProjectSummarySettings())[0]
-    services = require_source_services(context, policy, scope)
-    return group_documents(services, card_limit=len(chunks))
-
-
-class TestDocuments(unittest.TestCase):
-
-    def setUp(self) -> None:
-        self.chunks = [
-            chunk("b2", "Results: the networks segment nuclei well.",
-                  path="b.pdf", line=20),
-            chunk("a1", "Title A. Abstract.", path="a.pdf", line=1),
-            chunk("b1", "Title B. Abstract.", path="b.pdf", line=1),
-            chunk("b3", "Datasets: we used the public BBBC dataset.",
-                  path="b.pdf", line=40),
-            chunk("b4", "Acknowledgements and funding.", path="b.pdf",
-                  line=60),
-        ]
-
-    def test_numbered_with_cards(self) -> None:
-        def card(path):
-            return {"title": "Study B", "aim": "Segment nuclei."} if (
-                path == Path("b.pdf")) else None
-        documents = _documents(self.chunks, card)
-        self.assertEqual(
-            [(d.number, d.path.name, d.title) for d in documents],
-            [(1, "a.pdf", "a.pdf"), (2, "b.pdf", "Study B")],
-        )
-        self.assertEqual([c.start_line for c in documents[1].passages],
-                         [1, 20, 40, 60])
-        only = _documents(
-            self.chunks, scope=SourceScope("restricted", (Path("b.pdf"),)),
-        )
-        self.assertEqual([(d.number, d.title) for d in only],
-                         [(1, "b.pdf")])
-
-    def test_notebook_cells_are_ordered_before_cell_local_lines(
-        self,
-    ) -> None:
-        passages = [
-            Chunk("a", Path("notes.ipynb"), "Cell one opening", 1, 1,
-                  "python", None, None, 1),
-            Chunk("b", Path("notes.ipynb"), "Cell one end", 40, 40,
-                  "python", None, None, 1),
-            Chunk("c", Path("notes.ipynb"), "Cell two opening", 1, 1,
-                  "python", None, None, 2),
-        ]
-        document = _documents(list(reversed(passages)))[0]
-        self.assertEqual(
-            [item.text for item in document.passages],
-            [item.text for item in passages],
-        )
-        excerpt = prepare_excerpt(document, {"opening"}, 1000)
-        self.assertLess(excerpt.text.index("Cell one end"),
-                        excerpt.text.index("Cell two opening"))
-        self.assertEqual(excerpt.passages, tuple(passages))
-
-    def test_pdf_pages_are_ordered_before_page_local_lines(self) -> None:
-        first = Chunk("p1", Path("paper.pdf"), "Page one conclusion", 40,
-                      40, "pdf", None, "Page 1")
-        second = Chunk("p2", Path("paper.pdf"), "Page two opening", 1,
-                       1, "pdf", None, "Page 2")
-        document = _documents([second, first])[0]
-        self.assertEqual(document.passages, (first, second))
-        excerpt = prepare_excerpt(document, set(), 1000)
-        self.assertLess(excerpt.text.index("Page one conclusion"),
-                        excerpt.text.index("Page two opening"))
-        self.assertEqual(excerpt.passages, (first, second))
-
-    def test_excerpt(self) -> None:
-        def card(path):
-            return {"title": "Study B", "aim": "Segment nuclei."}
-        document = _documents(self.chunks, card)[1]
-        words = query_words(["Datasets", "the public dataset used"])
-        excerpt = prepare_excerpt(document, words, 1000)
-        self.assertTrue(excerpt.text.startswith(
-            "From the document's card:\nTitle: Study B\nAim: Segment "
-            "nuclei."
-        ))
-        self.assertIn("Title B. Abstract.", excerpt.text)
-        self.assertIn("the public BBBC dataset", excerpt.text)
-        self.assertNotIn("Acknowledgements", excerpt.text)
-        self.assertEqual(excerpt.passages, document.passages[:3])
-        # The opening comes first even when the budget is small.
-        small = prepare_excerpt(document, words, 20)
-        self.assertIn("Title B. Abstract.", small.text)
-        self.assertNotIn("Datasets: we used", small.text)
-        self.assertEqual(small.passages, document.passages[:1])
 
 
 class TestMapping(unittest.TestCase):
@@ -303,7 +197,7 @@ class TestEvidenceValidation(unittest.TestCase):
         )
         check = result.checks["Models"]
         self.assertEqual(check.answer, CHECK_UNCLEAR)
-        self.assertIn("entry's wording", check.why)
+        self.assertIn("the wording of the entry", check.why)
         self.assertEqual(check.entry, "")
 
     def test_table_fabrication_is_not_accepted(self) -> None:
@@ -417,7 +311,7 @@ class TestEvidenceValidation(unittest.TestCase):
                     result.checks["Models"].answer, CHECK_UNCLEAR
                 )
                 self.assertIn(
-                    "no explicit source-backed negative evidence",
+                    "the quoted text does not clearly say no",
                     result.checks["Models"].why,
                 )
         explicit = "We did not train a deep-learning model."
@@ -426,7 +320,6 @@ class TestEvidenceValidation(unittest.TestCase):
             TEMPLATE, 1, explicit, source_passages=(explicit,),
         )
         self.assertEqual(result.checks["Models"].answer, CHECK_NO)
-
 
     def test_negative_classifications_require_unrestricted_absence(
         self,
@@ -455,7 +348,7 @@ class TestEvidenceValidation(unittest.TestCase):
                 check = result.checks["Models"]
                 self.assertEqual(check.answer, CHECK_UNCLEAR)
                 self.assertEqual(
-                    check.why, "no explicit source-backed negative evidence"
+                    check.why, "the quoted text does not clearly say no"
                 )
 
     def test_unqualified_negative_actions_remain_supported(self) -> None:
@@ -509,10 +402,11 @@ Do: name what was reported.
 
 
 class TestRecordedTables(unittest.TestCase):
-    """Replies of Qwen3-8B to the literature table, 120 Q6 and 150 Q12.
+    """Replies of Qwen3-8B to the template of the literature table.
 
-    Many values were copied from the source card, which is part of the excerpt
-    but was written by the model itself. The table stayed empty.
+    Many values are copied from the source card, which is part of the excerpt
+    but was written by the model itself. They have to be compared with the
+    passages.
 
     """
 
@@ -613,7 +507,8 @@ original research."""
         check = parse_notes(reply, self.template, 2, self.PAPER_B,
                             (self.PAPER_B,)).checks["Studies"]
         self.assertEqual(check.answer, CHECK_UNCLEAR)
-        self.assertEqual(check.why, "unverified table value(s): Aim")
+        self.assertEqual(check.why,
+                         "no value is confirmed by the document: Aim")
 
     def test_report(self) -> None:
         documents = [ProjectDocument(1, Path("background.md"),

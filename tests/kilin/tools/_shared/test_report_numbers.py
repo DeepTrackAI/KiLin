@@ -1,7 +1,7 @@
 """Find the numbers of a report that its document does not contain.
 
-The sentences come from the reports of the system tests and from small
-variants of them. No model is needed.
+The sentences come from reports that Qwen3-8B wrote, and from small variants
+of them. No model is needed.
 
 """
 
@@ -41,7 +41,7 @@ class TestDocumentNumbers(unittest.TestCase):
 
     def test_recorded_inventions_are_found(self):
         for text, expected in (
-            # 216 Q08 and Q09, "Findings and Supporting Evidence".
+            # Findings of a plan that has none.
             ("In water, the average diffusion coefficient was 1.2 \u00d7 "
              "10\u207b\u2079 m\u00b2/s, while in 20% glycerol and 10% Ficoll "
              "70, it was 0.9 \u00d7 10\u207b\u2079 m\u00b2/s and 0.8 \u00d7 "

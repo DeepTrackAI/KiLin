@@ -4,24 +4,31 @@ A project template (``scope: project``) says what the report holds:
 sections written from all documents, and per-document sections listing the
 documents that meet a condition. The tool:
 
-1. Chooses the uniquely named project template or asks the user through
-   the shared GUI choice protocol, validating the returned choice.
+1. Takes the project template that the question names, the only one there
+   is, or the one that the user chooses.
 2. Plans the work (one call per document, one per section) and asks
    before a large run; the quick version reads a shorter excerpt of each
-   logical group (anchor card and original physical passages).
-3. Maps each selected logical group (``_documents``, ``_mapping``):
-   notes for each section, and checked per-document answers.
+   document.
+3. Reads an excerpt of each document (``_documents``) and lets the model
+   take notes for each section and answer the per-document conditions;
+   the answers are checked against the passages (``_mapping``, ``_facts``).
 4. Writes the report (``_reduce``), checks its structure and completeness,
-   and saves it to ``outputs/``. Failed or omitted documents make the result
-   partial, with coverage disclosed in the saved report and result metadata.
+   and saves it to ``outputs/``. A document that failed or was left out
+   makes the report partial; the report says so and names the document.
+
+A document can consist of several files, such as a paper with its
+supplement, when the settings permit files that are linked to it. It has a
+number in the report, shown as ``G1``, and each of its files has a citation
+number, shown as ``[1]``. In a project of single files both are the same.
 
 Key Features
 ------------
 
 - **Whole-project scope**
 
-    Accepted independent anchors are enumerated before report limits.
-    Related evidence shares an anchor budget; unread members are disclosed.
+    Every document of the project contributes, up to ``max_documents``. The
+    files of one document share its token budget. The report says which
+    documents and files were not read.
 
 - **Any project template**
 
@@ -30,7 +37,7 @@ Key Features
 - **Checked**
 
     Per-document entries need evidence; sections are checked against
-    their limits.
+    their limits, their citations and the numbers in the passages.
 
 Module Structure
 ----------------
@@ -38,6 +45,10 @@ Module Structure
 - ``ProjectSummarySettings`` and ``parse_settings``
 
     The settings of ``project_summary`` in a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``SHIPPED_TEMPLATES_DIR``, ``TEMPLATE_CHOOSE`` and
   ``workspace_resources``
@@ -71,44 +82,39 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin._model_completion import strip_thinking
 from kilin._document_resolution import DocumentResolutionError
-from kilin.tools._shared.search_sources import resolved_search_sources
 from kilin._evidence_provenance import _chunk_evidence
+from kilin._model_completion import strip_thinking
 from kilin.chunking import Chunk
+from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    ToolRouting,
-    SourcePolicy,
-    check_source_ids,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
-from kilin.tools import save_output_file
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
+    SourcePolicy,
+    ToolContext,
     ToolPlan,
+    ToolRequest,
+    ToolResult,
+    ToolRouting,
     ask_choice,
+    check_choice,
+    check_int,
     confirm_plan,
+    reject_unknown,
+    save_output_file,
 )
 from kilin.tools._registry import TOOL_PROJECT_SUMMARY
-from kilin.tools._shared.group_reading import reading_policy
+from kilin.tools._shared.group_reading import (
+    reading_policy, role_fields, why_unavailable,
+)
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.report_headlines import generate_headline
 from kilin.tools._shared.report_selection import (
-    without_report_references,
-    ReportEntry,
-    ReportSelectionMessages,
-    TEMPLATE_CHOOSE,
-    choose_report_template,
-    report_entries,
-    report_routing,
-    sibling_report_entries,
+    TEMPLATE_CHOOSE, ReportEntry, ReportSelectionMessages,
+    choose_report_template, report_entries, report_routing, shipped_templates,
+    sibling_report_entries, without_report_references,
 )
 from kilin.tools._shared.report_templates import (
     SCOPE_PROJECT,
@@ -116,12 +122,19 @@ from kilin.tools._shared.report_templates import (
     SECTION_SOURCE_KEY_DOCUMENTS,
     SECTION_SOURCE_NOTES,
     SECTION_SOURCE_PER_DOCUMENT,
+    ReportCheck,
     ReportTemplate,
     TemplateSection,
     check_report,
+    check_template_name,
     load_template,
     section_problem,
     without_request,
+)
+from kilin.tools._shared.search_sources import resolved_search_sources
+from kilin.workspace_resources import (
+    WorkspaceResource,
+    templates_folder,
 )
 from . import _configuration as _config
 from ._documents import (
@@ -161,17 +174,13 @@ from ._reduce import (
     headline_prompt,
     key_documents_prompt,
     note_groups,
+    notes_text,
     numeric_support_problem,
     per_document_markdown,
     physical_marker,
     section_prompt,
 )
 from .languages import MESSAGES as _WORDS
-from kilin.workspace_resources import (
-    WorkspaceResource,
-    template_resource,
-    templates_folder,
-)
 
 __all__ = [
     "SHIPPED_TEMPLATES_DIR",
@@ -188,7 +197,6 @@ __all__ = [
 
 # Project templates shipped with KíLín.
 SHIPPED_TEMPLATES_DIR: Final[Path] = Path(__file__).parent / "templates"
-_TEMPLATE_NAME = re.compile(r"[A-Za-z0-9][\w-]*")
 _ROUTED_DESCRIPTION: Final[int] = 120
 # Characters of a document's other notes standing in for a missing note in
 # a section covering all documents.
@@ -209,9 +217,10 @@ class ProjectSummarySettings:
         ``TEMPLATE_CHOOSE`` to use the one the question names or the user
         chooses.
     document_tokens: int
-        Aggregate approximate excerpt tokens per logical group (300-16000).
+        Estimated tokens that are read of one document, with all its files
+        (300-16000).
     max_documents: int
-        Most independent anchors (1-2000); others are reported as omitted.
+        Most documents (1-2000); the report names the others as left out.
     repair_attempts: int
         Rewrites per nonconforming headline or section (0-4).
     confirmation: str
@@ -220,11 +229,12 @@ class ProjectSummarySettings:
         With ``when_large``, plans with more model calls than this ask
         first (0-1000).
     target_roles: tuple[str, ...]
-        Eligible independent anchors; empty imposes no role filter.
+        Roles that a document may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible supporting member roles; empty imposes no role filter.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relations to expand; empty reads only each anchor.
+        Relations of the linked files that are read too; empty reads only
+        the document.
 
     """
 
@@ -269,15 +279,10 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
          "evidence_roles", "related_evidence"),
     )
     defaults = ProjectSummarySettings()
-    template = data.get("template", defaults.template)
-    if not isinstance(template, str) or not _TEMPLATE_NAME.fullmatch(
-        template
-    ):
-        raise ValueError(
-            f"{where!r} template must be a template file name without .md."
-        )
     return ProjectSummarySettings(
-        template=template,
+        template=check_template_name(
+            where, data, "template", defaults.template
+        ),
         document_tokens=check_int(
             where, data, "document_tokens", defaults.document_tokens,
             300, 16000,
@@ -295,14 +300,9 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 1000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles,
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles,
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence,
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 
@@ -310,14 +310,22 @@ def parse_settings(data: dict, where: str) -> ProjectSummarySettings:
 def source_policies(
     settings: ProjectSummarySettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the report policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: ProjectSummarySettings
-        Validated report tool settings.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the documents with their linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -341,29 +349,24 @@ def workspace_resources(
 
     """
 
-    if settings.template == TEMPLATE_CHOOSE:
-        sources = sorted(SHIPPED_TEMPLATES_DIR.glob("*.md"))
-    else:
-        source = SHIPPED_TEMPLATES_DIR / f"{settings.template}.md"
-        sources = [source] if source.exists() else []
-    return tuple(
-        template_resource(source, TOOL_PROJECT_SUMMARY)
-        for source in sources
+    return shipped_templates(
+        SHIPPED_TEMPLATES_DIR, settings.template, TOOL_PROJECT_SUMMARY,
     )
 
 
 def project_templates(folder: Path) -> list[ReportEntry]:
-    """Inspect the whole-project report namespace.
+    """Read the project's templates for the whole project.
 
     Parameters
     ----------
     folder: pathlib.Path
-        The tool's project-owned template directory.
+        The tool's templates folder in the project.
 
     Returns
     -------
     list[ReportEntry]
-        Entries and validation problems, including misplaced templates.
+        Every template in the order of the file names, or what is wrong
+        with it.
 
     """
 
@@ -391,8 +394,9 @@ def choose_template(
         ``TEMPLATE_CHOOSE``.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``ToolContext.choose``. Defaults to ``None``.
-    other: list[ReportEntry] or None, optional
-        Validated individual-document entries for cross-scope diagnostics.
+    other: list[ReportEntry] | None, optional
+        The templates of ``generate_paper_summary``, so that the answer can
+        say that a named one is for a single paper. Defaults to ``None``.
 
     Returns
     -------
@@ -410,7 +414,6 @@ def choose_template(
 
     """
 
-    # Share selection mechanics, not the owning tool's diagnostics.
     messages = ReportSelectionMessages(
         ambiguous=_WORDS.SEVERAL_TEMPLATES,
         invalid_named=_WORDS.NOT_USABLE,
@@ -473,30 +476,6 @@ def routing(
     )
 
 
-def _seconds(prompt_tokens: int, reply_tokens: int) -> float:
-    """Return the estimated duration of one model call.
-
-    Parameters
-    ----------
-    prompt_tokens: int
-        Tokens sent.
-    reply_tokens: int
-        Tokens written.
-
-    Returns
-    -------
-    float
-        Seconds, from the tool's estimates.
-
-    """
-
-    return (
-        _config.CALL_SECONDS
-        + prompt_tokens / _config.PROMPT_TOKENS_PER_SECOND
-        + reply_tokens / _config.REPLY_TOKENS_PER_SECOND
-    )
-
-
 def _plan(
     template: ReportTemplate,
     documents: Sequence[ProjectDocument],
@@ -518,9 +497,9 @@ def _plan(
     left_out: int
         Documents beyond ``max_documents``.
     full_excerpts: Mapping[int, DocumentExcerpt]
-        Prepared full excerpts, by logical group.
+        What is read of each document, by its number.
     quick_excerpts: Mapping[int, DocumentExcerpt]
-        Prepared smaller excerpts for the confirmation alternative.
+        What the quick version reads of it.
 
     Returns
     -------
@@ -538,25 +517,26 @@ def _plan(
     writing = len(topics(template)) + sum(
         s.source == SECTION_SOURCE_KEY_DOCUMENTS for s in template.sections
     ) + (1 if template.headline_characters else 0)
-    write_seconds = writing * _seconds(
+    write_seconds = writing * _config.SPEED.seconds(
         _config.SECTION_PROMPT_TOKENS + _config.GROUP_TOKENS // 2,
         _config.SECTION_REPLY_TOKENS,
     )
-    read = sum(_seconds(
-        _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
-        _config.MAP_REPLY_TOKENS,
-    ) for excerpt in full_excerpts.values() if excerpt.passages)
-    quick = sum(_seconds(
-        _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
-        _config.MAP_REPLY_TOKENS,
-    ) for excerpt in quick_excerpts.values() if excerpt.passages)
+    read, quick = (
+        sum(_config.SPEED.seconds(
+            _config.MAP_PROMPT_TOKENS + estimate_tokens(excerpt.text),
+            _config.MAP_REPLY_TOKENS,
+        ) for excerpt in excerpts.values() if excerpt.passages)
+        for excerpts in (full_excerpts, quick_excerpts)
+    )
     cards = sum(document.card is not None for document in documents)
-    scope = f"{count} documents of the project, {cards} with a card"
+    scope = (f"{number_of(count, 'document')} of the project, {cards} with a "
+             "source card")
     physical = {path.as_posix() for doc in documents for path in doc.paths}
     if any(len(doc.paths) > 1 or doc.unavailable for doc in documents):
-        scope += f"; {len(physical)} distinct physical evidence files"
+        scope += f"; {number_of(len(physical), 'file')} with the linked ones"
     if readable != count:
-        scope += f"; {count - readable} without a fitting excerpt"
+        scope += (f"; {count - readable} without text that fits the reading "
+                  "limit")
     if left_out:
         scope += f"; {left_out} more are left out (the limit is {count})"
     summary = f"Write a {template.title} from every document."
@@ -576,13 +556,12 @@ def _plan(
         quick_items=count,
         quick_seconds=quick + (write_seconds if quick_readable else 0),
         details=(
-            f"Reads about {settings.document_tokens} tokens of each "
-            "logical document, then writes each section from their notes. "
-            "Shared evidence may occur in multiple map prompts.",
+            f"Reads about {settings.document_tokens} tokens of each document "
+            "with its linked files, then writes each section from the notes.",
         ),
         quick_label="Shorter reading",
-        quick_note=(f"Smaller aggregate excerpts; {quick_readable} "
-                    f"of {count} groups with fitting passages"),
+        quick_note=(f"Shorter excerpts; {quick_readable} of "
+                    f"{number_of(count, 'document')} with text that fits"),
     )
 
 
@@ -648,24 +627,22 @@ def _write_section(
     documents: Sequence[ProjectDocument]
         The documents.
     source_texts: Mapping[int, str]
-        Original indexed source text, assembled once per report run.
+        Per file number, the text of the passages that were read.
     settings: ProjectSummarySettings
         The settings, for repair attempts.
     ask_notes: Callable[[str, str, int | None], str]
-        Counted model call adapter for condensing notes, with the local
-        prompt only.
+        Asks the model to condense notes (``_ModelCalls.ask``).
     ask_writing: Callable[[str, str, int | None], str]
-        Counted model call adapter for the section and its repairs, with
-        the project and intent instructions.
-    logical: bool
-        Distinguish logical groups from physical evidence IDs.
-    memberships: Mapping[int, set[int]]
-        Physical evidence IDs and their declared logical memberships.
-    read_memberships: Mapping[int, set[int]]
-        Actual successful map inputs and their group memberships.
+        Asks it to write and repair the section (``_ModelCalls.write``).
     failures: list[str]
-        Problems left after the repairs, appended for the report's check
-        line.
+        Gets the problems that are left after the repairs.
+    logical: bool
+        Whether a document has several files, so that the numbers of
+        documents and files differ.
+    memberships: Mapping[int, set[int]]
+        Per file number, the documents it belongs to.
+    read_memberships: Mapping[int, set[int]]
+        Per file number, the documents it was read for.
 
     Returns
     -------
@@ -726,10 +703,7 @@ def _write_section(
         ]
         text = "\n".join(condensed)
     else:
-        text = "\n".join(
-            f"G{n}: {note}" if logical else f"[{n}] {note}"
-            for n, note in lines
-        )
+        text = notes_text(lines, logical=logical)
     content = _clean(ask_writing(
         *section_prompt(template, section, text, len(documents),
                         logical=logical), None
@@ -744,21 +718,24 @@ def _write_section(
                set(texts) == set(range(1, len(documents) + 1)) else texts)
     group_memberships = memberships if logical else None
 
-    def problem_of(text: str) -> str:
+    def problem_of(text: str, *, limits: bool = True) -> str:
         """Return the section's first problem, or ``""``.
 
         Parameters
         ----------
         text: str
             The section's content.
+        limits: bool, optional
+            Whether its length and form count. Defaults to True.
 
         Returns
         -------
         str
-            Its citation problem, else a citation of a document that does
-            not mention what it is cited for, else an agreement citing one
-            document, else documents a section covering all of them leaves
-            out, else its length or form problem.
+            The first problem in this order: a citation of nothing, a
+            statement without a citation, an agreement citing one document,
+            documents that a section about all of them leaves out, its
+            length or form, a number that the cited file does not have, and
+            a file that does not mention what it is cited for.
 
         """
 
@@ -768,7 +745,8 @@ def _write_section(
             or agreement_problem(text, group_memberships)
             or (coverage_problem(text, noted, group_memberships)
                 if section.all_documents else "")
-            or section_problem(section, text, _config.TEMPLATE_RULES)
+            or (section_problem(section, text, _config.TEMPLATE_RULES)
+                if limits else "")
             or numeric_support_problem(text, texts)
             or support_problem(text, texts, strict=True)
             or ""
@@ -786,17 +764,10 @@ def _write_section(
         content, _ = cite_document_names(content, len(documents))
     content, removed = clean_citations(content, allowed)
     if removed:
-        failures.append(_WORDS.CITATIONS_REMOVED.format(
-            section=section.name, number=removed))
-    left = (
-        citation_problem(content, allowed, cite)
-        or statement_citation_problem(content, allowed)
-        or agreement_problem(content, group_memberships)
-        or (coverage_problem(content, noted, group_memberships)
-            if section.all_documents else "")
-        or numeric_support_problem(content, texts)
-        or support_problem(content, texts, strict=True)
-    )
+        failures.append(counted(
+            removed, _WORDS.CITATIONS_REMOVED, section=section.name))
+    # The check of the whole report names what is missing or too long.
+    left = problem_of(content, limits=False)
     if left:
         failures.append(f"{section.name}: {left}")
         if logical:
@@ -807,16 +778,16 @@ def _write_section(
 def _evidence_passage(
     number: int, passages: Sequence[Chunk], notes: Sequence[DocumentNotes],
 ) -> Chunk:
-    """Choose an actual supplied passage of one physical source.
+    """Choose the passage that stands for a file as evidence.
 
     Parameters
     ----------
     number: int
-        Physical citation ID, not a logical document number.
+        The file's citation number.
     passages: Sequence[Chunk]
-        Successful original excerpt passages for this physical file.
+        Its passages that were read.
     notes: Sequence[DocumentNotes]
-        Checked mapping results from groups which read the file.
+        The notes of the documents it was read for.
 
     Returns
     -------
@@ -825,6 +796,7 @@ def _evidence_passage(
         summary, else the first passage.
 
     """
+
     texts: list[str] = []
     for found in notes:
         if found.failure:
@@ -865,18 +837,26 @@ def _member_coverage(
     document: ProjectDocument, excerpt: DocumentExcerpt | None,
     failed: bool,
 ) -> list[dict[str, object]]:
-    """Report selected and successfully supplied passages per member.
+    """Say for each file of a document how much of it was read.
 
     Parameters
     ----------
     document: ProjectDocument
-        Logical target and its authorized physical evidence.
+        The document with its files.
     excerpt: DocumentExcerpt | None
-        Planned excerpt, or None if no reading could take place.
+        What was to be read of it, if anything.
     failed: bool
-        Whether the map failed, so planned input is not accepted as read.
+        Whether its notes failed, so that nothing counts as read.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Per file its path, whether it is the main one, the number of its
+        indexed, selected and read passages, why it is unavailable, and its
+        status: ``read``, ``omitted``, ``failed`` or ``unavailable``.
 
     """
+
     paths = tuple(dict.fromkeys((*document.paths, *(
         item.path for item in document.unavailable
     ))))
@@ -898,6 +878,555 @@ def _member_coverage(
                        "read" if read else "omitted"),
         })
     return rows
+
+
+def _requested_template(
+    settings: ProjectSummarySettings, request: ToolRequest,
+    context: ToolContext, summary: dict[str, object],
+) -> ReportTemplate | ToolResult:
+    """Return the template to use, or the answer when there is none.
+
+    Parameters
+    ----------
+    settings: ProjectSummarySettings
+        Validated settings.
+    request: ToolRequest
+        The question.
+    context: ToolContext
+        Tool services.
+    summary: dict[str, object]
+        The result summary.
+
+    Returns
+    -------
+    ReportTemplate | ToolResult
+        The template, or the tool's result without one.
+
+    """
+
+    # Emit the choice event to the GUI before blocking for its reply.
+    chooser = (
+        partial(ask_choice, context=context)
+        if context.choose is not None
+        else None
+    )
+    try:
+        folder = templates_folder(context.project_root, TOOL_PROJECT_SUMMARY)
+        other = sibling_report_entries(
+            context.project_root, TOOL_PROJECT_SUMMARY
+        )
+        template = choose_template(
+            request.question, folder, settings.template, chooser,
+            other=other,
+        )
+    except (ValueError, OSError) as error:
+        context.done("No project template", evidence_count=0)
+        return ToolResult(str(error), (), summary)
+    if template is None:
+        context.done("No template chosen", evidence_count=0)
+        return ToolResult(_WORDS.NO_TEMPLATE, (), summary)
+    return template
+
+
+@dataclass(slots=True)
+class _ModelCalls:
+    """The model calls of one report, with their number and size.
+
+    Attributes
+    ----------
+    context: ToolContext
+        Tool services (``ask_model``, ``instruct``).
+    count: int
+        The calls so far.
+    prompt_tokens: int
+        Estimated tokens of their prompts. Evidence that several documents
+        share counts each time.
+
+    """
+
+    context: ToolContext
+    count: int = 0
+    prompt_tokens: int = 0
+
+    def ask(self, system: str, prompt: str, limit: int | None) -> str:
+        """Ask for notes, checks or a choice, with the local prompt only.
+
+        Parameters
+        ----------
+        system: str
+            System instructions for the call.
+        prompt: str
+            User prompt actually sent to the model.
+        limit: int | None
+            Optional reply limit.
+
+        Returns
+        -------
+        str
+            Completed model reply.
+
+        """
+
+        self.count += 1
+        self.prompt_tokens += estimate_tokens(system + "\n" + prompt)
+        return self.context.ask_model(system, prompt, limit)
+
+    def write(self, system: str, prompt: str, limit: int | None) -> str:
+        """Ask for report text, with the project and intent instructions.
+
+        Parameters
+        ----------
+        system: str
+            Local writing instructions.
+        prompt: str
+            Model input for the operation.
+        limit: int | None
+            Optional reply limit.
+
+        Returns
+        -------
+        str
+            Completed model reply.
+
+        """
+
+        return self.ask(self.context.instruct(system), prompt, limit)
+
+
+def _take_notes(
+    template: ReportTemplate, documents: Sequence[ProjectDocument],
+    excerpts: Mapping[int, DocumentExcerpt], citations: Mapping[str, int],
+    calls: _ModelCalls,
+) -> dict[int, DocumentNotes]:
+    """Let the model note and check every document on its own.
+
+    Parameters
+    ----------
+    template: ReportTemplate
+        The project template.
+    documents: Sequence[ProjectDocument]
+        The documents to read.
+    excerpts: Mapping[int, DocumentExcerpt]
+        What is read of each document, by its number.
+    citations: Mapping[str, int]
+        The number of each physical file.
+    calls: _ModelCalls
+        The model.
+
+    Returns
+    -------
+    dict[int, DocumentNotes]
+        The notes of every document, by its number. A document that could
+        not be read has the reason as ``failure``.
+
+    """
+
+    notes: dict[int, DocumentNotes] = {}
+    for document in documents:
+        calls.context.progress(
+            f"Reading document {document.number} of {len(documents)}"
+        )
+        excerpt = excerpts[document.number]
+        if not excerpt.passages:
+            notes[document.number] = DocumentNotes(
+                document.number, failure=_WORDS.NOTHING_FITS,
+            )
+            continue
+        incomplete = any(row["status"] != "read" for row in
+                         _member_coverage(document, excerpt, False))
+        try:
+            reply = calls.ask(
+                *map_prompt(template, document, excerpt.text), None
+            )
+            if not strip_thinking(reply).strip():
+                raise ValueError("Empty map response")
+            # The source card in the excerpt also covers passages that did
+            # not fit. Their files were read, so they can confirm it.
+            opened = {c.path for c in excerpt.passages}
+            originals = [c for c in document.passages if c.path in opened]
+            notes[document.number] = parse_notes(
+                reply, template, document.number, excerpt.text,
+                tuple(c.text for c in originals),
+                source_ids=tuple(citations[c.path.as_posix()]
+                                 for c in originals),
+                grouped=len(document.paths) > 1,
+                incomplete_members=incomplete,
+            )
+        except Exception as error:  # Cancellation is not a document failure.
+            notes[document.number] = DocumentNotes(
+                document.number, failure=str(error) or type(error).__name__
+            )
+    return notes
+
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """What was read of the documents, and what the notes can cite.
+
+    Attributes
+    ----------
+    notes: dict[int, DocumentNotes]
+        Notes and checks of every document, by its number.
+    failed: list[int]
+        Documents that could not be read.
+    coverage: dict[int, list[dict[str, object]]]
+        Per document, what was read of each of its files.
+    incomplete: list[int]
+        Documents with a file that was not read.
+    uncertain: list[dict[str, object]]
+        Checks without a clear answer: document, section and reason.
+    passages: dict[int, dict[str, Chunk]]
+        Per file number, the passages that were read.
+    representatives: dict[int, Chunk]
+        Per file number, the passage that stands for the file as evidence.
+    memberships: dict[int, set[int]]
+        Per file number, the documents it was read for.
+    declared: dict[int, set[int]]
+        Per file number, the documents it belongs to.
+
+    """
+
+    notes: dict[int, DocumentNotes]
+    failed: list[int]
+    coverage: dict[int, list[dict[str, object]]]
+    incomplete: list[int]
+    uncertain: list[dict[str, object]]
+    passages: dict[int, dict[str, Chunk]]
+    representatives: dict[int, Chunk]
+    memberships: dict[int, set[int]]
+    declared: dict[int, set[int]]
+
+
+def _reading(
+    documents: Sequence[ProjectDocument],
+    excerpts: Mapping[int, DocumentExcerpt], citations: Mapping[str, int],
+    notes: dict[int, DocumentNotes],
+) -> _Reading:
+    """Collect what the notes were taken from.
+
+    Parameters
+    ----------
+    documents: Sequence[ProjectDocument]
+        The documents.
+    excerpts: Mapping[int, DocumentExcerpt]
+        What was read of each document, by its number.
+    citations: Mapping[str, int]
+        The number of each physical file.
+    notes: dict[int, DocumentNotes]
+        The documents' notes.
+
+    Returns
+    -------
+    _Reading
+        The notes with their files and passages.
+
+    """
+
+    failed = [n for n, found in notes.items() if found.failure]
+    coverage = {
+        doc.number: _member_coverage(doc, excerpts[doc.number],
+                                     doc.number in failed)
+        for doc in documents
+    }
+    uncertain = [
+        {"document": number, "section": section, "reason": check.why
+         or _WORDS.NOT_ESTABLISHED}
+        for number, found in sorted(notes.items()) if not found.failure
+        for section, check in found.checks.items()
+        if check.answer == CHECK_UNCLEAR
+        or check.answer == CHECK_YES and check.why
+    ]
+    # Shared preparation is reused, but each map's actual input and cost
+    # are independent. Failed maps contribute no evidence or source IDs.
+    passages: dict[int, dict[str, Chunk]] = defaultdict(dict)
+    memberships: dict[int, set[int]] = defaultdict(set)
+    for document in documents:
+        if document.number in failed:
+            continue
+        for passage in excerpts[document.number].passages:
+            n = citations[passage.path.as_posix()]
+            passages[n][passage.identifier] = passage
+            memberships[n].add(document.number)
+    # Two documents that share a supplement stay two documents that agree,
+    # also when only one of them could be read with it.
+    declared: dict[int, set[int]] = defaultdict(set)
+    for doc in documents:
+        for path in doc.paths:
+            n = citations[path.as_posix()]
+            if n in passages:
+                declared[n].add(doc.number)
+    return _Reading(
+        notes=notes,
+        failed=failed,
+        coverage=coverage,
+        incomplete=[n for n, rows in coverage.items()
+                    if any(row["status"] != "read" for row in rows)],
+        uncertain=uncertain,
+        passages=passages,
+        representatives={
+            n: _evidence_passage(n, tuple(found.values()), tuple(
+                notes[group] for group in sorted(memberships[n])
+            )) for n, found in passages.items()
+        },
+        memberships=memberships,
+        declared=declared,
+    )
+
+
+def _write_sections(
+    template: ReportTemplate, documents: Sequence[ProjectDocument],
+    reading: _Reading, settings: ProjectSummarySettings, calls: _ModelCalls,
+    failures: list[str], *, logical: bool, labels: bool,
+) -> dict[str, str]:
+    """Write every section of the report; a failed one says so.
+
+    Parameters
+    ----------
+    template: ReportTemplate
+        The project template.
+    documents: Sequence[ProjectDocument]
+        The documents.
+    reading: _Reading
+        Their notes.
+    settings: ProjectSummarySettings
+        Validated settings.
+    calls: _ModelCalls
+        The model.
+    failures: list[str]
+        Gets what could not be written or stays wrong after the repairs.
+    logical: bool
+        Whether a document has several files.
+    labels: bool
+        Whether the report names documents by their group, such as ``G1``.
+
+    Returns
+    -------
+    dict[str, str]
+        The text of the sections, by their name.
+
+    """
+
+    texts = {n: "\n".join(c.text for c in passages.values())
+             for n, passages in reading.passages.items()}
+    written: dict[str, str] = {}
+    for section in template.sections:
+        calls.context.progress(f"Writing {section.name}")
+        try:
+            if section.source == SECTION_SOURCE_NOTES:
+                written[section.name] = _write_section(
+                    template, section, reading.notes, documents, texts,
+                    settings, calls.ask, calls.write, failures,
+                    logical=logical, memberships=reading.declared,
+                    read_memberships=reading.memberships,
+                ) if texts else _WORDS.NOTHING_READ
+            elif section.source == SECTION_SOURCE_PER_DOCUMENT:
+                written[section.name] = per_document_markdown(
+                    section, documents, reading.notes, logical=labels
+                )
+            elif section.source == SECTION_SOURCE_DOCUMENTS:
+                written[section.name] = documents_line(
+                    documents, logical=labels
+                )
+            elif section.source == SECTION_SOURCE_KEY_DOCUMENTS:
+                written[section.name] = _key_documents(
+                    section, documents, reading, calls, labels=labels
+                )
+        except Exception as error:  # Reported; the other sections go on.
+            failures.append(f"{section.name}: {error}")
+            written[section.name] = _WORDS.NOT_WRITTEN
+    return written
+
+
+def _key_documents(
+    section: TemplateSection, documents: Sequence[ProjectDocument],
+    reading: _Reading, calls: _ModelCalls, *, labels: bool,
+) -> str:
+    """Let the model choose documents and list them with their titles.
+
+    Parameters
+    ----------
+    section: TemplateSection
+        The section, with its number of items.
+    documents: Sequence[ProjectDocument]
+        The documents; those whose main file was read can be chosen.
+    reading: _Reading
+        Their notes.
+    calls: _ModelCalls
+        The model.
+    labels: bool
+        Whether the report names documents by their group.
+
+    Returns
+    -------
+    str
+        One line per chosen document.
+
+    """
+
+    eligible = [doc for doc in documents
+                if reading.coverage[doc.number][0]["status"] == "read"]
+    if not eligible:
+        return _WORDS.NO_MAIN_FILE_READ
+    lines = {n: " ".join(found.notes.values())
+             for n, found in reading.notes.items() if not found.failure}
+    reply = calls.ask(*key_documents_prompt(
+        section, eligible, lines, logical=labels,
+    ), None)
+    most = section.items[1] if section.items else 3
+    titles = {d.number: d.title for d in eligible}
+    return "\n".join(
+        f"- {titles[n]} [{n}]"
+        for n in chosen_numbers(reply, titles.keys(), most)
+    )
+
+
+def _write_headline(
+    template: ReportTemplate, written: Mapping[str, str], attempts: int,
+    calls: _ModelCalls, failures: list[str],
+) -> str:
+    """Write the headline from the sections.
+
+    Parameters
+    ----------
+    template: ReportTemplate
+        The project template, with a character limit for its headline.
+    written: Mapping[str, str]
+        The text of the sections.
+    attempts: int
+        Rewrites of a headline that is too long.
+    calls: _ModelCalls
+        The model.
+    failures: list[str]
+        Gets why there is no headline.
+
+    Returns
+    -------
+    str
+        The headline, or the template's title when it fails.
+
+    """
+
+    try:
+        system, prompt = headline_prompt(template, list(written.items()))
+        line, _ = generate_headline(
+            system, prompt, template.headline_characters,
+            attempts, calls.write, calls.context.progress,
+        )
+        return fitted_headline(line, template.headline_characters)
+    except Exception as error:  # The title stands in.
+        failures.append(_WORDS.NO_HEADLINE.format(error=error))
+        return template.title
+
+
+def _problems(
+    check: ReportCheck, failures: Sequence[str], reading: _Reading,
+    *, labels: bool,
+) -> list[str]:
+    """List what is wrong with the report, for its last section.
+
+    Parameters
+    ----------
+    check: ReportCheck
+        The report compared with its template.
+    failures: Sequence[str]
+        What could not be read or written.
+    reading: _Reading
+        The notes, with failed documents and unclear checks.
+    labels: bool
+        Whether the report names documents by their group.
+
+    Returns
+    -------
+    list[str]
+        One sentence each; the first of many unclear checks by name.
+
+    """
+
+    problems = [*check.problems(), *failures]
+    if reading.failed:
+        problems.append(_WORDS.NOT_READ.format(
+            names=", ".join(f"G{n}" for n in reading.failed)))
+    if reading.uncertain:
+        shown = reading.uncertain[:_UNCERTAIN_SHOWN]
+        details = "; ".join(
+            (f"G{item['document']}" if labels else f"[{item['document']}]")
+            + f" {item['section']} ({item['reason']})"
+            for item in shown
+        )
+        remainder = len(reading.uncertain) - len(shown)
+        if remainder:
+            details = _WORDS.MORE_CHECKS.format(
+                checks=details, number=remainder)
+        problems.append(counted(
+            len(reading.uncertain), _WORDS.UNRESOLVED, checks=details))
+    return problems
+
+
+def _coverage(
+    documents: Sequence[ProjectDocument], omitted: Sequence[ProjectDocument],
+    reading: _Reading, *, logical: bool,
+) -> str:
+    """Write the section saying which documents and files were read.
+
+    Coverage is a separate contract from structural template checks.
+
+    Parameters
+    ----------
+    documents: Sequence[ProjectDocument]
+        The documents of the report.
+    omitted: Sequence[ProjectDocument]
+        Documents beyond the limit. They have no citation, because they
+        were never read.
+    reading: _Reading
+        What was read of each file.
+    logical: bool
+        Whether a document has several files.
+
+    Returns
+    -------
+    str
+        The section, or an empty string when every document is one file
+        that was read.
+
+    """
+
+    texts = []
+    if omitted:
+        shown = omitted[:_OMITTED_NAMES_SHOWN]
+        names = ", ".join(f"`{doc.path.as_posix()}`" for doc in shown)
+        remaining = len(omitted) - len(shown)
+        if remaining:
+            names = _WORDS.AND_MORE.format(names=names, number=remaining)
+        texts.append(_WORDS.LEFT_OUT.format(
+            selected=len(documents), number=len(documents) + len(omitted),
+            names=names))
+    if reading.incomplete or logical:
+        text = counted(
+            len(reading.representatives), _WORDS.GROUPS_READ,
+            read=len(documents) - len(reading.failed), total=len(documents))
+        if any(row["status"] == "unavailable"
+               or row["read_passages"] < row["indexed_passages"]
+               for rows in reading.coverage.values() for row in rows):
+            text += f" {_WORDS.PARTS_UNREAD}"
+        texts.append(text)
+        lines = []
+        for n, rows in reading.coverage.items():
+            members = "; ".join(
+                _WORDS.FILE_UNAVAILABLE.format(
+                    path=row["path"],
+                    why=why_unavailable(row["unavailable"] or ["unindexed"]),
+                ) if row["status"] == "unavailable" else
+                _WORDS.FILE_READ.format(
+                    path=row["path"], status=_WORDS.STATUSES[row["status"]],
+                    read=row["read_passages"],
+                    passages=row["indexed_passages"])
+                for row in rows
+            )
+            lines.append(f"- G{n}: {members}")
+        texts.append("\n".join(lines))
+    if not texts:
+        return ""
+    return "\n\n".join((_WORDS.COVERAGE, *texts)) + "\n\n"
 
 
 def run(
@@ -927,27 +1456,9 @@ def run(
     """
 
     summary: dict[str, object] = {"name": "project_summary"}
-    # Emit the choice event to the GUI before blocking for its reply.
-    chooser = (
-        partial(ask_choice, context=context)
-        if getattr(context, "choose", None) is not None
-        else None
-    )
-    try:
-        folder = templates_folder(context.project_root, TOOL_PROJECT_SUMMARY)
-        other = sibling_report_entries(
-            context.project_root, TOOL_PROJECT_SUMMARY
-        )
-        template = choose_template(
-            request.question, folder, settings.template, chooser,
-            other=other,
-        )
-    except (ValueError, OSError) as error:
-        context.done("No project template", evidence_count=0)
-        return ToolResult(str(error), (), summary)
-    if template is None:
-        context.done("No template chosen", evidence_count=0)
-        return ToolResult(_WORDS.NO_TEMPLATE, (), summary)
+    template = _requested_template(settings, request, context, summary)
+    if isinstance(template, ToolResult):
+        return template
     summary["template"] = template.name
 
     # Template validation must complete before any source service is used.
@@ -962,34 +1473,32 @@ def run(
         return ToolResult(error.decision.message(), (), {
             **summary, "source_resolution": error.decision.record(),
         })
-    documents = group_documents(sources, card_limit=settings.max_documents)
-    if not documents:
+    eligible = group_documents(sources, card_limit=settings.max_documents)
+    if not eligible:
         context.done("No documents", evidence_count=0)
         return ToolResult(
             _WORDS.NO_DOCUMENTS, (),
             summary,
         )
-    total_documents = len(documents)
-    indexed_documents = sum(any(c.path == doc.path for c in doc.passages)
-                            for doc in documents)
-    omitted = documents[settings.max_documents:]
-    left_out = len(omitted)
-    documents = documents[:settings.max_documents]
+    indexed = sum(any(c.path == doc.path for c in doc.passages)
+                  for doc in eligible)
+    documents = eligible[:settings.max_documents]
+    omitted = eligible[settings.max_documents:]
+
     citations = physical_citations(documents)
-    logical = any(len(doc.paths) > 1 or doc.unavailable for doc in documents)
     words = query_words(template_texts(template))
-    full_excerpts = {doc.number: prepare_excerpt(
-        doc, words, settings.document_tokens, citations,
-    ) for doc in documents}
-    quick_excerpts = {doc.number: prepare_excerpt(
-        doc, words, _config.QUICK_DOCUMENT_TOKENS, citations,
-    ) for doc in documents}
-    plan = _plan(template, documents, settings, left_out,
+    full_excerpts, quick_excerpts = (
+        {doc.number: prepare_excerpt(doc, words, tokens, citations)
+         for doc in documents}
+        for tokens in (settings.document_tokens,
+                       _config.QUICK_DOCUMENT_TOKENS)
+    )
+    plan = _plan(template, documents, settings, len(omitted),
                  full_excerpts, quick_excerpts)
     choice, asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
     )
-    summary.update({"documents": len(documents), "left_out": left_out,
+    summary.update({"documents": len(documents), "left_out": len(omitted),
                     "asked": asked, "choice": choice})
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled", evidence_count=0)
@@ -997,192 +1506,33 @@ def run(
             _WORDS.CANCELLED.format(report=template.title), (),
             summary,
         )
+
     excerpts = (quick_excerpts if choice == PLAN_CHOICE_QUICK
                 else full_excerpts)
     sources.validate()
-    notes: dict[int, DocumentNotes] = {}
-    work = {"model_calls": 0, "map_calls": 0, "prompt_tokens": 0}
+    calls = _ModelCalls(context)
+    notes = _take_notes(template, documents, excerpts, citations, calls)
+    map_calls = calls.count
+    reading = _reading(documents, excerpts, citations, notes)
+    representatives = reading.representatives
+    summary["failed"] = reading.failed
+    summary["uncertain_checks"] = reading.uncertain
 
-    def ask(system: str, prompt: str, limit: int | None) -> str:
-        """Count actual prompt work, including repeated shared evidence.
-
-        Parameters
-        ----------
-        system: str
-            System instructions for the call.
-        prompt: str
-            User prompt actually sent to the model.
-        limit: int | None
-            Optional reply limit.
-
-        """
-        work["model_calls"] += 1
-        work["prompt_tokens"] += estimate_tokens(system + "\n" + prompt)
-        return context.ask_model(system, prompt, limit)
-
-    def ask_writing(system: str, prompt: str, limit: int | None) -> str:
-        """Compose behavioral instructions before recording prompt work.
-
-        For report text only: the documents' notes and checks, and their
-        condensation, use ``ask``.
-
-        Parameters
-        ----------
-        system: str
-            Local writing instructions.
-        prompt: str
-            Model input for the operation.
-        limit: int | None
-            Optional reply limit.
-
-        Returns
-        -------
-        str
-            Completed model reply.
-
-        """
-
-        return ask(context.instruct(system), prompt, limit)
-
-    for document in documents:
-        context.progress(
-            f"Reading document {document.number} of {len(documents)}"
-        )
-        excerpt = excerpts[document.number]
-        if not excerpt.passages:
-            notes[document.number] = DocumentNotes(
-                document.number, failure=_WORDS.NOTHING_FITS,
-            )
-            continue
-        incomplete = any(row["status"] != "read" for row in
-                         _member_coverage(document, excerpt, False))
-        try:
-            work["map_calls"] += 1
-            reply = ask(*map_prompt(template, document, excerpt.text), None)
-            if not strip_thinking(reply).strip():
-                raise ValueError("Empty map response")
-            # The source card in the excerpt also covers passages that did
-            # not fit. Their files were read, so they can confirm it.
-            opened = {c.path for c in excerpt.passages}
-            originals = [c for c in document.passages if c.path in opened]
-            notes[document.number] = parse_notes(
-                reply, template, document.number, excerpt.text,
-                tuple(c.text for c in originals),
-                source_ids=tuple(citations[c.path.as_posix()]
-                                 for c in originals),
-                grouped=len(document.paths) > 1,
-                incomplete_members=incomplete,
-            )
-        except Exception as error:  # Cancellation is not a document failure.
-            notes[document.number] = DocumentNotes(
-                document.number, failure=str(error) or type(error).__name__
-            )
-    failed = [n for n, found in notes.items() if found.failure]
-    member_coverage = {
-        doc.number: _member_coverage(doc, excerpts[doc.number],
-                                     doc.number in failed)
-        for doc in documents
-    }
-    incomplete_groups = [n for n, rows in member_coverage.items()
-                         if any(row["status"] != "read" for row in rows)]
-    uncertain = [
-        {"document": number, "section": section, "reason": check.why
-         or _WORDS.NOT_ESTABLISHED}
-        for number, found in sorted(notes.items()) if not found.failure
-        for section, check in found.checks.items()
-        if check.answer == CHECK_UNCLEAR
-        or check.answer == CHECK_YES and check.why
-    ]
-    summary["failed"] = failed
-    summary["uncertain_checks"] = uncertain
-    # Shared preparation is reused, but each map's actual input and cost
-    # are independent. Failed maps contribute no evidence or source IDs.
-    by_id: dict[int, dict[str, Chunk]] = defaultdict(dict)
-    memberships: dict[int, set[int]] = defaultdict(set)
-    for document in documents:
-        if document.number in failed:
-            continue
-        for passage in excerpts[document.number].passages:
-            n = citations[passage.path.as_posix()]
-            by_id[n][passage.identifier] = passage
-            memberships[n].add(document.number)
-    source_texts = {n: "\n".join(c.text for c in passages.values())
-                    for n, passages in by_id.items()}
-    representatives = {
-        n: _evidence_passage(n, tuple(passages.values()), tuple(
-            notes[group] for group in sorted(memberships[n])
-        )) for n, passages in by_id.items()
-    }
-    # Membership for independence is declared, not inferred from which
-    # shared member happened to be read successfully in a particular map.
-    declared_memberships = defaultdict(set)
-    for doc in documents:
-        for path in doc.paths:
-            n = citations[path.as_posix()]
-            if n in by_id:
-                declared_memberships[n].add(doc.number)
-    # Incomplete single-file reports also need explicit group labels for
-    # missing IDs. Preserve the compact historical format for full reads.
-    report_logical = logical or bool(incomplete_groups)
-    written: dict[str, str] = {}
+    logical = any(len(doc.paths) > 1 or doc.unavailable for doc in documents)
+    # Also a report on single files needs group labels when one of them has
+    # no citation number, because it was not read.
+    labels = logical or bool(reading.incomplete)
     failures = [f"G{n}: {issue}" for n, found in notes.items()
                 for issue in found.issues]
-    for section in template.sections:
-        context.progress(f"Writing {section.name}")
-        try:
-            if section.source == SECTION_SOURCE_NOTES:
-                if not source_texts:
-                    written[section.name] = _WORDS.NOTHING_READ
-                    continue
-                written[section.name] = _write_section(
-                    template, section, notes, documents, source_texts,
-                    settings, ask, ask_writing, failures, logical=logical,
-                    memberships=declared_memberships,
-                    read_memberships=memberships,
-                )
-            elif section.source == SECTION_SOURCE_PER_DOCUMENT:
-                written[section.name] = per_document_markdown(
-                    section, documents, notes, logical=report_logical
-                )
-            elif section.source == SECTION_SOURCE_DOCUMENTS:
-                written[section.name] = documents_line(
-                    documents, logical=report_logical
-                )
-            elif section.source == SECTION_SOURCE_KEY_DOCUMENTS:
-                eligible = [doc for doc in documents
-                            if member_coverage[doc.number][0]["status"]
-                            == "read"]
-                lines = {n: " ".join(found.notes.values())
-                         for n, found in notes.items() if not found.failure}
-                if not eligible:
-                    written[section.name] = _WORDS.NO_MAIN_FILE_READ
-                    continue
-                reply = ask(*key_documents_prompt(
-                    section, eligible, lines, logical=report_logical,
-                ), None)
-                most = section.items[1] if section.items else 3
-                titles = {d.number: d.title for d in eligible}
-                written[section.name] = "\n".join(
-                    f"- {titles[n]} [{n}]"
-                    for n in chosen_numbers(reply, titles.keys(), most)
-                )
-        except Exception as error:  # Reported; the other sections go on.
-            failures.append(f"{section.name}: {error}")
-            written[section.name] = _WORDS.NOT_WRITTEN
-
+    written = _write_sections(
+        template, documents, reading, settings, calls, failures,
+        logical=logical, labels=labels,
+    )
     headline = template.title
-    if template.headline_characters and source_texts:
-        try:
-            system, prompt = headline_prompt(
-                template, list(written.items())
-            )
-            line, _ = generate_headline(
-                system, prompt, template.headline_characters,
-                settings.repair_attempts, ask_writing, context.progress,
-            )
-            headline = fitted_headline(line, template.headline_characters)
-        except Exception as error:  # The title stands in.
-            failures.append(_WORDS.NO_HEADLINE.format(error=error))
+    if template.headline_characters and reading.passages:
+        headline = _write_headline(
+            template, written, settings.repair_attempts, calls, failures
+        )
 
     parts = [f"# {headline}"]
     for section in template.sections:
@@ -1191,60 +1541,15 @@ def run(
             parts.append(f"**{section.name}:** {text}")
         else:
             parts.append(f"## {section.name}\n\n{text}")
-    report = "\n\n".join(parts)
-    check = check_report(report, template, _config.TEMPLATE_RULES)
-    problems = [*check.problems(), *failures]
-    if failed:
-        problems.append(_WORDS.NOT_READ.format(
-            names=", ".join(f"G{n}" for n in failed)))
-    if uncertain:
-        shown = uncertain[:_UNCERTAIN_SHOWN]
-        details = "; ".join(
-            (f"G{item['document']}" if report_logical
-             else f"[{item['document']}]")
-            + f" {item['section']} ({item['reason']})"
-            for item in shown
-        )
-        remainder = len(uncertain) - len(shown)
-        if remainder:
-            details = _WORDS.MORE_CHECKS.format(
-                checks=details, number=remainder)
-        problems.append(_WORDS.UNRESOLVED.format(
-            number=len(uncertain), checks=details))
-    # Coverage is a separate contract from structural template checks.
-    # Omitted files have no report citation because they were never read.
-    coverage = ""
-    if omitted:
-        shown = omitted[:_OMITTED_NAMES_SHOWN]
-        names = ", ".join(f"`{doc.path.as_posix()}`" for doc in shown)
-        remaining = left_out - len(shown)
-        if remaining:
-            names = _WORDS.MORE_FILES.format(names=names, number=remaining)
-        text = (_WORDS.GROUPS_LEFT_OUT if logical
-                or indexed_documents != total_documents
-                else _WORDS.LEFT_OUT).format(
-            selected=len(documents), number=total_documents,
-            limit=settings.max_documents, omitted=left_out, names=names)
-        coverage = f"{_WORDS.COVERAGE}\n\n{text}\n\n"
-    if incomplete_groups or logical:
-        if not coverage:
-            coverage = f"{_WORDS.COVERAGE}\n\n"
-        text = _WORDS.GROUPS_READ.format(
-            read=len(documents) - len(failed), number=len(documents),
-            files=len(representatives))
-        coverage += f"{text}\n\n"
-        for n, rows in member_coverage.items():
-            members = "; ".join(
-                _WORDS.FILE_READ.format(
-                    path=row["path"], status=_WORDS.STATUSES[row["status"]],
-                    read=row["read_passages"],
-                    passages=row["indexed_passages"])
-                + (" " + ", ".join(row["unavailable"])
-                   if row["unavailable"] else "")
-                for row in rows
-            )
-            coverage += f"- G{n}: {members}\n"
-        coverage += "\n"
+    problems = _problems(
+        check_report("\n\n".join(parts), template, _config.TEMPLATE_RULES),
+        failures, reading, labels=labels,
+    )
+    valid = not (problems or omitted or reading.incomplete)
+    # The saved artifact must disclose its status without requiring the
+    # reader to find the checks at the end or inspect result metadata.
+    if not valid:
+        parts.insert(1, f"> {_WORDS.PARTIAL}")
     # What the checks still found is kept with the report, for whoever
     # reads the file later.
     checked = (
@@ -1252,47 +1557,36 @@ def run(
         + "\n".join(f"- {problem}" for problem in problems) + "\n\n"
         if problems else ""
     )
-    valid = (
-        check.valid and not failures and not failed and not omitted
-        and not uncertain and not incomplete_groups
-    )
-    # The saved artifact must disclose its status without requiring the
-    # reader to find the checks at the end or inspect result metadata.
-    if not valid:
-        parts.insert(
-            1,
-            f"> {_WORDS.PARTIAL}",
-        )
-        report = "\n\n".join(parts)
     final = (
-        f"{report}\n\n---\n\n"
-        f"{checked}{coverage}" + documents_list(
-            documents, sources=representatives, logical=report_logical,
-            memberships=memberships,
+        "\n\n".join(parts) + "\n\n---\n\n" + checked
+        + _coverage(documents, omitted, reading, logical=logical)
+        + documents_list(
+            documents, sources=representatives, logical=labels,
+            memberships=reading.memberships,
         ) + "\n"
     )
     sources.validate()
     saved = save_output_file(
         context.project_root, f"{template.name}_project_report.md", final,
-        validate=getattr(context, "validate_publication", None),
+        validate=context.validate_publication,
     )
     summary.update({
         "report": saved.as_posix(),
         "valid": valid,
         "status": "complete" if valid else "partial",
         "coverage": {
-            "indexed": indexed_documents,
+            "indexed": indexed,
             "selected": len(documents),
-            "read": len(documents) - len(failed),
+            "read": len(documents) - len(reading.failed),
             "omitted": [doc.path.as_posix() for doc in omitted],
-            "failed": failed,
+            "failed": reading.failed,
         },
-        "eligible_documents": total_documents,
+        "eligible_documents": len(eligible),
         "member_coverage": [{"group": doc.number,
                              "anchor": doc.path.as_posix(),
-                             "members": member_coverage[doc.number]}
+                             "members": reading.coverage[doc.number]}
                             for doc in documents],
-        "incomplete_groups": incomplete_groups,
+        "incomplete_groups": reading.incomplete,
         "physical_sources": {
             str(n): passage.path.as_posix()
             for n, passage in sorted(representatives.items())
@@ -1303,19 +1597,24 @@ def run(
             "section": passage.section, "cell": passage.cell,
             "kind": passage.kind,
         } for n, passage in sorted(representatives.items())},
-        "work": {**work,
-                 "mapped_passages": sum(len(excerpts[n].passages)
-                                        for n in notes if n not in failed),
-                 "unique_physical_passages": sum(
-                     len(p) for p in by_id.values()
-                 )},
+        "work": {
+            "model_calls": calls.count,
+            "map_calls": map_calls,
+            "prompt_tokens": calls.prompt_tokens,
+            "mapped_passages": sum(len(excerpts[n].passages)
+                                   for n in notes
+                                   if n not in reading.failed),
+            "unique_physical_passages": sum(
+                len(found) for found in reading.passages.values()
+            ),
+        },
         "estimated_tokens": estimate_tokens(final),
     })
     note = f"\n\n*{_WORDS.SAVED.format(path=saved.as_posix())}*"
-    evidence_items: list[dict[str, object]] = []
-    for number, passage in sorted(representatives.items()):
-        evidence_items.append(_chunk_evidence(passage, number))
-    evidence = tuple(evidence_items)
+    evidence = tuple(
+        _chunk_evidence(passage, number)
+        for number, passage in sorted(representatives.items())
+    )
     context.done(
         f"Wrote the {template.title}", evidence_count=len(evidence)
     )

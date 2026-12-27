@@ -60,18 +60,10 @@ Module Structure
 
     One entry, with its printed (or inferred) reference number.
 
-- ``reference_body``
-
-    Return the paper's passages before its reference list.
-
 - ``ReferenceList`` and ``reference_lists``
 
     Every reference list of a paper (a main and a supplementary one),
-    with its heading and entries.
-
-- ``reference_list``
-
-    Return one of the paper's headed or inferred reference lists.
+    with its heading, its entries and the passages that cite it.
 
 - ``reference_entries`` and ``numbered_reference_entries``
 
@@ -110,8 +102,8 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from pathlib import Path
 from io import BytesIO
+from pathlib import Path
 import re
 from typing import Final
 import unicodedata
@@ -127,9 +119,7 @@ __all__ = [
     "joined_text",
     "numbered_reference_entries",
     "pdf_text",
-    "reference_body",
     "reference_entries",
-    "reference_list",
     "reference_lists",
 ]
 
@@ -858,43 +848,6 @@ class ReferenceList:
                        first=first, last=last)
 
 
-def reference_body(
-    passages: Sequence[Chunk], which: int = -1
-) -> tuple[Chunk, ...]:
-    """Return the paper's passages that cite one of its reference lists.
-
-    In-text citations are looked for here, so the reference list's own
-    numbers are not mistaken for citations.
-
-    Parameters
-    ----------
-    passages: Sequence[Chunk]
-        The paper's passages, in order.
-    which: int, optional
-        The reference list, as an index into the paper's lists (``-1``,
-        the default, is the last).
-
-    Returns
-    -------
-    tuple[Chunk, ...]
-        The passages before that list's heading ("References",
-        "Supplementary References", ...), or before its first entry when
-        it has no heading (``_list_spans``); the passage holding it
-        is cut just before it. For a later list, only the text after the
-        end of the list before it (a supplement citing its own list).
-        Every passage when there is no list. If the citing interval
-        contains a possible unbounded earlier bibliography, return no
-        passages. Text after the selected list is not included.
-
-    """
-
-    parts, _ = _reference_parts(passages)
-    spans = _list_spans("\n".join(kept for _, kept in parts))
-    if not spans:
-        return tuple(passages)
-    return _body_for_span(passages, parts, spans, which)
-
-
 def _ends_list(line: str) -> bool:
     """Return whether a line ends a reference list.
 
@@ -917,58 +870,6 @@ def _ends_list(line: str) -> bool:
         or _PAPERS.CAPTION_AFTER_REFERENCES.match(line)
         or _PAPERS.REFERENCES_HEADING.match(line)
     )
-
-
-def reference_list(
-    passages: Sequence[Chunk],
-    layout: ReferenceLayout,
-    file: Path | bytes | None = None,
-    which: int = -1,
-    *,
-    cached_pdf: SourceFile | None = None,
-) -> str:
-    """Return one of the paper's headed or inferred reference lists.
-
-    Parameters
-    ----------
-    passages: Sequence[Chunk]
-        The paper's passages, in order.
-    layout: ReferenceLayout
-        The caller's thresholds; ``max_characters`` limits the list.
-    file: pathlib.Path | bytes | None, optional
-        The paper on disk. For a PDF, the list is read again from the
-        page layout in column order (``pdf_text``), because extracted text
-        can interleave the columns of a two-column list. Defaults to
-        ``None``: the passages' text.
-    which: int, optional
-        The list, as an index into the paper's lists (``-1``, the
-        default, is the last).
-
-    cached_pdf: SourceFile | None, optional
-        Accepted indexed PDF representation, when available. Defaults to
-        None; OCR pages are then reconstructed from indexed passages.
-
-    Returns
-    -------
-    str
-        Text after that list's heading ("References", "Supplementary
-        References", "Bibliography", "Literature cited", "Works cited"),
-        or from its first entry when the paper prints no heading
-        (``_list_spans``), up to the next list and
-        ``layout.max_characters`` at most; empty when there is none. Lines
-        that overlapping passages repeat are included once. The passages
-        are used when the PDF cannot be read or has no list.
-
-    """
-
-    text = _source_text(passages, file, cached_pdf=cached_pdf)
-    spans = _list_spans(text, titled_only=not passages)
-    try:
-        span = spans[which]
-    except IndexError:
-        return ""
-    stop = min(span.stop, span.end + layout.max_characters)
-    return text[span.end:stop].strip()
 
 
 def reference_lists(
@@ -994,8 +895,9 @@ def reference_lists(
     file: pathlib.Path | bytes | None, optional
         The paper on disk, for a PDF's column order. Defaults to ``None``.
     accept_short: Callable[[str], bool] | None, optional
-        As for ``numbered_reference_entries``.
-
+        Says whether an entry with a printed number, but fewer than
+        ``layout.entry_min_words`` words, has enough about the work to
+        keep it ("Nature 2020;12:22."). Defaults to ``None``: none has.
     cached_pdf: SourceFile | None, optional
         Accepted indexed PDF representation, when available. Defaults to
         None; OCR pages are then reconstructed from indexed passages.
@@ -1005,8 +907,7 @@ def reference_lists(
     list[ReferenceList]
         In the paper's order, with the corresponding citing passages;
         lists without entries (a heading in a table of contents, for
-        example) are left out, but ``index`` still counts
-        them, so it can be passed as ``which``.
+        example) are left out, but ``index`` still counts them.
 
     """
 
@@ -1041,7 +942,7 @@ def reference_entries(
     layout: ReferenceLayout
         The caller's thresholds for splitting and filtering entries.
     file: pathlib.Path | bytes | None, optional
-        The paper on disk, for a PDF's column order (``reference_list``).
+        The paper on disk, for a PDF's column order (``pdf_text``).
         Defaults to ``None``.
 
     Returns
@@ -1061,12 +962,8 @@ def numbered_reference_entries(
     passages: Sequence[Chunk],
     layout: ReferenceLayout,
     file: Path | bytes | None = None,
-    *,
-    accept_short: Callable[[str], bool] | None = None,
-    which: int = -1,
-    cached_pdf: SourceFile | None = None,
 ) -> list[ReferenceEntry]:
-    """Split one of the paper's reference lists into numbered entries.
+    """Split the paper's last reference list into numbered entries.
 
     Parameters
     ----------
@@ -1075,19 +972,8 @@ def numbered_reference_entries(
     layout: ReferenceLayout
         The caller's thresholds for splitting and filtering entries.
     file: pathlib.Path | bytes | None, optional
-        The paper on disk, for a PDF's column order (``reference_list``).
+        The paper on disk, for a PDF's column order (``pdf_text``).
         Defaults to ``None``.
-    accept_short: Callable[[str], bool] | None, optional
-        Optional rule retaining an explicitly numbered short citation
-        that carries enough bibliographic information for the caller.
-        The default preserves the original minimum-word filtering.
-    which: int, optional
-        The list, as an index into the paper's lists (``-1``, the
-        default, is the last).
-
-    cached_pdf: SourceFile | None, optional
-        Accepted indexed PDF representation, when available. Defaults to
-        None; OCR pages are then reconstructed from indexed passages.
 
     Returns
     -------
@@ -1116,9 +1002,8 @@ def numbered_reference_entries(
         given, in order, to the entries that start without one. Page
         numbers, running heads and footers (short lines repeated
         ``layout.running_line_repeats`` or more times in the paper), and
-        entries of fewer than ``layout.entry_min_words`` words are dropped
-        unless an explicitly numbered short entry passes
-        ``accept_short``. The list stops at a following heading such as
+        entries of fewer than ``layout.entry_min_words`` words are
+        dropped. The list stops at a following heading such as
         "Acknowledgements", a table or figure caption, or another list's
         heading. An entry without a printed number takes the number after
         the previous entry's (``printed`` is then False); when fewer than
@@ -1128,13 +1013,11 @@ def numbered_reference_entries(
 
     """
 
-    text = _source_text(passages, file, cached_pdf=cached_pdf)
+    text = _source_text(passages, file)
     spans = _list_spans(text, titled_only=not passages)
-    try:
-        span = spans[which]
-    except IndexError:
+    if not spans:
         return []
-    return _parse_entries(text, span, layout, accept_short)
+    return _parse_entries(text, spans[-1], layout, None)
 
 
 def _inferred_lines(

@@ -3,10 +3,10 @@
 "Check the references of the Smith paper" is about one paper (the citing
 paper) and the other files of the project (the cited works). The tool:
 
-1. Chooses the citing paper with ``choose_document``: a paper the question
-   names, the paper the earlier turns discussed, or the user's choice.
-2. Reads its reference list (``numbered_reference_entries``; for a PDF, in
-   column order) and numbers each entry as printed. A paper with several
+1. Chooses the citing paper (``kilin.tools._shared.choose_document``): a
+   paper that the question names or points back to, or the user's choice.
+2. Reads its reference list (``kilin.tools._shared.references``; for a PDF,
+   in column order) and numbers each entry as printed. A paper with several
    lists (a main and a supplementary one, ``reference_lists``) has one
    checked: the list the question names, otherwise the user's choice. The
    list ends at the next heading, a table or figure caption, or numbering
@@ -30,16 +30,21 @@ paper) and the other files of the project (the cited works). The tool:
    supported by the passages read is read again
    with more passages before deciding. The plan is shown first, and the
    user can run all claims, a few, or none.
-6. Saves the full report, with every reference, the sentences citing it
-   and their verdicts, context, and ratings to the project report, and
+6. Saves the full report to ``outputs/``, with every reference, the
+   sentences citing it and their verdicts, context, and ratings, and
    answers in the chat with the counts, the references, the problems, and
    the claims that are not fully supported, citing the quoted passages.
 
-Steps 1-4 call no language model (only choosing "that paper" may ask the
-router to confirm it): they are rules, reproducible and with a stated
-reason for every decision. Step 5 uses the answering model, whose verdicts
-can be wrong; its quotes are checked, and a reference is called
-contradicted only with a confirmed quote.
+A missing work gets a link (``_resolution``): its printed DOI or a search.
+When the question asks for links, or the settings offer it, the user is
+asked whether to look the works up online. A question for links checks no
+claims.
+
+Steps 2-4 call no language model: they are rules, reproducible and with a
+stated reason for every decision. Step 1 can ask the router model which
+paper is meant. Step 5 uses the answering model, whose verdicts can be
+wrong; its quotes are checked, and a reference is called contradicted only
+with a confirmed quote.
 
 Limits: author-year citations are read from common forms ("(Smith et al.,
 2020; Lee 2019a)", "Smith and Lee (2020)"), and only cite references they
@@ -72,13 +77,13 @@ Key Features
 Module Structure
 ----------------
 
-- ``ReferenceCheckSettings``
+- ``ReferenceCheckSettings`` and ``parse_settings``
 
     Settings of ``reference_check`` in a project type.
 
-- ``parse_settings``
+- ``source_policies``
 
-    Validate ``reference_check`` settings from a project type.
+    Declare which files the tool may read.
 
 - ``ReferenceReport``, ``check_references`` and ``report_claims``
 
@@ -118,61 +123,73 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.languages import MESSAGES, counted
-from kilin.tools._shared.model_results import (
-    incomplete_notice,
-    partial_result,
-)
-from kilin.source_eligibility import is_bibliography
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.languages import counted
+from kilin.source_eligibility import is_bibliography
 from kilin.sources.sources import SourceFile
 from kilin.tools import (
+    CONFIRMATION_ALWAYS,
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
     SourcePolicy,
     SourceScope,
-    check_source_ids,
-    require_source_services,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
+    ask_choice,
     check_bool,
     check_choice,
     check_int,
+    confirm_plan,
     reject_unknown,
+    require_source_services,
+    save_output_file,
 )
-from kilin.tools._shared.choose_document import choose_document
-from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared._rating import (
     citation_suitability,
     quote_check,
     suitability_stars,
     unconfirmed,
 )
-from kilin.tools import save_output_file
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    CONFIRMATION_ALWAYS,
-    ConfirmationPolicy,
-    ToolPlan,
-    ask_choice,
-    confirm_plan,
+from kilin.tools._shared.choose_document import choose_document
+from kilin.tools._shared.claims import (
+    VERDICT_BACKGROUND,
+    VERDICT_CONTRADICTED,
+    VERDICT_FAILED,
+    VERDICT_NOT_FOUND,
+    VERDICT_NOT_SUPPORTED,
+    VERDICT_PARTLY,
+    VERDICT_SUPPORTED,
+    VERDICTS,
+    Claim,
+    Verdict,
+    claim_passages,
+    focus_claims,
+    verdict_label,
+    verify_claim,
+    quote_line_range,
 )
+from kilin.tools._shared.group_reading import (
+    group_passages, reading_policy, role_fields,
+)
+from kilin.tools._shared.model_results import (
+    incomplete_notice,
+    partial_result,
+)
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.references import (
     ReferenceEntry,
     ReferenceList,
     reference_lists,
 )
+from kilin.tools._shared.search_sources import discover_documents
 from kilin.tools._shared.sentences import Sentence, split_sentences
+from kilin.tools._shared.source_access import optional_source_bytes
 from . import _configuration as _config
-from ._resolution import (
-    LookupPermission,
-    ReferenceLink,
-    offline_link,
-    linkable_entry,
-    resolve_links,
-)
 from ._citations import (
     STYLE_NONE,
     Citation,
@@ -192,25 +209,14 @@ from ._matching import (
     paper_identity,
     settle_duplicates,
 )
-from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
-from kilin.tools._shared.claims import (
-    VERDICT_BACKGROUND,
-    VERDICT_CONTRADICTED,
-    VERDICT_FAILED,
-    VERDICT_NOT_FOUND,
-    VERDICT_NOT_SUPPORTED,
-    VERDICT_PARTLY,
-    VERDICT_SUPPORTED,
-    VERDICTS,
-    Claim,
-    Verdict,
-    claim_passages,
-    focus_claims,
-    verdict_label,
-    verify_claim,
-    quote_line_range,
+from ._resolution import (
+    LookupPermission,
+    ReferenceLink,
+    offline_link,
+    linkable_entry,
+    resolve_links,
 )
-from kilin.tools._shared.source_access import optional_source_bytes
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "ReferenceCheckSettings",
@@ -224,7 +230,6 @@ __all__ = [
     "run",
 ]
 
-_TEXTS: Final = MESSAGES.incomplete_answers
 
 # The label of supported or partly supported claims without a found quote.
 _TO_CHECK: Final[str] = "to check"
@@ -261,8 +266,8 @@ _SUPERSCRIPT: Final[dict[int, str]] = str.maketrans(
 )
 # Most words of the phrase a reference is cited for.
 _CITED_FOR_WORDS: Final[int] = 15
-# Surrounding context is bounded, and never crosses an explicit paragraph
-# break or a source section. Retrieval remains two queries per claim.
+# Sentences before and after a citing sentence that the model sees, too, and
+# most words of all of them. They are from the same paragraph.
 _CONTEXT_BEFORE: Final[int] = 2
 _CONTEXT_AFTER: Final[int] = 1
 _CONTEXT_WORDS: Final[int] = 140
@@ -275,7 +280,7 @@ _UNMARKED: Final[re.Pattern[str]] = re.compile(r"\s?\[[\d,–\- ]+\]")
 _NUMBERED: Final[re.Pattern[str]] = re.compile(
     r"\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]"
 )
-# A link-search request only consults the missing bibliography entries.
+# Missing works that the quick version looks up online.
 _QUICK_LOOKUPS: Final[int] = 5
 # A word broken across lines by extraction ("eConnec- tome").
 _BROKEN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])- (?=[a-z])")
@@ -300,8 +305,9 @@ class ReferenceCheckSettings:
         Further passages read in a second model call when a claim comes
         out not supported or not found (0-20; 0 turns it off).
     focus_claims: bool
-        Whether to generate reference-specific retrieval hints for
-        multi-reference sentences, without replacing the original claim.
+        Whether the model first says, for a sentence citing several
+        references, what each one is cited for. This only helps to find
+        passages; the sentence itself is judged.
     max_checked_claims: int
         Most claims checked (1-1000); later ones are reported unchecked.
         Focusing and second-look calls do not consume this limit.
@@ -316,27 +322,23 @@ class ReferenceCheckSettings:
         Offer online reference resolution even without a link request.
         Never grants network permission by itself.
     max_online: int
-        Most missing entries offered for resolution in one operation
-        (1-1000).
-
+        Most missing entries offered for one online lookup (1-1000).
     target_roles: tuple[str, ...]
-        Eligible roles of the citing document.
-        Empty means unrestricted roles.
+        Roles that the citing paper may have; empty permits all.
     candidate_roles: tuple[str, ...]
-        Eligible roles of independent publications.
-        Empty means unrestricted roles.
+        Roles that a cited work may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible roles of related supporting sources.
-        Empty means unrestricted roles.
+        Roles that files linked to a cited work may have; empty permits
+        all.
     lookup_roles: tuple[str, ...]
-        Eligible roles of related lookup sources.
-        Empty means unrestricted roles.
+        Roles that the bibliography files of the citing paper may have;
+        empty permits all.
     related_evidence: tuple[str, ...]
-        Relation types permitted for scientific support.
-        Empty means no related expansion.
+        Relations of the linked files whose passages can support a claim
+        too; empty uses only the cited work.
     related_lookup: tuple[str, ...]
-        Relation types permitted for bibliography lookup.
-        Empty means no related expansion.
+        Relations by which bibliography files belong to the citing paper;
+        empty uses none.
 
     """
 
@@ -404,7 +406,8 @@ class ReferenceReport:
         Preferred offline or resolved links for missing entries and short
         entries with usable journal coordinates or a DOI.
     lookup_note: str
-        Whether optional online resolution was authorized or declined.
+        Whether the user allowed the online lookup; empty without a
+        question.
     list_note: str
         Which reference list was checked when the paper has several;
         empty otherwise.
@@ -548,23 +551,10 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
         max_online=check_int(
             where, data, "max_online", defaults.max_online, 1, 1000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        candidate_roles=check_source_ids(
-            where, data, "candidate_roles", defaults.candidate_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        lookup_roles=check_source_ids(
-            where, data, "lookup_roles", defaults.lookup_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
-        ),
-        related_lookup=check_source_ids(
-            where, data, "related_lookup", defaults.related_lookup
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "candidate_roles", "evidence_roles",
+            "lookup_roles", "related_evidence", "related_lookup",
         ),
     )
 
@@ -572,30 +562,31 @@ def parse_settings(data: dict, where: str) -> ReferenceCheckSettings:
 def source_policies(
     settings: ReferenceCheckSettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the effective source policies of this tool.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: ReferenceCheckSettings
-        Validated tool settings, including project overrides.
+        The validated settings.
 
     Returns
     -------
     tuple[SourcePolicy, ...]
-        Policies requiring validation against the accepted vocabulary.
+        One policy for the citing paper with its bibliography files, and
+        one for a cited work with its linked files.
 
     """
+
     return (
         SourcePolicy(
             target_roles=settings.target_roles or None,
             lookup_roles=settings.lookup_roles or None,
             related_lookup=settings.related_lookup,
         ),
-        SourcePolicy(
-            target_roles=settings.candidate_roles or None,
-            evidence_roles=settings.evidence_roles or None,
-            related_evidence=settings.related_evidence,
-        ),
+        reading_policy(settings.candidate_roles, settings.evidence_roles,
+                       settings.related_evidence),
     )
 
 
@@ -622,8 +613,9 @@ def check_references(
     passages: Sequence[Chunk]
         Its passages, in order.
     file: pathlib.Path | bytes | None
-        Authorized citing document on disk, for PDF column order and
-        superscripts or the LaTeX setup; None when unavailable.
+        The PDF or LaTeX file or its content, for the order of columns and
+        the superscripts, or for the text outside the passages; None when
+        only the passages are available.
     others: Sequence[PaperIdentity]
         The project's other files.
     which: int, optional
@@ -631,17 +623,17 @@ def check_references(
         (``ReferenceList.index``); ``-1``, the default, is the last.
         Citations are looked for in the text that cites that list.
     bibliography_files: Mapping[pathlib.Path, Path | bytes] | None, optional
-        Only explicitly selected and validated LaTeX bibliography sources,
-        keyed by their source-relative path. Defaults to ``None``.
+        The bibliography files that a LaTeX paper may read, as in
+        ``_latex.latex_references``. Defaults to ``None``.
     selected_bibliographies: tuple[pathlib.Path, ...] | None, optional
-        Diagnostic-only selected names; enables accepted-link lookup.
-        Defaults to None for the standalone literal parser.
-
+        The paths of all bibliography files of the project, as there.
+        Defaults to ``None``.
     cached_pdf: SourceFile | None, optional
-        Accepted indexed PDF text and page metadata. Defaults to None.
+        The text of the PDF as it was indexed, with the pages that were
+        recognized from an image. Defaults to ``None``.
     selected_list: ReferenceList | None, optional
-        The exact list already selected from the current indexed passages.
-        If absent, resolve the list and its citing passages together.
+        The reference list to check, when it was read already; ``which`` is
+        then not used. Defaults to ``None``.
 
     Returns
     -------
@@ -818,19 +810,20 @@ def _citation_context(
 
 
 def _same_paragraph(left: Sentence, right: Sentence) -> bool:
-    """Check whether neighboring source sentences share a paragraph.
+    """Tell whether two neighboring sentences are in one paragraph.
 
     Parameters
     ----------
     left: Sentence
-        Earlier sentence.
+        The first sentence.
     right: Sentence
-        Following sentence.
+        The one after it.
 
     Returns
     -------
     bool
-        True when their source text supports a continuous paragraph.
+        True when one passage has both, without an empty line between them.
+        Sentences of different passages count as apart.
 
     """
 
@@ -1117,7 +1110,7 @@ def run(
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen
+    path, reason = chosen
     view, _, _ = discover_documents(context, citing_policy)
     if path.as_posix() not in {p.as_posix() for p in view.targets}:
         context.done("Paper not eligible", evidence_count=0)
@@ -1126,9 +1119,7 @@ def run(
             _WORDS.NOT_ELIGIBLE, (),
             summary,
         )
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
+    summary.update({"paper": path.as_posix(), "reason": reason})
     citing = require_source_services(
         context, citing_policy, SourceScope("restricted", (path,)),
     )
@@ -1147,9 +1138,10 @@ def run(
     candidates = require_source_services(context, replace(
         support_policy, related_evidence=(), evidence_roles=None,
     ))
+    papers = frozenset(candidates.view.candidates) - {path}
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in candidates.chunks:
-        if chunk.path in candidates.view.candidates and chunk.path != path:
+        if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     others = [
         paper_identity(
@@ -1165,9 +1157,8 @@ def run(
         SourceScope("restricted", tuple(by_file)),
     )
     by_file = {
-        group.anchor: [chunk for chunk in support.chunks
-                       if chunk.path in group.evidence and chunk.path != path]
-        for group in support.view.groups
+        document: [chunk for chunk in chunks if chunk.path != path]
+        for document, chunks in group_passages(support).items()
     }
 
     context.progress(f"Finding the reference lists of {path.name}")
@@ -1225,7 +1216,7 @@ def run(
             context.project_root,
             f"{path.stem}_reference_check.md",
             report_markdown(report) + incomplete_notice(failures),
-            validate=getattr(context, "validate_publication", None),
+            validate=context.validate_publication,
         )
         if report.entries
         else None
@@ -1268,7 +1259,8 @@ def run(
                 for verdict in report.verdicts
                 for rating in (citation_suitability(verdict),)
             ],
-            # Preserve accepted verdicts for existing trace readers.
+            # The verdicts of the model; ``display_verdicts`` counts
+            # support without a found quotation apart, as the report does.
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
             "display_verdicts": _display_verdict_counts(report.verdicts),
             "evidence_status_counts": dict(Counter(
@@ -1296,11 +1288,10 @@ def run(
 
     answer, quoted = chat_answer(report, settings.max_listed, saved)
     context.done(
-        f"Checked {len(report.entries)} references of {path.name}",
+        f"Checked {number_of(len(report.entries), 'reference')} of "
+        f"{path.name}",
         evidence_count=len(quoted),
     )
-    if guessed:
-        answer += f"\n\n*{_TEXTS.GUESSED.format(name=path.name)}*"
     evidence = tuple(
         _chunk_evidence(chunk, number)
         for number, chunk in enumerate(quoted, start=1)
@@ -1448,7 +1439,9 @@ def _lookup(
     chosen = missing[:quick] if choice == PLAN_CHOICE_QUICK else missing
     records = {entry.number: entry.text for entry in chosen}
     permission = LookupPermission(tuple(records))
-    context.progress(f"Resolving {len(records)} references online")
+    context.progress(
+        f"Resolving {number_of(len(records), 'reference')} online"
+    )
     resolved = resolve_links(records, permission)
     context.trace.emit(
         "tool.reference_check.lookup",
@@ -1463,10 +1456,10 @@ def _lookup(
         },
         turn_id=context.trace_turn_id,
     )
-    note = _WORDS.APPROVED.format(number=len(records))
+    note = counted(len(records), _WORDS.APPROVED)
     remaining = len(report.links) - len(chosen)
     if remaining:
-        note += f" {_WORDS.OFFLINE_LEFT.format(number=remaining)}"
+        note += f" {counted(remaining, _WORDS.OFFLINE_LEFT)}"
     return replace(
         report, links={**report.links, **resolved}, lookup_note=note
     )
@@ -1595,16 +1588,18 @@ def _verify(
     possible = planned_calls(limit)
     normal = limit + focus
     summary = (
-        f"Check {limit} of {len(claims)} claims of {report.paper.name} "
-        f"against {files} cited papers; up to {normal} model requests "
-        f"before second looks, or {possible} with all second looks."
+        f"Check {limit} of {number_of(len(claims), 'claim')} of "
+        f"{report.paper.name} against {number_of(files, 'cited paper')}; "
+        f"up to {number_of(normal, 'model request')} before second looks, "
+        f"or {possible} with all second looks."
     )
     plan = ToolPlan(
         tool="reference_check",
         summary=summary,
         scope=(
             f"Sentences citing a reference whose file is in the project; "
-            f"{settings.passages} passages of the cited paper per claim."
+            f"{number_of(settings.passages, 'passage')} of the cited paper "
+            "per claim."
         ),
         items=len(claims),
         batches=planned_calls(len(claims)),
@@ -1612,7 +1607,7 @@ def _verify(
         estimated_seconds=possible * _claim_seconds(settings),
         quick_items=quick,
         quick_seconds=planned_calls(quick) * _claim_seconds(settings),
-        quick_label=f"The first {quick} claims",
+        quick_label=f"The first {number_of(quick, 'claim')}",
         details=(
             "Estimated model time without second looks: "
             f"{normal * _claim_seconds(settings):.1f} seconds; "
@@ -1621,9 +1616,7 @@ def _verify(
             "Recovery attempts can increase actual model usage.",
         ),
     )
-    # The confirmation threshold has always been in checked claims.
-    # Translate it to the plan's call upper bound without changing when
-    # the user is asked to confirm a run.
+    # The setting counts claims, and the plan counts model calls.
     threshold = planned_calls(min(len(claims), settings.large_batches))
     choice, _asked = confirm_plan(
         plan, settings.confirmation, threshold, context
@@ -1631,7 +1624,7 @@ def _verify(
     if choice == PLAN_CHOICE_CANCEL:
         return replace(
             report,
-            verification=_WORDS.CANCELLED.format(number=len(claims)),
+            verification=counted(len(claims), _WORDS.CANCELLED),
         )
 
     to_check = claims[: quick if choice == PLAN_CHOICE_QUICK else limit]
@@ -1639,7 +1632,7 @@ def _verify(
     rank = cache(rank)
     calls: Counter[str] = Counter()
     attempts: Counter[str] = Counter()
-    read_attempts = getattr(context, "model_attempt_count", None)
+    read_attempts = context.model_attempt_count
 
     def counted_ask(
         system: str, prompt: str, tokens: int | None, *, kind: str
@@ -1801,10 +1794,10 @@ def _verify(
     unchecked = len(claims) - len(to_check)
     note = ""
     if unchecked:
-        note = (
-            _WORDS.QUICK if choice == PLAN_CHOICE_QUICK
-            else _WORDS.TOO_MANY
-        ).format(unchecked=unchecked, number=len(claims))
+        note = counted(
+            unchecked, _WORDS.QUICK if choice == PLAN_CHOICE_QUICK
+            else _WORDS.TOO_MANY, total=len(claims),
+        )
     counts = {
         kind: calls[kind] for kind in ("focusing", "initial", "second_look")
     }
@@ -1889,7 +1882,7 @@ def _second_look(
         return first, False
 
     context.progress(
-        f"Reading {len(more)} more passages for reference "
+        f"Reading {number_of(len(more), 'more passage')} for reference "
         f"[{first.claim.number}]"
     )
     second = verify_claim(first.claim, more, ask_model)
@@ -1898,7 +1891,7 @@ def _second_look(
             replace(
                 second,
                 comment=f"{second.comment} "
-                + _WORDS.FOUND_LATER.format(number=len(more)),
+                + counted(len(more), _WORDS.FOUND_LATER),
                 passages=first.passages + second.passages,
             ),
             True,
@@ -1907,7 +1900,7 @@ def _second_look(
         replace(
             first,
             comment=f"{first.comment} "
-            + _WORDS.NOT_FOUND_LATER.format(number=len(more)),
+            + counted(len(more), _WORDS.NOT_FOUND_LATER),
             passages=first.passages + more,
         ),
         False,
@@ -1963,11 +1956,7 @@ def _claim_seconds(settings: ReferenceCheckSettings) -> float:
     prompt = _config.PROMPT_OVERHEAD_TOKENS + settings.passage_tokens
     # Expected output is a planning estimate, never a generation cap.
     reply = _config.JUDGE_REPLY_TOKENS * _config.REPLY_SHARE
-    return (
-        _config.CALL_SECONDS
-        + prompt / _config.PROMPT_TOKENS_PER_SECOND
-        + reply / _config.REPLY_TOKENS_PER_SECOND
-    )
+    return _config.SPEED.seconds(prompt, reply)
 
 
 def _overview(report: ReferenceReport) -> str:
@@ -1999,8 +1988,8 @@ def _overview(report: ReferenceReport) -> str:
         cited = _WORDS.NO_CITATIONS
     else:
         uncited = set(report.scan.uncited)
-        cited = _WORDS.CITATIONS.format(
-            number=len(report.scan.citations),
+        cited = counted(
+            len(report.scan.citations), _WORDS.CITATIONS,
             style=_WORDS.STYLES[report.scan.style],
             cited=sum(e.number not in uncited for e in report.entries))
     counts = _WORDS.IN_PROJECT.format(
@@ -2012,8 +2001,8 @@ def _overview(report: ReferenceReport) -> str:
             counts=counts, number=report.count(MATCH_UNREADABLE))
     return (
         (f"{report.list_note} " if report.list_note else "")
-        + _WORDS.OVERVIEW.format(
-            number=total, numbering=numbering, counts=counts)
+        + counted(
+            total, _WORDS.OVERVIEW, numbering=numbering, counts=counts)
         + f" {cited}"
     )
 
@@ -2119,10 +2108,8 @@ def _display_verdict(verdict: Verdict) -> str:
     Returns
     -------
     str
-        To check for positive support without a located quote, otherwise
-        the accepted verdict. An approximate match remains distinguishable
-        through its evidence status; neither match verifies scientific
-        correctness.
+        "to check" for support whose quotation was not found, otherwise the
+        verdict itself.
 
     """
 
@@ -2130,18 +2117,18 @@ def _display_verdict(verdict: Verdict) -> str:
 
 
 def _display_verdict_counts(verdicts: Sequence[Verdict]) -> dict[str, int]:
-    """Count the same categories in the report and structured summary.
+    """Count the claims by the category that the report shows.
 
     Parameters
     ----------
     verdicts: Sequence[Verdict]
-        Each checked claim, exactly once.
+        The checked claims.
 
     Returns
     -------
     dict[str, int]
-        Nonzero display counts in report order, separate from the
-        accepted verdict counts and quotation validation statuses.
+        The categories that occur (``_display_verdict``), in the order of
+        the report.
 
     """
 
@@ -2258,8 +2245,10 @@ def _claim_block(
         The judged claim.
     citation: int | None
         The evidence number of its quote in the chat; None in the report.
-    show_context: bool
-        Include surrounding context and retrieval inputs in the full report.
+    show_context: bool, optional
+        Whether to add the sentences around it and the texts by which
+        passages were searched, as the saved report does. Defaults to
+        ``False``.
 
     Returns
     -------
@@ -2493,8 +2482,8 @@ def _display(report: ReferenceReport, sentence: Sentence, number: int) -> str:
         The sentence with its numeric markers written as superscripts
         ("NN⁸²", "⁽¹³⁾" for a bracketed or parenthesized "[13]") and
         author-year markers as printed, the markers citing ``number`` in
-        bold, words broken across lines
-        joined, and Markdown characters escaped. A sentence longer than
+        bold, words broken across lines joined, and other bracketed numbers
+        rewritten (``_escape``). A sentence longer than
         ``_SHOWN_CHARACTERS`` is cut, at spaces, to that length around the
         first bold marker, with "…" where text is left out.
 

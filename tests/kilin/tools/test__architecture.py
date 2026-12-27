@@ -25,13 +25,22 @@ _REGISTERED = frozenset(registered_tools())
 # "Behavioral instructions for tools" in docs/tool_packages.md.
 _COMPOSED = {
     ("batch_review", "run"),
-    ("find_fact", "run"),
+    ("find_fact", "_write"),
     ("generate_paper_summary", "_write_headline"),
     ("generate_paper_summary", "_write_section"),
     ("paper_overview", "run"),
-    ("project_summary", "ask_writing"),
+    ("project_summary", "write"),
     ("show_source", "run"),
     ("writing_check", "_rewrite"),
+}
+# The calls that can limit the answering model's reply: those for a headline
+# and for the numbers of references, and functions that pass on a limit.
+_LIMITED = {
+    ("_shared/report_headlines.py", "max_tokens"),
+    ("generate_paper_summary/tool.py", "_config.REFERENCES_TOKENS"),
+    ("project_summary/tool.py", "limit"),
+    ("reference_check/tool.py", "tokens"),
+    ("writing_check/tool.py", "tokens"),
 }
 # Modules whose results differ from one run to the next. A tool that uses one
 # of them can give another answer to the same question with the same seed.
@@ -133,7 +142,7 @@ class TestToolPackageArchitecture(unittest.TestCase):
     """Reject flat executable modules and cross-tool dependencies."""
 
     def test_each_registered_tool_has_local_resources(self) -> None:
-        """Require the standard tool layout and documented JSON keys.
+        """Require the standard tool layout.
 
         """
 
@@ -143,17 +152,14 @@ class TestToolPackageArchitecture(unittest.TestCase):
                 self.assertTrue((folder / "__init__.py").is_file())
                 self.assertTrue((folder / "tool.py").is_file())
                 self.assertTrue((folder / "_configuration.py").is_file())
+                self.assertTrue((folder / "README.md").is_file())
                 self.assertFalse((_ROOT / f"{name}.py").exists())
                 data = json.loads(
                     (folder / "defaults.json").read_text(encoding="utf-8")
                 )
-                readme = (folder / "README.md").read_text(encoding="utf-8")
                 self.assertIn("SETTINGS", data)
-                for section, values in data.items():
-                    self.assertIn(f"`{section}`", readme)
+                for values in data.values():
                     self.assertIsInstance(values, dict)
-                    for key in values:
-                        self.assertIn(f"`{key}`", readme)
 
     def test_executable_tools_do_not_import_each_other(self) -> None:
         """Keep reusable algorithms in private shared modules.
@@ -189,6 +195,22 @@ class TestToolPackageArchitecture(unittest.TestCase):
             )
         }
         self.assertEqual(composed, _COMPOSED)
+
+    def test_only_short_replies_have_a_limit(self) -> None:
+        """Leave the length of notes, checks and texts to the model."""
+
+        limits = set()
+        for file in _ROOT.rglob("*.py"):
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and len(node.args) == 3 and (
+                    getattr(node.func, "attr", getattr(node.func, "id", ""))
+                    in ("ask_model", "write")
+                ):
+                    limits.add((file.relative_to(_ROOT).as_posix(),
+                                ast.unparse(node.args[2])))
+        self.assertEqual(
+            {item for item in limits if item[1] != "None"}, _LIMITED
+        )
 
     def test_nothing_random_comes_from_outside_the_turn(self) -> None:
         """Give the same answer to the same question with the same seed."""

@@ -1,8 +1,11 @@
 """Resolve physical or documentary scope for exhaustive search tools.
 
-Use the accepted source generation before any passage ranking or scan.
-Physical requests retain file-level counts; paper requests enumerate only
-independent current document targets. Explicit restrictions never widen.
+A request about papers searches the documents of their own; one about files
+searches every selected file, with supplements and bibliographies. A request
+that names files searches these, or if it needs others too, such as "Which
+papers give a higher temperature than A?", all of them, the named ones first.
+The files are determined before any passage is ranked or scanned. A file that
+the request names and that cannot be used stops the search.
 
 Key Features
 ------------
@@ -12,68 +15,78 @@ Key Features
 
 Module Structure
 ----------------
-- ``search_sources``: choose a project-wide or named source view.
+- ``discover_documents``: the files that a policy permits, with what is
+  known about them, before any passage is read.
+- ``resolve_tool_documents`` and ``record_resolution``: which documents a
+  request means, and the record of this decision.
+- ``resolved_search_sources``: resolve a request, then bind its scope.
+- ``searched_files``: name the files of a search in its plan.
 - ``search_policies``: policies that read permitted linked files too.
 - ``linked_parents``: name the files that linked members belong to.
-- ``restrict_sources``: bind a narrower view without changing its policy.
 - ``unindexed_sources``: list selected members lacking original passages.
 
 Examples
 --------
->>> from kilin.tools._shared.search_sources import restrict_sources
->>> callable(restrict_sources)
-True
+>>> from kilin.tools._shared.search_sources import search_policies
+>>> [policy.purpose for policy in search_policies()]
+['document', 'lookup']
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from itertools import zip_longest
+from pathlib import Path
 
 from kilin._document_resolution import DocumentResolution, resolve_documents
+from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.source_eligibility import paper_request
-from kilin.source_views import SourcePolicy, SourceScope, SourceView
+from kilin.source_views import SourcePolicy, SourceView
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolSourceServices, require_source_services,
 )
+from .planning import all_of
 
 __all__ = [
-    "linked_parents", "restrict_sources", "search_policies",
-    "search_sources", "unindexed_sources",
+    "discover_documents",
+    "linked_parents",
+    "record_resolution",
+    "resolve_tool_documents",
+    "resolved_search_sources",
+    "search_policies",
+    "searched_files",
+    "unindexed_sources",
 ]
 
 
 def discover_documents(
     context: ToolContext, policy: SourcePolicy,
-    services: ToolSourceServices | None = None,
 ) -> tuple[SourceView, tuple[Path, ...], Mapping[Path, Mapping[str, str]]]:
     """Discover identities before opening any data-bearing source service.
-
-    Compatibility hosts may expose only the existing bound-service API.
-    They still apply the same resolution before ranking or model use.
 
     Parameters
     ----------
     context: ToolContext
-        Host supporting accepted source-discovery or binding services.
+        KíLín's services. A host without ``source_discovery`` gives the
+        view and the cards of its bound sources instead.
     policy: SourcePolicy
         Purpose and role restrictions of the requested operation.
-    services: ToolSourceServices | None, optional
-        Previously bound compatibility-host view, if supplied.
 
     Returns
     -------
-    tuple
-        Policy view, known physical identities and identifying metadata.
+    tuple[SourceView, tuple[Path, ...], Mapping[Path, Mapping[str, str]]]
+        The view under the policy, all selected files, and per file the
+        card fields that identify it.
 
     """
-    if getattr(context, "source_discovery", None) is not None:
+
+    if context.source_discovery is not None:
         return context.source_discovery(policy)
-    services = services or require_source_services(context, policy)
-    view = services.view
+    view = require_source_services(context, policy).view
     cards = {}
-    if getattr(context, "card", None) is not None:
+    if context.card is not None:
         for path in view.candidates:
             fields = context.card(path)
             if isinstance(fields, Mapping):
@@ -94,14 +107,14 @@ def record_resolution(
         Positive or negative documentary interpretation.
 
     """
-    if getattr(context, "record_source_resolution", None) is not None:
+
+    if context.record_source_resolution is not None:
         context.record_source_resolution(decision)
 
 
 def resolve_tool_documents(
     request: ToolRequest, context: ToolContext, policy: SourcePolicy,
-    *, services: ToolSourceServices | None = None,
-    allow_revision: bool = False, route: bool = True,
+    *, route: bool = True, widen: bool = False,
 ) -> DocumentResolution:
     """Apply the shared documentary resolver under the tool's policy.
 
@@ -113,12 +126,13 @@ def resolve_tool_documents(
         Host owning the accepted workspace and index generation.
     policy: SourcePolicy
         Restrictions on the documentary operands to resolve.
-    services: ToolSourceServices | None, optional
-        Previously bound compatibility-host view.
-    allow_revision: bool, optional
-        Recognize output-only revisions; defaults to False for tools.
     route: bool, optional
-        Enable the existing topical follow-up router fallback.
+        Whether the router model may decide if a follow-up is about the
+        documents of an earlier turn. Defaults to ``True``.
+    widen: bool, optional
+        Whether a request that names documents and needs others too means the
+        whole project, the named ones first. Defaults to ``False``, for tools
+        that read the named documents themselves.
 
     Returns
     -------
@@ -126,11 +140,12 @@ def resolve_tool_documents(
         Positive scope or a reason to stop before ranking.
 
     """
-    view, known, cards = discover_documents(context, policy, services)
+
+    view, known, cards = discover_documents(context, policy)
     return resolve_documents(
         request, context.ask_router, known,
         selected=view.operation.inventory.selected, eligible=view.targets,
-        cards=cards, allow_revision=allow_revision, route=route,
+        cards=cards, allow_revision=False, route=route, widen=widen,
     )
 
 
@@ -153,6 +168,7 @@ def search_policies(
         The document policy and the lookup policy.
 
     """
+
     return (
         SourcePolicy(purpose="document", related_evidence=related),
         SourcePolicy(purpose="lookup", related_lookup=related),
@@ -175,6 +191,7 @@ def linked_parents(
         Linked files with their anchors, in view order.
 
     """
+
     parents: dict[Path, list[Path]] = {}
     for group in services.view.groups:
         for member in dict.fromkeys((*group.evidence, *group.lookup)):
@@ -198,7 +215,8 @@ def resolved_search_sources(
         Accepted operation host.
     policy: SourcePolicy | None, optional
         Explicit scope policy. By default, distinguish paper requests
-        from physical lookups.
+        from physical lookups, and search the whole project if the request
+        needs more than the documents that it names.
     related: tuple[str, ...], optional
         Relations whose directly linked files are read with the documents
         in scope. Ignored with an explicit policy. Defaults to none.
@@ -206,7 +224,9 @@ def resolved_search_sources(
     Returns
     -------
     tuple[ToolSourceServices, DocumentResolution]
-        Authorized services and the decision that selected their scope.
+        Authorized services and the decision that selected their scope. If
+        the whole project is searched, the passages of the named documents
+        come first.
 
     Notes
     -----
@@ -216,11 +236,14 @@ def resolved_search_sources(
     files. Bibliographies are never read as linked files of a document.
 
     """
+
     documents, lookup = search_policies(related)
     by_wording = policy is None
     if by_wording:
         policy = documents if paper_request(request.question) else lookup
-    decision = resolve_tool_documents(request, context, policy)
+    decision = resolve_tool_documents(
+        request, context, policy, widen=by_wording,
+    )
     record_resolution(context, decision)
     scope = decision.scope()
     if (by_wording and policy is lookup and related
@@ -232,58 +255,93 @@ def resolved_search_sources(
                              for path in scope.paths)
             else SourcePolicy(purpose="lookup")
         )
-    return require_source_services(context, policy, scope), decision
+    services = require_source_services(context, policy, scope)
+    if by_wording and scope.mode == "preferred":
+        services = _named_first(services, scope.paths)
+    return services, decision
 
 
-def search_sources(
-    request: ToolRequest, context: ToolContext,
+def _named_first(
+    services: ToolSourceServices, paths: Sequence[Path],
 ) -> ToolSourceServices:
-    """Bind the resolved scope or raise a typed resolution conflict.
+    """Put the passages of the named documents in front of all others.
+
+    Reading in parts begins with them, so they are read even if a limit does
+    not allow to read everything. In a ranking, the best passage of each named
+    document comes first, and then one of the others and one of theirs in
+    turns, so a quick answer from the first ones has both.
 
     Parameters
     ----------
-    request: ToolRequest
-        Original documentary or physical-search request.
-    context: ToolContext
-        Host owning accepted source metadata and binding services.
-
-    Returns
-    -------
-    ToolSourceServices
-        Services constrained to the positive resolution.
-
-    """
-    return resolved_search_sources(request, context)[0]
-
-
-def restrict_sources(
-    context: ToolContext, services: ToolSourceServices,
-    paths: Sequence[Path],
-) -> ToolSourceServices:
-    """Bind exact physical operands under the already accepted policy.
-
-    Parameters
-    ----------
-    context: ToolContext
-        Host for the same operation.
     services: ToolSourceServices
-        Existing project or restricted selection.
+        Services for the whole project.
     paths: Sequence[pathlib.Path]
-        Selected operands, including an intentional empty restriction.
+        The named documents.
 
     Returns
     -------
     ToolSourceServices
-        A restricted view, without ranking excluded members.
+        The same services with their passages in this order.
 
     """
-    allowed = {path.as_posix() for path in services.view.targets}
-    if any(path.as_posix() not in allowed for path in paths):
-        raise ValueError("Source scope contains an ineligible operand.")
-    return require_source_services(
-        context, services.view.operation.policy,
-        SourceScope("restricted", tuple(paths)),
-    )
+
+    named = {path.as_posix() for path in paths}
+
+    def rank(text: str) -> list[HybridResult]:
+        """Rank all passages for a text, and mix them in this way.
+
+        Parameters
+        ----------
+        text: str
+            The text.
+
+        Returns
+        -------
+        list[HybridResult]
+            The passages.
+
+        """
+
+        own: list[HybridResult] = []
+        others: list[HybridResult] = []
+        for item in services.rank(text):
+            (own if item.chunk.path.as_posix() in named
+             else others).append(item)
+        best = {item.chunk.path: item for item in reversed(own)}
+        own.sort(key=lambda item: item is not best[item.chunk.path])
+        first = len(best)
+        return own[:first] + [
+            item for pair in zip_longest(others, own[first:]) for item in pair
+            if item is not None
+        ]
+
+    return replace(services, rank=rank, chunks=tuple(sorted(
+        services.chunks,
+        key=lambda chunk: chunk.path.as_posix() not in named,
+    )))
+
+
+def searched_files(number: int, decision: DocumentResolution) -> str:
+    """Name the files of a search in its plan, if it is not only for some.
+
+    Parameters
+    ----------
+    number: int
+        How many files are searched.
+    decision: DocumentResolution
+        The decision about the documents that the request means.
+
+    Returns
+    -------
+    str
+        "All 15 indexed files", or "All 15 indexed files, paper.pdf first".
+
+    """
+
+    text = all_of(number, "indexed file").capitalize()
+    if decision.status == "preferred":
+        text += f", {', '.join(path.name for path in decision.paths)} first"
+    return text
 
 
 def unindexed_sources(services: ToolSourceServices) -> tuple[Path, ...]:
@@ -300,4 +358,5 @@ def unindexed_sources(services: ToolSourceServices) -> tuple[Path, ...]:
         Selected members lacking indexed text.
 
     """
+
     return tuple(item.path for item in services.files if not item.indexed)

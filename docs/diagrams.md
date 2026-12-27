@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Fifteen editable SVG schematics illustrate implemented KíLín components,
+Editable SVG schematics illustrate implemented KíLín components,
 execution paths and ownership boundaries. Each figure belongs to one
 technical reference. The diagrams complement the documented contracts;
 they do not describe unimplemented capabilities.
@@ -38,7 +38,8 @@ necessarily a normal part of an offline RAG operation.
 | [model-lifetimes.svg](figures/model-lifetimes.svg) | [Model management](model_management.md) | What is loaded, reused, or released? |
 | [gui-processes.svg](figures/gui-processes.svg) | [GUI architecture](gui_architecture.md) | What crosses Qt and subprocess boundaries? |
 | [configuration-precedence.svg](figures/configuration-precedence.svg) | [Configuration](configuration.md) | How do creation defaults differ from saved settings? |
-| [tool-contract.svg](figures/tool-contract.svg) | [Extension interfaces](extension_interfaces.md) | How does an intent invoke a registered tool? |
+| [tool-contract.svg](figures/tool-contract.svg) | [Extension interfaces](extension_interfaces.md) | How does an intent run a tool? |
+| [tool-reading.svg](figures/tool-reading.svg) | [Extension interfaces](extension_interfaces.md) | How much of the documents does a tool read? |
 | [conversation-ownership.svg](figures/conversation-ownership.svg) | [Conversation ownership](conversation_ownership.md) | How do locks and atomic checkpoints interact? |
 | [earlier-messages.svg](figures/earlier-messages.svg) | [Conversation memory](conversation_memory.md) | How does what was said reach a later answer? |
 | [trust-boundaries.svg](figures/trust-boundaries.svg) | [Security](security.md) | What remains untrusted or potentially external? |

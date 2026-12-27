@@ -1,21 +1,41 @@
 """Reassemble and scan exact source mentions for multiple tools.
 
-Algorithms shared by registered tools belong here rather than in
-another executable tool. The module has no GUI dependency.
+A search returns the passages most related to a question; a scan finds every
+occurrence of a term. Overlapping chunks are put together again first, so
+that each occurrence counts once and has its own line. The router model only
+names the terms; finding and counting them needs no model.
 
 Key Features
 ------------
 
-- **Exact mention scans**
+- **Every occurrence, once**
 
-    Deterministic operations reusable by multiple tool packages.
+    The text of a page, cell or file is scanned as a whole, also across
+    line breaks.
+
+- **Exact places**
+
+    A mention keeps its line, its context, and the page, cell or symbol
+    that the source gives.
 
 Module Structure
 ----------------
 
-- ``Mention, MentionScan, collect_mentions``
+- ``ScanOptions``
 
-    Public operations shared within the tools package.
+    The settings that a scan needs.
+
+- ``collect_mentions`` and ``MentionCollection``
+
+    Find the terms and the documents of a question, and scan them.
+
+- ``scan_mentions``, ``MentionScan`` and ``Mention``
+
+    Scan chunks for given terms.
+
+- ``mention_evidence``, ``mention_location`` and ``mention_snippet``
+
+    Show mentions as evidence, as a place, and as one line of text.
 
 Examples
 --------
@@ -34,17 +54,18 @@ from pathlib import Path
 import re
 from typing import Final, Protocol
 
+from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.sources._extraction import PdfPageExtraction
-from kilin.tools._shared.search_sources import (
-    resolved_search_sources, unindexed_sources,
-)
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolResult, ToolSourceServices,
 )
-from kilin._document_resolution import DocumentResolutionError
+from kilin.tools._shared.planning import number_of
+from kilin.tools._shared.search_sources import (
+    resolved_search_sources, unindexed_sources,
+)
 from kilin.tools._shared.terms import (
     CATEGORIES_REPLY_TOKENS,
     TERMS_REPLY_TOKENS,
@@ -220,12 +241,12 @@ class MentionScan:
     whole_words: bool
 
     def counts(self) -> dict[Path, int]:
-        """Return mentions per file, in index order, files with any.
+        """Count the mentions of each file.
 
         Returns
         -------
         dict[Path, int]
-            mentions per file, in index order, files with any.
+            Number per file, in index order, for files with a mention.
 
         """
 
@@ -236,12 +257,12 @@ class MentionScan:
         return totals
 
     def term_counts(self) -> dict[str, int]:
-        """Return mentions per term, in the order the terms were given.
+        """Count the mentions of each term.
 
         Returns
         -------
         dict[str, int]
-            mentions per term, in the order the terms were given.
+            Number per term, in the order of ``terms``; zero without any.
 
         """
 
@@ -269,7 +290,7 @@ class MentionCollection:
     reply: str
         The router model's extraction reply (it may also carry
         categories).
-    services: ToolSourceServices | None
+    services: ToolSourceServices
         Bound source view for validation before publishing results.
 
     """
@@ -279,7 +300,7 @@ class MentionCollection:
     unsearchable: tuple[Path, ...]
     summary: dict[str, object]
     reply: str
-    services: ToolSourceServices | None = None
+    services: ToolSourceServices
 
 
 def collect_mentions(
@@ -313,12 +334,16 @@ def collect_mentions(
 
     Notes
     -----
-    One router-model call names the terms and any one document to
-    search. Quoted terms take precedence, and a term or document phrase is
-    used only when it occurs in the user's words. The scope is the files
-    the question names; otherwise the file that dominates a search for the
-    document phrase; otherwise every indexed file. A term that names a
-    file in the question becomes the scope when other terms remain.
+    The documents that the question names are resolved first; without any,
+    or if it needs others too, every file is scanned, the named ones first.
+    A question about a document that cannot be identified gets an answer
+    saying so, not a scan of all files.
+
+    A router-model call names the terms, and a second one looks in the
+    earlier questions when the question itself has none. Quoted terms take
+    precedence, and a term counts only when it occurs in the user's words.
+    A term that is the name of a chosen file is left out when others
+    remain.
 
     """
 
@@ -420,7 +445,8 @@ def collect_mentions(
     context.progress(
         f"Scanning {scope[0].name} for {listed}"
         if len(scope) == 1
-        else f"Scanning {len(scope) or len(indexed)} files for {listed}"
+        else f"Scanning {number_of(len(scope) or len(indexed), 'file')} "
+        f"for {listed}"
     )
     with trace.span(
         "tool.scan",
@@ -627,7 +653,7 @@ def mention_snippet(mention: Mention, width: int = 60) -> str:
     found = " ".join(mention.text.split())
     text = f"{left}{before}{gap_before}**{found}**{gap_after}{after}{right}"
 
-    # Plain text: brackets would look like citations in the answer.
+    # Brackets would look like citations in the answer.
     return text.replace("[", "(").replace("]", ")")
 
 
@@ -660,19 +686,19 @@ def _ask_terms(context: ToolContext, text: str, categories: bool) -> str:
 
 
 def _names_file(term: str, path: Path) -> bool:
-    """Whether a term is the file's name, with or without its suffix.
+    """Whether a term is the name of a file.
 
     Parameters
     ----------
     term: str
-        Term to compare with the filename and stem.
+        A term of the question.
     path: Path
-        Path to the target file or directory.
+        A source file.
 
     Returns
     -------
     bool
-        True when a term is the file's name, with or without its suffix.
+        True for the file's name, with or without its suffix, in any case.
 
     """
 
@@ -812,19 +838,18 @@ def _units(chunks: Iterable[Chunk]) -> list[_Unit]:
 
 
 def _position(item: tuple[int, int, Mention]) -> tuple[int, int]:
-    """Sort key: start in the unit, then term order (never the mention).
+    """Return the sort key of a found mention.
 
     Parameters
     ----------
     item: tuple[int, int, Mention]
-        Item to inspect or convert.
+        Start in the unit, order of the term, and the mention.
 
     Returns
     -------
     tuple[int, int]
-        Start offset and term-order index for sorting mentions.
+        The first two; mentions themselves have no order.
 
     """
 
     return item[0], item[1]
-

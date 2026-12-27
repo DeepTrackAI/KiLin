@@ -1,4 +1,4 @@
-"""Write report sections from recorded replies of the report system tests.
+"""Write report sections from recorded replies of Qwen3-8B.
 
 Run the real section writer on a shipped template with a fake model. No
 model, PDF renderer or network is needed.
@@ -11,14 +11,14 @@ model, PDF renderer or network is needed.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
 from kilin.tools._shared.report_numbers import DocumentNumbers
 from kilin.tools.generate_paper_summary import tool
+from tests.kilin.tools._shared._support import tool_context
 
-# 120 Q5: "Write a report of study_a.txt using the experimental_protocol
+# Asked for: "Write a report of study_a.txt using the experimental_protocol
 # template. Use only its reported procedure, results and references, and
 # identify the study as synthetic."
 CONTROLS = (
@@ -86,7 +86,7 @@ class SectionFixture(unittest.TestCase):
             "experimental_protocol", tool.SHIPPED_TEMPLATES_DIR
         )
         section = next(s for s in template.sections if s.name == name)
-        context = SimpleNamespace(
+        context = tool_context(
             ask_model=Mock(side_effect=replies), progress=Mock(),
             instruct=lambda system: system,
         )
@@ -221,8 +221,8 @@ class TestSectionTooLong(SectionFixture):
 class TestUnknownNumbers(SectionFixture):
     """A section with numbers from elsewhere is sent for fixing."""
 
-    # 216 Q9, "Write a research briefing of study_plan.md.": the plan has no
-    # results, and the template asks for findings.
+    # "Write a research briefing of study_plan.md.": the plan has no results,
+    # and the template asks for findings.
     PLAN = (
         "Fluorescent polystyrene particles with a diameter of 200 nm are "
         "followed in three solutions: water, water with 20 % glycerol, and "
@@ -297,8 +297,8 @@ class TestUnknownNumbers(SectionFixture):
 class TestReportTooLong(unittest.TestCase):
     """Shortening the whole report keeps each section within its limits."""
 
-    # 120 Q8, a popular science summary limited to 700 words: the words of
-    # each sentence of its sections.
+    # A popular science summary limited to 700 words: the words of each
+    # sentence of its sections.
     RECORDED = {
         "Based on the study": (2, 3, 9),
         "The Puzzle": (18, 20, 16, 16, 21, 18),

@@ -34,7 +34,9 @@ from kilin.tools.find_passages import tool as passages_tool
 from kilin.tools.show_source import tool as source_tool
 from kilin.tools.reference_check import tool as reference_tool
 from kilin.tools.suggest_reference import tool as suggest_tool
-from tests.kilin.tools._shared._support import bind_sources, chunk
+from tests.kilin.tools._shared._support import (
+    bind_sources, chunk, tool_context,
+)
 from tests.kilin.tools.reference_check import _support as reference_fixture
 
 
@@ -50,7 +52,7 @@ def _failure():
 def _context(replies):
     """Construct the common plain-callable services for tool tests."""
 
-    return SimpleNamespace(
+    return tool_context(
         instruct=lambda system, **kwargs: system,
         ask_model=Mock(side_effect=replies), progress=Mock(), done=Mock(),
         trace=SimpleNamespace(emit=Mock(), include_content=True),
@@ -92,7 +94,7 @@ class TestIndependentRecovery(unittest.TestCase):
                         ("First evidence", "Second evidence",
                          "Third evidence")),
         ))
-        with patch.object(filtering, "_batches", return_value=[
+        with patch.object(filtering, "pack", return_value=[
             [(1, "First evidence")], [(2, "Second evidence")],
             [(3, "Third evidence")],
         ]):
@@ -192,7 +194,7 @@ class TestIndependentRecovery(unittest.TestCase):
                   chunk("2", "BRAPH was described in earlier work.", line=10)]
         scan = scan_mentions(pieces, ("BRAPH",))
         found = MentionCollection(scan, None, (), {"name": "batch_classify"},
-                                  "")
+                                  "", Mock())
         context = _context([
             _failure(),
             '[{"id": 2, "category": "citation", "reason": "Earlier work"}]',
@@ -245,7 +247,7 @@ class TestIndependentRecovery(unittest.TestCase):
                 patch.object(
                     passages_tool, "term_hits", return_value=([], [])
                 ),
-                patch.object(passages_tool, "_batches", side_effect=[
+                patch.object(passages_tool, "pack", side_effect=[
                     [[sentences[0]], [sentences[1]]], [],
                 ]),
                 patch.object(passages_tool, "confirm_plan",
@@ -333,7 +335,7 @@ class TestIndependentRecovery(unittest.TestCase):
             context.project_root = Path(directory)
             bind_sources(context)
             with patch.object(reference_tool, "choose_document",
-                              return_value=(Path("paper.md"), "named", False)):
+                              return_value=(Path("paper.md"), "named")):
                 # Without splitting sentences, so the replies map to the
                 # three claims in order.
                 result = reference_tool.run(

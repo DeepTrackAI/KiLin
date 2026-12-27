@@ -1,7 +1,7 @@
 """Keep independently completed report sections after model failures.
 
-Exercise real Markdown publication and existing validation, without a model,
-PDF renderer or network. A partial report never replaces a completed report.
+The report is really checked and saved, without a model, PDF renderer or
+network. A partial report never replaces a completed report.
 
 """
 
@@ -17,13 +17,13 @@ from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools._shared.document_notes import take_notes
-from kilin.tools._shared.outputs import save_output_file
 from kilin.tools._shared.group_reading import GroupReading
-from kilin.tools.generate_paper_summary import tool
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.outputs import save_output_file
+from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
 )
+from kilin.tools.generate_paper_summary import tool
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.generate_paper_summary import (
     _support as report_fixtures,
@@ -120,14 +120,14 @@ class TestReportRecovery(unittest.TestCase):
         self.assertIn("Not completed:", text)
 
     def test_part_at_the_output_limit_does_not_make_a_partial_report(self):
-        """Complete 120 Q8's kind of report from the halves of a part."""
+        """Complete the report from the halves of a part."""
 
         passages = [chunk("1", "First observation."),
                     chunk("2", "Second observation.", line=10)]
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
                 Path("paper.md"), tuple(passages), (Path("paper.md"),),
-                (), "named", False,
+                (), "named",
             ),
         ))
         self.stack.enter_context(patch.object(
@@ -153,7 +153,7 @@ class TestReportRecovery(unittest.TestCase):
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
             Path("paper.md"), tuple(passages), (Path("paper.md"),),
-            (), "named", False,
+            (), "named",
         )))
         self.stack.enter_context(patch.object(
             GroupReading, "parts", return_value=[[0], [1]]

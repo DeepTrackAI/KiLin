@@ -3,48 +3,48 @@
   "settings": {
     "template": {
       "title": "Project report template",
-      "summary": "Chooses the project template the report uses.",
-      "description": "A project template's file name in the project's templates folder, without .md; choose uses the one the question names, the project's only one, or asks which."
+      "summary": "Chooses the template of a project report.",
+      "description": "A file name in the project's templates folder, without .md. With choose, the tool takes the template that the question names, or the only one, and asks otherwise."
     },
     "document_tokens": {
       "title": "Text read per document",
       "summary": "Sets how much of each document is read.",
-      "description": "Approximate aggregate excerpt token budget per logical group, including the anchor card, opening passages and permitted related evidence."
+      "description": "An estimate, in tokens: one limit for the source card, the opening and the most relevant passages of a document, with its linked files."
     },
     "max_documents": {
       "title": "Most documents",
       "summary": "Caps the number of documents one report reads.",
-      "description": "Caps independent logical anchors in path order, not physical member files."
+      "description": "Documents are taken in the order of their paths, and linked files do not count. The report names the documents left out."
     },
     "repair_attempts": {
       "title": "Report repairs",
-      "summary": "Sets the number of targeted rewrites per headline or section.",
-      "description": "A headline outside its character limit or a section outside its word or item limits or citing documents wrongly is rewritten up to this many times; the report's Check list notes what is still wrong."
+      "summary": "Caps how often the headline or a section is rewritten.",
+      "description": "The model rewrites a headline or a section that is too short or too long, or that cites documents wrongly. The report's Check list notes what is still wrong."
     },
     "confirmation": {
-      "title": "Confirm large reports",
-      "summary": "Controls when the tool asks before reading many documents.",
-      "description": "With when_large, a report needing more model calls than the large-report limit shows an estimated time and offers a shorter reading or cancelling first."
+      "title": "Confirmation policy",
+      "summary": "Controls when the tool shows its plan and asks before it runs.",
+      "description": "always asks each time, never does not ask, and when_large asks for plans above the large workload threshold. The question gives the expected time and offers the full run, a quick version or cancelling."
     },
     "large_batches": {
-      "title": "Large-report limit",
-      "summary": "Sets how many model calls make a report large.",
-      "description": "A report above this number of model calls (one per document and one per section) asks for confirmation when confirmation is when_large."
+      "title": "Large workload threshold",
+      "summary": "Sets how many model calls may be made without asking first.",
+      "description": "Used with the confirmation policy when_large: a plan with more model calls is shown before it runs."
     },
     "target_roles": {
       "title": "Target roles",
-      "summary": "Restricts eligible document anchors.",
-      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+      "summary": "Restricts which files can be the document.",
+      "description": "Role identifiers of the project. Only a file with one of these roles is taken as the document. Empty permits all roles."
     },
     "evidence_roles": {
       "title": "Related evidence roles",
-      "summary": "Restricts supporting member roles.",
-      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+      "summary": "Restricts which files linked to the document are read.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "related_evidence": {
       "title": "Related evidence",
-      "summary": "Selects relationships for group reading.",
-      "description": "Accepted relation identifiers. Empty reads only each anchor; enabled members share its aggregate reading budget."
+      "summary": "Selects the linked files that are read with the document.",
+      "description": "Relation identifiers of the project, such as supplement_to. Files linked to the document in this way are read too. Empty reads only the document."
     }
   }
 }

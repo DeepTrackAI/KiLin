@@ -1,0 +1,101 @@
+"""Test reference lists read from the PDF file itself.
+
+Check the order of columns, and that other files use their passages.
+
+"""
+
+# pylint: disable=C0115:missing-class-docstring
+# pylint: disable=C0116:missing-function-docstring
+# pylint: disable=C0103:invalid-name
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+import unittest
+
+import kilin
+from kilin.tools._shared.references import (
+    joined_text,
+    numbered_reference_entries,
+    pdf_text,
+    reference_entries,
+    reference_lists,
+)
+from tests.kilin.tools._shared._references_support import (
+    LAYOUT,
+    NUMBERED,
+    PAPER_FIXTURES,
+)
+from tests.kilin.tools._shared._support import chunk
+
+
+class TestPdfText(unittest.TestCase):
+    """Read PDF pages in column order."""
+
+    def test_two_column_reference_list_in_order(self) -> None:
+        file = PAPER_FIXTURES / "mijalkov25computational.pdf"
+        text = pdf_text(file)
+        self.assertIn("\f", text)
+        # Extracted text interleaves references 1-4 and 23-28; read in
+        # column order, the 96 printed numbers come out 1, 2, ..., 96.
+        entries = numbered_reference_entries((), LAYOUT, file)
+        self.assertEqual([e.number for e in entries], list(range(1, 97)))
+        self.assertTrue(all(e.printed for e in entries))
+        self.assertTrue(entries[26].text.startswith("LeCun, Y."))
+
+    def test_column_order_matches_indexed_native_page_content(self) -> None:
+        from kilin.sources._extraction import PdfPageExtraction
+        from kilin.sources.extensions.sources_pdf import read_source_file
+
+        file = PAPER_FIXTURES / "mijalkov25computational.pdf"
+        source = read_source_file(file, Path(file.name))
+        source = replace(source, pdf_pages=tuple(
+            PdfPageExtraction(page, "native")
+            for page in range(1, len(source.text.split("\f")) + 1)
+        ))
+        passages = kilin.chunk_source_units(
+            kilin.extract_source_units([source]),
+            count_tokens=lambda text: len(text.split()),
+            target_tokens=250, max_tokens=350, overlap_tokens=40,
+        )
+        found = reference_lists(
+            passages, LAYOUT, file, cached_pdf=source,
+        )
+        self.assertEqual(len(found), 1)
+        self.assertEqual([e.number for e in found[0].entries],
+                         list(range(1, 97)))
+        self.assertTrue(found[0].entries[26].text.startswith("LeCun, Y."))
+        self.assertTrue(all(c.pdf_extraction is not None
+                            for c in found[0].body))
+        self.assertNotIn("References\n", joined_text(found[0].body))
+
+    def test_other_committed_pdf_reference_lists(self) -> None:
+        papers = (
+            ("mijalkov17braph.pdf", 56, "Sporns O."),
+            ("tiunn26braph2.pdf", 25, "Seguin C"),
+        )
+        for name, count, first_author in papers:
+            with self.subTest(name=name):
+                entries = numbered_reference_entries(
+                    (), LAYOUT, PAPER_FIXTURES / name
+                )
+                self.assertEqual(
+                    [entry.number for entry in entries],
+                    list(range(1, count + 1)),
+                )
+                self.assertTrue(all(entry.printed for entry in entries))
+                self.assertTrue(entries[0].text.startswith(first_author))
+
+    def test_other_files_use_the_passages(self) -> None:
+        self.assertEqual(pdf_text(Path("notes.md")), "")
+        self.assertEqual(pdf_text(Path("missing.pdf")), "")
+        passages = (chunk("a", NUMBERED),)
+        self.assertEqual(
+            reference_entries(passages, LAYOUT, Path("missing.pdf")),
+            reference_entries(passages, LAYOUT),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

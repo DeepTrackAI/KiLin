@@ -5,19 +5,14 @@ project type names a tool (``"tool": {"name": "scan_and_list", ...}``); the
 name must be in ``registered_tools()``, and the tool's own
 ``parse_settings`` checks the rest. Configuration never imports arbitrary
 Python paths, so a project type file can choose among these tools but
-cannot add code.
-The registry is constructed on first access, not during module import.
-A tool may also declare resources to install in newly created projects;
-the core resolves and copies them, not the GUI.
+cannot add code. The registry is constructed on first access, not during
+module import.
 
 Each distributed or user tool exposes a ``PLUGIN`` descriptor with
 its own settings parser and runner (see ``kilin.tools._contract``).
-Discovery binds the descriptor to the package actually loaded. A tool
-marked ``follows_up`` works on an earlier answer, so routing excludes its
-intents when no eligible turn exists, and otherwise relates the question
-to an earlier turn even when the router named none. A tool with only
-``follows_up_when`` remains available for first questions and relates to
-an earlier turn, if available, for the questions its predicate accepts.
+Discovery binds the descriptor to the package actually loaded. What a
+descriptor can declare besides, such as ``follows_up`` or
+``workspace_resources``, is described with ``Tool``; the core acts on it.
 
 Key Features
 ------------
@@ -85,8 +80,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from dataclasses import replace
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from importlib import import_module
 import json
 from pathlib import Path
@@ -100,10 +94,9 @@ from kilin.plugins._discovery import (
     ToolPluginInfo, _check_defaults, _check_package, _discard_user_package,
     _load_user_package, _package_digest,
 )
-from kilin.plugins._versioning import _require_semver
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.plugins._versioning import _require_semver
 from kilin.sources._extraction import _encode_passage_metadata
-from kilin.tools._defaults import load_tool_defaults, require_section
 from kilin.tools._contract import (
     PLUGIN_API_VERSION,
     Tool,
@@ -113,6 +106,7 @@ from kilin.tools._contract import (
     ToolResult,
     ToolUse,
 )
+from kilin.tools._defaults import load_tool_defaults, require_section
 
 __all__ = [
     "registered_tools",
@@ -155,6 +149,8 @@ TOOL_SUGGEST_REFERENCE: Final[ToolName] = "suggest_reference"
 TOOL_WRITING_CHECK: Final[ToolName] = "writing_check"
 TOOL_PROJECT_SUMMARY: Final[ToolName] = "project_summary"
 TOOL_ASSISTANT_GUIDE: Final[ToolName] = "assistant_guide"
+# Order of the bundled tools wherever they are listed. A package that is
+# missing here is registered all the same, after these.
 _BUILTIN_TOOL_ORDER: Final[tuple[ToolName, ...]] = (
     TOOL_PROJECT_INVENTORY,
     TOOL_SCAN_AND_LIST,
@@ -171,27 +167,6 @@ _BUILTIN_TOOL_ORDER: Final[tuple[ToolName, ...]] = (
     TOOL_WRITING_CHECK,
     TOOL_PROJECT_SUMMARY,
     TOOL_ASSISTANT_GUIDE,
-)
-
-
-# Define registry iteration order separately from chooser order. Neither
-# preference list controls which packages are discovered.
-_BUILTIN_REGISTRY_ORDER: Final[tuple[ToolName, ...]] = (
-    TOOL_PROJECT_INVENTORY,
-    TOOL_SCAN_AND_LIST,
-    TOOL_BATCH_CLASSIFY,
-    TOOL_BATCH_REVIEW,
-    TOOL_FILTER_RESULTS,
-    TOOL_FIND_FACT,
-    TOOL_FIND_PASSAGES,
-    TOOL_PAPER_OVERVIEW,
-    TOOL_REFERENCE_CHECK,
-    TOOL_SUGGEST_REFERENCE,
-    TOOL_WRITING_CHECK,
-    TOOL_ASSISTANT_GUIDE,
-    TOOL_SHOW_SOURCE,
-    TOOL_GENERATE_PAPER_SUMMARY,
-    TOOL_PROJECT_SUMMARY,
 )
 
 
@@ -300,6 +275,12 @@ def _parse_settings(tool: Tool, data: dict, where: str) -> object:
     object
         Settings dataclass with JSON-compatible fields.
 
+    Raises
+    ------
+    ValueError
+        If the parser refuses the settings, attempts to exit, or returns
+        anything else than a dataclass of JSON values.
+
     """
 
     try:
@@ -326,6 +307,13 @@ def _check_json(value: object) -> None:
     ----------
     value: object
         Settings or result payload to validate.
+
+    Raises
+    ------
+    TypeError
+        If a value has no JSON form.
+    ValueError
+        If the key of an object is not a string, or a number is not finite.
 
     """
 
@@ -497,7 +485,15 @@ def _discover_user_tools(
 
 
 def _tool_plugin_infos() -> tuple[ToolPluginInfo, ...]:
-    """Inspect registered and rejected tool candidates without reimporting."""
+    """Return what is known of every tool package, without importing again.
+
+    Returns
+    -------
+    tuple[ToolPluginInfo, ...]
+        The registered packages in the order of the registry, then the
+        user's packages that could not be registered, with the reason.
+
+    """
 
     entries = _tool_registry()
     return tuple(
@@ -531,8 +527,8 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
     Returns
     -------
     dict[ToolName, Tool]
-        Tool definitions in their established registration order, followed
-        by newly distributed and then user packages in alphabetical order.
+        Bundled tools in their fixed order, then other bundled packages and
+        the packages of the user, each group in alphabetical order.
 
     Raises
     ------
@@ -548,11 +544,9 @@ def _build_tool_registry() -> dict[ToolName, Tool]:
         name = directory.name
         if name.startswith("_") or not (directory / "__init__.py").is_file():
             continue
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError(f"Invalid bundled tool package: {name!r}.")
         module = import_module(f"kilin.tools.{name}")
         entries[name] = _register_tool(module, directory)
-    order = (*_BUILTIN_REGISTRY_ORDER, *entries)
+    order = (*_BUILTIN_TOOL_ORDER, *entries)
     entries = {name: entries[name] for name in order if name in entries}
     _rejected_tools = _discover_user_tools(
         entries, root / "tools",
@@ -599,7 +593,7 @@ def registered_tools() -> Mapping[ToolName, Tool]:
     Returns
     -------
     Mapping[ToolName, Tool]
-        Registered tools in their established registration order.
+        Registered tools, in the order of ``tool_choices()``.
 
     """
 
@@ -607,19 +601,17 @@ def registered_tools() -> Mapping[ToolName, Tool]:
 
 
 def tool_choices() -> tuple[ToolName, ...]:
-    """Return the available tool identifiers in their established order.
+    """Return the names of the registered tools.
 
     Returns
     -------
     tuple[ToolName, ...]
-        Registered identifiers, with the original bundled ordering.
+        The bundled tools in their fixed order, then those of the user in
+        alphabetical order.
 
     """
 
-    entries = _tool_registry()
-    return tuple(name for name in _BUILTIN_TOOL_ORDER if name in entries) + (
-        tuple(name for name in entries if name not in _BUILTIN_TOOL_ORDER)
-    )
+    return tuple(_tool_registry())
 
 
 def parse_tool(where: str, data: object) -> ToolUse:
@@ -682,6 +674,18 @@ def run_tool(
         The tool's answer, evidence, and summary. Extraction metadata in
         evidence is encoded by the source layer for JSON transport.
 
+    Raises
+    ------
+    RuntimeError
+        If the tool attempts to exit.
+    ValueError
+        If the tool does not return a ``ToolResult``, or one of its fields
+        has a wrong type or no JSON form.
+
+    Notes
+    -----
+    Errors of the tool itself reach the caller unchanged.
+
     """
 
     tool = _tool_registry()[use.name]
@@ -703,7 +707,7 @@ def run_tool(
         raise ValueError(f"Tool {use.name!r} returned an invalid ToolResult.")
     try:
         # Only the source layer knows how to encode extraction metadata.
-        # Validate its projection, retaining the existing Path contract.
+        # The encoded item is checked; its path stays a pathlib path.
         evidence = []
         for item in result.evidence:
             if not isinstance(item.get("path"), Path):

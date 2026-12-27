@@ -27,22 +27,23 @@ from typing import Final
 __all__ = [
     "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING", "AMBIGUOUS_NAME",
     "AND_NAMED", "CANCELLED", "CONTENT_LIMITED", "DESCRIBED",
-    "DISCUSSED_EARLIER", "FEWER_SOURCES", "FOR_EXAMPLE", "GROUPS_INCOMPLETE",
-    "GUESSED", "INCOMPLETE", "INCOMPLETE_ITEMS", "INVALID_PATH", "MAIN_READ",
-    "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
-    "NAME_ONE_LIKE", "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE",
-    "NOT_COMPLETED", "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE",
-    "NOT_SELECTED", "NO_ANSWER", "NO_DOCUMENT", "NO_DOCUMENTS",
+    "DISCUSSED_EARLIER", "FEWER_SOURCES", "FILE_UNAVAILABLE", "FOR_EXAMPLE",
+    "GROUPS_INCOMPLETE", "INCOMPLETE", "INCOMPLETE_ITEMS", "INVALID_PATH",
+    "LINKED_FILE", "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS",
+    "NAME_ONE", "NAME_ONE_LIKE", "NONE_CHOSEN", "NOTHING_TO_REVISE",
+    "NOT_A_CHOICE", "NOT_COMPLETED", "NOT_ELIGIBLE", "NOT_LINKED",
+    "NOT_READABLE", "NOT_SELECTED", "NO_ANSWER", "NO_DOCUMENT", "NO_DOCUMENTS",
     "NO_DOCUMENTS_THERE", "NO_EARLIER_DOCUMENT", "NO_EVIDENCE",
     "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES", "NO_NUMBERS", "NO_PAPER",
     "NO_PASSAGES", "NO_REFERENCES", "NO_RESULT", "NO_SOURCES_THERE", "NO_TEXT",
     "NO_TEXT_THERE", "NO_USABLE_NOTES", "NO_WORDS", "OTHER_NUMBER",
-    "OUTSIDE_SOURCES", "PARTS_OMITTED", "POSSIBLE_FILES", "READING_COVERAGE",
-    "READING_FAILED", "READING_PART", "RELATED_READ", "REPEATED",
-    "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
-    "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
-    "THINKING_KEPT", "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT",
-    "UNKNOWN_SOURCE", "WITHOUT_TEXT",
+    "OUTSIDE_SOURCES", "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ",
+    "POSSIBLE_FILES", "READING_COVERAGE", "READING_FAILED", "READING_PART",
+    "REPEATED", "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE",
+    "SEVERAL_DOCUMENTS", "SEVERAL_FILES", "SOURCES_INCOMPLETE",
+    "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT", "TOO_LONG",
+    "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WHY_UNAVAILABLE",
+    "WITHOUT_TEXT",
 ]
 
 # When a question does not tell which documents it means: first the reason,
@@ -83,32 +84,31 @@ NAME_ONE_LIKE: Final[str] = (
 )
 FOR_EXAMPLE: Final[str] = "For example: {example}."
 NO_DOCUMENTS: Final[str] = (
-    "The project has no eligible indexed document to select."
+    "The project has no document with text to choose from."
 )
-NOT_A_CHOICE: Final[str] = "The named file is not an eligible document."
-NO_PAPER: Final[str] = "A bibliography is not an independent paper."
-# Below an answer about a document that KíLín chose.
-GUESSED: Final[str] = (
-    "This is about {name}; name the paper if you meant another one."
-)
+NOT_A_CHOICE: Final[str] = "The named file cannot be used for this request."
+NO_PAPER: Final[str] = "The named file is a list of references, not a paper."
 
 # When a tool finds nothing to read in the documents that the question
 # means, or the user stops it.
 NO_DOCUMENTS_THERE: Final[str] = (
-    "The requested scope has no eligible indexed documents."
+    "The documents for this question have no text that can be searched."
 )
-NO_USABLE_NOTES: Final[str] = "No usable notes are available to answer."
+NO_USABLE_NOTES: Final[str] = (
+    "The model wrote no notes that can be used, so there is no answer."
+)
 CANCELLED: Final[str] = "Cancelled; no model calls were made."
 NO_SOURCES_THERE: Final[str] = (
-    "The requested scope has no eligible sources to scan."
+    "There are no files to search for this question."
 )
 NO_TEXT_THERE: Final[str] = (
-    "The requested scope has no searchable indexed text; the presence or "
-    "absence of the terms cannot be established."
+    "The files for this question have no text that can be searched, so KíLín "
+    "cannot tell whether the words are in them."
 )
-NO_PASSAGES: Final[str] = "No indexed passages to read."
-# They are too long for the reading limit.
-NO_FITTING_PASSAGES: Final[str] = "No fitting indexed passages to read."
+NO_PASSAGES: Final[str] = "The document has no text that can be read."
+NO_FITTING_PASSAGES: Final[str] = (
+    "Every passage is longer than the reading limit, so nothing was read."
+)
 # Behind an answer: files that a tool could not read.
 NOT_READABLE: Final[str] = "No searchable text: {names}."
 
@@ -135,9 +135,10 @@ NOT_LINKED: Final[str] = "{name} (not linked)"
 
 # When the evidence does not cover what was asked for.
 NO_EVIDENCE: Final[str] = (
-    "The requested documents have no current searchable evidence for this "
-    "operation. Their contents cannot be assessed. Refresh or re-select the "
-    "sources."
+    "No usable text was found in the requested documents, so this question "
+    "cannot be answered from them. For example, a file is a scan without "
+    "text, or it has changed. Please ask for a new search of the files, or "
+    "choose other documents."
 )
 NO_REFERENCES: Final[str] = (
     "The passages cited before cannot be used for this answer, for example "
@@ -172,16 +173,21 @@ CONTENT_LIMITED: Final[str] = (
 )
 
 # How much a tool has read of a document and its supplements.
-READING_COVERAGE: Final[str] = (
-    "Reading coverage: {details}. Unread or unavailable material is not "
-    "negative evidence."
+READING_COVERAGE: Final[str] = "Reading coverage: {details}."
+# Behind it, if only a part was read.
+PARTS_UNREAD: Final[str] = (
+    "What is missing here can still be in a part that was not read."
 )
-MAIN_READ: Final[str] = (
-    "{path} (anchor): {read}/{passages} indexed passages read"
-)
-RELATED_READ: Final[str] = (
-    "{path} (related source): {read}/{passages} indexed passages read"
-)
+PASSAGES_READ: Final[str] = "{path}: {read} of {passages} passages read"
+FILE_UNAVAILABLE: Final[str] = "{path}: {why}"
+# In place of the path of a supplement.
+LINKED_FILE: Final[str] = "{path} (linked file)"
+# Why nothing of a file could be read.
+WHY_UNAVAILABLE: Final[dict[str, str]] = {
+    "unselected": "not selected",
+    "unresolved": "not found",
+    "unindexed": "no searchable text",
+}
 
 # Above a list of what a tool could not do, each with one of the reasons
 # below.

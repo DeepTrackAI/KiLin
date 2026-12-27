@@ -260,8 +260,6 @@ class AuthorYearMarker:
         The marker as printed.
     works: tuple[CitedWork, ...]
         The works it cites, in order.
-    narrative: bool
-        True for "Smith et al. (2020)", False for "(Smith et al., 2020)".
 
     """
 
@@ -269,7 +267,6 @@ class AuthorYearMarker:
     end: int
     text: str
     works: tuple[CitedWork, ...]
-    narrative: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -441,7 +438,7 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
         if works:
             start = match.end("authors") - len(authors)
             found.append(AuthorYearMarker(
-                start, match.end(), text[start:match.end()], works, True
+                start, match.end(), text[start:match.end()], works
             ))
     taken = [(marker.start, marker.end) for marker in found]
     for match in _NARRATIVE.finditer(text):
@@ -461,7 +458,7 @@ def find_markers(text: str) -> list[AuthorYearMarker]:
                 authors
             )
             found.append(AuthorYearMarker(
-                start, match.end(), text[start:match.end()], works, True
+                start, match.end(), text[start:match.end()], works
             ))
     taken = [(marker.start, marker.end) for marker in found]
     for match in _PARENTHESES.finditer(text):

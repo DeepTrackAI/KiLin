@@ -6,8 +6,8 @@ from its source file into:
 
 1. **Sections**: each heading with its level, its number ("2.3", from
    standard LaTeX counters or a numbered Markdown title) and its line
-   range,
-   subsections included. A LaTeX ``abstract`` environment is a section.
+   range, subsections included. A LaTeX ``abstract`` environment is a
+   section.
 2. **Paragraphs**: runs of prose lines, with their source text, their
    readable text (``_shared.latex_text`` for LaTeX; Markdown links and
    emphasis reduced to words), their line range, and their position in
@@ -74,9 +74,9 @@ from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
     LATEX_COMMENT,
     NOT_CITING,
+    own_commands,
     readable_latex,
 )
-
 from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
@@ -86,10 +86,9 @@ __all__ = [
     "read_document",
 ]
 
-# File types read as LaTeX, Markdown, or plain text.
+# File types read as LaTeX and as Markdown. All others are plain text.
 LATEX_SUFFIXES: Final[frozenset[str]] = frozenset({".tex"})
 MARKDOWN_SUFFIXES: Final[frozenset[str]] = frozenset({".md", ".markdown"})
-TEXT_SUFFIXES: Final[frozenset[str]] = frozenset({".txt"})
 
 # LaTeX environments whose content is not prose to check.
 _SKIPPED: Final[frozenset[str]] = frozenset({
@@ -127,14 +126,12 @@ _LINE_URL: Final[re.Pattern[str]] = re.compile(r"(?:https?://|www\.)\S*$")
 _HYPHENATED_WORD: Final[re.Pattern[str]] = re.compile(
     r"[^\W\d_]+-[^\W\d_]+"
 )
-# Skipped environments whose contents are literal text, so a "\\caption"
-# in them is not a caption; the caption command up to its argument's
-# opening brace; and a caption in text that is not LaTeX: a caption label
-# and number ("Fig. 1.", "Table 2:", "Supplementary Figure 3 |", not
-# "Fig. 1 shows ...").
+# Skipped environments with literal text: a "\\caption" in them is not a
+# caption.
 _LITERAL: Final[frozenset[str]] = frozenset({
     "verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment",
 })
+# The caption command up to the opening brace of its argument.
 _CAPTION_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"\\caption\*?\s*(?:\[[^\]]*\])?\s*\{"
 )
@@ -202,10 +199,10 @@ class Paragraph:
         Its readable text on one line: LaTeX reduced to what it prints,
         citations as "[cite]", Markdown links and emphasis as words.
     pdf_extraction: PdfPageExtraction | None
-        Original page metadata for an indexed PDF paragraph, if known.
+        The page of a PDF, and how its text was read; None otherwise.
     page_line_offset: int
-        Number of preceding lines in the review coordinate system; subtract
-        it to recover the original page-local line range.
+        Lines of the pages before, which the line numbers of a PDF count
+        too. Without them, the numbers are those of the page.
     caption: bool
         Whether it is a figure or table caption (a LaTeX ``\\caption``, or
         a paragraph starting "Fig. 1.", "Table 2:" in other files).
@@ -282,24 +279,24 @@ def read_document(path: Path, text: str) -> Document:
 
 
 def _read_pdf_document(source: SourceFile) -> Document:
-    """Read cached PDF pages without merging paragraphs across boundaries.
+    """Read a PDF into sections and paragraphs, page by page.
 
     Parameters
     ----------
     source: SourceFile
-        Verified cached text with physical page metadata.
+        The text of the PDF as it was indexed, with its pages.
 
     Returns
     -------
     Document
-        Paragraphs with continuous review line numbers and independent
-        page-local evidence coordinates.
+        Paragraphs that never go over the end of a page. Their line numbers
+        count through all pages.
 
     Notes
     -----
-    Each page separator counts as one review line. Follow-up line numbers
-    remain unique throughout the document, even across blank pages. The
-    actual evidence never uses these synthetic continuous coordinates.
+    The end of a page counts as one line, so that each line of the document
+    has its own number, and "rephrase line 75" means one place. Evidence
+    names the page and the line on it instead (``page_line_offset``).
 
     """
 
@@ -526,6 +523,7 @@ def _latex(
 
     """
 
+    commands = own_commands(text)
     first, last, headings = latex_headings(text)
     marks = [
         (heading.line, heading.level, heading.title, heading.number)
@@ -547,7 +545,9 @@ def _latex(
                 name == skipped for name in _END.findall(code)
             ):
                 skipped = None
-            prose[number] = _latex_line(part).strip() if part else ""
+            prose[number] = (
+                _latex_line(part, commands).strip() if part else ""
+            )
             if prose[number]:
                 captions.add(number)
             continue
@@ -576,12 +576,14 @@ def _latex(
             prose[number] = ""
             continue
         if _SECTIONING.match(code) or _ITEM.match(code):
-            readable = "" if _SECTIONING.match(code) else _latex_line(code)
+            readable = (
+                "" if _SECTIONING.match(code) else _latex_line(code, commands)
+            )
             prose[number] = ""
             if readable.strip():
                 prose[number] = "\0" + readable.strip()
             continue
-        prose[number] = _latex_line(code)
+        prose[number] = _latex_line(code, commands)
     marks.sort()
     return _sections(marks, last), prose, frozenset(captions)
 
@@ -628,13 +630,15 @@ def _caption_part(code: str, depth: int) -> tuple[str, int]:
     return code[start:], depth
 
 
-def _latex_line(line: str) -> str:
+def _latex_line(line: str, commands: dict[str, str]) -> str:
     """Return one LaTeX line as readable text, citations as "[cite]".
 
     Parameters
     ----------
     line: str
         One line.
+    commands: dict[str, str]
+        The commands that the file defines (``own_commands``).
 
     Returns
     -------
@@ -666,7 +670,7 @@ def _latex_line(line: str) -> str:
             return "[author]" if "author" in name else "[year]"
         return "[cite]"
 
-    return readable_latex(line, cite)
+    return readable_latex(line, cite, commands)
 
 
 def _markdown(lines: list[str]) -> tuple[list[Section], dict[int, str]]:

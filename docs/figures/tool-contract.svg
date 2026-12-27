@@ -1,33 +1,96 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="825" viewBox="0 0 1280 825" role="img" aria-labelledby="figure-title figure-description">
-<title id="figure-title">Registered tool execution contract</title>
-<desc id="figure-description">A validated project type provides an intent with a tool identifier. KíLín resolves it through the distribution and user tool registry, passes a ToolRequest and host-provided ToolContext, and receives a ToolResult. Output and evidence join the normal turn checkpoint.</desc>
-
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="716" viewBox="0 0 1280 716" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">How an intent runs a tool</title>
+<desc id="figure-description">An intent of a project type names a tool and its settings. The registry finds the tool and checks the settings. The run function of the tool gets a ToolRequest with the question and a ToolContext with the services of KíLín. Asking the user and writing a PDF are optional services. The tool chooses the documents, shows its plan, reads and asks the models, checks the replies and puts the answer together. It returns a ToolResult with the answer, the evidence and a summary. KíLín checks the citations and saves the turn.</desc>
 <defs>
-  <marker id="arrow-gray" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#64748B" stroke-width="1.4" stroke-linecap="round"/></marker>
   <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
   <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
   <marker id="arrow-amber" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#D97706" stroke-width="1.4" stroke-linecap="round"/></marker>
-  <marker id="arrow-rose" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#E11D48" stroke-width="1.4" stroke-linecap="round"/></marker>
 </defs>
 <style>
   text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .file { font-size: 15px; fill: #475569; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
 </style>
-
-<rect x="0" y="0" width="1280" height="825" fill="#FFFFFF"/>
-<rect x="0" y="0" width="1280" height="9" fill="#4F46E5"/>
-<text x="45" y="43" font-family="Inter, Arial, sans-serif" font-size="29" font-weight="750" fill="#0F172A">Registered tool execution contract</text>
-<text x="46" y="74" font-family="Inter, Arial, sans-serif" font-size="16" fill="#64748B">Validated project intent selects one registered distribution or user package</text>
-<line x1="43" y1="91" x2="1237" y2="91" stroke="#E2E8F0" stroke-width="1.5"/>
-
-
-<polyline points="301,220 351,220" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/><polyline points="607,220 658,220" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/><polyline points="959,220 1003,220" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/><polyline points="1117,283 1117,352 562,352 562,428" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/><polyline points="738,497 795,497" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/><polyline points="187,428 187,359 803,359 803,297" fill="none" stroke="#D97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#arrow-amber)"/>
-<rect id="intent" x="44" y="157" width="257" height="126" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="44" y="157" width="6" height="126" rx="3" fill="#D97706"/><text x="64" y="184" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="64" dy="0">ProjectType.Intent</tspan></text><text x="64" y="210" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="64" dy="0">Declarative project JSON</tspan><tspan x="64" dy="21">Validated tool identifier</tspan><tspan x="64" dy="21">Retrieval/history policy</tspan></text><rect id="tool-registry" x="352" y="157" width="255" height="126" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="352" y="157" width="6" height="126" rx="3" fill="#4F46E5"/><text x="372" y="184" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="372" dy="0">Runtime registry</tspan></text><text x="372" y="210" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="372" dy="0">tools/_registry.py</tspan><tspan x="372" dy="21">Resolve registered tool</tspan><tspan x="372" dy="21">Distribution + user tools</tspan></text><rect id="tool-context" x="659" y="141" width="300" height="156" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="659" y="141" width="6" height="156" rx="3" fill="#4F46E5"/><text x="679" y="168" fill="#0F172A" font-size="17" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="679" dy="0">ToolRequest + ToolContext</tspan></text><text x="679" y="194" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="679" dy="0">Request: question, text, history</tspan><tspan x="679" dy="21">Context: models, files, callbacks</tspan><tspan x="679" dy="21">Validated settings + host services</tspan></text><rect id="tool-package" x="1004" y="157" width="230" height="126" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="1004" y="157" width="6" height="126" rx="3" fill="#4F46E5"/><text x="1024" y="184" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="1024" dy="0">Tool package</tspan></text><text x="1024" y="210" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="1024" dy="0">PLUGIN descriptor + runner</tspan><tspan x="1024" dy="21">Defaults + resources</tspan><tspan x="1024" dy="21">Package-local code</tspan></text><rect id="tool-result" x="386" y="429" width="352" height="137" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="386" y="429" width="6" height="137" rx="3" fill="#059669"/><text x="406" y="456" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="406" dy="0">ToolResult</tspan></text><text x="406" y="482" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="406" dy="0">Answer, evidence, summary metadata</tspan><tspan x="406" dy="21">streamed flag prevents double output</tspan><tspan x="406" dy="21">JSON-compatible metadata</tspan></text><rect id="tool-answer" x="796" y="429" width="345" height="137" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="796" y="429" width="6" height="137" rx="3" fill="#059669"/><text x="816" y="456" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="816" dy="0">RAGSession / answer turn</tspan></text><text x="816" y="482" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="816" dy="0">Deterministic citation-ID check</tspan><tspan x="816" dy="21">Conversation checkpoint</tspan><tspan x="816" dy="21">GUI receives saved result</tspan></text><rect id="tool-options" x="45" y="429" width="282" height="137" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/><rect x="45" y="429" width="6" height="137" rx="3" fill="#D97706"/><text x="65" y="456" fill="#0F172A" font-size="18" font-weight="700" text-anchor="start" dominant-baseline="middle"><tspan x="65" dy="0">Optional interactions</tspan></text><text x="65" y="482" fill="#475569" font-size="15" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="65" dy="0">Plan: continue / quick / cancel</tspan><tspan x="65" dy="21">GUI supplies PDF callback</tspan><tspan x="65" dy="21">Headless: tool default</tspan></text><rect x="172" y="640" width="935" height="38" rx="9" fill="#F1F5F9" stroke="#64748B" stroke-width="1.6"/><text x="186" y="657" fill="#334155" font-size="14" font-weight="400" text-anchor="start" dominant-baseline="middle"><tspan x="186" dy="0">Optional PDF rendering uses a GUI callback; the core tool can save Markdown without Qt</tspan></text>
-
-
-<rect x="0" y="775" width="1280" height="50" fill="#F8FAFC"/>
-<line x1="44" y1="775" x2="1236" y2="775" stroke="#E2E8F0"/>
-<text x="45" y="805" font-size="13" fill="#475569" font-family="Inter,Arial,sans-serif">Trusted packages are discovered at catalog initialization and own their resources · tool results remain part of one answer lifecycle</text>
-<text x="1235" y="805" text-anchor="end" font-size="12" fill="#64748B" font-family="Inter,Arial,sans-serif">KíLín</text>
-
+<rect width="1280" height="716" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">How an intent runs a tool</text>
+<text x="46" y="76" font-size="18" fill="#64748B">The same for the tools of KíLín and for those that the user has installed</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<text class="heading" x="60" y="126">What goes in</text>
+<text class="heading" x="494" y="126">What runs</text>
+<text class="heading" x="928" y="126">What comes out</text>
+<polyline id="intent-to-registry" points="410,200 491,200" fill="none" stroke="#D97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
+<polyline id="registry-to-run" points="664,256 664,285" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="request-to-run" points="410,344 491,344" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="context-to-run" points="410,480 491,480" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="optional-to-run" points="410,616 491,616" fill="none" stroke="#D97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#arrow-amber)"/>
+<polyline id="run-to-result" points="834,357 925,357" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="result-to-turn" points="1074,426 1074,485" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<g id="intent">
+  <rect x="60" y="144" width="350" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="144" width="6" height="112" rx="3" fill="#D97706"/>
+  <text class="name" x="82" y="177">Intent of the project type</text>
+  <text class="file" x="82" y="205">project_types/&lt;type&gt;.json</text>
+  <text class="detail" x="82" y="232">The name of a tool and its settings</text>
+</g>
+<g id="tool-request">
+  <rect x="60" y="288" width="350" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="288" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="321">ToolRequest</text>
+  <text class="detail" x="82" y="349">The question, the turns it points to,</text>
+  <text class="detail" x="82" y="375">and what the user wishes for answers</text>
+</g>
+<g id="tool-context">
+  <rect x="60" y="424" width="350" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="424" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="457">ToolContext</text>
+  <text class="detail" x="82" y="485">Services: models, sources, search,</text>
+  <text class="detail" x="82" y="511">progress, trace, random choices</text>
+</g>
+<g id="tool-options">
+  <rect x="60" y="560" width="350" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6" stroke-dasharray="7 6"/>
+  <rect x="60" y="560" width="6" height="112" rx="3" fill="#D97706"/>
+  <text class="name" x="82" y="593">If KíLín can offer them</text>
+  <text class="detail" x="82" y="621">Asking the user: a plan, a choice</text>
+  <text class="detail" x="82" y="647">Writing a PDF: only in the app</text>
+</g>
+<g id="tool-registry">
+  <rect x="494" y="144" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="494" y="144" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="516" y="177">Registry</text>
+  <text class="file" x="516" y="205">tools/_registry.py</text>
+  <text class="detail" x="516" y="232">Finds the tool, checks its settings</text>
+</g>
+<g id="tool-package">
+  <rect x="494" y="288" width="340" height="384" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="494" y="288" width="6" height="384" rx="3" fill="#4F46E5"/>
+  <text class="name" x="516" y="321">run() of the tool</text>
+  <text class="file" x="516" y="349">tools/&lt;name&gt;/tool.py</text>
+</g>
+<text class="detail" x="516" y="392">1  Settle which documents are meant</text>
+<text class="detail" x="516" y="426">2  Show the plan, if it is large</text>
+<text class="detail" x="516" y="460">3  Read, and ask the models</text>
+<text class="detail" x="516" y="494">4  Check what they reply</text>
+<text class="detail" x="516" y="528">5  Put the answer together</text>
+<text class="detail" x="516" y="584">Not every tool has all steps. A part</text>
+<text class="detail" x="516" y="610">that fails is named, and never counts</text>
+<text class="detail" x="516" y="636">as “nothing found”.</text>
+<g id="tool-result">
+  <rect x="928" y="288" width="292" height="138" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="928" y="288" width="6" height="138" rx="3" fill="#059669"/>
+  <text class="name" x="950" y="321">ToolResult</text>
+  <text class="detail" x="950" y="349">Answer with citations [n]</text>
+  <text class="detail" x="950" y="375">Evidence for each number</text>
+  <text class="detail" x="950" y="401">Summary for the saved turn</text>
+</g>
+<g id="tool-answer">
+  <rect x="928" y="488" width="292" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="928" y="488" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="950" y="521">Turn of the chat</text>
+  <text class="detail" x="950" y="549">KíLín checks the citations,</text>
+  <text class="detail" x="950" y="575">saves the turn and shows it</text>
+</g>
 </svg>

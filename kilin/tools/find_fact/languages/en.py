@@ -14,8 +14,8 @@ several.
 Examples
 --------
 >>> from kilin.tools.find_fact.languages.en import BEST_RANKED
->>> BEST_RANKED
-'best-ranked passages'
+>>> BEST_RANKED[1].format(number=5)
+'the 5 best-ranked passages'
 
 """
 
@@ -30,11 +30,15 @@ __all__ = [
 
 # Below an answer from some passages, and which ones they were.
 QUICK: Final[str] = (
-    "Quick answer from the {number} {passages}; ask again and choose Continue "
-    "to read everything."
+    "Quick answer from {passages}; ask again and choose Continue to read "
+    "everything."
 )
-THOSE_WITH: Final[str] = "passages that mention {terms}"
-BEST_RANKED: Final[str] = "best-ranked passages"
+THOSE_WITH: Final[tuple[str, str]] = (
+    "the passage that mentions {terms}",
+    "the {number} passages that mention {terms}",
+)
+BEST_RANKED: Final[tuple[str, str]] = (
+    "the best-ranked passage", "the {number} best-ranked passages")
 # No passage has these words of the question, but some are near to them.
 OR_CLOSEST: Final[str] = "{passages} or are closest to {terms}"
 NONE_WITH: Final[str] = "{passages} (no passage mentions {terms})"
