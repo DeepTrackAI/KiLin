@@ -4586,10 +4586,15 @@ class ChatEngine:
                     })
                 except (OSError, ValueError) as error:
                     requested["source_organization_error"] = str(error)
-            with self.active_trace.span(
-                "gui.question.request" if replaces is None
-                else "gui.answer.regenerate",
-                component="gui_engine", data=requested,
+            with (
+                # The core opens a question too; this one includes the
+                # events that the app records before and after it.
+                self.active_trace.question(),
+                self.active_trace.span(
+                    "gui.question.request" if replaces is None
+                    else "gui.answer.regenerate",
+                    component="gui_engine", data=requested,
+                ),
             ):
                 self._answer_stop.clear()
                 self._answering = True

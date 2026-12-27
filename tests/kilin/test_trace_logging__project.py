@@ -183,7 +183,7 @@ class TestProjectTraceLogger(unittest.TestCase):
         self.assertEqual(len(numbers), 8)
 
     def test_conversation_traces_are_still_written_per_event(self):
-        """Conversation traces are small and keep the previous rule."""
+        """Outside of a question, conversations have no interval."""
 
         logger = self._logger("conversation_a.json")
         with patch.object(

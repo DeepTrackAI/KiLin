@@ -376,6 +376,33 @@ change from an obsolete snapshot. These are single-file guarantees, not
 transactions across metadata, model state, or multiple files; no power-loss
 durability is claimed.
 
+## When a conversation trace is written
+
+The file of a conversation is always written as a whole. Outside of a question, each
+event writes it at once; only progress and answer activities wait half a second. A
+question records about fifty events, and the file of a long chat has many megabytes.
+While a question is answered, the file is therefore written only:
+
+| When | So that |
+| --- | --- |
+| With the first event | The question is in the file from the start |
+| Before each call of a language model (`llm.call.started`) | The complete prompt is in the file if the process ends in the model |
+| Before a model is loaded (`model.chat.load.started`, `model.embedding.load.started`) | The file names the model if the computer has no room for it |
+| With saved conversation state | A saved answer never waits |
+| At a failure (status `failed`, or a name that ends with `.failed` or `.error`) | The error is in the file |
+| With the next event, two seconds after the last write | The file follows a long answer |
+| When the question ends, also if it failed or was stopped | No event is missing afterwards |
+
+Every event is recorded, in the same order and with its own time; only the time of
+writing changes. If the process ends during a question, but not in a model, its last
+events are missing, at most those of two seconds. The saved conversation is not
+affected.
+
+`TraceLogger.question()` marks a question. `RAGSession.ask()` opens one, and the app
+opens another around it, so that the events of its request are included: the outermost
+one decides. If the last write fails, the `failure_policy` applies. If the question
+failed too, its own error stays and gets a note about the write.
+
 ## Project trace publication
 
 The shared project trace (`project.json`) retains every recorded event and

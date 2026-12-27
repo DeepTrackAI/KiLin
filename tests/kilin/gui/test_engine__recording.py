@@ -15,6 +15,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from kilin import trace_logging
 from kilin.conversation_format import conversation_state
 from kilin.gui import engine as gui_engine
 from kilin.system_testing.traces import read_recording
@@ -81,6 +82,36 @@ class TestEngineRecording(EngineRecordingFixture):
                          committed["revision"])
         self.assertEqual(question["source_organization_sha256"],
                          committed["sha256"])
+
+    def test_question_is_recorded_with_few_writes(self):
+        """Include the events of the app in the question of the core."""
+        trace = self.engine.conversation_trace
+        write = trace._write_readable_trace
+        steps = []
+
+        def observe():
+            """Note the last event that the file has after each write."""
+            write()
+            steps.append(trace._events[-1]["event_type"])
+
+        before = len(trace._events)
+        with patch.object(trace_logging, "perf_counter", return_value=9.0), \
+                patch.object(trace, "_write_readable_trace",
+                             side_effect=observe):
+            turn = self._ask("Inspect the source")
+        self.assertEqual(steps[0], "gui.question.request.started")
+        self.assertEqual(steps[-1], "gui.question.request.completed")
+        # Between them: the saved answer, and the time and name of the chat.
+        self.assertNotIn("state.checkpoint.committed", steps)
+        self.assertLess(len(steps), 6)
+        self.assertGreater(len(trace._events) - before, 3 * len(steps))
+        path = trace.output_path
+        saved = [node["event"]["event_type"] for node in _nodes(path)]
+        self.assertIn("gui.question.saved", saved)
+        self.assertEqual(
+            conversation_state(json.loads(path.read_text("utf-8")))["turns"][0]
+            ["conversation_turn_uuid"], turn.conversation_turn_uuid,
+        )
 
     def test_project_rename_records_both_sides_of_move(self):
         """Correlate successful rename events across released trace leases."""

@@ -2029,7 +2029,8 @@ class RAGSession:
         persistence fails, the previous chat-model history is restored.
         The final completed-phase callback runs after the turn span closes;
         its failure is traced separately and does not invalidate the answer.
-        Pending project diagnostics publish at the question boundary.
+        Pending project diagnostics publish at the question boundary, and so
+        do the last events of the conversation.
         Other callback errors and explicit strict diagnostic-write failures
         can still propagate after commit.
         Citation identifiers are checked once after generation against
@@ -2092,7 +2093,10 @@ class RAGSession:
 
         if stop_requested is not None and stop_requested():
             raise GenerationCancelled("Stopped by the user.")
-        with self._flush_project_diagnostics_on_error():
+        with (
+            self._flush_project_diagnostics_on_error(),
+            self.trace.question(),
+        ):
             outcome = self.ensure_sources_current(
                 on_organization=on_organization,
             )
@@ -2223,6 +2227,7 @@ class RAGSession:
         with (
             self._flush_project_diagnostics_on_error(),
             self._freeze_sources(committed_messages, verified_content),
+            trace.question(),
             trace.span(
                 "turn",
                 component="rag",
