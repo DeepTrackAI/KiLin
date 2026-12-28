@@ -179,7 +179,6 @@ for (const nothing of [undefined, "", "  ", 123]) {
 class TestAnswerRecoveryFrontend(unittest.TestCase):
     """Keep the question, and say only what is known about thinking."""
 
-    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_stopped_answers_look_different(self):
         """Its text is gray. The button moves as long as it is stopping."""
 
@@ -191,6 +190,7 @@ class TestAnswerRecoveryFrontend(unittest.TestCase):
         self.assertIn(".send-button.waiting span", styles)
         self.assertIn("@keyframes send-waiting", styles)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_a_stopped_answer_is_shown_once_and_only_in_its_chat(self):
         """The chat drawn after a restart has the answer below its turns."""
 
