@@ -250,8 +250,8 @@ completed turn is constructed, alongside its timestamp. Branching preserves
 these IDs, and invalid or duplicate stored identities are not repaired.
 The checkpoint remains authoritative for questions and answers.
 
-User Save/Like/Dislike feedback is stored in a separate project-local
-`memory/feedback.json`, and what KíLín was asked to remember in
+What the user likes, dislikes or excludes is stored in a separate
+project-local `memory/feedback.json`, and what KíLín was asked to remember in
 `memory/remembered.json`. Both name their messages by the turn UUID. Each has
 its own companion-file lock and is replaced atomically, so no conversation
 checkpoint is rewritten and no hash changes. Archiving a conversation does not

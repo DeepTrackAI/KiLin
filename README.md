@@ -135,8 +135,8 @@ the open-source Python API does not require a passkey.
    not automatically download model weights.
 4. Create a project of the appropriate type, with or without sources, or
    resume a saved project using its own saved backend and model settings.
-5. Ask a question, inspect the retrieved evidence, and save useful
-   conversations.
+5. Ask a question and check the passages that the answer cites. KíLín saves
+   every chat.
 
 Use **Organize sources** in Workspace to assign roles and relate supporting
 files to their parent documents. Review the proposed changes before applying

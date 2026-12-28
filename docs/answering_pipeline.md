@@ -1070,8 +1070,8 @@ Branch after 3      1 ---- 2 ---- 3 "Three titles?" -> answer A
   project, search depth, thinking, temperature, answer length, the project's
   own instructions, [what the answer gets of the remembered list](#in-later-answers),
   or the index of the sources. Otherwise `RegenerationRefused` says why.
-- **Marks of the question are kept.** Save, Like, Dislike and an exclusion from
-  the memory belong to the question and are copied to the new turn. Those of
+- **Marks of the question are kept.** Like, Dislike, the saved mark and an
+  exclusion from the memory belong to the question and are copied to the new turn. Those of
   the earlier answer stay with it, without effect.
 - **Stopped or failed:** nothing is saved, and the earlier answer stays in use.
 

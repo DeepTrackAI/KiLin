@@ -357,12 +357,12 @@ indexing settings invalidate the affected derived indexes.
 | `[source_cards]` | Project → Indexing (source cards) | When entered and the user agrees to rebuild the index |
 | `[generation] temperature`, `thinking_temperature`, `max_new_tokens`, `thinking` | Project → Answers | When entered; the temperature field belongs to the chosen thinking setting |
 | `[generation] seed` | Project → Answers (random seed) | When entered; an empty field or **New random seed** draws a new one |
-| `[search] depth` | Project → Answers (search depth) | When entered |
+| `[search] depth` | Project → Answers ([search depth](configuration.md#search-depth)) | When entered |
 | `[tool.<name>]` | Project → Tools | When changed; only values that differ from the project type |
 | `[models] allow_download` | None | Never; the GUI writes `False` so models are downloaded only from Settings |
 | `[generation] block_unrequested_cjk` | None | Never; edit by hand to change |
 | `[models] chat_mlx`, `chat_torch` | None | Kept equal to the Lagom (level 3) model; GUI answers use the chosen level's model on MLX |
-| `[retrieval] count` | None | Never; GUI answers use the search depth step instead, so only Python code uses it |
+| `[retrieval] count` | None | Never; edit by hand to change. Tools that search and Python code use it; for other answers of the app, [search depth](configuration.md#search-depth) takes its place |
 | `[metadata]` | Settings → Versions | Never; written once, when the project is created |
 
 ### The project's seed

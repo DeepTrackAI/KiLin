@@ -350,11 +350,12 @@ before that leaves the open project as it is.
 
 There are five **effort levels**, each with a name and a language model, and
 five steps of **search depth**, each a number of passages (1–200). The effort
-picker next to the message box combines them freely, so that a small model can
-be paired with a deep search or the reverse. The middle level's model is also
-the project's chat model. On PyTorch every level uses one chat model; search
-depth still applies. Choosing another language model does not rebuild the
-index.
+picker next to the message box combines them freely. **Search depth has an
+effect in Code projects only:** the other project types set the number of
+passages for each kind of question, in the tab Intents
+([Search depth](../../docs/configuration.md#search-depth)). The middle level's
+model is also the project's chat model. On PyTorch every level uses one chat
+model. Choosing another language model does not rebuild the index.
 
 The **intent model** classifies questions and writes chat titles, without
 switching the answering model. A change applies at once: a separately loaded

@@ -1268,7 +1268,8 @@ calling `refresh_sources()` or changing source-card indexes.
 for headless clients. The next eligible `RAGSession.ask()` reconciles stale
 conversation memory before searching. The memory search uses the loaded
 embedding model, a dedicated query instruction when applicable, semantic and
-lexical relevance gating, and only then a small Save/Like priority boost.
+lexical relevance gating, and only then a small priority for selected (liked or
+saved) messages.
 Each result has its own identity and active conversation origin, a maximum
 hit count, and a separate estimated token budget.
 
