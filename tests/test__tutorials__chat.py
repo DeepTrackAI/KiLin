@@ -17,6 +17,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import kilin
+from kilin.conversation_memory.remembered import RememberedStore
+from kilin.conversations import ConversationStore
 
 from tests._tutorial_support import (
     TUTORIALS, run_tutorial, tutorial_root, writing_llm,
@@ -101,6 +103,14 @@ class TestChatTutorials(unittest.TestCase):
         )
         first = run_tutorial(150, root, create_llm=writing_llm(_write)).names
         project, chat = first["project"], first["conversation_path"]
+        # The project knows the chat, as it knows those of the app.
+        store = ConversationStore(project.root)
+        self.assertEqual(
+            store.ensure().conversation_id, first["session"].conversation_id,
+        )
+        self.assertEqual(len(store.conversations()), 1)
+        self.assertEqual(kilin.outline_project(project.root).questions, 2)
+        wish = "From now on, answer in one sentence."
 
         run = run_tutorial(
             150, root,
@@ -109,10 +119,17 @@ class TestChatTutorials(unittest.TestCase):
                 "RESUME_CONVERSATION": repr(str(chat)),
                 "ENABLE_TRACE": "False",
                 "START_NEW_CONVERSATION": "True",
+                "NEXT_QUESTION": repr(
+                    f"{wish} Can you explain that in more detail?"
+                ),
             },
             create_llm=writing_llm(_write),
         )
 
+        self.assertEqual(
+            [entry.text for entry in
+             RememberedStore(project.root).load().entries], [wish],
+        )
         self.assertIn(
             "Opened the selected conversation.\nRestored turns: 4\n",
             run.output,
