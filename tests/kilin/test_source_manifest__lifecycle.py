@@ -382,8 +382,15 @@ class TestSourceLifecycle(unittest.TestCase):
     def test_without_an_observer_a_failed_refresh_is_a_warning(self):
         project = self.create()
         (project.root / SOURCE_MANIFEST_FILE).write_bytes(b"invalid json")
-        with self.assertWarnsRegex(RuntimeWarning, "organization refresh"):
+        # Avoid assertWarns inspecting lazy-loaded optional modules.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
             kilin.add_project_sources(project.root, [self.file("a.md")])
+        self.assertTrue(any(
+            issubclass(item.category, RuntimeWarning)
+            and "organization refresh" in str(item.message)
+            for item in caught
+        ), caught)
         self.assertTrue((project.source / "a.md").is_file())
         with self.assertRaisesRegex(TypeError, "callable"):
             kilin.add_project_sources(project.root, [self.file("b.md")],
