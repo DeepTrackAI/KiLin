@@ -177,11 +177,12 @@ covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
 
-KíLín includes **23 progressive Jupyter notebooks** covering models,
-source processing, semantic/lexical/code retrieval, indexing, project chat,
-diagnostic traces, project types and source organization, conversation
-memory, custom tools, an end-to-end research assistant, and LLM-assisted
-plugin development, independent LLM generation, and generation evaluation.
+KíLín includes **24 progressive Jupyter notebooks** covering models,
+independent LLM generation, source processing, semantic/lexical/code
+retrieval, indexing, project chat, diagnostic traces, project types and source
+organization, what KíLín remembers, custom tools, an end-to-end research
+assistant, LLM-assisted plugin development, generation evaluation, and system
+tests of your own.
 
 Begin with the
 [complete tutorial guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b4/tutorials/README.md),

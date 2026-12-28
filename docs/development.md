@@ -51,8 +51,8 @@ The numbered notebooks in `tutorials/` introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
-custom tools, an end-to-end research assistant capstone, and LLM-assisted
-plugin development.
+custom tools, an end-to-end research assistant capstone, LLM-assisted
+plugin development, generation evaluation, and system tests of one's own.
 Their first cell calls `prepare_notebook()` from `setup/notebook.py`, which adds
 missing packages to the checkout's `.venv` with `uv sync --inexact` and the
 backend of this computer. It removes nothing, such as the desktop app or a second
@@ -271,6 +271,27 @@ the base suite. Test model/GUI integrations separately on supported
 hardware; optional skips must be counted explicitly rather than described
 as passes. A checked-in ZIP must not include transient caches, the contents
 of local `sandbox/`, user secrets or weights.
+
+### Tests of the tutorials
+
+The tests run the code of every tutorial, without a real model:
+
+- `tests/_tutorial_support.py` makes a small checkout in a temporary folder and
+  runs the cells of a notebook there, so that nothing is written into the real
+  one. Vectors that count words take the place of the embedding model. Loading a
+  language model is an error, unless the test supplies one.
+- `tests/_tutorial_suite_run.py` runs the suite of
+  [Tutorial 240](../tutorials/240_system_tests.ipynb) in a process of its own, as
+  its users do.
+
+`tests/test__tutorials.py` checks the links of the notebooks, also those to a
+heading. So if a heading of a page changes, it names the tutorials that lead
+there.
+
+Whether the answers make sense, only real models can show. Before a release, run
+`assets/check_tutorials.ipynb` on a computer that has them, with
+`RUN_OPTIONAL_PARTS = True`. It runs all tutorials in Jupyter, each in a kernel of
+its own. Read the executed copies in `sandbox/tutorial_checks/`.
 
 ### Selecting tests and diagnosing slow runs
 
