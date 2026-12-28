@@ -13,6 +13,7 @@ the model is replaced. Tutorials 210 and 220 have their own tests in
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -136,6 +137,39 @@ class TestCustomToolTutorial(unittest.TestCase):
             "whitespace-separated words.",
             run.names["word_count_result"].answer,
         )
+
+    def test_notes_that_do_not_end_are_read_again_in_halves(self) -> None:
+        """Refuse a list of notes that was cut off, as a session does."""
+
+        read = []
+
+        def write(messages: list[dict[str, str]], seed: int | None) -> str:
+            """Go on without an end in the first reply to the second part."""
+
+            prompt = messages[-1]["content"]
+            if "\n\nWrite bullet notes with every fact" not in prompt:
+                return "A short text [1]."
+            number = re.search(r"(?m)^\[(\d+)\] ", prompt)[1]
+            if "Below is part 2 of" in prompt:
+                read.append(len(re.findall(r"(?m)^\[\d+\] ", prompt)))
+            endless = len(read) == 1 and "Below is part 2 of" in prompt
+            return f"- A plant has stress [{number}]\n" * (
+                20_000 if endless else 1
+            )
+
+        run = run_tutorial(
+            190, self.root, changes={"RUN_REAL_MODEL": "True"},
+            create_llm=writing_llm(write),
+        )
+
+        self.assertEqual(run.names["llm"].settings.max_new_tokens, 4096)
+        self.assertEqual(len(read), 3)
+        self.assertEqual(read[0], read[1] + read[2])
+        self.assertIn(
+            "· Output limit reached; reading part 2 of 5 again in halves",
+            run.output,
+        )
+        self.assertIn("\nvalid: ", run.output)
 
 
 if __name__ == "__main__":

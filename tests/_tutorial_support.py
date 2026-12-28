@@ -228,7 +228,9 @@ def writing_llm(
     -------
     collections.abc.Callable[..., object]
         Replacement for ``kilin.create_llm()``. It loads nothing, and it
-        refuses to download.
+        refuses to download. A word counts as a token, and a reply that is
+        longer than its limit is cut off there. Without a limit, it can fill
+        the context, which is as large as that of Qwen3.
 
     """
 
@@ -239,6 +241,7 @@ def writing_llm(
             raise AssertionError("A tutorial must not download a model here.")
         options.pop("trace", None)
         llm = fake_llm(model_id, **options)
+        llm._runtime.model.config.max_position_embeddings = 40_960
         prompt: list[dict[str, str]] = []
 
         def template(
@@ -255,9 +258,16 @@ def writing_llm(
 
             drawn = dict(settings.sampling) if settings.temperature else {}
             text = write(list(prompt), drawn.get("seed"))
-            count = len(text.split())
-            call.count(0, count)
-            return BackendResult(text, "stop", count, "generated_token_ids")
+            words = text.split()
+            finish = "stop"
+            if len(words) > settings.max_new_tokens:
+                words = words[:settings.max_new_tokens]
+                text = " ".join(words)
+                finish = "length"
+            call.count(0, len(words))
+            return BackendResult(
+                text, finish, len(words), "generated_token_ids",
+            )
 
         tokenizer = llm._runtime.tokenizer
         tokenizer.apply_chat_template.side_effect = template
