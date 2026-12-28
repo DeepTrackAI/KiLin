@@ -21,9 +21,9 @@ answers from its notes.
    the settings permit them. For each part, the model writes notes that cite
    the numbers of its passages. A note without a valid number is dropped. A
    note that cites
-   [a page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes)
+   [a page](../../../docs/tool_packages.md#pdf-pages-cited-in-reading-notes)
    or
-   [the passage next to the right one](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one)
+   [the passage next to the right one](../../../docs/tool_packages.md#notes-that-cite-the-passage-next-to-the-right-one)
    is corrected.
 4. The model answers from all notes. Every passage that was read is evidence,
    so each citation opens its passage. The result lists citations to passages
@@ -36,7 +36,7 @@ The final answer follows the
 the notes and the choice of the document do not.
 
 A part whose notes reach the output limit is read again
-[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+[in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
 A part that still fails is left out; it does not count as a part without
 relevant content. The other parts go on, the model is told that parts are
 missing, and the result is

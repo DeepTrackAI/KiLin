@@ -41,9 +41,9 @@ Citations to passages that do not exist are counted in the result. If the
 answer has no citation but names one, such as "Citation: 10", the number is
 [put in brackets](../../../docs/answering_pipeline.md#citations-written-as-words).
 Notes that cite
-[a page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes)
+[a page](../../../docs/tool_packages.md#pdf-pages-cited-in-reading-notes)
 or
-[the passage next to the right one](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one)
+[the passage next to the right one](../../../docs/tool_packages.md#notes-that-cite-the-passage-next-to-the-right-one)
 are corrected.
 
 The final answer follows the
@@ -51,7 +51,7 @@ The final answer follows the
 notes, terms and the check of the passages do not.
 
 A part whose notes reach the output limit is read again
-[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+[in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
 A part that still fails is left out, and a document without any completed part
 is not said to have no facts. The model is told that parts are missing, the
 answer names them, and the result is

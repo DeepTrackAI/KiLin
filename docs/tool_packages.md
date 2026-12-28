@@ -446,7 +446,7 @@ the core repeats an internal call
 [once without thinking](answering_pipeline.md#model-output-completion-and-bounded-recovery)
 when its thinking used up the allowance, and the shared reading notes read a
 part
-[again in halves](answering_pipeline.md#reading-a-document-part-again-in-halves).
+[again in halves](#reading-a-document-part-again-in-halves).
 `write`, direct answers and the router are never repeated. All attempts count
 toward the actual usage, while plans and `model_calls` count requests.
 `reference_check` also reports the attempts of each stage as `model_attempts`.
@@ -470,6 +470,76 @@ tools: `reference_check` has `max_checked_claims` and no `max_model_calls`.
 Neither the reading of sources nor saved answers have to be redone after a
 change.
 
+## Shared reading notes
+
+`batch_review`, `find_fact` and `generate_paper_summary` read a document part by
+part and write notes that cite its passages (`take_notes()` in
+`kilin/tools/_shared/document_notes.py`). The three rules below hold for all of
+them. `project_summary` has notes of its own.
+
+### Reading a document part again in halves
+
+Reading notes grow with the text they cover, so a dense part can reach the
+output limit where its halves do not. A part of at least two passages is
+therefore read again as two halves when its reply ends at the limit. A half
+that reaches the limit is halved once more, so a part adds at most six calls.
+They are new requests on fewer passages, with the same citation numbers, and
+not a repeat of the request that failed. The truncated reply is neither parsed
+nor reused.
+
+A part counts as read only when all its pieces are. If one fails, the whole
+part is [incomplete](#partial-tool-completion), and the notes of its other
+pieces are discarded. Unparseable notes, unfinished thinking, a repetition stop or a
+backend error are not read again. These calls come on top of the plan's
+reading parts and time estimate, and outside `max_model_calls`, which limits
+the planned parts. `tool.part.halved` records each halving, and the
+`tool.part.notes` event of such a part gives its number of `pieces`.
+
+### PDF pages cited in reading notes
+
+The shared reading notes show a PDF passage with its number and its page, for
+example `[2] Source: scan.pdf | Page 3 | Lines 1-3`. A model can cite the page,
+`[3]`, instead of the passage, `[2]`. Such a note would be rejected, or credited
+to whatever passage has the number 3. Cited pages are therefore replaced by the
+passages on them before the notes are checked:
+
+- `[Page 3]` always means the page.
+- A plain number can be a passage of the part, one of its pages, or both. The
+  whole reply decides: its numbers are pages if at least one can only be a page,
+  and at most as many can only be passages. A stray number in a reply that cites
+  passages, such as a reference of the document, is not taken for a page.
+- A page stands for all passages of the part that are on it. Passages overlap, so
+  a term often selects two of the same page, with the same sentence in both.
+
+Other numbers stay as they are, and a note whose number is no passage of the part
+is still rejected. `tool.part.notes` gives the number of changed citations as
+`page_citations`; its `raw` reply stays as the model wrote it.
+
+If all numbers of a reply can be both, they count as passages. In a part with
+passages 2 and 3 on pages 3 and 4, `[3]` alone is passage 3.
+
+### Notes that cite the passage next to the right one
+
+A model that reads many passages often cites the one before the right one. In
+the recorded readings of several passages, every fifth note does so, and in those
+of a long PDF four of ten. The number of a note is therefore corrected by
+comparing its words, as for [missing citations](answering_pipeline.md#missing-citations):
+
+- The cited passage lacks the note if it does not contain at least half of its
+  distinctive words and all of its numbers. Otherwise nothing changes.
+- The note then gets another passage of the same part that does contain them,
+  and at least a quarter more of the words than the cited one. Among equally good
+  passages, the nearest one is chosen.
+
+Notes that cite several passages, and notes that match no passage, stay as they
+are. `tool.part.notes` gives the number of corrected notes as `moved_citations`,
+only if there are any; its `raw` reply stays as the model wrote it.
+
+The comparison sees words, not meaning. If a note rewrites its passage in other
+words and another passage about the same thing uses the words of the note, the
+number can move although it was right. Of 81 corrections checked by hand, this
+happened once.
+
 ## Partial tool completion
 
 A tool that works on independent items can catch `IncompleteModelResponse` for
@@ -480,7 +550,7 @@ owns what the status means, what happens to work that depends on a failed part,
 how such an answer is used later, and when a partial report is saved. A tool
 must not repeat a failed call, read a cut reply, or treat an item that was not
 judged as a negative result. Reading a part
-[again in halves](answering_pipeline.md#reading-a-document-part-again-in-halves)
+[again in halves](#reading-a-document-part-again-in-halves)
 belongs to the shared `take_notes`; use it instead of a loop of your own.
 
 The usual checks of evidence and templates still apply, and so does

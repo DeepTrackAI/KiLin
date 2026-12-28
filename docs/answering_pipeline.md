@@ -695,69 +695,12 @@ A manual Stop discards the turn, which is not saved yet.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
 
-### Reading a document part again in halves
+### Reading notes of the tools
 
-Reading notes grow with the text they cover, so a dense part can reach the
-output limit where its halves do not. The shared reading notes
-(`take_notes`, used by `batch_review`, `find_fact` and
-`generate_paper_summary`) therefore read a part of at least two passages
-again as two halves when its reply ends at the limit. A half that reaches the
-limit is halved once more, so a part adds at most six calls. They are new
-requests on fewer passages, with the same citation numbers, and not a repeat
-of the request that failed. The truncated reply is neither parsed nor reused.
-
-A part counts as read only when all its pieces are. If one fails, the whole
-part is incomplete, as described below, and the notes of its other pieces are
-discarded. Unparseable notes, unfinished thinking, a repetition stop or a
-backend error are not read again. These calls come on top of the plan's
-reading parts and time estimate, and outside `max_model_calls`, which limits
-the planned parts. `tool.part.halved` records each halving, and the
-`tool.part.notes` event of such a part gives its number of `pieces`.
-
-### PDF pages cited in reading notes
-
-The shared reading notes show a PDF passage with its number and its page, for
-example `[2] Source: scan.pdf | Page 3 | Lines 1-3`. A model can cite the page,
-`[3]`, instead of the passage, `[2]`. Such a note would be rejected, or credited
-to whatever passage has the number 3. Cited pages are therefore replaced by the
-passages on them before the notes are checked:
-
-- `[Page 3]` always means the page.
-- A plain number can be a passage of the part, one of its pages, or both. The
-  whole reply decides: its numbers are pages if at least one can only be a page,
-  and at most as many can only be passages. A stray number in a reply that cites
-  passages, such as a reference of the document, is not taken for a page.
-- A page stands for all passages of the part that are on it. Passages overlap, so
-  a term often selects two of the same page, with the same sentence in both.
-
-Other numbers stay as they are, and a note whose number is no passage of the part
-is still rejected. `tool.part.notes` gives the number of changed citations as
-`page_citations`; its `raw` reply stays as the model wrote it.
-
-If all numbers of a reply can be both, they count as passages. In a part with
-passages 2 and 3 on pages 3 and 4, `[3]` alone is passage 3.
-
-### Notes that cite the passage next to the right one
-
-A model that reads many passages often cites the one before the right one. In
-the recorded readings of several passages, every fifth note does so, and in those
-of a long PDF four of ten. The number of a note is therefore corrected by
-comparing its words, as for [missing citations](#missing-citations):
-
-- The cited passage lacks the note if it does not contain at least half of its
-  distinctive words and all of its numbers. Otherwise nothing changes.
-- The note then gets another passage of the same part that does contain them,
-  and at least a quarter more of the words than the cited one. Among equally good
-  passages, the nearest one is chosen.
-
-Notes that cite several passages, and notes that match no passage, stay as they
-are. `tool.part.notes` gives the number of corrected notes as `moved_citations`,
-only if there are any; its `raw` reply stays as the model wrote it.
-
-The comparison sees words, not meaning. If a note rewrites its passage in other
-words and another passage about the same thing uses the words of the note, the
-number can move although it was right. Of 81 corrections checked by hand, this
-happened once.
+Tools that read whole documents write notes, whose rules are in
+[Shared reading notes](tool_packages.md#shared-reading-notes): a part whose
+reply is cut off is read again in halves, and numbers that cite a page or the
+passage next to the right one are corrected.
 
 ### Independent work and partial results
 
