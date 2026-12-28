@@ -49,12 +49,12 @@ while citations retain their original physical source locations.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
-**Upgrading from beta 3:** Back up your managed projects and user plugins
-before updating. No settings or custom project types need changes; code
-projects rebuild their code graph once, on first use. Reference checks now
-list support without a found quote as unrated, to check. See the
-[upgrade guidance](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b4/docs/release.md#upgrading-from-beta-3), which also
-covers upgrading from beta 2.
+**Upgrading from beta 3:** Copy your projects and plugins first, because
+beta 3 cannot read chats that this version has continued. Your settings and
+your own project types stay valid. A project reads its files again and renews
+its index when it is opened for the first time. See
+[Upgrading, and known problems](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b4/docs/upgrading.md), also for beta 2 and for
+[what does not work yet](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b4/docs/upgrading.md#known-problems-in-010b4).
 
 <p align="center">
   <a href="https://play.ki.se/media/t/0_vkyrp51c">
@@ -137,8 +137,8 @@ the open-source Python API does not require a passkey.
    not automatically download model weights.
 4. Create a project of the appropriate type, with or without sources, or
    resume a saved project using its own saved backend and model settings.
-5. Ask a question, inspect the retrieved evidence, and save useful
-   conversations.
+5. Ask a question and check the passages that the answer cites. KíLín saves
+   every chat.
 
 Use **Organize sources** in Workspace to assign roles and relate supporting
 files to their parent documents. Review the proposed changes before applying
@@ -177,11 +177,12 @@ covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
 
-KíLín includes **23 progressive Jupyter notebooks** covering models,
-source processing, semantic/lexical/code retrieval, indexing, project chat,
-diagnostic traces, project types and source organization, conversation
-memory, custom tools, an end-to-end research assistant, and LLM-assisted
-plugin development, independent LLM generation, and generation evaluation.
+KíLín includes **24 progressive Jupyter notebooks** covering models,
+independent LLM generation, source processing, semantic/lexical/code
+retrieval, indexing, project chat, diagnostic traces, project types and source
+organization, what KíLín remembers, custom tools, an end-to-end research
+assistant, LLM-assisted plugin development, generation evaluation, and system
+tests of your own.
 
 Begin with the
 [complete tutorial guide](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b4/tutorials/README.md),

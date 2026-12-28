@@ -122,3 +122,9 @@ This is still in the code, because it needs a decision or more than other words:
   | `_spelling_forms()` in `kilin/tools/writing_check/_checks.py` | Forms the pairs of US and UK spelling |
   | `_action_forms()` in `kilin/tools/project_summary/_mapping.py` | Finds the action of a condition |
   | `topic_stems()` in `kilin/tools/project_summary/_facts.py` | Compares a statement with its source |
+
+## Related
+
+[The chat itself](about_the_chat.md),
+[Project-type schema](PROJECT_TYPE_SCHEMA.md),
+[Packaged defaults](package_defaults.md), [Tool packages](tool_packages.md).

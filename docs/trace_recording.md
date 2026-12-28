@@ -1,7 +1,8 @@
 # Diagnostic trace recording
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
+What KíLín records of its work, when it writes the records, and what happens if
+that fails. How the files are built is in
+[Trace architecture](trace_architecture.md).
 
 Enabled tracing records all available structured diagnostic events, including
 complete prompts, model responses, retrieved content and token IDs. Trace
@@ -230,7 +231,7 @@ sampled call, `generation.seed` is the seed of that call and the source of
 the turn started from the seed that is set for the model. `gui.question.saved`
 contains the seed as well, so that a replay can hand it over.
 
-A question [about the chat](answering_pipeline.md#questions-about-the-chat) adds
+A question [about the chat](about_the_chat.md#questions-about-the-chat) adds
 `turn.about_chat.recognized` before the routing: `kind`, `where` and `formatted` tell what
 was recognized, `topic` what it is about, `answered` whether the saved turns could answer
 it, and `references` how many of them the answer shows. If they answer it,
@@ -238,7 +239,7 @@ it, and `references` how many of them the answer shows. If they answer it,
 `about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
 `from_documents` if the documents were asked for instead.
 
-A message with something [to remember](answering_pipeline.md#what-is-remembered) adds
+A message with something [to remember](about_the_chat.md#what-is-remembered) adds
 `turn.to_remember.recognized` before the routing: how many `entries` it has, how many of
 them for the `project`, whether it also `asks` for something, and whether they were
 `refused` because the chat has too many. If it asks for nothing else,

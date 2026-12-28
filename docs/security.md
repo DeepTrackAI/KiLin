@@ -146,6 +146,10 @@ Running KíLín locally does not imply every action is offline:
 - Model downloads and backend loaders may contact Hugging Face repositories
   when permitted. `allow_download=False` prevents model download through the
   supported local-only loader path, but is not a general network firewall.
+- The [reference check](../kilin/tools/reference_check/README.md) can look
+  missing works up in Crossref and OpenAlex. It asks before every lookup, and
+  sends only the missing entries of the list and verified identifiers, never the
+  text of the paper.
 - Users may explicitly open output files with native desktop applications
   whose subsequent behavior is outside KíLín's control.
 - Optional tool/model dependencies or OS libraries may have their own
