@@ -1,11 +1,10 @@
-"""Expose the concrete retrieval strategies and their result records.
+"""Hold the retrieval strategies, each with its results.
 
 Lexical retrieval uses TF-IDF weights, semantic retrieval uses embedding
 cosine similarity, code retrieval follows recognized entity relationships,
-and hybrid retrieval combines existing rankings through reciprocal ranks.
+and hybrid retrieval combines these rankings through reciprocal ranks.
 Source-first retrieval fuses source positions before selecting evidence.
-Each strategy has its own score semantics. This initializer only re-exports
-the listed implementations; it does not build indexes or perform searches.
+Each strategy has its own score semantics.
 
 Key Features
 ------------
@@ -22,73 +21,25 @@ Key Features
 Module Structure
 ----------------
 
-- ``CodeResult``
+- ``retrieval_lexical``
 
-    One chunk found through code-aware retrieval.
+    Index and search of the words of the passages.
 
-- ``HybridResult``
+- ``retrieval_semantic``
 
-    One chunk ranked across retrieval channels.
+    Index and search of the vectors of the passages.
 
-- ``LexicalIndex``
+- ``retrieval_code``
 
-    Chunks paired with sparse TF-IDF vectors.
+    Search from code that the question names, along the code graph.
 
-- ``LexicalResult``
+- ``retrieval_hybrid``
 
-    One chunk returned by lexical ranking.
+    One ranking of passages from the others.
 
-- ``SemanticIndex``
+- ``retrieval_sources``
 
-    Chunks paired with vectors prepared for semantic search.
-
-- ``SemanticResult``
-
-    One chunk returned by semantic ranking.
-
-- ``SourceResult``
-
-    One source ranked across independent retrieval channels.
-
-- ``build_lexical_index``
-
-    Calculate TF-IDF vectors for repository chunks.
-
-- ``build_semantic_index``
-
-    Embed chunks once and return their searchable semantic index.
-
-- ``code_search``
-
-    Find chunks for explicitly named and related code entities.
-
-- ``hybrid_search``
-
-    Fuse ranked retrieval lists without comparing unlike raw scores.
-
-- ``lexical_search``
-
-    Rank indexed chunks by TF-IDF cosine similarity to one query.
-
-- ``lexical_terms``
-
-    Return lowercase one-word and two-word terms from text.
-
-- ``resolve_code_entities``
-
-    Return entities explicitly named by a query.
-
-- ``semantic_search``
-
-    Rank indexed chunks by cosine similarity to one query.
-
-- ``source_first_search``
-
-    Fuse semantic, lexical, graph, and card rankings by source.
-
-- ``select_source_passages``
-
-    Select original passages from the source-ranked candidates.
+    Ranking of documents, and the choice of their passages.
 
 Examples
 --------
@@ -97,48 +48,4 @@ Examples
 
 """
 
-from .retrieval_code import (
-    CodeResult,
-    code_search,
-    resolve_code_entities,
-)
-from .retrieval_hybrid import HybridResult, hybrid_search
-from .retrieval_lexical import (
-    LexicalIndex,
-    LexicalResult,
-    build_lexical_index,
-    lexical_search,
-    lexical_terms,
-)
-from .retrieval_sources import (
-    SourceResult,
-    select_source_passages,
-    source_first_search,
-)
-from .retrieval_semantic import (
-    SemanticIndex,
-    SemanticResult,
-    build_semantic_index,
-    semantic_search,
-)
-
-
-__all__ = [
-    "CodeResult",
-    "HybridResult",
-    "LexicalIndex",
-    "LexicalResult",
-    "SemanticIndex",
-    "SemanticResult",
-    "SourceResult",
-    "build_lexical_index",
-    "build_semantic_index",
-    "code_search",
-    "hybrid_search",
-    "lexical_search",
-    "lexical_terms",
-    "resolve_code_entities",
-    "semantic_search",
-    "select_source_passages",
-    "source_first_search",
-]
+__all__: list[str] = []

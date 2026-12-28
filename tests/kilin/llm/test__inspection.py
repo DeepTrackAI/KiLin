@@ -72,17 +72,36 @@ class TestInspection(TestCase):
         self.assertEqual(rows["top_k"]["activity"], "invalid")
         self.assertFalse(rows["old_parameter"]["supported"])
         changes = apply_editor_edits(
-            values, preview["parameters"], {"top_k": "12"},
-            ["old_parameter"],
+            values, preview["parameters"],
+            {"top_k": "12", "seed": None, "min_p": 0.1}, ["old_parameter"],
         )
         self.assertEqual(changes, {
-            "top_p": 0.8, "top_k": 12, "seed": 42,
-            "repetition_penalty": 1.1,
+            "top_p": 0.8, "top_k": 12, "seed": None,
+            "repetition_penalty": 1.1, "min_p": 0.1,
         })
         for invalid in ({"seed": 42}, {"seed": "1e3"},
                         {"old_parameter": 1}, {"thinking": True}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 apply_editor_edits(values, preview["parameters"], invalid, [])
+        for change, remove, message in (
+            ([], [], "Invalid"), ({}, {}, "Invalid"), ({}, [1], "Invalid"),
+            ({"top_k": "12"}, ["top_k"], "Invalid"),
+            ({}, ["min_p"], "does not exist"),
+        ):
+            with self.subTest(change=change, remove=remove):
+                with self.assertRaisesRegex(ValueError, message):
+                    apply_editor_edits(values, preview["parameters"],
+                                       change, remove)
+
+    def test_a_loaded_model_must_be_the_edited_one(self):
+        llm = fake_llm(model_id=self.model, backend="mlx")
+        for model, backend in (("example/other", "mlx"),
+                               (self.model, "torch")):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                inspect_llm_settings(model, backend, False, 0.6, {}, llm=llm)
+        llm.close()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            inspect_llm_settings(self.model, "mlx", False, 0.6, {}, llm=llm)
 
     def test_profile_recommendations_and_instance_precedence(self):
         (self.root / "config.json").write_text(

@@ -104,7 +104,12 @@
     "project.profile.block_unrequested_cjk": {
       "title": "Unrequested CJK blocking",
       "summary": "Controls filtering of unsolicited Chinese, Japanese, or Korean text.",
-      "description": "Affects post-generation language filtering rather than retrieval or model selection."
+      "description": "While an answer is written, characters of these scripts are left out unless you use them or ask for them. The sources and their search are not affected."
+    },
+    "project.profile.seed": {
+      "title": "Random seed",
+      "summary": "Lets the same questions give the same answers again.",
+      "description": "Above temperature zero, an answer depends on chance. KíLín calculates the seed of every question from this number, the number of the chat and the number of the question, and saves it with the answer. A new project draws one at random; an empty field draws a new one. Changing it affects later questions only. The same seed gives the same answer only on the same computer, with the same models, files and versions. A seed that is set for a model takes its place."
     },
     "project_behavior.global.description": {
       "title": "Project description (for routing)",
@@ -113,8 +118,13 @@
     },
     "project_behavior.global.system_prompt": {
       "title": "Project system instructions",
-      "summary": "Provides shared instructions for ordinary generated answers.",
-      "description": "Combined with the applicable ordinary intent instructions when constructing the answer prompt; tool-written answers have separate paths."
+      "summary": "Provides shared instructions for ordinary answers and the text that tools write.",
+      "description": "Combined with the applicable intent instructions for ordinary answers and for the answers, reports and rewrites that tools produce. Reading notes, checks and selections inside a tool do not use them."
+    },
+    "project_behavior.global.conditional_prompts": {
+      "title": "Conditional instructions",
+      "summary": "Configures instructions that apply only to matching answer context.",
+      "description": "Use framework text, enter custom text, or disable a named condition. A condition without a setting adds nothing. Intent settings can override these choices. Conditional prompts affect ordinary answers and explicitly opted-in tool operations, not routing or structured model calls."
     },
     "project_behavior.global.answer_guidance": {
       "title": "Default answer guidance",
@@ -131,6 +141,16 @@
       "summary": "Sets the maximum number of recent conversation turns considered.",
       "description": "Controls how much prior conversation is available to eligible intents. History policies can exclude or further select those turns."
     },
+    "project_behavior.global.history.compact_context.enabled": {
+      "title": "Compact chat context",
+      "summary": "Include bounded excerpts from earlier turns in this chat.",
+      "description": "Applies to eligible direct answers, not cross-chat memory or new model-generated summaries. History policies, feedback and available model context still apply."
+    },
+    "project_behavior.global.history.compact_context.max_tokens": {
+      "title": "Compact context token budget",
+      "summary": "Limits additional prompt tokens, including context labels and instructions.",
+      "description": "Defaults to 512; zero disables compact excerpts. Excerpts never shorten the possible answer or its evidence."
+    },
     "project_behavior.memory.enabled": {
       "title": "Conversation memory",
       "summary": "Enables project-local indexing and retrieval of prior conversations.",
@@ -144,7 +164,7 @@
     "project_behavior.memory.answers": {
       "title": "Answers in memory",
       "summary": "Choose whether assistant answers are indexed automatically, by selection, or never.",
-      "description": "Selected requires an explicit Save or Like; all permits eligible non-disliked answers automatically; none forbids answer indexing even when liked. Intent never and Dislike remain hard exclusions."
+      "description": "Selected requires a Like; all permits eligible non-disliked answers automatically; none forbids answer indexing even when liked. Intent never and Dislike remain hard exclusions."
     },
     "project_behavior.memory.max_hits": {
       "title": "Maximum memory turns",
@@ -184,7 +204,12 @@
     "project_behavior.intents.system_prompt": {
       "title": "Intent system instructions",
       "summary": "Adds instructions for answers generated under this intent.",
-      "description": "Applies to ordinary answer-generating intents, alongside the shared project instructions. Tool-backed intents follow their tool contract."
+      "description": "Applies alongside the shared project instructions for ordinary answers and the text that tools write, not for reading notes, checks or selections inside a tool. Tool-specific technical contracts remain in force."
+    },
+    "project_behavior.intents.conditional_prompts": {
+      "title": "Intent conditional instructions",
+      "summary": "Inherits or overrides individual project conditions for this intent.",
+      "description": "Inherit, disable, use the framework default, or enter custom text. The condition is evaluated against the current model input; it is not inferred from the intent name. Restore defaults restores the packaged intent settings."
     },
     "project_behavior.intents.answer_guidance": {
       "title": "Intent answer guidance",
@@ -199,7 +224,7 @@
     "project_behavior.intents.memory.indexing": {
       "title": "Intent memory indexing",
       "summary": "Choose automatic indexing, explicit selection, or never for this intent.",
-      "description": "Automatic follows project question and answer policies, explicit requires user Save or Like, and never prevents memory indexing even when explicitly selected. The rule applies to turns produced by this intent."
+      "description": "Automatic follows project question and answer policies, explicit requires a Like, and never prevents memory indexing even when explicitly selected. The rule applies to turns produced by this intent."
     },
     "project_behavior.intents.memory.read": {
       "title": "Intent memory retrieval",
@@ -285,6 +310,11 @@
       "title": "Routing requirements",
       "summary": "Regular-expression patterns constraining intent applicability.",
       "description": "Requirements help reject unsuitable intent selections when essential question features are absent."
+    },
+    "project_behavior.intents.needs_text": {
+      "title": "Texts to work on",
+      "summary": "Regular-expression patterns naming the texts that this intent works on.",
+      "description": "A matching request without such a text in the message or the conversation is answered by the default intent of the project type. No model is called for this."
     },
     "project_behavior.intents.thinking": {
       "title": "Thinking policy",
@@ -485,6 +515,16 @@
       "title": "Run intent router",
       "summary": "Controls whether intent classification uses the routing model.",
       "description": "When disabled, the project-type default intent is selected rather than running the router."
+    },
+    "project_behavior.global.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
+    },
+    "project_behavior.intents.conditional_answer_guidance": {
+      "title": "Conditional answer guidance",
+      "summary": "Configures project-owned text near the final answering request.",
+      "description": "Specify text, disable the condition, or leave it unconfigured (inherit for intents). Uses the same evidence conditions as system instructions, independently of their settings. Applies to ordinary answers."
     }
   }
 }

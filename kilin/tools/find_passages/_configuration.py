@@ -1,203 +1,87 @@
 """Validate the defaults owned by the find_passages tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-MODEL_CALLS owns the internal thinking policy, independently of the GUI.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``MODEL_CALLS``
+- ``DEFAULT_...``
 
-    Validated policy for internal answering-model requests.
+    Values of ``SETTINGS``.
 
-- ``DEFAULT_*`` and internal constants
+- ``MIN_WORDS``
 
-    Validated settings and algorithm parameters.
+    The value of ``HEURISTICS``.
+
+- The other names
+
+    Values of ``ESTIMATES``: how long the plan expects the work to take,
+    what a sentence adds to a batch besides its text, and the longest reply
+    that names the topic.
 
 Examples
 --------
 >>> from kilin.tools.find_passages import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_BATCH_TOKENS > 0
 True
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_number,
-    require_section,
-    require_string,
-)
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
-)
+from kilin.tools import CONFIRMATION_CHOICES
+from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "MODEL_CALLS",
-    "DEFAULT_BATCH_TOKENS",
-    "DEFAULT_MAX_MODEL_CALLS",
-    "DEFAULT_QUICK_PASSAGES",
-    "DEFAULT_MAX_LISTED",
-    "DEFAULT_CONFIRMATION",
-    "DEFAULT_LARGE_BATCHES",
-    "MIN_WORDS",
-    "TOPIC_REPLY_TOKENS",
-    "SENTENCE_NUMBER_TOKENS",
-    "PROMPT_TOKENS_PER_SECOND",
-    "REPLY_TOKENS_PER_SECOND",
-    "JUDGE_PROMPT_TOKENS",
-    "JUDGE_REPLY_ESTIMATE_TOKENS",
-    "CALL_SECONDS",
+    "DEFAULT_BATCH_TOKENS", "DEFAULT_CONFIRMATION", "DEFAULT_LARGE_BATCHES",
+    "DEFAULT_MAX_LISTED", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_QUICK_PASSAGES",
+    "JUDGE_PROMPT_TOKENS", "JUDGE_REPLY_ESTIMATE_TOKENS", "MIN_WORDS",
+    "SENTENCE_NUMBER_TOKENS", "SPEED", "TOPIC_REPLY_TOKENS",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
-)
-require_keys(_DEFAULTS, {
-    "MODEL_CALLS",
-    "SETTINGS",
-    "HEURISTICS",
-    "ESTIMATES",
-}, "find_passages")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "find_passages"
-)
-require_keys(
-    _SETTINGS, {
-        "BATCH_TOKENS",
-        "MAX_MODEL_CALLS",
-        "QUICK_PASSAGES",
-        "MAX_LISTED",
-        "CONFIRMATION",
-        "LARGE_BATCHES",
-    }, "find_passages.SETTINGS"
-)
-DEFAULT_BATCH_TOKENS: Final[int] = (
-    require_int(_SETTINGS, "BATCH_TOKENS", "find_passages.SETTINGS", 500, 8000)
-)
-DEFAULT_MAX_MODEL_CALLS: Final[int] = (
-    require_int(_SETTINGS, "MAX_MODEL_CALLS", "find_passages.SETTINGS", 1, 500)
-)
-DEFAULT_QUICK_PASSAGES: Final[int] = (
-    require_int(_SETTINGS, "QUICK_PASSAGES", "find_passages.SETTINGS", 5, 200)
-)
-DEFAULT_MAX_LISTED: Final[int] = (
-    require_int(_SETTINGS, "MAX_LISTED", "find_passages.SETTINGS", 10, 1000)
-)
-DEFAULT_CONFIRMATION: Final[str] = (
-    require_string(_SETTINGS, "CONFIRMATION", "find_passages.SETTINGS")
-)
-if DEFAULT_CONFIRMATION not in ('always', 'when_large', 'never'):
-    raise ValueError("find_passages.SETTINGS.CONFIRMATION is not supported.")
-DEFAULT_LARGE_BATCHES: Final[int] = (
-    require_int(_SETTINGS, "LARGE_BATCHES", "find_passages.SETTINGS", 0, 100)
-)
-_HEURISTICS = require_section(
-    _DEFAULTS, "HEURISTICS", "find_passages"
-)
-require_keys(
-    _HEURISTICS, {
-        "MIN_WORDS",
-    }, "find_passages.HEURISTICS"
-)
-MIN_WORDS: Final[int] = (
-    require_int(_HEURISTICS, "MIN_WORDS", "find_passages.HEURISTICS", 1, 100)
-)
-_ESTIMATES = require_section(
-    _DEFAULTS, "ESTIMATES", "find_passages"
-)
-require_keys(
-    _ESTIMATES, {
-        "TOPIC_REPLY_TOKENS",
-        "SENTENCE_NUMBER_TOKENS",
-        "PROMPT_TOKENS_PER_SECOND",
-        "REPLY_TOKENS_PER_SECOND",
-        "JUDGE_PROMPT_TOKENS",
-        "JUDGE_REPLY_ESTIMATE_TOKENS",
-        "CALL_SECONDS",
-    }, "find_passages.ESTIMATES"
-)
-TOPIC_REPLY_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "TOPIC_REPLY_TOKENS",
-        "find_passages.ESTIMATES",
-        1,
-        100000,
-    )
-)
-SENTENCE_NUMBER_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "SENTENCE_NUMBER_TOKENS",
-        "find_passages.ESTIMATES",
-        0,
-        100000,
-    )
-)
-PROMPT_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "PROMPT_TOKENS_PER_SECOND",
-        "find_passages.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-REPLY_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "REPLY_TOKENS_PER_SECOND",
-        "find_passages.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-JUDGE_PROMPT_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "JUDGE_PROMPT_TOKENS",
-        "find_passages.ESTIMATES",
-        0,
-        100000,
-    )
-)
-JUDGE_REPLY_ESTIMATE_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "JUDGE_REPLY_ESTIMATE_TOKENS",
-        "find_passages.ESTIMATES",
-        0,
-        100000,
-    )
-)
-CALL_SECONDS: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "CALL_SECONDS",
-        "find_passages.ESTIMATES",
-        0,
-        1000000000.0,
-    )
+_settings, _heuristics, _estimates = read_sections(
+    __file__, "SETTINGS", "HEURISTICS", "ESTIMATES"
 )
 
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
+DEFAULT_BATCH_TOKENS: Final = _settings.integer("BATCH_TOKENS", 500, 8000)
+DEFAULT_MAX_MODEL_CALLS: Final = _settings.integer("MAX_MODEL_CALLS", 1, 500)
+DEFAULT_QUICK_PASSAGES: Final = _settings.integer("QUICK_PASSAGES", 5, 200)
+DEFAULT_MAX_LISTED: Final = _settings.integer("MAX_LISTED", 10, 1000)
+DEFAULT_CONFIRMATION: Final = _settings.choice(
+    "CONFIRMATION", CONFIRMATION_CHOICES
 )
+DEFAULT_LARGE_BATCHES: Final = _settings.integer("LARGE_BATCHES", 0, 100)
+
+# Shorter pieces, such as headings and labels, are no sentences.
+MIN_WORDS: Final = _heuristics.integer("MIN_WORDS", 1, 100)
+
+SPEED: Final = read_speed(_estimates)
+# Longest reply of the router model, one line of JSON.
+TOPIC_REPLY_TOKENS: Final = _estimates.integer("TOPIC_REPLY_TOKENS", 1, 100000)
+# Tokens that the number and the line break of a sentence add to a batch.
+SENTENCE_NUMBER_TOKENS: Final = _estimates.integer(
+    "SENTENCE_NUMBER_TOKENS", 0, 100000
+)
+# A prompt that judges sentences, without the sentences, and its reply.
+JUDGE_PROMPT_TOKENS: Final = _estimates.integer(
+    "JUDGE_PROMPT_TOKENS", 0, 100000
+)
+JUDGE_REPLY_ESTIMATE_TOKENS: Final = _estimates.integer(
+    "JUDGE_REPLY_ESTIMATE_TOKENS", 0, 100000
+)
+
+refuse_unread(_settings, _heuristics, _estimates)

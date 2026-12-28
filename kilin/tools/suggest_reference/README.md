@@ -1,190 +1,103 @@
-# suggest_reference
+# `suggest_reference`
 
-This package owns the `suggest_reference` registered tool. Given a
-statement the user wants to cite, it finds the papers in the project that
-could be cited for it, and reports each model assessment with a
-confirmed quotation when available. Finding the candidate papers
-calls no language model; judging each one uses the answering model,
-with the same checks as `reference_check`.
+Finds papers of the project that could be cited for a statement: "Suggest a
+reference for: anomalous diffusion is common in living cells", "Which paper
+should I cite for BRAPH2?" The papers are found by a search; the answering
+model then judges each one from its passages, in the same way as
+[`reference_check`](../reference_check/README.md#checking-the-claims).
 
-For "suggest a reference for: anomalous diffusion is common in living
-cells", the tool:
+## How it works
 
-1. Takes the statement from the question: quoted text, or the text after a
-   colon; otherwise the router model copies it out of the question, and
-   its copy is used only when most of its words are the question's. A
-   statement shorter than `MIN_WORDS` words gets a request to write it.
-   A request for the paper to cite for a named software, method or
-   dataset ("which paper should I cite for BRAPH2?", "the reference for
-   TrackMate") is recognized without the router: the name has at most four
-   words, each with a capital letter or digit, or a word such as
-   "software" or "dataset". The statement becomes "BRAPH2 (BRAPH 2) was
-   introduced (first presented) in this work", with both spellings of a
-   version number, so that the paper that introduces it is found and
-   judged, rather than papers that merely use it. Other wordings, and
-   lower-case names ("the braph toolbox", "scikit-learn"), are left to the
-   router call that copies the statement: it may answer `NAME: <name>`
-   instead, which is used only when the name is in the question and looks
-   like one (a capital letter, digit or hyphen, or a word such as
-   "toolbox" in the question). A topic the router takes for a name
-   ("anomalous diffusion") stays a statement.
-2. Uses the configured `DISCOVERY_STRATEGY`: `hybrid` (default) ranks
-   project passages and keeps the `FILES` best-related papers, while
-   `source_first` ranks sources across semantic, lexical, graph, and
-   scientific-paper-card channels within a separate `DISCOVERY_TOKENS`
-   evidence budget. An independent paper is
-   **not** excluded merely because it contains the requested sentence
-   verbatim; only a positively identified draft should be excluded.
-3. Judges each paper with the answering model (`_shared/claims.py`): its
-   `PASSAGES` passages most related to the statement, and a verdict
-   (supported, partly supported, background, not supported, contradicted,
-   or no matching passage, when none of the passages read is about the
-   statement), the passage sentence it rests on, and a critical comment.
-   A file without searchable text is reported as no text, without a model
-   call.
-   The model is told that a paper repeating the claim with a citation is
-   not its source: it answers partly supported and says the original is
-   elsewhere. Python checks the answer: a quote not found in the passages
-   is dropped, and a paper is called contradicted only with a confirmed
-   quote. The plan is shown first when it has more than `LARGE_BATCHES`
-   papers.
-4. Assigns each directly/partly supporting paper a half-star citation
-   suitability rating (`kilin/tools/_shared/_rating.py`). The support
-   verdict determines the score band: supported 70–100, partly supported
-   40–70, and background 10–40. A checked quotation and the coverage of
-   distinctive statement words in that quote (or the best available
-   passage) refine the rating within its band. Unconfirmed quotations
-   are subject to a lower score cap within each verdict band. Ratings are
-   heuristic, **not** calibrated probabilities or measures of scientific
-   quality. They require no extra model, embedding, or network call.
-5. Answers with directly or partly supporting papers first, best within
-   each verdict, each with its rating, comment,
-   and any confirmed quotation as evidence. Background (context-only)
-   papers are listed separately, without claiming direct support. Each
-   star display includes
-   its numerical suitability score in parentheses, for example
-   `★★★★½ (88/100)`, using the unchanged score in the structured
-   result and trace. Within a verdict group,
-   more suitable papers appear first. Other checked papers are listed
-   without stars, rather than recommended.
+1. **The statement.** It is the text in quotes or after a colon. Otherwise the
+   router model copies it out of the question; the copy is used only if most of
+   its words stand in the question, and if not, the whole question is the
+   statement. If the statement has fewer than `STATEMENT.MIN_WORDS` words, the
+   answer asks to write it.
+2. **The papers.** With the setting `DISCOVERY_STRATEGY` = `hybrid`, the
+   passages of all papers are ranked, and a paper counts by its best one. With
+   `source_first`, the papers themselves are ranked, also by the source cards
+   of scientific papers. The best `FILES` papers are kept. A paper that has the
+   statement word for word is kept as well: it need not be the user's own
+   draft.
+3. **The plan** shows how many papers will be judged. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version judges only the best `QUICK_FILES` papers.
+4. **The judgment.** For each paper, the model gets the passages closest to the
+   statement and gives a [verdict](../reference_check/README.md#verdicts), the
+   sentence that it rests on, and a critical comment. It is told that a paper
+   that repeats the statement with a citation is not its source: this is at
+   most partial support, and the original is elsewhere. Code checks the quote
+   and [rates](../reference_check/README.md#rating) the paper. A file without
+   searchable text needs no model call and is reported as such.
+5. **The answer** has the papers that support the statement fully or in part
+   first, the best ones first in each group, with the check of the quote, the
+   rating and the comment. The confirmed quotes are its evidence. Then come the
+   papers **to check**: the model says that they support the statement, but its
+   quote was not found, was too short to check or is missing. Papers that only
+   give background are listed separately, and all others without stars.
 
-Limits: only the project's files are searched, so a paper that is not in
-the folder cannot be suggested (the answer says so when none supports the
-statement); each paper is judged from a few passages, not all of it; and
-the model's verdicts can be wrong, so they are pointers for the reader to
-check. A positive verdict may have no confirmed quotation and is then marked
-provisional. Quote validation rejects changed numbers, negations and
-common direction-of-effect substitutions. Evidence status is also recorded
-in traces. An exact quote's source location is retained with its passage.
-Answering-model calls inherit the active session's temperature and output
-allowance. Internal thinking follows `MODEL_CALLS.THINKING`; router calls
-remain deterministic. See [Generation settings](#generation-settings).
+### The paper for a name
 
-Both strategies rank only eligible independent publication anchors. Card
-matches identify candidates, not scientific support. Verification binds a
-separate view of the selected anchors, optionally including permitted
-related evidence, with shared query embeddings across the operation.
-Related passages retain original physical citation paths. The required
-scoped host service must be available; no unscoped fallback is allowed.
+"Which paper should I cite for BRAPH2?" or "the reference for TrackMate" asks
+for the paper that introduces a software, a method or a dataset. Such a
+question becomes the statement "BRAPH2 (BRAPH 2) was introduced (first
+presented) in this work", with both spellings of a version number, so that
+papers that only use it are not suggested. It is recognized without a model if
+the name has at most four words, each with a capital letter or a digit, or next
+to a word such as "software" or "dataset". Other wordings and names in
+lowercase ("the braph toolbox", "scikit-learn") are left to the router model.
+Its answer counts only if the name stands in the question and looks like one:
+with a capital letter, a digit or a hyphen, or with a word such as "toolbox" in
+the question. A topic such as "anomalous diffusion" stays a statement.
 
-Its `defaults.json` is independent of `kilin_defaults.json`.
-Project-type intent settings override packaged `SETTINGS` values; saved
-project-specific overrides take precedence for exposed settings. See the
-[configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
-Other sections are internal parameters. Packaged values are validated on
-import.
+## Limits
 
-Bibliography containers (`.bib` and `.bbl`) cannot occupy a publication
-candidate slot in either discovery strategy. They remain available for
-explicit bibliography lookup, but an entry is not evidence from the cited
-publication itself.
+- Only the files of the project are searched. If none supports the statement,
+  the answer says so.
+- A paper is judged from a few passages, and the verdict of the model can be
+  wrong. It tells where to look.
+- Only papers that stand on their own are suggested, never a bibliography file:
+  an entry there is no evidence from the paper itself. Passages of
+  [linked files](../../../docs/tool_packages.md#roles-and-linked-files) can
+  support a paper if the settings permit it, and are cited with their own file.
+- If the judgment of a paper cannot be completed, this says nothing against the
+  paper. It is listed as incomplete, the others go on, and the result is
+  [partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
 
-## Defaults
+## Settings
 
-### `SETTINGS`
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-- `CANDIDATE_ROLES` (default `[]`): Accepted roles for independent publication candidates.
-  Empty means unrestricted roles.
-- `EVIDENCE_ROLES` (default `[]`): Accepted roles for related scientific evidence.
-  Empty means unrestricted roles.
-- `RELATED_EVIDENCE` (default `[]`): One-hop relations permitting supporting passages.
-  Empty disables expansion.
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `FILES` | 5 | 1–20 | Most papers judged. |
+| `PASSAGES` | 4 | 1–20 | Most passages read of each paper. |
+| `PASSAGE_TOKENS` | 4000 | 300–16000 | Most estimated tokens of these passages. The best one is always read. |
+| `QUICK_FILES` | 2 | 1–20 | Papers that the quick version judges. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 5 | 0–1000 | With `when_large`, plans with more papers than this ask first. |
+| `DISCOVERY_STRATEGY` | `hybrid` | `hybrid`, `source_first` | How the papers are found. |
+| `DISCOVERY_TOKENS` | 8000 | 300–16000 | Most estimated tokens of the passages that `source_first` compares. |
+| `CANDIDATE_ROLES` | none | roles | Roles that a suggested paper may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to it may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that can support the statement too; an empty list uses only the paper. |
 
-- `FILES` (default `5`): Most papers judged, those with the best-ranked
-  passages first. Allowed range: 1–20.
-- `PASSAGES` (default `4`): Most passages of each paper read. Allowed
-  range: 1–20.
-- `PASSAGE_TOKENS` (default `4000`): Most estimated tokens of those
-  passages; the best-ranked one is always read. Allowed range: 300–16000.
-- `QUICK_FILES` (default `2`): Papers judged by the quick version, the most
-  related first. Allowed range: 1–20.
-- `CONFIRMATION` (default `"when_large"`): When to ask before judging the
-  papers. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `5`): With `when_large`, plans with more papers
-  than this ask first. Allowed range: 0–1000.
-- `DISCOVERY_STRATEGY` (default `"hybrid"`): Candidate selection by
-  complete passage ranking (`hybrid`) or four-channel source ranking
-  (`source_first`); both preserve the existing model-based evidence check.
-- `DISCOVERY_TOKENS` (default `8000`): Maximum estimated evidence tokens
-  in a bounded `source_first` discovery request. Allowed range: 300–16000.
-  This is separate from per-paper `PASSAGE_TOKENS`, model output tokens,
-  and ordinary answering-intent retrieval limits.
+## Internal values
 
-### `STATEMENT`
+Only the tool uses these values; a project cannot change them.
 
-How the statement is taken from the question.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `STATEMENT.MIN_WORDS` | 4 | 1–100 | Fewest words of a statement. |
+| `STATEMENT.ROUTER_TOKENS` | 256 | 20–2000 | Longest reply of the router model that copies the statement. |
+| `STATEMENT.ROUTER_WORD_SHARE` | 0.8 | 0–1 | Least share of its words that stand in the question. |
+| `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 450 | 0–100000 | Expected tokens of the instructions for a paper. |
+| `ESTIMATES.JUDGE_REPLY_TOKENS` | 256 | 1–131072 | Expected tokens of a judgment. |
+| `ESTIMATES.REPLY_SHARE` | 0.6 | 0–1 | Share of these tokens that a judgment uses on average. |
+| `MODEL_CALLS.THINKING` | `inherit` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it judges. |
 
-- `MIN_WORDS` (default `4`): Fewest words of a statement, quoted or after a
-  colon, and of the router's copy. Allowed range: 1–100.
-- `ROUTER_TOKENS` (default `256`): Longest router answer when copying the
-  statement, in tokens. Allowed range: 20–2000.
-- `ROUTER_WORD_SHARE` (default `0.8`): Least share of the router's words
-  that must be words of the question; otherwise the whole question is
-  used. Allowed range: 0–1.
-
-### `ESTIMATES`
-
-- `JUDGE_REPLY_TOKENS` (default `256`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
-
-Planning assumptions for the time shown before the papers are judged;
-they are estimates, not limits.
-
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing
-  throughput. Allowed range: 0.001–1000000000.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated generation
-  throughput. Allowed range: 0.001–1000000000.
-- `CALL_SECONDS` (default `1.0`): Fixed time of one model call, in seconds.
-  Allowed range: 0–1000000000.
-- `PROMPT_OVERHEAD_TOKENS` (default `450`): Instruction tokens around the
-  passages of one paper. Allowed range: 0–100000.
-- `REPLY_SHARE` (default `0.6`): Share of the answer budget a verdict uses
-  on average. Allowed range: 0–1.
-
-
-## Generation settings
-
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
-
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-An incomplete candidate judgment is `failed` and unrated, not evidence against
-citing that paper. Other candidates continue and valid suggestions remain
-available. The answer explicitly lists incomplete items; all failed judgments
-produce an incomplete/inconclusive result rather than a false zero-support
-conclusion. The shared internal adapter owns the one eligible retry.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

@@ -1,8 +1,5 @@
 # Project workspaces and tool resources
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
-
 KíLín creates and opens project workspaces through **core Python APIs**.
 The GUI does not decide which folders or packaged tool resources a project
 needs. This document describes the filesystem contract and how to extend it
@@ -10,7 +7,7 @@ without adding tool-specific conditions to project creation.
 
 ## Workspace structure
 
-![Read-only packaged defaults, writable user preferences and per-project files have separate owners.](figures/workspace-ownership.svg)
+![Packaged defaults are only read, preferences and plugins belong to a user, and the projects folder holds projects of eight parts: settings, changed behavior, order of the sources, memory, sources, indexes, chats, and results.](figures/workspace-ownership.svg)
 
 *Figure: Defaults, preferences, default workspace locations and persisted project state are intentionally different ownership layers.*
 
@@ -29,8 +26,9 @@ project/
 ```
 
 The `templates/` and `memory/` directories **always exist**. The latter
-owns user feedback about completed questions and answers; its files are not
-ordinary project sources. Feedback JSON is created only on a user update.
+owns the user's ratings of messages, what KíLín was asked to remember, and
+which chats the user keeps out of the project overview. Its files are not
+project sources, and they are written only when the user changes something.
 See [Conversation memory](conversation_memory.md) for the ownership contract.
 The templates folder also exists in projects that do
 not currently use a templated tool. Users can add Markdown templates or
@@ -55,10 +53,9 @@ accepted defaults and relationships once per completed batch. The optional
 `on_organization` observer reports new assignments, pending roles, retained
 versions, proposals and reconciliation errors without changing physical API
 return types. Use `refresh_source_manifest()` for manually arrived files.
-The semantic format is `kilin-source-manifest-v2`, with a canonical
-`project:sources` binding. Unsupported formats and bindings are rejected
-without modifying the manifest. Moving a complete workspace preserves its
-relative binding and accepted assignments.
+The semantic format is `kilin-source-manifest-v2`. Other formats are rejected
+without modifying the manifest. Moving a complete workspace preserves the
+accepted assignments.
 See [Accepted source organization](source_manifest.md) for the schema,
 editing API, reconciliation, and writer ownership.
 See [Index persistence](retrieval_pipeline.md#index-persistence-and-identity)
@@ -76,13 +73,23 @@ folder name. A project-type JSON file must not contain a `source_directory`
 field; unknown settings are rejected.
 
 The saved `[project] source` value is required and must be exactly `sources`.
-The field declares the current layout; it cannot redirect source access.
-Project-root sources, `documents`, `repository`, original-name mirrors,
-absolute paths, and alternate spellings such as `./sources` are rejected in
-both the core and GUI. The physical `sources/` entry must exist as a real
-directory: files, symbolic links, and junctions are rejected. Opening and
-validation never move, rename, delete, or migrate an unsupported layout.
-Private profile writers expose no configurable source-root argument.
+The field declares the layout; it cannot redirect source access. Any other
+value, an absolute path or a spelling such as `./sources` included, is
+rejected in both the core and GUI. The physical `sources/` entry must exist
+as a real directory: files, symbolic links, and junctions are rejected.
+Opening and validation never move, rename or delete anything.
+
+### Links instead of folders
+
+The folders of a project are real folders. KíLín does not follow a symbolic
+link or a Windows junction in the place of `sources/`, `indexes/`, `logs/`,
+`memory/`, `outputs/` or `templates/`, or of a folder in them: what it saves,
+moves or deletes there would be outside of the project. It names the folder
+and changes nothing. A project folder that is itself a link is not in the
+app's list of projects, and is not deleted.
+
+Put the real folder in its place. To keep projects on another drive, choose a
+projects folder there.
 
 ### Selected sources and authorized reads
 
@@ -184,9 +191,7 @@ copied file it records the copy's size and modification time at import
 apart. Later imports
 respect the saved profile and never modify it implicitly. Existing source
 folders are copied into a new destination rather than adopted in place.
-Root-as-source, external-source, and other noncanonical profiles are rejected
-without changing their files or source layout. Model loading is a separate
-session operation.
+Model loading is a separate session operation.
 
 ### Managed import ownership format
 
@@ -213,9 +218,13 @@ are rejected at both the manifest and record levels.
 Source names, selected filenames, and version paths use the same canonical
 path rules as semantic source manifests. Ambiguous case or Unicode spellings,
 including directory prefixes, are rejected across effective managed paths.
-Names with control characters, colons, trailing spaces or dots, and other
-noncanonical components are rejected. Imports and synchronization validate
-selected destinations against recorded ownership and existing local names
+Names with control characters, Windows device names (such as `NUL.txt`),
+forbidden Windows characters (including colons in any component), trailing
+spaces or dots, and other noncanonical components are rejected. This
+portable rule applies on all platforms to managed paths. A preexisting
+nonportable name is rejected, not silently renamed or removed; the user
+must explicitly resolve the incompatible name. Imports and synchronization
+validate selected destinations against recorded ownership and existing local names
 before starting batch diagnostics or copying files. Selecting a valid subset
 of a folder is allowed; excluded originals do not gain workspace ownership.
 
@@ -280,7 +289,7 @@ hard-code these names or select resources by project type.
 `kilin.open_project()` validates the existing profile and source path without
 writing anything. It **does not reinstall templates or recreate folders**.
 Calling a creation API on that directory raises an ownership error instead
-of implicitly reopening it. As a result:
+of reopening it. As a result:
 
 - Edits and new user-created templates remain untouched on reopening.
 - Templates deliberately deleted by a user stay deleted.
@@ -297,10 +306,7 @@ of implicitly reopening it. As a result:
 Report discovery searches the appropriate tool namespace: individual-paper
 formats belong in `templates/generate_paper_summary/`, and whole-project
 formats in `templates/project_summary/`. Files directly under `templates/`
-are not discovered as report templates. Opening a workspace preserves
-unrelated files and does not move or reinstall templates. If organizing
-custom files manually, back up the project, retain customized guides and
-resolve name conflicts before moving files.
+are not discovered as report templates.
 
 An explicit, **opt-in** restoration is possible from the Python API:
 
@@ -338,18 +344,50 @@ indexing settings invalidate the affected derived indexes.
 | --- | --- | --- |
 | `[project] type_id`, `source` | Chosen at creation | Never; `source` is always `sources` |
 | `[project] extensions`, `max_file_bytes` | Project → Indexing | When entered and the user agrees to rebuild the index |
+| `[pdf] ocr_mode` | Project → Indexing (PDF processing) | When entered and the user agrees to rebuild the index |
 | `[chunking]` | Project → Indexing | When entered and the user agrees to rebuild the index |
 | `[models] backend` | KíLín setup → Computation backend | At creation only |
 | `[models] embedding_*`, `query_format` | Project → Models | When changed; a new embedding asks first and rebuilds the index |
 | `[effort.mlx]`, `[effort.torch]` | Project → Models (effort levels) | When changed |
 | `[router]` | Project → Models (intent model) | When changed |
-| `[generation] temperature`, `max_new_tokens`, `thinking` | Project → Answers | When entered |
-| `[search] depth` | Project → Answers (search depth) | When entered |
+| `[source_card_generation]` | Project → Models (source-card generation) | With **Save source-card settings** |
+| `[source_cards]` | Project → Indexing (source cards) | When entered and the user agrees to rebuild the index |
+| `[generation] temperature`, `thinking_temperature`, `max_new_tokens`, `thinking` | Project → Answers | When entered; the temperature field belongs to the chosen thinking setting |
+| `[generation] seed` | Project → Answers (random seed) | When entered; an empty field or **New random seed** draws a new one |
+| `[search] depth` | Project → Answers ([search depth](configuration.md#search-depth)) | When entered |
 | `[tool.<name>]` | Project → Tools | When changed; only values that differ from the project type |
 | `[models] allow_download` | None | Never; the GUI writes `False` so models are downloaded only from Settings |
 | `[generation] block_unrequested_cjk` | None | Never; edit by hand to change |
 | `[models] chat_mlx`, `chat_torch` | None | Kept equal to the Lagom (level 3) model; GUI answers use the chosen level's model on MLX |
-| `[retrieval] count` | None | Never; GUI answers use the search depth step instead, so only the command line uses it |
+| `[retrieval] count` | None | Never; edit by hand to change. Tools that search and Python code use it; for other answers of the app, [search depth](configuration.md#search-depth) takes its place |
+| `[metadata]` | Settings → Versions | Never; written once, when the project is created |
+
+### The project's seed
+
+`[generation] seed` is a whole number from 0 to 2^63 - 1. KíLín calculates the
+[seed of every turn](model_management.md#seeds-of-projects-and-turns) from it.
+Two projects with the same seed, sources and settings give the same answers to
+the same questions in the same order, even above temperature zero.
+
+Every new project gets a random seed of at most ten digits, unless one is given
+in Settings or in the creation settings:
+
+```python
+import kilin
+from kilin.project import configure_project
+
+project = kilin.prepare_sources_workspace(
+    sources, "literature", "/path/to/new_workspace", settings={"seed": 42},
+)
+configure_project(project.root, {"seed": None})  # Draws a new one.
+```
+
+A new seed changes only the questions that follow. Saved answers keep the seed
+they were made with. A project from an earlier version has no seed; opening it
+does not change that. The app gives it one with its next question. In Python,
+its turns draw a random seed until `configure_project` sets one.
+
+### Changes to the indexing settings
 
 Indexing edits made in the GUI are acknowledged only after the updated
 project has reopened. The engine retains a complete snapshot of the
@@ -396,7 +434,8 @@ destination must be a safe, relative POSIX file path. A resource under
 Different tools may use identical template filenames in their own folders.
 Absolute paths, traversal components, empty components, Windows drive
 paths, and destinations inside source, index, log, or output areas are
-rejected. The destination and its parents may not be symbolic links.
+rejected. Destination names must be portable, and neither the destination
+nor its managed parents may be symbolic links or junctions.
 Existing files are preserved even during explicit resource restoration.
 
 Bundled tools own their validated defaults and README. User tools may omit
@@ -445,7 +484,7 @@ source folders for **new eligible files**, including files in newly created
 subfolders. It reports workspace-relative paths in four categories: `added`,
 `changed`, `deleted`, and `edited`. Empty folders and folders with no eligible
 files do not create additions. New-file discovery uses the saved project's
-file-extension, protected-name, symlink, file-size, and source-format
+file-extension, protected-name, link, file-size, and source-format
 selection policies.
 
 Matching size and nanosecond modification time are treated as unchanged; this
@@ -484,8 +523,7 @@ detached copy remains untouched, even by default synchronization.
 
 `import` rejects unrelated collisions with workspace files. `replace` on
 an edited copy is destructive and therefore requires an explicit per-file
-action. Without `decisions`, the existing automatic replacement/deletion
-behavior is preserved; new files are not automatically imported.
+action. New files are never imported without a decision.
 
 `keep_both` preserves the previous workspace copy under the reserved directory
 `sources/.kilin_versions/<source-name>/...`, then updates the active copy
@@ -612,8 +650,15 @@ The following GUI-independent core functions manage user-owned files:
   and junctions before enumerating their contents. An unavailable project
   type does not prevent listing, and missing derived folders remain missing.
 
-All paths are checked for containment and symlink traversal. These
-operations do not require a model or reindexing, and the GUI only delegates
+All editable paths are checked for portable spelling, physical containment
+and symbolic-link or junction traversal. Imported directory contents are
+checked before copying. Source and project-file deletion validate the
+complete selection before deleting any item, including duplicate or nested
+resolved destinations. Case and Unicode-normalized path aliases are treated
+conservatively as the same destination even on case-sensitive filesystems.
+These checks are preflight checks, not protection against concurrent
+filesystem changes. These operations do not require a
+model or reindexing, and the GUI only delegates
 the file operations and reports their results. The workspace tree's context
 menu adds files to the selected directory (or the selected file's parent)
 and creates subdirectories. Native file drops target the deepest visible
@@ -671,13 +716,11 @@ managing project-owned files.
 The GUI reads the core file inventory. Empty directories are represented
 with a trailing `/` rather than invented by the frontend.
 
-
 ## Change impact and verification
 
 Creation, read-only opening, explicit updates and generated output publication
 are distinct operations because they protect different user-owned state.
-The same layout validation applies to new and saved projects. Unsupported
-source locations are rejected without an implicit repair or migration.
+The same layout validation applies to new and saved projects.
 
 Review `project._preparing_project`, `_project_creation.py`,
 `project_layout.py`, `workspace_resources.py` and the affected `workspace.py`

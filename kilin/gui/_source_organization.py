@@ -97,8 +97,6 @@ def inspection_payload(inspection: SourceManifestInspection) -> dict:
     """
     return {
         **snapshot_payload(inspection.snapshot),
-        "source_root": asdict(inspection.source_root),
-        "binding_matches": inspection.binding_matches,
         "selected": list(inspection.selected),
         "active_files": [asdict(item) for item in inspection.active_files],
         "current_files": [asdict(item) for item in inspection.current_files],
@@ -207,6 +205,11 @@ def _edits(data: object) -> tuple:
     tuple
         Core role, relation and resolution edit records.
 
+    Raises
+    ------
+    ValueError
+        If an edit is unknown, lacks a field, or has another one.
+
     """
     if not isinstance(data, list):
         raise ValueError("Source edits must be a list.")
@@ -255,6 +258,13 @@ def _preview(project: QAProject, request: dict) -> SourceManifestPreview:
     SourceManifestPreview
         Core proposal bound to the inspected state.
 
+    Raises
+    ------
+    ValueError
+        If revision, digest or an edit is invalid.
+    SourceManifestConflict
+        If the organization was changed since the page read it.
+
     """
     revision, digest = request.get("revision"), request.get("sha256")
     if (type(revision) is not int or revision < 0 or
@@ -280,7 +290,7 @@ class SourceOrganizationCommands:
     """Own one opaque, single-use preview for the active engine project.
 
     Preview state is private to the engine process. The core revalidates
-    the saved bytes, inventory, binding and discovery before publication.
+    the saved bytes, inventory and discovery before publication.
     The adapter neither implements a second graph validator nor accepts
     an arbitrary destination workspace from the frontend.
 
@@ -414,6 +424,11 @@ class SourceOrganizationCommands:
         -------
         dict
             Durable outcome and independent refresh diagnostics.
+
+        Raises
+        ------
+        SourceManifestConflict
+            If there is no preview, or another one than the page names.
 
         """
         pending = self.pending

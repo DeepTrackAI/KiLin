@@ -10,9 +10,9 @@
 <p align="center"><strong>Your AI. Your Knowledge. Your Control.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3">
-    <img src="https://img.shields.io/badge/release-0.1.0b3%20beta-orange"
-         alt="0.1.0b3 beta release"></a>
+  <a href="https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b4">
+    <img src="https://img.shields.io/badge/release-0.1.0b4%20beta-orange"
+         alt="0.1.0b4 beta release"></a>
   <img src="https://img.shields.io/badge/Python-3.12-blue"
        alt="Python 3.12">
   <a href="LICENSE">
@@ -43,20 +43,26 @@ reviewing. Source-grounded responses reference project files for independent
 inspection. Projects can organize selected files by role and relationship,
 while citations retain their original physical source locations.
 
-**Version `0.1.0b3` (beta):** This is the third public beta.
+**Version `0.1.0b4` (beta):** This is the fourth public beta.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
-**Upgrading from beta 2:** Back up your managed projects and user plugins
-before updating. Review custom project-type definitions against
-[schema generation 2](docs/PROJECT_TYPE_SCHEMA.md); memory `max_hits`
-now counts turns, not individual messages. Remove the obsolete
-`candidates: mentions` setting from custom `batch_classify` configurations
-and saved tool overrides. See the [upgrade guidance](docs/release.md#upgrading-from-beta-2).
+**Upgrading from beta 3:** Copy your projects and plugins first, because
+beta 3 cannot read chats that this version has continued. Your settings and
+your own project types stay valid. A project reads its files again and renews
+its index when it is opened for the first time. See
+[Upgrading, and known problems](docs/upgrading.md), also for beta 2 and for
+[what does not work yet](docs/upgrading.md#known-problems-in-010b4).
+
+<p align="center">
+  <a href="https://play.ki.se/media/t/0_vkyrp51c">
+    <img src="assets/demo/kilin_demo_poster.jpg"
+         alt="Watch the KíLín demo video (6 min)" width="640"></a>
+</p>
 
 ## Installation
 
-**KíLín `0.1.0b3` requires Python 3.12.** The supported setup targets are
+**KíLín `0.1.0b4` requires Python 3.12.** The supported setup targets are
 native Apple Silicon macOS and Linux (x86-64 or ARM64). Windows x64 support
 is experimental; Intel macOS and Rosetta are not supported by the current
 setup. Language model inference runs locally. Package and model downloads
@@ -68,13 +74,13 @@ Once this version is available on PyPI, install the GUI and its model
 backend in a Python 3.12 environment:
 
 ```sh
-python -m pip install "kilin[app]==0.1.0b3"
+python -m pip install "kilin[app]==0.1.0b4"
 kilin-gui
 ```
 
 The `app` extra installs the graphical interface and the platform-default
 computation backend (MLX on supported Apple Silicon Macs, PyTorch elsewhere).
-The core package (`kilin==0.1.0b3`) includes local PDF recognition (OCR)
+The core package (`kilin==0.1.0b4`) includes local PDF recognition (OCR)
 and its pinned recognition weights, but neither an LLM backend nor the
 GUI. No separate OCR extra is needed. The `mlx` and `torch` extras select
 a backend explicitly, and the `gui` extra adds the graphical interface
@@ -84,9 +90,9 @@ without either backend. See the
 ### Experimental desktop installers
 
 Obtain the experimental desktop installers from the
-[v0.1.0b3 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b3)
-when its assets are available. Choose `KiLin-0.1.0b3-macos-arm64.dmg` for
-Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b3.exe` for 64-bit
+[v0.1.0b4 GitHub release](https://github.com/DeepTrackAI/KiLin/releases/tag/v0.1.0b4)
+when its assets are available. Choose `KiLin-0.1.0b4-macos-arm64.dmg` for
+Apple Silicon Macs (macOS 14+) or `KiLin-Setup-0.1.0b4.exe` for 64-bit
 Windows 10 or 11. Both installers are built from the tagged source.
 
 The macOS launcher installs Python 3.12 and dependencies on first launch;
@@ -129,8 +135,8 @@ the open-source Python API does not require a passkey.
    not automatically download model weights.
 4. Create a project of the appropriate type, with or without sources, or
    resume a saved project using its own saved backend and model settings.
-5. Ask a question, inspect the retrieved evidence, and save useful
-   conversations.
+5. Ask a question and check the passages that the answer cites. KíLín saves
+   every chat.
 
 Use **Organize sources** in Workspace to assign roles and relate supporting
 files to their parent documents. Review the proposed changes before applying
@@ -169,11 +175,12 @@ covers setup, dependency and test requirements.
 
 ## Tutorials and documentation
 
-KíLín includes **23 progressive Jupyter notebooks** covering models,
-source processing, semantic/lexical/code retrieval, indexing, project chat,
-diagnostic traces, project types and source organization, conversation
-memory, custom tools, an end-to-end research assistant, and LLM-assisted
-plugin development, independent LLM generation, and generation evaluation.
+KíLín includes **24 progressive Jupyter notebooks** covering models,
+independent LLM generation, source processing, semantic/lexical/code
+retrieval, indexing, project chat, diagnostic traces, project types and source
+organization, what KíLín remembers, custom tools, an end-to-end research
+assistant, LLM-assisted plugin development, generation evaluation, and system
+tests of your own.
 
 Begin with the
 [complete tutorial guide](tutorials/README.md),
@@ -201,6 +208,9 @@ authorization. Choose a projects folder that is not cloud-synchronized when
 working with sensitive data; KíLín does not control synchronization by
 services such as iCloud or OneDrive.
 
+Many PDFs lose signs such as "−" and "≤", or give another one. KíLín has a table
+of such signs, and you can [add one](docs/pdf_signs.md) or tell us about it.
+
 Conversations, source snapshots, and diagnostic traces may contain sensitive
 material. KíLín does not provide encrypted workspaces, an execution
 sandbox, or guaranteed scientific correctness. Never share a workspace or
@@ -213,11 +223,10 @@ for the implemented guarantees and limitations.
 
 ## Development
 
-Development tests and formatting checks from the checkout include:
+Run the tests and Ruff from the checkout:
 
 ```sh
 uv run --no-sync python -m tests
-uv run --no-sync black --check kilin setup tests
 uv run --no-sync ruff check kilin setup tests
 ```
 
@@ -233,7 +242,8 @@ Contributions and issue reports can be filed at
 If KíLín contributes to your research, please cite the **specific version**
 used. The [CITATION.cff](CITATION.cff)
 file provides version-specific software citation metadata for Io̍k-uí
-Tiunn, Joana B. Pereira, Carlo Manzo, and Giovanni Volpe.
+Tiunn, Anoop C. Patil, Sreekanth K. Manikandan, Joana B. Pereira, Carlo
+Manzo, and Giovanni Volpe.
 
 ## License and attribution
 

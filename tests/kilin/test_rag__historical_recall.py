@@ -1,6 +1,7 @@
 """Test verified historical lookups through the real answering state machine.
 
-No language model or project-source retrieval is needed by these fixtures.
+No language model or project-source retrieval is needed by these fixtures. The
+memory is looked up if the quotes of ``chat_answers`` do not answer a question.
 
 """
 
@@ -10,7 +11,7 @@ No language model or project-source retrieval is needed by these fixtures.
 
 from __future__ import annotations
 
-import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -18,14 +19,11 @@ from unittest.mock import patch
 
 from kilin import rag
 from kilin.answering import RouteDecision
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from tests.kilin._rag_support import _answer_patches, _session, _turn
-from tests.kilin._conversation_support import FakeEmbedding
-
-from tests.kilin._conversation_support import resumable_state
+from tests.kilin._conversation_support import FakeEmbedding, save_turns
 
 
 class TestRAGHistoricalRecall(unittest.TestCase):
@@ -42,12 +40,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             "We might investigate it, without reaching a conclusion.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(previous)
-        data = json.loads(path.read_text())
-        conversation_state(data).update(resumable_state([
-            rag._turn_to_data(self.turn)
-        ]))
-        path.write_text(json.dumps(data), encoding="utf-8")
+        save_turns(self.store, previous, [self.turn])
         current = self.store.create()
         self.session = _session(self.root)
         self.session.conversation_path = self.store.state_path(current)
@@ -71,8 +64,13 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.session.ask(question)
         return mocks, self.session.chat_session.reply.call_args.args[0]
 
+    def _look_up(self, question):
+        """Ask a question that quotes do not answer."""
+        with patch.object(rag, "answer_from_chats", return_value=None):
+            return self._ask(question)
+
     def test_lookup_uses_saved_question_not_source_search(self):
-        mocks, prompt = self._ask("Did we discuss optical tweezers?")
+        mocks, prompt = self._look_up("Did we discuss optical tweezers?")
         mocks.retrieve.assert_not_called()
         self.assertIn("CONVERSATION MEMORY", prompt)
         self.assertIn("optical tweezers", prompt)
@@ -110,7 +108,7 @@ class TestRAGHistoricalRecall(unittest.TestCase):
         # Ordinary retrieval avoids repeating live chat history, but an
         # explicit historical check must not suppress its matching record.
         self.session.turns = [self.turn]
-        mocks, prompt = self._ask("Did we discuss optical tweezers?")
+        mocks, prompt = self._look_up("Did we discuss optical tweezers?")
         mocks.retrieve.assert_not_called()
         self.assertIn("CONVERSATION MEMORY", prompt)
         self.assertIn("Could we use optical tweezers", prompt)
@@ -119,6 +117,42 @@ class TestRAGHistoricalRecall(unittest.TestCase):
             self.session.turns[-1].parameters["memory_references"][0]
             ["turn_uuid"], self.turn.conversation_turn_uuid,
         )
+
+    def test_quotes_need_no_lookup(self):
+        with patch.object(
+            self.session, "_behavior_config", return_value=self.config
+        ), _answer_patches(self.session, self.intent) as mocks:
+            answer = self.session.ask("Did we discuss optical tweezers?")
+        mocks.route.assert_not_called()
+        self.session.chat_session.reply.assert_not_called()
+        self.assertIn(f"> {self.turn.question}", answer)
+        self.assertNotIn("historical_lookup",
+                         self.session.turns[-1].parameters)
+
+    def test_tool_cannot_tell_what_was_discussed(self):
+        """The default intent answers instead, if it may read the memory."""
+        tool = self.config.intents["writing_check"]
+        self.assertIsNotNone(tool.tool)
+        default = self.config.default_intent
+        for reads in (True, False):
+            config = replace(self.config, intents={
+                **self.config.intents,
+                default: replace(self.config.intents[default],
+                                 memory_read=reads),
+            })
+            with self.subTest(reads=reads), patch.object(
+                rag, "answer_from_chats", return_value=None,
+            ), patch.object(
+                self.session, "_behavior_config", return_value=config,
+            ), _answer_patches(
+                self.session, tool, RouteDecision(tool.intent_id, True),
+            ) as mocks:
+                self.session.ask("Did we discuss optical tweezers?")
+            parameters = self.session.turns[-1].parameters
+            self.assertEqual(parameters["intent"],
+                             default if reads else tool.intent_id)
+            self.assertEqual("historical_lookup" in parameters, reads)
+            self.assertEqual(mocks.run.called, not reads)
 
     def test_no_match_means_unverified_not_never_discussed(self):
         mocks, prompt = self._ask("Did we discuss laser cooling?")

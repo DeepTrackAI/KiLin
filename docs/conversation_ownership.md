@@ -21,27 +21,34 @@ is valid; a partially present group is invalid. Fixed records reject unknown
 fields. Required nullable fields must be present as JSON `null` when unused.
 Readers reject duplicate JSON keys, incorrect scalar types, and unsupported
 state fields without coercion, repair, or file rewriting. Resumable-state
-parameters contain only finite JSON values. The diagnostic writer's existing
-nonfinite-number representation remains readable outside resumable state;
-diagnostic numeric values do not prevent restoring valid history. Recording
-inspection retains its separate, stricter diagnostic-data requirements.
+parameters contain only finite JSON values. Diagnostics may contain nonfinite
+numbers; these do not prevent restoring valid history. Recording
+inspection has its own, stricter requirements for diagnostic data.
 
 | Lifecycle state | Required content |
 | --- | --- |
 | New trace before any completed answer | Empty `resume_state` is valid. |
 | Named conversation before any answer | All seven registration fields; no history required. |
-| Core-only conversation | `system_prompt` and `turns`; no named-store registration required. |
+| Core-only conversation | `system_prompt` and `turns`; [not registered](#when-a-conversation-is-registered). |
 | Registered conversation with history | Complete registration and history groups. |
 | Full branch | Copies completed turns and any applicable checkpoint. |
 | Truncated branch | Keeps `system_prompt` and the selected prefix of `turns`; omits both checkpoint fields. |
 | Interrupted attempt | Retains the previous completed state; an unfinished diagnostic turn does not become saved history. |
 
-A missing conversation file means a new in-memory history. Existing invalid
-files never mean an empty history. The named store retains accessible valid
+A missing conversation file means a new in-memory history. An invalid
+file never means an empty history. The named store retains accessible valid
 records, reports invalid candidates through logging and `discovery_errors()`,
 and refuses to silently create an empty replacement if every registered
 candidate is invalid. Valid core-only files remain outside the named catalog
 and are retained when a separate named conversation is created.
+
+With each question, the app needs the tokens of every chat, and the
+[conversation memory](conversation_memory.md) their messages. The files are
+large, because they have the diagnostics too. Both therefore read them through
+`ConversationValues` (`kilin/_conversation_values.py`): each version of a file
+passes the same validation, and a file is read again only if its identity,
+size or time changed. Nothing is kept of a file that changed less than three
+seconds ago, because some file systems count time in steps of two.
 
 ### Registration fields
 
@@ -60,6 +67,45 @@ not an integer here. Absence of this field is not interpreted as `null`.
 Direct construction of `ConversationInfo` requires all registration fields,
 including nullable ones. The store explicitly assigns `None` when creating
 an independent conversation and records the retained turn count for a branch.
+
+A registered conversation can also have a `number`, a positive exact integer.
+The store gives the next one (1, 2, 3 …) to every conversation it creates,
+branches included, and never gives a number twice in a project: those of
+deleted conversations stay taken, and conversations that another session has
+saved meanwhile count too. The number never changes, whatever happens
+to the name, the file or the order of the conversations, because the
+[seeds of its turns](model_management.md#seeds-of-projects-and-turns) are
+calculated from it. Conversations from earlier versions have none and are not
+given one; their turns count as those of conversation 0.
+
+### When a conversation is registered
+
+The project knows only its registered conversations. They are in the list of the app
+and in the [overview](about_the_chat.md#overview-of-a-project), the
+[conversation memory](conversation_memory.md) reads them if it is switched on, their
+messages can be liked, and what they ask to remember is remembered.
+
+The app registers a conversation when it creates the file. A session that is opened
+from Python does it with the first answer, in the same write as the turn:
+
+| File of the session | When it is registered |
+| --- | --- |
+| A new one directly in `logs/traces`, chosen by the session or by the caller | With its first answer |
+| The one that goes on after `reset()` | With its first answer, as another conversation; the archived file keeps its own registration |
+| A core-only one directly in `logs/traces`, such as that of an earlier version | With its next answer; the turns stay as they are |
+| A registered one | It stays as it is |
+| One in another folder of `logs` | Never, because the store does not look there |
+
+`session.conversation_id` has the identifier, and `None` as long as the
+conversation is not registered. A question that is stopped or fails registers
+nothing. Each answer updates `updated_at_utc`, by which the lists are ordered.
+An app that already has the project open lists the conversation when it opens the
+project again.
+
+The number is chosen when the question begins, because its seed depends on it, and
+is saved with the answer. If another session creates a conversation in between,
+both can get the same number and the same name ("Conversation 3"). Their
+identifiers differ, so the project does not mix them up.
 
 ### Completed turns and evidence
 
@@ -83,11 +129,21 @@ the saved path is a nonempty, NUL-free string. Historical evidence is read
 without resolving or requiring the source file to exist. These references
 grant no filesystem access.
 
+A record can also have `kind` and `section`, both strings or `null`, and for a
+PDF file its `page` and `pdf_extraction` (how the text of the page was read).
+A page excludes a `cell`, and a section such as "Page 3" must agree with it.
+
 A timeline requires `elapsed_ms` and `steps`; every step requires `phase`,
 `label`, and `ms`. Durations are nonnegative exact integers, step durations
-sum to elapsed time, and phase and label are nonblank strings. The existing
-timeline parser owns those duration rules. Missing timing and explicit
+sum to elapsed time, and phase and label are nonblank strings;
+`answer_timeline.py` owns these rules. Missing timing and explicit
 `null` timing have different meanings: only the latter is an untimed turn.
+
+A turn whose parameters contain `replaces_turn_uuid` is a
+[regenerated answer](answering_pipeline.md#regenerating-the-last-answer). It
+names the turn directly before it, which has the same question; any other value
+is invalid. The replaced turn itself is not changed. It keeps its position, so
+the numbers and the seeds of all turns stay the same.
 
 ### Checkpoint consistency
 
@@ -95,8 +151,8 @@ The outer `checkpoint_id` and `checkpoint` object are optional together.
 When present, the checkpoint requires `checkpoint_id`,
 `parent_checkpoint_id`, `conversation_sha256`, `index_fingerprint`, and
 `turn_count`. The two checkpoint identifiers must agree, the exact integer
-count must match the saved turn list, and the SHA256 must match the existing
-writer's sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
+count must match the saved turn list, and the SHA256 must match the
+sorted, UTF-8 JSON serialization of `system_prompt` and `turns`.
 The parent identifier is explicitly nullable and the index fingerprint is
 a string. Checkpoint identifiers are not recomputed using current models,
 project locations, or index settings: the original full snapshot includes
@@ -184,26 +240,23 @@ A tracing-disabled RAG session *still saves checkpoints* and retains
 exclusive ownership. This is important because disabling diagnostic tracing
 must not disable persistence protection.
 
-Core answer timelines are included directly in each serialized
-`ConversationTurn` before the checkpoint commit. They therefore share the
-conversation's existing atomic write and ownership lease rather than
-creating another timing file or introducing a post-commit update. The
-GUI consumes the saved turn directly; it does not maintain a separate
-presentation timing file for notebook, API, or GUI answers.
+The timeline of an answer is part of its serialized `ConversationTurn`, so it
+is written with the checkpoint, under the same lease.
 
 ## Stable turn IDs and separate feedback ownership
 
 Each committed turn includes a `conversation_turn_uuid` allocated when the
 completed turn is constructed, alongside its timestamp. Branching preserves
 these IDs, and invalid or duplicate stored identities are not repaired.
-The original checkpoint remains authoritative for questions and answers.
+The checkpoint remains authoritative for questions and answers.
 
-User Save/Like/Dislike feedback is stored in a separate project-local
-`memory/feedback.json`. Its independent companion-file lock and atomic
-replacement protect feedback without rewriting conversation checkpoints
-or changing their hashes. Archiving a conversation does not delete shared
-feedback; another branch retaining the turn UUID can still use it.
-See [Conversation memory](conversation_memory.md) for the strict schema,
+What the user likes, dislikes or excludes is stored in a separate
+project-local `memory/feedback.json`, and what KíLín was asked to remember in
+`memory/remembered.json`. Both name their messages by the turn UUID. Each has
+its own companion-file lock and is replaced atomically, so no conversation
+checkpoint is rewritten and no hash changes. Archiving a conversation does not
+delete these files; another branch retaining the turn UUID can still use them.
+See [Conversation memory](conversation_memory.md) for the strict schemas,
 revision checks, and active-origin rules.
 
 ## Switching, resetting, and archiving
@@ -214,6 +267,12 @@ or initial state validation fails, it retains the prior conversation path,
 turns, and ownership. Later model/history reconfiguration is not guaranteed
 to roll back as one transaction.
 
+A project can be open in the GUI and in a notebook at the same time, each with a
+conversation of its own. When the GUI opens a project or deletes its open
+conversation, it therefore takes the most recently updated conversation that no
+other session has open, or a new one (`ConversationStore.select_free()`). Choosing
+one in the list that is in use shows an error, and the open conversation stays.
+
 The GUI attempts to open the destination trace before closing the current
 one. If the new logger cannot acquire its target, the previous GUI trace
 remains active. This also works when the GUI owns the trace used by RAG:
@@ -223,7 +282,8 @@ RAG borrows it rather than acquiring a second lock.
 `conversation_*.json` file **in the same directory**, while owning the original
 path. It clears the in-memory turns and checkpoint identity, resets chat
 history to the system instruction, and continues a fresh conversation under
-the original path. Loaded models and indexes are reused. An archive retained
+the original path, with a [registration of its own](#when-a-conversation-is-registered).
+Loaded models and indexes are reused. An archive retained
 in `logs/traces/` still matches conversation discovery and memory scans; it
 can remain eligible for memory under the usual validation and indexing policy.
 Resetting alone does not exclude that retained history from memory.
@@ -257,8 +317,7 @@ uniquely named temporary file in the destination directory and atomically
 replaces the destination after completing the write. A pre-existing `.tmp`
 symlink cannot redirect the write; an unsuccessful write or replacement
 removes the temporary file and preserves the prior destination. The same
-helper is used for cached source text. Answer timelines are included in
-conversation checkpoints, not written separately. File-format
+helper is used for cached source text. File-format
 choices (such as indentation and sorting) remain with the callers.
 
 This atomicity concerns **one file at a time**. It does not synchronize
@@ -337,15 +396,17 @@ python -m pytest -q \
     tests/kilin/test_conversation_ownership.py \
     tests/kilin/test_trace_logging.py \
     tests/kilin/test_rag__conversation.py \
-    tests/kilin/test_conversations.py \
-    tests/kilin/gui/test__conversation_ownership.py
+    tests/kilin/test_rag__registration.py \
+    tests/kilin/test_conversations__metadata.py \
+    tests/kilin/test_conversations__archiving.py \
+    tests/kilin/gui/test_engine__conversation_ownership.py
 ```
 
 Tests verify competing writers in one process and across separate processes,
 canonical path aliases, recovery after abrupt process termination, failed
 trace construction, trace-close errors, tracing-disabled persistence, active
-metadata updates, archival, and GUI target-switch conflicts. Each test runs
-with isolated local files and no model downloads.
+metadata updates, registration, archival, and GUI target-switch conflicts. Each
+test runs with isolated local files and no model downloads.
 
 The project requires Python 3.12. Verify platform-specific locking on macOS
 and Windows in addition to any local CI environment.

@@ -54,8 +54,8 @@ def _example():
 
 class TestRegistry(unittest.TestCase):
 
-    def test_empty_shared_registry_is_inert_in_this_pr(self):
-        """The shared registry now contains the first trusted kind."""
+    def test_shared_registry_has_the_kinds_of_kilin(self):
+        """The registry that a session uses knows the scientific paper."""
 
         self.assertEqual(
             SOURCE_CARD_KINDS.identifiers(), ("scientific_paper",)
@@ -81,8 +81,12 @@ class TestRegistry(unittest.TestCase):
             identifier = "illegal-name"
             schema_version = 1
             validation_version = 1
-            precheck = lambda self, source: True
-            validate = lambda self, card: None
+
+            def precheck(self, source):
+                return True
+
+            def validate(self, card):
+                return None
 
         class InvalidVersion(DummyKind):
             schema_version = True

@@ -1,47 +1,52 @@
 """Expose the registered ``suggest_reference`` tool.
 
-Its implementation and configuration are local to this package; the
-judgement of a work against a sentence is shared with ``reference_check``
-through ``kilin.tools._shared.claims``.
+The tool finds papers of the project that could be cited for a statement.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Judged as in the reference check**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    A paper is judged by the service that ``reference_check`` uses, too:
+    ``kilin.tools._shared.claims``.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``SuggestReferenceSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
 
-- ``request_of``, ``candidate_files`` and
-  ``chat_answer``
+- ``source_policies``
 
-    The statement in a question, the papers worth checking, and the
-    answer.
+    Which files the settings let the tool read.
+
+- ``run``
+
+    Answer one question.
+
+- ``request_of``
+
+    The statement of a question, or the name whose paper it asks for.
 
 - ``named_subject`` and ``name_statement``
 
-    The name a question asks the introducing paper for ("cite for
-    BRAPH2"), and the statement that a paper introduces it.
+    Such a name ("cite for BRAPH2"), and the statement that a paper introduces
+    it.
+
+- ``candidate_files`` and ``chat_answer``
+
+    The papers that are worth checking, and the answer.
 
 Examples
 --------
->>> from kilin.tools.suggest_reference import parse_settings
->>> callable(parse_settings)
-True
+>>> from kilin.tools.suggest_reference import named_subject
+>>> named_subject("Which paper should I cite for BRAPH2?")
+'BRAPH2'
 
 """
 
@@ -50,7 +55,6 @@ from kilin.tools import Tool
 from .tool import (
     SuggestReferenceSettings,
     candidate_files,
-    chat_answer,
     name_statement,
     named_subject,
     parse_settings,
@@ -63,7 +67,6 @@ __all__ = [
     "PLUGIN",
     "SuggestReferenceSettings",
     "candidate_files",
-    "chat_answer",
     "name_statement",
     "named_subject",
     "parse_settings",
@@ -80,6 +83,6 @@ PLUGIN = Tool(
     parse_settings=parse_settings,
     run=run,
     source_policies=source_policies,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

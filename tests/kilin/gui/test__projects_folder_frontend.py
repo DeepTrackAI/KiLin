@@ -21,48 +21,55 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestNewProjectInThePage(PageFixture):
+
+    def test_name_decides_the_folder_of_a_new_project(self) -> None:
+        self.page(r"""
+assert.equal(asked("requestProjectsFolder").length, 1);
+const { profile: values } = E.settings;
+send("settings", { ...E.settings,
+  installed_backends: { mlx: true, torch: true },
+  cached_models: ["chat_mlx", "chat_torch", "embedding_mlx",
+    "embedding_torch"].map((name) => values[name]) });
+send("projects_folder", { folder: "/projects", standard: "/standard",
+  saved: "/projects", missing: false });
+assert.equal(at("workspace-path").value, "/projects");
+send("projects", { projects: [{ name: "Mine", project: "/projects/Mine",
+  type_id: "writing", available: true }] });
+kilinReady = true;
+const create = (name) => {
+  at("project-title").value = name;
+  at("project-form").requestSubmit();
+  settle();
+  const [request] = asked("openProject");
+  setBusy(false);
+  return request?.[2];
+};
+// Without a name the core finds a free folder.
+assert.deepEqual([create("New"), create("")], ["/projects/New", ""]);
+assert.equal(create("Mine"), undefined);
+assert.match(text("error"), /named Mine already exists/);
+assert.equal(create("a/b"), undefined);
+""")
+
+    def test_output_is_copied_to_the_sources_of_the_open_project(self):
+        self.page(r"""
+send("projects_folder", { folder: "/projects", standard: "/projects",
+  saved: "", missing: false });
+send("opened", { ...E.opened, project: "/elsewhere/Mine/" });
+copyToSources("outputs/a.md");
+assert.deepEqual(asked("checkProjectSources"),
+  [[JSON.stringify(["/elsewhere/Mine/outputs/a.md"])]]);
+""")
+
+
 class TestProjectsFolderFrontend(unittest.TestCase):
     """Remember the projects folder; Use default goes back."""
-
-    def test_projects_folder_field_holds_the_projects(self):
-        """Read-only field with Browse and Use default, in KíLín setup."""
-
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        start = page.index('id="first-run-setup"')
-        project = page[start : page.index("</details>", start)]
-        for part in (
-            '<input id="workspace-path" type="text" readonly>',
-            'id="browse-workspace"',
-            'id="default-workspace"',
-            'id="workspace-note"',
-        ):
-            self.assertIn(part, project)
-        self.assertNotIn("projects-folder", page)
-        self.assertNotIn("legacy-workspace", page)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("bridge.requestProjectsFolder();", source)
-        self.assertNotIn("legacy-workspace", source)
-        self.assertNotIn("useLegacyProjectsFolder", source)
-        # The open project's own path comes from the engine, not the field.
-        self.assertNotIn('byId("workspace-path").value = data.project', source)
-        self.assertIn(
-            "const root = openProjectPath.replace(",
-            _function(source, "copyToSources"),
-        )
-        start = source.index('byId("project-form").addEventListener(')
-        create = source[start : source.index("\n});\n", start)]
-        # Unnamed projects are allocated by the core, not the saved list.
-        self.assertIn(
-            'const destination = name ? projectPath(name) : "";',
-            create,
-        )
-        self.assertLess(
-            create.index("already exists"), create.index("bridge.openProject(")
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_unnamed_project_submits_blank_destination(self):

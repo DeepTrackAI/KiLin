@@ -50,18 +50,20 @@ __all__ = ["markdown_to_html", "report_title"]
 _ACCENT: Final[str] = "#334e43"
 _MUTED: Final[str] = "#5f6b66"
 _ITEM = re.compile(r"^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$")
+
+
 def _inline(text: str) -> str:
     """Escape text and apply bold, italic, and code markup.
 
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Markdown of one paragraph, item or heading.
 
     Returns
     -------
     str
-        HTML-escaped text with supported inline formatting.
+        HTML with this markup only.
 
     """
 
@@ -105,9 +107,7 @@ def markdown_to_html(
     ordered = False
 
     def flush() -> None:
-        """Append pending Markdown paragraphs and lists as HTML blocks.
-
-        """
+        """Append the pending paragraph or list as an HTML block."""
 
         nonlocal ordered
         if paragraph:

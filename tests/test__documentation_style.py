@@ -24,6 +24,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIRECTORIES = (ROOT / "kilin", ROOT / "setup")
 PYTHON_DIRECTORIES = (*SOURCE_DIRECTORIES, ROOT / "tests")
+# Not sandbox/, where the tutorials write notebooks of the user.
+NOTEBOOK_DIRECTORIES = tuple(
+    ROOT / name for name in ("assets", "examples", "kilin", "tests",
+                             "tutorials")
+)
 DOCSTRING_SECTIONS = ("Key Features", "Module Structure", "Examples")
 DOCSTRING_PARAMETER = re.compile(r"^\**[a-zA-Z_]\w*\s*:")
 JAVASCRIPT_FUNCTION = re.compile(r"^function (\w+)\((.*?)\)\s*\{")
@@ -217,7 +222,11 @@ class TestDocumentationStyle(unittest.TestCase):
         """Apply Python line length to notebook code cells, not output data."""
 
         failures = []
-        for file in sorted(ROOT.rglob("*.ipynb")):
+        for file in sorted(
+            file
+            for directory in NOTEBOOK_DIRECTORIES
+            for file in directory.rglob("*.ipynb")
+        ):
             notebook = json.loads(file.read_text(encoding="utf-8"))
             for index, cell in enumerate(notebook.get("cells", []), 1):
                 if cell.get("cell_type") != "code":

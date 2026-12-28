@@ -14,13 +14,26 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from kilin._trace_configuration import (
+    _CONFIGURATION_FIELDS,
+    CONFIGURATION_CONTENT_REFERENCE,
+    CONFIGURATION_EVENT,
+)
 from kilin._trace_project import (
-    TRACE_FORMAT_VERSION,
-    ProjectTraceSequence,
+    compact_project_configuration,
+    compact_project_semantic_snapshot,
+    compact_project_source_snapshot,
     project_trace_directory,
+    ProjectTraceSequence,
+    TRACE_FORMAT_VERSION,
     write_project_trace,
 )
-from kilin.conversation_ownership import ConversationFileLock
+from kilin._trace_snapshots import (
+    SEMANTIC_SNAPSHOT_REFERENCE, SOURCE_SNAPSHOT_REFERENCE,
+)
+from kilin.conversation_ownership import (
+    ConversationFileLock, ConversationLockedError,
+)
 
 
 class TestProjectTrace(unittest.TestCase):
@@ -96,25 +109,13 @@ class TestProjectTrace(unittest.TestCase):
             self.counter.next()
         self.assertEqual(self.counter.path.read_bytes(), before)
 
-    def test_missing_counter_with_archived_trace(self):
-        """Archived events prevent sequence reuse after counter loss."""
-
-        archive = self.directory / "archived"
-        archive.mkdir()
-        trace = archive / "conversation_old.json"
-        trace.write_text(
-            json.dumps({"sequence_scope": "project"}), encoding="utf-8"
-        )
-        with self.assertRaisesRegex(OSError, "counter is missing"):
-            self.counter.next()
-        self.assertFalse(self.counter.path.exists())
-
     def test_missing_counter_recognizes_custom_trace_names(self):
         """Do not restart numbering for any supported managed JSON name."""
 
         names = (
             "conversation.json", "custom.json", "conversation_old.JSON",
-            "archived/custom.JSON", "../exports/custom.json",
+            "archived/conversation_old.json", "archived/custom.JSON",
+            "../exports/custom.json",
         )
         for number, name in enumerate(names):
             with self.subTest(name=name):
@@ -252,7 +253,7 @@ class TestProjectTrace(unittest.TestCase):
             self.skipTest("Symbolic links are unavailable.")
         before = trace.read_bytes()
         for operation in (self.counter.next, self.counter.mark_incomplete):
-            with self.assertRaisesRegex(OSError, "Linked trace directory"):
+            with self.assertRaisesRegex(OSError, "must not be a link"):
                 operation()
             self.assertFalse(self.counter.path.exists())
         self.assertEqual(trace.read_bytes(), before)
@@ -337,8 +338,163 @@ class TestProjectTrace(unittest.TestCase):
         self.assertEqual(
             project_trace_directory(path, self.root), self.directory
         )
+        self.assertIsNone(
+            project_trace_directory(self.root / "outputs" / "a.json")
+        )
         with self.assertRaises(ValueError):
             project_trace_directory(self.root / "outside.json", self.root)
+
+    def _link(self, path, target, *, directory=False):
+        """Create a link, or skip where the system does not allow it."""
+
+        try:
+            path.symlink_to(target, target_is_directory=directory)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+
+    def test_links_are_neither_read_nor_written(self):
+        """Keep recordings out of files and folders of somebody else."""
+
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "project.json").write_text("{}", encoding="utf-8")
+        path = self.directory / "project.json"
+        self._link(path, outside / "project.json")
+        with self.assertRaisesRegex(ValueError, "must not be a link"):
+            project_trace_directory(path, self.root)
+        with self.assertRaisesRegex(OSError, "cannot be a link"):
+            write_project_trace(path, "a", {}, {})
+        path.unlink()
+
+        # A link that appears while the file is being locked.
+        acquire = ConversationFileLock.acquire
+
+        def link_first(lock):
+            acquire(lock)
+            self._link(path, outside / "project.json")
+
+        with patch.object(ConversationFileLock, "acquire", link_first):
+            with self.assertRaisesRegex(OSError, "cannot be a link"):
+                write_project_trace(path, "a", {}, {})
+        self.assertEqual((outside / "project.json").read_text("utf-8"), "{}")
+        path.unlink()
+
+        path.mkdir()
+        with self.assertRaisesRegex(OSError, "Invalid project trace file"):
+            write_project_trace(path, "a", {}, {})
+
+    def test_linked_logs_block_initial_numbering(self):
+        """Do not look for the last number in another place."""
+
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "traces").mkdir(parents=True)
+        other = self.root / "other"
+        other.mkdir()
+        self._link(other / "logs", elsewhere, directory=True)
+        counter = ProjectTraceSequence(other / "logs" / "traces")
+        with self.assertRaisesRegex(OSError, "must not be a link"):
+            counter.next()
+        self.assertFalse(counter.path.exists())
+
+    def test_a_writer_that_never_ends_is_not_waited_for(self):
+        """Give up after a short time and leave the file as it is."""
+
+        path = self.directory / "project.json"
+        with (
+            ConversationFileLock(path),
+            patch("kilin._trace_project._LOCK_TIMEOUT", 0.02),
+            patch("kilin._trace_project._LOCK_POLL", 0.001),
+        ):
+            with self.assertRaisesRegex(OSError, "Timed out") as caught:
+                write_project_trace(path, "a", {}, {})
+        self.assertIsInstance(caught.exception.__cause__,
+                              ConversationLockedError)
+        self.assertFalse(path.exists())
+
+    def test_a_damaged_history_gives_complete_records(self):
+        """Refer to an earlier record only if the history is sound."""
+
+        configuration = {
+            **dict.fromkeys(_CONFIGURATION_FIELDS, {}),
+            "behavior": {"project": "here", "text": "x" * 400},
+        }
+        scan = {
+            "complete": True, "selected_files": ["a.md"] * 60, "entries": [],
+        }
+        organization = {"source_organization": {"files": ["a.md"] * 60}}
+        for event_type, details, compact, key in (
+            (CONFIGURATION_EVENT, configuration,
+             lambda history: compact_project_configuration(
+                 history, configuration, 9), CONFIGURATION_CONTENT_REFERENCE),
+            ("source.scan.completed", scan,
+             lambda history: compact_project_source_snapshot(
+                 history, "source.scan.completed", scan, 9),
+             SOURCE_SNAPSHOT_REFERENCE),
+            ("source_organization.committed", organization,
+             lambda history: compact_project_semantic_snapshot(
+                 history, "source_organization.committed", organization, 9),
+             SEMANTIC_SNAPSHOT_REFERENCE),
+        ):
+            event = {"event_type": event_type, "sequence": 4,
+                     "status": "completed"}
+            node = {"event": event, "details": details}
+
+            def history(*nodes, sessions=None, operations=None):
+                return {"sessions": sessions if sessions is not None else {
+                    "02_project": {
+                        "category": "project",
+                        "operations": operations if operations is not None
+                        else dict(enumerate(nodes)),
+                    },
+                }}
+
+            sound = compact(history(node))
+            self.assertEqual(sound[key]["sequence"], 4)
+            # What is no record at all is passed over.
+            self.assertEqual(compact(history("text", {}, node)), sound)
+            for name, damaged in (
+                ("no history", {}),
+                ("sessions", history(sessions=[node])),
+                ("operations", history(operations=[node])),
+                ("details", history({**node, "details": "text"})),
+                ("number twice", history(node, node)),
+                ("later number", history(
+                    {**node, "event": {**event, "sequence": 9}})),
+                ("no number", history(
+                    {**node, "event": {**event, "sequence": True}})),
+                ("part of a question", history(
+                    {**node, "event": {**event, "turn_id": "turn"}})),
+                ("failed", history(
+                    {**node, "event": {**event, "status": "failed"}})),
+                ("other content", history(
+                    {**node, "details": {**details, "complete": False,
+                                         "source_organization": {},
+                                         "behavior": {"project": "here"}}})),
+            ):
+                with self.subTest(event_type=event_type, damaged=name):
+                    self.assertIs(compact(damaged), details)
+
+    def test_a_counter_of_another_form_is_refused(self):
+        """Every field has one type; zero is the number before the first."""
+
+        self.counter.mark_incomplete()
+        valid = json.loads(self.counter.path.read_text(encoding="utf-8"))
+        self.assertEqual(valid["last_sequence"], 0)
+        for change in (
+            {"format_version": True}, {"format_version": 2},
+            {"last_sequence": True}, {"last_sequence": -1},
+            {"last_sequence": 1.0}, {"incomplete": 0}, {"more": 1},
+        ):
+            with self.subTest(change=change):
+                text = json.dumps({**valid, **change})
+                self.counter.path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(OSError, "sequence counter"):
+                    self.counter.next()
+                self.assertEqual(
+                    self.counter.path.read_text(encoding="utf-8"), text,
+                )
+        self.counter.path.write_text(json.dumps(valid), encoding="utf-8")
+        self.assertEqual(self.counter.next(), 1)
 
 
 if __name__ == "__main__":

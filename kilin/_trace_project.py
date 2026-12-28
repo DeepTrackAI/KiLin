@@ -31,6 +31,10 @@ Module Structure
 - ``write_project_trace``
 
   Update the shared project trace under short-lived ownership.
+- ``ProjectTracePublisher``
+
+    Type of the function that publishes the sessions of one run.
+
 - ``project_trace_publication``
 
   Coordinate a snapshot observation with a single publication lease.
@@ -63,6 +67,7 @@ from time import monotonic, sleep
 from typing import Final, TypeAlias
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin._trace_json import trace_json_dumps
 from kilin._trace_configuration import (
     CONFIGURATION_CONTENT_REFERENCE,
@@ -117,9 +122,9 @@ def project_trace_directory(
     output_path: pathlib.Path
         Path of the trace to be written.
     project_directory: str | pathlib.Path | None, optional
-        Explicit workspace root, including a reserved project that does
-        not yet have its profile. Otherwise infer an existing workspace
-        from its logs directory and profile.
+        Explicit workspace root, including a reserved project that does not yet
+        have its profile. Defaults to ``None``: infer the workspace from its
+        logs directory and profile.
 
     Returns
     -------
@@ -129,8 +134,8 @@ def project_trace_directory(
     Raises
     ------
     ValueError
-        If an explicit workspace does not own the trace, or a managed
-        directory or trace is a symbolic link.
+        If an explicit workspace does not own the trace, a managed folder is
+        a link or a junction, or the trace is a link.
 
     """
 
@@ -151,8 +156,11 @@ def project_trace_directory(
         root = Path(project_directory).expanduser().resolve()
     logs = root / "logs"
     directory = logs / "traces"
-    if logs.is_symlink() or directory.is_symlink() or path.is_symlink():
-        raise ValueError("Project trace paths must not be symbolic links.")
+    for folder in (logs, directory):
+        if is_linked(folder):
+            raise ValueError(linked_folder_message(folder))
+    if path.is_symlink():
+        raise ValueError(f"A project trace must not be a link: {path}")
     if not path.resolve().is_relative_to(logs.resolve()):
         raise ValueError("A project trace must stay inside project logs.")
     return directory.resolve()
@@ -175,8 +183,8 @@ def _short_ownership(path: Path) -> Iterator[None]:
     Raises
     ------
     OSError
-        If ownership cannot be obtained within the bounded wait or the
-        target is a symbolic link.
+        If ownership cannot be obtained within the bounded wait, or the
+        target or its folder is linked.
 
     Notes
     -----
@@ -187,7 +195,9 @@ def _short_ownership(path: Path) -> Iterator[None]:
 
     """
 
-    if path.is_symlink() or path.parent.is_symlink():
+    if is_linked(path.parent):
+        raise OSError(linked_folder_message(path.parent))
+    if path.is_symlink():
         raise OSError(f"Shared trace path cannot be a link: {path}")
     owner = ConversationFileLock(path)
     deadline = monotonic() + _LOCK_TIMEOUT
@@ -314,24 +324,25 @@ class ProjectTraceSequence:
         any supported JSON filename. Canonical trace names remain strict;
         malformed unrelated JSON is ignored. Unreadable or linked candidates
         and history directories cannot establish that history is absent, so
-        they block initialization. Existing counters require no history scan.
+        they block initialization. The history is not scanned if there is a
+        counter.
 
         """
 
         if not self.path.exists():
-            # Never recycle numbers if the counter disappeared. Older,
-            # unversioned diagnostic traces do not certify a sequence.
+            # Never use numbers again if the counter disappeared. Only a trace
+            # with project-wide numbers shows that there was one.
             logs = self.path.parent.parent
-            if logs.is_symlink():
-                raise OSError(f"Linked trace directory: {logs}")
+            if is_linked(logs):
+                raise OSError(linked_folder_message(logs))
             for folder, directories, files in logs.walk(
                 on_error=_raise_scan_error, follow_symlinks=False
             ):
                 for name in directories + files:
                     candidate = folder / name
-                    linked = candidate.is_symlink()
+                    linked = is_linked(candidate)
                     if linked and candidate.is_dir():
-                        raise OSError(f"Linked trace directory: {candidate}")
+                        raise OSError(linked_folder_message(candidate))
                     if candidate.suffix.lower() != ".json":
                         continue
                     if linked:
@@ -406,7 +417,7 @@ def compact_project_configuration(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Shared project trace read under the current publication lease.
     configuration: dict
         Complete JSON-ready effective configuration for the new event.
@@ -429,81 +440,57 @@ def compact_project_configuration(
 
     """
 
-    latest = None
-    seen = set()
-    sessions = previous.get("sessions", {})
-    if not isinstance(sessions, dict):
+    latest = _latest_full_record(
+        previous, frozenset({CONFIGURATION_EVENT}), sequence,
+        (CONFIGURATION_CONTENT_REFERENCE,),
+    )
+    if latest is None:
         return configuration
-    for session in sessions.values():
-        if (not isinstance(session, dict)
-                or session.get("category") != "project"):
-            continue
-        operations = session.get("operations", {})
-        if not isinstance(operations, dict):
+    try:
+        content = configuration_content_bytes(configuration)
+        if content != configuration_content_bytes(latest[2]):
             return configuration
-        for node in operations.values():
-            if not isinstance(node, dict):
-                continue
-            event = node.get("event")
-            if (not isinstance(event, dict)
-                    or event.get("event_type") != CONFIGURATION_EVENT):
-                continue
-            number = event.get("sequence")
-            details = node.get("details")
-            if (type(number) is not int or not 0 < number < sequence
-                    or number in seen or not isinstance(details, dict)
-                    or event.get("status") != "completed"
-                    or "turn_id" in event):
-                return configuration
-            seen.add(number)
-            if CONFIGURATION_CONTENT_REFERENCE in details:
-                continue
-            if latest is None or number > latest[0]:
-                latest = (number, details)
-    if latest is not None:
-        try:
-            content = configuration_content_bytes(configuration)
-            if content == configuration_content_bytes(latest[1]):
-                compact = configuration_content_reference(
-                    latest[0], content, configuration["behavior"]["project"]
-                )
-                if len(snapshot_bytes(compact)) < len(
-                    snapshot_bytes(configuration)
-                ):
-                    return compact
-        except (ValueError, TypeError, RecursionError):
-            # Keep full evidence rather than guessing when a configuration
-            # cannot be compared. Inspection still validates the history.
-            pass
-    return configuration
+        compact = configuration_content_reference(
+            latest[0], content, configuration["behavior"]["project"]
+        )
+        if len(snapshot_bytes(compact)) >= len(snapshot_bytes(configuration)):
+            return configuration
+    except (ValueError, TypeError, RecursionError):
+        # Keep full evidence rather than guessing when a configuration
+        # cannot be compared. Inspection still validates the history.
+        return configuration
+    return compact
 
 
-def _latest_project_snapshot(
+def _latest_full_record(
     previous: Mapping[str, object], event_types: frozenset[str],
     sequence: int, reference_fields: tuple[str, ...],
-) -> tuple[int, dict, dict] | None:
+) -> tuple[int, str, dict] | None:
     """Find the latest full snapshot without traversing arbitrary payloads.
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
-    event_types: frozenset of str
+    event_types: frozenset[str]
         Event types sharing this snapshot's namespace.
     sequence: int
         New allocation under the project publication lease.
-    reference_fields: tuple of str
+    reference_fields: tuple[str, ...]
         Reserved reference markers. Compact nodes never become targets.
 
     Returns
     -------
-    tuple of int, dict and dict or None
-        Latest number, metadata and full details, or no usable candidate.
+    tuple[int, str, dict] | None
+        Number, event type and details of the latest full record. None if
+        there is none, if that one was not completed, or if the numbers of
+        such records are not usable.
 
     Notes
     -----
-    Retain the latest full node even when its payload or status is invalid:
-    the caller must then store new full evidence rather than skipping it.
+    The latest full record counts even if its operation failed or its
+    details are invalid. An earlier one is never used instead: the new
+    record is then stored in full.
 
     """
 
@@ -536,7 +523,54 @@ def _latest_project_snapshot(
                 continue
             if latest is None or number > latest[0]:
                 latest = (number, event, payload)
-    return latest
+    if latest is None or latest[1].get("status") != "completed":
+        return None
+    return latest[0], latest[1]["event_type"], latest[2]
+
+
+def _with_reference(
+    event_type: str, details: dict, latest: tuple[int, str, dict] | None,
+    key: str, snapshot_of: Callable[[str, Mapping[str, object]], dict],
+) -> dict:
+    """Replace a snapshot by a reference if the latest full record has it too.
+
+    Parameters
+    ----------
+    event_type: str
+        Type of the new event.
+    details: dict
+        Full details of the new event.
+    latest: tuple[int, str, dict] | None
+        Result of ``_latest_full_record``.
+    key: str
+        Name of the reference in the details.
+    snapshot_of: Callable[[str, Mapping[str, object]], dict]
+        Returns the fields of the snapshot from an event type and details,
+        and raises ``ValueError`` if they are not complete.
+
+    Returns
+    -------
+    dict
+        The details as they are, or with the reference instead of the
+        snapshot if this is shorter.
+
+    """
+
+    if latest is None:
+        return details
+    number, latest_type, latest_details = latest
+    try:
+        snapshot = snapshot_of(event_type, details)
+        encoded = snapshot_bytes(snapshot)
+        if encoded != snapshot_bytes(snapshot_of(latest_type, latest_details)):
+            return details
+        reference = snapshot_reference(key, number, encoded)
+        if len(snapshot_bytes(reference)) >= len(encoded):
+            return details
+    except (ValueError, TypeError, RecursionError):
+        return details
+    return {**{field: value for field, value in details.items()
+               if field not in snapshot}, **reference}
 
 
 def compact_project_source_snapshot(
@@ -547,7 +581,7 @@ def compact_project_source_snapshot(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
     event_type: str
         Source observation type. References never cross event types.
@@ -564,26 +598,14 @@ def compact_project_source_snapshot(
 
     """
 
-    latest = _latest_project_snapshot(
+    latest = _latest_full_record(
         previous, frozenset({event_type}), sequence,
         (SOURCE_SNAPSHOT_REFERENCE,),
     )
-    if latest is None or latest[1].get("status") != "completed":
-        return details
-    try:
-        snapshot = source_snapshot(event_type, details)
-        encoded = snapshot_bytes(snapshot)
-        if encoded != snapshot_bytes(source_snapshot(event_type, latest[2])):
-            return details
-        reference = snapshot_reference(
-            SOURCE_SNAPSHOT_REFERENCE, latest[0], encoded,
-        )
-        if len(snapshot_bytes(reference)) >= len(encoded):
-            return details
-    except (ValueError, TypeError, RecursionError):
-        return details
-    return {**{key: value for key, value in details.items()
-               if key not in snapshot}, **reference}
+    return _with_reference(
+        event_type, details, latest, SOURCE_SNAPSHOT_REFERENCE,
+        source_snapshot,
+    )
 
 
 def compact_project_semantic_snapshot(
@@ -594,7 +616,7 @@ def compact_project_semantic_snapshot(
 
     Parameters
     ----------
-    previous: mapping of str to object
+    previous: Mapping[str, object]
         Project trace read under the current publication lease.
     event_type: str
         Supported semantic commit, reconciliation or application event.
@@ -613,27 +635,14 @@ def compact_project_semantic_snapshot(
 
     if event_type not in SEMANTIC_SNAPSHOT_WRITERS:
         return details
-    latest = _latest_project_snapshot(
+    latest = _latest_full_record(
         previous, SEMANTIC_SNAPSHOT_EVENTS, sequence,
         (SOURCE_SNAPSHOT_REFERENCE, SEMANTIC_SNAPSHOT_REFERENCE),
     )
-    if latest is None or latest[1].get("status") != "completed":
-        return details
-    try:
-        snapshot = semantic_snapshot(event_type, details)
-        encoded = snapshot_bytes(snapshot)
-        target = semantic_snapshot(latest[1]["event_type"], latest[2])
-        if encoded != snapshot_bytes(target):
-            return details
-        reference = snapshot_reference(
-            SEMANTIC_SNAPSHOT_REFERENCE, latest[0], encoded,
-        )
-        if len(snapshot_bytes(reference)) >= len(encoded):
-            return details
-    except (ValueError, TypeError, RecursionError):
-        return details
-    return {**{key: value for key, value in details.items()
-               if key not in snapshot}, **reference}
+    return _with_reference(
+        event_type, details, latest, SEMANTIC_SNAPSHOT_REFERENCE,
+        semantic_snapshot,
+    )
 
 
 @contextmanager
@@ -649,9 +658,15 @@ def project_trace_publication(
 
     Yields
     ------
-    tuple of dict and ProjectTracePublisher
+    tuple[dict, ProjectTracePublisher]
         Persisted trace (empty on first publication) and a publisher for one
         logger run. The publisher is used only within this context.
+
+    Raises
+    ------
+    OSError
+        If the lease cannot be obtained, or the saved trace is not a project
+        trace of this format.
 
     Notes
     -----
@@ -686,10 +701,15 @@ def project_trace_publication(
             ----------
             trace_id: str
                 Unique identifier of the publishing logger run.
-            sessions: mapping of str to object
+            sessions: Mapping[str, object]
                 Current hierarchical sessions of that run.
-            metadata: mapping of str to object
+            metadata: Mapping[str, object]
                 Trace header and current run's event counts.
+
+            Raises
+            ------
+            ValueError
+                If the trace header has another format version.
 
             """
 
@@ -730,9 +750,9 @@ def write_project_trace(
         Shared ``project.json`` trace path.
     trace_id: str
         Unique identifier of this logger run.
-    sessions: mapping of str to object
+    sessions: Mapping[str, object]
         Hierarchical sessions projected from this run's events.
-    metadata: mapping of str to object
+    metadata: Mapping[str, object]
         Trace header including the current run's event counts.
 
     Notes

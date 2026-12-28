@@ -1,12 +1,11 @@
 """Keep shared validation and language safeguards independent of conversations.
 
-The language heuristics and context-size rules preserve the existing model
-execution policy. Backend modules import the small helpers they need without
-loading optional inference dependencies at import time.
+Backend modules import the small helpers they need without loading optional
+inference dependencies at import time.
 
 Key Features
 ------------
-- Preserve explicit validation and model-context lookup rules.
+- Validate generation values, and look up the context size of a model.
 - Determine CJK permission from original user-authored language context.
 - Build reusable vocabulary suppression and immutable template observations.
 
@@ -14,7 +13,8 @@ Module Structure
 ----------------
 The private ``_check_*`` functions validate generation values. Context and
 token-count helpers inspect supplied metadata or tokenizer objects. The CJK
-helpers retain the existing language heuristic and vocabulary filter.
+helpers tell whether a user asked for Chinese, Japanese or Korean script, and
+find the tokens that contain it.
 ``_freeze_mapping`` copies template and result data into immutable records.
 
 Examples
@@ -37,8 +37,11 @@ from kilin.defaults import (
     load_defaults_section,
     require_default_lowercase_words,
 )
+from kilin.languages import MESSAGES
 
 __all__ = []
+
+_WORDS: Final = MESSAGES.answer_language
 
 # Curated Unicode 17.0 Han, kana, Hangul, and Bopomofo ranges. Deliberately
 # exclude general punctuation, fullwidth Latin, and unrelated Asian scripts.
@@ -60,35 +63,9 @@ _CJK_LANGUAGE = (
     r"(?:" + "|".join(map(re.escape, sorted(_CJK_REQUEST_WORDS))) + r")s?"
 )
 _CJK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:in|into|using)\s+(?:(?:simplified|traditional|the)\s+)*"
-    + _CJK_LANGUAGE + r"\b|"
-    r"\b(?:use|include|show|write|print|quote|give|provide|output)\s+"
-    r"(?:(?:me|a|the|some|its|original|simplified|traditional)\s+)*"
-    + _CJK_LANGUAGE + r"\b|"
-    r"\b" + _CJK_LANGUAGE
-    + r"\s+(?:for|translation|equivalent|characters?|spelling|version)\b|"
-    r"^\s*" + _CJK_LANGUAGE + r"(?:,?\s+(?:please|only))?[.!?]?\s*$",
-    re.IGNORECASE,
-)
+    _WORDS.CJK_REQUEST.replace("{language}", _CJK_LANGUAGE), re.IGNORECASE)
 _CJK_NEGATIVE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:do\s+not|don['\u2019]t|never|avoid|without|no|exclude|stop)\b"
-    r"[^,.!?;\n]{0,80}\b" + _CJK_LANGUAGE + r"\b|"
-    r"\b" + _CJK_LANGUAGE
-    + r"(?:\s+\w+){0,3}\s+not\s+(?:needed|wanted|allowed|requested)\b",
-    re.IGNORECASE,
-)
-# Recognize common explicit switches away from CJK without treating every
-# occurrence of a language name as an instruction. This is not a parser.
-_LATIN_LANGUAGE = (
-    r"(?:english|french|german|spanish|italian|portuguese|swedish|"
-    r"norwegian|danish|dutch|finnish|icelandic|polish|czech|turkish|"
-    r"pinyin|romaji|romanized\s+\w+|latin(?:[- ]script|\s+letters)?)"
-)
-_NON_CJK_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:in|into|use|using)\s+(?:only\s+)?" + _LATIN_LANGUAGE
-    + r"\b|\b" + _LATIN_LANGUAGE + r"\s+(?:only|please)\b",
-    re.IGNORECASE,
-)
+    _WORDS.CJK_NEGATIVE.replace("{language}", _CJK_LANGUAGE), re.IGNORECASE)
 
 
 def _check_bool(value: bool, label: str) -> bool:
@@ -307,8 +284,8 @@ def _allows_cjk(user_messages: Sequence[str]) -> bool:
     Notes
     -----
     Ordinary mentions of a language are not requests to use its script.
-    This deterministic English-directive heuristic is not a general natural
-    language interpreter. Unspecified follow-ups retain the latest user
+    Directives are recognized by the patterns of KíLín's language, without
+    understanding the text. Unspecified follow-ups retain the latest user
     decision, including authorization from actual script use.
 
     """
@@ -318,7 +295,8 @@ def _allows_cjk(user_messages: Sequence[str]) -> bool:
         negative = list(_CJK_NEGATIVE.finditer(text))
         decisions = [(match.end(), False) for match in negative]
         decisions.extend(
-            (match.end(), False) for match in _NON_CJK_REQUEST.finditer(text)
+            (match.end(), False)
+            for match in _WORDS.NON_CJK_REQUEST.finditer(text)
         )
         decisions.extend(
             (match.end(), True)

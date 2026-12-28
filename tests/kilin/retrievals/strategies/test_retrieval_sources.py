@@ -133,7 +133,7 @@ class TestSourceFusion(unittest.TestCase):
         self.assertEqual(by_anchor, {
             a: {"semantic": 1, "lexical": 1, "code": 2, "cards": 1},
             b: {"semantic": 1, "lexical": 1, "code": 2},
-            c: {"semantic": 3, "code": 1},
+            c: {"semantic": 3, "lexical": 3, "code": 1},
         })
         tied = source_first_search(
             semantic=_results(("si", str(shared))), groups=groups,
@@ -180,10 +180,33 @@ class TestSourceFusion(unittest.TestCase):
         self.assertEqual(ranks[0].path, Path("card.pdf"))
         self.assertEqual(ranks[0].channels, ("cards",))
 
+    def test_sources_without_a_match_share_the_positions_left(self):
+        semantic = _results(*((name, f"{name}.pdf") for name in "abcdefg"))
+        cards = (SourceCardMatch(0.9, Path("card.pdf"), "scientific_paper"),)
+        for lexical, middle in ((("e",), 4), (("e", "c", "a"), 5),
+                                (("g", "f", "e", "d", "c", "b"), 7)):
+            ranked = source_first_search(
+                semantic=semantic, cards=cards, count=9,
+                lexical=_results(*((name, f"{name}.pdf")
+                                   for name in lexical)),
+            )
+            with self.subTest(lexical=lexical):
+                self.assertEqual({
+                    item.path.stem: dict(item.channel_ranks).get("lexical")
+                    for item in ranked
+                }, {
+                    **dict.fromkeys("abcdefg", middle),
+                    **{name: rank for rank, name in enumerate(lexical, 1)},
+                    "card": None,
+                })
+        # A question without any such word says nothing about the sources.
+        for item in source_first_search(semantic=semantic, cards=cards):
+            self.assertNotIn("lexical", item.channels)
+
     def test_tie_breaks_by_path_not_insertion_order(self):
         ranked = source_first_search(
-            semantic=_results(("z", "z.pdf")),
-            lexical=_results(("a", "a.pdf")),
+            semantic=_results(("z", "z.pdf"), ("a", "a.pdf")),
+            lexical=_results(("a", "a.pdf"), ("z", "z.pdf")),
         )
         self.assertEqual(
             [item.path.name for item in ranked], ["a.pdf", "z.pdf"]

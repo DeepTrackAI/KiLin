@@ -1,114 +1,55 @@
 """Validate the defaults owned by the filter_results tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-MODEL_CALLS owns the internal thinking policy, independently of the GUI.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``MODEL_CALLS``
+- ``DEFAULT_...``
 
-    Validated policy for internal answering-model requests.
+    Values of ``SETTINGS``.
 
-- ``DEFAULT_*`` and internal constants
+- ``ITEM_NUMBER_TOKENS``
 
-    Validated settings and algorithm parameters.
+    The value of ``ESTIMATES``.
 
 Examples
 --------
 >>> from kilin.tools.filter_results import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_BATCH_TOKENS > 0
 True
 
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_number,
-    require_section,
-    require_string,
-)
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
-)
+from kilin.tools._defaults import read_sections, refuse_unread
 
 __all__ = [
-    "MODEL_CALLS",
-    "DEFAULT_BATCH_TOKENS",
-    "DEFAULT_ITEM_CHARACTERS",
-    "ITEM_NUMBER_TOKENS",
+    "DEFAULT_BATCH_TOKENS", "DEFAULT_ITEM_CHARACTERS", "ITEM_NUMBER_TOKENS",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
-)
-require_keys(_DEFAULTS, {
-    "MODEL_CALLS",
-    "SETTINGS",
-    "ESTIMATES",
-}, "filter_results")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "filter_results"
-)
-require_keys(
-    _SETTINGS, {
-        "BATCH_TOKENS",
-        "ITEM_CHARACTERS",
-    }, "filter_results.SETTINGS"
-)
-DEFAULT_BATCH_TOKENS: Final[int] = (
-    require_int(
-        _SETTINGS,
-        "BATCH_TOKENS",
-        "filter_results.SETTINGS",
-        500,
-        8000,
-    )
-)
-DEFAULT_ITEM_CHARACTERS: Final[int] = (
-    require_int(
-        _SETTINGS,
-        "ITEM_CHARACTERS",
-        "filter_results.SETTINGS",
-        100,
-        2000,
-    )
-)
-_ESTIMATES = require_section(
-    _DEFAULTS, "ESTIMATES", "filter_results"
-)
-require_keys(
-    _ESTIMATES, {
-        "ITEM_NUMBER_TOKENS",
-    }, "filter_results.ESTIMATES"
-)
-ITEM_NUMBER_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "ITEM_NUMBER_TOKENS",
-        "filter_results.ESTIMATES",
-        0,
-        100000,
-    )
+_settings, _estimates = read_sections(__file__, "SETTINGS", "ESTIMATES")
+
+DEFAULT_BATCH_TOKENS: Final = _settings.integer("BATCH_TOKENS", 500, 8000)
+DEFAULT_ITEM_CHARACTERS: Final = _settings.integer(
+    "ITEM_CHARACTERS", 100, 2000
 )
 
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
-)
+# Tokens that the number and the blank line of an item add to a batch.
+ITEM_NUMBER_TOKENS: Final = _estimates.integer("ITEM_NUMBER_TOKENS", 0, 100000)
+
+refuse_unread(_settings, _estimates)

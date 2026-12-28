@@ -6,9 +6,10 @@
 
 from pathlib import Path
 import shutil
-import subprocess
 import unittest
 
+from tests.kilin.gui._frontend_support import run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 _HARNESS = r'''
@@ -71,22 +72,28 @@ const text = (element) =>
 '''
 
 
+class TestVersionsInThePage(PageFixture):
+
+    def test_app_and_report_tell_the_version(self) -> None:
+        self.page(r"""
+const banners = page.querySelectorAll("[data-kilin-version]");
+const versions = () => new Set(banners.map((banner) => text(banner)));
+const [[tell]] = asked("applicationVersion");
+tell("1.2.3");
+assert.deepEqual([banners.length, ...versions()], [3, "1.2.3"]);
+send("opened", E.opened);
+click("open-models");
+click("#version-panel summary");
+const [[request_id]] = asked("requestVersions");
+send("versions", { ...E.versions, request_id });
+const { version } = E.versions.inventory.application;
+assert.deepEqual([...versions()], [version]);
+assert.ok(text("version-inventory").includes(version));
+""")
+
+
 class TestVersionsFrontend(unittest.TestCase):
     """Keep version reporting in the application-wide Settings region."""
-
-    def test_panel_and_banners_are_wired_without_version_literals(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        region = page.index('id="settings-versions"')
-        self.assertLess(region, page.index('id="settings-project-region"'))
-        section = page[region:page.index("</section>", region)]
-        self.assertNotIn("data-settings-tab", section)
-        self.assertIn('id="version-panel"', section)
-        self.assertIn('id="version-copy"', section)
-        self.assertEqual(page.count("data-kilin-version"), 3)
-        self.assertIn('src="version_panel.js"', page)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('data.event === "versions"', source)
-        self.assertIn("bridge.applicationVersion?", source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_full_report_copy_busy_and_project_correlation(self):
@@ -164,12 +171,7 @@ for (const origin of invalidOrigins) {
 }
 console.log("versions frontend passed");
 '''
-        result = subprocess.run(
-            [shutil.which("node"), "-e",
-             "eval(require('node:fs').readFileSync(0, 'utf8'))",
-             str(_WEB / "version_panel.js")],
-            input=_HARNESS + script, text=True, encoding="utf-8",
-            capture_output=True, timeout=15, check=False,
-        )
+        result = run_node(
+            _HARNESS + script, args=[str(_WEB / "version_panel.js")])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("versions frontend passed", result.stdout)

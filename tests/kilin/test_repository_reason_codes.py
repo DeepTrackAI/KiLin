@@ -77,7 +77,7 @@ class TestRepositoryReasonCodes(unittest.TestCase):
                     '"FILE_TOO_LARGE":"second"}',
                     encoding="utf-8",
                 )
-                with self.assertRaisesRegex(ValueError, "repeats key"):
+                with self.assertRaisesRegex(ValueError, "Repeated keys"):
                     codes._load_reason_codes()
                 resource.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "invalid keys"):

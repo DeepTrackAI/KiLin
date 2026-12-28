@@ -15,7 +15,7 @@ rewrite an existing project's configuration.
 | Tool defaults | `kilin/tools/<tool>/defaults.json` | Parameter defaults owned by each built-in tool | Packaged and validated by that tool |
 | GUI packaged defaults | `kilin/gui/defaults.json` | Appearance and initial GUI model/search preferences | Read-only application resource |
 | User GUI preferences | Per-user `preferences.json` | Sparse overrides of GUI defaults, e.g. appearance | Atomic user-owned write |
-| Project profile | `<workspace>/profile.ini` | Backend, model IDs, source filters, chunk sizes, search and generation values; GUI effort choices and core-owned router settings | Persistent, authoritative for the opened project |
+| Project profile | `<workspace>/profile.ini` | Backend, model IDs, source filters, chunk sizes, search and generation values, seed; router, source cards, changed tool settings and GUI effort choices | Persistent, authoritative for the opened project |
 | Project behavior | `<workspace>/project_behavior.json` | Sparse project-wide, per-intent, memory and source-index-capability overrides | Optional project-owned validated settings |
 | Per-answer arguments | `RAGSession.ask(...)` | Retrieval count, routing choice, generation updates, answer guidance | In-memory until saved according to the parameter contract |
 | Runtime state | Backend availability, cached revisions, loaded sessions | Selected implementation state | Resolved at execution, not a package default |
@@ -26,9 +26,9 @@ current model presets see [GUI README](../kilin/gui/README.md),
 `gui/defaults.json` and `gui/preferences.py`. For each tool's parameters
 use its README and `_configuration.py`.
 
-![Packaged defaults and validated project types initialize a new saved profile, while GUI preferences are separate and an existing profile remains authoritative.](figures/configuration-precedence.svg)
+![On creation, packaged defaults, project type and the user's choices override each other in this order and are saved as profile.ini. An answer uses profile.ini, and the project type as it is now with the changes of project_behavior.json.](figures/configuration-precedence.svg)
 
-*Figure: Packaged creation defaults do not overwrite saved project profiles; application-wide GUI preferences and tool-owned defaults have separate roles.*
+*Figure: Defaults and preferences count when a project is created. Later, its saved settings count, and the project type for everything that is not a setting.*
 
 ## Settings information: explanations, not configuration
 
@@ -72,6 +72,45 @@ JSON files itself. This resource does not supersede the separately owned
 
 ## Project behavior overrides
 
+Compact chat context is configured in Global behavior, under History:
+`history.compact_context.enabled` and `history.compact_context.max_tokens`.
+All bundled types, and projects without overrides, have true and 512 tokens.
+Disabling it or setting the budget to zero gives direct answers without
+excerpts of earlier turns. Saved overrides take precedence; Restore defaults
+removes them. The sources are not indexed again.
+The 4096-token validation bound limits optional prompt growth. This setting
+does not control cross-chat memory, feedback or semantic summarization.
+Compact context is optional: when the loaded model uses Auto and reserves
+all remaining context for its output, every added input token would shorten
+the longest possible answer, so the section is omitted. All six
+bundled creation defaults use Auto; an explicit output limit that leaves
+enough context is needed for excerpts.
+
+For a reproducible headless comparison, use a dedicated replay workspace
+and preserve the rest of the global editor values:
+
+```python
+from kilin import project_behavior_settings, save_project_behavior
+
+settings = project_behavior_settings(workspace)
+values = settings["global"]["values"]
+values["history"]["compact_context"]["enabled"] = False
+save_project_behavior(
+    workspace, "global", values, expected_revision=settings["revision"],
+)
+```
+
+To restore the registered compact defaults without resetting unrelated
+settings, reload the editor and set
+`values["history"]["compact_context"]` to
+`settings["global"]["defaults"]["history"]["compact_context"]`, then save
+with the newly loaded revision. To test explicit enablement, instead set
+`enabled` to true with the same budget in both runs. Behavior settings
+apply on subsequent requests; compare fresh workspaces and identical
+generation settings, including a fixed explicit output limit for a
+positive compact-context test. Inspect the
+[compact trace metadata](trace_recording.md#compact-context).
+
 Each existing project's optional `project_behavior.json` changes only that
 project's shared and per-intent behavior. The registered project-type
 definition is not modified. `profile.ini` still owns backend, model, indexing
@@ -96,8 +135,8 @@ resolve and edit these settings without depending on the GUI. Saving an
 entire global, intent, capability or memory editor computes sparse differences and
 checks an optional SHA-256 expected revision to reject stale changes.
 Prompts and routing edits apply to subsequent requests without model
-reload or index rebuild. New turns preserve original intent history and
-retrieval classifications so changes do not reinterpret their behavior.
+reload or index rebuild. Each turn is saved with its intent's history and
+retrieval settings, so a later change does not reinterpret it.
 
 The `memory` editor scope covers the project-wide conversation-memory
 policy; `intent_memory` covers one intent's `indexing`/`read` pair. The core
@@ -111,6 +150,34 @@ reading permissions for each intent. These controls use the core's validated
 editors and revision checks; the GUI does not own memory persistence.
 See [Conversation memory](conversation_memory.md) for their contracts.
 
+### Conditional instructions
+
+In Settings → Intents, expand **Conditional instructions** in the project
+or individual intent editor. For each of the four registered conditions,
+choose the framework default, Disabled, or Custom text. An unset
+project-level value is not configured; an unset intent value inherits
+the project's setting. Restore the editor's defaults to discard its
+project-local differences.
+
+These are ordinary sparse overrides under `global.conditional_prompts`
+and `intents.<id>.conditional_prompts` in the same behavior file. Saving
+uses the existing validation and revision checks. The core editor
+payload supplies `conditional_prompt_defaults`, mapping the condition
+names to framework default text; the editor's `values` and `defaults`
+include the configured map. Changes apply to the next answer without
+model reload, reindexing or rewriting prior turns. See the
+[project-type schema](PROJECT_TYPE_SCHEMA.md#conditional-instructions)
+for the values and exact activation rules. A disabled conditional
+instruction does not change core evidence authorization or citation
+validation, or remove a tool's required technical output format.
+
+The bundled Grounded Writing intent has a custom `evidence_available`
+value so that documentary citations appear in the evidence notes rather
+than manuscript prose, and disables `multiple_sources`. Change these in
+the intent editor if a different presentation is wanted; a project-level change
+alone does not replace an explicit intent value. Project-local overrides
+take precedence over packaged defaults.
+
 ### Source-organization declarations and intent policies
 
 A project type may declare its role vocabulary, default role, relation types
@@ -121,10 +188,9 @@ These declarations are not project assignments or a new index configuration.
 New projects capture these defaults in the [accepted source manifest](source_manifest.md).
 Project-local organization settings are edited through its preview/apply API.
 Imports and refreshes use the accepted settings, not newly installed defaults.
-Every project uses its real `sources/` directory. Alternative configured
-roots and source-root rebinding are unsupported. Moving the whole current
-workspace preserves its relative semantic binding. Missing/corrupt manifests
-and detector mismatches are reported rather than implicitly repaired or adopted.
+Moving the whole workspace preserves its accepted roles and links.
+Missing/corrupt manifests and detector mismatches are reported rather than
+implicitly repaired or adopted.
 
 Ordinary intents have `retrieval.related_evidence` and
 `retrieval.related_lookup` arrays of declared relation IDs. The core behavior
@@ -142,6 +208,16 @@ grant new filesystem access. The global editor cannot edit
 `source_organization`; actual accepted vocabulary and graph state belong to
 the semantic manifest, not `project_behavior.json` or `profile.ini`.
 
+### Conditional answer guidance
+
+The Global and Intent editors expose a separate Conditional answer guidance
+panel. Its values are project-owned text or Disabled; an unconfigured
+intent inherits the project setting. It uses the same evidence conditions
+as the system-instructions panel but places the resolved text near the
+ordinary answering request. Both panels can be independently customized;
+review both when overriding citation behavior. Restore defaults restores
+the corresponding packaged JSON values.
+
 ### Source-first retrieval limits
 
 Project types can define source-first search caps per intent:
@@ -158,10 +234,25 @@ can remain source-free. Report routing distinguishes ordinary source
 filenames containing "template" from report-format requests.
 Brainstorming (Grounded) searches
 the indexed project sources for every substantive ideation intent.
-Code Repository uses hybrid search and the saved project-profile
-`retrieval_count` instead of these source-first limits. Larger evidence
-budgets may improve coverage but consume more model context and increase
-latency; projects can override per-intent limits in Settings → Intents.
+When no relevant evidence is supplied, it can still develop provisional
+ideas from clearly identified general scientific knowledge and reasoning.
+Larger evidence budgets may improve coverage but consume more model context
+and increase latency; projects can override per-intent limits in Settings →
+Intents.
+
+### Search depth
+
+The five steps of search depth, next to the effort levels, are numbers of
+passages. **They count only where an intent searches without limits of its
+own.** Of the bundled project types, this is Code. All searching intents of the
+other types have the [limits above](#source-first-retrieval-limits), so there
+another step finds the same passages. Change the limits of the intent instead,
+in Settings → Intents.
+
+From Python, `RAGSession.ask(..., retrieval_count=...)` and otherwise
+`[retrieval] count` of the profile take the place of the step, with the same
+rule. Tools that search for passages, such as `find_fact`, always use
+`[retrieval] count`, also in the app.
 
 The bundled Writing Assistant definition includes Word documents,
 LaTeX manuscripts and bibliographies, Python/MATLAB code, and notebooks
@@ -171,7 +262,7 @@ These are creation defaults; existing projects retain their saved
 
 ### Conversation memory policies
 
-Every current project-type JSON defines `conversation_memory` with five
+Every project-type JSON defines `conversation_memory` with five
 required values and `history.exclude_disliked_answers` with a required
 Boolean. Values are deliberately independent of the source-retrieval
 pipeline:
@@ -180,7 +271,7 @@ pipeline:
 | --- | --- | --- |
 | `enabled` | Boolean | Enables project-local conversation-memory indexing and retrieval |
 | `questions` | `all`, `none` | Automatic indexing of eligible user questions |
-| `answers` | `none`, `selected`, `all` | Forbid answer indexing, require explicit Save/Like, or index eligible non-disliked answers automatically |
+| `answers` | `none`, `selected`, `all` | Forbid answer indexing, require a Like, or index eligible non-disliked answers automatically |
 | `max_hits` | Integer 1–20 | Maximum retrieved conversation turns per answer (up to two eligible messages each) |
 | `max_tokens` | Integer 128–20,000 | Independent memory-context token budget |
 | `history.exclude_disliked_answers` | Boolean | Exclude rejected question/answer pairs from ordinary conversational context, routing, evidence reuse and tools; defaults to true |
@@ -195,8 +286,8 @@ answers from chat context, independently of memory enablement.
 
 An intent may set `memory.indexing` to `automatic`, `explicit`, or `never`.
 `automatic` follows the project-wide content policies; `explicit` requires
-Save/Like before indexing the eligible content; `never` forbids indexing,
-even after Save/Like. `memory.read` independently controls whether the
+a Like before indexing the eligible content; `never` forbids indexing,
+even after a Like. `memory.read` independently controls whether the
 intent may retrieve earlier memories. Intents omitting `memory` default
 to `automatic` and `read: true`. The built-in small-talk intents use
 `never` and `read: false`; file inventories and whole-document overviews
@@ -212,9 +303,8 @@ sections with independent budgets and provenance.
 
 The policy scopes do not affect the document index compatibility
 signature. Changing memory settings will not refresh or invalidate
-document/source-card indexes. The behavior format is defined once for this prerelease. A file with an
-unknown format raises an error without being rewritten. Existing workspace
-data is never silently deleted.
+document/source-card indexes. A behavior file with an unknown format raises
+an error without being rewritten.
 
 Advanced indexing exposes `code_graph` (true, false, or `"auto"`) and
 `document_headers` (true or false). Changes alter index metadata and require
@@ -275,21 +365,23 @@ reader.
 | `metadata` | All five [creation-provenance fields](versioning.md#project-creation-provenance) |
 
 `max_new_tokens = none` is a valid explicit value; a missing option is an
-error. Direct construction of `ProjectProfile` requires the existing fields,
-including `thinking_temperature`. The PDF policy alone defaults to `auto`
-when omitted. Packaged and project-type defaults are otherwise resolved
-during creation, not by the dataclass constructor.
+error. Direct construction of `ProjectProfile` requires all of these fields.
+Only the PDF policy (`auto`) and the seed (none) have defaults there. Packaged
+and project-type defaults are resolved during creation, not by the dataclass
+constructor.
 Creation provenance records the actual application and project type
 used at creation and remains unchanged when the runtime or plugin changes.
-Valid historical identity values are descriptive and do not gate execution.
-Core-created projects do not need GUI-specific settings sections. Existing
-optional GUI settings and router initialization retain their own current
-contracts.
+These values are descriptive and do not gate execution. Projects created by
+the core do not need the sections that only the GUI uses.
+
+`[generation] seed` is optional: new projects always have
+[a seed](project_workspaces.md#the-projects-seed), and projects from earlier
+versions open without one.
 
 ### PDF extraction policy
 
-New profiles record `[pdf] ocr_mode = auto`. Existing profiles without this
-optional setting also use `auto`, without rewriting the saved file on open.
+New profiles record `[pdf] ocr_mode = auto`. A profile without this
+optional setting also uses `auto`.
 The core configuration key is `ocr_mode`; accepted values are `off`, `auto`,
 and `force`. A saved policy applies to selected PDF files (including direct
 file imports), not to other formats. Switching mode or installing local OCR
@@ -360,8 +452,9 @@ cards. See [Retrieval pipeline](retrieval_pipeline.md#automatic-source-card-inde
   indexing settings; `project_behavior.json` may override an existing
   project's prompts, routing and per-intent retrieval behavior.
 - **Router/effort/depth:** routing selects an intent, effort chooses an
-  answering model as supported by the backend, and search depth chooses the
-  number of passages; these are separate controls.
+  answering model as supported by the backend, and
+  [search depth](#search-depth) chooses the number of passages in Code
+  projects; these are separate controls.
 - **Question guidance:** intent-specific answer guidance takes precedence
   over caller guidance and project-type guidance; an explicit empty string
   can suppress project default guidance but not a configured intent rule.
@@ -388,10 +481,9 @@ independent source-card inference defaults, documented in the
 it does not select which intent should answer an arbitrary question. `CHAT` owns the
 language/script vocabulary used in positive CJK output requests; a keyword
 mention alone does not grant permission. The per-project `[generation]`
-`block_unrequested_cjk` flag controls whether suppression is enabled. Every
-saved profile must include the flag explicitly; omission is an error and
-never substitutes a package default. `PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK`
-supplies the initial value only when creating a project.
+`block_unrequested_cjk` flag controls whether suppression is enabled.
+`PROJECT_PROFILE.BLOCK_UNREQUESTED_CJK` supplies its initial value when a
+project is created.
 
 Changing scanner exclusions or the answer-routing heuristic vocabulary in
 this JSON changes future operations and can affect previously created
@@ -422,8 +514,9 @@ template.
 
 1. **Obtain a word pool on demand.** When generation is permitted and no
    valid pool exists, the router reads short descriptions of up to twelve
-   eligible files (the first two ranked files and a random sample of the
-   rest). It proposes up to three themes (one subject of up to four words
+   eligible files (the first two ranked files and a mix of the rest, chosen
+   by a hash of their paths, so that the same files give the same pool). It
+   proposes up to three themes (one subject of up to four words
    each, such as "Alzheimer's disease"), ten topics and ten exact terms.
    Only words and phrases verified in eligible indexed passages are kept.
    A successful result is saved in `indexes/suggestion_words.json`.
@@ -433,8 +526,10 @@ template.
    invalidates the pool but does not itself trigger generation.
 2. **Fill templates whenever examples are requested.** Each template is
    filled up to three times with files, themes, topics and terms chosen at
-   random from the available values. Filling itself uses no model. A
-   question with an unfilled placeholder is left out; code projects
+   random from the available values. In an answer, the
+   [seed of the turn](model_management.md#seeds-of-projects-and-turns)
+   decides; an empty chat shows others each time. Filling itself uses no
+   model. A question with an unfilled placeholder is left out; code projects
    prefer code files when present.
 
 `RAGSession.question_suggestions()` and `RAGSession.welcome_prompts()`
@@ -519,6 +614,9 @@ higher temperatures allow more variety in writing and ideation. The global
 `PROJECT_PROFILE` settings remain fallbacks for custom types that omit
 these fields. They do not override the explicit bundled type settings.
 
+A project type cannot set a [seed](project_workspaces.md#the-projects-seed):
+each new project draws its own.
+
 These settings initialize `profile.ini` only when creating a project.
 Explicit creation settings override them. Once saved, a project's own
 profile is authoritative; reopening it never re-applies project-type
@@ -590,13 +688,11 @@ explicit booleans are rejected because tools own their internal model calls.
 The policy does not control the router or other side requests. Disabling
 routing still selects the configured default intent and its policy.
 
-The control uses the selected model's existing `enable_thinking`
-chat-template argument. Templates or models that do not support this control
-cannot be made non-thinking by this setting; no model fallback or output
-filter is added. Restart after editing a registered project-type definition
-because validated types are cached. Existing workspaces use the updated
-intent policy on subsequent requests after restart; saved answers are not
-rewritten and no profile update or reindexing is needed.
+The control uses the `enable_thinking` argument of the selected model's chat
+template. Templates or models that do not support this control
+cannot be made non-thinking by this setting. Restart after editing a
+registered project-type definition, because validated types are cached;
+projects then use the new policy without a profile update or reindexing.
 
 Saved turn parameters keep `thinking` as the configured value used to restore
 a conversation. Direct model answers additionally record `thinking_effective`
@@ -629,20 +725,16 @@ The current representations are:
 | Index settings, turn parameters and intent trace metadata | `project_type_id` |
 | Project-type JSON files | Filename stem; no duplicate ID field |
 
-Use the canonical identifiers and field names above. Profiles must satisfy
-the current schema and select the real `sources/` directory. Unsupported
-profiles and layouts are rejected without automatic conversion; preserve the
-original workspace and create a new project from its sources if necessary.
-Reuse index or trace data only when it satisfies the applicable format and
-validation contracts. The `kind` fields on source entities and chunks are
-separate from project-type identifiers.
+A profile that does not satisfy the schema is rejected without conversion;
+its workspace stays as it is, and a new project can be created from its
+sources. The `kind` fields on source entities and chunks are separate from
+project-type identifiers.
 
 ### Project source convention
 
 Source-folder ownership is fixed by the core, not a project-type setting.
 See the [source-directory convention](project_workspaces.md#source-directory-convention)
-for the required layout in both core and GUI. Unsupported layouts are
-preserved without automatic conversion.
+for the required layout in both core and GUI.
 
 ## GUI defaults and writable preferences
 
@@ -672,8 +764,8 @@ strictly local project storage should choose a non-synchronized path.
 
 Choose any existing projects folder explicitly using Browse. KíLín does
 not search other locations automatically. Selecting a folder records a
-preference without moving or rewriting its projects, which must satisfy the current
-project format. See [GUI architecture](gui_architecture.md) and
+preference without moving or rewriting its projects.
+See [GUI architecture](gui_architecture.md) and
 [GUI README](../kilin/gui/README.md).
 
 ### Saved project settings take precedence
@@ -751,17 +843,18 @@ duplicate or unexpected entries fail validation. See
 ## Configuration changes and reproducibility
 
 A reproducible session report needs at least project type, saved profile
-(including backend/model IDs, chunk/search values and allow-download flag),
+(including backend/model IDs, chunk/search values, seed and allow-download
+flag), the seeds that were set for single questions,
 selected source snapshot, loaded model revision/identity, query format,
 actual retrieval query and optional trace configuration. An ID in a default
 JSON is not proof that a particular model revision ran.
 
 Source selection changes can invalidate manifests; chunk/tokenizer/query
 format or embedding-model changes can invalidate retrieval caches; route
-shortcuts, cues, required words and intent instructions can change answers
-without reindexing. Unit tests should validate each ownership/precedence
-boundary and refusal of malformed configuration. Include an installed-wheel test when adding a
-new packaged JSON resource.
+shortcuts, cues, required words, texts to work on and intent instructions can
+change answers without reindexing. Unit tests should validate each
+ownership/precedence boundary and refusal of malformed configuration. Include
+an installed-wheel test when adding a new packaged JSON resource.
 
 ### Change impact and verification
 
@@ -771,10 +864,10 @@ which lifetime it affects, whether a restart is needed, and whether index
 identity changes. New defaults do not implicitly update saved settings.
 
 Inspect the owning validator and every profile/GUI consumer together. Test
-[project defaults and profiles](../tests/kilin/test_project.py),
+[project defaults and profiles](../tests/kilin/test_project__profile.py),
 [project-type contracts](../tests/kilin/test__project_type_contract.py),
 [tool overrides](../tests/kilin/test_tool_settings.py) and
-[GUI generation settings](../tests/kilin/gui/test__generation_settings.py).
+[GUI answer settings](../tests/kilin/gui/test_engine__workflow.py).
 The [packaged-default documentation check](../tests/setup/test__documentation_assets.py)
 covers literal values, not all precedence behavior. New resources also need
 [installed-wheel verification](development.md#packaging-and-source-exports).

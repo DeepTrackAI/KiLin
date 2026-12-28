@@ -1,52 +1,59 @@
 """Expose the registered ``project_summary`` tool.
 
-It writes one report on all the documents of a project from a project
-template (``scope: project``): it reads a short excerpt of every document,
-takes notes and per-document checks, and writes the report from them. Its
-implementation and configuration are local to this package.
+The tool writes one report on all the documents of a project by a project
+template (``scope: project``).
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Notes on each document**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    The tool reads an excerpt of each document, takes notes, and writes the
+    report from them.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``ProjectSummarySettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
 
-- ``ProjectSummarySettings``, ``routing`` and ``workspace_resources``
+- ``source_policies``
 
-    The settings, the routing from the project's templates, and the
-    templates installed in new projects.
+    Which files the settings let the tool read.
 
-- ``_documents``, ``_mapping`` and ``_reduce``
+- ``run``
 
-    The project's documents and their excerpts, each document's notes and
-    checks, and the report written from them.
+    Answer one question.
+
+- ``routing``
+
+    The words and the description by which the router finds the project's
+    templates.
+
+- ``workspace_resources`` and ``SHIPPED_TEMPLATES_DIR``
+
+    The templates that a new project gets, and the folder of this package they
+    come from.
+
+- ``TEMPLATE_CHOOSE``, ``choose_template`` and ``project_templates``
+
+    The setting that leaves the choice to the question and the user, the
+    choice, and the templates to choose from.
 
 Examples
 --------
 >>> from kilin.tools.project_summary import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"max_documents": 10}, "example").max_documents
+10
 
 """
 
 from kilin.tools import Tool
-
 from .tool import (
     SHIPPED_TEMPLATES_DIR,
     TEMPLATE_CHOOSE,
@@ -85,6 +92,6 @@ PLUGIN = Tool(
     source_policies=source_policies,
     routing=routing,
     workspace_resources=workspace_resources,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

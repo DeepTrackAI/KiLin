@@ -23,6 +23,8 @@ import yaml
 _ROOT = Path(__file__).resolve().parents[2]
 _EXPECTED_AUTHORS = (
     "Io̍k-uí Tiunn",
+    "Anoop C. Patil",
+    "Sreekanth K. Manikandan",
     "Joana B. Pereira",
     "Carlo Manzo",
     "Giovanni Volpe",

@@ -3,33 +3,30 @@
 "Give me a short summary of the Smith paper" or "summarize another paper"
 is about one paper. A plain search mixes passages from several papers and
 cannot tell which one "another paper" means, so this tool first settles the
-paper with ``choose_document``: a paper the question names, the paper the
-earlier turns discussed, or, when that is unclear, the user's choice. A
-request for another paper, in any wording, leaves out the papers already
-discussed; the router model judges the wording.
+paper with ``kilin.tools._shared.choose_document``: a paper that the
+question names or points back to, or, when that is unclear, the user's
+choice. Where nobody can be asked (notebooks, scripts), or the user cancels,
+no paper is guessed: the answer names the best matches and asks for a file.
 
-The answer is written from that paper only: its opening passages (title,
-abstract, introduction) and its passages most relevant to the question, in
-reading order, within ``max_tokens`` estimated tokens. The answer streams,
-and citations to passages that do not exist are counted in the summary.
-Where nobody can be asked (notebooks, scripts), a guessed paper is named
-at the end of the answer.
-
-Passages that do not fit the token budget are left out, so a long paper is
-summarized from part of its text. A passage exceeding the remaining
-aggregate budget is omitted.
+The answer is written from that paper, and from the files linked to it that
+the settings permit. The model gets its opening passages (title, abstract,
+introduction), its passages most relevant to the question, and then the
+others, as far as they fit ``max_tokens`` estimated tokens, in reading
+order. A long paper is therefore summarized from part of its text, and the
+answer says so. The answer streams. The summary of the turn lists citations
+to passages that do not exist.
 
 Key Features
 ------------
 
 - **One paper, settled first**
 
-    ``choose_document`` names, infers, or asks for the paper.
+    The question names it, or the user chooses.
 
 - **Opening and relevant passages**
 
-    The opening passages and the best-ranked passages of the paper, in
-    reading order, within a token budget.
+    The opening passages and the best-ranked passages of the paper come
+    first when not everything fits.
 
 Module Structure
 ----------------
@@ -41,6 +38,10 @@ Module Structure
 - ``parse_settings``
 
     Validate ``paper_overview`` settings from a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``overview_prompt``
 
@@ -73,22 +74,22 @@ from typing import Final
 
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.group_reading import (
-    choose_group, reading_policy,
-)
 from kilin.tools import (
-    SourcePolicy, check_source_ids,
-)
-from . import _configuration as _config
-from kilin.tools import (
+    SourcePolicy,
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
     reject_unknown,
 )
+from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.group_reading import (
+    choose_group, reading_policy, role_fields,
+)
+from kilin.tools._shared.planning import number_of
+from . import _configuration as _config
 
 __all__ = [
     "source_policies",
@@ -98,9 +99,7 @@ __all__ = [
     "run",
 ]
 
-# Opening passages offered first (title, abstract, introduction); like
-# the ranked ones, they are left out when they do not fit the budget.
-_OPENING_PASSAGES: Final[int] = _config.OPENING_PASSAGES
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,13 +110,13 @@ class OverviewSettings:
     ----------
     max_tokens: int
         Most estimated tokens of the paper given to the model (1000-20000).
-
     target_roles: tuple[str, ...]
-        Eligible anchor roles; empty means unrestricted.
+        Roles that the paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible related evidence roles; empty means unrestricted.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Accepted relation identifiers to expand; empty reads only the anchor.
+        Relations of the linked files that are read too; empty reads only
+        the paper.
 
     """
 
@@ -158,27 +157,30 @@ def parse_settings(data: dict, where: str) -> OverviewSettings:
         max_tokens=check_int(
             where, data, "max_tokens", defaults.max_tokens, 1000, 20000
         ),
-        target_roles=check_source_ids(
-            where, data, "target_roles", defaults.target_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "target_roles", "evidence_roles", "related_evidence",
         ),
     )
 
 
 def source_policies(settings: OverviewSettings) -> tuple[SourcePolicy, ...]:
-    """Declare the reading policy for accepted vocabulary validation.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: OverviewSettings
-        Validated settings for this tool.
+        The validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        One policy, for the paper with its linked files.
 
     """
+
     return (reading_policy(settings.target_roles, settings.evidence_roles,
                            settings.related_evidence),)
 
@@ -268,10 +270,8 @@ def run(
     if isinstance(chosen, str):
         context.done("No paper chosen", evidence_count=0)
         return ToolResult(chosen, (), summary)
-    path, reason, guessed = chosen.anchor, chosen.reason, chosen.guessed
-    summary.update(
-        {"paper": path.as_posix(), "reason": reason, "guessed": guessed}
-    )
+    path = chosen.anchor
+    summary.update({"paper": path.as_posix(), "reason": chosen.reason})
 
     # Anchor openings first, then rank within the chosen physical members.
     paper = chosen.chunks
@@ -285,10 +285,10 @@ def run(
     picked: list[int] = []
     used = 0
     opening = [i for i, chunk in enumerate(paper) if chunk.path == path]
-    for index in opening[:_OPENING_PASSAGES] + ranked + list(
+    for index in opening[:_config.OPENING_PASSAGES] + ranked + list(
         range(len(paper))
     ):
-        if index >= len(paper) or index in picked:
+        if index in picked:
             continue
         size = estimate_tokens(paper[index].text)
         if used + size > settings.max_tokens:
@@ -303,11 +303,11 @@ def run(
     notice = chosen.notice(picked)
     if not chunks:
         context.done("No fitting indexed passages", evidence_count=0)
-        return ToolResult("No fitting indexed passages to read. " + notice,
-                          (), summary)
+        text = _TEXTS.NO_FITTING_PASSAGES if paper else _TEXTS.NO_PASSAGES
+        return ToolResult(f"{text} {notice}", (), summary)
     chosen.validate()
     context.done(
-        f"Read {len(chunks)} passages for {path.name}",
+        f"Read {number_of(len(chunks), 'passage')} for {path.name}",
         evidence_count=len(chunks),
     )
 
@@ -318,8 +318,11 @@ def run(
         request.guidance,
     )
     if notice:
-        prompt += "\n\n" + notice
-    answer = context.write(system, prompt, None)
+        prompt += "\n\n" + chosen.prompt_notice(picked)
+    answer = context.write(context.instruct(
+        system, source_count=len({chunk.path for chunk in chunks}),
+        incomplete_coverage=True,
+    ), prompt, None)
     chosen.validate()
     if notice:
         answer += "\n\n*" + notice + "*"
@@ -328,11 +331,6 @@ def run(
     if citation_report.invalid_groups:
         summary["invalid_citation_groups"] = list(
             citation_report.invalid_groups
-        )
-    if guessed:
-        answer += (
-            f"\n\n*This is about {path.name}; name the paper if you "
-            "meant another one.*"
         )
     evidence = tuple(
         _chunk_evidence(chunk, number)

@@ -17,11 +17,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from kilin.llm import GenerationSettings
-from kilin.llm._backends import BackendResult, CallState, TorchBackend
+from kilin.llm import GenerationSettings, _backends
+from kilin.llm._backends import (
+    BackendResult, BackendRuntime, CallState, TorchBackend, load_backend,
+)
 from kilin.trace_logging import (
     NullTraceLogger, TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS,
 )
+from tests.kilin._llm_fakes import fake_chat as _session
 
 
 class TestTorchBackendReturns(unittest.TestCase):
@@ -136,6 +139,38 @@ class TestTorchBackendReturns(unittest.TestCase):
                 self.assertIs(config.suppress_tokens, native)
                 self.assertEqual(config.suppress_tokens, original)
 
+    def test_token_ids_are_traced_only_if_they_are_wanted(self):
+        trace = Mock(include_token_ids=False)
+        self.runtime.generate([4, 5], self.settings, CallState(trace))
+        trace.artifact.assert_not_called()
+        [event] = trace.emit.call_args_list
+        self.assertEqual(event.kwargs["data"], {
+            "input_token_count": 2, "output_token_count": 2,
+            "generated_token_count": 2,
+            "output_token_count_source": "generated_token_ids",
+            "output_token_count_complete": True,
+        })
+
+    def test_failure_before_the_first_token_has_no_result(self):
+        self.runtime.model.generate.side_effect = RuntimeError("native")
+        call = CallState(NullTraceLogger(), stop_requested=lambda: False)
+        with self.assertRaisesRegex(RuntimeError, "native"):
+            self.runtime.generate([4, 5], self.settings, call)
+        self.assertIsNone(call.observation.result)
+
+    def test_adapter_and_identity_are_required(self):
+        with self.assertRaises(NotImplementedError):
+            BackendRuntime("example/model", "other").generate(
+                [4], self.settings, CallState(NullTraceLogger()))
+        for model_id, backend, message in (
+            ("", "torch", "Enter a Hugging Face"),
+            (None, "torch", "Enter a Hugging Face"),
+            ("example/model", "auto", "Select the mlx or torch"),
+        ):
+            with self.subTest(model_id=model_id, backend=backend):
+                with self.assertRaisesRegex(ValueError, message):
+                    load_backend(model_id, backend)
+
     def test_suppression_with_missing_native_field(self):
         config = self.runtime.model.generation_config
         del config.suppress_tokens
@@ -210,3 +245,39 @@ class TestNativeTorchBackend(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertIs(config.suppress_tokens, native)
         self.assertEqual(config.suppress_tokens, [0])
+
+
+class TestCleanup(unittest.TestCase):
+    """Release the memory of the device that a model used."""
+
+    def test_device_specific_cleanup(self) -> None:
+        """Clear caches only for supported accelerator devices."""
+
+        for backend, device, method in (
+            ("torch", "cpu", None),
+            ("torch", "cuda", "cuda.empty_cache"),
+            ("torch", "mps", "mps.empty_cache"),
+            ("mlx", "metal", "clear_cache"),
+        ):
+            with self.subTest(backend=backend, device=device):
+                session = _session(backend=backend, native_cleanup=True)
+                session.llm._runtime.device = device
+                backend_module = Mock()
+                with (
+                    patch.object(
+                        _backends, "import_module", return_value=backend_module
+                    ) as imported,
+                    patch.object(_backends.gc, "collect"),
+                ):
+                    session.close()
+                    session.llm.close()
+                if method is None:
+                    imported.assert_not_called()
+                else:
+                    imported.assert_called_once_with(
+                        "mlx.core" if backend == "mlx" else "torch"
+                    )
+                    target = backend_module
+                    for part in method.split("."):
+                        target = getattr(target, part)
+                    target.assert_called_once_with()

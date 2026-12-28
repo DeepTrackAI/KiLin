@@ -11,13 +11,44 @@ packaged HTML/CSS; native Qt/WebEngine rendering is verified separately.
 # pylint: disable=C0103:invalid-name
 
 from pathlib import Path
-import re
 import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
+
+
+class TestTextOfTheComposer(PageFixture):
+
+    def test_height_fits_every_text_that_the_page_puts_in(self) -> None:
+        self.page(r"""
+const box = at("question");
+Object.defineProperty(box, "scrollHeight", {
+  get: () => 20 + box.value.length });
+const fits = (value) => assert.deepEqual([box.value, box.style.height],
+  [value, `${20 + value.length}px`]);
+send("opened", { ...E.opened, turns: [] });
+const example = page.querySelector(".prompt-suggestions button");
+click(example);
+fits(text(example));
+click("send");
+fits("");
+// The question comes back when it has no answer.
+send("error", { message: "No memory." });
+fits(text(example));
+// It is there to be changed, in a chat of its own or in a branch.
+for (const [turn, method] of [[0, "newConversation"],
+  [1, "branchConversation"]]) {
+  setQuestionDraft("");
+  send("opened", E.opened);
+  click(at("conversation").children[turn].querySelector(".message-branch"));
+  assert.equal(asked(method).length, 1);
+  send("conversation_opened", E.opened);
+  fits(E.opened.turns[turn].question);
+}
+""")
 
 
 class TestComposerAutogrowFrontend(unittest.TestCase):
@@ -38,28 +69,6 @@ class TestComposerAutogrowFrontend(unittest.TestCase):
         ):
             with self.subTest(declaration=declaration):
                 self.assertIn(declaration, rule)
-
-    def test_all_programmatic_drafts_use_the_resizing_helper(self):
-        """Restored and cleared text gets the same sizing as typed text."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        # The setter alone assigns the editor value programmatically.
-        self.assertEqual(
-            re.findall(r'byId\("question"\)\.value\s*=', source),
-            ['byId("question").value ='],
-        )
-        self.assertNotIn("question.value =", source)
-        for call in (
-            "setQuestionDraft(question);",
-            "setQuestionDraft(draft);",
-            "setQuestionDraft(text);",
-            "setQuestionDraft(branchDraft);",
-            "setQuestionDraft(attachedAsk.question);",
-            'setQuestionDraft("");',
-            "setQuestionDraft(ask.question);",
-        ):
-            with self.subTest(call=call):
-                self.assertIn(call, source)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_height_follows_text_and_available_width(self):

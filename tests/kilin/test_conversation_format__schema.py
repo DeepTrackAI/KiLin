@@ -20,6 +20,7 @@ from pathlib import Path
 import unittest
 
 from kilin import conversation_format as fmt
+from kilin.regeneration import REPLACES_FIELD
 from tests.kilin._conversation_support import (
     checkpoint_state,
     conversation_metadata,
@@ -177,6 +178,19 @@ class TestConversationStateSchema(unittest.TestCase):
                 bad = {**turn, "conversation_turn_uuid": value}
                 self._reject_unchanged(resumable_state([bad]))
         self._reject_unchanged(resumable_state([turn, deepcopy(turn)]))
+
+    def test_replacement_names_the_turn_before_it(self):
+        first = saved_turn()
+        second = saved_turn(parameters={
+            REPLACES_FIELD: first["conversation_turn_uuid"]})
+        state = resumable_state([first, second, saved_turn("Next")])
+        self.assertIs(fmt.validate_conversation_state(state), state)
+        for turns in ([second], [second, first],
+                      [first, saved_turn(), second],
+                      [saved_turn("Other", turn_uuid=first[
+                          "conversation_turn_uuid"]), second]):
+            with self.subTest(turns=len(turns)):
+                self._reject_unchanged(resumable_state(turns))
 
     def test_evidence_requires_all_eight_fields(self):
         valid = _evidence()
@@ -345,6 +359,43 @@ class TestConversationStateSchema(unittest.TestCase):
         reordered = dict(reversed(list(state.items())))
         self.assertIs(fmt.validate_conversation_state(reordered), reordered)
 
+    def test_records_inside_a_turn_have_to_be_objects(self):
+        """Refuse other values in place of a turn, a passage or a step."""
+
+        turn = saved_turn()
+        for turns in (
+            [None], ["turn"], [[]],
+            [{**turn, "evidence": [None]}], [{**turn, "evidence": ["text"]}],
+            [{**turn, "timeline": {"elapsed_ms": 1, "steps": None}}],
+            [{**turn, "timeline": {"elapsed_ms": 1, "steps": [None]}}],
+        ):
+            with self.subTest(turns=turns):
+                self._reject_unchanged(resumable_state(turns))
+                with self.assertRaises(ValueError):
+                    fmt.validate_conversation_turn(turns[0])
+
+    def test_registration_values_are_checked(self):
+        identifiers = (
+            False, 123, [], {}, "", " ", "bad id", "bad/id", "bad\nline",
+            "_leading", "-leading", "name.with.dot",
+        )
+        for field, values in (
+            ("conversation_id", (None, *identifiers)),
+            ("parent_conversation_id", identifiers),
+            ("name", (None, False, 0, [], {}, "", "   ", "x" * 81)),
+            ("origin_checkpoint_id", (False, 2, [], {}, "")),
+            ("origin_turn_count", (False, True, -1, 1.5, "2", [], {})),
+            ("created_at_utc", (None, "2026-10-10")),
+            ("updated_at_utc", (None, "2026-10-10")),
+        ):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self._reject_unchanged(
+                        conversation_metadata(**{field: value})
+                    )
+        state = conversation_metadata(name="x" * 80, origin_turn_count=0)
+        self.assertIs(fmt.validate_conversation_state(state), state)
+
 
 class TestStrictConversationJson(unittest.TestCase):
     """Reject parser ambiguity before any reader chooses one interpretation."""
@@ -367,7 +418,7 @@ class TestStrictConversationJson(unittest.TestCase):
         ),) + cases[2:]
         for encoded in cases:
             with self.subTest(encoded=encoded):
-                with self.assertRaisesRegex(ValueError, "duplicate"):
+                with self.assertRaisesRegex(ValueError, "Repeated keys"):
                     fmt.read_conversation_json(encoded)
 
     def test_nonfinite_parameters_and_number_overflow_are_rejected(self):

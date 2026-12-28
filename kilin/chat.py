@@ -8,7 +8,8 @@ Key Features
 ------------
 - Keep independent histories over a shared loaded model.
 - Resolve conversation and call settings without mutating the shared LLM.
-- Retain live usage, cancellation, and the established trace contract.
+- Count the tokens, check for cancellation and trace the calls of each
+  conversation on its own.
 - Generate side-call results without temporarily replacing conversation state.
 
 Module Structure
@@ -42,7 +43,9 @@ from pathlib import Path
 from typing import Final, Literal, TypeAlias
 
 from kilin._model_completion import require_complete_reply
+from kilin._seeds import MAX_SEED
 from kilin.llm import GenerationResult, GenerationSettings, LLM
+from kilin.llm._core import _CompactContextPreflight
 from kilin.llm._preferences import read_llm_overrides, resolve_overrides
 from kilin.llm._sampling import normalize
 from kilin.runtime import SelectedBackend
@@ -98,6 +101,8 @@ class ChatSession:
         Generated tokens counted for this wrapper, including partial streams.
     stop_requested: Callable[[], bool] | None
         Default cancellation predicate, copied into each call context.
+    sampled_calls: int
+        Calls of the current or last turn that were sampled with its seed.
 
     Notes
     -----
@@ -159,6 +164,9 @@ class ChatSession:
         self._project_root: Path | None = None
         self._mode_temperatures: tuple[float, float] | None = None
         self._mode_temperature_sources = ("project", "project")
+        self._turn_seed: int | None = None
+        self._turn_seed_source = "turn"
+        self._sampled_calls = 0
 
     @property
     def settings(self) -> GenerationSettings:
@@ -272,9 +280,14 @@ class ChatSession:
         ----------
         root: pathlib.Path
             Project directory containing the profile and optional overrides.
-        settings: mapping of str to object
+        settings: Mapping[str, object]
             Nonthinking ``temperature``, ``thinking_temperature``, thinking
             preference and shared ``max_new_tokens`` from the profile.
+
+        Raises
+        ------
+        ValueError
+            If a value is invalid.
 
         Notes
         -----
@@ -396,6 +409,129 @@ class ChatSession:
                 turn_id=trace_turn_id,
             )
 
+    @property
+    def sampled_calls(self) -> int:
+        """Number of the turn's calls that were sampled with its seed."""
+
+        return self._sampled_calls
+
+    def start_turn(
+        self, seed: int | None, *, source: str = "turn",
+    ) -> None:
+        """Set the seed from which the next calls count on.
+
+        The first sampled call takes the seed itself and each further one the
+        next number. With the same seed for all of them, the many small
+        decisions of one turn would tend to come out alike.
+
+        Parameters
+        ----------
+        seed: int | None
+            Seed of the turn. None ends it: later calls keep the randomness
+            of the backend, or the seed that is set for the model.
+        source: str, optional
+            Recorded origin of the seed in these calls. Defaults to
+            ``"turn"``.
+
+        Notes
+        -----
+        A call at temperature zero needs no seed and does not count, and a
+        call that brings its own seed keeps it.
+
+        """
+
+        self._turn_seed = seed
+        self._turn_seed_source = source
+        if seed is not None:
+            self._sampled_calls = 0
+
+    def saved_seed(self, thinking: bool | None = None) -> int | None:
+        """Return the seed that the project sets for the loaded model.
+
+        Parameters
+        ----------
+        thinking: bool | None, optional
+            Thinking request of the calls. None reads the settings of the
+            conversation's own request. Defaults to None.
+
+        Returns
+        -------
+        int | None
+            Seed from the project's settings for this model and mode, or None
+            without one or outside a project.
+
+        """
+
+        if self._project_root is None:
+            return None
+        mode = self.llm.sampling_mode(
+            self.llm.signature,
+            self.thinking if thinking is None else thinking,
+        )
+        saved, _ = resolve_overrides(read_llm_overrides(
+            self._project_root, self.model_id, self.backend, mode,
+        ), self.backend)
+        return saved.get("seed")
+
+    def _preflight_compact_context(
+        self,
+        baseline: list[dict[str, str]],
+        candidate: list[dict[str, str]],
+        *,
+        thinking: bool | None,
+        max_tokens: int,
+    ) -> _CompactContextPreflight:
+        """Check a direct answer's optional input using this session.
+
+        Parameters
+        ----------
+        baseline: list[dict[str, str]]
+            Complete baseline messages including the pending request.
+        candidate: list[dict[str, str]]
+            Complete candidate messages including the pending request.
+        thinking: bool | None
+            The same intent override as the subsequent reply.
+        max_tokens: int
+            Maximum additional input tokens.
+
+        Returns
+        -------
+        _CompactContextPreflight
+            Template and context-window comparison without mutating history.
+
+        """
+
+        settings = self.settings
+        if thinking is not None:
+            settings = settings.updated({"thinking": thinking})
+
+        # Match restore_history and reply's stripping of actual messages.
+        def stripped(
+            messages: list[dict[str, str]],
+        ) -> list[dict[str, str]]:
+            """Normalize a copy without mutating the session.
+
+            Parameters
+            ----------
+            messages: list[dict[str, str]]
+                Complete messages to normalize.
+
+            Returns
+            -------
+            list[dict[str, str]]
+                Independent messages with stripped content.
+
+            """
+
+            return [
+                {"role": item["role"], "content": item["content"].strip()}
+                for item in messages
+            ]
+
+        return self.llm._preflight_compact_context(
+            stripped(baseline), stripped(candidate), settings, max_tokens
+        )
+
     def reply(
         self,
         message: str,
@@ -452,12 +588,16 @@ class ChatSession:
         IncompleteModelResponse
             If repetition detection stopped this call. The rejected result
             remains available as ``last_result`` without a history commit.
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If the message is empty or a setting is invalid.
 
         Notes
         -----
         Failures before a result leave history unchanged. History is committed
-        before the final output trace, preserving the established trace-error
-        boundary. Cancellation propagates and never commits an answer.
+        before the final output trace, so an answer stays in it even if the
+        trace fails. Cancellation propagates and never commits an answer.
 
         """
 
@@ -557,11 +697,19 @@ class ChatSession:
         GenerationResult
             Immutable result, also retained as this wrapper's last_result.
 
+        Raises
+        ------
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If a message or a setting is invalid.
+
         Notes
         -----
         This is the side-call path for tools and bounded internal operations.
         It updates usage and result observations without replacing history or
-        temporarily changing conversation settings.
+        temporarily changing conversation settings. Unlike in ``reply``,
+        answer repetition detection is off unless a setting turns it on.
 
         """
 
@@ -577,6 +725,7 @@ class ChatSession:
             token_callback=token_callback,
             language_context=language_context,
             stop_requested=stop_requested,
+            side_call=True,
         )
 
     def _generate(
@@ -594,6 +743,7 @@ class ChatSession:
         stop_requested: Callable[[], bool] | None | _Unset,
         result_callback: Callable[[GenerationResult], None] | None = None,
         inherit_sampling: bool = True,
+        side_call: bool = False,
     ) -> GenerationResult:
         """Snapshot wrapper preferences and dispatch one isolated call.
 
@@ -624,11 +774,20 @@ class ChatSession:
             History commit hook. Defaults to retaining only result metadata.
         inherit_sampling: bool, optional
             Whether to retain the configured advanced sampling overrides.
+        side_call: bool, optional
+            Whether the call is not a conversation reply. Defaults to False.
 
         Returns
         -------
         GenerationResult
             Runtime output for this invocation.
+
+        Raises
+        ------
+        RuntimeError
+            If this conversation is closed.
+        ValueError
+            If a message or a setting is invalid.
 
         """
 
@@ -715,6 +874,16 @@ class ChatSession:
             explicit = {**normalize(advanced, self.backend), **language}
             settings = settings.updated(explicit)
             sources.update({key: "call" for key in explicit})
+        if (
+            self._turn_seed is not None and settings.temperature > 0
+            and sources.get("seed") != "call"
+        ):
+            settings = settings.updated({
+                "seed": (self._turn_seed + self._sampled_calls)
+                % (MAX_SEED + 1),
+            })
+            sources["seed"] = self._turn_seed_source
+            self._sampled_calls += 1
         stop = (
             self.stop_requested if stop_requested is _UNSET else stop_requested
         )
@@ -752,6 +921,7 @@ class ChatSession:
             inherit_sampling=inherit_sampling,
             _settings_sources=sources,
             _project_context=project_context,
+            _side_call=side_call,
             trace=self.trace,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,

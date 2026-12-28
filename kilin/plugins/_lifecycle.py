@@ -16,7 +16,8 @@ Key Features
 Module Structure
 ----------------
 - ``_gate`` serializes changes to management state.
-- ``_ensure_runtime`` acquires the process-lifetime lease before discovery.
+- ``_ensure_runtime`` acquires the process-lifetime lease before discovery;
+  ``_end_runtime`` gives it back at exit.
 - ``_active_leases`` checks for cooperating live runtimes under the gate.
 
 Examples
@@ -37,7 +38,8 @@ from time import monotonic, sleep
 from typing import Iterator
 from uuid import uuid4
 
-from kilin.plugins._paths import _runtime_directory
+from kilin._paths import is_linked
+from kilin.plugins._paths import plugin_directory
 
 if os.name == "nt":
     import msvcrt
@@ -59,24 +61,6 @@ _LEASE_ROOT: Path | None = None
 _GATE_TIMEOUT = 15.0
 
 
-def _linked(path: Path) -> bool:
-    """Recognize symbolic links and Windows directory junctions.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Entry to inspect without following it.
-
-    Returns
-    -------
-    bool
-        Whether the entry is a link or junction.
-
-    """
-
-    return path.is_symlink() or path.is_junction()
-
-
 def _directory(path: Path) -> Path:
     """Create or verify an ordinary owned directory.
 
@@ -90,12 +74,17 @@ def _directory(path: Path) -> Path:
     pathlib.Path
         The verified directory.
 
+    Raises
+    ------
+    PluginManagementError
+        If it is a link or something else than a directory.
+
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise PluginManagementError(f"Linked plugin directory: {path}")
     path.mkdir(exist_ok=True)
-    if _linked(path) or not path.is_dir():
+    if is_linked(path) or not path.is_dir():
         raise PluginManagementError(f"Expected plugin directory: {path}")
     return path
 
@@ -113,6 +102,13 @@ def _try_lock(path: Path) -> int | None:
     int | None
         Owned descriptor, or None when another owner holds the lock.
 
+    Raises
+    ------
+    PluginManagementError
+        If the file is a link or not a regular file.
+    OSError
+        If it cannot be opened or locked for another reason.
+
     Notes
     -----
     Close descriptors to release locks. In particular do not explicitly
@@ -120,7 +116,7 @@ def _try_lock(path: Path) -> int | None:
 
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise PluginManagementError(f"Linked plugin lock: {path}")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
@@ -158,6 +154,12 @@ def _gate(root: Path) -> Iterator[Path]:
     ------
     pathlib.Path
         Verified private management directory while the gate is held.
+
+    Raises
+    ------
+    PluginManagementError
+        If this process already holds the gate, another one does not release
+        it in time, or the store cannot be used.
 
     """
 
@@ -200,12 +202,17 @@ def _active_leases(state: Path) -> bool:
     bool
         Whether any runtime lease remains locked.
 
+    Raises
+    ------
+    PluginManagementError
+        If the folder contains anything else than leases.
+
     """
 
     active = False
     leases = _directory(state / "leases")
     for path in sorted(leases.iterdir()):
-        if path.suffix != ".lease" or _linked(path) or not path.is_file():
+        if path.suffix != ".lease" or is_linked(path) or not path.is_file():
             raise PluginManagementError(f"Invalid runtime lease: {path}")
         if path == _LEASE_PATH and _LEASE_FD is not None:
             active = True
@@ -229,6 +236,11 @@ def _ensure_runtime() -> Path:
         Captured plugin directory, with pending changes applied only if
         no earlier runtime is still using it.
 
+    Raises
+    ------
+    PluginManagementError
+        If the store cannot be used, or a pending change cannot be recovered.
+
     Notes
     -----
     Catalog access and desktop startup share this boundary. Do not release
@@ -238,7 +250,7 @@ def _ensure_runtime() -> Path:
     """
 
     global _LEASE_FD, _LEASE_PATH, _LEASE_ROOT
-    root = _runtime_directory()
+    root = plugin_directory()
     with _MUTEX:
         if _LEASE_FD is not None:
             if root != _LEASE_ROOT:
@@ -255,6 +267,22 @@ def _ensure_runtime() -> Path:
                 raise PluginManagementError("Cannot acquire runtime lease.")
             _LEASE_FD, _LEASE_PATH, _LEASE_ROOT = fd, path, root
     return root
+
+
+def _end_runtime() -> None:
+    """Release the lease of this process, which is about to end.
+
+    Only for whoever removes the plugin directory at exit: Windows removes no
+    file that is open. Everybody else leaves the lease to the end of the
+    process, because code can still be read from the directory.
+
+    """
+
+    global _LEASE_FD
+    with _MUTEX:
+        if _LEASE_FD is not None:
+            os.close(_LEASE_FD)
+            _LEASE_FD = None
 
 
 def _before_fork() -> None:

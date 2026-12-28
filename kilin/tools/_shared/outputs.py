@@ -90,8 +90,6 @@ The path is illustrative; saving creates ``outputs/`` in that project.
 
 from __future__ import annotations
 
-from kilin.workspace_resources import OUTPUTS_FOLDER
-
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -103,9 +101,11 @@ import stat
 import tempfile
 from typing import Final, Iterator
 
+from kilin._paths import is_linked, linked_folder_message
 from kilin.chunking import Chunk, chunk_source_units
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources import extract_source_units, read_repository_files
+from kilin.workspace_resources import OUTPUTS_FOLDER
 
 __all__ = [
     "OUTPUTS_FOLDER",
@@ -168,15 +168,15 @@ def output_folder(project_root: Path) -> Path:
     Raises
     ------
     ValueError
-        If the outputs folder is a symbolic link or resolves elsewhere.
+        If the outputs folder is a link or a junction, or resolves elsewhere.
     OSError
         If the output folder cannot be created or inspected.
 
     """
 
     folder = Path(project_root) / OUTPUTS_FOLDER
-    if folder.is_symlink():
-        raise ValueError(f"Workspace output folder cannot be a link: {folder}")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     folder.mkdir(parents=True, exist_ok=True)
     if folder.resolve() != Path(project_root).resolve() / OUTPUTS_FOLDER:
         raise ValueError(f"Workspace output folder cannot be a link: {folder}")
@@ -247,7 +247,7 @@ def load_output(project_root: Path, name: Path | str) -> OutputDocument:
 
     if not (folder / relative).is_file():
         available = ", ".join(
-            str(path) for path in output_files(project_root)
+            path.as_posix() for path in output_files(project_root)
         )
         raise FileNotFoundError(
             f"{OUTPUTS_FOLDER}/{relative.as_posix()} does not exist. Files "
@@ -464,6 +464,8 @@ def publish_output_file(
         If the name or staging-file location is unsafe.
     OSError
         If publication fails for reasons other than a name collision.
+    RuntimeError
+        If no free name is found.
 
     """
 

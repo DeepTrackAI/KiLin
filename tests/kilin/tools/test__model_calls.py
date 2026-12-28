@@ -11,7 +11,6 @@ network services or GUI components are required.
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,11 +30,6 @@ class TestModelCallSettings(unittest.TestCase):
         self.assertIsNone(ModelCallSettings().thinking_override())
         self.assertEqual(list(ModelCallSettings.__dataclass_fields__),
                          ["thinking"])
-
-    def test_removed_short_override_fields_are_rejected(self) -> None:
-        for field in ("short_reply_thinking", "short_reply_max_tokens"):
-            with self.subTest(field=field), self.assertRaises(TypeError):
-                ModelCallSettings(**{field: "off"})
 
     def test_forced_policy_is_explicit(self) -> None:
         for forced, expected in [("off", False), ("on", True)]:
@@ -63,7 +57,7 @@ class TestModelCallSettings(unittest.TestCase):
             policy = load_model_call_settings(path)
             self.assertEqual(policy, ModelCallSettings("inherit"))
             self.assertIs(load_model_call_settings(path), policy)
-            # Existing defaults are deliberately cached until restart.
+            # Packaged defaults are read once, until KíLín starts again.
             path.write_text("not json", encoding="utf-8")
             self.assertIs(load_model_call_settings(path), policy)
 
@@ -72,9 +66,7 @@ class TestModelCallSettings(unittest.TestCase):
             "THINKING": "inherit",
         }
         bad_sections = [
-            {}, {**valid, "THINKNG": "on"}, {**valid, "THINKING": True},
-            {**valid, "SHORT_REPLY_MAX_TOKENS": 512},
-            {**valid, "SHORT_REPLY_THINKING": "inherit"}, [],
+            {}, {**valid, "THINKNG": "on"}, {**valid, "THINKING": True}, [],
         ]
         with TemporaryDirectory() as directory:
             for index, section in enumerate(bad_sections):
@@ -84,12 +76,18 @@ class TestModelCallSettings(unittest.TestCase):
                                     encoding="utf-8")
                     with self.assertRaises(ValueError):
                         load_model_call_settings(path)
-            path = Path(directory) / "missing.json"
-            path.write_text("{}", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                load_model_call_settings(path)
 
-    def test_all_shipped_policies_match_owned_configuration(self) -> None:
+    def test_tool_without_a_policy_inherits(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "defaults.json"
+            self.assertEqual(load_model_call_settings(path),
+                             ModelCallSettings("inherit"))
+            path = Path(directory) / "other.json"
+            path.write_text("{}", encoding="utf-8")
+            self.assertEqual(load_model_call_settings(path),
+                             ModelCallSettings("inherit"))
+
+    def test_policies_of_the_packaged_tools(self) -> None:
         off = {
             "batch_classify", "batch_review", "filter_results",
             "find_passages", "generate_paper_summary", "writing_check",
@@ -99,23 +97,11 @@ class TestModelCallSettings(unittest.TestCase):
         self.assertEqual(len(registered_tools()), 15)
         for name, tool in registered_tools().items():
             with self.subTest(tool=name):
-                config = importlib.import_module(
-                    f"kilin.tools.{name}._configuration"
-                )
-                if name in no_policy:
-                    self.assertFalse(hasattr(config, "MODEL_CALLS"))
-                    self.assertNotIn("MODEL_CALLS", config.__all__)
-                    self.assertNotIn("MODEL_CALLS", tool.internal_defaults)
-                    self.assertIsNone(tool.model_calls.thinking_override())
-                else:
-                    self.assertIn("MODEL_CALLS", tool.internal_defaults)
-                    self.assertIn("MODEL_CALLS", config.__all__)
-                    self.assertEqual(tool.model_calls, config.MODEL_CALLS)
-                expected = (
-                    ModelCallSettings("off") if name in off else
-                    ModelCallSettings()
-                )
-                self.assertEqual(tool.model_calls, expected)
+                self.assertEqual("MODEL_CALLS" in tool.internal_defaults,
+                                 name not in no_policy)
+                self.assertEqual(tool.model_calls, ModelCallSettings(
+                    "off" if name in off else "inherit"
+                ))
 
 
 if __name__ == "__main__":

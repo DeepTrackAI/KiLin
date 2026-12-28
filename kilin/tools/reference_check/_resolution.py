@@ -37,9 +37,14 @@ Module Structure
 
     Approval for one specific set of numbered reference entries.
 
-- ``offline_link`` and ``resolve_links``
+- ``offline_link`` and ``linkable_entry``
 
-    Build a local link, or resolve approved entries against services.
+    Build a link without a request, and tell whether an entry that is too
+    short for a title search still has a DOI or journal coordinates.
+
+- ``resolve_links``
+
+    Look approved entries up in Crossref and OpenAlex.
 
 Examples
 --------
@@ -55,13 +60,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import json
 import re
-import unicodedata
 from typing import Final
+import unicodedata
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from ._matching import first_author
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "LookupPermission",
@@ -80,9 +86,9 @@ _DOI: Final[re.Pattern[str]] = re.compile(
 )
 _YEAR: Final[re.Pattern[str]] = re.compile(r"\b(?:19|20)\d{2}\b")
 _WORD: Final[re.Pattern[str]] = re.compile(r"[a-z]{4,}")
-_COMMON: Final[frozenset[str]] = frozenset(
-    {"journal", "volume", "press", "article", "research", "issue",
-     "pages", "et al", "https", "doi", "the", "with", "from"}
+# A web address and what follows it.
+_ADDRESS: Final[re.Pattern[str]] = re.compile(
+    r"\s*[\[(<]?(?:https?://|www\.)\S.*$", re.I
 )
 _RESPONSE_LIMIT: Final[int] = 512 * 1024
 _TIMEOUT: Final[float] = 5.0
@@ -90,23 +96,20 @@ _MAX_QUERY_LENGTH: Final[int] = 350
 _MAX_SEARCH_TITLE: Final[int] = 220
 # Bibliographic coordinates in journal-first or volume-first styles.
 _PAGE: Final[str] = r"[A-Za-z]?\d{1,12}[A-Za-z0-9]*"
-_COORDINATES_YEAR_FIRST: Final[re.Pattern[str]] = re.compile(
-    r"(?P<year>(?:19|20)\d{2})[a-z]?\s*[,;]\s*"
-    r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
-    r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")",
-    re.I,
-)
-_COORDINATES_YEAR_LAST: Final[re.Pattern[str]] = re.compile(
+_VOLUME_PAGE: Final[str] = (
     r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
     r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")"
-    r"(?:\s*[-–]\s*" + _PAGE + r")?\s*\(\s*"
+)
+_COORDINATES_YEAR_FIRST: Final[re.Pattern[str]] = re.compile(
+    r"(?P<year>(?:19|20)\d{2})[a-z]?\s*[,;]\s*" + _VOLUME_PAGE, re.I,
+)
+_COORDINATES_YEAR_LAST: Final[re.Pattern[str]] = re.compile(
+    _VOLUME_PAGE + r"(?:\s*[-–]\s*" + _PAGE + r")?\s*\(\s*"
     r"(?P<year>(?:19|20)\d{2})[a-z]?\s*\)",
     re.I,
 )
 _COORDINATES_VOLUME_PAGE: Final[re.Pattern[str]] = re.compile(
-    r"(?P<volume>\d{1,6})(?:\s*\(\s*(?P<issue>[^()]{1,12})"
-    r"\s*\))?\s*[:,]\s*(?P<page>" + _PAGE + r")",
-    re.I,
+    _VOLUME_PAGE, re.I,
 )
 
 
@@ -338,7 +341,12 @@ def _article_title(entry: str) -> str:
     coordinates = _coordinates(text)
     segments = re.split(r"\.\s+", text)
     for segment in segments[1:]:
-        candidate = segment.strip(" .")
+        # Neither an address nor "GitHub repository" is a title.
+        candidate = _ADDRESS.sub("", segment)
+        kind = _PAPER.SOURCE_KIND.search(candidate)
+        if kind is not None:
+            candidate = candidate[:kind.start()]
+        candidate = candidate.strip(" .,[")
         if re.fullmatch(r"et\s+al|\(?\d{4}[a-z]?\)?", candidate, re.I):
             continue
         # Initials and surnames can form separate segments in APA style.
@@ -376,7 +384,9 @@ def _search_query(entry: str) -> str:
     Returns
     -------
     str
-        Bounded query with the most distinctive available fields.
+        Bounded query with the most distinctive available fields: the
+        title, else the bibliographic coordinates, else the text before
+        the kind of source or its address.
 
     """
 
@@ -396,7 +406,14 @@ def _search_query(entry: str) -> str:
         return " ".join(part for part in terms if part)[
             :_MAX_QUERY_LENGTH
         ].rstrip()
-    return " ".join(entry.split())[:_MAX_QUERY_LENGTH].rstrip()
+    # A title of one word finds the work only together with its author:
+    # "Zylon. PrivateGPT. GitHub repository. https://..." by its beginning.
+    text = " ".join(entry.split())
+    beginning = _ADDRESS.sub("", text)
+    kind = _PAPER.SOURCE_KIND.search(beginning)
+    if kind is not None:
+        beginning = beginning[:kind.start()]
+    return (beginning.strip(" .,;[(") or text)[:_MAX_QUERY_LENGTH].rstrip()
 
 
 def linkable_entry(entry: str) -> bool:
@@ -533,6 +550,26 @@ def _doi(text: str) -> str:
     return match.group(1).rstrip(".,;:)]}") if match else ""
 
 
+def _plain(text: str) -> str:
+    """Return a text in lower case and without accents, for comparison.
+
+    Parameters
+    ----------
+    text: str
+        A name, a title or an entry.
+
+    Returns
+    -------
+    str
+        The text in ASCII; letters that have no plain form are left out.
+
+    """
+
+    return unicodedata.normalize("NFKD", text).encode(
+        "ascii", "ignore"
+    ).decode("ascii").lower()
+
+
 def _words(text: str) -> set[str]:
     """Return distinctive normalized words for title comparison.
 
@@ -548,10 +585,7 @@ def _words(text: str) -> set[str]:
 
     """
 
-    ascii_text = unicodedata.normalize("NFKD", text).encode(
-        "ascii", "ignore"
-    ).decode("ascii").lower()
-    return set(_WORD.findall(ascii_text)) - _COMMON
+    return set(_WORD.findall(_plain(text))) - _PAPER.IGNORED_IN_ENTRIES
 
 
 def _normalized_name(text: str) -> str:
@@ -569,10 +603,7 @@ def _normalized_name(text: str) -> str:
 
     """
 
-    normalized = unicodedata.normalize("NFKD", text).encode(
-        "ascii", "ignore"
-    ).decode("ascii").lower()
-    return "".join(re.findall(r"[a-z]+", normalized))
+    return "".join(re.findall(r"[a-z]+", _plain(text)))
 
 
 def _matches(entry: str, work: dict) -> bool:
@@ -657,9 +688,7 @@ def _journal_key(value: str) -> str:
 
     """
 
-    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize(
-        "NFKD", value
-    ).encode("ascii", "ignore").decode("ascii").lower())
+    return re.sub(r"[^a-z0-9]", "", _plain(value))
 
 
 def _first_page(value: str) -> str:
@@ -701,12 +730,8 @@ def _same_journal(expected: str, candidate: str) -> bool:
 
     if _journal_key(expected) == _journal_key(candidate):
         return True
-    a = re.findall(r"[a-z0-9]+", unicodedata.normalize(
-        "NFKD", expected
-    ).encode("ascii", "ignore").decode("ascii").lower())
-    b = re.findall(r"[a-z0-9]+", unicodedata.normalize(
-        "NFKD", candidate
-    ).encode("ascii", "ignore").decode("ascii").lower())
+    a = re.findall(r"[a-z0-9]+", _plain(expected))
+    b = re.findall(r"[a-z0-9]+", _plain(candidate))
     if len(a) < 2 or len(a) != len(b):
         return False
     return all(

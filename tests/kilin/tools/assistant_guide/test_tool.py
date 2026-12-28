@@ -13,6 +13,7 @@ suggestions.
 
 from __future__ import annotations
 
+from random import Random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -21,10 +22,6 @@ from kilin.question_suggestions import Suggestion
 from kilin.tools import assistant_guide as tool
 from kilin.tools._contract import ToolRequest
 
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 
 SUGGESTIONS = (
     Suggestion("paper_overview", "Give me a short summary of a.pdf."),
@@ -34,7 +31,7 @@ SUGGESTIONS = (
 
 
 def _context(
-    suggestions=None, fixed=(), *, chunks=(), files=()
+    suggestions=None, fixed=(), *, chunks=(), files=(), seed=None
 ) -> SimpleNamespace:
     """Return the tool context with explicit source inventory services."""
 
@@ -47,6 +44,7 @@ def _context(
         done=Mock(),
         trace=Mock(),
         trace_turn_id=None,
+        rng=Random(seed),
     )
 
 
@@ -67,16 +65,6 @@ def _answer(
 
 class TestAssistantGuide(unittest.TestCase):
     """List one example per kind of request, or fall back."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        """Resolve parser and runner to the packaged implementation."""
-
-        assert_registry_entry(self, "assistant_guide", tool, non_followup=True)
-
-    def test_packaged_defaults(self) -> None:
-        """Use the tool-local JSON when settings are not supplied."""
-
-        assert_packaged_defaults(self, tool, tool.GuideSettings)
 
     def test_invalid_settings(self) -> None:
         """Reject out-of-range and unknown settings."""
@@ -102,6 +90,10 @@ class TestAssistantGuide(unittest.TestCase):
         self.assertIn("**sources** in the Workspace panel", answer)
         self.assertIn("**Delete**", answer)
 
+    def test_examples_are_followed_by_what_can_be_remembered(self) -> None:
+        self.assertIn("\n\nI also remember what you tell me: ",
+                      _answer(_context(lambda: SUGGESTIONS)))
+
     def test_file_questions_get_only_the_steps(self) -> None:
         """Answer a question about files without the list of examples."""
 
@@ -123,12 +115,19 @@ class TestAssistantGuide(unittest.TestCase):
         answer = _answer(_context(lambda: []), "how to drag files")
         self.assertIn("This project has no sources yet.", answer)
 
-    def test_examples_change_between_answers(self) -> None:
-        """Pick another file's example from one answer to the next."""
+    def test_seed_of_the_turn_picks_the_examples(self) -> None:
+        """Pick another file's example with another seed only."""
 
-        answers = {_answer(_context(lambda: SUGGESTIONS)) for _ in range(40)}
+        answers = [
+            _answer(_context(lambda: SUGGESTIONS, seed=seed))
+            for seed in range(20)
+        ]
         self.assertTrue(any("a.pdf" in text for text in answers))
         self.assertTrue(any("b.pdf" in text for text in answers))
+        self.assertEqual(answers, [
+            _answer(_context(lambda: SUGGESTIONS, seed=seed))
+            for seed in range(20)
+        ])
 
     def test_listed_examples_are_capped(self) -> None:
         """List at most ``max_listed`` examples."""

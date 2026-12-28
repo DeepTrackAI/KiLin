@@ -1,7 +1,7 @@
 # Development, tests, packaging and repository maintenance
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
+For everybody who changes KíLín: where things are, how code, tests and pages are
+written, what GitHub checks, and the steps of a release.
 
 ## Scope and supported environment
 
@@ -21,8 +21,12 @@ matrix, how to inspect changes, and what maintainers should verify.
 ```text
 kilin/                # Python core and optional gui/ package
     project_types/     # Validated distribution project type definitions
+    languages/         # Words that are recognized, and texts, by language
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
+    llm/               # Language models: loading, settings, generation
+    conversation_memory/ # Likes, remembered entries, search in messages
+    system_testing/    # Recording, replaying and comparing sessions
     tools/             # Distribution tool descriptors and resources
     plugins/           # User discovery, validation and managed activation
     gui/               # Optional engine, Qt bridge and web UI
@@ -30,36 +34,31 @@ kilin/                # Python core and optional gui/ package
 tests/kilin/          # Mirrored core + gui/ + tool tests
 assets/                # Maintenance/benchmark notebooks and helpers
 .github/workflows/     # CI tests, package and documentation validation
+examples/              # Plugins and a small test suite to copy
+setup/                 # Setup scripts, installers, checks of packages
 tutorials/             # Progressive notebooks, some SVG examples
 docs/                  # Architecture and reference documentation
-_si_article_/          # Paper work, benchmarks and source corpora
-    benchmarks/         # Tracked notebooks/gold; empty run workspaces
-    code_repo/          # Git-tracked corpus; export directory empty
-    literature_repo/    # Git-tracked corpus; export directory empty
-    code_analysis/      # Tracked code-analysis manuscript files
-    reference_analysis/ # Placeholder .gitkeep for now
 sandbox/               # Local development workspaces; export empty
 ```
 
-The repository includes 21 numbered tutorial notebooks. They introduce
+The numbered notebooks in `tutorials/` introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
-custom tools, an end-to-end research assistant capstone, and LLM-assisted
-plugin development.
+custom tools, an end-to-end research assistant capstone, LLM-assisted
+plugin development, generation evaluation, and system tests of one's own.
+Their first cell calls `prepare_notebook()` from `setup/notebook.py`, which adds
+missing packages to the checkout's `.venv` with `uv sync --inexact` and the
+backend of this computer. It removes nothing, such as the desktop app or a second
+backend that was added by hand.
 Notebook examples are not a substitute for production API tests and must
 not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
-source export. Within `_si_article_/`, benchmark sources are included but
-benchmark run workspaces and both code/literature corpus directories are
-exported empty. The populated `code_repo/` and `literature_repo/` folders
-may remain tracked in Git; ZIP exclusion is independent of `.gitignore`.
-Neither corpus needs a `.gitkeep`. The `code_analysis/` directory includes
-Git-tracked analysis scripts, questions and recorded results. Its scripts
-exclude `_si_article_/` from the indexed evaluation corpus by default;
-this is separate from the source ZIP export policy. See the
-[article guide](../_si_article_/README.md) for commands and paths.
-`reference_analysis/` contains only `.gitkeep` for now.
+source export.
+The examples and benchmarks of the KíLín article, with their corpora and
+results, are in the separate repository
+[KiLinBenchmarks](https://github.com/DeepTrackAI/KiLinBenchmarks), which runs
+in the environment of a KíLín checkout (`bench` extra).
 `assets/benchmark_traces.ipynb` analyzes diagnostic traces without
 production timing hooks.
 
@@ -73,6 +72,8 @@ production timing hooks.
 - Package defaults are validated and read-only. A tool owns its `defaults.json`
   and README; shared tool internals are private and not cross-imported from
   sibling tool packages.
+- Words that KíLín recognizes and texts that it writes without a model stand in
+  [language files](languages.md), not between the code.
 - A source reader returns provenance-bearing records rather than running
   user code. Retrieval indexes must be checked against source/model identity.
 - Conversation-file ownership and atomic writes are explicit; do not bypass
@@ -95,7 +96,9 @@ rationale, preconditions or constraints rather than restating an assignment.
 
 Python source follows a strict **79-character** line limit, with the
 repository's normal Pylint suppression header retained in test files where
-needed. Public exports should follow each module's `__all__` convention.
+needed. No tool formats the code: an editor should not do it when a file is
+saved. Ruff finds longer lines, and names that are unused or not defined.
+Public exports should follow each module's `__all__` convention.
 `private` (`_`-prefixed) modules and names are not made public by describing
 them here. The authoritative workflow includes baseline comparison,
 preservation of tests and review of design changes **one at a time**.
@@ -136,7 +139,7 @@ model-free test does not establish model quality or native GUI behavior.
 
 ### Maintaining an integrated reference
 
-Choose the [primary contract](README.md#contract-ownership) before editing.
+Choose the [primary contract](README.md#all-pages-in-reading-order) before editing.
 Read its source implementation, validators, callers and failure tests;
 resolve discrepancies in favor of the executable code and log suspected
 implementation defects separately. Comments, an earlier PR description or a
@@ -194,34 +197,46 @@ and the README synchronization test detects stale content. Review
 and commit any locally regenerated README with its source changes.
 Keep new tests discoverable by **both** runners. Its naming convention is
 `test_<module>.py` for a module, `test_<module>__<aspect>.py` for a focused
-aspect, and `test__<topic>.py` for a cross-module concern. Tests under
-`tests/kilin/gui/`, `tests/kilin/retrievals/`,
-`tests/kilin/sources/` and `tests/kilin/tools/` mirror the package.
+aspect, and `test__<topic>.py` for a cross-module concern. Tests of the scripts
+of the interface's page are named `test__<topic>_frontend.py`. The folders of
+`tests/kilin/` mirror those of the package: `conversation_memory/`, `gui/`,
+`languages/`, `llm/`, `plugins/`, `retrievals/`, `sources/`,
+`system_testing/` and `tools/`.
 
 Preserve a private production module's leading underscore: `_matching.py`
 is covered by `test__matching.py`. Prefer private, non-discovered support
 modules for shared fixtures rather than importing another test module.
 For example, `tests/kilin/_project_type_support.py` supplies independent
-project-type definitions to the loader and cross-module contract tests.
+project-type definitions to the loader and cross-module contract tests,
+`tests/kilin/_project_support.py` makes projects,
+`tests/kilin/_workspace_support.py` a workspace with sources, and
+`tests/kilin/_conversation_store_support.py` a store of chats.
+`tests/kilin/_conversation_support.py` writes saved chats,
+`tests/kilin/_llm_fakes.py` has models without weights, and
+`tests/kilin/gui/_window_support.py` has the desktop window without a Qt
+application.
 
-Shared test adapters belong in private, non-discovered support modules.
-`tests/kilin/gui/_frontend_support.py` owns the existing top-level
-JavaScript function extraction and isolated Node subprocess invocation;
-individual GUI tests still check their own event/DOM behavior. The
-extractor intentionally uses the existing source terminator, not a full
-JavaScript parser. Prefer ``extract_function()`` to repeated manual
-function slicing. ``run_node()`` accepts optional ``args`` appended
-after Node's ``-e`` script (``process.argv[1:]``), plus a timeout and
-environment overrides. Tests retain their own Node-availability skip
-gates and assertions. Prefer behavioral tests over additional
-source-text checks when a future frontend refactor is considered.
-`tests/kilin/tools/_contract_support.py` owns common tool registry and
-packaged-default assertions; each package retains its own tests for
-invalid settings and tool-specific behavior.
+Two support modules run the scripts of the interface in Node.js, without Qt
+and without a browser:
+
+- `tests/kilin/gui/_page_support.py` runs the whole page. The engine sends its
+  events, the user clicks and types, and the test checks what the page shows
+  and what it asks the engine for. Use it when several functions work
+  together. The events are those of the real engine.
+- `tests/kilin/gui/_frontend_support.py` runs single functions.
+  ``extract_function()`` takes one from the source, up to the next line that
+  is only ``}``, and ``run_node()`` runs a script, with optional ``args``
+  (``process.argv[1:]``), a timeout and environment overrides.
+
+`tests/kilin/tools/` has the tests of what all tools have in common, such as
+the registration and the packaged defaults, and
+`tests/kilin/tools/_shared/_support.py` small sources and contexts for them.
+Each package retains its own tests for invalid settings and tool-specific
+behavior.
 
 The large RAG coordinator tests are organized by contract:
 `test_rag.py` retains records, evidence, and coordinator helpers;
-`test_rag__retrieval.py`, `test_rag__answering.py`,
+`test_rag__index.py`, `test_rag__retrieval.py`, `test_rag__answering.py`,
 `test_rag__conversation.py`, and `test_rag__trace.py` exercise focused
 subsystems. The private `tests/kilin/_rag_support.py` holds deterministic
 session, evidence, intent, and model-patching fixtures used by those tests
@@ -234,12 +249,10 @@ also applies to fixtures imported by subprocess scripts. The architectural
 check in `tests/test__test_runner.py` rejects direct imports of discoverable
 test modules, including package-style and relative imports.
 
-Frontend behavior checks should run the actual JavaScript function or
-handler with a minimal Node-based Qt/DOM substitute when practical. Source
-text checks remain appropriate for structural contracts, such as event
-registration, but should not stand in for observable behavior. Neither
-isolated Node tests nor mocked engine tests replace the optional native
-WebEngine smoke test.
+Tests of the page run its functions. Looking for words in a script does not
+show that it works; such checks are for the layout and for the links between
+files. Neither isolated Node tests nor mocked engine tests replace the
+optional native WebEngine smoke test.
 
 Unit tests should use isolated temporary files, deterministic fake models
 and controlled clocks where appropriate. Never require model downloads for
@@ -247,6 +260,27 @@ the base suite. Test model/GUI integrations separately on supported
 hardware; optional skips must be counted explicitly rather than described
 as passes. A checked-in ZIP must not include transient caches, the contents
 of local `sandbox/`, user secrets or weights.
+
+### Tests of the tutorials
+
+The tests run the code of every tutorial, without a real model:
+
+- `tests/_tutorial_support.py` makes a small checkout in a temporary folder and
+  runs the cells of a notebook there, so that nothing is written into the real
+  one. Vectors that count words take the place of the embedding model. Loading a
+  language model is an error, unless the test supplies one.
+- `tests/_tutorial_suite_run.py` runs the suite of
+  [Tutorial 240](../tutorials/240_system_tests.ipynb) in a process of its own, as
+  its users do.
+
+`tests/test__tutorials.py` checks the links of the notebooks, also those to a
+heading. So if a heading of a page changes, it names the tutorials that lead
+there.
+
+Whether the answers make sense, only real models can show. Before a release, run
+`assets/check_tutorials.ipynb` on a computer that has them, with
+`RUN_OPTIONAL_PARTS = True`. It runs all tutorials in Jupyter, each in a kernel of
+its own. Read the executed copies in `sandbox/tutorial_checks/`.
 
 ### Selecting tests and diagnosing slow runs
 
@@ -312,16 +346,16 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF tests; all on Ubuntu, macOS and Windows |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests, offline OCR, Ruff | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF and OCR tests; all on Ubuntu, macOS and Windows; Ruff on Ubuntu |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
 | `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
-All twelve jobs in `tests.yml` are required for the workflow to succeed.
+All jobs in `tests.yml` are required for the workflow to succeed.
 Core tests on Python 3.12, 3.13 and 3.14 and the dedicated Python 3.12
-Qt/PDF checks run on Ubuntu, macOS and Windows. Installation or test
+Qt/PDF and OCR checks run on Ubuntu, macOS and Windows. Installation or test
 failures on any of these configurations fail the workflow. This CI policy
 does not by itself establish full Windows support for all runtime backends
 and user workflows; Windows x64 setup support remains experimental.
@@ -360,8 +394,10 @@ lock file for the new range. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
 The Qt job installs the `gui` extra together with the locked test group
-on Python 3.12 and executes the PDF adapter and GUI protocol tests in
-distinct processes. The optional native
+on Python 3.12 and executes the tests of the PDF adapter, and those of the
+window and its bridge, in distinct processes. In the other jobs these tests
+are skipped, so a new test that needs PySide6 has to be named in the Qt job.
+The optional native
 WebEngine smoke test stays opt-in; CI does not create a browser session or
 download language-model weights. `HF_HUB_OFFLINE=1` prevents unintended
 Hub access during core and GUI tests.
@@ -388,6 +424,12 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 python -m unittest tests.setup.test__documentation_assets -v
 uv build
+```
+
+The core job on Ubuntu ends with Ruff, in the version of the group `lint`:
+
+```sh
+uv run --locked --only-group lint ruff check kilin setup tests
 ```
 
 The CI service provides the macOS and Windows environments; a local Linux
@@ -426,165 +468,7 @@ users install: Qt plus the platform's backend, chosen by environment
 markers. `kilin-gui` is a GUI script, so Windows opens it without a
 console.
 
-### Public prerelease sequence
-
-The published betas are `0.1.0b1`, `0.1.0b2` and `0.1.0b3`, to be followed
-by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
-beta or RC iterations are needed, increment their sequence numbers. Do
-not upload `0.1.0` to PyPI until it is the intended stable release.
-Public prereleases remain subject to the security and platform limits in
-[Release guidance](release.md); a public package is not a signed native app.
-The [README publication contract](readme_publication.md) governs the
-generated PyPI description and all tag-pinned documentation URLs.
-
-1. Prepare beta and RC versions on `develop`; prepare stable versions
-   on `main` after merging the accepted release candidate. Update
-   `pyproject.toml`, `uv.lock` and `CITATION.cff` consistently. Set the
-   citation release date only when the actual publication date is known.
-   Do not update unrelated locked dependencies for a version-only release.
-   Follow the [versioning policy](versioning.md#release-checklist). Keep
-   repository-owned links relative in `README.md`; regenerate and
-   commit `README.pypi.md` with:
-
-   ```sh
-   python -m setup.generate_pypi_readme
-   python -m setup.generate_pypi_readme --check
-   ```
-
-   The generated description points to `v<version>`, not to `main` or
-   `develop`. Review its tag-pinned images and links, and confirm the
-   current artwork's redistribution rights before publication.
-2. Run both complete test suites on Python 3.12, the formatting checks,
-   documentation checks, and the package/installation CI workflows.
-   Check `kilin --version`, `kilin --versions --json`, and the desktop
-   Versions section against the release manifest. Check that the generated
-   README matches before building. Build
-   the distributions with `uv build`; review their contents and metadata.
-   Install the wheel into a fresh Python 3.12 environment using
-   `uv pip install "dist/kilin-<version>-py3-none-any.whl[app]"`, and open
-   `kilin-gui`. Run `twine check dist/*` when Twine is available. This
-   checks rendering syntax, not whether external image URLs resolve.
-3. For `b` and `rc` releases, tag the validated commit on `develop`.
-   For a stable release, merge to `main`, validate the merge commit
-   and tag it there. Obtain explicit release approval before pushing the
-   tag, because it starts native publication. Push the matching annotated
-   `v<version>` tag using a maintainer credential. Keep published tags
-   immutable. The tag push
-   starts automatic native builds; the workflow creates the GitHub Release
-   only after both platform checks pass, marking beta and RC releases as
-   prereleases and stable releases as ordinary releases. It may attach
-   assets to a matching existing mutable release, but never replaces them.
-   Do not publish an immutable release before its installers are attached.
-   See [Automatic native release assets](release.md#automatic-native-release-assets).
-4. Verify both native jobs succeeded for that exact tag and that the GitHub
-   Release contains the versioned macOS DMG, Windows EXE, and matching
-   SHA-256 checksums. The builders use wheels from the tagged checkout,
-   independently of PyPI publication. Both installers remain experimental,
-   without Developer ID notarization or Windows code signing; complete the
-   manual installation acceptance checks on real systems before distribution.
-   For a local comparison, build using `bash setup/macos/build_app.sh --wheel`
-   or `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
-5. Confirm the tag points to the exact source commit used for the reviewed
-   wheel and sdist. Only after the native release and checksum checks above,
-   and with explicit publication approval, publish both reviewed Python
-   distributions to PyPI. Use the `kilin` project and an authorized account:
-
-   ```sh
-   uv publish dist/kilin-<version>-py3-none-any.whl dist/kilin-<version>.tar.gz
-   ```
-
-   Provide a project-scoped PyPI API token via the publishing tool's
-   documented secure input method; do not commit tokens. A released PyPI
-   version cannot be re-uploaded with different files, so publish any fix
-   under a new version. TestPyPI is an optional rehearsal, not a substitute
-   for checking the production release. Confirm the published README images,
-   links, citation, licence and exact version on PyPI, and verify installation
-   from the published package.
-
-The builder resolves `uv` symlinks (including Homebrew's), checks that
-its target is an Apple-silicon executable, and bundles the resolved binary.
-`UV_BINARY` may specify an executable path instead of searching `PATH`.
-It builds in a private temporary directory under `dist/`. The builder
-leaves existing `dist/kilin-*.whl` files untouched and no longer deletes
-the checkout's `build/` directory; the packaging backend may still use
-`build/` for its own intermediate files. With `--wheel`, the temporary
-wheel is embedded in the app rather than written to public `dist/`.
-The existing named app
-and DMG outputs are retained until the replacement build is complete.
-Ordinary publication errors restore the previous pair of outputs. Build
-interruption during the final two renames is not a power-loss-atomic
-transaction; retain separately archived release artifacts as needed.
-Temporary staging directories are removed after successful builds and
-handled failures. The macOS Finder layout operation may still request
-permission; denying it leaves a DMG with the default layout. Set
-`KILIN_SKIP_FINDER_LAYOUT=1` for noninteractive CI and test builds.
-
-The app holds only a launcher, the icon and `uv`. First launch installs
-Python 3.12 and `kilin[app]` under
-`~/Library/Application Support/kilin/runtime/` (with `install.log`; the
-application-owned download cache is removed after activation). Models
-are downloaded later by the desktop setup flow. Removing `runtime/`
-removes application environments, not projects or preferences beside it.
-
-The macOS launcher uses stable, **version-specific virtual environments**
-at `runtime/releases/<release-id>/`. The identifier is the SHA-256 digest
-of the expanded installation requirement plus the bundled wheel checksum,
-when provided. A rebuilt wheel with the same version but different bytes
-therefore receives a distinct destination. Python virtual environments are
-never renamed after installation: console scripts may contain absolute
-interpreter paths that would break after relocation.
-
-The small `runtime/active` file selects the current environment as
-`releases/<release-id>`. The launcher validates the `kilin-gui` and Python
-entry points and installed distribution metadata, records a complete
-`.installed` marker, and **atomically replaces** the active pointer only
-after installation succeeds. A crash before activation leaves the previous
-pointer intact; a crash afterwards selects the completed new release. On
-retry, an incomplete *inactive* directory for the requested release is
-rebuilt, while a completed but not yet active release can be reused.
-
-Only the versioned layout is supported. An old `runtime/app` directory is
-neither selected nor removed; without an active pointer, the launcher
-installs or reuses the requested current release. A pointer containing
-`app` or other invalid content is rejected without modification. After
-stopping any older app, inspect an invalid pointer manually before retrying.
-The pointer contains one relative release name followed by a newline.
-Reuse requires the exact requested release identifier, the matching
-`.installed` marker, and executable Python and GUI entry points. A real
-virtual environment may link its Python interpreter, but the managed
-runtime, releases and release directories, `bin`, GUI script and marker
-must not be symbolic links. Ordinary aliases of ancestor directories
-remain supported. Installation also refuses linked lock, log, Python
-installation and cache paths before writing to them. These checks protect
-managed entries, not against arbitrary concurrent filesystem changes.
-
-Failed updates preserve the previous working installation and selection,
-but **do not silently launch the previous version** from a newer app. The
-launcher reports the failure for correction and retry. Previous releases
-are **not** automatically removed: another desktop process may
-still be using one, and model/backend environments can consume significant
-disk space. Keep this in mind when upgrading or rebuilding wheels.
-
-The installer serializes runtime changes using the system `lockf` utility
-and a persistent `runtime/.install.lock` file. The kernel releases the
-lock when an installer exits, including after a crash; **do not delete
-the lock file** to clear a stale install. A concurrent launch waits up to
-five minutes by default and reports an error instead of waiting forever.
-For diagnostics, `KILIN_INSTALL_LOCK_TIMEOUT` sets a wait of 0-600 seconds.
-If the runtime directory or lock file cannot be created, installation
-stops with an error without invoking `uv`. An older app may have left a
-`runtime/.installing` directory: the launcher does not remove it because
-an old installer might still be running. Quit older instances, verify
-that no installation is in progress, and only then manually remove that
-legacy directory before retrying. The file lock and legacy directory are
-distinct.
-
-The launcher continues to show native macOS alerts and notifications for
-real installations. Unit tests use temporary copies with `osascript`
-redirected to an isolated test executable; negative-path tests must not
-open modal dialogs, require approval, or depend on a desktop session. The
-mocked locking/installation suite does not replace a native Apple Silicon
-acceptance test of the actual application and the system `lockf` utility.
+### Exports of the source
 
 For reproducible PR review, compare against the **actual** last approved
 archive/commit, not an earlier working directory. Provide a Git patch and a
@@ -616,6 +500,81 @@ A source export is not a user-data backup. It should exclude `.DS_Store`,
 `.env` secrets, generated build files and unselected top-level entries. The
 `clean_repository.ipynb` notebook includes Git-tracked `.github/`
 workflows in its default top-level selection; export should not overwrite an existing ZIP without explicit intervention.
+
+### Public prerelease sequence
+
+The [versioning policy](versioning.md#releases-of-kílín) lists the releases and
+their order. Do not upload `0.1.0` to PyPI until it is the intended stable
+release. Public prereleases remain subject to the security limits in
+[Security](security.md) and to those of the [installers](release.md); a public
+package is not a signed native app.
+The [README publication contract](readme_publication.md) governs the
+generated PyPI description and all tag-pinned documentation URLs.
+
+1. Prepare beta and RC versions on `develop`; prepare stable versions
+   on `main` after merging the accepted release candidate. Update
+   `pyproject.toml`, `uv.lock` and `CITATION.cff` consistently. Set the
+   citation release date only when the actual publication date is known.
+   Do not update unrelated locked dependencies for a version-only release.
+   Follow the [versioning policy](versioning.md#release-checklist). Keep
+   repository-owned links relative in `README.md`; regenerate and
+   commit `README.pypi.md` with:
+
+   ```sh
+   python -m setup.generate_pypi_readme
+   python -m setup.generate_pypi_readme --check
+   ```
+
+   The generated description points to `v<version>`, not to `main` or
+   `develop`. Review its tag-pinned images and links, and confirm the
+   current artwork's redistribution rights before publication.
+2. Run both complete test suites on Python 3.12, Ruff, the
+   documentation checks, and the package/installation CI workflows.
+   Check `kilin --version`, `kilin --versions --json`, and the desktop
+   Versions section against the release manifest. Check that the generated
+   README matches before building. Build
+   the distributions with `uv build`; review their contents and metadata.
+   Install the wheel into a fresh Python 3.12 environment using
+   `uv pip install "dist/kilin-<version>-py3-none-any.whl[app]"`, and open
+   `kilin-gui`. Run `twine check dist/*` when Twine is available. This
+   checks rendering syntax, not whether external image URLs resolve.
+3. For `b` and `rc` releases, tag the validated commit on `develop`.
+   For a stable release, merge to `main`, validate the merge commit
+   and tag it there. Obtain explicit release approval before pushing the
+   tag, because it starts native publication. Push the matching annotated
+   `v<version>` tag using a maintainer credential. Keep published tags
+   immutable. The tag push
+   starts automatic native builds; the workflow creates the GitHub Release
+   only after both platform checks pass, marking beta and RC releases as
+   prereleases and stable releases as ordinary releases. It may attach
+   assets to a matching existing mutable release, but never replaces them.
+   Do not publish an immutable release before its installers are attached.
+   See [Automatic native release assets](release.md#automatic-native-release-assets).
+4. Verify both native jobs succeeded for that exact tag and that the GitHub
+   Release contains the versioned macOS DMG, Windows EXE, and matching
+   SHA-256 checksums. The builders use wheels from the tagged checkout,
+   independently of PyPI publication. Both installers remain experimental,
+   without Developer ID notarization or Windows code signing; complete the
+   [manual checks](release.md#manual-acceptance) on real systems before
+   distribution.
+   For a local comparison, build using `bash setup/macos/build_app.sh --wheel`
+   or `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
+5. Confirm the tag points to the exact source commit used for the reviewed
+   wheel and sdist. Only after the native release and checksum checks above,
+   and with explicit publication approval, publish both reviewed Python
+   distributions to PyPI. Use the `kilin` project and an authorized account:
+
+   ```sh
+   uv publish dist/kilin-<version>-py3-none-any.whl dist/kilin-<version>.tar.gz
+   ```
+
+   Provide a project-scoped PyPI API token via the publishing tool's
+   documented secure input method; do not commit tokens. A released PyPI
+   version cannot be re-uploaded with different files, so publish any fix
+   under a new version. TestPyPI is an optional rehearsal, not a substitute
+   for checking the production release. Confirm the published README images,
+   links, citation, licence and exact version on PyPI, and verify installation
+   from the published package.
 
 ## Pull-request verification procedure
 

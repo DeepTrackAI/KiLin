@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from kilin.conversation_ownership import ConversationFileLock
 from kilin.conversations import ConversationStore
 from kilin.gui import engine as gui_engine
 
@@ -92,47 +93,40 @@ class TestEngineResume(unittest.TestCase):
         self.activate.assert_called_once()
         self.assertEqual(self.events, [])
 
-    def test_unknown_id_reports_error_without_switching_chats(self) -> None:
-        """Do not activate another chat when the requested ID is missing."""
+    def test_chat_that_a_notebook_has_open_is_left_to_it(self) -> None:
+        """Both can work on the project, each with a chat of its own."""
 
+        newer = self.newer.conversation_id
+        with ConversationFileLock(self.paths[newer]):
+            self.engine.resume_project(str(self.root))
+        self.assertEqual(
+            self.engine.active_conversation.conversation_id,
+            self.older.conversation_id,
+        )
+        self.assertEqual(self.events, [])
+
+    def test_unknown_id_opens_no_other_chat(self) -> None:
         before = {
             identifier: path.read_bytes()
             for identifier, path in self.paths.items()
         }
-        self.engine.resume_project(str(self.root), "conversation_missing")
-        self.assertIsNone(self.engine.active_conversation)
-        self.assertIsNone(self.engine.conversation_store)
-        self.activate.assert_not_called()
-        self.start_trace.assert_not_called()
-        self.assertEqual(len(self.events), 1)
-        self.assertEqual(self.events[0]["event"], "error")
-        self.assertIn(
-            "Could not resume the project", self.events[0]["message"]
-        )
-        self.assertIn("Conversation not found", self.events[0]["message"])
-        self.assertEqual(
-            before,
-            {
-                identifier: path.read_bytes()
-                for identifier, path in self.paths.items()
-            },
-        )
-
-    def test_malformed_explicit_id_does_not_fall_back(self) -> None:
-        """Reject an empty or non-string ID instead of opening a chat."""
-
-        for value in ("", 123):
-            with self.subTest(value=value):
+        for identifier in ("conversation_missing", "", 123):
+            with self.subTest(identifier=identifier):
                 self.events.clear()
-                self.engine.resume_project(str(self.root), value)
+                self.engine.resume_project(str(self.root), identifier)
                 self.assertIsNone(self.engine.active_conversation)
+                self.assertIsNone(self.engine.conversation_store)
                 self.activate.assert_not_called()
                 self.start_trace.assert_not_called()
-                self.assertEqual(len(self.events), 1)
-                self.assertEqual(self.events[0]["event"], "error")
-                self.assertIn(
-                    "Conversation not found", self.events[0]["message"]
-                )
+                (event,) = self.events
+                self.assertEqual(event["event"], "error")
+                for words in ("Could not resume the project",
+                              "Conversation not found"):
+                    self.assertIn(words, event["message"])
+        self.assertEqual(before, {
+            identifier: path.read_bytes()
+            for identifier, path in self.paths.items()
+        })
 
 
     def test_changed_originals_are_reported_after_resume(self) -> None:

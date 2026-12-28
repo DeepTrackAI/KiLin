@@ -49,7 +49,7 @@ Module Structure
 
     A change cut to the words it changes.
 
-- ``locate``, ``rejection`` and ``meaning_change``
+- ``locate``, ``rejection``, ``CONTEXT_QUOTED`` and ``meaning_change``
 
     The paragraph's own words for a quote, why a suggested change cannot
     be kept, and the changes of meaning no suggestion may make.
@@ -80,6 +80,7 @@ import re
 from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
+from kilin.languages import MESSAGES
 from kilin.tools._shared.author_year import find_markers
 from ._checks import (
     LEVEL_GRAMMAR,
@@ -89,6 +90,7 @@ from ._checks import (
     make_finding,
 )
 from ._document import Document
+from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
 
 __all__ = [
     "CONTEXT_QUOTED",
@@ -106,8 +108,10 @@ __all__ = [
     "trim_change",
 ]
 
+_TEXTS: Final = MESSAGES.incomplete_answers
+
 # Why a suggestion quoting the context, not the paragraph, is dropped.
-CONTEXT_QUOTED: Final[str] = "it quotes the context, not the paragraph"
+CONTEXT_QUOTED: Final[str] = _WORDS.REASONS["context quoted"]
 
 # Card fields shown to the model, in order, each cut to a length.
 _CARD_FIELDS: Final[tuple[str, ...]] = (
@@ -120,57 +124,25 @@ _BRIEF_CHARACTERS: Final[int] = 4000
 _STYLE_MAX: Final[int] = 5
 # Surrounding sentences are optional context, not text being checked.
 _NEIGHBOUR_MAX_CHARACTERS: Final[int] = 500
-# What each kind of section is for, by a word in its title.
-_ROLES: Final[tuple[tuple[str, str], ...]] = (
-    ("abstract", "abstract: the whole work in brief"),
-    ("introduction", "introduction: background in the present tense, the "
-     "aim of this work"),
-    ("background", "background: established knowledge, present tense"),
-    ("method", "methods: what was done, usually in the past tense"),
-    ("material", "methods: what was done, usually in the past tense"),
-    ("result", "results: what was found, past tense, without "
-     "interpretation"),
-    ("discussion", "discussion: interpretation and limitations"),
-    ("conclusion", "conclusions: what the work shows"),
-)
+# What each kind of section is for, as the prompt says it.
+_ROLES: Final[dict[str, str]] = {
+    "abstract": "abstract: the whole work in brief",
+    "introduction": "introduction: background in the present tense, the aim "
+    "of this work",
+    "background": "background: established knowledge, present tense",
+    "methods": "methods: what was done, usually in the past tense",
+    "results": "results: what was found, past tense, without "
+    "interpretation",
+    "discussion": "discussion: interpretation and limitations",
+    "conclusions": "conclusions: what the work shows",
+}
 _BLOCK: Final[re.Pattern[str]] = re.compile(
     r"ORIGINAL:\s*(?P<original>.+?)\s*\n\s*SUGGESTION:\s*(?P<suggestion>.*?)"
     r"\s*\n\s*REASON:\s*(?P<reason>.+?)\s*(?=\n\s*ORIGINAL:|\Z)",
     re.DOTALL,
 )
 _NUMBER: Final[re.Pattern[str]] = re.compile(r"\d+(?:[.,]\d+)*")
-_NEGATION: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:not|no|never|none|neither|nor|cannot|without)\b|n't\b",
-    re.IGNORECASE,
-)
-_PLACEHOLDER: Final[re.Pattern[str]] = re.compile(
-    r"\[cite\]|\[author\]|\[year\]|\(ref\)"
-)
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
-# Hedges and modal verbs: a suggestion may not add, drop or swap them.
-_HEDGE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:would|could|may|might|can|should|must|will|shall|virtually|"
-    r"approximately|nearly|almost|roughly|likely|possibly|potentially|"
-    r"probably|perhaps|presumably|apparently|largely|mostly|partly|"
-    r"somewhat|relatively|typically|usually|often|generally)\b",
-    re.IGNORECASE,
-)
-# Terms whose alteration is especially likely to change a scientific claim.
-# This is a conservative safety screen, not a proof of semantic equivalence.
-_CLAIM_TERMS: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|"
-    r"improv(?:e|es|ed|ing)|reduc(?:e|es|ed|ing)|"
-    r"ris(?:e|es|ing|en)|rose|fall(?:s|ing|en)?|fell|"
-    r"positiv(?:e|ely)|negativ(?:e|ely)|high(?:er|est)?|"
-    r"low(?:er|est)?|great(?:er|est)?|less|least|more|most|fewer|"
-    r"includ(?:e|es|ed|ing)|exclud(?:e|es|ed|ing)|"
-    r"effective|ineffective|beneficial|harmful|safe|unsafe|"
-    r"significant|insignificant|present|absent|"
-    r"consistent|inconsistent|support(?:s|ed|ing)?|"
-    r"refut(?:e|es|ed|ing)|confirm(?:s|ed|ing)?|"
-    r"reject(?:s|ed|ing)?|attribut(?:e|es|ed|ing))\b",
-    re.IGNORECASE,
-)
 # Unchanged content words anchor sensitive claims to their subjects.
 # Grammar and style may change function words without moving these anchors.
 _ANCHOR_WORD: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*")
@@ -179,13 +151,6 @@ _SUBJECT_ID: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Z][0-9]*|[A-Z]{2,}[A-Z0-9]*)"
     r"(?![A-Za-z0-9])"
 )
-_FUNCTION_WORDS: Final[frozenset[str]] = frozenset({
-    "a", "an", "the", "and", "or", "but", "of", "for", "to", "from",
-    "in", "on", "at", "by", "with", "as", "is", "are", "was", "were",
-    "be", "been", "being", "it", "its", "that", "this", "these", "those",
-    "which", "who", "whom", "we", "they", "their", "our", "has", "have",
-    "had", "do", "does", "did",
-})
 # Words of shared context kept on each side of a trimmed change.
 _TRIM_CONTEXT: Final[int] = 2
 # Characters a model may write differently when it quotes the text; each
@@ -440,9 +405,9 @@ def neighbours(document: Document, index: int) -> tuple[str, str]:
     -------
     tuple[str, str]
         The last sentence of the paragraph before and the first sentence
-        of the paragraph after, ``""`` where there is none. Long context
-        sentences are explicitly abbreviated; the checked paragraph is
-        never shortened.
+        of the paragraph after, ``""`` where there is none. A sentence of
+        more than ``_NEIGHBOUR_MAX_CHARACTERS`` characters is cut and marked
+        as abbreviated.
 
     """
 
@@ -521,9 +486,9 @@ def _role(title: str) -> str:
     """
 
     folded = title.casefold()
-    for word, role in _ROLES:
+    for word, role in _PAPER.ROLE_WORDS.items():
         if word in folded:
-            return role
+            return _ROLES[role]
     return ""
 
 
@@ -673,10 +638,10 @@ def rejection(
 
     found = locate(original, paragraph)
     if found is None:
-        return "the words are not in the paragraph"
+        return _WORDS.REASONS["words not found"]
     original = found[0]
     if " ".join(suggestion.split()) == original:
-        return "nothing changes"
+        return _WORDS.REASONS["no change"]
     return meaning_change(original, suggestion, glossary)
 
 
@@ -720,59 +685,53 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
     Returns
     -------
     str
-        ``""`` when the conservative screen detects no high-risk change,
-        not proof of semantic equivalence. Otherwise the first issue:
-        numbers, citations (placeholders, or the works author-year
-        citations cite), moved negations, changed subject identifiers,
-        claim-sensitive terms, hedges, acronyms or preferred terminology.
+        ``""`` when none of the rules finds a change; the meaning can still
+        differ. Otherwise the first change found: of citations
+        (placeholders, or the works that author-year citations cite),
+        numbers, negations, claim terms or hedges, of their order, of the
+        subjects next to them ("strain A1"), or of an acronym or a
+        preferred term.
 
     """
 
-    suggestion = changed
     # Citations first: a dropped "(Smith 2020)" also drops a number.
-    if _cited_works(original) != _cited_works(suggestion):
-        return "it changes citations"
-    for pattern, what in (
-        (_NUMBER, "numbers"), (_PLACEHOLDER, "citations"),
+    if _cited_works(original) != _cited_works(changed):
+        return _WORDS.REASONS["citations changed"]
+    for pattern, kind in (
+        (_NUMBER, "numbers changed"),
+        (_PAPER.PLACEHOLDER, "citations changed"),
+        (_PAPER.NEGATION, "negations changed"),
+        (_PAPER.CLAIM_TERMS, "claim terms changed"),
+        (_PAPER.HEDGE, "hedges changed"),
     ):
-        if Counter(pattern.findall(original)) != Counter(
-            pattern.findall(suggestion)
-        ):
-            return f"it changes {what}"
-    if Counter(word.casefold() for word in _NEGATION.findall(original)) != (
-        Counter(word.casefold() for word in _NEGATION.findall(suggestion))
-    ):
-        return "it changes a negation"
-    if Counter(word.casefold() for word in _CLAIM_TERMS.findall(original)) != (
-        Counter(word.casefold() for word in _CLAIM_TERMS.findall(suggestion))
-    ):
-        return "it changes a claim-sensitive term"
-    if Counter(word.casefold() for word in _HEDGE.findall(original)) != (
-        Counter(word.casefold() for word in _HEDGE.findall(suggestion))
-    ):
-        return "it changes a hedge or modal verb"
+        before, after = (
+            Counter(word.casefold() for word in pattern.findall(text))
+            for text in (original, changed)
+        )
+        if before != after:
+            return _WORDS.REASONS[kind]
     old_order = _protected_order(original)
-    if old_order != _protected_order(suggestion):
-        return "it relocates a negation, hedge or claim-sensitive term"
+    if old_order != _protected_order(changed):
+        return _WORDS.ORDER_CHANGED
     if old_order:
         if Counter(_SUBJECT_ID.findall(original)) != Counter(
-            _SUBJECT_ID.findall(suggestion)
+            _SUBJECT_ID.findall(changed)
         ):
-            return "it changes a scientific subject identifier"
-        old_anchors, new_anchors = _shared_anchors(original, suggestion)
+            return _WORDS.SUBJECT_CHANGED
+        old_anchors, new_anchors = _shared_anchors(original, changed)
         if old_anchors != new_anchors:
-            return "it moves claim-sensitive language between subjects"
+            return _WORDS.SUBJECT_SWAPPED
     kept = [*glossary.acronyms, *set(glossary.terms.values())]
     for term in kept:
         pattern = rf"(?<![\w-]){re.escape(term)}(?![\w-])"
         if re.search(pattern, original, re.IGNORECASE) and not re.search(
-            pattern, suggestion, re.IGNORECASE
+            pattern, changed, re.IGNORECASE
         ):
-            return f"it removes “{term}”"
+            return _WORDS.TERM_REMOVED.format(term=term)
     for form in glossary.terms:
         pattern = rf"(?<![\w-]){re.escape(form)}(?![\w-])"
-        if re.search(pattern, suggestion, re.IGNORECASE):
-            return f"it writes “{form}”, which the document does not use"
+        if re.search(pattern, changed, re.IGNORECASE):
+            return _WORDS.TERM_NOT_USED.format(term=form)
     return ""
 
 
@@ -793,7 +752,7 @@ def _protected_order(text: str) -> tuple[str, ...]:
 
     found = [
         (match.start(), match.group(0).casefold())
-        for pattern in (_NEGATION, _HEDGE, _CLAIM_TERMS)
+        for pattern in (_PAPER.NEGATION, _PAPER.HEDGE, _PAPER.CLAIM_TERMS)
         for match in pattern.finditer(text)
     ]
     return tuple(word for _, word in sorted(found))
@@ -836,7 +795,7 @@ def _shared_anchors(
 
         return [
             word.casefold() for word in _ANCHOR_WORD.findall(text)
-            if word.casefold() not in _FUNCTION_WORDS
+            if word.casefold() not in _PAPER.FUNCTION_WORDS
             or (len(word) == 1 and word.isupper())
         ]
 
@@ -889,9 +848,10 @@ def review_paragraph(
     try:
         reply = ask_model(system, user, None)
     except IncompleteModelResponse as error:
-        return [], [], f"Not completed ({error.reason}): {error}"
+        return [], [], _TEXTS.NOT_COMPLETED.format(
+            reason=error.reason, error=error)
     except Exception as error:  # A failed call is reported, not fatal.
-        return [], [], f"Model error: {error}"
+        return [], [], _TEXTS.MODEL_ERROR.format(error=error)
     text = document.paragraphs[index].text
     found = parse_findings(reply)
     if level == LEVEL_STYLE:

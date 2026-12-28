@@ -7,6 +7,11 @@ separated by `` | ``. Scripts, styles and other markup are left out, and
 extraction reuses the Markdown heading sections, so a passage is cited with
 its heading. Line numbers then refer to the extracted text.
 
+A table keeps all of its cells, also empty ones, so that each value stands
+below its header. Some pages use tables only to arrange their parts: a cell
+has a heading, code, another table or a very long text. The rows of such a
+table are paragraphs of their own, without empty cells.
+
 In a project that reads its files as code (``code_graph`` set to true),
 the HTML is kept as written, tags and scripts included, because the
 markup is what a developer asks about. A large file is split where its
@@ -47,9 +52,6 @@ Module Structure
 
     The text a reader sees in an HTML document, as Markdown-style lines.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -63,12 +65,20 @@ Examples
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 import re
-from typing import Final
+from typing import Final, NamedTuple
 
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import table_text, with_table_parts
 from kilin.sources.extensions import sources_md
+from kilin.sources.extensions.sources_md import (
+    _BLOCK_SEPARATOR,
+    _CELL_SEPARATOR,
+    _plain_line,
+)
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -97,6 +107,12 @@ _HIDDEN: Final[frozenset[str]] = frozenset(
         "head",
     }
 )
+# Elements that belong to <head>. Any other one ends it, because the tags
+# </head> and <body> may be left out.
+_HEAD: Final[frozenset[str]] = frozenset(
+    {"base", "link", "meta", "noscript", "script", "style", "template",
+     "title"}
+)
 # Elements that start a new block of text.
 _BLOCKS: Final[frozenset[str]] = frozenset(
     {
@@ -104,9 +120,12 @@ _BLOCKS: Final[frozenset[str]] = frozenset(
         "article",
         "aside",
         "blockquote",
+        "caption",
+        "center",
         "dd",
         "details",
         "dialog",
+        "dir",
         "div",
         "dl",
         "dt",
@@ -116,23 +135,33 @@ _BLOCKS: Final[frozenset[str]] = frozenset(
         "footer",
         "form",
         "header",
+        "hgroup",
         "hr",
+        "legend",
         "main",
+        "menu",
         "nav",
         "ol",
+        "optgroup",
+        "option",
         "p",
+        "search",
         "section",
         "summary",
-        "table",
         "ul",
     }
 )
+# Parts of a table. Their end tags may be left out: each part ends where the
+# next one begins.
+_CELLS: Final[frozenset[str]] = frozenset({"td", "th"})
+_ROWS: Final[frozenset[str]] = frozenset({"tr", "thead", "tbody", "tfoot"})
+# A cell with more characters has a part of the page, not a value.
+_LONGEST_CELL: Final[int] = 1000
+# Pages can name any number of columns for a cell.
+_WIDEST_CELL: Final[int] = 100
 _HEADINGS: Final[dict[str, int]] = {
     f"h{level}": level for level in range(1, 7)
 }
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
 # Marks a <br> in collected text; line ends in the source are only spaces.
 _LINE_BREAK: Final[str] = "\x00"
 _CHARSET: Final[re.Pattern[bytes]] = re.compile(
@@ -147,10 +176,143 @@ _PART: Final[re.Pattern[str]] = re.compile(
 # Shorter parts join the part before them.
 _MIN_PART_LINES: Final[int] = 10
 _ATTRIBUTE: Final[str] = r"\b{}\s*=\s*[\"']([^\"']+)[\"']"
+_WORDS: Final = DOCUMENTS.papers
+
+
+class _Cell(NamedTuple):
+    """A cell of a table.
+
+    Attributes
+    ----------
+    text: str
+        Its text on one line.
+    columns: int
+        Over how many columns it goes.
+    rows: int
+        Over how many rows it goes.
+
+    """
+
+    text: str
+    columns: int = 1
+    rows: int = 1
+
+
+@dataclass(slots=True)
+class _Table:
+    """A table whose rows are read.
+
+    Attributes
+    ----------
+    rows: list[list[_Cell]]
+        The rows so far.
+    cells: list[_Cell] | None
+        Cells of the open row, or None between rows.
+    size: tuple[int, int] | None
+        Over how many columns and rows the open cell goes, or None between
+        cells.
+    title: str
+        Its caption.
+    arranges: bool
+        Whether it only arranges parts of the page, because a cell has a
+        heading, code or another table.
+
+    """
+
+    rows: list[list[_Cell]] = field(default_factory=list)
+    cells: list[_Cell] | None = None
+    size: tuple[int, int] | None = None
+    title: str = ""
+    arranges: bool = False
+
+    def is_data(self) -> bool:
+        """Tell whether the table has values below their headers.
+
+        Returns
+        -------
+        bool
+            True if it has at least two rows and two columns with text, and
+            no cell has a part of the page.
+
+        """
+
+        longest = max(
+            (len(cell.text) for row in self.rows for cell in row), default=0
+        )
+        return (
+            not self.arranges and longest <= _LONGEST_CELL
+            and len(self.rows) > 1 and any(
+                sum(bool(cell.text) for cell in row) > 1 for row in self.rows
+            )
+        )
+
+    def grid(self) -> list[list[str]]:
+        """Return the text of each row and column.
+
+        Returns
+        -------
+        list[list[str]]
+            The rows. A cell over several columns or rows counts for each of
+            them. If a row has only one, such as the heading of a group, its
+            text stands in the first column.
+
+        """
+
+        grid = []
+        # Cells that go on in the next rows: their text, and in how many rows.
+        hanging: dict[int, tuple[str, int]] = {}
+        for cells in self.rows:
+            row = {column: text for column, (text, _) in hanging.items()}
+            hanging = {
+                column: (text, rows - 1)
+                for column, (text, rows) in hanging.items() if rows > 1
+            }
+            if len(cells) == 1 and not row:
+                cells = [cells[0]._replace(columns=1)]
+            column = 0
+            for cell in cells:
+                while column in row:
+                    column += 1
+                for column in range(column, column + cell.columns):
+                    row[column] = cell.text
+                    if cell.rows > 1:
+                        hanging[column] = cell.text, cell.rows - 1
+            grid.append([row.get(place, "") for place in range(max(row) + 1)])
+        return grid
+
+
+def _span(attributes: list[tuple[str, str | None]], name: str) -> int:
+    """Return over how many columns or rows a cell goes.
+
+    Parameters
+    ----------
+    attributes: list[tuple[str, str | None]]
+        Attributes of the cell.
+    name: str
+        ``colspan`` or ``rowspan``.
+
+    Returns
+    -------
+    int
+        The number; 1 without a valid one.
+
+    """
+
+    text = dict(attributes).get(name) or ""
+    number = int(text) if text.isascii() and text.isdigit() else 1
+    return min(max(number, 1), _WIDEST_CELL)
 
 
 class _PageText(HTMLParser):
-    """Collect the visible text of an HTML document as Markdown lines."""
+    """Collect the visible text of an HTML document as Markdown lines.
+
+    Notes
+    -----
+    Pages may leave out the end tags of rows, cells, list items and
+    paragraphs, and many leave out others by mistake. So a block, a cell or a
+    row ends where the next one begins, and nothing waits for its end tag.
+
+    """
 
     def __init__(self) -> None:
         """Start with no text."""
@@ -164,7 +326,21 @@ class _PageText(HTMLParser):
         self.hidden: list[str] = []
         self.in_title = False
         self.preformatted = 0
-        self.cells: list[str] | None = None
+        # Open tables, innermost last.
+        self.tables: list[_Table] = []
+
+    @property
+    def in_cell(self) -> bool:
+        """Return whether text belongs to a cell.
+
+        Returns
+        -------
+        bool
+            False between rows and outside of tables.
+
+        """
+
+        return bool(self.tables) and self.tables[-1].cells is not None
 
     def handle_starttag(
         self, tag: str, attrs: list[tuple[str, str | None]]
@@ -176,7 +352,8 @@ class _PageText(HTMLParser):
         tag: str
             Lowercase element name.
         attrs: list[tuple[str, str | None]]
-            Element attributes; not used.
+            Element attributes. Only those that make a cell wider or higher
+            are used.
 
         """
 
@@ -185,30 +362,39 @@ class _PageText(HTMLParser):
         ):
             # SVG and other hidden elements can have their own <title>.
             self.in_title = True
-        if tag == "body" and "head" in self.hidden:
-            # The end of <head> may be left out.
+        if tag == "body" or self.hidden == ["head"] and tag not in _HEAD:
             self.hidden = [name for name in self.hidden if name != "head"]
         if tag in _HIDDEN:
             self.hidden.append(tag)
         if self.hidden:
             return
         if tag in _HEADINGS:
-            self._end_block()
+            self._start_lines()
             self.prefix = "#" * _HEADINGS[tag] + " "
         elif tag == "li":
             self._end_block()
-            self.prefix = "- "
-        elif tag == "tr":
-            self._end_block()
-            self.cells = []
-        elif tag in ("td", "th"):
-            self._end_cell()
+            if not self.in_cell:
+                self.prefix = "- "
+        elif tag == "table":
+            self._start_lines()
+            self.tables.append(_Table())
+        elif tag in _ROWS and self.tables:
+            self._end_row()
+        elif tag in _CELLS and self.tables:
+            if self.in_cell:
+                self._end_cell()
+            else:
+                self._end_block()
+                self.tables[-1].cells = []
+            self.tables[-1].size = (
+                _span(attrs, "colspan"), _span(attrs, "rowspan")
+            )
         elif tag == "pre":
-            self._end_block()
+            self._start_lines()
             self.preformatted += 1
         elif tag == "br":
             self._end_line()
-        elif tag in _BLOCKS:
+        elif tag in _BLOCKS or tag in _ROWS or tag in _CELLS:
             self._end_block()
 
     def handle_endtag(self, tag: str) -> None:
@@ -231,21 +417,24 @@ class _PageText(HTMLParser):
             return
         if self.hidden:
             return
-        if tag in ("td", "th"):
+        if tag in _CELLS and self.in_cell:
             self._end_cell()
-        elif tag == "tr":
-            self._end_cell()
-            if self.cells:
-                self.blocks.append(_CELL_SEPARATOR.join(self.cells))
-            self.cells = None
+        elif tag == "caption" and self.tables and not self.in_cell:
+            self.tables[-1].title = "".join(self.words)
+            self._end_block()
+        elif tag in _ROWS:
+            self._end_row()
+        elif tag == "table":
+            self._end_table()
         elif tag == "pre" and self.preformatted:
             self.preformatted -= 1
-            text = "".join(self.words).strip("\n")
-            self.words = []
-            if text.strip():
-                self.blocks.append(f"```\n{text}\n```")
+            self._end_code()
         elif tag in _HEADINGS or tag == "li" or tag in _BLOCKS:
             self._end_block()
+            # A heading or list item without text, such as one with a picture,
+            # must not make a heading or item of the next block.
+            if tag in _HEADINGS or tag in ("li", "ol", "ul"):
+                self.prefix = ""
 
     def handle_data(self, data: str) -> None:
         """Keep visible text.
@@ -259,6 +448,9 @@ class _PageText(HTMLParser):
 
         if self.in_title:
             self.title.append(data)
+        elif self.hidden == ["head"] and data.strip():
+            self.hidden = []
+            self._end_block()
         if not self.hidden:
             self.words.append(data)
 
@@ -273,36 +465,130 @@ class _PageText(HTMLParser):
 
         """
 
-        self._end_cell()
-        self._end_block()
+        if self.preformatted:
+            self._end_code()
+        while self.tables:
+            self._end_table()
+        self._end_row()
         title = " ".join("".join(self.title).split())
         blocks = list(self.blocks)
         if title and not any(block.startswith("# ") for block in blocks):
             blocks.insert(0, f"# {title}")
-        return "\n\n".join(blocks) + "\n" if blocks else ""
+        return _BLOCK_SEPARATOR.join(blocks) + "\n" if blocks else ""
 
     def _end_cell(self) -> None:
-        """Finish the current table cell, if any."""
+        """Finish the current cell of the open row."""
 
-        if self.cells is None:
-            return
-        cell = " ".join("".join(self.words).split())
+        if self.prefix:
+            # A heading in the cell, without its end tag.
+            self._end_block()
+        text = " ".join("".join(self.words).split())
         self.words = []
-        if cell:
-            self.cells.append(cell)
+        table = self.tables[-1]
+        if table.size is not None:
+            table.cells.append(_Cell(text, *table.size))
+        elif text and table.cells:
+            # Text behind the end of a cell belongs to it.
+            last = table.cells.pop()
+            table.cells.append(last._replace(text=f"{last.text} {text}"))
+        elif text:
+            table.cells.append(_Cell(text))
+        table.size = None
+
+    def _end_row(self) -> None:
+        """Finish the open table row, or the text between rows."""
+
+        if not self.in_cell:
+            self._end_block()
+            return
+        self._end_cell()
+        table = self.tables[-1]
+        if any(cell.text for cell in table.cells):
+            table.rows.append(table.cells)
+        table.cells = None
+
+    def _end_table(self) -> None:
+        """Finish the innermost table, and go on in the row around it."""
+
+        self._end_row()
+        if self.tables:
+            self._write_rows()
+            self.tables.pop()
+
+    def _write_rows(self) -> None:
+        """Write the rows of the innermost table."""
+
+        table = self.tables[-1]
+        if table.is_data():
+            title = table.title or self._caption_above()
+            self.blocks += [
+                "\n".join(map(_plain_line, part.splitlines()))
+                for part in table_text(
+                    table.grid(), title
+                ).split(_BLOCK_SEPARATOR)
+            ]
+        else:
+            self.blocks += [
+                _plain_line(_CELL_SEPARATOR.join(
+                    cell.text for cell in row if cell.text
+                ))
+                for row in table.rows
+            ]
+        table.rows = []
+
+    def _caption_above(self) -> str:
+        """Return the paragraph above a table if it is a caption.
+
+        Returns
+        -------
+        str
+            Its text, such as "Table 2. Doses", or an empty text.
+
+        """
+
+        above = self.blocks[-1] if self.blocks else ""
+        return above if _WORDS.TABLE_CAPTION.match(above) else ""
+
+    def _start_lines(self) -> None:
+        """Write all text so far, before a block that needs its own lines.
+
+        In a table cell, the row goes on after the block.
+
+        """
+
+        inside = self.in_cell
+        self._end_row()
+        if inside:
+            table = self.tables[-1]
+            table.arranges = True
+            self._write_rows()
+            table.cells = []
+
+    def _end_code(self) -> None:
+        """Finish a block of preformatted text."""
+
+        text = "".join(self.words).strip("\n")
+        self.words = []
+        if text.strip():
+            self.blocks.append(f"```\n{text}\n```")
 
     def _end_line(self) -> None:
         """Finish a line inside the current block (for ``<br>``)."""
 
         if self.preformatted:
             self.words.append("\n")
-        elif self.cells is None:
-            self.words.append(_LINE_BREAK)
+        else:
+            self.words.append(" " if self.in_cell else _LINE_BREAK)
 
     def _end_block(self) -> None:
-        """Finish the current block of text."""
+        """Finish the current block of text; in a table cell, only a word."""
 
-        if self.preformatted or self.cells is not None:
+        if self.preformatted:
+            if self.words and not self.words[-1].endswith("\n"):
+                self.words.append("\n")
+            return
+        if self.in_cell and not self.prefix:
+            self.words.append(" ")
             return
         lines = [
             " ".join(line.split())
@@ -314,35 +600,17 @@ class _PageText(HTMLParser):
         # prefix until that text arrives.
         if not lines:
             return
+        if self.prefix.startswith("#"):
+            lines = [" ".join(lines)]
         # A heading keeps its "#"; any other block is escaped, prefix included
         # ("- # 1" cannot read as a heading, so escaping it is harmless).
         first = (
-            _escape(lines[0]) if not self.prefix else self.prefix + lines[0]
+            self.prefix + lines[0] if self.prefix else _plain_line(lines[0])
         )
         self.blocks.append(
-            "\n".join([first, *(_escape(line) for line in lines[1:])])
+            "\n".join([first, *(_plain_line(line) for line in lines[1:])])
         )
         self.prefix = ""
-
-
-def _escape(line: str) -> str:
-    """Keep a text line from reading as a Markdown heading or code fence.
-
-    Parameters
-    ----------
-    line: str
-        One line of page text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or fence.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line
 
 
 def page_text(html: str) -> str:
@@ -358,7 +626,8 @@ def page_text(html: str) -> str:
     str
         Headings as ``#`` lines, list items as ``-`` lines, table rows with
         cells separated by `` | `` and preformatted text in code fences,
-        with blank lines between blocks; empty when the page has no text.
+        with blank lines between blocks; empty when the page has no text. The
+        rows of a table stand together, with all of their cells.
 
     """
 
@@ -448,7 +717,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    return sources_md.extract_source_units(source_file)
+    return list(map(
+        with_table_parts, sources_md.extract_source_units(source_file)
+    ))
 
 
 def _part_label(tag: str, attributes: str) -> str:

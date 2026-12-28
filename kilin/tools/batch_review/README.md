@@ -1,86 +1,76 @@
-# batch_review
+# `batch_review`
 
-This package owns the `batch_review` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Reads one whole document and answers a question about it: "Read the whole Smith
+2020 paper", "Go through train.py and tell me what it saves". A long document
+does not fit well into one prompt of a small model: the call is slow, and the
+answer misses much of the text. This tool reads the document part by part, and
+answers from its notes.
 
-Independent document discovery excludes bibliography containers. Explicit
-lookup of a named bibliography remains possible as a physical-file operation.
+## How it works
 
-## Defaults
+1. The document is the one that the question names or points back to. When that
+   is unclear, the user chooses. In a project with code, a question that names
+   a function reads that function. A bibliography file is read only when the
+   question names it.
+2. The plan shows the number of parts and the expected time. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version reads the passages with the exact terms of the question
+   or, without any, the most relevant passages that fit into one part.
+3. The document is read in order, and then its
+   [linked files](../../../docs/tool_packages.md#roles-and-linked-files), if
+   the settings permit them. For each part, the model writes notes that cite
+   the numbers of its passages. A note without a valid number is dropped. A
+   note that cites
+   [a page](../../../docs/tool_packages.md#pdf-pages-cited-in-reading-notes)
+   or
+   [the passage next to the right one](../../../docs/tool_packages.md#notes-that-cite-the-passage-next-to-the-right-one)
+   is corrected.
+4. The model answers from all notes. Every passage that was read is evidence,
+   so each citation opens its passage. The result lists citations to passages
+   that do not exist or were not read. If the answer has no citation but names
+   one, such as "Citation: 10", the number is
+   [put in brackets](../../../docs/answering_pipeline.md#citations-written-as-words).
 
-### `SETTINGS`
+The final answer follows the
+[instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools);
+the notes and the choice of the document do not.
 
-- `PART_TOKENS` (default `6000`): Estimated tokens of document per part (1000-16000). Allowed range: 1000–16000.
-- `MAX_MODEL_CALLS` (default `20`): Most part calls one answer may make (1-200); later parts are reported as not read. Allowed range: 1–200.
-- `CONFIRMATION` (default `"when_large"`): When to ask before running. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `3`): With ``when_large``, plans with more parts than this ask first (0-100). Allowed range: 0–100.
+A part whose notes reach the output limit is read again
+[in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
+A part that still fails is left out; it does not count as a part without
+relevant content. The other parts go on, the model is told that parts are
+missing, and the result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
+Without any usable note there is no final answer. The result names the files of
+the document that were read, left out by the limit, or without searchable text.
 
-### `ESTIMATES`
+## Settings
 
-- `ANSWER_REPLY_TOKENS` (default `512`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
-- `NOTE_REPLY_TOKENS` (default `256`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated model generation throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `PROMPT_OVERHEAD_TOKENS` (default `300`): Prompt overhead tokens used by this tool during execution. Allowed range: 0–100000.
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `PART_TOKENS` | 6000 | 1000–16000 | Estimated tokens of a part. |
+| `MAX_MODEL_CALLS` | 20 | 1–200 | Most parts, of the document and its linked files together. Later parts are reported as not read. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 3 | 0–100 | With `when_large`, plans with more parts than this ask first. |
+| `TARGET_ROLES` | none | roles | Roles that the document may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to it may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too; an empty list reads only the document. |
 
+## Internal values
 
-## Model completion
+Only the tool uses these values; a project cannot change them.
 
-Model calls must finish with usable final text. A token-limit stop, unfinished
-thinking block or missing final answer makes the operation incomplete; it is
-not a zero-match result. The coordinator saves an explicit failure notice
-and completion metadata without adding retries. Internal parsers never
-receive thinking text.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `ESTIMATES.PROMPT_OVERHEAD_TOKENS` | 300 | 0–100000 | Expected tokens of the instructions in each call. |
+| `ESTIMATES.NOTE_REPLY_TOKENS` | 256 | 1–131072 | Expected tokens of the notes on a part. |
+| `ESTIMATES.ANSWER_REPLY_TOKENS` | 512 | 1–131072 | Expected tokens of the final answer. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it writes notes. The final answer follows the chat. |
 
-
-## Generation settings
-
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
-
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"off"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-Independent reading parts continue after incomplete model results. Failed
-parts are omitted from notes rather than represented as `NOTHING`; the final
-synthesis receives a coverage warning. Useful completed work is returned with
-`status: partial` and `incomplete_items`. No usable notes means an incomplete
-result without synthesis. The shared internal adapter may retry unfinished,
-length-limited thinking once without thinking; final `write` is not retried.
-
-### Source organization settings
-
-- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
-- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
-- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
-  identifiers to expand. Empty disables expansion. Empty role lists impose
-  no extra role restriction. Project overrides retain their precedence.
-
-Only original indexed passages of the chosen target and explicitly permitted
-related evidence are used. Bibliography links are not scientific evidence.
-Coverage identifies each physical member; unindexed or omitted material is
-not negative evidence.
-
-Reading parts never mix physical members. The anchor is read first, then
-related members in relative-path order, each in indexed passage order.
-`max_model_calls` limits planned reading-part calls across the group; final
-synthesis/section calls and existing bounded recovery are separate.
-
-Quick reads return only completed original passage citations, with their
-original numbering. The coverage report distinguishes capped, unindexed,
-missing and completed members.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

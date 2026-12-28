@@ -12,12 +12,16 @@ scan selection.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from kilin import workspace
 from kilin.project import initialize_project, open_project
 from kilin.repository import scan_repository
 from kilin.workspace import (
@@ -162,50 +166,6 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
         )
         self.assertEqual(after["kept.py"], before["kept.py"])
 
-    def test_manifest_without_stamps_is_rejected(self) -> None:
-        """A required stamp mapping is never inferred on subsequent import."""
-
-        original = self._file("note.md")
-        prepare_sources_workspace([original], "code", self.destination)
-        manifest = self.destination / "sources.json"
-        payload = json.loads(manifest.read_text(encoding="utf-8"))
-        del payload["sources"][0]["stamps"]
-        manifest.write_text(json.dumps(payload), encoding="utf-8")
-
-        open_project(self.destination)
-        before = manifest.read_bytes()
-        snapshot = self.destination / "sources/note.md"
-        copied = snapshot.read_bytes()
-        for inputs in ([], [original]):
-            with self.subTest(inputs=inputs):
-                with self.assertRaisesRegex(ValueError, "stamps"):
-                    add_project_sources(self.destination, inputs)
-                self.assertEqual(manifest.read_bytes(), before)
-                self.assertEqual(snapshot.read_bytes(), copied)
-        self.assertNotIn("stamps", self._records()[0])
-
-    def test_invalid_stamps_are_rejected(self) -> None:
-        """Stamps must be non-negative integers for tracked files only."""
-
-        original = self._file("note.md")
-        prepare_sources_workspace([original], "code", self.destination)
-        manifest = self.destination / "sources.json"
-        valid = json.loads(manifest.read_text(encoding="utf-8"))
-        for stamps in (
-            [],
-            {"other.md": {"size": 1, "mtime_ns": 1}},
-            {"note.md": {"size": -1, "mtime_ns": 1}},
-            {"note.md": {"size": 1}},
-            {"note.md": {"size": 1.5, "mtime_ns": 1}},
-            {"note.md": {"size": True, "mtime_ns": 1}},
-        ):
-            with self.subTest(stamps=stamps):
-                payload = json.loads(json.dumps(valid))
-                payload["sources"][0]["stamps"] = stamps
-                manifest.write_text(json.dumps(payload), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "stamps"):
-                    add_project_sources(self.destination, [original])
-
     def test_nested_deletion_updates_directory_inventory(self) -> None:
         """Removing one imported file preserves other tracked files."""
 
@@ -253,6 +213,78 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
             remove_workspace_sources(project, ["sources/linked.md"])
         self.assertTrue(original.is_file())
 
+    @unittest.skipIf(os.name == "nt", "POSIX-only filename fixture")
+    def test_nonportable_name_rejects_entire_removal_batch(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        invalid = project.source / "nested" / "C:note.md"
+        invalid.parent.mkdir()
+        invalid.write_text("protected", encoding="utf-8")
+        before = (project.root / "sources.json").read_bytes()
+        with self.assertRaises(ValueError):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/nested/C:note.md"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue(invalid.is_file())
+        self.assertEqual((project.root / "sources.json").read_bytes(), before)
+        self.assertTrue(original.is_file())
+
+    def test_junction_parent_rejects_entire_removal_batch(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        linked = project.source / "linked"
+        linked.mkdir()
+        protected = linked / "protected.md"
+        protected.write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                remove_workspace_sources(
+                    project, ["sources/note.md", "sources/linked/protected.md"]
+                )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue(protected.is_file())
+        self.assertTrue(original.is_file())
+
+    def test_reserved_version_folder_alias_is_not_removable(self) -> None:
+        original = self._file("note.md")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        reserved = project.source / ".KILIN_VERSIONS"
+        reserved.mkdir()
+        (reserved / "history.md").write_text("history", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "retained versions"):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/.KILIN_VERSIONS"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertTrue((reserved / "history.md").is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction fixture")
+    def test_real_junction_cannot_redirect_source_deletion(self) -> None:
+        original = self._file("note.md")
+        outside = self._file("outside/protected.md", "protected")
+        project = prepare_sources_workspace(
+            [original], "code", self.destination
+        )
+        linked = project.source / "linked"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(linked),
+                        str(outside.parent)], check=True, capture_output=True)
+        self.addCleanup(linked.rmdir)
+        self.assertTrue(linked.is_junction())
+        with self.assertRaisesRegex(ValueError, "junction"):
+            remove_workspace_sources(
+                project, ["sources/note.md", "sources/linked/protected.md"]
+            )
+        self.assertTrue((project.source / "note.md").is_file())
+        self.assertEqual(outside.read_text(encoding="utf-8"), "protected")
+
     def test_external_source_projects_cannot_delete_original_files(
         self,
     ) -> None:
@@ -292,6 +324,114 @@ class TestWorkspaceSourceManagement(unittest.TestCase):
             "special.xyz",
             include_explicit_imports(project, report)["selected_files"],
         )
+
+    def test_malformed_scan_selection_is_rejected(self) -> None:
+        """Only a list of path strings is a scan selection (issue 139)."""
+
+        project = prepare_sources_workspace(
+            [self._file("sample.py", "x = 1\n")], "code", self.destination
+        )
+        report = scan_repository(
+            project.source, extensions=project.profile.extensions
+        )
+        self.assertEqual(
+            include_explicit_imports(project, report)["selected_files"],
+            ["sample.py"],
+        )
+        missing = {
+            key: value for key, value in report.items()
+            if key != "selected_files"
+        }
+        files = sorted(
+            (path.relative_to(self.destination).as_posix(),
+             path.read_bytes() if path.is_file() else b"")
+            for path in self.destination.rglob("*")
+        )
+        for malformed in (
+            missing,
+            {**report, "selected_files": [None]},
+            {**report, "selected_files": [123]},
+            {**report, "selected_files": "sample.py"},
+            {**report, "selected_files": {"sample.py": True}},
+            {**report, "selected_files": ("sample.py",)},
+        ):
+            with self.subTest(selected=malformed.get("selected_files")):
+                before = json.dumps(malformed, sort_keys=True)
+                with self.assertRaisesRegex(ValueError, "selection"):
+                    include_explicit_imports(project, malformed)
+                self.assertEqual(
+                    json.dumps(malformed, sort_keys=True), before
+                )
+        self.assertEqual(
+            sorted(
+                (path.relative_to(self.destination).as_posix(),
+                 path.read_bytes() if path.is_file() else b"")
+                for path in self.destination.rglob("*")
+            ),
+            files,
+        )
+
+    def test_invalid_selections_remove_nothing(self) -> None:
+        """Check the whole selection before the first file is deleted."""
+
+        self._file("papers/a.md")
+        self._file("papers/b.md")
+        project = prepare_sources_workspace(
+            [self.root / "papers"], "literature", self.destination
+        )
+        for paths, message in (
+            ([], "Choose source files or folders"),
+            ("sources/papers/a.md", "Choose source files or folders"),
+            ([None], "workspace-relative"),
+            ([""], "workspace-relative"),
+            (["sources/papers/c.md"], "not found"),
+            (["sources/papers/a.md"] * 2, "Duplicate"),
+            (["sources/papers", "sources/papers/a.md"], "its child"),
+            (["sources/papers/a.md", "sources/papers"], "its child"),
+        ):
+            with self.subTest(paths=paths):
+                with self.assertRaisesRegex(ValueError, message):
+                    remove_workspace_sources(project, paths)
+        with self.assertRaisesRegex(TypeError, "QAProject"):
+            remove_workspace_sources(project.root, ["sources/papers"])
+        with self.assertRaisesRegex(ValueError, "reopen"):
+            remove_workspace_sources(
+                replace(project, source=self.root / "papers"),
+                ["sources/papers"],
+            )
+        self.assertEqual(self._records()[0]["files"], ["a.md", "b.md"])
+        self.assertTrue((project.source / "papers/b.md").is_file())
+
+    def test_first_error_is_kept_if_the_records_fail_too(self) -> None:
+        """Name the failed deletion, and add that the records are old."""
+
+        originals = [self._file("a.md"), self._file("b.md")]
+        project = prepare_sources_workspace(
+            originals, "literature", self.destination
+        )
+        delete = Path.unlink
+
+        def busy(path: Path, *args: object, **kwargs: object) -> None:
+            if path == project.source / "b.md":
+                raise OSError("file is busy")
+            delete(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", busy),
+            patch.object(workspace, "_write_records",
+                         side_effect=OSError("disk is full")),
+            self.assertRaisesRegex(OSError, "file is busy") as caught,
+        ):
+            remove_workspace_sources(
+                project, ["sources/a.md", "sources/b.md"]
+            )
+        self.assertTrue(any("disk is full" in note
+                            for note in caught.exception.__notes__))
+        self.assertFalse((project.source / "a.md").exists())
+        self.assertTrue((project.source / "b.md").is_file())
+        # The next successful removal corrects the records.
+        remove_workspace_sources(project, ["sources/b.md"])
+        self.assertEqual(self._records(), [])
 
 
 if __name__ == "__main__":

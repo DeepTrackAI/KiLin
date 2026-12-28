@@ -1,8 +1,8 @@
 """Plan and materialize a project's core folders and tool resources.
 
 Every project, including one created without the desktop interface, owns
-``indexes/``, ``logs/``, ``outputs/``, and ``templates/``. Project types
-select tools through their intents; each registered tool may declare
+``indexes/``, ``logs/``, ``memory/``, ``outputs/``, and ``templates/``. Project
+types select tools through their intents; each registered tool may declare
 packaged resources for its validated settings. Only those resources are
 installed when a new profile is created. Opening an existing project never
 reinstalls deleted or edited templates. Templates are installed under
@@ -25,8 +25,8 @@ Key Features
 
 - **Safe installation**
 
-    Reject invalid destinations, symbolic links, and conflicting resources;
-    preserve existing files instead of overwriting them.
+    Reject invalid destinations, links, junctions, and conflicting
+    resources; preserve existing files instead of overwriting them.
 
 - **Project-owned files**
 
@@ -34,6 +34,10 @@ Key Features
 
 Module Structure
 ----------------
+
+- ``CORE_PROJECT_FOLDERS``
+
+    Names of the folders that every project has besides its sources.
 
 - ``ProjectLayout``
 
@@ -51,6 +55,10 @@ Module Structure
 
     Install only missing files listed in a validated project layout.
 
+- ``validate_project_sources``
+
+    Check that the source directory of a project is a real folder.
+
 - ``source_scan_exclusions``
 
     Exclude managed project paths from the configured source scan.
@@ -67,10 +75,14 @@ Examples
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 import shutil
 from typing import Final
 
+from kilin._paths import (
+    is_linked, linked_folder_message, relative_posix_path,
+    workspace_child_path,
+)
 from kilin.project_type import project_type
 from kilin.tools import Tool, registered_tools
 from kilin.workspace_resources import (
@@ -138,16 +150,10 @@ def _safe_destination(destination: str) -> PurePosixPath:
     parts = destination.split("/")
     path = PurePosixPath(destination)
     if (
-        path.is_absolute()
-        or PureWindowsPath(destination).is_absolute()
-        or "\\" in destination
+        not relative_posix_path(destination, portable=True)
         or len(parts) < 2
-        or any(part in ("", ".", "..") for part in parts)
         or parts[0].casefold() in _RESERVED_RESOURCE_ROOTS
         or parts[0].casefold() == "profile.ini"
-        or ":" in destination
-        or "\x00" in destination
-        or any(part.endswith((".", " ")) for part in parts)
     ):
         raise ValueError(f"Unsafe tool resource destination: {destination}")
     if parts[0].casefold() == TEMPLATES_FOLDER:
@@ -181,7 +187,7 @@ def _validated_source(source: Path) -> Path:
     """
 
     path = Path(source)
-    if path.is_symlink() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         raise ValueError(f"Missing or invalid packaged resource: {path}")
     return path.resolve(strict=True)
 
@@ -285,7 +291,7 @@ def plan_project_layout(type_id: str) -> ProjectLayout:
 
 
 def _safe_directory(path: Path) -> None:
-    """Create an ordinary directory without following a final symlink.
+    """Create an ordinary directory without following a final link.
 
     Parameters
     ----------
@@ -295,12 +301,12 @@ def _safe_directory(path: Path) -> None:
     Raises
     ------
     ValueError
-        If a directory is a symbolic link or a non-directory path.
+        If the folder is a link or a junction, or the path is no folder.
 
     """
 
-    if path.is_symlink():
-        raise ValueError(f"Workspace directory cannot be a link: {path}")
+    if is_linked(path):
+        raise ValueError(linked_folder_message(path))
     if path.exists() and not path.is_dir():
         raise ValueError(f"Workspace directory is not a folder: {path}")
     path.mkdir(exist_ok=True)
@@ -317,12 +323,12 @@ def ensure_project_folders(root: Path) -> None:
     Raises
     ------
     ValueError
-        If a managed folder is a symlink or not a directory.
+        If a managed folder is a link, a junction or no folder.
 
     Notes
     -----
-    ``templates/`` is always present, including for code projects with no
-    template-using tools. Existing files are not moved or deleted.
+    ``templates/`` is always present, also if no tool of the project uses
+    templates. Existing files are not moved or deleted.
 
     """
 
@@ -359,13 +365,12 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
     for resource in layout.resources:
         relative = _safe_destination(resource.destination)
         source = _validated_source(resource.source)
-        target = root.joinpath(*relative.parts)
+        target = workspace_child_path(root, relative.as_posix())
         parent = root
         for folder in relative.parts[:-1]:
             parent = parent / folder
             _safe_directory(parent)
-        if target.is_symlink():
-            raise ValueError(f"Project resource cannot be a link: {target}")
+        target = workspace_child_path(root, relative.as_posix())
         if target.exists():
             if not target.is_file():
                 raise ValueError(
@@ -379,7 +384,7 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
                 with target.open("xb") as installed:
                     shutil.copyfileobj(original, installed)
             except FileExistsError:
-                if target.is_symlink() or not target.is_file():
+                if is_linked(target) or not target.is_file():
                     raise ValueError(
                         f"Project resource is not a file: {target}"
                     ) from None
@@ -388,15 +393,15 @@ def install_project_resources(root: Path, layout: ProjectLayout) -> None:
 def validate_project_sources(
     root: Path, source: Path | None = None,
 ) -> Path:
-    """Validate the single source directory owned by a current project.
+    """Validate the one source directory of a project.
 
     Parameters
     ----------
     root: pathlib.Path
         Existing project directory. Workspace aliases are resolved first.
     source: pathlib.Path | None, optional
-        Previously captured source path to check against the current layout.
-        Ancestor aliases are accepted when the real directory is the same.
+        Source path read earlier, to be compared with the directory as it is
+        now. Ancestor aliases are accepted when the real directory is the same.
         Defaults to None, validating the canonical directory alone.
 
     Returns
@@ -435,8 +440,8 @@ def validate_project_sources(
             raise ValueError(
                 "Project source must be the project's sources folder."
             )
-    if canonical.is_symlink() or canonical.is_junction():
-        raise ValueError(f"Project sources must not be a link: {canonical}")
+    if is_linked(canonical):
+        raise ValueError(linked_folder_message(canonical))
     canonical = canonical.resolve(strict=True)
     if not canonical.is_dir():
         raise NotADirectoryError(f"Choose a source folder: {canonical}")

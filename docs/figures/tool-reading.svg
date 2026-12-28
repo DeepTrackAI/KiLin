@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="980" viewBox="0 0 1280 980" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">What a tool reads</title>
+<desc id="figure-description">Five ways in which tools use the documents of a project, each with five documents of eight passages. Some passages: suggest_reference, reference_check, paper_overview, find_fact as a quick answer, and show_source read those that a search finds or an earlier answer cited. One whole document: batch_review, generate_paper_summary and writing_check read all of it in order, in parts. A part of every document: project_summary reads an excerpt of each. Every whole document: find_fact and find_passages read everything with the model; batch_classify and scan_and_list search everything with code. No document: project_inventory, filter_results and assistant_guide use the list of files, an earlier answer or the suggested questions.</desc>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .tool { font-size: 16px; fill: #3730A3; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+</style>
+<rect width="1280" height="980" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">What a tool reads</text>
+<text x="46" y="76" font-size="18" fill="#64748B">The request decides how much of the documents a tool reads, and so how long it takes</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<text class="heading" x="64" y="124">The documents of a project</text>
+<text class="heading" x="372" y="124">What is read</text>
+<text class="heading" x="776" y="124">Tools</text>
+<g id="some-passages">
+  <rect x="44" y="146" width="1192" height="172" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="44" y="146" width="6" height="172" rx="3" fill="#4F46E5"/>
+  <rect x="66" y="179" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="73" y="185" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="197" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="209" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="221" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="233" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="245" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="257" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="269" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="120" y="179" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="127" y="185" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="197" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="209" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="221" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="233" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="245" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="257" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="269" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="174" y="179" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="181" y="185" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="197" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="209" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="221" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="233" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="245" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="257" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="269" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="228" y="179" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="235" y="185" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="197" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="209" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="221" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="233" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="245" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="257" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="269" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="282" y="179" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="289" y="185" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="197" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="209" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="221" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="233" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="245" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="257" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="269" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <text class="name" x="372" y="189">Some passages</text>
+  <text class="detail" x="372" y="216">The ones that fit the question or the claim:</text>
+  <text class="detail" x="372" y="240">a search finds them, or an earlier answer</text>
+  <text class="detail" x="372" y="264">cited them. What the search does not find,</text>
+  <text class="detail" x="372" y="288">the answer cannot tell.</text>
+  <text class="tool" x="776" y="182">suggest_reference</text>
+  <text class="detail" x="954.9" y="182">of the best papers</text>
+  <text class="tool" x="776" y="210">reference_check</text>
+  <text class="detail" x="935.5" y="210">of each cited work</text>
+  <text class="tool" x="776" y="238">paper_overview</text>
+  <text class="detail" x="925.8" y="238">of one paper, and its beginning</text>
+  <text class="tool" x="776" y="266">find_fact</text>
+  <text class="detail" x="877.3" y="266">as a quick answer</text>
+  <text class="tool" x="776" y="294">show_source</text>
+  <text class="detail" x="896.7" y="294">with the sentences around them</text>
+</g>
+<g id="one-document">
+  <rect x="44" y="330" width="1192" height="134" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="44" y="330" width="6" height="134" rx="3" fill="#4F46E5"/>
+  <rect x="66" y="344" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="73" y="350" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="362" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="374" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="386" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="398" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="410" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="422" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="434" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="120" y="344" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="127" y="350" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="362" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="374" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="386" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="398" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="410" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="422" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="434" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="174" y="344" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="181" y="350" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="362" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="374" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="386" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="398" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="410" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="422" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="434" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="228" y="344" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="235" y="350" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="362" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="374" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="386" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="398" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="410" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="422" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="434" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="282" y="344" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="289" y="350" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="362" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="374" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="386" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="398" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="410" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="422" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="434" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <text class="name" x="372" y="366">One whole document</text>
+  <text class="detail" x="372" y="393">In order, in parts that fit into one prompt.</text>
+  <text class="detail" x="372" y="417">One model call for each part, and then</text>
+  <text class="detail" x="372" y="441">the answer or the report.</text>
+  <text class="tool" x="776" y="375">batch_review</text>
+  <text class="detail" x="906.4" y="375">a question about it</text>
+  <text class="tool" x="776" y="403">generate_paper_summary</text>
+  <text class="detail" x="1003.4" y="403">a report</text>
+  <text class="tool" x="776" y="431">writing_check</text>
+  <text class="detail" x="916.1" y="431">paragraph by paragraph</text>
+</g>
+<g id="part-of-every-document">
+  <rect x="44" y="476" width="1192" height="134" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="44" y="476" width="6" height="134" rx="3" fill="#4F46E5"/>
+  <rect x="66" y="490" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="73" y="496" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="508" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="520" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="532" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="544" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="556" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="568" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="580" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="120" y="490" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="127" y="496" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="508" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="520" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="532" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="544" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="556" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="568" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="580" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="174" y="490" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="181" y="496" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="508" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="520" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="532" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="544" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="556" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="568" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="580" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="228" y="490" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="235" y="496" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="508" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="520" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="532" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="544" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="556" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="568" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="580" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="282" y="490" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="289" y="496" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="508" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="520" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="532" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="544" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="556" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="568" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="580" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <text class="name" x="372" y="512">A part of every document</text>
+  <text class="detail" x="372" y="539">An excerpt: the source card, the beginning,</text>
+  <text class="detail" x="372" y="563">and what fits the template best.</text>
+  <text class="detail" x="372" y="587">One model call for each document.</text>
+  <text class="tool" x="776" y="549">project_summary</text>
+  <text class="detail" x="935.5" y="549">a report on the project</text>
+</g>
+<g id="every-document">
+  <rect x="44" y="622" width="1192" height="158" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="44" y="622" width="6" height="158" rx="3" fill="#4F46E5"/>
+  <rect x="66" y="648" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="73" y="654" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="666" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="678" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="690" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="702" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="714" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="726" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="73" y="738" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="120" y="648" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="127" y="654" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="666" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="678" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="690" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="702" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="714" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="726" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="127" y="738" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="174" y="648" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="181" y="654" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="666" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="678" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="690" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="702" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="714" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="726" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="181" y="738" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="228" y="648" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="235" y="654" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="666" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="678" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="690" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="702" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="714" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="726" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="235" y="738" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="282" y="648" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="289" y="654" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="666" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="678" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="690" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="702" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="714" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="726" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <rect x="289" y="738" width="30" height="8" rx="2" fill="#4F46E5"/>
+  <text class="name" x="372" y="658">Every whole document</text>
+  <text class="detail" x="372" y="685">Nothing is left out by a search. With a</text>
+  <text class="detail" x="372" y="709">model this takes many calls, so the tool</text>
+  <text class="detail" x="372" y="733">can ask first. Code needs none to find</text>
+  <text class="detail" x="372" y="757">and count words.</text>
+  <text class="tool" x="776" y="665">find_fact</text>
+  <text class="detail" x="877.3" y="665">every passage</text>
+  <text class="tool" x="776" y="693">find_passages</text>
+  <text class="detail" x="916.1" y="693">every sentence</text>
+  <text class="tool" x="776" y="721">batch_classify</text>
+  <text class="detail" x="925.8" y="721">code finds, the model sorts</text>
+  <text class="tool" x="776" y="749">scan_and_list</text>
+  <text class="detail" x="916.1" y="749">code alone</text>
+</g>
+<g id="no-document">
+  <rect x="44" y="792" width="1192" height="134" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="44" y="792" width="6" height="134" rx="3" fill="#4F46E5"/>
+  <rect x="66" y="806" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="73" y="812" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="824" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="836" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="848" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="860" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="872" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="884" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="73" y="896" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="120" y="806" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="127" y="812" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="824" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="836" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="848" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="860" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="872" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="884" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="127" y="896" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="174" y="806" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="181" y="812" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="824" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="836" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="848" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="860" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="872" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="884" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="181" y="896" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="228" y="806" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="235" y="812" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="824" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="836" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="848" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="860" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="872" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="884" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="235" y="896" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="282" y="806" width="44" height="106" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+  <rect x="289" y="812" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="824" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="836" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="848" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="860" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="872" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="884" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <rect x="289" y="896" width="30" height="8" rx="2" fill="#D6DEE9"/>
+  <text class="name" x="372" y="840">No document</text>
+  <text class="detail" x="372" y="867">What the request is about is known</text>
+  <text class="detail" x="372" y="891">without them.</text>
+  <text class="tool" x="776" y="837">project_inventory</text>
+  <text class="detail" x="954.9" y="837">the list of files and the index</text>
+  <text class="tool" x="776" y="865">filter_results</text>
+  <text class="detail" x="925.8" y="865">the items of an earlier answer</text>
+  <text class="tool" x="776" y="893">assistant_guide</text>
+  <text class="detail" x="935.5" y="893">the suggested questions</text>
+</g>
+<g id="legend">
+  <rect x="66" y="951" width="30" height="9" rx="2" fill="#4F46E5"/>
+  <text class="detail" x="108" y="962">Passage that is read</text>
+  <rect x="306" y="951" width="30" height="9" rx="2" fill="#D6DEE9"/>
+  <text class="detail" x="348" y="962">Passage that is not read</text>
+</g>
+</svg>

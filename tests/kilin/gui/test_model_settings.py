@@ -1,4 +1,4 @@
-"""Verify current project model settings and obsolete-file isolation.
+"""Read and save the models, router and search depth of a project.
 
 Exercise real core-created projects and application preferences without
 loading models, invoking Qt, or mutating packaged defaults.
@@ -11,7 +11,6 @@ loading models, invoking Qt, or mutating packaged defaults.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -23,7 +22,7 @@ from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
 
 
 class TestProjectModelSettings(unittest.TestCase):
-    """Protect current initialization and saved-setting precedence."""
+    """Begin with the preferences, and keep what is saved."""
 
     def setUp(self) -> None:
         """Isolate preferences and projects from the user's filesystem."""
@@ -37,66 +36,34 @@ class TestProjectModelSettings(unittest.TestCase):
         override.start()
         self.addCleanup(override.stop)
 
-    def test_initialize_current_settings_without_touching_sidecars(self):
-        """Ignore all obsolete input forms before and after initialization."""
+    def test_first_settings_are_those_of_the_preferences(self) -> None:
+        """Read them without saving, and save them once."""
 
-        backends = (BACKEND_MLX, BACKEND_TORCH)
         levels = preferences.default_effort_levels(BACKEND_MLX)
         levels[0] = {"name": "Preferred", "model": "example/preferred"}
-        prefs = preferences.write_defaults({
+        preferred = preferences.write_defaults({
             "effort_levels": {BACKEND_MLX: levels},
             "search_depth": [1, 2, 3, 4, 5],
             "router_models": {BACKEND_MLX: "example/router"},
         })
-        old_levels = [
-            {"name": "Old", "model": "example/old", "retrieval": i + 6}
-            for i in range(5)
-        ]
-        for name, old_effort in (
-            ("explicit_depth", json.dumps({
-                BACKEND_MLX: old_levels, "search_depth": [11] * 5,
-                "router": {BACKEND_MLX: "example/old-router"},
-            })),
-            ("inferred_depth", json.dumps({BACKEND_MLX: old_levels})),
-            ("malformed", "{invalid"),
-        ):
-            with self.subTest(sidecar=name):
-                project = self.root / name
-                project.mkdir()
-                original = initialize_project(project, "code")
-                sidecars = {
-                    project / "effort_levels.json": old_effort,
-                    project / "model_choices.json": (
-                        "{invalid" if name == "malformed" else json.dumps({
-                            prefs["effort_levels"][BACKEND_TORCH][0]["model"]:
-                                "example/old-replacement",
-                        })
-                    ),
-                }
-                for path, contents in sidecars.items():
-                    path.write_text(contents, encoding="utf-8")
-                saved_files = {path: path.read_bytes() for path in sidecars}
-                profile_path = project / "profile.ini"
-                before = profile_path.read_bytes()
-                for backend in backends:
-                    self.assertEqual(
-                        model_settings.read_effort_levels(project, backend),
-                        prefs["effort_levels"][backend],
-                    )
-                self.assertEqual(model_settings.read_search_depth(project),
-                                 prefs["search_depth"])
-                self.assertEqual(profile_path.read_bytes(), before)
-                self.assertTrue(model_settings.save_project_settings(project))
-                self.assertEqual(open_project(project).profile,
-                                 original.profile)
-                self._assert_saved_settings(project, prefs)
-                after = profile_path.read_bytes()
-                self.assertFalse(model_settings.save_project_settings(project))
-                self.assertEqual(profile_path.read_bytes(), after)
-                self.assertEqual(
-                    {path: path.read_bytes() for path in sidecars},
-                    saved_files,
-                )
+        project = self.root / "project"
+        project.mkdir()
+        profile = initialize_project(project, "code").profile
+        path = project / "profile.ini"
+        before = path.read_bytes()
+        for backend in (BACKEND_MLX, BACKEND_TORCH):
+            self.assertEqual(
+                model_settings.read_effort_levels(project, backend),
+                preferred["effort_levels"][backend])
+        self.assertEqual(model_settings.read_search_depth(project),
+                         preferred["search_depth"])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertTrue(model_settings.save_project_settings(project))
+        self.assertEqual(open_project(project).profile, profile)
+        self._assert_saved_settings(project, preferred)
+        saved = path.read_bytes()
+        self.assertFalse(model_settings.save_project_settings(project))
+        self.assertEqual(path.read_bytes(), saved)
 
     def test_saved_settings_precede_defaults_and_partial_initialization(self):
         """Initialize missing settings without replacing explicit choices."""

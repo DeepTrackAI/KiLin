@@ -183,7 +183,7 @@ class TestSourceSnapshotRecording(SourceSnapshotFixture):
             self._emit(conversation, SCAN, observation(SCAN))
         conversation.close()
         rows = observations(json.loads(
-            conversation.readable_path.read_text(encoding="utf-8")))
+            conversation.output_path.read_text(encoding="utf-8")))
         self.assertEqual([row["details"] for row in rows],
                          [observation(SCAN)] * 2)
 

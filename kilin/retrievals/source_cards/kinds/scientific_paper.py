@@ -41,6 +41,10 @@ Module Structure
 
     Validate the response and return a generic source-card outcome.
 
+- ``card_texts``
+
+    The three texts of a card that are embedded for the search.
+
 Examples
 --------
 >>> from pathlib import Path
@@ -62,8 +66,11 @@ import json
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
 from kilin.model_settings import SourceCardGenerationSettings
+from kilin.retrievals.document_headers import _reading_position
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.retrievals.source_cards.generation import SourceCardGenerator
 from kilin.retrievals.source_cards.models import (
@@ -74,9 +81,8 @@ from kilin.retrievals.source_cards.models import (
     SourceCard,
     SourceCardResult,
     SourceDescriptor,
-    _SHA256,
     _check_descriptor,
-    _check_path,
+    _check_hash,
     validate_source_card,
 )
 from kilin.source_eligibility import document_candidate
@@ -95,6 +101,8 @@ __all__ = [
     "parse_card",
 ]
 
+_WORDS: Final = DOCUMENTS.papers
+
 CARD_FIELDS: Final[tuple[str, ...]] = (
     "abstract", "aim", "methods", "data", "findings", "limitations",
 )
@@ -108,15 +116,6 @@ _FIELD_QUESTIONS: Final[dict[str, str]] = {
     "findings": "the main findings or results",
     "limitations": "the limitations or future work the authors state",
 }
-_FIELD_QUERIES: Final[tuple[str, ...]] = (
-    "methods method approach procedure analysis model algorithm pipeline "
-    "we used performed implemented",
-    "data dataset participants subjects samples cohort software code "
-    "available repository collected recruited",
-    "results findings show showed found demonstrate significant "
-    "performance improved",
-    "limitations limitation future work however caveat cannot restricted",
-)
 _METADATA_LIMITS: Final[dict[str, int]] = {
     "title": 700,
     "authors": 700,
@@ -124,15 +123,15 @@ _METADATA_LIMITS: Final[dict[str, int]] = {
     "venue": 700,
     "identifiers": 700,
 }
-_ABSTRACT_MAX_CHARACTERS: Final[int] = 1_500
-_FIELD_MAX_CHARACTERS: Final[int] = 700
+_FIELD_LIMITS: Final[dict[str, int]] = {
+    field: 1_500 if field == "abstract" else 700 for field in CARD_FIELDS
+}
 _OPENING_PASSAGES: Final[int] = 3
 _PASSAGES_PER_FIELD: Final[int] = 2
 _CITATION: Final[re.Pattern[str]] = re.compile(
     r"\s*\[(\d+(?:\s*,\s*\d+)*)\]"
 )
 _BRACKETS: Final[re.Pattern[str]] = re.compile(r"\[[^\[\]]*\]")
-_PAGE_SECTION: Final[re.Pattern[str]] = re.compile(r"^Page (\d+)$")
 
 
 class ScientificPaperKind:
@@ -210,12 +209,7 @@ class ScientificPaperKind:
                 raise ValueError("Unknown scientific-paper summary field.")
             if statement.field in seen:
                 raise ValueError("Duplicate scientific-paper summary field.")
-            maximum = (
-                _ABSTRACT_MAX_CHARACTERS
-                if statement.field == "abstract"
-                else _FIELD_MAX_CHARACTERS
-            )
-            if len(statement.text) > maximum:
+            if len(statement.text) > _FIELD_LIMITS[statement.field]:
                 raise ValueError("Scientific-paper summary is too long.")
             seen.add(statement.field)
 
@@ -265,7 +259,7 @@ def card_passages(
     Parameters
     ----------
     chunks: Sequence[Chunk]
-        Existing fragments of exactly one source.
+        Chunks of exactly one source.
     name: str
         Display name of the source, used in the final prompt.
     max_input_tokens: int
@@ -319,7 +313,7 @@ def card_passages(
     positions = {
         chunk.identifier: number for number, chunk in enumerate(ordered)
     }
-    for query in _FIELD_QUERIES:
+    for query in _WORDS.CARD_QUERIES:
         ranked = lexical_search(lexical, query, count=len(ordered))
         wanted.extend(
             positions[item.chunk.identifier]
@@ -433,7 +427,7 @@ def parse_card(
     passages: Sequence[Chunk]
         Excerpts numbered in the generation prompt.
     source: SourceDescriptor
-        Existing source identity, title and available chunk IDs.
+        Source identity, title and available chunk IDs.
     source_sha256: str
         Source-file digest for the resulting cache entry.
     model_id: str
@@ -447,6 +441,12 @@ def parse_card(
         A validated card, explicit exclusion, or generation failure.
         Malformed/ambiguous output is never classified as ineligible.
 
+    Raises
+    ------
+    ValueError
+        If the source or its digest is invalid. A wrong reply is no error but a
+        failed outcome.
+
     Notes
     -----
     Unsupported fields are discarded. Every retained substantive statement
@@ -455,7 +455,8 @@ def parse_card(
 
     """
 
-    _check_source(source, source_sha256)
+    _check_descriptor(source)
+    _check_hash(source_sha256, "Source SHA-256")
     data = _json_object(reply)
     if data is None or type(data.get("applicable")) is not bool:
         return _failed(source, "Missing or invalid eligibility verdict.")
@@ -492,7 +493,9 @@ def parse_card(
         if not statements:
             raise ValueError("No substantive provenance-linked fields.")
         card = SourceCard(
-            source.path, "scientific_paper", 1, 1, source_sha256,
+            source.path, "scientific_paper",
+            ScientificPaperKind.schema_version,
+            ScientificPaperKind.validation_version, source_sha256,
             tuple(metadata), tuple(statements), model_id,
             generation_settings,
         )
@@ -517,7 +520,7 @@ def generate_card(
     Parameters
     ----------
     source: SourceDescriptor
-        Existing descriptor; source kind is not inferred from its suffix.
+        Source to describe; its kind is not inferred from its suffix.
     chunks: Sequence[Chunk]
         Original chunks extracted from exactly this source.
     source_sha256: str
@@ -543,7 +546,8 @@ def generate_card(
 
     """
 
-    _check_source(source, source_sha256)
+    _check_descriptor(source)
+    _check_hash(source_sha256, "Source SHA-256")
     if not isinstance(generator.settings, SourceCardGenerationSettings):
         raise ValueError("Expected dedicated source-card model settings.")
     if not ScientificPaperKind().precheck(source):
@@ -576,10 +580,6 @@ def generate_card(
     if not selected:
         return _failed(source, "Input budget cannot fit source excerpts.")
     system, prompt = card_prompt(source.title, selected)
-    if _prompt_tokens(source.title, selected) > (
-        generator.settings.max_input_tokens
-    ):
-        return _failed(source, "Source-card prompt exceeds input budget.")
     try:
         reply = generator.generate(system, prompt)
     except Exception as error:
@@ -629,11 +629,7 @@ def _cited_statement(
     clean = _CITATION.sub("", value)
     if _BRACKETS.search(clean):
         return None
-    maximum = (
-        _ABSTRACT_MAX_CHARACTERS
-        if field == "abstract" else _FIELD_MAX_CHARACTERS
-    )
-    clean = " ".join(clean.split())[:maximum].strip()
+    clean = " ".join(clean.split())[:_FIELD_LIMITS[field]].strip()
     if not clean or not identifiers:
         return None
     return CardStatement(field, clean, tuple(identifiers))
@@ -695,33 +691,8 @@ def _prompt_tokens(name: str, passages: Sequence[Chunk]) -> int:
     return estimate_tokens(system) + estimate_tokens(user)
 
 
-def _check_source(source: SourceDescriptor, digest: str) -> None:
-    """Validate source identity and digest before generation or parsing.
-
-    Parameters
-    ----------
-    source: SourceDescriptor
-        Existing source description.
-    digest: str
-        SHA-256 of the original file bytes.
-
-    Raises
-    ------
-    ValueError
-        If source identity or fingerprint is malformed.
-
-    """
-
-    if not isinstance(source, SourceDescriptor):
-        raise ValueError("Expected a source descriptor.")
-    _check_path(source.path)
-    _check_descriptor(source)
-    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-        raise ValueError("Source SHA-256 must be a lowercase hex digest.")
-
-
 def _json_object(reply: str) -> dict | None:
-    """Extract one JSON object, tolerating the original patch's code fences.
+    """Extract one JSON object, also from a reply with text around it.
 
     Parameters
     ----------
@@ -770,46 +741,6 @@ def _failed(source: SourceDescriptor, reason: str) -> SourceCardResult:
     )
 
 
-def _reading_position(chunk: Chunk) -> tuple[int, int]:
-    """Return a chunk's page and source-line reading order.
-
-    Parameters
-    ----------
-    chunk: Chunk
-        Original document chunk.
-
-    Returns
-    -------
-    tuple[int, int]
-        PDF page if known, then the starting source line.
-
-    """
-
-    page = _page(chunk)
-    return (page or 0, chunk.start_line)
-
-
-def _page(chunk: Chunk) -> int | None:
-    """Read a PDF chunk's one-based page metadata, when present.
-
-    Parameters
-    ----------
-    chunk: Chunk
-        Original retrieval chunk.
-
-    Returns
-    -------
-    int | None
-        Page number, or ``None`` for another kind of chunk.
-
-    """
-
-    match = _PAGE_SECTION.match(chunk.section or "")
-    if match is None or len(match.group(1)) > 15:
-        return None
-    return int(match.group(1))
-
-
 def _where(chunk: Chunk) -> str:
     """Render the selected source location without changing chunk IDs.
 
@@ -825,7 +756,7 @@ def _where(chunk: Chunk) -> str:
 
     """
 
-    page = _page(chunk)
+    page = _page_number(chunk)
     if page is not None:
         return f"page {page}"
     return chunk.section or f"lines {chunk.start_line}-{chunk.end_line}"

@@ -1,8 +1,10 @@
 [project]
 name = "kilin"
-version = "0.1.0b3"
+version = "0.1.0b4"
 authors = [
     {name = "Io̍k-uí Tiunn"},
+    {name = "Anoop C. Patil"},
+    {name = "Sreekanth K. Manikandan"},
     {name = "Joana B. Pereira"},
     {name = "Carlo Manzo"},
     {name = "Giovanni Volpe"},
@@ -67,7 +69,9 @@ app = [
     "torch==2.14.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "transformers==5.16.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 ]
-# Extra dependencies for the CodeRAG-Bench evaluation notebooks only.
+# Extra dependencies for the benchmark notebooks of KiLinBenchmarks
+# (https://github.com/DeepTrackAI/KiLinBenchmarks), which run in this
+# environment.
 bench = [
     "datasets==5.0.1",
     "pytrec_eval==0.5",
@@ -147,9 +151,14 @@ include = ["kilin*"]
 # Test and development tools are not runtime dependencies.
 [dependency-groups]
 dev = [
-    "black==26.5.1",
     "ipykernel==7.3.0",
+    # Progress bars in notebooks, and the form for comments on transcripts.
+    "ipywidgets==8.1.9",
     "jupyterlab==4.6.3",
+    {include-group = "lint"},
+]
+# Alone, for the check on GitHub.
+lint = [
     "ruff==0.16.6",
 ]
 test = [
@@ -158,13 +167,14 @@ test = [
     "nbformat",
 ]
 
-[tool.black]
-line-length = 79
-target-version = ["py312"]
-
 [tool.ruff]
 line-length = 79
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F"]
+
+# The package first finds its version; a notebook cell imports what it needs.
+[tool.ruff.lint.per-file-ignores]
+"kilin/__init__.py" = ["E402"]
+"*.ipynb" = ["E402"]

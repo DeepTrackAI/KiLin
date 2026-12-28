@@ -66,7 +66,7 @@ __all__ = ["AnswerTimeline", "AnswerTimelineStep"]
 class AnswerTimelineStep:
     """One activity identified by its phase, label, and measured duration.
 
-    Parameters
+    Attributes
     ----------
     phase: str
         Stable identifier of the originating core phase, or ``preparing``
@@ -75,15 +75,6 @@ class AnswerTimelineStep:
         Human-readable activity description from the core.
     ms: int
         Nonnegative duration in milliseconds.
-
-    Attributes
-    ----------
-    phase: str
-        Core activity identifier.
-    label: str
-        Human-readable activity description.
-    ms: int
-        Duration in milliseconds.
 
     """
 
@@ -96,7 +87,7 @@ class AnswerTimelineStep:
 class AnswerTimeline:
     """Completed answer duration and its ordered execution activities.
 
-    Parameters
+    Attributes
     ----------
     elapsed_ms: int
         Duration through answer preparation and generation, ending just
@@ -105,13 +96,6 @@ class AnswerTimeline:
     steps: tuple[AnswerTimelineStep, ...]
         Non-overlapping sequential activities whose durations total
         ``elapsed_ms``.
-
-    Attributes
-    ----------
-    elapsed_ms: int
-        Total measured answer-processing duration, in milliseconds.
-    steps: tuple[AnswerTimelineStep, ...]
-        Ordered activity steps in the answer.
 
     """
 
@@ -177,7 +161,8 @@ def _activity_labels(
     details: Mapping[str, object]
         Phase-specific details already known to the RAG coordinator.
         Routed notifications include the intent identifier and optionally
-        the configured tool name for the user-facing description.
+        the configured tool name for the user-facing description. A message
+        replaces the description of the selected history.
 
     Returns
     -------
@@ -199,7 +184,8 @@ def _activity_labels(
         if isinstance(tool_name, str) and tool_name:
             identifier = f"{identifier} using {tool_name}"
         suffix = f" ({identifier})" if intent_id else ""
-        return (f"{name} identified{suffix}", _history_activity(details))
+        return (f"{name} identified{suffix}",
+                str(details.get("message") or _history_activity(details)))
     message = details.get("message")
     if isinstance(message, str) and message.strip():
         return (message.strip(),)
@@ -256,7 +242,7 @@ class _AnswerTimelineRecorder:
         phase: str
             Machine-readable answer phase.
         details: Mapping[str, object]
-            Existing event metadata needed for the canonical descriptions.
+            Metadata of the event, from which the activities are described.
 
         Returns
         -------

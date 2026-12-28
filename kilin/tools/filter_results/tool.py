@@ -11,10 +11,12 @@ not rewritten.
 
 The earlier turn is the newest one the router related to the question,
 otherwise the newest turn with evidence (see
-``show_source.newest_listed``). Each item is cut to ``item_characters``
-characters, both for the model and in the answer; the evidence keeps the
-full text. Numbers in a reply that are not in the batch are ignored. A
-failed model call stops the tool; it is not retried.
+``kilin.tools._shared.earlier_turns.newest_listed``). Each item is cut to
+``item_characters`` characters, both for the model and in the answer; the
+evidence keeps the full text. Numbers in a reply that are not in the batch
+are ignored. A batch whose reply is incomplete, or has neither a valid
+number nor ``NONE``, counts as not judged: the answer names it, and the
+other batches go on.
 
 Key Features
 ------------
@@ -67,22 +69,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
 
-from kilin._evidence_provenance import _format_location
-from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
 from kilin.retrievals.document_reading import estimate_tokens
-from . import _configuration as _config
 from kilin.tools import (
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
+    partial_result,
     reject_unknown,
 )
-from kilin.tools._shared.earlier_turns import newest_listed
+from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
 from kilin.tools._shared.model_results import selected_numbers
+from kilin.tools._shared.planning import number_of, pack
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "FilterSettings",
@@ -90,10 +92,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-# Estimated tokens that an item's number and blank line add to a batch.
-_ITEM_NUMBER_TOKENS: Final[int] = _config.ITEM_NUMBER_TOKENS
-# Longest reply of one batch: its matching item numbers.
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,8 +202,9 @@ def run(
     Returns
     -------
     ToolResult
-        The count and the matching items with their locations, the items
-        as evidence, and a summary.
+        The count and the matching items with their locations, these items
+        as evidence, and a summary. It is partial when a batch could not
+        be judged.
 
     """
 
@@ -214,8 +213,7 @@ def run(
     if turn is None:
         context.done("No earlier list", evidence_count=0)
         return ToolResult(
-            "I couldn't find an earlier answer with a list to narrow down. "
-            "Ask the list question first, then ask about its items.",
+            _WORDS.NO_LIST,
             (),
             summary,
         )
@@ -224,12 +222,17 @@ def run(
         (number, " ".join(text.split())[: settings.item_characters])
         for number, text in enumerate(turn.texts, start=1)
     ]
-    batches = _batches(items, settings.batch_tokens)
+    batches = pack(
+        items,
+        lambda item: estimate_tokens(item[1]) + _config.ITEM_NUMBER_TOKENS,
+        settings.batch_tokens,
+    )
     picked: list[int] = []
     failures: list[dict[str, object]] = []
     for index, batch in enumerate(batches, start=1):
         context.progress(
-            f"Judging the {len(items)} items of turn {turn.number} "
+            f"Judging the {number_of(len(items), 'item')} of turn "
+            f"{turn.number} "
             f"(batch {index} of {len(batches)})"
         )
         system, prompt = filter_prompt(request.question, batch)
@@ -239,7 +242,7 @@ def run(
             picked += selected_numbers(reply, numbers)
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Filter batch {index}",
+                "item": _WORDS.BATCH.format(number=index),
                 "items": [number for number, _ in batch], **error.to_dict(),
             })
     summary.update({
@@ -252,88 +255,24 @@ def run(
     )
 
     lines = [
-        f"**{len(picked)} of {len(items)}** items from turn {turn.number} "
-        "match (using the saved items, not a new source search)."
+        _WORDS.MATCHING.format(
+            matching=len(picked), items=len(items), turn=turn.number)
     ]
     evidence = []
     for citation, number in enumerate(picked, start=1):
-        path = turn.paths[number - 1]
-        index = number - 1
-        line = turn.lines[index] if turn.lines else 0
-        page = turn.pages[index] if turn.pages else None
-        cell = turn.cells[index] if turn.cells else None
-        last = turn.end_lines[index] if turn.end_lines else line
-        kind = turn.kinds[index] if turn.kinds else None
-        section = turn.sections[index] if turn.sections else None
-        symbol = turn.symbols[index] if turn.symbols else None
-        extraction = (turn.pdf_extractions[index]
-                      if turn.pdf_extractions else None)
-        location = _format_location(
-            path, line, last, name=path.name, page=page, cell=cell,
-            kind=kind, section=section, symbol=symbol,
-            pdf_extraction=extraction,
-        )
+        saved = saved_passage(turn, number - 1)
         lines.append(
-            f"{citation}. {location}: "
+            f"{citation}. {saved.location()}: "
             f"“{items[number - 1][1]}” "
             f"[{citation}]"
         )
-        evidence.append(
-            {
-                "citation": citation,
-                "path": path,
-                "start_line": line,
-                "end_line": last,
-                "symbol": symbol,
-                "text": turn.texts[index],
-                "cell": cell,
-                **({"page": page} if page is not None else {}),
-                **({"kind": kind} if kind is not None else {}),
-                **({"section": section} if section is not None else {}),
-                **({"pdf_extraction": extraction}
-                   if extraction is not None else {}),
-            }
-        )
+        evidence.append(saved.evidence(citation))
     if not picked:
         lines.append(
-            "No match established; failed batches remain unassessed."
-            if failures else "None of the items matches."
+            _WORDS.NONE_SO_FAR
+            if failures else _WORDS.NONE
         )
     return partial_result(
         ToolResult("\n".join(lines), tuple(evidence), summary), failures,
         completed=len(batches) > len(failures),
     )
-
-
-def _batches(
-    items: Sequence[tuple[int, str]], tokens: int
-) -> list[list[tuple[int, str]]]:
-    """Pack consecutive items into batches of about ``tokens`` tokens.
-
-    An item larger than ``tokens`` gets a batch of its own.
-
-    Parameters
-    ----------
-    items: Sequence[tuple[int, str]]
-        Numbered item texts to pack into batches.
-    tokens: int
-        Approximate token budget or limit.
-
-    Returns
-    -------
-    list[list[tuple[int, str]]]
-        Consecutive item batches within the approximate token budget.
-
-    """
-
-    batches: list[list[tuple[int, str]]] = []
-    used = 0
-    for item in items:
-        size = estimate_tokens(item[1]) + _ITEM_NUMBER_TOKENS
-        if batches and used + size <= tokens:
-            batches[-1].append(item)
-            used += size
-        else:
-            batches.append([item])
-            used = size
-    return batches

@@ -20,35 +20,37 @@ from tests.kilin.gui._frontend_support import (
     extract_function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
-def _between(source: str, start: str, end: str) -> str:
-    """Return the source text from ``start`` up to the next ``end``."""
+class TestSidePanelsInThePage(PageFixture):
 
-    first = source.index(start)
-    return source[first : source.index(end, first)]
+    def test_panels_stay_as_the_user_left_them(self) -> None:
+        self.page(r"""
+const open = () => shell.classList.contains("sidebar-open");
+// A project opens with its panels.
+send("opened", E.opened);
+assert.ok(open());
+for (const choice of [false, true]) {
+  click("toggle-workspace");
+  assert.equal(open(), choice);
+  // Neither another project nor an empty or a new chat changes it.
+  send("opened", E.opened);
+  assert.equal(open(), choice);
+  send("conversation_opened", { ...E.opened, turns: [] });
+  assert.equal(open(), choice);
+  click("new-chat");
+  assert.equal(open(), choice);
+  setBusy(false);
+}
+""")
 
 
 class TestSidePanelChoiceFrontend(unittest.TestCase):
     """Keep the side panels as the user left them."""
-
-    def test_automatic_paths_follow_the_user(self):
-        """New chats and empty conversations no longer close the panels."""
-
-        source = _APP.read_text(encoding="utf-8")
-        new_chat = _between(source, 'byId("new-chat")', "});")
-        self.assertNotIn("showWorkspace", new_chat)
-        conversation = _between(
-            source, 'data.event === "conversation_opened"', "} else if"
-        )
-        self.assertNotIn("showWorkspace(false)", conversation)
-        opened = _between(source, 'data.event === "opened"', "} else if")
-        self.assertIn("showWorkspace(sidePanelChoice ?? true)", opened)
-        toggle = _between(source, 'byId("toggle-workspace")', "});")
-        self.assertIn("chooseSidePanels(", toggle)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_choice_is_remembered(self):

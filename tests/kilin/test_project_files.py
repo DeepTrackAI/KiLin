@@ -11,6 +11,7 @@ replacement, deletion, containment, and project inventory without models.
 
 from __future__ import annotations
 
+from collections import UserList
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -254,6 +255,48 @@ class TestProjectFiles(unittest.TestCase):
             )
         self.assertEqual(outside.read_text(encoding="utf-8"), "safe\n")
 
+    def test_junction_parent_is_not_editable(self) -> None:
+        linked = self.project.root / "outputs" / "linked"
+        linked.mkdir()
+        protected = linked / "protected.md"
+        protected.write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                remove_project_files(
+                    self.project, ["outputs/linked/protected.md"]
+                )
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                add_project_files(
+                    self.project, "outputs/linked", [self.original]
+                )
+        self.assertEqual(protected.read_text(encoding="utf-8"), "protected")
+        self.assertFalse((linked / self.original.name).exists())
+
+    def test_copy_does_not_descend_into_junction(self) -> None:
+        source = self.root / "folder"
+        linked = source / "linked"
+        linked.mkdir(parents=True)
+        (linked / "protected.md").write_text("protected", encoding="utf-8")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == linked):
+            with self.assertRaisesRegex(ValueError, "link|junction"):
+                add_project_files(self.project, "outputs", [source])
+        self.assertFalse((self.project.root / "outputs/folder").exists())
+
+    def test_case_aliases_cannot_partially_delete_a_batch(self) -> None:
+        path = self.project.root / "outputs/report.md"
+        path.write_text("first", encoding="utf-8")
+        alias = path.with_name("REPORT.md")
+        if not alias.exists():
+            alias.write_text("second", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            remove_project_files(
+                self.project, ["outputs/report.md", "outputs/REPORT.md"]
+            )
+        self.assertEqual(path.read_text(encoding="utf-8"), "first")
+        self.assertTrue(alias.is_file())
+
     def test_all_removal_paths_are_checked_before_deleting(self) -> None:
         """Invalid second paths do not delete a valid first file."""
 
@@ -265,6 +308,27 @@ class TestProjectFiles(unittest.TestCase):
                 self.project, [path, "templates/does-not-exist.md"]
             )
         self.assertTrue((self.project.root / path).is_file())
+
+    def test_duplicate_and_nested_removals_are_rejected(self) -> None:
+        """Overlapping selections delete nothing, whatever their sequence."""
+
+        source = self.root / "custom"
+        (source / "nested").mkdir(parents=True)
+        (source / "nested/example.md").write_text(
+            "Example\n", encoding="utf-8"
+        )
+        folder = add_project_files(self.project, "templates", [source])[0]
+        child = f"{folder}/nested/example.md"
+        for selection in (list, tuple, UserList):
+            for paths, message in (
+                ([child, child], "Duplicate"),
+                ([folder, child], "child"),
+                ([child, folder], "child"),
+            ):
+                with self.subTest(selection=selection.__name__, paths=paths):
+                    with self.assertRaisesRegex(ValueError, message):
+                        remove_project_files(self.project, selection(paths))
+                    self.assertTrue((self.project.root / child).is_file())
 
     def test_add_rejects_importing_own_managed_directory(self) -> None:
         """A folder may not recursively import itself."""
@@ -283,6 +347,126 @@ class TestProjectFiles(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             add_project_files(self.project, "sources", [self.original])
+
+    def test_any_sequence_of_paths_is_accepted(self) -> None:
+        """Sequences other than lists behave like a list (issue 140)."""
+
+        for selection in (UserList, tuple):
+            with self.subTest(selection=selection.__name__):
+                paths = add_project_files(
+                    self.project, "outputs",
+                    selection([self.original]),
+                )
+                self.assertEqual(paths, ["outputs/report.md"])
+                paths = add_project_files(
+                    self.project, "templates",
+                    selection([str(self.original)]),
+                )
+                self.assertEqual(paths, ["templates/report.md"])
+                self.assertEqual(
+                    remove_project_files(
+                        self.project,
+                        selection(["outputs/report.md", *paths]),
+                    ),
+                    ["outputs/report.md", "templates/report.md"],
+                )
+                for folder in ("outputs", "templates"):
+                    self.assertFalse(
+                        (self.project.root / folder / "report.md").exists()
+                    )
+
+    def test_selections_that_are_not_path_sequences_are_rejected(
+        self,
+    ) -> None:
+        """Strings are never read as one name per character (issue 140)."""
+
+        path = add_project_files(
+            self.project, "outputs", [self.original]
+        )[0]
+        for selection in (
+            path, path.encode(), {path: True}, {path}, [], UserList(),
+            None, [None], [123],
+        ):
+            with self.subTest(selection=selection):
+                with self.assertRaises(ValueError):
+                    add_project_files(self.project, "templates", selection)
+                with self.assertRaises(ValueError):
+                    remove_project_files(self.project, selection)
+        self.assertTrue((self.project.root / path).is_file())
+        self.assertEqual(
+            list((self.project.root / "templates").iterdir()), []
+        )
+
+    def test_only_files_and_folders_with_common_names_are_copied(
+        self,
+    ) -> None:
+        """Check a folder completely before the first file is copied."""
+
+        with self.assertRaisesRegex(TypeError, "QAProject"):
+            add_project_files(self.project.root, "outputs", [self.original])
+        with self.assertRaisesRegex(ValueError, "true or false"):
+            add_project_files(self.project, "outputs", [self.original],
+                              replace="yes")
+        folder = self.root / "folder"
+        folder.mkdir()
+        (folder / "good.md").write_text("good", encoding="utf-8")
+        for name, prepare, message in (
+            ("link", lambda path: path.symlink_to(self.original),
+             "links"),
+            ("pipe", lambda path: os.mkfifo(path), "regular file"),
+            ("a:b.md", lambda path: path.write_text("x"),
+             "Invalid workspace filename"),
+        ):
+            with self.subTest(name=name):
+                path = folder / name
+                if ":" in name and os.name == "nt":
+                    self.skipTest("Windows has no such names")
+                try:
+                    prepare(path)
+                except (OSError, AttributeError) as error:
+                    self.skipTest(f"Not possible on this system: {error}")
+                with self.assertRaisesRegex(ValueError, message):
+                    add_project_files(self.project, "outputs", [folder])
+                if name != "a:b.md":
+                    with self.assertRaisesRegex(ValueError, "link|regular"):
+                        add_project_files(self.project, "outputs", [path])
+                path.unlink()
+        with patch.object(Path, "walk", autospec=True, side_effect=(
+            lambda path, on_error: on_error(PermissionError("denied"))
+        )):
+            with self.assertRaisesRegex(PermissionError, "denied"):
+                add_project_files(self.project, "outputs", [folder])
+        self.assertEqual(list((self.project.root / "outputs").iterdir()), [])
+
+    def test_a_file_is_not_replaced_by_a_folder(self) -> None:
+        """Replacing a file with itself changes nothing."""
+
+        [path] = add_project_files(self.project, "outputs", [self.original])
+        with self.assertRaisesRegex(ValueError, "file to replace it with"):
+            replace_project_file(self.project, path, self.root)
+        copy = self.project.root / path
+        self.assertEqual(replace_project_file(self.project, path, copy), path)
+        self.assertEqual(copy.read_text("utf-8"), "# Original\n")
+
+    def test_the_inventory_ends_at_its_limit(self) -> None:
+        """A very large project gives a shorter list, not an error."""
+
+        outputs = self.project.root / "outputs"
+        for number in range(6):
+            (outputs / f"report-{number}.md").write_text("x")
+        try:
+            (outputs / "link.md").symlink_to(self.original)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        complete = list_project_files(self.project)
+        self.assertNotIn("outputs/link.md", complete)
+        for limit in (3, len(complete) - 1, len(complete)):
+            with self.subTest(limit=limit), patch(
+                "kilin.project_files._INVENTORY_LIMIT", limit,
+            ):
+                files = list_project_files(self.project)
+                self.assertEqual(len(files), limit)
+                self.assertLessEqual(set(files), set(complete))
 
 
 if __name__ == "__main__":

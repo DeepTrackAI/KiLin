@@ -5,8 +5,9 @@ estimate the work. When the tool's confirmation policy asks for it, the
 plan is offered to the caller, who chooses to continue, run a quick
 non-exhaustive version, or cancel. Callers without a confirmation callback
 (notebooks, scripts) run the full plan. Tools that need one choice from the
-user (which paper, save a list or show it) ask through ``ask_choice``;
-without a choice callback they receive None and use their best guess.
+user (which paper, save a list or show it) ask through ``ask_choice``.
+Without a choice callback they receive None and do not guess: the answer
+says what the question has to name, or shows the list in the chat.
 
 Every plan, question, and answer is traced, so a conversation trace shows
 what the user was offered and what they chose. Durations are rough
@@ -33,6 +34,11 @@ Key Features
 - **Questions**
 
     Ask the user to pick one of a few options, shown as buttons.
+
+- **Parts and time**
+
+    Divide the items into parts that fit one model call, and estimate how
+    long the calls take.
 
 Module Structure
 ----------------
@@ -79,6 +85,18 @@ Module Structure
 
     Ask the user to pick one option, tracing the question and answer.
 
+- ``pack``
+
+    Divide items into parts of about a number of tokens.
+
+- ``ModelSpeed`` and ``read_speed``
+
+    The expected time of model calls, from the estimates of a tool.
+
+- ``number_of`` and ``all_of``
+
+    Words for one and for several in a plan or a progress message.
+
 Examples
 --------
 >>> from kilin.tools._shared.planning import (
@@ -102,12 +120,13 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Final, Literal, TypeAlias
+from typing import TYPE_CHECKING, Final, Literal, TypeAlias, TypeVar
 from uuid import uuid4
 
 if TYPE_CHECKING:
+    from kilin.tools._defaults import DefaultValues
     from kilin.tools._contract import ToolContext
     from kilin.trace_logging import TraceSink
 
@@ -121,12 +140,19 @@ __all__ = [
     "PLAN_CHOICE_CONTINUE",
     "PLAN_CHOICE_QUICK",
     "ConfirmationPolicy",
+    "ModelSpeed",
     "PlanChoice",
     "ToolPlan",
+    "all_of",
     "ask_choice",
     "confirm_plan",
     "needs_confirmation",
+    "number_of",
+    "pack",
+    "read_speed",
 ]
+
+_Item = TypeVar("_Item")
 
 # When a tool that calls the model asks the user before running: always,
 # only when its plan has more batches than the tool's ``large_batches``,
@@ -191,9 +217,9 @@ class ToolPlan:
         One line under ``quick_label`` saying what it covers (for example
         "6 passages mention “XYZ”"). Defaults to ``""``.
     operation: str, optional
-        ``"model"`` for the existing model-call plan or ``"network"``
-        for explicitly approved bibliographic requests. Defaults to
-        ``"model"`` and is omitted from serialized ordinary plans.
+        What the user decides on: ``"model"`` for calls of the model, or
+        ``"network"`` for bibliographic requests over the internet.
+        Defaults to ``"model"``, which ``to_dict()`` leaves out.
 
     """
 
@@ -226,6 +252,47 @@ class ToolPlan:
         if self.operation == "model":
             data.pop("operation")
         return data
+
+
+def number_of(number: int, noun: str) -> str:
+    """Write a number with its noun in a plan or a progress message.
+
+    Parameters
+    ----------
+    number: int
+        The number.
+    noun: str
+        The noun for one, whose plural ends in "s".
+
+    Returns
+    -------
+    str
+        "1 indexed file" or "3 indexed files".
+
+    """
+
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def all_of(number: int, noun: str) -> str:
+    """Name everything of a kind in a plan.
+
+    Parameters
+    ----------
+    number: int
+        How many there are.
+    noun: str
+        The noun for one, whose plural ends in "s".
+
+    Returns
+    -------
+    str
+        "the only indexed file" or "all 3 indexed files".
+
+    """
+
+    return (f"the only {noun}" if number == 1
+            else f"all {number_of(number, noun)}")
 
 
 def needs_confirmation(
@@ -391,10 +458,11 @@ def _record_choice(
         Prompt shown to the caller.
     options: tuple[str, ...]
         Ordered option labels shown to the caller.
-    choose: Callable | None
-        Existing user-choice callback, or None for automatic behavior.
+    choose: Callable[[str, tuple[str, ...]], int | None] | None
+        Asks the user, as ``ToolContext.choose``; None when nobody can be
+        asked.
     notify: Callable[[], None]
-        Existing presentation callback invoked before the choice.
+        Shows the question before the user is asked.
     trace: TraceSink
         Owning conversation trace.
     turn_id: str | None
@@ -457,3 +525,111 @@ def _record_choice(
         turn_id=turn_id,
     )
     return index
+
+
+def pack(
+    items: Iterable[_Item], tokens: Callable[[_Item], int], limit: int,
+) -> list[list[_Item]]:
+    """Divide items into parts of about a number of tokens.
+
+    Parameters
+    ----------
+    items: Iterable[object]
+        The items, which stay in their order.
+    tokens: Callable[[object], int]
+        Estimated tokens of an item.
+    limit: int
+        Most tokens of a part. An item that is larger gets a part of its
+        own.
+
+    Returns
+    -------
+    list[list[object]]
+        The parts, none of them empty.
+
+    """
+
+    parts: list[list[_Item]] = []
+    used = 0
+    for item in items:
+        size = tokens(item)
+        if parts and used + size <= limit:
+            parts[-1].append(item)
+            used += size
+        else:
+            parts.append([item])
+            used = size
+    return parts
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSpeed:
+    """How fast a model works, for the time that a plan expects.
+
+    The packaged values are those of an 8B model in 4 bits on Apple silicon.
+    A larger model is slower, so a plan says "about".
+
+    Attributes
+    ----------
+    call_seconds: float
+        Time that every call takes, whatever its size.
+    prompt_tokens: float
+        Tokens of a prompt that are read in a second.
+    reply_tokens: float
+        Tokens of a reply that are written in a second.
+
+    """
+
+    call_seconds: float
+    prompt_tokens: float
+    reply_tokens: float
+
+    def seconds(
+        self, prompt: float, reply: float = 0, *, calls: int = 1,
+    ) -> float:
+        """Return the expected time of model calls.
+
+        Parameters
+        ----------
+        prompt: float
+            Tokens of their prompts together.
+        reply: float, optional
+            Tokens of their replies together. Defaults to 0.
+        calls: int, optional
+            Number of calls. Defaults to 1.
+
+        Returns
+        -------
+        float
+            Seconds, for a plan and never as a limit.
+
+        """
+
+        return (
+            calls * self.call_seconds
+            + prompt / self.prompt_tokens
+            + reply / self.reply_tokens
+        )
+
+
+def read_speed(estimates: DefaultValues) -> ModelSpeed:
+    """Read the speed from the section ``ESTIMATES`` of a tool's defaults.
+
+    Parameters
+    ----------
+    estimates: DefaultValues
+        The section, with ``CALL_SECONDS``, ``PROMPT_TOKENS_PER_SECOND`` and
+        ``REPLY_TOKENS_PER_SECOND``.
+
+    Returns
+    -------
+    ModelSpeed
+        The speed.
+
+    """
+
+    return ModelSpeed(
+        estimates.number("CALL_SECONDS", 0, 1e9),
+        estimates.number("PROMPT_TOKENS_PER_SECOND", 0.001, 1e9),
+        estimates.number("REPLY_TOKENS_PER_SECOND", 0.001, 1e9),
+    )

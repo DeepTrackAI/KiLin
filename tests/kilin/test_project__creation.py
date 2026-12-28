@@ -18,9 +18,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
+from kilin import project
 import kilin
 from kilin.atomic_writes import atomic_create_text
-from kilin._project_creation import claim_workspace
+from kilin._project_creation import claim_workspace, check_available
 from kilin.project import default_project_profile
 
 
@@ -315,6 +316,14 @@ class TestExclusiveProjectCreation(unittest.TestCase):
                     kilin.prepare_sources_workspace([], "code", path)
         self.assertEqual(self.snapshot(project.root), before)
 
+    def test_junction_creation_destination_is_not_used(self):
+        self.destination.mkdir()
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == self.destination):
+            with self.assertRaises(kilin.WorkspaceOccupiedError):
+                self.create()
+        self.assertEqual(list(self.destination.iterdir()), [])
+
     def test_empty_project_import_is_explicit_and_preserves_settings(self):
         """Separate creation, read-only opening, and explicit importing."""
         project = kilin.prepare_sources_workspace(
@@ -520,6 +529,107 @@ print(json.dumps(result), flush=True)
         self.assertEqual(len({r["root"] for r in results}), 4)
         for result in results:
             self.assertTrue((Path(result["root"]) / "profile.ini").is_file())
+
+    def test_invalid_settings_and_callbacks_create_nothing(self):
+        """Check what was given before the destination is claimed."""
+
+        for call, error, message in (
+            (lambda: self.create(settings={"colour": "red"}),
+             ValueError, "Unknown project setting: colour"),
+            (lambda: self.create(on_organization="print"),
+             TypeError, "on_organization"),
+            (lambda: kilin.prepare_project_workspace(
+                self.root, "code", "  "), ValueError, "parent folder"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(error, message):
+                    call()
+        with patch.object(project, "project_type_catalog", return_value={}):
+            with self.assertRaisesRegex(ValueError, "creation identity"):
+                self.create()
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_open_refuses_unfinished_and_damaged_workspaces(self):
+        """A project is complete, and its folders are folders."""
+
+        root = self.create().root
+        marker = root / ".kilin-creating"
+        marker.write_text("pid=1\ncreated=1\n", encoding="ascii")
+        with self.assertRaisesRegex(kilin.WorkspaceOccupiedError,
+                                    "incomplete"):
+            kilin.open_project(root)
+        marker.unlink()
+        (root / "logs").rmdir()
+        (root / "logs").write_text("not a folder", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "must be a directory"):
+            kilin.open_project(root)
+
+    def test_rollback_removes_only_what_was_noted(self):
+        """Keep files of others, and the folders that contain them."""
+
+        root = self.root / "new"
+        journal = project._InitializationJournal(root)
+        journal.note(root / "logs" / "traces")
+        journal.note(self.root / "outside")
+        (root / "logs" / "traces").mkdir(parents=True)
+        (root / "logs" / "mine.txt").write_text("mine", encoding="utf-8")
+        journal.rollback()
+        self.assertFalse((root / "logs" / "traces").exists())
+        self.assertEqual((root / "logs" / "mine.txt").read_text(), "mine")
+        (root / "logs" / "mine.txt").unlink()
+        journal.rollback()
+        self.assertFalse(root.exists())
+
+    def test_a_claim_looks_again_before_it_counts(self):
+        """Files that appear between two checks belong to somebody else."""
+
+        opened = os.open
+
+        for name, content, error in (
+            (".kilin-creating", "pid=1\ncreated=1\n",
+             kilin.WorkspaceOccupiedError),
+            ("profile.ini", "[project]\n", kilin.ProjectAlreadyExistsError),
+            ("notes.txt", "mine", kilin.WorkspaceOccupiedError),
+        ):
+            def first(path, *args, **kwargs):
+                if Path(path).name == ".kilin-creating":
+                    (self.destination / name).write_text(content)
+                return opened(path, *args, **kwargs)
+
+            with self.subTest(name=name):
+                with patch("kilin._project_creation.os.open", first):
+                    with self.assertRaises(error):
+                        with claim_workspace(self.destination):
+                            self.fail("The folder must not be claimed.")
+                self.assertEqual(
+                    [path.name for path in self.destination.iterdir()],
+                    [name],
+                )
+                (self.destination / name).unlink()
+                self.destination.rmdir()
+
+    @unittest.skipIf(os.name == "nt", "Windows deletes no open file")
+    def test_a_lost_marker_does_not_hide_the_result(self):
+        """The folder stays usable if somebody deletes the marker."""
+
+        with claim_workspace(self.destination) as root:
+            (root / ".kilin-creating").unlink()
+            (root / "notes.txt").write_text("mine", encoding="utf-8")
+        self.assertEqual([path.name for path in root.iterdir()],
+                         ["notes.txt"])
+
+    def test_a_link_is_no_empty_folder(self):
+        """Check the destination itself, not what it points to."""
+
+        empty = self.root / "empty"
+        empty.mkdir()
+        try:
+            self.destination.symlink_to(empty, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        with self.assertRaisesRegex(kilin.WorkspaceOccupiedError,
+                                    "must not be a link"):
+            check_available(self.destination)
 
 
 if __name__ == "__main__":

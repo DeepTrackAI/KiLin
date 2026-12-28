@@ -127,8 +127,6 @@ def _packaged_defaults() -> dict[str, object]:
         ) from error
     if not isinstance(data, dict):
         raise ValueError("kilin_defaults.json must contain a JSON object.")
-    if any(not isinstance(key, str) for key in data):
-        raise ValueError("Default section names must be strings.")
     return data
 
 
@@ -148,7 +146,7 @@ def load_defaults_section(name: str) -> dict[str, object]:
     Raises
     ------
     ValueError
-        If the section is missing, not an object, or contains invalid keys.
+        If the section is missing or no object.
 
     """
 
@@ -158,8 +156,6 @@ def load_defaults_section(name: str) -> dict[str, object]:
         raise ValueError(
             f"kilin_defaults.json requires an object section {name!r}."
         )
-    if any(not isinstance(key, str) for key in section):
-        raise ValueError(f"{name} setting names must be strings.")
     return deepcopy(section)
 
 

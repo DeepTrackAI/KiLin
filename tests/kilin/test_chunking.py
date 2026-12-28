@@ -4,8 +4,8 @@ The tests exercise the public chunking interface with deterministic token
 counters. They check exact text, token limits, line boundaries, overlap,
 provenance, identifiers, progress callbacks, and failure behavior.
 
-Regressions verify that incomplete child coverage cannot lose substantive
-text and that distinct provenance fields produce distinct identifiers.
+Children that do not cover their parent never lose text, and different
+sources, sections or lines always give different identifiers.
 
 """
 
@@ -22,6 +22,7 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.chunking import Chunk, chunk_source_units
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources.sources import SourceUnit
 
 
@@ -212,6 +213,30 @@ class TestChunkContract(unittest.TestCase):
         )
         for chunk in one:
             self.assertRegex(chunk.identifier, r"\A[0-9a-f]{16}\Z")
+
+    def test_identifiers_of_earlier_versions_stay_valid(self) -> None:
+        """The same passage always gets the same identifier.
+
+        With other identifiers, every saved index would be out of date, and
+        every project would have to be prepared again.
+
+        """
+
+        section = make_unit(
+            "\u00dcber \u03b4\n", path="docs/a b.md", start_line=3, end_line=4,
+            kind="markdown_section", symbol=None, section="R\u00e4ume", cell=2,
+        )
+        page = replace(
+            make_unit("text", path="p.pdf", kind="pdf_page", symbol=None,
+                      section="Page 2"),
+            pdf_extraction=PdfPageExtraction(2, "native"),
+        )
+        self.assertEqual(
+            [chunk.identifier for chunk in chunk_source_units(
+                [section, page], count_tokens=len
+            )],
+            ["723023281cfbc61c", "1894d3859319b9ed"],
+        )
 
     def test_identifiers_include_text_and_provenance(self) -> None:
         """Changing any identity field produces a different identifier."""
@@ -463,6 +488,17 @@ class TestCharacterSplitting(unittest.TestCase):
             [c.identifier for c in repeated],
         )
 
+    def test_blank_parts_of_a_long_line_are_omitted(self) -> None:
+        """A run of spaces longer than a chunk gives no empty passage."""
+
+        chunks = chunk_source_units(
+            [make_unit("ab" + " " * 8 + "cd")], count_tokens=len,
+            target_tokens=3, max_tokens=3, overlap_tokens=0,
+        )
+        self.assertEqual(
+            [chunk.text for chunk in chunks], ["ab ", " cd"]
+        )
+
     def test_unicode_line_split_at_character_boundaries(self) -> None:
         """Character budgets split Unicode without breaking characters."""
 
@@ -480,10 +516,9 @@ class TestCharacterSplitting(unittest.TestCase):
         """Unsplittable oversized characters produce an explicit error."""
 
         unit = make_unit("abc")
-        counter = lambda text: 2 if text else 0
         with self.assertRaisesRegex(ValueError, "one character"):
             chunk_source_units(
-                [unit], count_tokens=counter,
+                [unit], count_tokens=lambda text: 2 if text else 0,
                 target_tokens=1, max_tokens=1, overlap_tokens=0,
             )
 

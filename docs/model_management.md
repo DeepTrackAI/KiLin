@@ -57,10 +57,9 @@ of deterministic output across hardware or backends.
 **Backend policy belongs to the project profile** once a project has been
 created. GUI launch arguments controlling dependency preparation do not
 override the saved project's backend. `gui/model_settings.py` maintains
-per-backend effort levels; PyTorch currently uses a single chat-model
-session and does not implement MLX-style runtime effort-level model
-switching in the answering path. Do not assume two model families offer
-identical streaming or thinking controls.
+per-backend effort levels; PyTorch uses a single chat-model session, without
+the switching between the models of MLX effort levels while answering. Do not
+assume two model families offer identical streaming or thinking controls.
 
 ## Model identity, caching and network behavior
 
@@ -134,15 +133,12 @@ or *Unknown*, with the saved request and a reminder that actual output
 may differ. The Answers checkbox remains a project-wide request, not a
 verified mode or a guarantee; switching models never overwrites it.
 
-The packaged MLX Instant preset uses `mlx-community/Qwen3-1.7B-4bit-DWQ`.
-Its published tokenizer template (revision
+The packaged MLX Instant preset uses `mlx-community/Qwen3-1.7B-4bit-DWQ`,
+because its published tokenizer template (revision
 `4062440d03a3125266530b744e2e0e1226dcd899`) includes the conditional empty
-thinking block for `enable_thinking=False`. The previous Instant preset,
-`Qwen/Qwen3-1.7B-MLX-4bit`, has a published template that ignores the
-switch. This comparison is a template inspection, not native inference
-validation. Existing saved effort levels and preferences are not migrated;
-users can download and select the replacement in the model settings.
-Cached model files are never edited by this change.
+thinking block for `enable_thinking=False`. The template of
+`Qwen/Qwen3-1.7B-MLX-4bit` ignores the switch. This compares the templates,
+not generated text. Effort levels that a user has saved keep their models.
 
 ## Independent LLM generation
 
@@ -192,15 +188,18 @@ output. A template-supplied thinking opener remains available through
 `prompt_opens_thinking`. Cancellation propagates explicitly rather than
 becoming a successful result. Token counts may be unavailable on interrupted
 backend paths; an unavailable value is not zero.
+`LLM.count_text_tokens(text)` counts the tokens of a text with the loaded
+tokenizer, without inference. For a generated text this is an estimate, not
+the exact number of the original token IDs.
 
-The current core settings are:
+The core settings are:
 
 | Parameter | Instance default | Meaning and validation |
 | --- | --- | --- |
 | `thinking` | `False` | Boolean request passed to a compatible chat template; it does not prove the model obeys that request. |
-| `temperature` | `0.0` | Finite nonnegative native sampler temperature; zero requests non-sampling decoding. |
+| `temperature` | `0.0` | Finite nonnegative native temperature. At zero, the model always takes the most probable token. |
 | `max_new_tokens` | `None` | Auto: remaining context after prompt tokenization. A positive non-Boolean integer sets an explicit output cap. |
-| `block_unrequested_cjk` | `True` | Existing best-effort suppression of unsolicited CJK output, described below. |
+| `block_unrequested_cjk` | `True` | [Best-effort suppression](#best-effort-suppression-of-unsolicited-cjk-output) of unsolicited CJK output. |
 
 These defaults are the low-level Python defaults, not a project's saved
 generation settings. `GenericLLM.parameter_schema()` describes these fields
@@ -231,7 +230,7 @@ constraints (for example, a known MLX vocabulary size bounds top-k).
 | `presence_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the presence penalty. |
 | `frequency_penalty` | `0.0` | Unsupported | Finite signed additive penalty per token occurrence in the context. |
 | `frequency_context_size` | `20` | Unsupported | Positive integer, recent tokens considered for the frequency penalty. |
-| `seed` | `None` | `None` | Optional nonnegative integer up to 2^63 - 1; None uses ordinary backend randomness. |
+| `seed` | `None` | `None` | Optional nonnegative integer up to 2^63 - 1; None uses ordinary backend randomness. The turns of a project always supply one: see [Seeds of projects and turns](#seeds-of-projects-and-turns). |
 
 These are native controls, not a guarantee of identical distributions across
 backends. In particular, filter order and penalty history differ. The MLX
@@ -265,7 +264,7 @@ result = llm.generate(
     [{"role": "user", "content": "Give one Brownian-motion example."}],
     settings={"temperature": 0.6, "seed": 42},
 )
-print(llm.sampling_defaults)             # Backend + native recommendations.
+print(dict(llm.descriptor.native_recommendations))  # In the model's files.
 print(llm.settings.to_dict())            # Sparse explicit overrides + core.
 print(result.requested_settings.to_dict())
 print(result.resolved_settings.to_dict())
@@ -313,6 +312,80 @@ than promising thread-safe tokenizer, detokenizer, backend, or RNG behavior.
 Closing the LLM releases its runtime references and requests backend cleanup;
 it does not close caller-owned trace sinks or delete cached model files.
 
+### Seeds of projects and turns
+
+Above temperature zero, the backend draws each token at random. In a project,
+the seed of this drawing is never left to chance: every turn has one seed, and
+it decides every random choice of the turn. It is saved with the answer as
+`parameters.seed`. Asking the same question again with that seed repeats the
+answer, as long as the model reads the same: the chat before the question, the
+sources and the settings must not have changed. Where the
+[conversation memory](conversation_memory.md) is on, it must not have changed
+either. It also finds later messages and those of other chats, so the same
+question can get another answer some time later.
+
+The seed of a turn is the first of these that exists:
+
+1. **Set for the turn:** `RAGSession.ask(..., seed=...)`, or **Seed, next
+   question** in the menu of the question box. It counts for that question
+   only. A replay hands over the seed that was saved with the original answer.
+2. **Set for the model:** `seed` in the project's
+   [model settings](#model-profiles-and-project-overrides), for the thinking
+   mode of the answer. Every turn then starts from the same seed.
+3. **Calculated:** the first 32 bits of the SHA-256 hash of
+   `project seed/chat number/turn number`, such as `42/1/1`. Every project gets
+   a random [seed of its own](project_workspaces.md#the-projects-seed) when it
+   is created, and every chat a
+   [number](conversation_ownership.md#registration-fields). The turn number is
+   the position of the question in the chat, from 1. File names, times and
+   random identifiers have no part in it.
+4. **Drawn at random:** only in a project from an earlier version that was not
+   given a seed. The desktop app gives it one with its next question.
+
+It is settled once, after the question was routed, and `turn.seed.resolved`
+records it with its origin. After that only the seed itself counts, whatever
+it came from.
+
+A turn can sample several calls, for example in a tool. The first one uses the
+turn's seed and each further one the next number; the same seed for all of
+them would make their choices alike. `parameters.sampled_calls` is their
+number. Calls at temperature zero (routing, checks, most tool calls that read
+documents) use no seed and are not counted. A call that brings its own `seed`
+keeps it.
+
+A tool can also choose something at random without a model, such as the example
+questions of `assistant_guide`. It draws from `ToolContext.rng`, a generator
+that starts from the turn's seed, and `parameters.random_choices` tells whether
+it did. An empty chat shows other suggestions each time, without a seed.
+
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
+new turn with the next number, so it gets another calculated seed. A seed that
+is set for the model is left out then, because it would repeat the answer.
+
+For example, in the first chat of a project with the seed 42:
+
+```text
+                         project/chat/turn    seed of the turn
+
+question 1                    42/1/1   ──►   4272641287 ─┬─ first sampled call
+                                                         ├─ second one: + 1
+                                                         └─ choices of a tool
+question 2                    42/1/2   ──►    364848741
+question 2, regenerated       42/1/3   ──►   4273736760
+```
+
+A stopped or failed question saves no turn. Asked again, it is still the same
+turn of the chat and gets the same seed. In the app, a seed that was typed for
+it returns to its field together with the question.
+
+The answer's details in the app show the seed only if it had an effect: a call
+was sampled, or a tool chose at random. Seeds that KíLín draws or calculates
+have at most ten digits; every value up to 2^63 - 1 can be set.
+
+A seed is no guarantee across devices, versions of the backend or revisions of
+the model: the same seed selects the same random numbers, but the
+probabilities they are applied to can differ slightly.
+
 ## Chat generation lifecycle
 
 `ChatSession(llm, *, system_prompt, trace)` borrows an existing LLM and creates
@@ -336,7 +409,7 @@ finally:
     llm.close()  # The owner closes it after all borrowers are finished.
 ```
 
-`reply()` remains a text convenience API. It passes the session's history and
+`reply()` returns the text only. It passes the session's history and
 the new message to the LLM and commits a nonblank reply to that history.
 Per-call `thinking` and `temperature` overrides do not mutate saved session
 settings. Omitting `max_new_tokens` inherits the session setting; explicitly
@@ -344,16 +417,16 @@ passing `None` requests Auto for that reply. Both prompt rendering and
 tokenization receive the resolved thinking request. This does not guarantee
 control over an unsupported template.
 
-Final output tracing follows history commitment for returned results,
-preserving the existing failure boundary: a final trace failure may raise
-after the messages have been retained. A terminal observation is also
-recorded when native generation, validation, or a caller callback raises.
-Raw decoded text, normalized reply, available native IDs and token usage
-remain separate from committed history. Torch accounts for returned tokens
-even on Stop; MLX retains its yielded fragments and IDs. RAG separately
+Final output tracing follows history commitment for returned results: a final
+trace failure may raise after the messages have been retained. A terminal
+observation is also recorded when native generation, validation, or a caller
+callback raises. Raw decoded text, normalized reply, available native IDs and
+token usage remain separate from committed history. Torch accounts for returned
+tokens even on Stop; MLX retains its yielded fragments and IDs. RAG separately
 validates completion and restores its committed history when an answer is
-incomplete or cancelled. See [trace recording](trace_recording.md#model-call-observations-and-outcomes)
-for exact outcome and partial-coverage semantics.
+incomplete or cancelled. See
+[trace recording](trace_recording.md#model-call-observations-and-outcomes) for
+exact outcome and partial-coverage semantics.
 
 RAG passes an explicit intent override through this interface; see
 [Per-intent thinking policy](configuration.md#per-intent-thinking-policy).
@@ -392,12 +465,12 @@ borrowed LLM; `restore_history()` replaces messages with validated records.
 Closing a borrowing chat wrapper does not close its LLM. The caller that
 created the LLM closes it after all borrowers have finished.
 
-**Streaming distinction:** MLX supports tokenwise incremental callbacks.
-The current PyTorch path is blocking, so its first delivered text is not an
-independent backend first-token timestamp. The GUI can further reveal a
+**Streaming distinction:** MLX supports tokenwise incremental callbacks. The
+PyTorch path delivers the complete text at once, so its first delivered text
+says nothing about the time of the first token. The GUI can further reveal a
 completed answer over time as a presentation effect; do not treat that as
-evidence of live model token generation. See [Performance](performance.md)
-for which timings can actually be measured.
+evidence of live model token generation. See [Performance](performance.md) for
+which timings can actually be measured.
 
 ### Best-effort suppression of unsolicited CJK output
 
@@ -520,6 +593,12 @@ cards. The adapter calls `LLM.generate()` with explicit messages and applies
 the established completion validation without creating conversation history.
 Its optional `llm_factory` injection follows the same ownership contract.
 
+Above temperature zero (the default is zero), every card is sampled with the
+[project's seed](project_workspaces.md#the-projects-seed). The same file then
+gives the same card again, whatever other cards are generated. A new project
+seed counts for the cards that are generated afterwards; it does not make saved
+cards outdated.
+
 The project-wide `allow_download` setting is passed to this generator;
 source-card settings do not grant permission to download additional models.
 The scientific-paper kind uses the configured input-token budget for
@@ -568,8 +647,10 @@ support.
 
 ### Regression coverage
 
-Relevant suites cover `runtime`, `huggingface`, `chat`, `embeddings`, `rag`,
-`model_defaults` and GUI model settings/catalogs. Test substitutes cannot
+The tests of `LLM` are in `tests/kilin/llm/`, with a file for each module. Those
+of the modules around it are named after them: `runtime`, `huggingface`, `chat`,
+`embeddings`, `rag`, `model_defaults` and the model settings and catalog of the
+app. Test substitutes cannot
 prove that native MLX and PyTorch models load or produce equivalent results.
 Real model trials should record exact model revision, device, backend,
 profile and tracing state. Performance and backend compatibility must be
@@ -587,22 +668,24 @@ chat-template probe establishes whether the thinking switch changes the
 prompt, not whether the generated answer contains reasoning. Uncertain
 capabilities remain unknown.
 
-Ordinary answers resolve sampling from backend defaults, model-native
-metadata, family profiles, exact-model profiles, explicit LLM instance
-settings, saved project overrides, and explicit call overrides, in that
-order. The Qwen family sampling profiles use documented mode-specific
+The profiles have their place in the
+[order of the sampling settings](#native-sampling-settings): after what the
+model's own files recommend, and before everything that is set by hand. The
+Qwen family sampling profiles use documented mode-specific
 recommendations from the [Qwen3](https://huggingface.co/Qwen/Qwen3-8B) and
 [Qwen3.8](https://huggingface.co/Qwen/Qwen3.8-27B) model cards. Profiles do
 not replace project temperature, thinking, or token allowance. Published
 native temperatures are advisory descriptor metadata only. Unknown
 thinking capability does not activate a mode-specific recommendation.
-Independent internal calls retain their previous native policies.
+Independent internal calls leave the profiles out.
 
 Project `profile.ini` stores `temperature` for nonthinking answers and
 `thinking_temperature` for thinking answers. Both use the standard 0–2
-scale and currently map identically to native temperatures. Thinking
+scale, which is that of the native temperatures. Thinking
 starts off, thinking temperature starts at 1.0, and the shared output
-allowance defaults to Auto. Historical turns never replace current project
+allowance defaults to Auto. The project's `seed` is not a sampling setting of
+the calls itself; [the seeds of the turns](#seeds-of-projects-and-turns) are
+calculated from it. Historical turns never replace current project
 preferences on reopen. A fixed-mode model selects its supported mode;
 unknown capability uses the requested preference.
 
@@ -628,11 +711,12 @@ kilin.write_llm_overrides(project.root, model_id, "mlx", True, {})
 
 Trace snapshots record the standard temperature, the applied native
 value, effective sampling mode, saved override keys and parameter origins.
-The standalone LLM API continues to accept native temperatures. Use
+The standalone LLM API accepts native temperatures. Use
 `ChatSession.reply(..., native_temperature=...)` for an explicit native
 call override, mutually exclusive with its standard `temperature` argument
 in project-bound conversations. Pass `sampling={"top_p": 0.9}` to override
 advanced native values for a single conversation call.
+
 The Settings → Models panel exposes these settings using the same semantic
 parameter schema and native/profile default resolver used during inference.
 Select an answer model, backend and thinking mode independently of the
@@ -673,31 +757,58 @@ reconstruct settings that were not recorded. Large integers that cannot be
 represented exactly in JavaScript are referred to the trace rather than
 rounded.
 
-
 ## Repetition detection
 
-`detect_repetition_thinking` (default true) and
-`detect_repetition_answer` (default false) are Boolean LLM controls, not
-native sampling penalties. Configure them in Settings → Models or through
-explicit instance/call overrides. Independent internal calls disable both
-unless explicitly requested. Neither native generation metadata nor
-sampling temperature activates or deactivates the detector.
+`detect_repetition_thinking` and `detect_repetition_answer` (both default
+true) are Boolean LLM controls, not native sampling penalties. Configure them
+in Settings → Models or through explicit instance/call overrides. Neither
+native generation metadata nor sampling temperature activates or deactivates
+the detector. The default depends on the kind of call:
 
-The shared initial `LLM.repetition_policy` checks a 512-token rolling window
-within each phase every 64 tokens. It computes the fraction of window tokens
-covered by 3-, 8- or 16-token sequences occurring at least 4, 3 or
-2 times, respectively. Three successive windows with a maximum density of
-at least 0.65 trigger termination (earliest 640 phase tokens). These are
-conservative initial heuristics, not empirically calibrated model profiles.
-The window and counters are reset at each delimiter; each LLM class may
-specialize the policy. Only generated tokens enter the detector.
+| Call | Thinking | Answer |
+| --- | --- | --- |
+| Direct answer: `ChatSession.reply`, `LLM.generate` | On | On |
+| Side call of a conversation, such as a tool's own request: `ChatSession.generate` | On | Off |
+| Independent internal call, such as the router: `inherit_sampling=False` | Off | Off |
 
-Default thinking-only detection requires reliable dedicated `<think>` and
-`</think>` added-token IDs and either an observed opener in generated tokens
-or a rendered prompt ending with an opener. Unknown phase formats are not
-silently inferred from the requested mode. Explicit answer detection also
-monitors unclassified output, so use it cautiously for tables, code or
-structured data. No arbitrary semantic repetition can be guaranteed to be
+A tool checks its own replies, and it may ask for repetitive ones, such as
+notes or table rows. An explicit value, true or false, applies to direct
+answers and tool calls alike.
+
+The shared `LLM.repetition_policy` checks a 512-token rolling window within
+each phase every 64 tokens. It computes the fraction of window tokens covered
+by token sequences that occur repeatedly. Generation stops when this fraction
+reaches the threshold of the phase in three successive windows (earliest 640
+phase tokens):
+
+| Phase | Sequences that count | Threshold |
+| --- | --- | --- |
+| Thinking (`patterns`, `density`) | 3, 8 or 16 tokens, at least 4, 3 or 2 times | 0.65 |
+| Outside identifiable thinking (`answer_patterns`, `answer_density`) | 16 tokens, at least twice | 0.9 |
+
+A complete answer can repeat its wording on purpose. Tables, JSON and numbered
+lines share short sequences, so outside thinking only whole passages count.
+The values were chosen on outputs of the Qwen models behind the five MLX
+effort levels. Stopped with the evidence of each phase:
+
+| Outputs | As thinking | As an answer |
+| --- | --- | --- |
+| 1,983 calls of the system tests, one of them a loop | The loop, a table, and 80 numbered lines that were asked for | The loop |
+| 132 answers to long writing questions, seven of them loops | 7 loops, 8 finished answers | 6 loops, 5 finished answers |
+| 20 synthetic tables, number lists, JSON, code and similar texts | 12 | None |
+
+The five finished answers give the same sentence, or the same list of almost
+all passages, for item after item. The missed loop describes the 48 passages
+one by one in changing words. A loop of very short numbered lines is missed as
+well. The values for thinking are initial heuristics. None of them is a model
+profile; each LLM class may specialize the policy. The window and counters are
+reset at each delimiter, and only generated tokens enter the detector.
+
+Thinking detection requires reliable dedicated `<think>` and `</think>`
+added-token IDs and either an observed opener in generated tokens or a
+rendered prompt ending with an opener. Unknown phase formats are not silently
+inferred from the requested mode. Answer detection also monitors output whose
+phase is unknown. No arbitrary semantic repetition can be guaranteed to be
 detected. A Torch call decoding multiple sequences disables the detector.
 
 `GenerationResult.repetition` and the output trace report the observed
@@ -713,11 +824,6 @@ parameter adjustment, or extra model inference is triggered.
 [Configuration](configuration.md),
 [Retrieval pipeline](retrieval_pipeline.md),
 [Answering pipeline](answering_pipeline.md),
-[GUI architecture](gui_architecture.md).
-
-
-For explicit, researcher-initiated comparisons of generation configurations,
-see [independent generation sweeps](system_testing.md#independent-generation-sweeps).
-`LLM.count_text_tokens(text)` uses the loaded tokenizer to count re-encoded
-text without inference. This best-effort estimate must not be interpreted as
-an exact count of the original generated token IDs.
+[GUI architecture](gui_architecture.md),
+[Independent generation sweeps](system_testing.md#independent-generation-sweeps)
+to compare the settings of the generation.

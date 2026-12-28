@@ -18,12 +18,16 @@ Key Features
 
 Module Structure
 ----------------
-- Manifest records and snapshots expose saved and active organization.
+- ``SourceManifestSnapshot`` is the saved state, and
+  ``SourceManifestInspection`` adds which sources are there now.
 - ``RoleEdit``, ``RelationEdit`` and ``ResolveSourceEdit`` describe edits.
 - ``initialize_source_manifest`` establishes accepted settings.
 - ``read_source_manifest`` and ``inspect_source_manifest`` do not write.
-- ``preview_source_manifest`` and ``apply_source_manifest`` edit one batch.
-- ``refresh_source_manifest`` reconciles an actual source-operation outcome.
+- ``preview_source_manifest`` and ``apply_source_manifest`` edit one batch,
+  with ``SourceManifestPreview`` and ``SourceManifestResult``.
+- ``refresh_source_manifest`` reconciles an actual source-operation outcome,
+  reported as ``SourceLifecycleResult``.
+- ``SourceManifestConflict``: another writer, or a preview that is stale.
 
 Examples
 --------
@@ -50,6 +54,8 @@ import stat
 from typing import Iterator, Literal, TypeAlias
 import warnings
 
+from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin._source_discovery import (
     DiscoveryDiagnostic, SourceDiscovery, detector_versions,
     reconcile_discovery,
@@ -57,9 +63,9 @@ from kilin._source_discovery import (
 from kilin._source_manifest import (
     SOURCE_MANIFEST_FILE, SOURCE_ORGANIZATION_FORMAT, AcceptedOrganization,
     OrganizationIdentity, RelationKey, SourceManifest, SourceRelation,
-    SourceRole, SourceRoot, UnresolvedSource, _MAX_BYTES, _MAX_FILES,
-    _MAX_LINKS, active_relations, active_roles, canonical_path,
-    check_aliases, manifest_data, parse_manifest, relation_key,
+    SourceRole, UnresolvedSource, _MAX_BYTES, _MAX_FILES, _MAX_LINKS,
+    active_relations, active_roles, canonical_path, check_aliases,
+    manifest_data, parse_manifest, relation_key,
 )
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin.conversation_ownership import (
@@ -76,7 +82,7 @@ from kilin.trace_logging import TraceSink
 
 __all__ = [
     "SOURCE_MANIFEST_FILE", "SOURCE_ORGANIZATION_FORMAT",
-    "SourceRoot", "OrganizationIdentity", "AcceptedOrganization",
+    "OrganizationIdentity", "AcceptedOrganization",
     "SourceRole", "RelationKey", "SourceRelation", "UnresolvedSource",
     "SourceManifest", "SourceManifestSnapshot", "SourceManifestInspection",
     "SourceManifestPreview", "SourceManifestResult", "SourceManifestConflict",
@@ -93,7 +99,7 @@ _LIFECYCLE_EVENT = "source_organization.reconciled"
 
 
 class SourceManifestConflict(RuntimeError):
-    """A stale preview, competing writer, or changed source binding."""
+    """A stale preview, a competing writer, or a changed selection."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +127,6 @@ class SourceManifestInspection:
     ----------
     snapshot: SourceManifestSnapshot
         Saved state and exact-content identity.
-    source_root: SourceRoot
-        Validated canonical source-root binding.
     selected: tuple[str, ...]
         Authoritative scanner and managed-import selection.
     active_files: tuple[SourceRole, ...]
@@ -141,7 +145,6 @@ class SourceManifestInspection:
     """
 
     snapshot: SourceManifestSnapshot
-    source_root: SourceRoot
     selected: tuple[str, ...]
     active_files: tuple[SourceRole, ...]
     active_relations: tuple[SourceRelation, ...]
@@ -149,11 +152,6 @@ class SourceManifestInspection:
     inactive_files: tuple[SourceRole, ...]
     inactive_relations: tuple[SourceRelation, ...]
     retained_versions: tuple[str, ...] = ()
-
-    @property
-    def binding_matches(self) -> bool:
-        """Return whether the accepted root is still the configured root."""
-        return self.source_root == self.snapshot.manifest.source_root
 
     @property
     def current_files(self) -> tuple[SourceRole, ...]:
@@ -307,8 +305,8 @@ class SourceLifecycleResult:
     Attributes
     ----------
     inspection: SourceManifestInspection | None
-        Current resolved organization, when its canonical source binding can
-        be validated. Unsupported bindings are rejected without rebinding.
+        Current resolved organization, if the saved file and the folder of
+        the sources are valid.
     added_files: tuple[SourceRole, ...]
         Newly persisted default assignments in this batch.
     discovery: SourceDiscovery
@@ -330,29 +328,6 @@ class SourceLifecycleResult:
     trace_error: str | None = None
 
 
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON keys, including inside nested records.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered object members from the JSON decoder.
-
-    Returns
-    -------
-    dict
-        Object without duplicate keys.
-
-    """
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate source-manifest key {key!r}.")
-        result[key] = value
-    return result
-
-
 def _regular_entry(path: Path, *, missing: bool = False) -> None:
     """Reject linked, nonregular or multiply linked metadata entries.
 
@@ -362,6 +337,11 @@ def _regular_entry(path: Path, *, missing: bool = False) -> None:
         Root metadata or stable lock sidecar.
     missing: bool, optional
         Permit an absent entry, but never a dangling link.
+
+    Raises
+    ------
+    ValueError
+        If the entry is a link, has several names, or is no regular file.
 
     """
     try:
@@ -388,6 +368,13 @@ def _read_manifest_file(path: Path) -> SourceManifestSnapshot:
     SourceManifestSnapshot
         Validated saved state and original-byte digest.
 
+    Raises
+    ------
+    FileNotFoundError
+        If the project has no source manifest.
+    ValueError
+        If the file is unsafe, too large or not a valid manifest.
+
     """
     try:
         _regular_entry(path)
@@ -406,7 +393,7 @@ def _read_manifest_file(path: Path) -> SourceManifestSnapshot:
         raise ValueError("Semantic source manifest exceeds the size limit.")
     try:
         data = json.loads(content.decode("utf-8"),
-                          object_pairs_hook=_unique_keys)
+                          object_pairs_hook=unique_keys(path.name))
         manifest = parse_manifest(data)
     except (ValueError, TypeError, RecursionError) as error:
         raise ValueError(f"Invalid source manifest {path}: {error}") from error
@@ -426,6 +413,11 @@ def _serialize(manifest: SourceManifest) -> str:
     str
         Canonical UTF-8 JSON text ending in a newline.
 
+    Raises
+    ------
+    ValueError
+        If the state is invalid or exceeds the size limit.
+
     """
     data = manifest_data(manifest)
     parse_manifest(data)
@@ -434,6 +426,36 @@ def _serialize(manifest: SourceManifest) -> str:
     if len(text.encode("utf-8")) > _MAX_BYTES:
         raise ValueError("Semantic source manifest exceeds the size limit.")
     return text
+
+
+def _publish(
+    path: Path, manifest: SourceManifest, *, create: bool = False,
+) -> SourceManifestSnapshot:
+    """Write a manifest and return what a reader of the file would get.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        Canonical manifest path.
+    manifest: SourceManifest
+        State in the order of the file, as ``reconcile_discovery`` returns it.
+    create: bool, optional
+        Refuse to replace a file. Defaults to ``False``.
+
+    Returns
+    -------
+    SourceManifestSnapshot
+        The state with the checksum of its text.
+
+    """
+    text = _serialize(manifest)
+    if create:
+        atomic_create_text(path, text)
+    else:
+        atomic_write_text(path, text)
+    return SourceManifestSnapshot(
+        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    )
 
 
 def _current_project(project: QAProject) -> QAProject:
@@ -457,24 +479,6 @@ def _current_project(project: QAProject) -> QAProject:
     return current
 
 
-def _binding(project: QAProject) -> SourceRoot:
-    """Bind file identities after validating the canonical source directory.
-
-    Parameters
-    ----------
-    project: QAProject
-        Current or provisionally owned project.
-
-    Returns
-    -------
-    SourceRoot
-        Project-relative identity that survives moving the whole workspace.
-
-    """
-    validate_project_sources(project.root, project.source)
-    return SourceRoot("project", "sources")
-
-
 def _selected(project: QAProject) -> tuple[str, ...]:
     """Resolve the selected inventory without extracting source documents.
 
@@ -487,6 +491,12 @@ def _selected(project: QAProject) -> tuple[str, ...]:
     -------
     tuple[str, ...]
         Safe selected paths, including recorded explicit imports and versions.
+
+    Raises
+    ------
+    ValueError
+        If the scan is incomplete, or a selected path is repeated, linked,
+        unsafe or missing.
 
     """
     from kilin.workspace import include_explicit_imports
@@ -513,7 +523,7 @@ def _selected(project: QAProject) -> tuple[str, ...]:
         current = root
         for part in name.split("/"):
             current = current / part
-            if current.is_symlink() or current.is_junction():
+            if is_linked(current):
                 raise ValueError(f"Linked selected source: {name!r}.")
         if (not current.is_file()
                 or not current.resolve(strict=True).is_relative_to(root)):
@@ -546,7 +556,6 @@ def _retained_versions(
     return tuple(sorted(names.intersection(selected)))
 
 
-
 def _accepted(project: QAProject) -> AcceptedOrganization:
     """Capture today's installed type only during explicit acceptance.
 
@@ -559,6 +568,11 @@ def _accepted(project: QAProject) -> AcceptedOrganization:
     -------
     AcceptedOrganization
         Declarations, exact origin and detector implementation identities.
+
+    Raises
+    ------
+    ValueError
+        If no installed project type with a version has this identifier.
 
     """
     type_id = project.profile.type_id
@@ -599,7 +613,8 @@ def _initial_manifest(
     selected = _selected(project)
     files = tuple(SourceRole(path, accepted.declaration.default_role,
                              "default") for path in selected)
-    manifest = SourceManifest(revision, _binding(project), accepted, files)
+    validate_project_sources(project.root, project.source)
+    manifest = SourceManifest(revision, accepted, files)
     manifest, discovery = reconcile_discovery(
         project.root, project.source, project.profile.max_file_bytes,
         manifest, selected, retained_versions=_retained_versions(
@@ -625,10 +640,8 @@ def _initialize_during_creation(
 
     """
     manifest, discovery, selected = _initial_manifest(project, revision=0)
-    text = _serialize(manifest)
-    atomic_create_text(project.root / SOURCE_MANIFEST_FILE, text)
-    snapshot = SourceManifestSnapshot(
-        manifest, sha256(text.encode("utf-8")).hexdigest(),
+    snapshot = _publish(
+        project.root / SOURCE_MANIFEST_FILE, manifest, create=True,
     )
     return SourceLifecycleResult(
         _inspection(project, snapshot, selected), manifest.files,
@@ -638,7 +651,7 @@ def _initialize_during_creation(
 
 @contextmanager
 def _write_owner(path: Path) -> Iterator[None]:
-    """Reuse the stable existing cross-process file ownership protocol.
+    """Own the manifest with the same kind of lock as a saved chat.
 
     Parameters
     ----------
@@ -649,6 +662,13 @@ def _write_owner(path: Path) -> Iterator[None]:
     ------
     None
         Exclusive cooperating writer ownership.
+
+    Raises
+    ------
+    SourceManifestConflict
+        If another process owns the manifest.
+    ValueError
+        If the manifest or its lock is a link or no regular file.
 
     """
     _regular_entry(path, missing=True)
@@ -744,13 +764,9 @@ def initialize_source_manifest(
             return SourceManifestResult(_read_manifest_file(path), False)
         current = _current_project(project)
         manifest, discovery, _ = _initial_manifest(current, revision=1)
-        text = _serialize(manifest)
-        atomic_create_text(path, text)
-        snapshot = SourceManifestSnapshot(
-            parse_manifest(manifest_data(manifest)),
-            sha256(text.encode("utf-8")).hexdigest(),
+        return _notify(
+            _publish(path, manifest, create=True), None, trace, discovery,
         )
-        return _notify(snapshot, None, trace, discovery)
 
 
 def read_source_manifest(project: QAProject) -> SourceManifestSnapshot:
@@ -784,15 +800,15 @@ def _inspect(project: QAProject) -> SourceManifestInspection:
         Read-only resolved organization.
 
     """
-    return _inspection(project, read_source_manifest(project),
-                       _selected(project))
+    snapshot, selected = read_source_manifest(project), _selected(project)
+    validate_project_sources(project.root, project.source)
+    return _inspection(project, snapshot, selected)
 
 
 def _inspection(
     project: QAProject, snapshot: SourceManifestSnapshot,
     selected: tuple[str, ...], *,
     retained_versions: tuple[str, ...] | None = None,
-    source_root: SourceRoot | None = None,
 ) -> SourceManifestInspection:
     """Resolve one snapshot against an already validated selection.
 
@@ -806,8 +822,6 @@ def _inspection(
         Authoritative selected paths.
     retained_versions: tuple[str, ...] | None, optional
         Previously inspected historical copies; None reads provenance.
-    source_root: SourceRoot | None, optional
-        Previously inspected binding; None resolves the configured source.
 
     Returns
     -------
@@ -816,13 +830,12 @@ def _inspection(
 
     """
     manifest = snapshot.manifest
-    binding = _binding(project) if source_root is None else source_root
-    available = set(selected) if binding == manifest.source_root else set()
+    available = set(selected)
     roles = active_roles(manifest, available)
     relations = active_relations(manifest, available)
     active_file_set, active_relation_set = set(roles), set(relations)
     return SourceManifestInspection(
-        snapshot, binding, selected, roles, relations,
+        snapshot, selected, roles, relations,
         tuple(sorted(set(selected) - {item.path for item in roles})),
         tuple(item for item in manifest.files if item not in active_file_set),
         tuple(item for item in manifest.relations
@@ -833,7 +846,7 @@ def _inspection(
 
 
 def inspect_source_manifest(project: QAProject) -> SourceManifestInspection:
-    """Inspect live availability under the saved vocabulary and binding.
+    """Inspect live availability under the saved vocabulary.
 
     Parameters
     ----------
@@ -861,6 +874,11 @@ def _mapping(values: Mapping[str, str] | None) -> tuple[tuple[str, str], ...]:
     -------
     tuple[tuple[str, str], ...]
         Immutable sorted mappings.
+
+    Raises
+    ------
+    ValueError
+        If a value is no mapping, or has invalid identifiers.
 
     """
     if values is None:
@@ -894,6 +912,12 @@ def _change_settings(
     -------
     SourceManifest
         Proposed settings with all old assignments and links accounted for.
+
+    Raises
+    ------
+    ValueError
+        If a role or relation in use is not mapped, a mapping names an unknown
+        one, or an automatic link would change its rule.
 
     """
     old = manifest.organization.declaration
@@ -952,7 +976,7 @@ def _change_settings(
 
 
 def _propose(
-    manifest: SourceManifest, selected: tuple[str, ...], binding: SourceRoot,
+    manifest: SourceManifest, selected: tuple[str, ...],
     edits: tuple[SourceManifestEdit, ...],
 ) -> SourceManifest:
     """Reconcile selection and apply explicit edits as one proposed state.
@@ -963,8 +987,6 @@ def _propose(
         Saved state with any explicitly accepted vocabulary changes.
     selected: tuple[str, ...]
         Complete current source selection.
-    binding: SourceRoot
-        Current configured root identity.
     edits: tuple[SourceManifestEdit, ...]
         Ordered explicit edits; validation of graph cycles occurs at the end.
 
@@ -973,6 +995,12 @@ def _propose(
     SourceManifest
         Candidate state without an incremented revision.
 
+    Raises
+    ------
+    ValueError
+        If an edit is unknown, names a file that is not selected or not active,
+        or uses an undeclared role or relation.
+
     """
     declaration = manifest.organization.declaration
     files = {r.path: r for r in manifest.files}
@@ -980,10 +1008,6 @@ def _propose(
     suppressed = set(manifest.suppressed_automatic)
     unresolved = {r.path: r for r in manifest.unresolved}
     available = set(selected)
-    if binding != manifest.source_root:
-        raise SourceManifestConflict(
-            "Source root does not match the project sources directory."
-        )
     for path in files.keys() - available:
         unresolved.setdefault(path, UnresolvedSource(path, "removed"))
     # A structurally inspectable orphan edge must not become active merely
@@ -1090,6 +1114,12 @@ def _preview(
     SourceManifestPreview
         Reproducible proposal, not a write.
 
+    Raises
+    ------
+    ValueError
+        If options contradict each other, an edit is invalid, or the result
+        breaks a rule of the graph.
+
     """
     if any(type(flag) is not bool for flag in (
         adopt_type_defaults, adopt_detector_versions,
@@ -1131,7 +1161,7 @@ def _preview(
             accepted, detector_versions=detector_versions(
                 accepted.declaration),
         ))
-    after = _propose(manifest, before.selected, before.source_root, edits)
+    after = _propose(manifest, before.selected, edits)
     after, discovery = reconcile_discovery(
         current.root, current.source, current.profile.max_file_bytes,
         after, before.selected, retained_versions=before.retained_versions,
@@ -1292,20 +1322,21 @@ def _commit_preview(
     SourceManifestResult
         Durable outcome, including any notification failure.
 
+    Raises
+    ------
+    SourceManifestConflict
+        If the manifest, the selection or the links found are no longer those
+        of the preview.
+
     """
     before = preview.before.snapshot
     if not preview.changed:
         return SourceManifestResult(before, False, discovery=preview.discovery)
-    text = _serialize(preview.after)
     # Protect against exact-byte changes made by noncooperating writers.
     if _read_manifest_file(path) != before:
         raise SourceManifestConflict("Source manifest changed; preview again.")
-    atomic_write_text(path, text)
-    snapshot = SourceManifestSnapshot(
-        preview.after, sha256(text.encode("utf-8")).hexdigest(),
-    )
-    return _notify(snapshot, before, trace, preview.discovery,
-                   event_type=event_type)
+    return _notify(_publish(path, preview.after), before, trace,
+                   preview.discovery, event_type=event_type)
 
 
 def refresh_source_manifest(
@@ -1365,8 +1396,7 @@ def refresh_source_manifest(
                           if item.path not in previous)
             return SourceLifecycleResult(
                 _inspection(current, result.snapshot, inspected.selected,
-                            retained_versions=inspected.retained_versions,
-                            source_root=inspected.source_root),
+                            retained_versions=inspected.retained_versions),
                 added, result.discovery, result.changed,
                 trace_error=result.trace_error,
             )
@@ -1427,6 +1457,11 @@ def _reconcile_source_operation(
     ------
     None
         Physical operation, including its provenance updates.
+
+    Raises
+    ------
+    TypeError
+        If the observer is not callable.
 
     """
     if callback is not None and not callable(callback):

@@ -42,9 +42,6 @@ Module Structure
 
     Manage named JSON conversation records for one project.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.conversations
@@ -58,7 +55,9 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import (
+    Callable, Container, Iterator, Mapping, Sequence,
+)
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
@@ -68,14 +67,17 @@ import re
 from uuid import uuid4
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_memory.models import require_saved_turn_ids
 from kilin.conversation_ownership import (
     ConversationFileLock,
+    ConversationLockedError,
     conversation_write_ownership,
 )
 from kilin.conversation_format import (
     CONVERSATION_SESSION_KEY,
     _parse_utc_timestamp,
+    conversation_state,
     decode_conversation_json,
     new_conversation_session,
     validate_conversation_metadata,
@@ -96,31 +98,9 @@ class ConversationInfo:
     """Immutable metadata identifying one named conversation.
 
     The store serializes these fields alongside resumable state. Dataclass
-    construction requires every field, including nullable branch metadata,
-    but does not independently validate timestamp syntax or identifier
-    uniqueness.
-
-    Parameters
-    ----------
-    conversation_id: str
-        Identifier of a conversation already discovered or created by this
-        store.
-    name: str
-        Display name. Renaming collapses whitespace after string conversion and
-        requires 1 to 80 characters.
-    parent_conversation_id: str | None
-        Parent conversation identifier for a branch, or None for a new
-        independent conversation.
-    origin_checkpoint_id: str | None
-        Saved parent checkpoint identifier, or None when no checkpoint was
-        available.
-    created_at_utc: str
-        Creation timestamp as an ISO 8601 UTC string.
-    updated_at_utc: str
-        Last metadata-update timestamp as an ISO 8601 UTC string.
-    origin_turn_count: int | None
-        Number of the parent's turns a branch kept, or None for a new
-        independent conversation. The field is always persisted explicitly.
+    construction requires every field but ``number``, including nullable
+    branch metadata, but does not independently validate timestamp syntax or
+    identifier uniqueness.
 
     Attributes
     ----------
@@ -143,6 +123,11 @@ class ConversationInfo:
     origin_turn_count: int | None
         Number of the parent's turns a branch kept, or None for a new
         independent conversation. The field is always persisted explicitly.
+    number: int | None
+        Number of the conversation in its project, from 1 in the order of
+        creation. It is given once and never changes, whatever happens to the
+        file. A conversation from before they were numbered has none. Defaults
+        to ``None``.
 
     """
 
@@ -153,6 +138,7 @@ class ConversationInfo:
     created_at_utc: str
     updated_at_utc: str
     origin_turn_count: int | None
+    number: int | None = None
 
 
 class ConversationStore:
@@ -185,6 +171,8 @@ class ConversationStore:
         Return the registered conversations in creation order.
     select(conversation_id)
         Select a registered conversation without loading model history.
+    select_free()
+        Select the most recently updated one that no session has open.
     create(*, branch_from=None, turn_count=None)
         Create an empty conversation or a resumable copy of a parent.
     rename(conversation_id, name)
@@ -199,6 +187,8 @@ class ConversationStore:
         Resolve the registered file path of a conversation.
     contains_turn(conversation_id, turn_uuid)
         Check whether an active saved conversation contains a turn.
+    saved_turns()
+        Read every conversation of the project with its saved turns.
     discovery_errors()
         Return rejected paths and their validation errors from the last scan.
 
@@ -228,6 +218,8 @@ class ConversationStore:
         self._paths: dict[str, Path] = {}
         self._active_id: str | None = None
         self._discovery_errors: dict[Path, str] = {}
+        # Highest number of a deleted conversation; None until it is needed.
+        self._highest_deleted: int | None = None
 
     def ensure(self) -> ConversationInfo:
         """Scan conversation files and select the most recently updated one.
@@ -241,7 +233,7 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the traces directory is a symbolic link, or existing invalid
+            If the traces folder is a link or a junction, or existing invalid
             records leave no valid registered conversation to select.
         OSError
             If storage cannot be created, scanned, or written.
@@ -258,8 +250,8 @@ class ConversationStore:
         """
 
         self.root.mkdir(parents=True, exist_ok=True)
-        if self.root.is_symlink():
-            raise ValueError("The traces folder must not be a link.")
+        if is_linked(self.root):
+            raise ValueError(linked_folder_message(self.root))
         previous_items = dict(self._items)
         previous_paths = dict(self._paths)
         self._scan()
@@ -272,15 +264,7 @@ class ConversationStore:
                     "conversation was created."
                 )
             return self.create()
-        newest = max(
-            self._items.values(),
-            key=lambda item: (
-                _parse_utc_timestamp(item.updated_at_utc),
-                item.conversation_id,
-            ),
-        )
-        self._active_id = newest.conversation_id
-        return newest
+        return self._activate_newest()
 
     def active(self) -> ConversationInfo:
         """Return the active conversation metadata without reading its file.
@@ -297,7 +281,7 @@ class ConversationStore:
 
         """
 
-        if self._active_id is None or self._active_id not in self._items:
+        if self._active_id not in self._items:
             raise RuntimeError("No active conversation is available.")
         return self._items[self._active_id]
 
@@ -346,6 +330,40 @@ class ConversationStore:
         self._active_id = item.conversation_id
         return item
 
+    def select_free(self) -> ConversationInfo:
+        """Select the most recently updated one that no session has open.
+
+        Returns
+        -------
+        ConversationInfo
+            Its metadata record, or that of a new conversation if all others
+            are in use.
+
+        Raises
+        ------
+        OSError
+            If a lock file cannot be opened, or a new record not be written.
+
+        Notes
+        -----
+        A session holds its conversation until it is closed. In a notebook,
+        that can be as long as the kernel runs. The result is not reserved:
+        whoever opens it acquires the ownership.
+
+        """
+
+        for item in sorted(self._items.values(), key=_last_update,
+                           reverse=True):
+            try:
+                with conversation_write_ownership(
+                    self._paths[item.conversation_id]
+                ):
+                    self._active_id = item.conversation_id
+                    return item
+            except ConversationLockedError:
+                continue
+        return self.create()
+
     def create(
         self,
         *,
@@ -366,8 +384,9 @@ class ConversationStore:
             them. None keeps every turn. Requires ``branch_from``. Defaults
             to ``None``.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock for the parent conversation when branching. The
-            new destination always acquires its own short-lived lock.
+            Borrowed lock for the parent conversation when branching. The new
+            destination always acquires its own short-lived lock. Defaults to
+            ``None``.
 
         Returns
         -------
@@ -381,17 +400,20 @@ class ConversationStore:
             invalid, or ``turn_count`` is outside its saved turns.
         OSError
             If the new conversation cannot be written.
+        FileExistsError
+            If another program takes the chosen file name in the meantime.
 
         Notes
         -----
         A branch copies non-metadata fields from the parent resume state and
         records parent/checkpoint identity and the number of turns kept. A
         branch that keeps fewer turns omits the parent's checkpoint fields,
-        which describe all of its turns. Old trace operations are not
-        copied. The new filename avoids existing paths and retained lock
-        companions at the moment it is chosen; each candidate is locked and
-        checked before creation. A collision detected after selection raises
-        rather than overwriting.
+        which describe all of its turns. Trace operations are not copied. Every
+        new conversation, a branch included, gets a free name and the next free
+        number of the project. The new filename avoids existing paths and
+        retained lock companions at the moment it is chosen; each candidate is
+        locked and checked before creation. A collision detected after
+        selection raises rather than overwriting.
 
         """
 
@@ -400,24 +422,7 @@ class ConversationStore:
         parent = (
             self._require(branch_from) if branch_from is not None else None
         )
-        name = (
-            self._branch_name(parent.name)
-            if parent is not None
-            else f"Conversation {len(self._items) + 1}"
-        )
-        checkpoint = None
-        now = _utc_timestamp()
-        item = ConversationInfo(
-            conversation_id=f"conversation_{uuid4().hex[:12]}",
-            name=name,
-            parent_conversation_id=(
-                parent.conversation_id if parent is not None else None
-            ),
-            origin_checkpoint_id=checkpoint,
-            created_at_utc=now,
-            updated_at_utc=now,
-            origin_turn_count=None,
-        )
+        item = self._new_item(parent)
         path = self._new_path()
         copied_state: dict[str, object] = {}
         if parent is not None:
@@ -493,8 +498,9 @@ class ConversationStore:
             Display name. Renaming collapses whitespace after string conversion
             and requires 1 to 80 characters.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock held by an active session for this file. Without
-            one, the store acquires and releases its own exclusive lock.
+            Borrowed lock held by an active session for this file. Without one,
+            the store acquires and releases its own exclusive lock. Defaults to
+            ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Writer for the same JSON file, such as an active trace logger's
             ``update_conversation``. Requires borrowed ownership and replaces
@@ -544,8 +550,9 @@ class ConversationStore:
             Identifier of a conversation already discovered or created by this
             store.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock held by an active session for this file. Without
-            one, the store acquires and releases its own exclusive lock.
+            Borrowed lock held by an active session for this file. Without one,
+            the store acquires and releases its own exclusive lock. Defaults to
+            ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Writer for the same JSON file, such as an active trace logger's
             ``update_conversation``. Requires borrowed ownership and replaces
@@ -619,8 +626,8 @@ class ConversationStore:
             Identifier of a conversation already discovered or created by this
             store.
         ownership: ConversationFileLock | None, optional
-            Borrowed lock for archiving the currently owned conversation.
-            Other files are locked independently before moving.
+            Borrowed lock for archiving the currently owned conversation. Other
+            files are locked independently before moving. Defaults to ``None``.
 
         Returns
         -------
@@ -630,8 +637,8 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the identifier is invalid or the deleted-conversations folder
-            is a symbolic link.
+            If the identifier is invalid, or the folder of the deleted
+            conversations is a link or a junction.
         OSError
             If the folder cannot be created or the file cannot be moved.
 
@@ -648,10 +655,8 @@ class ConversationStore:
         item = self._require(conversation_id)
         source = self.state_path(item)
         deleted = self.root / ".deleted"
-        if deleted.is_symlink():
-            raise ValueError(
-                "The deleted-conversations folder must not be a link."
-            )
+        if is_linked(deleted):
+            raise ValueError(linked_folder_message(deleted))
 
         with conversation_write_ownership(
             source, ownership=ownership
@@ -669,20 +674,15 @@ class ConversationStore:
             source.rename(destination)
         self._items.pop(conversation_id)
         self._paths.pop(conversation_id)
+        if self._highest_deleted is not None:
+            self._highest_deleted = max(
+                self._highest_deleted, item.number or 0
+            )
 
         if not self._items:
             return self.create(), destination
-
         if self._active_id == conversation_id:
-            replacement = max(
-                self._items.values(),
-                key=lambda candidate: (
-                    _parse_utc_timestamp(candidate.updated_at_utc),
-                    candidate.conversation_id,
-                ),
-            )
-            self._active_id = replacement.conversation_id
-
+            return self._activate_newest(), destination
         return self.active(), destination
 
     def contains_turn(self, conversation_id: str, turn_uuid: str) -> bool:
@@ -703,7 +703,7 @@ class ConversationStore:
         Raises
         ------
         ValueError
-            If the stored turn list is not in the current format.
+            If the saved file of the conversation is invalid.
 
         Notes
         -----
@@ -713,16 +713,43 @@ class ConversationStore:
         """
 
         known_path = self._paths.get(conversation_id)
-        if known_path is not None and known_path.exists():
-            saved = self._registered_state(self._items[conversation_id])
-            return turn_uuid in require_saved_turn_ids(saved.get("turns", []))
-        self._scan()
-        if conversation_id not in self._items:
-            if known_path in self._discovery_errors:
-                raise ValueError(self._discovery_errors[known_path])
-            return False
+        if known_path is None or not known_path.exists():
+            self._scan()
+            if conversation_id not in self._items:
+                if known_path in self._discovery_errors:
+                    raise ValueError(self._discovery_errors[known_path])
+                return False
         saved = self._registered_state(self._items[conversation_id])
         return turn_uuid in require_saved_turn_ids(saved.get("turns", []))
+
+    def saved_turns(
+        self,
+    ) -> Iterator[tuple[ConversationInfo, list[dict[str, object]]]]:
+        """Read the saved turns of every conversation, one after the other.
+
+        Yields
+        ------
+        tuple[ConversationInfo, list[dict[str, object]]]
+            Metadata and turn records, in the order of the file names.
+
+        Raises
+        ------
+        ValueError
+            If the traces folder is a link or a junction.
+
+        Notes
+        -----
+        Each file is read once and nothing is written, so this also works
+        next to another process that saves a conversation. The registry and
+        its selection stay as they are. Invalid files are left out, as in a
+        scan, and so are deleted conversations.
+
+        """
+
+        if is_linked(self.root):
+            raise ValueError(linked_folder_message(self.root))
+        for _, item, record in self._saved_files({}):
+            yield item, record.get("turns", [])
 
     def discovery_errors(self) -> dict[Path, str]:
         """Return validation errors for paths excluded by the last scan.
@@ -780,30 +807,54 @@ class ConversationStore:
         self._items.clear()
         self._paths.clear()
         self._discovery_errors = {}
+        for path, item, _ in self._saved_files(self._discovery_errors):
+            self._items[item.conversation_id] = item
+            self._paths[item.conversation_id] = path
+        for path, message in self._discovery_errors.items():
+            if previous_errors.get(path) != message:
+                _LOGGER.warning("Skipping conversation %s: %s",
+                                path.name, message)
+
+    def _saved_files(
+        self, errors: dict[Path, str], skipped: Container[Path] = (),
+    ) -> Iterator[tuple[Path, ConversationInfo, dict[str, object]]]:
+        """Read and validate the conversation files, one after the other.
+
+        Parameters
+        ----------
+        errors: dict[pathlib.Path, str]
+            Gets the files that are left out because they are invalid, with
+            the reasons.
+        skipped: Container[pathlib.Path], optional
+            Files that are not read. Defaults to none.
+
+        Yields
+        ------
+        tuple[pathlib.Path, ConversationInfo, dict[str, object]]
+            Path, metadata and complete saved state.
+
+        """
+
+        seen: set[str] = set()
         for path in sorted(self.root.glob("conversation_*.json")):
-            if path.is_symlink() or not path.is_file():
+            if (path in skipped or path.is_symlink()
+                    or not path.is_file()):
                 continue
             try:
                 record = validate_conversation_payload(_read_json(path))
-                if not isinstance(record, dict):
-                    raise ValueError("The saved conversation is invalid.")
                 if "conversation_id" not in record:
                     # A valid core-only record has no named registration.
                     continue
                 item = _validated_metadata(record)
-                if item.conversation_id in self._items:
+                if item.conversation_id in seen:
                     raise ValueError(
                         "The saved conversation ID duplicates another file."
                     )
             except (KeyError, TypeError, ValueError) as error:
-                message = str(error)
-                self._discovery_errors[path] = message
-                if previous_errors.get(path) != message:
-                    _LOGGER.warning("Skipping conversation %s: %s",
-                                    path.name, message)
+                errors[path] = str(error)
                 continue
-            self._items[item.conversation_id] = item
-            self._paths[item.conversation_id] = path
+            seen.add(item.conversation_id)
+            yield path, item, record
 
     def _registered_state(
         self, item: ConversationInfo,
@@ -827,13 +878,50 @@ class ConversationStore:
 
         """
 
-        state = validate_conversation_payload(
-            _read_json(self._paths[item.conversation_id])
-        )
+        return self._registered_file(item)[1]
+
+    def _registered_file(
+        self, item: ConversationInfo,
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        """Read the file of a chat and check that it is still this chat's.
+
+        Parameters
+        ----------
+        item: ConversationInfo
+            Chat that this store has found or made.
+
+        Returns
+        -------
+        tuple[dict[str, object], dict[str, object]]
+            Content of the file, and the resumable state inside it.
+
+        Raises
+        ------
+        ValueError
+            If the file is missing, damaged, or belongs to another chat.
+
+        """
+
+        payload = _read_json(self._paths[item.conversation_id])
+        state = validate_conversation_payload(payload)
         saved = _validated_metadata(state)
         if saved.conversation_id != item.conversation_id:
             raise ValueError("The saved conversation registration is invalid.")
-        return state
+        return payload, state
+
+    def _activate_newest(self) -> ConversationInfo:
+        """Make the chat that was used last the active one.
+
+        Returns
+        -------
+        ConversationInfo
+            This chat. There must be at least one.
+
+        """
+
+        newest = max(self._items.values(), key=_last_update)
+        self._active_id = newest.conversation_id
+        return newest
 
     def _update_metadata(
         self,
@@ -851,6 +939,7 @@ class ConversationStore:
             the store.
         ownership: ConversationFileLock | None, optional
             Borrowed exclusive write lock for this record, when already held.
+            Defaults to ``None``.
         state_writer: Callable[[Mapping[str, object]], None] | None, optional
             Coordinated writer for the same conversation file. Requires an
             active borrowed owner; the store updates its registry only after
@@ -877,13 +966,7 @@ class ConversationStore:
                 "A coordinated state writer requires held ownership."
             )
         with conversation_write_ownership(path, ownership=ownership):
-            payload = _read_json(path)
-            conversation = validate_conversation_payload(payload)
-            saved = _validated_metadata(conversation)
-            if saved.conversation_id != item.conversation_id:
-                raise ValueError(
-                    "The saved conversation registration is invalid."
-                )
+            payload, conversation = self._registered_file(item)
             changes = asdict(item)
             validate_conversation_state({**conversation, **changes})
             if state_writer is None:
@@ -894,6 +977,75 @@ class ConversationStore:
                 # store replacement would leave its snapshot stale.
                 state_writer(changes)
             self._items[item.conversation_id] = item
+
+    def _new_item(
+        self, parent: ConversationInfo | None = None,
+    ) -> ConversationInfo:
+        """Describe a new conversation, without writing it.
+
+        Parameters
+        ----------
+        parent: ConversationInfo | None, optional
+            Conversation that it branches from. Defaults to ``None``, for an
+            independent one.
+
+        Returns
+        -------
+        ConversationInfo
+            Metadata with a new identifier, and with a name and a number that
+            no conversation of the project has.
+
+        Notes
+        -----
+        Conversations that are not in the registry count too: another session
+        can have saved them after the last scan, or there was none yet. Only
+        their files are read.
+
+        """
+
+        chats = [*self._items.values(), *(
+            item for _, item, _ in self._saved_files(
+                {}, frozenset(self._paths.values())))]
+        now = _utc_timestamp()
+        return ConversationInfo(
+            conversation_id=f"conversation_{uuid4().hex[:12]}",
+            name=(self._new_name(chats) if parent is None
+                  else self._branch_name(parent.name, chats)),
+            parent_conversation_id=(
+                None if parent is None else parent.conversation_id),
+            origin_checkpoint_id=None,
+            created_at_utc=now,
+            updated_at_utc=now,
+            origin_turn_count=None,
+            number=self._next_number(chats),
+        )
+
+    def _next_number(self, chats: Sequence[ConversationInfo]) -> int:
+        """Return the number for a new conversation.
+
+        Parameters
+        ----------
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
+
+        Returns
+        -------
+        int
+            One more than the highest number given in this project so far.
+            Deleted conversations count too, so a new one never repeats the
+            number of one that the user has just deleted.
+
+        """
+
+        if self._highest_deleted is None:
+            self._highest_deleted = max((
+                _saved_number(path) for path in
+                (self.root / ".deleted").glob("conversation_*.json")
+            ), default=0)
+        return 1 + max((
+            self._highest_deleted,
+            *(item.number or 0 for item in chats),
+        ))
 
     def _new_path(self) -> Path:
         """Choose a filename not present or reserved by a lock companion.
@@ -923,13 +1075,42 @@ class ConversationStore:
             number += 1
         return candidate
 
-    def _branch_name(self, parent_name: str) -> str:
-        """Choose a branch name unused by the current registry.
+    @staticmethod
+    def _new_name(chats: Sequence[ConversationInfo]) -> str:
+        """Choose a name for an independent conversation.
+
+        Parameters
+        ----------
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
+
+        Returns
+        -------
+        str
+            ``Conversation <number>``, from the number of conversations that
+            there are. After a deletion this name can still be in use; then
+            it is the next one that is free.
+
+        """
+
+        used = {item.name for item in chats}
+        number = len(chats) + 1
+        while f"Conversation {number}" in used:
+            number += 1
+        return f"Conversation {number}"
+
+    @staticmethod
+    def _branch_name(
+        parent_name: str, chats: Sequence[ConversationInfo],
+    ) -> str:
+        """Choose a name for a branch.
 
         Parameters
         ----------
         parent_name: str
             Display name of the parent conversation.
+        chats: Sequence[ConversationInfo]
+            Conversations of the project.
 
         Returns
         -------
@@ -941,7 +1122,7 @@ class ConversationStore:
         """
 
         name = _BRANCH_PREFIX_PATTERN.sub("", parent_name, count=1)
-        used = {item.name for item in self._items.values()}
+        used = {item.name for item in chats}
         number = 1
         while True:
             label = "Branch" if number == 1 else f"Branch {number}"
@@ -979,6 +1160,24 @@ class ConversationStore:
             raise ValueError("Conversation not found.") from error
 
 
+def _last_update(item: ConversationInfo) -> tuple[datetime, str]:
+    """Return what tells which of two conversations was used last.
+
+    Parameters
+    ----------
+    item: ConversationInfo
+        Metadata of a conversation.
+
+    Returns
+    -------
+    tuple[datetime.datetime, str]
+        Time of the last update, and the identifier for equal times.
+
+    """
+
+    return _parse_utc_timestamp(item.updated_at_utc), item.conversation_id
+
+
 def _validated_metadata(record: dict[str, object]) -> ConversationInfo:
     """Validate metadata before registering a persisted conversation.
 
@@ -1009,13 +1208,37 @@ def _validated_metadata(record: dict[str, object]) -> ConversationInfo:
     return ConversationInfo(**validate_conversation_metadata(record))
 
 
+def _saved_number(path: Path) -> int:
+    """Return the number of a deleted conversation.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File in the folder of deleted conversations.
+
+    Returns
+    -------
+    int
+        Its number, or 0 for a file without one or that cannot be read. A
+        deleted file must not prevent a new conversation.
+
+    """
+
+    try:
+        state = conversation_state(json.loads(path.read_text("utf-8")))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return 0
+    number = state.get("number")
+    return number if type(number) is int else 0
+
+
 def _read_json(path: Path) -> dict[str, object]:
     """Read a conversation JSON object as UTF-8.
 
     Parameters
     ----------
     path: pathlib.Path
-        Path of the conversation JSON file to read or write.
+        Conversation JSON file.
 
     Returns
     -------
@@ -1031,12 +1254,9 @@ def _read_json(path: Path) -> dict[str, object]:
     """
 
     try:
-        payload = decode_conversation_json(path.read_text(encoding="utf-8"))
+        return decode_conversation_json(path.read_text(encoding="utf-8"))
     except OSError as error:
         raise ValueError("The saved conversation is invalid.") from error
-    if not isinstance(payload, dict):
-        raise ValueError("The saved conversation is invalid.")
-    return payload
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -1045,7 +1265,7 @@ def _write_json(path: Path, payload: object) -> None:
     Parameters
     ----------
     path: pathlib.Path
-        Path of the conversation JSON file to read or write.
+        Conversation JSON file to create or replace.
     payload: object
         Decoded or serializable JSON document containing conversation data.
 

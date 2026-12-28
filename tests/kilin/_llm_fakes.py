@@ -8,15 +8,26 @@ or tokenizer behavior to inspect the behavior they actually cover.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest import TestCase
+from unittest.mock import MagicMock, Mock, patch
+
+import numpy as np
 
 from kilin.chat import ChatSession
 from kilin.llm import GenericLLM
-from kilin.llm._backends import BackendResult, MLXBackend, TorchBackend
+from kilin.llm._backends import (
+    BackendResult, CallState, MLXBackend, TorchBackend,
+)
 
-__all__ = ["fake_llm", "fake_chat", "mock_generation"]
+__all__ = [
+    "assert_generation_call", "blocked_tokens", "fake_chat", "fake_cjk_chat",
+    "fake_llm", "fake_torch", "mixed_tokenizer", "mock_generation",
+    "run_backend", "set_backend",
+    "torch_inputs",
+]
 
 
 def fake_llm(
@@ -101,6 +112,24 @@ def fake_chat(**settings) -> ChatSession:
     )
 
 
+def fake_torch() -> SimpleNamespace:
+    """Create the Torch functions that generation uses, for NumPy arrays.
+
+    Returns
+    -------
+    SimpleNamespace
+        Stand-in for the module, without devices or random states.
+
+    """
+
+    return SimpleNamespace(
+        tensor=lambda value, **kwargs: np.array(value),
+        ones_like=np.ones_like, long="long", inference_mode=nullcontext,
+        full=lambda shape, value, **kwargs: np.full(shape, value),
+        bool=np.bool_,
+    )
+
+
 def mock_generation(session, *, return_value="Answer", side_effect=None):
     """Patch backend generation while keeping the real LLM call boundary.
 
@@ -136,6 +165,212 @@ def mock_generation(session, *, return_value="Answer", side_effect=None):
             else BackendResult(return_value)
         ),
         side_effect=side_effect,
+    )
+
+
+def fake_cjk_chat(**settings: object) -> ChatSession:
+    """Create a conversation with one suppressible CJK vocabulary token.
+
+    Parameters
+    ----------
+    **settings: object
+        Settings passed to ``fake_chat``.
+
+    Returns
+    -------
+    ChatSession
+        Real conversation and LLM resolver over a fake backend runtime.
+
+    """
+
+    session = fake_chat(**settings)
+    tokenizer = session.llm._runtime.tokenizer
+    tokenizer.get_vocab.return_value = {"han": 0, "ascii": 1}
+    tokenizer.all_special_ids = []
+    tokenizer.decode.side_effect = (
+        lambda ids: "\u4f60" if ids == [0] else "English"
+    )
+    return session
+
+
+def mixed_tokenizer() -> Mock:
+    """Create a tokenizer whose vocabulary mixes scripts.
+
+    Returns
+    -------
+    unittest.mock.Mock
+        Tokenizer in which only tokens 2 and 5 are Chinese or Japanese.
+
+    """
+
+    pieces = {
+        0: "The",
+        1: " first",
+        2: "优先",
+        3: "、",
+        4: "é",
+        5: "の",
+    }
+    tokenizer = Mock()
+    tokenizer.get_vocab.return_value = {
+        text: token for token, text in pieces.items()
+    }
+    tokenizer.decode.side_effect = lambda ids, **_: pieces.get(ids[0], "x")
+    tokenizer.apply_chat_template.return_value = [4, 5, 6]
+    return tokenizer
+
+
+def blocked_tokens(generate: Mock) -> tuple[int, ...]:
+    """Read the suppression decision actually passed to the last call.
+
+    Parameters
+    ----------
+    generate: unittest.mock.Mock
+        Patched backend generation method.
+
+    Returns
+    -------
+    tuple[int, ...]
+        Token IDs in the most recent immutable call context.
+
+    """
+
+    return generate.call_args.args[2].blocked_token_ids
+
+
+def torch_inputs(generated: list[int]) -> tuple[Mock, Mock, Mock]:
+    """Create a stand-in for PyTorch, a model and what the model generates.
+
+    Parameters
+    ----------
+    generated: list[int]
+        Tokens that follow the prompt in the output.
+
+    Returns
+    -------
+    tuple[unittest.mock.Mock, unittest.mock.Mock, unittest.mock.Mock]
+        Module, model and output.
+
+    """
+
+    torch = Mock()
+    torch.long = "long"
+    torch.inference_mode.return_value = nullcontext()
+    tensor = object()
+    mask = object()
+    torch.tensor.return_value = tensor
+    torch.ones_like.return_value = mask
+    output = MagicMock()
+    output.__getitem__.return_value.tolist.return_value = generated
+    model = Mock()
+    model.generate.return_value = output
+    model.generation_config.eos_token_id = 99
+    model.generation_config.suppress_tokens = None
+    model.config = SimpleNamespace(max_position_embeddings=32)
+    return torch, model, output
+
+
+def set_backend(session: ChatSession, backend: str) -> None:
+    """Give a conversation the adapter of another backend.
+
+    Parameters
+    ----------
+    session: ChatSession
+        Conversation that keeps its fake model, tokenizer and settings.
+    backend: str
+        Backend whose adapter it gets.
+
+    """
+
+    old = session.llm._runtime
+    llm = fake_llm(backend=backend, **session.settings.to_dict())
+    llm._runtime.model = old.model
+    llm._runtime.tokenizer = old.tokenizer
+    llm._runtime.mlx_config = old.mlx_config
+    session.llm = llm
+
+
+def assert_generation_call(
+    test: TestCase, generate: Mock, tokens: list[int], limit: int,
+    **context: object,
+) -> None:
+    """Check what the only call of a backend was given.
+
+    Parameters
+    ----------
+    test: unittest.TestCase
+        Test that reports a difference.
+    generate: unittest.mock.Mock
+        Patched backend generation method.
+    tokens: list[int]
+        Tokens of the prompt.
+    limit: int
+        Output limit.
+    **context: object
+        Expected fields of the call context.
+
+    """
+
+    generate.assert_called_once()
+    actual_tokens, settings, call = generate.call_args.args
+    test.assertEqual(actual_tokens, tokens)
+    test.assertEqual(settings.max_new_tokens, limit)
+    test.assertEqual(generate.call_args.kwargs, {})
+    for key, value in context.items():
+        test.assertEqual(getattr(call, key), value)
+
+
+def run_backend(
+    session: ChatSession,
+    tokens: list[int],
+    limit: int,
+    *,
+    token_callback: Callable[[str], None] | None = None,
+    trace_turn_id: str | None = None,
+    blocked_token_ids: tuple[int, ...] = (),
+) -> BackendResult:
+    """Call the real adapter of a conversation, and count its tokens.
+
+    Parameters
+    ----------
+    session: ChatSession
+        Conversation whose adapter, settings, trace and counters are used.
+    tokens: list[int]
+        Tokens of the prompt.
+    limit: int
+        Output limit.
+    token_callback: Callable[[str], None] | None, optional
+        Receives the text as it is generated. Defaults to ``None``.
+    trace_turn_id: str | None, optional
+        Turn for the trace. Defaults to ``None``.
+    blocked_token_ids: tuple[int, ...], optional
+        Tokens that must not be generated. Defaults to ``()``.
+
+    Returns
+    -------
+    BackendResult
+        What the adapter returned.
+
+    """
+
+    def count(inputs: int, outputs: int) -> None:
+        """Add the tokens to the counters of the conversation."""
+
+        session.input_token_total += inputs
+        session.output_token_total += outputs
+
+    call = CallState(
+        trace=session.trace,
+        trace_turn_id=trace_turn_id,
+        token_callback=token_callback,
+        stop_requested=session.stop_requested,
+        usage_callback=count,
+        blocked_token_ids=blocked_token_ids,
+    )
+    return session.llm._runtime.generate(
+        tokens,
+        session.settings.updated({"max_new_tokens": limit}),
+        call,
     )
 
 

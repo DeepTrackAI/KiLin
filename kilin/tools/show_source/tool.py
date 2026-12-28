@@ -10,10 +10,11 @@ shown word for word, with the sentences before and after it taken from the
 neighbouring passages in the index. The model then explains what the shown
 text is talking about, from that text only. Nothing is searched again.
 
-A cited passage is found in the index by its file and first line, or by
-its text. When the index no longer holds it, the cited text is shown on
-its own. When no sentence shares a word with the question or the earlier
-answer, the whole passage is shown without a marked sentence.
+A cited passage is found in the index by its file, its place and its text.
+When the index no longer holds it, the cited text is shown on its own, and
+the answer says that it was saved earlier. When no sentence shares a word
+with the question or the earlier answer, the whole passage is shown without
+a marked sentence.
 
 Key Features
 ------------
@@ -50,13 +51,6 @@ Module Structure
 
     Show the cited sentences with their surroundings and explain them.
 
-- ``newest_listed``
-
-    Return the earlier turn whose evidence a follow-up is about.
-
-Private helpers score words, pick the passages, and cut the window of
-sentences; they are not part of the public API.
-
 Examples
 --------
 This is an illustrative integration call, not a standalone doctest.
@@ -77,38 +71,39 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import re
 from typing import Final
 
-from kilin.tools import partial_result
-from kilin._model_completion import IncompleteModelResponse
 from kilin._evidence_provenance import (
-    _chunk_evidence, _format_location, _has_structural_location,
+    _chunk_evidence, _has_structural_location,
     _html_as_code, _page_number, _source_location,
 )
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
-from kilin.sources._extraction import PdfPageExtraction
 from kilin.source_views import SourcePolicy, SourceScope
-from . import _configuration as _config
-from kilin.tools._shared.earlier_turns import newest_listed
+from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
     ToolRequest,
     ToolResult,
     check_int,
+    partial_result,
     reject_unknown,
     require_source_services,
 )
+from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "SourceSettings",
     "explain_prompt",
-    "newest_listed",
     "parse_settings",
     "run",
 ]
@@ -116,6 +111,9 @@ __all__ = [
 # A word: three or more letters or digits. Shorter words, such as "of" or
 # "is", say little about which sentence is meant.
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]{3,}")
+# Begins another line in a quotation. Without the two spaces, Markdown would
+# join the lines.
+_QUOTED_LINE: Final[str] = "  \n> "
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +176,7 @@ def parse_settings(data: dict, where: str) -> SourceSettings:
 
 
 def explain_prompt(
-    question: str, windows: Sequence[tuple[int, str, str]]
+    question: str, windows: Sequence[tuple[int, str, str]], wishes: str = "",
 ) -> tuple[str, str]:
     """Return the prompts that explain the shown source text.
 
@@ -189,6 +187,9 @@ def explain_prompt(
     windows: Sequence[tuple[int, str, str]]
         Per passage: its citation number, its file name, and its text with
         the cited sentence between ``>>`` and ``<<``.
+    wishes: str, optional
+        The user's wishes about the answers, placed after the question.
+        Defaults to ``""``.
 
     Returns
     -------
@@ -215,7 +216,7 @@ around it. Keep it short unless the question asks for a length or format;
 then follow it exactly.
 
 Question: {question}"""
-    return system, user
+    return system, "\n\n".join(filter(None, (user, wishes)))
 
 
 def run(
@@ -245,8 +246,7 @@ def run(
     if turn is None:
         context.done("No earlier sources", evidence_count=0)
         return ToolResult(
-            "I couldn't find an earlier answer with sources to show. Ask "
-            "the question first, then ask to see its source.",
+            _WORDS.NO_SOURCES,
             (),
             summary,
         )
@@ -256,8 +256,7 @@ def run(
     clue = _words(f"{request.question} {turn.answer}")
     items = _pick(turn, clue, settings.max_passages)
     context.progress(
-        f"Showing {len(items)} cited "
-        f"{'passage' if len(items) == 1 else 'passages'} from turn "
+        f"Showing {number_of(len(items), 'cited passage')} from turn "
         f"{turn.number}"
     )
     physical = require_source_services(
@@ -278,19 +277,12 @@ def run(
     focus_windows: list[str] = []
     historical: list[int] = []
     for index in items:
-        path = turn.paths[index]
-        page = turn.pages[index] if turn.pages else None
-        cell = turn.cells[index] if turn.cells else None
-        kind = turn.kinds[index] if turn.kinds else None
-        section = turn.sections[index] if turn.sections else None
-        symbol = turn.symbols[index] if turn.symbols else None
-        extraction = (turn.pdf_extractions[index]
-                      if turn.pdf_extractions else None)
-        first = turn.lines[index] if turn.lines else 0
+        saved = saved_passage(turn, index)
         sentences, focus, matched = _window(
-            services.chunks, path, first, turn.texts[index], clue,
-            settings.context_sentences, page=page, cell=cell,
-            kind=kind, section=section, pdf_extraction=extraction,
+            services.chunks, saved.path, saved.start_line, saved.text, clue,
+            settings.context_sentences, page=saved.page, cell=saved.cell,
+            kind=saved.kind, section=saved.section,
+            pdf_extraction=saved.pdf_extraction,
         )
         numbers = []
         chunks = {
@@ -312,7 +304,7 @@ def run(
                 windows.append(
                     (number, _source_location(chunk), chunk.text)
                 )
-                places.append(_source_location(chunk, name=path.name))
+                places.append(_source_location(chunk, name=saved.path.name))
             label = "; ".join(dict.fromkeys(places))
             cites = ", ".join(map(str, numbers))
             focus_windows.append(
@@ -321,57 +313,41 @@ def run(
         else:
             number = len(evidence) + 1
             numbers.append(number)
-            if not matched:
-                # Preserve the original saved excerpt and coordinates.
-                text = turn.texts[index]
-                first = max(1, first)
-                last = (turn.end_lines[index] if turn.end_lines else
-                        first + max(0, len(text.splitlines()) - 1))
-            else:
-                first = sentences[0].line if sentences else max(1, first)
-                last = sentences[-1].line if sentences else first
-                text = " ".join(sentence.text for sentence in sentences)
+            # A saved excerpt that is no longer indexed keeps its place.
+            if matched:
                 # A plain-text window has file lines; keep a unit kind only
                 # if all contributing chunks have the same kind.
                 kinds = {chunk.kind for chunk in chunks.values()}
-                kind = next(iter(kinds)) if len(kinds) == 1 else None
-                section = None
-                symbol = None
-            label = _format_location(
-                path, first, last, name=path.name, page=page, cell=cell,
-                kind=kind, section=section, symbol=symbol,
-                pdf_extraction=extraction,
-            )
-            prompt_label = label
-            evidence.append({
-                "citation": number, "path": path,
-                "start_line": first, "end_line": last, "symbol": symbol,
-                "text": text, "cell": cell,
-                **({"page": page} if page is not None else {}),
-                **({"kind": kind} if kind is not None else {}),
-                **({"section": section} if section is not None else {}),
-                **({"pdf_extraction": extraction}
-                   if extraction is not None else {}),
-            })
+                saved = replace(
+                    saved, start_line=sentences[0].line,
+                    end_line=sentences[-1].line,
+                    text=" ".join(sentence.text for sentence in sentences),
+                    kind=next(iter(kinds)) if len(kinds) == 1 else None,
+                    section=None, symbol=None,
+                )
+            prompt_label = label = saved.location()
+            evidence.append(saved.evidence(number))
             if not matched:
                 historical.append(number)
                 prompt_label += " (saved earlier evidence)"
-                label += "; saved earlier evidence, not verified current text"
+                label += f"; {_WORDS.SAVED_EARLIER}"
             windows.append(
                 (number, prompt_label, _join(sentences, focus, ">>", "<<"))
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append("> " + _join(sentences, focus, "**", "**"))
+        lines.append(
+            "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
+        )
         lines.append("")
 
     services.validate()
     context.done(
-        f"Read {len(items)} cited "
-        f"{'passage' if len(items) == 1 else 'passages'}",
+        f"Read {number_of(len(items), 'cited passage')}",
         evidence_count=len(evidence),
     )
-    system, prompt = explain_prompt(request.question, windows)
+    system, prompt = explain_prompt(
+        request.question, windows, request.wishes)
     if focus_windows:
         prompt += (
             "\n\nSelected sentence windows (focus between >> and <<):\n"
@@ -380,10 +356,12 @@ def run(
         )
     failures: list[dict[str, object]] = []
     try:
-        explanation = context.ask_model(system, prompt, None)
+        explanation = context.ask_model(
+            context.instruct(system), prompt, None
+        )
     except IncompleteModelResponse as error:
         explanation = ""
-        failures.append({"item": "Source explanation", **error.to_dict()})
+        failures.append({"item": _WORDS.EXPLANATION, **error.to_dict()})
 
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),
@@ -395,8 +373,6 @@ def run(
     )
 
 
-
-
 def _words(text: str) -> set[str]:
     """Return the words of a text, lower-case, without a final "s".
 
@@ -405,12 +381,12 @@ def _words(text: str) -> set[str]:
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Any text.
 
     Returns
     -------
     set[str]
-        the words of a text, lower-case, without a final "s".
+        The words of three or more letters or digits.
 
     """
 
@@ -430,14 +406,14 @@ def _score(texts: Sequence[str], clue: set[str]) -> list[float]:
     Parameters
     ----------
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        The candidates.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
 
     Returns
     -------
     list[float]
-        Relevance scores corresponding to the input texts.
+        The score of each text.
 
     """
 
@@ -458,16 +434,16 @@ def _pick(turn: EarlierTurn, clue: set[str], limit: int) -> list[int]:
     Parameters
     ----------
     turn: EarlierTurn
-        Conversation turn to inspect.
+        The earlier turn.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
     limit: int
-        Maximum number of items or characters to include.
+        Most items.
 
     Returns
     -------
     list[int]
-        the evidence items the follow-up means, in their order.
+        Their positions in the evidence of the turn.
 
     """
 
@@ -495,44 +471,46 @@ def _window(
     section: str | None = None,
     pdf_extraction: PdfPageExtraction | None = None,
 ) -> tuple[list[Sentence], int | None, bool]:
-    """Return sentences, focus and whether current text matched.
+    """Return the sentences to show for a cited text, and the one meant.
 
-    Match the saved text and its physical coordinate before using current
-    neighbours. If it cannot be matched, show only the saved evidence.
-    The focus is the cited sentence that best matches the clue; None
-    when no sentence matches, and then the saved passage is shown.
+    The sentences around it come from the index only if the index has the
+    text exactly once at the saved place. Otherwise the cited text is shown
+    on its own. The focus is the cited sentence that has most in common
+    with the clue. When none has a word of it, all cited sentences are
+    shown, without a focus.
 
     Parameters
     ----------
     chunks: Sequence[Chunk]
         Indexed source chunks available for selection.
     path: Path
-        Path to the target file or directory.
+        File of the cited passage.
     line: int
-        Source line around which to locate a passage.
+        Its first line; 0 when it is not known.
     text: str
-        Text to analyze or transform.
+        The cited text.
     clue: set[str]
-        Words used to locate the requested passage.
+        Words of the question and of the earlier answer.
     around: int
-        Number of neighboring sentences to include.
+        Sentences to show before and after the focus.
     page: int | None, optional
-        Saved physical PDF page, when known.
+        PDF page that was saved with the text. Defaults to ``None``.
     cell: int | None, optional
-        Saved notebook cell, when known.
+        Notebook cell that was saved with it. Defaults to ``None``.
     kind: str | None, optional
-        Original source-unit kind used to disambiguate the match.
-        Historical HTML without a known reading mode stays saved-only.
-        Defaults to None.
+        Kind of passage that was saved with it. An HTML file can be read as
+        text or as code, with other lines; when the kind does not tell
+        which, only the saved text is shown. Defaults to ``None``.
     section: str | None, optional
-        Original section used to disambiguate the match. Defaults to None.
+        Section that was saved with it. Defaults to ``None``.
     pdf_extraction: PdfPageExtraction | None, optional
-        Saved page extraction metadata. Defaults to None.
+        How the text of the PDF page was read. Defaults to ``None``.
 
     Returns
     -------
     tuple[list[Sentence], int | None, bool]
-        Sentences, focus and whether the saved evidence matched the index.
+        The sentences, the position of the focus among them, and whether
+        the index has the cited text.
 
     """
 
@@ -596,29 +574,53 @@ def _window(
 
 
 def _join(
-    sentences: Sequence[Sentence], focus: int | None, before: str, after: str
+    sentences: Sequence[Sentence], focus: int | None, before: str, after: str,
+    new_line: str = "\n",
 ) -> str:
     """Join sentences, marking the focus sentence with the given marks.
 
     Parameters
     ----------
     sentences: Sequence[Sentence]
-        Sentences to arrange or render.
+        The sentences in their order.
     focus: int | None
-        Index of the sentence to emphasize, if any.
+        Position of the sentence to mark, if any.
     before: str
-        Prefix used to mark the selected sentence.
+        Mark in front of it.
     after: str
-        Suffix used to mark the selected sentence.
+        Mark behind it.
+    new_line: str, optional
+        What begins another line. Defaults to a line break.
 
     Returns
     -------
     str
-        Joined sentence text with the selected sentence delimited.
+        The sentences as one text. Each row of a table has its own line, below
+        the header of its columns.
 
     """
 
-    return " ".join(
-        f"{before}{sentence.text}{after}" if index == focus else sentence.text
-        for index, sentence in enumerate(sentences)
-    )
+    lines: list[str] = []
+    # The header of the table that the last lines show, if they are rows.
+    above, in_table = "", False
+    for index, sentence in enumerate(sentences):
+        text = (
+            f"{before}{sentence.text}{after}" if index == focus
+            else sentence.text
+        )
+        if sentence.header is None:
+            if lines and not in_table:
+                lines[-1] += f" {text}"
+            else:
+                lines.append(text)
+            above, in_table = "", False
+            continue
+        if not sentence.header:
+            above = f"{above} / {sentence.text}" if above else sentence.text
+        elif sentence.header != above:
+            # The header, or the heading of a group, is not shown yet.
+            lines.append(sentence.header.removeprefix(f"{above} / "))
+            above = sentence.header
+        lines.append(text)
+        in_table = True
+    return new_line.join(lines)

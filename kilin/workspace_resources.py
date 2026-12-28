@@ -28,8 +28,8 @@ Module Structure
 
 - ``PROJECT_SOURCES_DIRECTORY``
 
-    Name of the source directory every new project creates, whatever its
-    project type.
+    Name of the folder with the sources of a project, whatever its project
+    type.
 
 - ``templates_folder`` and ``template_resource``
 
@@ -52,6 +52,8 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Final
 
+from kilin._paths import is_linked, linked_folder_message
+
 __all__ = [
     "OUTPUTS_FOLDER",
     "PROJECT_SOURCES_DIRECTORY",
@@ -63,8 +65,7 @@ __all__ = [
 
 OUTPUTS_FOLDER: Final[str] = "outputs"
 TEMPLATES_FOLDER: Final[str] = "templates"
-# Every new project keeps its sources here. Existing projects keep the
-# source folder recorded in their profile.ini.
+# Every project keeps its sources here.
 PROJECT_SOURCES_DIRECTORY: Final[str] = "sources"
 
 
@@ -105,7 +106,7 @@ def templates_folder(
     ----------
     project_root: pathlib.Path
         Root of the initialized project workspace.
-    tool_name: str or None, optional
+    tool_name: str | None, optional
         Registered tool identifier; None returns the common parent.
 
     Returns
@@ -116,8 +117,8 @@ def templates_folder(
     Raises
     ------
     ValueError
-        If the tool identifier is invalid or a managed component is a
-        symbolic link or a non-directory entry.
+        If the tool identifier is invalid, or one of the folders is a link, a
+        junction or no folder.
 
     """
 
@@ -127,8 +128,8 @@ def templates_folder(
     )
     # Do not traverse a linked parent just because the leaf is ordinary.
     for path in (parent, folder):
-        if path.is_symlink():
-            raise ValueError(f"Template folder cannot be a link: {path}")
+        if is_linked(path):
+            raise ValueError(linked_folder_message(path))
         if path.exists() and not path.is_dir():
             raise ValueError(f"Template path is not a folder: {path}")
     return folder
@@ -158,8 +159,7 @@ def template_resource(source: Path, tool_name: str) -> WorkspaceResource:
 
     path = Path(source)
     if (
-        not path.name or path.name in (".", "..")
-        or path.name.endswith((".", " "))
+        not path.name or path.name.endswith((".", " "))
         or any(char in path.name for char in ("\\", ":", "\x00"))
     ):
         raise ValueError(f"Invalid template filename: {path.name!r}")

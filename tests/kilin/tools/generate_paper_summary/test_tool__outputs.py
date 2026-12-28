@@ -19,6 +19,7 @@ import unittest
 from unittest.mock import Mock
 
 from kilin.tools.generate_paper_summary.tool import _write_pdf
+from tests.kilin.tools._shared._support import tool_context
 
 
 class TestReportOutputs(unittest.TestCase):
@@ -48,7 +49,7 @@ class TestReportOutputs(unittest.TestCase):
             return self.writer.return_value
 
         self.writer.side_effect = render
-        self.context = SimpleNamespace(
+        self.context = tool_context(
             project_root=self.root,
             write_pdf=self.writer,
             trace=SimpleNamespace(emit=Mock()),

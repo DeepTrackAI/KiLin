@@ -10,6 +10,7 @@ backend, or Qt application are necessary.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+from configparser import ConfigParser
 import json
 from shutil import copytree
 import unittest
@@ -19,7 +20,6 @@ from kilin._trace_configuration import CONFIGURATION_CONTENT_REFERENCE
 from kilin.project import open_project
 from kilin.source_manifest import (
     RoleEdit, apply_source_manifest, preview_source_manifest,
-    read_source_manifest,
 )
 from kilin.system_testing import Experiment, InvalidRecordingError
 from kilin.trace_logging import TraceLogger
@@ -32,17 +32,6 @@ from tests.kilin.system_testing._replay_support import (
 class TestExperiment(ExperimentFixture):
     """Validate producer output rather than a hand-invented trace schema."""
 
-    def assertInvalid(self, code, experiment=None):
-        experiment = experiment or self.experiment
-        report = experiment.validate()
-        self.assertFalse(report.valid)
-        self.assertIn(code, {issue.code for issue in report.issues},
-                      report.issues)
-        with self.assertRaises(InvalidRecordingError) as raised:
-            experiment.timeline()
-        self.assertFalse(raised.exception.report.valid)
-        return report
-
     def test_complete_reference_and_read_only_inspection(self):
         self.fixture._record_complete_lifecycle()
         before = _snapshot(self.root)
@@ -54,10 +43,11 @@ class TestExperiment(ExperimentFixture):
         self.assertEqual([op.kind for op in operations], [
             "create_project", "ask", "create_conversation",
             "rename_conversation", "feedback", "memory_exclusion",
-            "sync_memory", "select_conversation", "select_conversation",
+            "remembered", "sync_memory", "select_conversation",
+            "select_conversation",
             "create_conversation", "select_conversation",
-            "create_conversation", "reset_conversation",
-            "delete_conversation", "select_conversation", "close_project",
+            "create_conversation", "delete_conversation",
+            "select_conversation", "close_project",
             "open_project", "close_project",
         ])
         ask = operations[1]
@@ -187,7 +177,7 @@ class TestExperiment(ExperimentFixture):
     def test_default_only_history_requires_semantic_creation(self):
         """Reject complete physical traces without semantic observations."""
         self.engine.close()
-        for name, sources in (("legacy_empty", []), ("legacy_default", [
+        for name, sources in (("no_files", []), ("one_file", [
                 str(self.fixture.root / "source.txt")])):
             with self.subTest(name=name):
                 root = self.fixture.root / name
@@ -206,8 +196,7 @@ class TestExperiment(ExperimentFixture):
                 self.assertEqual({issue.code for issue in report.issues},
                                  {"source.organization.unsupported"})
                 self.assertEqual(before, _snapshot(root))
-                # Even without the saved manifest, missing history is an
-                # error rather than an accepted pre-organization recording.
+                # The same without the saved manifest.
                 (root / "source_manifest.json").unlink()
                 self.assertInvalid("source.organization.unsupported",
                                    experiment)
@@ -215,7 +204,7 @@ class TestExperiment(ExperimentFixture):
     def test_additive_history_requires_semantic_creation(self):
         """Core reconciliations alone cannot establish a creation state."""
         self.engine.close()
-        root = self.fixture.root / "legacy_additive"
+        root = self.fixture.root / "more_files"
         source = self.fixture.root / "extra.txt"
         source.write_text("Additional source", encoding="utf-8")
         with patch.object(self.engine, "_record_source_organization"):
@@ -231,7 +220,7 @@ class TestExperiment(ExperimentFixture):
                             for e in report.events))
         self.assertEqual({issue.code for issue in report.issues},
                          {"source.organization.unsupported"})
-        target = root.with_name("legacy_additive_replay")
+        target = root.with_name("more_files_replay")
         with self.assertRaises(InvalidRecordingError):
             experiment.replay(target)
         self.assertFalse(target.exists())
@@ -645,10 +634,23 @@ class TestExperiment(ExperimentFixture):
         self.engine.close()
         path = self.root / "profile.ini"
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("depth = 5, 8, 10, 15, 20",
-                                     "depth = 1, 2, 3, 4, 5"),
-                        encoding="utf-8")
-        self.assertInvalid("configuration.state")
+        parser = ConfigParser(interpolation=None)
+        parser.read_string(text)
+        seed = f"seed = {parser.get('generation', 'seed')}"
+        for old, new, message in (
+            ("depth = 5, 8, 10, 15, 20", "depth = 1, 2, 3, 4, 5",
+             "Saved search depth differs"),
+            ("ocr_mode = auto", "ocr_mode = off", "Saved profile differs"),
+            (seed, "seed = 5", "Saved profile differs"),
+            (seed, "", "Saved profile differs"),
+        ):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(text.count(old), 1)
+                path.write_text(text.replace(old, new), encoding="utf-8")
+                report = self.assertInvalid("configuration.state")
+                self.assertTrue(any(message in issue.message
+                                    for issue in report.issues),
+                                report.issues)
 
     def test_external_source_profile_is_rejected_without_opening_it(self):
         self.engine.close()
@@ -706,22 +708,6 @@ class TestExperiment(ExperimentFixture):
         except OSError:
             self.skipTest("Symbolic links are unavailable.")
         self.assertInvalid("source.link")
-
-    def _change(self, path, event_type, change):
-        data = json.loads(path.read_text(encoding="utf-8"))
-
-        def visit(value):
-            if isinstance(value, dict):
-                if value.get("event", {}).get("event_type") == event_type:
-                    change(value)
-                    return True
-                return any(visit(child) for child in value.values())
-            if isinstance(value, list):
-                return any(visit(child) for child in value)
-            return False
-
-        self.assertTrue(visit(data), event_type)
-        path.write_text(json.dumps(data), encoding="utf-8")
 
 
 if __name__ == "__main__":

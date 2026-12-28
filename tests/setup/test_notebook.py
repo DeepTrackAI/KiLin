@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 from setup import notebook
 
@@ -106,34 +107,47 @@ class TestNotebookSetup(unittest.TestCase):
                 root / ".venv/bin/python",
             )
 
-    def test_same_python_requires_matching_existing_file(self) -> None:
+    def test_same_python_compares_environments(self) -> None:
+        """Those of several projects can be links to the same Python."""
+
         with TemporaryDirectory() as directory:
-            expected = Path(directory) / "python"
-            with patch.object(notebook.sys, "executable", str(expected)):
+            expected, other = (
+                notebook._project_python(Path(directory) / name)
+                for name in ("kilin", "other"))
+            for python in (expected, other):
+                python.parent.mkdir(parents=True)
+            other.touch()
+            # The path that a kernel reports can contain links.
+            prefix = expected.parents[1] / "../.venv"
+            with patch.object(notebook.sys, "prefix", str(prefix)):
                 self.assertFalse(notebook._same_python(expected))
                 expected.touch()
                 self.assertTrue(notebook._same_python(expected))
-                self.assertFalse(
-                    notebook._same_python(Path(directory) / "other")
-                )
+                self.assertFalse(notebook._same_python(other))
 
-    def test_required_modules_are_platform_specific(self) -> None:
-        choices = (
-            ("Darwin", "arm64", True),
-            ("Darwin", "x86_64", False),
-            ("Linux", "aarch64", False),
-            ("Windows", "AMD64", False),
-        )
-        for system, machine, needs_mlx in choices:
-            with self.subTest(system=system, machine=machine):
-                with patch.object(
-                    notebook.platform, "system", return_value=system
-                ), patch.object(
-                    notebook.platform, "machine", return_value=machine
-                ):
-                    modules = notebook._required_modules()
-                self.assertIn("torch", modules)
-                self.assertEqual("mlx" in modules, needs_mlx)
+    def test_this_computers_backend(self) -> None:
+        """One backend is enough, and the other one is large."""
+
+        torch, mlx = ("torch", "transformers"), (
+            "mlx", "mlx_embeddings", "mlx_lm")
+        for system, machine, modules in (
+            ("Darwin", "arm64", mlx), ("Darwin", "x86_64", torch),
+            ("Linux", "aarch64", torch), ("Windows", "AMD64", torch),
+        ):
+            with self.subTest(system=system, machine=machine), patch.object(
+                notebook.platform, "system", return_value=system
+            ), patch.object(
+                notebook.platform, "machine", return_value=machine
+            ), patch.object(
+                notebook, "_find_uv", return_value="/tools/uv"
+            ), patch.object(notebook.subprocess, "run") as run:
+                self.assertEqual(notebook._required_modules(), (
+                    "huggingface_hub", "pdfminer", "pypdf", *modules))
+                notebook._sync_environment(Path("/project"))
+                run.assert_called_once_with(
+                    ["/tools/uv", "sync", "--inexact", "--extra",
+                     "mlx" if modules is mlx else "torch"],
+                    cwd=Path("/project"), check=True)
 
     def test_missing_modules_checks_import_specs(self) -> None:
         with patch.object(
@@ -162,49 +176,30 @@ class TestNotebookSetup(unittest.TestCase):
             sync.assert_called_once_with(root.resolve())
             clear.assert_called_once_with()
 
-    def test_uv_sync_command(self) -> None:
-        with patch.object(
-            notebook.shutil,
-            "which",
-            return_value="/tools/uv",
-        ):
-            with patch.object(
-                notebook.platform,
-                "system",
-                return_value="Darwin",
-            ):
-                with patch.object(notebook.subprocess, "run") as run:
-                    notebook._sync_environment(Path("/project"))
+    def test_uv_that_is_not_on_the_path(self) -> None:
+        """An editor can start a kernel with a shorter path."""
 
-        self.assertEqual(
-            run.call_args,
-            call(
-                [
-                    "/tools/uv",
-                    "sync",
-                    "--extra",
-                    "mlx",
-                    "--extra",
-                    "torch",
-                    "--extra",
-                    "bench",
-                ],
-                cwd=Path("/project"),
-                check=True,
-            ),
-        )
+        name = "uv.exe" if os.name == "nt" else "uv"
+        with TemporaryDirectory() as directory:
+            home = Path(directory)
+            standard, chosen = home / ".local/bin", home / "tools"
 
-    def test_uv_sync_on_windows_omits_mlx(self) -> None:
-        with patch.object(notebook.shutil, "which", return_value="uv"):
-            with patch.object(
-                notebook.platform, "system", return_value="Windows"
-            ), patch.object(notebook.subprocess, "run") as run:
-                notebook._sync_environment(Path("/project"))
-        run.assert_called_once_with(
-            ["uv", "sync", "--extra", "torch", "--extra", "bench"],
-            cwd=Path("/project"),
-            check=True,
-        )
+            def find(path: Path, folder: str = "") -> Path | None:
+                with patch.object(
+                    notebook.Path, "home", return_value=home
+                ), patch.dict(
+                    os.environ, PATH=str(path), UV_INSTALL_DIR=folder,
+                ):
+                    found = notebook._find_uv()
+                return None if found is None else Path(found)
+
+            self.assertIsNone(find(home))
+            for folder in (standard, chosen):
+                folder.mkdir(parents=True)
+                (folder / name).touch(mode=0o755)
+            self.assertEqual(find(home), standard / name)
+            self.assertEqual(find(home, str(chosen)), chosen / name)
+            self.assertEqual(find(standard, str(chosen)), standard / name)
 
     def test_setup_script_fallbacks(self) -> None:
         root = Path("/project")
@@ -220,7 +215,7 @@ class TestNotebookSetup(unittest.TestCase):
         )
         for system, command in choices:
             with self.subTest(system=system):
-                with patch.object(notebook.shutil, "which", return_value=None):
+                with patch.object(notebook, "_find_uv", return_value=None):
                     with patch.object(
                         notebook.platform, "system", return_value=system
                     ), patch.object(notebook.subprocess, "run") as run:

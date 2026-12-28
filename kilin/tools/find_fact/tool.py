@@ -9,8 +9,10 @@ every passage of the paper, or of every paper, in parts and takes notes
 with passage numbers. The answer is written from the notes, per paper.
 
 The scope is the paper the question names or points at ("that paper"),
-otherwise every indexed file. Reading everything takes time, so by default
-the user always chooses first: read everything, a quick answer, or cancel.
+otherwise every indexed file; so it is if the question names a paper but
+needs others too ("which papers have more samples than A?"). Then the named
+one is read first. Reading everything takes time, so by default the user
+always chooses first: read everything, a quick answer, or cancel.
 When the question names exact terms, the quick answer takes notes on only
 the passages that mention them; otherwise, or when no passage mentions
 them, it answers from the best-ranked passages directly. Before that
@@ -20,10 +22,20 @@ question; if not, the next-ranked passages are added, up to
 so every citation is unambiguous, and citations to passages that do not
 exist are counted in the summary.
 
+Files linked to those papers by a relation in ``related_evidence``, such as
+their supplements, are read after them. The answer prompt says what they are
+linked to and asks for their facts in the answer for that paper. The plan for
+named documents lists them.
+
+A document can word a term of the question differently: "37 ms exposure" for
+"exposure time". When some of the exact terms have matches and others do not,
+the quick answer also reads the passages ranked closest to the others, up to
+one page of results.
+
 Parts beyond ``max_model_calls`` are not read, and the answer says so. A
-failed notes call gives that part no notes; it is not retried. Only the
-cited passages are kept as evidence, because a whole project has thousands
-of passages.
+part whose notes stay incomplete is left out: the prompt says that parts are
+missing, and the answer names them. Only the cited passages are kept as
+evidence, because a whole project has thousands of passages.
 
 Key Features
 ------------
@@ -61,6 +73,10 @@ Module Structure
 
     Validate ``find_fact`` settings from a project type.
 
+- ``source_policies``
+
+    Declare the relations that the settings follow.
+
 - ``fact_prompt``
 
     Prompts that answer a fact question from notes or passages.
@@ -68,9 +84,6 @@ Module Structure
 - ``run``
 
     Find a fact by reading every passage in scope, or quickly.
-
-Private helpers read the parts, find the cited passage numbers, and
-estimate the time; they are not part of the public API.
 
 Examples
 --------
@@ -89,61 +102,57 @@ KíLín supplies the required tool context and conversation state.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain, zip_longest
 from pathlib import Path
 from time import perf_counter
 from typing import Final
 
-from kilin.tools import partial_result
+from kilin._document_resolution import (
+    DocumentResolution, DocumentResolutionError,
+)
 from kilin._evidence_provenance import _chunk_evidence, _located_text
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES, counted
 from kilin.retrievals.document_reading import estimate_tokens
-from kilin.tools._shared.citations import inspect_citations
-from kilin.tools._shared.enough_evidence import rank_until_answered
+from kilin.tools import (
+    CONFIRMATION_CHOICES, PLAN_CHOICE_CANCEL, PLAN_CHOICE_QUICK,
+    ConfirmationPolicy, SourcePolicy, ToolContext, ToolPlan, ToolRequest,
+    ToolResult, ToolSourceServices, check_choice, check_int, check_source_ids,
+    confirm_plan, partial_result, reject_unknown,
+)
+from kilin.tools._shared.citations import (
+    inspect_citations, link_worded_citations,
+)
 from kilin.tools._shared.document_notes import (
     plan_parts,
     quote_citations,
     take_notes,
 )
-from kilin.tools._shared.choose_document import document_scope
+from kilin.tools._shared.enough_evidence import rank_until_answered
+from kilin.tools._shared.planning import all_of, number_of
 from kilin.tools._shared.search_sources import (
-    restrict_sources, search_sources, unindexed_sources,
+    linked_parents, resolved_search_sources, search_policies,
+    searched_files, unindexed_sources,
 )
+from kilin.tools._shared.term_filter import (
+    content_terms, matched_terms, term_hits, term_label,
+)
+from kilin.tools._shared.terms import either
 from . import _configuration as _config
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
-)
-from kilin.tools._shared.term_filter import term_hits, term_label
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "FactSettings",
     "fact_prompt",
     "parse_settings",
     "run",
+    "source_policies",
 ]
 
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-# For estimates only: a notes prompt without its passages, the fixed cost
-# of one notes call, and the fixed cost of a quick answer.
-_NOTES_PROMPT_TOKENS: Final[int] = _config.NOTES_PROMPT_TOKENS
-_CALL_SECONDS: Final[float] = _config.CALL_SECONDS
-_QUICK_ANSWER_SECONDS: Final[float] = _config.QUICK_ANSWER_SECONDS
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +177,9 @@ class FactSettings:
     max_check_characters: int
         Maximum characters in the evidence-check prompt (128-100000).
         Oversized checks are skipped without dropping evidence.
+    related_evidence: tuple[str, ...]
+        Accepted relations whose directly linked files are read with the
+        documents in scope; empty reads only those documents.
 
     """
 
@@ -177,6 +189,7 @@ class FactSettings:
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
     extra_searches: int = _config.DEFAULT_EXTRA_SEARCHES
     max_check_characters: int = _config.DEFAULT_MAX_CHECK_CHARACTERS
+    related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
 
 
 def parse_settings(data: dict, where: str) -> FactSettings:
@@ -208,6 +221,7 @@ def parse_settings(data: dict, where: str) -> FactSettings:
         "large_batches",
         "extra_searches",
         "max_check_characters",
+        "related_evidence",
     )
     reject_unknown(where, data, names)
 
@@ -236,7 +250,28 @@ def parse_settings(data: dict, where: str) -> FactSettings:
             where, data, "max_check_characters",
             defaults.max_check_characters, 128, 100000,
         ),
+        related_evidence=check_source_ids(
+            where, data, "related_evidence", defaults.related_evidence
+        ),
     )
+
+
+def source_policies(settings: FactSettings) -> tuple[SourcePolicy, ...]:
+    """Declare the source policies that the settings can use.
+
+    Parameters
+    ----------
+    settings: FactSettings
+        Validated settings.
+
+    Returns
+    -------
+    tuple[SourcePolicy, ...]
+        The policies of a paper request and of a physical lookup.
+
+    """
+
+    return search_policies(settings.related_evidence)
 
 
 def fact_prompt(
@@ -245,6 +280,7 @@ def fact_prompt(
     guidance: str | None,
     *,
     quick: bool = False,
+    linked: bool = False,
 ) -> tuple[str, str]:
     """Return the prompts that answer a fact question from notes.
 
@@ -260,6 +296,9 @@ def fact_prompt(
     quick: bool, optional
         True when the material is ranked passages, not notes from reading
         everything. Defaults to ``False``.
+    linked: bool, optional
+        True when the material has files that are read because they are
+        linked to a document. Defaults to ``False``.
 
     Returns
     -------
@@ -269,10 +308,16 @@ def fact_prompt(
     """
 
     material = "passages" if quick else "notes"
+    # "The answer for each document" must not list a supplement like a paper.
+    together = (
+        '\nA file marked "linked to" belongs to the documents named there: '
+        "put its facts in\nthe answers for those documents, not in an answer "
+        "of its own, and name the file\nthat states each fact."
+    ) if linked else ""
     system = (
         f"You answer a factual question for KíLín from {material} about "
-        "documents. Use only them, cite passage numbers exactly as given, "
-        "like [12], and never guess a number or name they do not state. "
+        "documents. Use only them, cite only passage numbers actually "
+        "supplied, and never guess a number or name they do not state. "
         "Citation numbers are not page or cell numbers; use only explicit "
         "source coordinates."
     )
@@ -286,11 +331,14 @@ def fact_prompt(
 
 Answer only what the question asks, directly. The {material} often repeat
 the same fact from different parts of a document: state each fact once and
-cite every passage that supports it together, like [6, 64]. Leave out
-details the question does not ask for. When it asks for a list, include
-every distinct item once. With several documents, give the answer for each
-document, and say plainly when a document does not state it. Follow any
-length or format the question asks for.\
+group the citation numbers of every supporting passage together, separated
+by commas. If there are no cited notes or numbered passages, give no passage
+numbers. Leave out details the question does not ask for. When it asks for a
+list, include every distinct item once. With several documents, give the answer
+for each
+document, and say plainly when the examined material does not state it.\
+{together}
+Follow any length or format the question asks for.\
 {f" {guidance}" if guidance else ""}
 
 Question: {question}"""
@@ -300,255 +348,647 @@ Question: {question}"""
 def run(
     settings: FactSettings, request: ToolRequest, context: ToolContext
 ) -> ToolResult:
-    """Find a fact by reading every passage in scope, or quickly.
+    """Read the documents in scope and answer the fact question.
 
     Parameters
     ----------
     settings: FactSettings
         The intent's settings.
     request: ToolRequest
-        The question, with the earlier turns it points back to.
+        The question and the user's words.
     context: ToolContext
         KíLín's services.
 
     Returns
     -------
     ToolResult
-        The streamed answer, the cited passages as evidence, and a summary
-        of the plan, the choice, and what was read.
+        The streamed answer, the passages behind the notes as evidence,
+        and a summary with the plan and the user's choice.
 
     """
 
     started = perf_counter()
     summary: dict[str, object] = {"name": "find_fact"}
     context.progress("Finding the documents to read")
-    sources = search_sources(request, context)
-    summary["unsearchable_files"] = [
-        p.as_posix() for p in unindexed_sources(sources)
-    ]
+    try:
+        sources, resolution = resolved_search_sources(
+            request, context, related=settings.related_evidence,
+        )
+    except DocumentResolutionError as error:
+        context.done("Unresolved document", evidence_count=0)
+        return ToolResult(error.decision.message(), (), {
+            **summary, "source_resolution": error.decision.record(),
+        })
+    unavailable = unindexed_sources(sources)
+    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
     if not sources.chunks:
         context.done("No eligible documents", evidence_count=0)
         return ToolResult(
-            "The requested scope has no eligible indexed documents.",
+            _TEXTS.NO_DOCUMENTS_THERE,
             (), summary,
         )
-    scope, why = document_scope(
-        request, context.ask_router, list(sources.view.targets)
+
+    passages = _passages(sources, settings.part_tokens)
+    quick = _quick(
+        settings, request, context, sources, passages, resolution.mentions,
     )
-    if scope:
-        sources = restrict_sources(context, sources, scope)
-    files = list(dict.fromkeys(chunk.path for chunk in sources.chunks))
-    unavailable = unindexed_sources(sources)
-    summary["unsearchable_files"] = [p.as_posix() for p in unavailable]
-    if not files:
-        context.done("No eligible documents", evidence_count=0)
-        return ToolResult(
-            "The requested scope has no eligible indexed documents.",
-            (), summary,
-        )
-
-    # One passage numbering across all files: each file's parts hold
-    # indices into ``passages``.
-    per_file = [
-        (path, [chunk for chunk in sources.chunks if chunk.path == path])
-        for path in files
-    ]
-    passages: list[Chunk] = [
-        chunk for _, chunks in per_file for chunk in chunks
-    ]
-    texts = [chunk.text for chunk in passages]
-    parts_by_file: list[tuple[Path, list[list[int]]]] = []
-    offset = 0
-    for path, chunks in per_file:
-        parts = plan_parts(chunks, settings.part_tokens)
-        parts_by_file.append(
-            (path, [[offset + index for index in part] for part in parts])
-        )
-        offset += len(chunks)
-    all_parts = [part for _, parts in parts_by_file for part in parts]
-    budget = all_parts[: settings.max_model_calls]
-
-    order = {chunk.identifier: index for index, chunk in enumerate(passages)}
-    ranking = list(dict.fromkeys(
-        order[result.chunk.identifier]
-        for result in sources.rank(request.text)
-        if result.chunk.identifier in order
-    ))
-    ranked = ranking[: context.retrieval_count]
-
-    # Quick: when the question names exact terms, only the passages that
-    # mention them (read in parts, per file); otherwise the ranked ones.
-    # Terms that no passage mentions are often the question's own wording
-    # ("metadata table C6", "modular software extension"), not the paper's,
-    # so the quick answer falls back to the ranked passages.
-    terms, hits = term_hits(request.question, context, passages)
-    missing: tuple[str, ...] = ()
-    if terms and not hits:
-        missing, terms = terms, ()
-    hit_set = set(hits)
-    quick_by_file = [
-        (
-            path,
-            [[index for index in part if index in hit_set] for part in parts],
-        )
-        for path, parts in parts_by_file
-    ]
-    quick_by_file = [
-        (path, [part for part in parts if part])
-        for path, parts in quick_by_file
-    ]
-    if terms:
-        label, note = term_label(terms, hits)
-        quick_parts = [part for _, parts in quick_by_file for part in parts]
-        quick_seconds = _estimate(quick_parts, texts)
-    else:
-        label = "Quick answer"
-        note = (
-            f"From the {len(ranked)} best-ranked "
-            f"{'passage' if len(ranked) == 1 else 'passages'}; may miss a "
-            "fact stated elsewhere"
-        )
-        if missing:
-            note = f"{term_label(missing, ())[1]}. {note}"
-        # Estimate the worst-case selected passages, including the one
-        # optional check and further ranked pages, before confirmation.
-        quick_limit = min(
-            len(ranking),
-            context.retrieval_count * (settings.extra_searches + 1),
-        )
-        potential = ranking[:quick_limit]
-        if settings.extra_searches and len(ranking) > len(ranked):
-            note += f"; may inspect up to {len(potential)} passages"
-        quick_seconds = (
-            _QUICK_ANSWER_SECONDS
-            + sum(estimate_tokens(texts[index]) for index in potential)
-            / _PROMPT_TOKENS_PER_SECOND
-        )
-        if settings.extra_searches and len(ranking) > len(ranked):
-            quick_seconds += (
-                _CALL_SECONDS
-                + settings.max_check_characters
-                / 4 / _PROMPT_TOKENS_PER_SECOND
-            )
-
+    budget = passages.all_parts[: settings.max_model_calls]
     plan = ToolPlan(
         tool="find_fact",
         summary=(
-            f"Read all {len(passages)} passages of "
-            + (files[0].name if len(files) == 1 else f"{len(files)} files")
+            f"Read {all_of(len(passages.chunks), 'passage')} of "
+            + (passages.files[0].name if len(passages.files) == 1
+               else f"{len(passages.files)} files")
             + " to find the answer."
         ),
-        scope=(
-            f"{files[0].name} ({why})"
-            if scope and len(files) == 1
-            else f"All {len(files)} indexed files"
-        ),
-        items=len(passages),
-        batches=len(all_parts),
+        scope=_plan_scope(passages, resolution),
+        items=len(passages.chunks),
+        batches=len(passages.all_parts),
         batches_to_run=len(budget),
-        estimated_seconds=round(_estimate(budget, texts), 1),
-        quick_items=len(hits) if terms else len(potential),
-        quick_seconds=round(quick_seconds, 1),
+        estimated_seconds=round(_estimate(budget, passages.texts), 1),
+        quick_items=quick.items,
+        quick_seconds=round(quick.seconds, 1),
         details=(f"Model: {context.model_id}",),
-        quick_label=label,
-        quick_note=note,
+        quick_label=quick.label,
+        quick_note=quick.note,
     )
     choice, asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
     )
     summary.update({"plan": plan.to_dict(), "choice": choice, "asked": asked})
-    if missing:
-        summary["terms_without_hits"] = list(missing)
+    if quick.missing:
+        summary["terms_without_hits"] = list(quick.missing)
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before reading", evidence_count=0)
         return ToolResult(
-            "Cancelled; no model calls were made.", (), summary
+            _TEXTS.CANCELLED, (), summary
         )
 
-    failures: list[dict[str, object]] = []
-    # Citation number -> passage index. Notes cite the shared numbering;
-    # ranked passages are numbered 1, 2, 3... in reading order, because
-    # small models confuse gapped numbers such as [1] and [10].
-    numbering = {index + 1: index for index in range(len(passages))}
-    if choice == PLAN_CHOICE_QUICK and terms:
-        material = _notes(
-            request.question,
-            quick_by_file,
-            texts,
-            context,
-            whole=False,
-            failures=failures,
-            passages=passages,
+    if choice == PLAN_CHOICE_QUICK and not quick.terms:
+        reading, summary["extra_searches"] = _read_ranked(
+            settings, request, context, passages, quick.ranking,
         )
-        read = len(hits)
-        given = sorted(hits)
     elif choice == PLAN_CHOICE_QUICK:
-        # The fact may rank just below the first page: when the answering
-        # model says the passages found do not answer, read further down.
-        ranked, searches = rank_until_answered(
-            request.question,
-            ranking,
-            [_located_text(chunk) for chunk in passages],
-            page=context.retrieval_count,
-            rounds=settings.extra_searches,
-            ask=context.ask_check or context.ask_router,
-            max_characters=settings.max_check_characters,
+        reading = _read_parts(
+            request.question, context, passages, quick.parts, whole=False,
         )
-        summary["extra_searches"] = searches
-        numbering = {
-            number: index
-            for number, index in enumerate(sorted(ranked), start=1)
-        }
-        material = []
-        for path in files:
-            lines = [
-                f"[{number}] {_located_text(passages[index]).strip()}"
-                for number, index in numbering.items()
-                if passages[index].path == path
-            ]
-            if lines:
-                material.append((path.name, lines))
-        read = len(ranked)
-        given = sorted(ranked)
     else:
         # Parts beyond the model-call budget are left out.
         allowed = {id(part) for part in budget}
-        in_budget = [
+        reading = _read_parts(request.question, context, passages, [
             (path, [part for part in parts if id(part) in allowed])
-            for path, parts in parts_by_file
-        ]
-        material = _notes(
-            request.question,
-            in_budget,
-            texts,
-            context,
-            whole=True,
-            failures=failures,
-            passages=passages,
-        )
-        read = sum(len(part) for part in budget)
-        given = sorted(index for part in budget for index in part)
-    read -= sum(int(item["passages"]) for item in failures)
-    if failures and not any(lines for _, lines in material):
+            for path, parts in passages.parts
+        ], whole=True)
+    failures = reading.failures
+    if failures and not any(lines for _, lines in reading.material):
         return partial_result(
             ToolResult(
-                "No usable notes are available to answer.", (), summary,
+                _TEXTS.NO_USABLE_NOTES, (), summary,
             ),
             failures, completed=False,
         )
     sources.validate()
     context.done(
-        f"Read {read} of {len(passages)} passages",
-        evidence_count=read,
+        f"Read {reading.read} of {len(passages.chunks)} passages",
+        evidence_count=reading.read,
     )
+
+    answer, citable = _write(
+        request, context, passages, reading, unavailable,
+    )
+    sources.validate()
+    answer, worded = link_worded_citations(answer, citable)
+    numbers = {index: number for number, index in reading.numbering.items()}
+    answer, quotes = quote_citations(
+        answer,
+        {numbers[index]: passages.texts[index] for index in reading.given},
+    )
+    citations = inspect_citations(answer, len(reading.numbering))
+    note = ""
+    if choice == PLAN_CHOICE_QUICK:
+        note = _quick_note(quick, reading.read)
+    elif reading.read < len(passages.chunks):
+        note = _WORDS.INCOMPLETE.format(
+            read=reading.read, number=len(passages.chunks))
+    if note:
+        answer += f"\n\n*{note}*"
+    if unavailable:
+        note = _TEXTS.NOT_READABLE.format(names=", ".join(
+            path.as_posix() for path in unavailable))
+        answer += f"\n\n*{note}*"
+    summary.update(
+        {
+            "files": len(passages.files),
+            "passages": len(passages.chunks),
+            "passages_read": reading.read,
+            "invalid_citations": list(citations.invalid_numbers),
+            "quote_citations": quotes,
+            "seconds": round(perf_counter() - started, 1),
+        }
+    )
+    if worded:
+        summary["linked_citations"] = worded
+    if citations.invalid_groups:
+        summary["invalid_citation_groups"] = list(citations.invalid_groups)
+
+    # Evidence ``n`` is the passage the answer cites as [n].
+    cited = set(citations.valid) - {
+        number for failure in failures
+        for number in failure["passage_numbers"]
+    }
+    evidence = tuple(
+        _chunk_evidence(passages.chunks[index], number)
+        for number, index in reading.numbering.items()
+        if number in cited and index in reading.given
+    )
+    return partial_result(
+        ToolResult(answer, evidence, summary, streamed=True), failures,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Passages:
+    """The passages of the documents in scope, with one numbering.
+
+    The documents in scope come first: they keep their passage numbers and
+    their place in the budget. The files linked to them follow, named with
+    the documents they belong to, so that neither the user nor the model
+    takes a supplement for another paper.
+
+    Attributes
+    ----------
+    files: list[pathlib.Path]
+        The documents, then the linked files.
+    linked: list[pathlib.Path]
+        The linked files.
+    names: dict[pathlib.Path, str]
+        Name of each file for the answer.
+    chunks: list[Chunk]
+        The passages of all files in this order.
+    texts: list[str]
+        Their texts.
+    parts: list[tuple[pathlib.Path, list[list[int]]]]
+        Per file, its parts for one model call each, as positions in
+        ``chunks``.
+
+    """
+
+    files: list[Path]
+    linked: list[Path]
+    names: dict[Path, str]
+    chunks: list[Chunk]
+    texts: list[str]
+    parts: list[tuple[Path, list[list[int]]]]
+
+    @property
+    def all_parts(self) -> list[list[int]]:
+        """Return the parts of all files.
+
+        Returns
+        -------
+        list[list[int]]
+            The parts in reading order.
+
+        """
+
+        return [part for _, parts in self.parts for part in parts]
+
+
+def _passages(sources: ToolSourceServices, part_tokens: int) -> _Passages:
+    """Order the files and divide their passages into parts.
+
+    Parameters
+    ----------
+    sources: ToolSourceServices
+        The files that the request may read.
+    part_tokens: int
+        Tokens of one part.
+
+    Returns
+    -------
+    _Passages
+        The passages to read.
+
+    """
+
+    by_file: dict[Path, list[Chunk]] = defaultdict(list)
+    for chunk in sources.chunks:
+        by_file[chunk.path].append(chunk)
+    files = list(by_file)
+    documents = {group.anchor for group in sources.view.groups}
+    linked = [path for path in files if path not in documents]
+    files = [path for path in files if path in documents] + linked
+    parents = linked_parents(sources)
+    names = {
+        path: path.name + (
+            f" (linked to {', '.join(p.name for p in parents[path])})"
+            if path in parents else ""
+        )
+        for path in files
+    }
+    chunks: list[Chunk] = []
+    parts: list[tuple[Path, list[list[int]]]] = []
+    for path in files:
+        own = by_file[path]
+        offset = len(chunks)
+        parts.append((path, [
+            [offset + index for index in part]
+            for part in plan_parts(own, part_tokens)
+        ]))
+        chunks += own
+    return _Passages(files, linked, names, chunks,
+                     [chunk.text for chunk in chunks], parts)
+
+
+@dataclass(frozen=True, slots=True)
+class _Quick:
+    """What the quick answer reads, and how the plan describes it.
+
+    When the question names exact terms, only the passages that mention them
+    are read, in parts; otherwise the best-ranked ones.
+
+    Attributes
+    ----------
+    ranking: list[int]
+        The passages, those ranked best for the question first.
+    terms: tuple[str, ...]
+        Exact terms of the question; ``()`` when no passage mentions one.
+    found: tuple[str, ...]
+        Those that a passage mentions.
+    missing: tuple[str, ...]
+        Those that no passage mentions.
+    nearest: list[int]
+        Passages closest to the missing terms, which are read, too.
+    parts: list[tuple[pathlib.Path, list[list[int]]]]
+        Per file, the parts to read for the terms.
+    items: int
+        Number of passages that are read, at most.
+    seconds: float
+        Expected time.
+    label: str
+        Name of the quick answer in the plan.
+    note: str
+        What it covers.
+
+    """
+
+    ranking: list[int]
+    terms: tuple[str, ...]
+    found: tuple[str, ...]
+    missing: tuple[str, ...]
+    nearest: list[int]
+    parts: list[tuple[Path, list[list[int]]]]
+    items: int
+    seconds: float
+    label: str
+    note: str
+
+
+def _quick(
+    settings: FactSettings, request: ToolRequest, context: ToolContext,
+    sources: ToolSourceServices, passages: _Passages,
+    mentions: Collection[str],
+) -> _Quick:
+    """Find what a quick answer reads.
+
+    Parameters
+    ----------
+    settings: FactSettings
+        The intent's settings.
+    request: ToolRequest
+        The question and the user's words.
+    context: ToolContext
+        KíLín's services.
+    sources: ToolSourceServices
+        The files that the request may read, with their ranking.
+    passages: _Passages
+        Their passages.
+    mentions: Collection[str]
+        Words of the question that name a document.
+
+    Returns
+    -------
+    _Quick
+        The passages, with the words for the plan.
+
+    """
+
+    order = {
+        chunk.identifier: index for index, chunk in enumerate(passages.chunks)
+    }
+
+    def closest(text: str) -> list[int]:
+        """Return the passages in scope, those ranked best for a text first.
+
+        Parameters
+        ----------
+        text: str
+            The question, or one term of it.
+
+        Returns
+        -------
+        list[int]
+            Positions in ``passages.chunks``.
+
+        """
+
+        return list(dict.fromkeys(
+            order[result.chunk.identifier]
+            for result in sources.rank(text)
+            if result.chunk.identifier in order
+        ))
+
+    ranking = closest(request.text)
+    # Terms that no passage mentions are often the question's own wording
+    # ("metadata table C6", "modular software extension"), not the paper's,
+    # so the quick answer falls back to the ranked passages.
+    terms, hits = term_hits(request.question, context, passages.chunks)
+    if not terms or not hits:
+        return _quick_ranked(settings, context, passages, ranking, terms)
+
+    # A term with matches must not hide one without: the passages closest to
+    # the absent terms fill one more page of results.
+    label, note = term_label(terms, hits)
+    matched = matched_terms(terms, passages.chunks)
+    missing = tuple(
+        term for term in content_terms(terms, request.question, mentions)
+        if term not in matched
+    )
+    nearest: list[int] = []
+    if missing:
+        nearest = _take_turns(
+            [closest(term) for term in missing], set(hits),
+            max(context.retrieval_count, len(missing)),
+        )
+        label, note = "Quick answer", term_label(matched, hits)[1]
+        note += "; none mentions " + " or ".join(
+            f"“{term}”" for term in missing
+        )
+    if nearest:
+        note += f", so the {len(nearest)} closest " + (
+            "passage is" if len(nearest) == 1 else "passages are"
+        ) + " read too"
+    chosen = {*hits, *nearest}
+    parts = [
+        (path, [part for part in (
+            [index for index in part if index in chosen] for part in parts
+        ) if part])
+        for path, parts in passages.parts
+    ]
+    return _Quick(
+        ranking, terms, matched if missing else terms, missing, nearest,
+        parts, len(chosen),
+        _estimate([part for _, own in parts for part in own], passages.texts),
+        label, note,
+    )
+
+
+def _quick_ranked(
+    settings: FactSettings, context: ToolContext, passages: _Passages,
+    ranking: list[int], missing: tuple[str, ...],
+) -> _Quick:
+    """Describe a quick answer from the best-ranked passages.
+
+    Parameters
+    ----------
+    settings: FactSettings
+        The intent's settings.
+    context: ToolContext
+        KíLín's services (``retrieval_count``).
+    passages: _Passages
+        The passages to search.
+    ranking: list[int]
+        The passages, those ranked best for the question first.
+    missing: tuple[str, ...]
+        Exact terms of the question, none of which a passage mentions.
+
+    Returns
+    -------
+    _Quick
+        The passages, with the words for the plan.
+
+    """
+
+    ranked = min(len(ranking), context.retrieval_count)
+    note = (
+        f"From the {number_of(ranked, 'best-ranked passage')}; may miss a "
+        "fact stated elsewhere"
+    )
+    if missing:
+        note = f"{term_label(missing, ())[1]}. {note}"
+    # Estimate the worst-case selected passages, including the one
+    # optional check and further ranked pages, before confirmation.
+    potential = ranking[
+        : context.retrieval_count * (settings.extra_searches + 1)
+    ]
+    seconds = _config.QUICK_ANSWER_SECONDS + _config.SPEED.seconds(
+        sum(estimate_tokens(passages.texts[index]) for index in potential),
+        calls=0,
+    )
+    if settings.extra_searches and len(ranking) > ranked:
+        note += f"; may inspect up to {number_of(len(potential), 'passage')}"
+        seconds += _config.SPEED.seconds(settings.max_check_characters / 4)
+    return _Quick(ranking, (), (), missing, [], [], len(potential), seconds,
+                  "Quick answer", note)
+
+
+def _quick_note(quick: _Quick, read: int) -> str:
+    """Return the line under a quick answer that says what was read.
+
+    Parameters
+    ----------
+    quick: _Quick
+        The quick answer.
+    read: int
+        Number of passages read.
+
+    Returns
+    -------
+    str
+        The line, which names the terms that no passage mentions.
+
+    """
+
+    which = (counted(read, _WORDS.THOSE_WITH, terms=either(quick.found))
+             if quick.terms else counted(read, _WORDS.BEST_RANKED))
+    missing = either(quick.missing)
+    if quick.nearest:
+        which = _WORDS.OR_CLOSEST.format(passages=which, terms=missing)
+    elif quick.missing:
+        which = _WORDS.NONE_WITH.format(passages=which, terms=missing)
+    return _WORDS.QUICK.format(passages=which)
+
+
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """What was read, as the answering model gets it.
+
+    Attributes
+    ----------
+    material: list[tuple[str, list[str]]]
+        Per file, its name and its notes, or its numbered passages.
+    numbering: dict[int, int]
+        Citation numbers with the positions of their passages.
+    given: list[int]
+        Positions of the passages that were read.
+    failures: list[dict[str, object]]
+        Parts that could not be read.
+    notes: bool
+        True for notes; False for the passages themselves.
+
+    """
+
+    material: list[tuple[str, list[str]]]
+    numbering: dict[int, int]
+    given: list[int]
+    failures: list[dict[str, object]]
+    notes: bool
+
+    @property
+    def read(self) -> int:
+        """Return the number of passages that were read.
+
+        Returns
+        -------
+        int
+            All that were given, without those of failed parts.
+
+        """
+
+        return len(self.given) - sum(
+            int(item["passages"]) for item in self.failures
+        )
+
+
+def _read_parts(
+    question: str, context: ToolContext, passages: _Passages,
+    parts: list[tuple[Path, list[list[int]]]], *, whole: bool,
+) -> _Reading:
+    """Take notes from parts of the files.
+
+    Parameters
+    ----------
+    question: str
+        The question.
+    context: ToolContext
+        KíLín's services.
+    passages: _Passages
+        The passages to search.
+    parts: list[tuple[pathlib.Path, list[list[int]]]]
+        Per file, the parts to read.
+    whole: bool
+        Whether these are all passages, and not only those with a term.
+
+    Returns
+    -------
+    _Reading
+        The notes, which cite the shared numbering.
+
+    """
+
+    failures: list[dict[str, object]] = []
+    material = _notes(
+        question, parts, passages.texts, context, whole=whole,
+        failures=failures, passages=passages.chunks, names=passages.names,
+    )
+    return _Reading(
+        material, {index + 1: index for index in range(len(passages.chunks))},
+        sorted(index for _, own in parts for part in own for index in part),
+        failures, notes=True,
+    )
+
+
+def _read_ranked(
+    settings: FactSettings, request: ToolRequest, context: ToolContext,
+    passages: _Passages, ranking: list[int],
+) -> tuple[_Reading, int]:
+    """Give the best-ranked passages to the answer, without notes.
+
+    The fact may rank just below the first page: when the answering model
+    says that the passages found do not answer, the next page is added.
+
+    Parameters
+    ----------
+    settings: FactSettings
+        The intent's settings.
+    request: ToolRequest
+        The question and the user's words.
+    context: ToolContext
+        KíLín's services.
+    passages: _Passages
+        The passages to search.
+    ranking: list[int]
+        The passages, those ranked best for the question first.
+
+    Returns
+    -------
+    tuple[_Reading, int]
+        The passages, and how many pages were added. They are numbered 1, 2,
+        3... in reading order, because small models confuse numbers with
+        gaps such as [1] and [10].
+
+    """
+
+    ranked, searches = rank_until_answered(
+        request.question,
+        ranking,
+        [_located_text(chunk) for chunk in passages.chunks],
+        page=context.retrieval_count,
+        rounds=settings.extra_searches,
+        ask=context.ask_check or context.ask_router,
+        max_characters=settings.max_check_characters,
+    )
+    numbering = dict(enumerate(sorted(ranked), start=1))
+    material = []
+    for path in passages.files:
+        lines = [
+            f"[{number}] {_located_text(passages.chunks[index]).strip()}"
+            for number, index in numbering.items()
+            if passages.chunks[index].path == path
+        ]
+        if lines:
+            material.append((passages.names[path], lines))
+    return _Reading(material, numbering, sorted(ranked), [],
+                    notes=False), searches
+
+
+def _write(
+    request: ToolRequest, context: ToolContext, passages: _Passages,
+    reading: _Reading, unavailable: Sequence[Path],
+) -> tuple[str, Collection[int]]:
+    """Write the answer from what was read.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        The question and the user's words.
+    context: ToolContext
+        KíLín's services.
+    passages: _Passages
+        The passages to search.
+    reading: _Reading
+        The notes or passages.
+    unavailable: Sequence[pathlib.Path]
+        Selected files without text.
+
+    Returns
+    -------
+    tuple[str, Collection[int]]
+        The streamed answer, and the numbers that it could cite.
+
+    """
 
     system, prompt = fact_prompt(
         request.question,
-        material,
+        reading.material,
         request.guidance,
-        quick=choice == PLAN_CHOICE_QUICK and not terms,
+        quick=not reading.notes,
+        linked=any(
+            name == passages.names[path]
+            for name, _ in reading.material for path in passages.linked
+        ),
     )
-    if failures:
+    if reading.failures:
         prompt += (
             "\n\nSome reading parts failed. Answer only from the supplied "
             "notes; do not infer absence from missing notes."
@@ -556,66 +996,22 @@ def run(
     if unavailable:
         prompt += ("\n\nSome selected files have no indexed text. "
                    "Do not infer facts or absence from those files.")
-    answer = context.write(system, prompt, None)
-    sources.validate()
-    number_of = {index: number for number, index in numbering.items()}
-    answer, quotes = quote_citations(
-        answer, {number_of[index]: texts[index] for index in given}
-    )
-    citation_report = inspect_citations(answer, len(numbering))
-    invalid = list(citation_report.invalid_numbers)
-    if choice == PLAN_CHOICE_QUICK:
-        which = (
-            "passages that mention " + " or ".join(terms)
-            if terms
-            else "best-ranked passages"
-        )
-        if missing:
-            which += " (no passage mentions " + " or ".join(
-                f"“{term}”" for term in missing
-            ) + ")"
-        answer += (
-            f"\n\n*Quick answer from the {read} {which}; ask again and "
-            "choose Continue to read everything.*"
-        )
-    elif read < len(passages):
-        answer += (
-            f"\n\n*Read {read} of {len(passages)} passages; "
-            "reading coverage is incomplete.*"
-        )
-    if unavailable:
-        answer += "\n\n*No searchable text: " + ", ".join(
-            path.as_posix() for path in unavailable
-        ) + ".*"
-    summary.update(
-        {
-            "files": len(files),
-            "passages": len(passages),
-            "passages_read": read,
-            "invalid_citations": invalid,
-            "quote_citations": quotes,
-            "seconds": round(perf_counter() - started, 1),
-        }
-    )
-
-    if citation_report.invalid_groups:
-        summary["invalid_citation_groups"] = list(
-            citation_report.invalid_groups
-        )
-
-    # Evidence ``n`` is the passage the answer cites as [n].
-    cited = _cited(answer, len(numbering)) - {
-        number for failure in failures
-        for number in failure["passage_numbers"]
-    }
-    evidence = tuple(
-        _chunk_evidence(passages[index], number)
-        for number, index in numbering.items()
-        if number in cited and index in given
-    )
-    return partial_result(
-        ToolResult(answer, evidence, summary, streamed=True), failures,
-    )
+    # Final notes may omit even successfully read passages. In the ranked
+    # quick path, raw numbered passages rather than notes are supplied.
+    citable: Collection[int] = set(reading.numbering)
+    if reading.notes:
+        citable = inspect_citations(
+            "\n".join(line for _, lines in reading.material
+                      for line in lines),
+            len(reading.numbering),
+        ).valid
+    given = set(reading.given)
+    paths = {passages.chunks[reading.numbering[number]].path
+             for number in citable if reading.numbering[number] in given}
+    answer = context.write(context.instruct(
+        system, source_count=len(paths), incomplete_coverage=True,
+    ), prompt, None)
+    return answer, citable
 
 
 def _notes(
@@ -627,33 +1023,36 @@ def _notes(
     whole: bool,
     failures: list[dict[str, object]] | None = None,
     passages: Sequence[Chunk] | None = None,
+    names: Mapping[Path, str] | None = None,
 ) -> list[tuple[str, list[str]]]:
-    """Take notes on each file's parts; return the note lines per file.
-
-    Files without parts are left out. ``whole`` is False for a quick
-    reading of only some passages, which changes the progress messages.
+    """Take notes on each file's parts.
 
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The question.
     parts_by_file: Sequence[tuple[Path, list[list[int]]]]
-        Selected text parts grouped by source file.
+        Per file, the passage positions of its parts. A file without parts
+        is left out.
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
     context: ToolContext
-        Tool context for the current request.
+        KíLín's services.
     whole: bool
-        Whether to use the complete source text.
+        Whether every passage is read. For a quick answer it is False, and
+        the progress messages say so.
     failures: list[dict[str, object]] | None, optional
-        Collect failed parts while keeping validated notes from other parts.
+        Gets the failed parts, so that the others are still read. With
+        ``None``, the default, a failed part raises.
     passages: Sequence[Chunk] | None, optional
-        Original indexed passages, used for physical source coordinates.
+        The passages with their places in the files. Defaults to ``None``.
+    names: Mapping[Path, str] | None, optional
+        How the answer prompt names each file. Defaults to the file name.
 
     Returns
     -------
     list[tuple[str, list[str]]]
-        Per-file summaries and their extracted note lines.
+        Per file, its name and its note lines.
 
     """
 
@@ -669,59 +1068,91 @@ def _notes(
         )
         if notes:
             material.append(
-                (path.name, [line for _, lines in notes for line in lines])
+                ((names or {}).get(path, path.name),
+                 [line for _, lines in notes for line in lines])
             )
     return material
 
 
-def _cited(answer: str, count: int) -> set[int]:
-    """Return the passage numbers cited in an answer, from 1 to ``count``.
-
-    Citations may list numbers ([3, 5]) or ranges ([3-5]).
+def _take_turns(
+    rankings: Sequence[Sequence[int]], skip: Collection[int], count: int,
+) -> list[int]:
+    """Pick passages from several rankings in turns, the best ones first.
 
     Parameters
     ----------
-    answer: str
-        Answer text to inspect.
+    rankings: Sequence[Sequence[int]]
+        Passage indices per ranking, best first.
+    skip: Collection[int]
+        Passages that are read anyway; they take no place.
     count: int
-        Maximum numbered passage to include.
+        Most passages to pick.
 
     Returns
     -------
-    set[int]
-        the passage numbers cited in an answer, from 1 to ``count``.
+    list[int]
+        Distinct passages: the best of every ranking, then the second
+        best, and so on.
 
     """
 
-    return set(inspect_citations(answer, count).valid)
+    picked: dict[int, None] = {}
+    for index in chain.from_iterable(zip_longest(*rankings)):
+        if len(picked) >= count:
+            break
+        if index is not None and index not in skip:
+            picked[index] = None
+    return list(picked)
+
+
+def _plan_scope(passages: _Passages, resolution: DocumentResolution) -> str:
+    """Say which files a reading plan covers.
+
+    Parameters
+    ----------
+    passages: _Passages
+        The passages to read, with their files.
+    resolution: DocumentResolution
+        Which documents the question means, and how KíLín knows it.
+
+    Returns
+    -------
+    str
+        The scope shown in the plan.
+
+    """
+
+    if resolution.status != "restricted":
+        return searched_files(len(passages.files), resolution)
+    named = ", ".join(path.name for path in resolution.paths)
+    linked = ", ".join(path.name for path in passages.linked)
+    return (f"{named} ({resolution.reason})"
+            + (f", with linked {linked}" if linked else ""))
+
 
 def _estimate(
     parts: list[list[int]], texts: list[str]
 ) -> float:
-    """Return the approximate seconds of the notes calls and the answer.
-
-    Reply estimates do not cap model generation.
+    """Estimate the time of the notes calls and the answer.
 
     Parameters
     ----------
     parts: list[list[int]]
-        Parts of the document to process.
+        Passage positions per part.
     texts: list[str]
-        Text passages or fields to inspect.
+        Texts of all passages.
 
     Returns
     -------
     float
-        the approximate seconds of the notes calls and the answer.
+        The seconds, for the plan. No call is limited by them.
 
     """
 
-    total = 0.0
-    for part in parts:
-        prompt = _NOTES_PROMPT_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in part
-        )
-        total += _CALL_SECONDS + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += _config.NOTE_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    total += _config.ANSWER_REPLY_TOKENS / _REPLY_TOKENS_PER_SECOND
-    return total
+    return _config.SPEED.seconds(
+        len(parts) * _config.NOTES_PROMPT_TOKENS
+        + sum(estimate_tokens(texts[index]) for part in parts
+              for index in part),
+        len(parts) * _config.NOTE_REPLY_TOKENS + _config.ANSWER_REPLY_TOKENS,
+        calls=len(parts),
+    )

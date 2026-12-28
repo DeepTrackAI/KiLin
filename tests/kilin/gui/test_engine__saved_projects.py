@@ -22,8 +22,8 @@ from kilin.gui.engine import ChatEngine
 class TestEngineSavedProjects(unittest.TestCase):
     """Test catalog discovery and explicit saved-workspace selection."""
 
-    def test_catalog_excludes_unrelated_folders(self) -> None:
-        """List only saved workspaces, with the newest one first."""
+    def test_projects_are_listed_with_the_newest_first(self) -> None:
+        """Of all types, without other folders and without a session."""
 
         with TemporaryDirectory() as temporary:
             sandbox = Path(temporary).resolve()
@@ -54,68 +54,6 @@ class TestEngineSavedProjects(unittest.TestCase):
                 (str(sandbox / "newer"), "literature"),
                 (str(sandbox / "older"), "code"),
             ])
-
-    def test_catalog_includes_types_and_excludes_removed_folders(self):
-        """List all types and stop advertising a removed folder."""
-
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            sandbox = root / "sandbox"
-            for name, type_id in (
-                ("code-project", "code"),
-                ("papers", "literature"),
-            ):
-                folder = sandbox / name
-                (folder / "sources").mkdir(parents=True)
-                (folder / "profile.ini").write_text(
-                    f"[project]\ntype_id = {type_id}\nsource = sources\n",
-                    encoding="utf-8",
-                )
-            events: list[dict[str, object]] = []
-            engine = ChatEngine(sandbox, events.append)
-
-            engine.list_saved_projects("")
-            self.assertEqual({
-                (row["project"], row["type_id"])
-                for row in events[-1]["projects"]
-            }, {
-                (str(sandbox / "code-project"), "code"),
-                (str(sandbox / "papers"), "literature"),
-            })
-
-            (sandbox / "papers").rename(root / "removed-papers")
-            engine.list_saved_projects("")
-            self.assertEqual([
-                (row["project"], row["type_id"])
-                for row in events[-1]["projects"]
-            ], [(str(sandbox / "code-project"), "code")])
-
-    def test_saved_projects_are_newest_first(self) -> None:
-        """Order saved projects by their most recent activity."""
-
-        with TemporaryDirectory() as temporary:
-            sandbox = Path(temporary).resolve()
-            for index, (name, type_id) in enumerate(
-                (("older", "code"), ("newer", "literature"))
-            ):
-                folder = sandbox / name
-                (folder / "sources").mkdir(parents=True)
-                profile = folder / "profile.ini"
-                profile.write_text(
-                    f"[project]\ntype_id = {type_id}\nsource = sources\n",
-                    encoding="utf-8",
-                )
-                os.utime(profile, (100 + index, 100 + index))
-            events: list[dict[str, object]] = []
-            engine = ChatEngine(sandbox, events.append)
-
-            engine.list_saved_projects("")
-
-            self.assertEqual(events[-1]["event"], "projects")
-            self.assertEqual(
-                [project["name"] for project in events[-1]["projects"]],
-                ["newer", "older"],
-            )
 
     def test_saved_project_checks_custom_workspace(self) -> None:
         """A chosen workspace takes precedence over sandbox suggestions."""
@@ -153,7 +91,7 @@ class TestEngineSavedProjects(unittest.TestCase):
                 [str(default)],
             )
 
-    def test_retired_source_layouts_are_not_advertised_as_projects(self):
+    def test_only_folders_with_their_own_sources_are_projects(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             outside = root / "outside"
@@ -249,6 +187,24 @@ class TestEngineSavedProjects(unittest.TestCase):
             self.assertEqual(
                 marker.read_text(encoding="utf-8"), "pid=42\ncreated=1\n",
             )
+
+    def test_a_project_behind_a_junction_is_not_listed(self):
+        with TemporaryDirectory() as temporary:
+            sandbox = Path(temporary).resolve()
+            for name in ("ordinary", "linked"):
+                (sandbox / name / "sources").mkdir(parents=True)
+                (sandbox / name / "profile.ini").write_text(
+                    "[project]\ntype_id = code\nsource = sources\n",
+                    encoding="utf-8")
+            linked = sandbox / "linked"
+            events = []
+            engine = ChatEngine(sandbox, events.append)
+            with patch.object(Path, "is_junction", autospec=True,
+                              side_effect=lambda path: path == linked):
+                engine.list_saved_projects("")
+                engine.list_saved_projects(str(linked))
+        self.assertEqual([[row["name"] for row in event["projects"]]
+                          for event in events], [["ordinary"], []])
 
     def test_catalog_accounts_for_recent_conversation_activity(self):
         """Recent conversation files can make an older project newer."""

@@ -128,7 +128,7 @@ of evidence items retained when reusing or supplementing earlier answers.
 They are package-level policies, not retrieval counts stored in a project
 profile. All four evidence limits and the embedding batch size must be positive
 integers. `EXTRA_SEARCHES` may be zero to disable the check; the two
-check-size limits must be positive.
+check-size limits must be positive. `CITATION_MIN_MATCH` is a share from 0 to 1.
 
 | Key | Current value | Meaning |
 | --- | --- | --- |
@@ -140,6 +140,7 @@ check-size limits must be positive.
 | `EXTRA_SEARCHES` | `1` | Maximum additional ranked pages for an ordinary routed *hybrid* search answer, after a bounded yes/no check. `0` disables checking; source-first answers already fill their configured hard budget and are not re-searched. |
 | `MAX_EVIDENCE_CHECK_CHARACTERS` | `12000` | Maximum characters in the complete evidence-check prompt; oversize checks are skipped without dropping passages. Character limits are deterministic, not exact tokenizer limits. |
 | `MAX_EXPANDED_RESULTS` | `64` | Maximum hybrid retrieval-result count requested when expanding a search, unless the initial `retrieval_count` is already higher. Does not cap the user's initial retrieval request. |
+| `CITATION_MIN_MATCH` | `0.5` | Share of a statement's distinctive words that a passage must contain to be cited in an answer [without citations](answering_pipeline.md#missing-citations). `0` adds no citations. |
 | `PROGRESS_MIN_INTERVAL_SECONDS` | `0.15` | Minimum interval between ordinary user-facing progress notifications; must be a finite positive number. |
 | `PROGRESS_TRACE_PERCENT_STEP` | `5.0` | Percentage-point increment used to throttle progress trace events; must be finite, positive, and no greater than 100. |
 
@@ -185,6 +186,9 @@ settings are distinct from per-intent thinking overrides and the
 independent `SOURCE_CARD_GENERATION` settings. All six bundled project
 types explicitly set positive temperatures and disable thinking; see
 [New-project generation defaults](configuration.md#new-project-generation-defaults).
+There is no default for the project's
+[seed](project_workspaces.md#the-projects-seed): each new project draws its
+own.
 
 The token targets, maximum and retrieval count are positive exact integers.
 The new-token limit is either null (Auto) or a positive exact integer. Overlap is a nonnegative exact integer and must be
@@ -218,6 +222,8 @@ project-type fields take precedence. They do not overwrite project profiles.
 | Key | Current value | Meaning |
 | --- | --- | --- |
 | `DEFAULT_RECENT_TURNS` | `2` | Recent conversation turns included when a project type omits `history.recent_turns`. |
+| `DEFAULT_COMPACT_CONTEXT_ENABLED` | `true` | Enable compact prior-chat excerpts when omitted from a type definition. |
+| `DEFAULT_COMPACT_CONTEXT_MAX_TOKENS` | `512` | Aggregate additional prompt budget (integer 0–4096; zero disables). |
 | `DOCUMENT_MAX_TOKENS` | `30000` | Estimated-token budget used when a document-reading intent omits `retrieval.max_tokens`. |
 
 The recent-turn default is a nonnegative exact integer no greater than 100,
@@ -265,8 +271,8 @@ integers. `CODE_MAX_DISTANCE`, the nine expansion limits,
 are nonnegative exact integers.
 `RELATION_PHRASES` must be a nonempty list of nonempty, lowercase strings
 without leading or trailing whitespace; entries may contain spaces.
-The original vocabulary is preserved in the JSON, and the code-graph entity
-kinds and source parsing contracts remain defined in Python.
+The code-graph entity kinds and source parsing contracts are defined in
+Python.
 
 ## Settings intentionally defined elsewhere
 

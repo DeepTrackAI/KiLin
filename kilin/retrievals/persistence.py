@@ -54,9 +54,6 @@ Module Structure
 
     Return whether saved retrieval data matches the current repository.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -316,13 +313,8 @@ def load_indexes(path: str | Path) -> PersistentIndexes:
             raise ValueError("The saved index file is invalid.")
         if set(payload) != _PAYLOAD_FIELDS:
             raise ValueError("The saved index fields are invalid.")
-        if (
-            not isinstance(payload["payload_sha256"], str)
-            or payload["payload_sha256"] != _payload_checksum(payload)
-        ):
+        if payload["payload_sha256"] != _payload_checksum(payload):
             raise ValueError("The saved index payload checksum is invalid.")
-        identity = payload["embedding_model_identity"]
-        _validate_model_identity(identity)
 
         chunks = tuple(_chunk_from_data(item) for item in payload["chunks"])
         semantic = SemanticIndex(
@@ -343,23 +335,16 @@ def load_indexes(path: str | Path) -> PersistentIndexes:
             ),
         )
         code_graph = _code_graph_from_data(payload["code_graph"])
-        indexes = PersistentIndexes(
-            fingerprint=str(payload["fingerprint"]),
-            semantic=semantic,
-            lexical=lexical,
-            code_graph=code_graph,
-            embedding_model_identity=identity,
-        )
     except (KeyError, TypeError, json.JSONDecodeError) as error:
         raise ValueError("The saved index file is invalid.") from error
 
-    expected = prepare_persistent_indexes(
+    indexes = prepare_persistent_indexes(
         semantic,
         lexical,
         code_graph,
-        embedding_model_identity=identity,
+        embedding_model_identity=payload["embedding_model_identity"],
     )
-    if indexes.fingerprint != expected.fingerprint:
+    if indexes.fingerprint != payload["fingerprint"]:
         raise ValueError("The saved index fingerprint is invalid.")
     return indexes
 
@@ -525,7 +510,8 @@ def _chunk_to_data(chunk: Chunk) -> dict[str, object]:
 
     data = asdict(chunk)
     data["path"] = chunk.path.as_posix()
-    # Preserve the canonical payload and fingerprint of older native chunks.
+    # A chunk without a page record is saved without the field, so its
+    # fingerprint does not depend on the recognition of text.
     if chunk.pdf_extraction is None:
         data.pop("pdf_extraction")
     return data

@@ -12,9 +12,15 @@ behavior without accidentally supplying unrelated missing-field failures.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from hashlib import sha256
 import json
+from pathlib import Path
 from uuid import uuid4
+
+from kilin.conversation_format import conversation_state
+from kilin.conversations import ConversationInfo, ConversationStore
+from kilin.rag import ConversationTurn, _turn_to_data
 
 
 def saved_turn(
@@ -90,6 +96,39 @@ def resumable_state(
         "system_prompt": system_prompt,
         "turns": [] if turns is None else turns,
     }
+
+
+def save_turns(
+    store: ConversationStore,
+    conversation: ConversationInfo | str,
+    turns: Iterable[ConversationTurn | dict[str, object]],
+) -> Path:
+    """Give a saved chat these turns and the usual system prompt.
+
+    Parameters
+    ----------
+    store: ConversationStore
+        Store that knows the chat.
+    conversation: ConversationInfo | str
+        The chat, or its identity.
+    turns: Iterable[ConversationTurn | dict[str, object]]
+        All turns that the chat has afterwards, as objects or as saved.
+
+    Returns
+    -------
+    Path
+        File of the chat, for tests that read or change it further.
+
+    """
+
+    path = store.state_path(conversation)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    conversation_state(data).update(resumable_state([
+        turn if isinstance(turn, dict) else _turn_to_data(turn)
+        for turn in turns
+    ]))
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
 
 
 def checkpoint_state(

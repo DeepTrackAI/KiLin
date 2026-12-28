@@ -62,7 +62,9 @@ class TestTraceTutorial(unittest.TestCase):
             )
             sampling = Mock()
             sampling.make_logits_processors.return_value = []
-            modules = {"mlx_lm": native, "mlx_lm.sample_utils": sampling}
+            # The answer is sampled, so its seed is set in MLX first.
+            modules = {"mlx_lm": native, "mlx_lm.sample_utils": sampling,
+                       "mlx.core": Mock()}
 
             def load_embedding(session, source):
                 """Supply a tokenizer without touching the model cache."""
@@ -177,7 +179,26 @@ class TestTraceTutorial(unittest.TestCase):
                 "exact_content"]["01_output_token_ids"]["value"], [70, 99])
             state = validate_conversation_payload(conversation)
             self.assertEqual(len(state["turns"]), 1)
-            self.assertTrue(state["turns"][0]["evidence"])
+            evidence = state["turns"][0]["evidence"]
+            self.assertTrue(evidence)
+            shown = [str(call.args[0]) for call in display.mock_calls
+                     if call.args]
+            for item in evidence:
+                place = (f"page {item['page']}, lines "
+                         f"{item['start_line']}-{item['end_line']}")
+                self.assertTrue(any(place in text for text in shown), place)
+            # The text names these operations: the card of the paper, the
+            # seed of the question, and its prompt.
+            _, runtime = namespace["named_session"](project_path,
+                                                    "06_runtime")
+            for names, wanted in (
+                (runtime["operations"],
+                 ("llm_call_input", "llm_call_output")),
+                (stages["01_question"]["operations"],
+                 ("turn_seed_resolved", "generation_input_prepared")),
+            ):
+                for name in wanted:
+                    self.assertTrue(any(key.endswith(name) for key in names))
             self.assertEqual(paper.read_bytes(), (ROOT / fixture).read_bytes())
             self.assertTrue(display.called)
 

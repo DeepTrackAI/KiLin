@@ -12,13 +12,13 @@ The tests distinguish immutable Hub commits from mutable local directories.
 
 from __future__ import annotations
 
-from hashlib import sha256
+from contextlib import AbstractContextManager
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kilin.retrievals import model_identity as identity
 
@@ -66,6 +66,20 @@ class TestMutableModelIdentity(unittest.TestCase):
         selected = self.root if root is None else root
         return identity.embedding_model_identity(str(selected), selected)
 
+    def _count_hashed(self) -> AbstractContextManager[Mock]:
+        """Record which model files are read and hashed.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager[unittest.mock.Mock]
+            Gives the real function with a record of its calls.
+
+        """
+
+        return patch.object(
+            identity, "_file_digest", wraps=identity._file_digest
+        )
+
     def test_stable_across_repeated_reads_and_other_locations(self) -> None:
         """Equal file trees have the same identity regardless of location.
 
@@ -99,37 +113,6 @@ class TestMutableModelIdentity(unittest.TestCase):
         self.assertEqual(weights.stat().st_mtime_ns, stat.st_mtime_ns)
         self.assertNotEqual(self._identity(), before)
 
-    def test_force_verify_with_preserved_size_and_mtime(self) -> None:
-        """Rehash modified weights even when common stat fields match.
-
-        This check applies on Windows without relying on ``st_ctime``
-        detecting a same-size rewrite. The default metadata cache remains
-        unchanged; callers can explicitly request full content checking.
-
-        """
-
-        weights = self.root / "weights.safetensors"
-        before = self._identity()
-        stat = weights.stat()
-        weights.write_bytes(b"BBB")
-        os.utime(weights, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        self.assertEqual(weights.stat().st_size, stat.st_size)
-        self.assertEqual(weights.stat().st_mtime_ns, stat.st_mtime_ns)
-        checked = identity.embedding_model_identity(
-            str(self.root), self.root, force_verify=True,
-        )
-        self.assertNotEqual(checked, before)
-        self.assertEqual(self._identity(), checked)
-
-    def test_tokenizer_change_invalidates_identity(self) -> None:
-        """Tokenizer changes must invalidate document/query comparability.
-
-        """
-
-        before = self._identity()
-        self.tokenizer.write_text('{"vocab":2}', encoding="utf-8")
-        self.assertNotEqual(self._identity(), before)
-
     def test_added_and_removed_files_change_identity(self) -> None:
         """A model file set is part of the identity, not only contents.
 
@@ -142,17 +125,14 @@ class TestMutableModelIdentity(unittest.TestCase):
         extra.unlink()
         self.assertEqual(self._identity(), baseline)
 
-    def test_nested_files_and_bounded_reading(self) -> None:
-        """Detect nested assets while reading weight files in blocks.
-
-        """
+    def test_nested_files_belong_to_the_model(self) -> None:
+        """Detect a change of a file in a folder inside the model."""
 
         nested = self.root / "nested"
         nested.mkdir()
         file = nested / "part.bin"
         file.write_bytes(b"abcdefghijkl")
-        with patch.object(identity, "_FILE_BLOCK_SIZE", 3):
-            before = self._identity()
+        before = self._identity()
         file.write_bytes(b"abcdefghijkl+")
         self.assertNotEqual(self._identity(), before)
 
@@ -180,9 +160,8 @@ class TestMutableModelIdentity(unittest.TestCase):
 
         """
 
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
+        names = sorted(self.root.rglob("*"))
+        with self._count_hashed() as digest:
             first = self._identity()
             self.assertEqual(digest.call_count, 3)
             digest.reset_mock()
@@ -191,8 +170,7 @@ class TestMutableModelIdentity(unittest.TestCase):
         payload = json.loads(self._manifest().read_text(encoding="utf-8"))
         self.assertEqual(payload["root"], str(self.root.resolve()))
         self.assertEqual(len(payload["files"]), 3)
-        self.assertFalse(list(self.root.rglob("*.tmp")))
-        self.assertFalse(list(self.root.rglob("*.json.json")))
+        self.assertEqual(sorted(self.root.rglob("*")), names)
 
     def test_metadata_change_rehashes_only_modified_file(self) -> None:
         """A changed tokenizer does not require rehashing model weights.
@@ -201,9 +179,7 @@ class TestMutableModelIdentity(unittest.TestCase):
 
         original = self._identity()
         self.tokenizer.write_text('{"vocab":2}', encoding="utf-8")
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
+        with self._count_hashed() as digest:
             updated = self._identity()
         self.assertNotEqual(original, updated)
         self.assertEqual(digest.call_count, 1)
@@ -223,9 +199,7 @@ class TestMutableModelIdentity(unittest.TestCase):
             weights,
             ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000),
         )
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
+        with self._count_hashed() as digest:
             self.assertEqual(self._identity(), original)
         self.assertEqual(digest.call_count, 1)
         self.assertEqual(digest.call_args.args[0], weights.resolve())
@@ -241,9 +215,7 @@ class TestMutableModelIdentity(unittest.TestCase):
         self.tokenizer = alias / "tokenizer.json"
         baseline = self._identity()
         self.tokenizer.write_text('{"vocab":2}', encoding="utf-8")
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
+        with self._count_hashed() as digest:
             changed = self._identity()
         self.assertNotEqual(changed, baseline)
         self.assertEqual(digest.call_count, 1)
@@ -258,9 +230,7 @@ class TestMutableModelIdentity(unittest.TestCase):
 
         self._identity()
         self.tokenizer.unlink()
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
+        with self._count_hashed() as digest:
             self._identity()
             digest.assert_not_called()
         records = json.loads(self._manifest().read_text(encoding="utf-8"))
@@ -284,80 +254,42 @@ class TestMutableModelIdentity(unittest.TestCase):
             ),
         )
 
-    def test_cached_digest_matches_original_uncached_algorithm(self) -> None:
-        """Caching must preserve the previously saved local model identity.
+    def test_identities_of_earlier_versions_stay_valid(self) -> None:
+        """The same model always gets the same identity.
+
+        With another one, the vectors of all saved indexes that were made with
+        a local model would be calculated again.
 
         """
 
-        original = sha256()
-        for path in sorted(self.root.rglob("*")):
-            if not path.is_file():
-                continue
-            name = path.relative_to(self.root).as_posix()
-            file_hash = sha256(path.read_bytes()).hexdigest()
-            encoded = json.dumps(
-                [name, file_hash], ensure_ascii=True, separators=(",", ":"),
-            )
-            original.update(encoded.encode("utf-8"))
-        expected = f"local-sha256:{original.hexdigest()}"
-        self.assertEqual(self._identity(), expected)
-        self.assertEqual(self._identity(), expected)
-
-    def test_corrupted_cache_is_recomputed(self) -> None:
-        """Unreadable or malformed manifests never provide stale hashes.
-
-        """
-
-        expected = self._identity()
-        self._manifest().write_text("{broken", encoding="utf-8")
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
-            self.assertEqual(self._identity(), expected)
-            self.assertEqual(digest.call_count, 3)
-        repaired = json.loads(self._manifest().read_text(encoding="utf-8"))
-        self.assertEqual(len(repaired["files"]), 3)
-
-    def test_manifest_missing_file_dictionary_is_recomputed(self) -> None:
-        """A parseable but incomplete cache must never be trusted.
-
-        """
-
-        expected = self._identity()
-        cache = self._manifest()
-        cache.write_text(
-            json.dumps({"root": str(self.root.resolve()), "files": []}),
-            encoding="utf-8",
+        self.assertTrue(
+            self._identity().startswith("local-sha256:8431da59ba73e85f")
         )
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
-            self.assertEqual(self._identity(), expected)
-        self.assertEqual(digest.call_count, 3)
 
-    def test_wrong_cache_model_and_invalid_entry_are_not_reused(self) -> None:
-        """Require the correct root and genuine SHA-256 hex strings.
+    def test_damaged_cache_is_replaced(self) -> None:
+        """Hashes of a damaged cache are never used.
 
         """
 
         expected = self._identity()
         cache = self._manifest()
-        manifest = json.loads(cache.read_text(encoding="utf-8"))
-        manifest["root"] = "different-model"
-        cache.write_text(json.dumps(manifest), encoding="utf-8")
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
-            self.assertEqual(self._identity(), expected)
-            self.assertEqual(digest.call_count, 3)
-        manifest = json.loads(cache.read_text(encoding="utf-8"))
-        manifest["files"]["tokenizer.json"]["sha256"] = "not-a-hash"
-        cache.write_text(json.dumps(manifest), encoding="utf-8")
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
-            self.assertEqual(self._identity(), expected)
-            self.assertEqual(digest.call_count, 1)
+        good = json.loads(cache.read_text(encoding="utf-8"))
+        wrong = json.loads(cache.read_text(encoding="utf-8"))
+        wrong["files"]["tokenizer.json"]["sha256"] = "not-a-hash"
+        for name, content, hashed in (
+            ("no JSON", "{broken", 3),
+            ("no files", json.dumps({**good, "files": []}), 3),
+            ("another model", json.dumps({**good, "root": "other"}), 3),
+            ("a wrong hash", json.dumps(wrong), 1),
+        ):
+            with self.subTest(damage=name):
+                cache.write_text(content, encoding="utf-8")
+                with self._count_hashed() as digest:
+                    self.assertEqual(self._identity(), expected)
+                self.assertEqual(digest.call_count, hashed)
+                self.assertEqual(
+                    json.loads(cache.read_text(encoding="utf-8")), good
+                )
 
     def test_force_verify_detects_spoofed_metadata(self) -> None:
         """Force verification bypasses metadata-validated cached digests.
@@ -391,26 +323,13 @@ class TestMutableModelIdentity(unittest.TestCase):
 
         with patch.object(identity, "_file_metadata", side_effect=spoof):
             self.assertEqual(self._identity(), baseline)
-            changed = identity.embedding_model_identity(
-                str(self.root), self.root, force_verify=True,
-            )
+            with self._count_hashed() as digest:
+                changed = identity.embedding_model_identity(
+                    str(self.root), self.root, force_verify=True,
+                )
+        self.assertEqual(digest.call_count, 3)
         self.assertNotEqual(changed, baseline)
         self.assertEqual(self._identity(), changed)
-
-    def test_force_verify_rehashes_every_file(self) -> None:
-        """Forced verification never trusts cached model-file digests.
-
-        """
-
-        original = self._identity()
-        with patch.object(
-            identity, "_file_digest", wraps=identity._file_digest,
-        ) as digest:
-            verified = identity.embedding_model_identity(
-                str(self.root), self.root, force_verify=True,
-            )
-        self.assertEqual(original, verified)
-        self.assertEqual(digest.call_count, 3)
 
     def test_cache_read_failure_falls_back_to_content_hashing(self) -> None:
         """A read-inaccessible cache cannot block model identification.
@@ -419,9 +338,7 @@ class TestMutableModelIdentity(unittest.TestCase):
 
         expected = self._identity()
         with patch.object(Path, "read_text", side_effect=OSError("denied")):
-            with patch.object(
-                identity, "_file_digest", wraps=identity._file_digest,
-            ) as digest:
+            with self._count_hashed() as digest:
                 self.assertEqual(self._identity(), expected)
                 self.assertEqual(digest.call_count, 3)
 
@@ -528,18 +445,6 @@ class TestMutableModelIdentity(unittest.TestCase):
                 self._identity()
         self.assertFalse(self._manifest().exists())
 
-    def test_manifest_file_does_not_change_source_digest(self) -> None:
-        """The external cache never appears in the model file inventory.
-
-        """
-
-        names_before = sorted(p.name for p in self.root.iterdir())
-        self._identity()
-        self.assertEqual(
-            names_before, sorted(p.name for p in self.root.iterdir())
-        )
-        self.assertTrue(self._manifest().is_file())
-
     def test_missing_or_empty_local_source_is_rejected(self) -> None:
         """A non-existent or content-free directory cannot identify a model.
 
@@ -610,36 +515,22 @@ class TestHubSnapshotIdentity(unittest.TestCase):
             identity.embedding_model_identity("org/embedding", second),
         )
 
-    def test_mismatched_repository_falls_back_to_file_hash(self) -> None:
-        """Arbitrary sources cannot masquerade as the requested Hub cache.
+    def test_other_folders_are_hashed(self) -> None:
+        """Only a full commit of the requested repository stands for files.
 
         """
 
-        value = identity.embedding_model_identity(
-            "org/different", self.snapshot
-        )
-        self.assertTrue(value.startswith("local-sha256:"))
-
-    def test_explicit_local_snapshot_path_hashes_contents(self) -> None:
-        """Explicitly local directories must never assume immutability.
-
-        """
-
-        value = identity.embedding_model_identity(
-            str(self.snapshot), self.snapshot
-        )
-        self.assertTrue(value.startswith("local-sha256:"))
-
-    def test_malformed_commit_directory_falls_back_to_file_hash(self) -> None:
-        """Recognize only full commit hashes at the expected location.
-
-        """
-
-        invalid = self.snapshot.parent / "main"
-        invalid.mkdir()
-        (invalid / "weights.safetensors").write_bytes(b"AAA")
-        value = identity.embedding_model_identity("org/embedding", invalid)
-        self.assertTrue(value.startswith("local-sha256:"))
+        branch = self.snapshot.parent / "main"
+        branch.mkdir()
+        (branch / "weights.safetensors").write_bytes(b"AAA")
+        for name, model_id, folder in (
+            ("another repository", "org/different", self.snapshot),
+            ("a local path", str(self.snapshot), self.snapshot),
+            ("a branch", "org/embedding", branch),
+        ):
+            with self.subTest(source=name):
+                value = identity.embedding_model_identity(model_id, folder)
+                self.assertTrue(value.startswith("local-sha256:"))
 
 
 if __name__ == "__main__":

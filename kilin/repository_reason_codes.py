@@ -4,8 +4,8 @@ The packaged JSON resource owns the wire-format identifiers emitted by the
 repository scanner and consumed by the desktop interface. The file is
 validated once at import time. The public mapping is immutable, and named
 constants provide readable values for Python consumers. The GUI sends the
-same mapping to JavaScript through its existing settings event, avoiding a
-second hard-coded vocabulary in the frontend.
+same mapping to JavaScript in its settings event, so the frontend has no
+vocabulary of its own.
 
 Key Features
 ------------
@@ -51,6 +51,8 @@ import json
 import re
 from types import MappingProxyType
 from typing import Final, Mapping
+
+from kilin._json import unique_keys
 
 __all__ = [
     "SELECTION_REASON_CODES",
@@ -135,36 +137,6 @@ def _validate_reason_codes(data: object) -> Mapping[str, str]:
     return MappingProxyType(dict(data))
 
 
-def _unique_json_keys(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    """Reject repeated names before JSON decoding can discard them.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Object members in the order supplied by the JSON decoder.
-
-    Returns
-    -------
-    dict[str, object]
-        Object with unique keys.
-
-    Raises
-    ------
-    ValueError
-        If a key appears more than once in the resource.
-
-    """
-
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"{_RESOURCE_NAME} repeats key {key}.")
-        result[key] = value
-    return result
-
-
 def _load_reason_codes() -> Mapping[str, str]:
     """Read and validate the packaged reason-code resource once.
 
@@ -186,7 +158,7 @@ def _load_reason_codes() -> Mapping[str, str]:
         encoding="utf-8"
     )
     try:
-        data = json.loads(text, object_pairs_hook=_unique_json_keys)
+        data = json.loads(text, object_pairs_hook=unique_keys(_RESOURCE_NAME))
     except json.JSONDecodeError as error:
         raise ValueError(
             f"Invalid JSON in {_RESOURCE_NAME}: {error.msg}"

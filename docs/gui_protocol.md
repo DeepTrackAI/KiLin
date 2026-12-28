@@ -47,7 +47,8 @@ engine.py (sequential dispatcher; separate input-reader thread)
 For orientation, a command and an event look like:
 
 ```json
-{"action": "ask", "question": "Explain this file", "effort": "lagom",
+{"action": "ask", "question": "Explain this file",
+ "effort": {"model": 2, "search_depth": 2},
  "generation_settings": {"temperature": 0.0}}
 ```
 
@@ -74,10 +75,10 @@ Core-owned answer timelines are stored in each completed conversation
 turn under `timeline` (`elapsed_ms`, `steps` containing `phase`, `label`,
 and `ms`). The `answered`, `opened`, and `conversation_opened` events
 include that field as part of their turn objects. Qt's read-only
-`conversation_viewed` path returns the same saved turn fields. The page
+`conversation_viewed` path returns the same saved turn fields, and the outline
+that the engine sends with `outline` for the open chat. The page
 maintains only display estimates while an answer is in flight; the
 completed summary and activity durations come exclusively from the core.
-There is no `save_answer_timeline` command or companion timing file.
 
 Every saved completed turn must contain `timeline`; explicit `null` means
 the answer was untimed. Missing fields, coercible scalar values, and
@@ -124,16 +125,19 @@ paths and source paths remain subject to downstream core validation.
 | `install_required_models` | None | Download missing required models |
 | `use_installed_models` | None | Substitute available models where supported |
 | `settings` | `type_id`, `workspace` | Read project profile or new-project defaults |
-| `apply_models` | `settings` | Apply model and search-depth choices |
+| `apply_models` | `settings` | Apply model and search-depth choices to the open project |
 | `model_generation_settings` | `request` | Inspect or save one model/backend/mode sampling record; identity and expected record revision are checked. |
 | `download_model` | `model_id` | Download selected catalog model |
 | `saved_projects` | `workspace` | List recognized projects, including unavailable types, newest first; an explicit workspace checks that folder only |
-| `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation is selected |
+| `resume` | `project` | Optional `conversation_id` selects that exact saved conversation; without it, the most recently updated conversation that no other session has open is selected |
 | `close` | None | Release the active project/models; child remains running |
 | `preview` | `sources`, `extensions`, `max_file_bytes` | `workspace` defaults to `""` |
 | `open` | `sources`, `type_id`, `workspace` | Create only; `selected_files`, `settings` default to `None`. Blank workspace allocates a fresh default name. |
-| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None` |
-| `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
+| `ask` | `question` | `retrieval_count`, `generation_settings`, `effort` default to `None`. `effort` has the zero-based positions of the effort level (`model`) and the search-depth step (`search_depth`), as an object or as its JSON text. `generation_settings._seed` is the seed for this question only, as decimal digits; an empty one or none leaves it to the core. `generation_settings._from_documents` (`true`) answers a [question about the chat](about_the_chat.md#questions-about-the-chat) from the documents instead. |
+| `regenerate` | `turn_uuid` | Answer the last question again and replace this answer, which has to be the last one. The other fields are those of `ask`: the settings of this request count, not those of the earlier answer. |
+| `regeneration` | `request` | Ask whether the last answer can be regenerated: `project`, `conversation_id`, `effort` as for `ask`, and `request_id`. No model is loaded or called. |
+| `outline` | `request` | Ask for the outline of the open chat: `project`, `conversation_id` and `request_id`. No model is loaded or called. |
+| `cancel_answer` | None | **Special:** applied by the input thread as soon as it arrives, so it stops a running `ask` or `regenerate` at the model's next token; ends a wait for a tool plan or option; otherwise ignored |
 | `new_conversation` | None | Create an empty conversation or reuse an unused empty one |
 | `branch_conversation` | None | Create a branch of the active conversation; optional `turn_count` keeps only its first turns (default: all) |
 | `select_conversation` | `conversation_id` | Switch to a saved conversation |
@@ -149,13 +153,14 @@ paths and source paths remain subject to downstream core validation.
 | `apply_indexing` | `settings` | Atomically save validated indexing settings, reopen the project and revalidate its index; send `indexing_applied` with the `profile` only after reopening succeeds |
 | `save_source_cards` | `settings` | Save project-wide source-card policy and both backend generation models, then reconcile derived cards only; send `source_cards_applied` with resolved settings and outcome counts |
 | `regenerate_source_cards` | None | Confirmed user action regenerating derived cards without rescanning chunks or rebuilding ordinary retrieval indexes; send `source_cards_regenerated` with counts |
-| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature` (active standard value), `nonthinking_temperature`, `thinking_temperature`, `thinking`, and `max_new_tokens`; other keys are ignored. Complete snapshots must agree with the selected mode. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
+| `save_answer_settings` | `settings` | The dispatcher forwards `None` when omitted; the handler requires an object and an open project. Accepted updates are `temperature` (active standard value), `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, and `seed` (decimal digits; an empty one draws a new random seed); other keys are ignored. Complete snapshots must agree with the selected mode. The GUI additionally sends `request_id` (positive integer) and canonical `project` path to correlate the result. |
 | `settings_info` | None | Fetch descriptive core and registered tool metadata without opening a project; returns `settings_info` or `settings_info_failed` |
 | `source_organization` | `request` | Inspect, preview, apply, initialize or reconcile accepted source organization; correlated `source_organization` reply; see [semantic source commands](#semantic-source-commands) |
 | `project_behavior` | None | Read project-wide, capability and intent editors, defaults, identity and revision |
 | `save_project_behavior` | `project`, `scope`, `values`, `revision`, `request_id`; `intent_id` for `intent` or `intent_memory` | For `global`, `capabilities` and `memory`, omit `intent_id` or supply `null`. Check project and revision; refresh source indexes only for capabilities. |
 | `conversation_feedback` | `project` | Read the active project's feedback revision and per-message ratings without changing its conversation files |
 | `save_message_feedback` | `request` | Write one saved-message selection/reaction with project, conversation ID, turn UUID, role, expected revision and positive request ID |
+| `change_remembered` | `request` | Remember a message, change or remove what KíLín remembers, or keep a chat out of the project overview, with project, conversation ID, operation, expected revision and request ID, and for a message its turn UUID, role and entry number |
 | `memory_messages` | `project` | Optional zero-based `offset` defaults to `0`. Inspect a page of active saved messages and current memory eligibility without an embedding call. |
 | `memory_summaries` | `project`, `request` (`request_id`, `references`) | Read current untruncated summaries from referenced active conversation traces, without embeddings or model calls |
 | `set_memory_exclusion` | `request` | Exclude/restore one persisted message with project, turn, role, feedback revision and request ID checks |
@@ -284,6 +289,30 @@ not imply rollback. The page ignores late acknowledgements and reloads
 authoritative feedback after an error. UUIDs persist across branches.
 A successful update also emits `memory_status`.
 
+`change_remembered(request)` accepts exactly `project`, `conversation_id`,
+`operation`, the SHA-256 `revision` of `memory/remembered.json`, and
+`request_id`. The rules for revisions and for a running answer are those of the
+feedback, and no model is called. The operations are:
+
+- `keep_out` and `include`: whether the project overview shows the chat.
+- `remember` a message: what it asks to remember, or all of it, and of an answer the
+  sentence that was saved with it.
+- `for_project`: let the entries of a message hold in the whole project.
+- `forget` the entries of a message.
+
+The last three also need the `turn_uuid` and `role` of the message, and the
+`number` of one of its entries or `null` for all of them (always `null` for
+`remember`). `remembered` echoes `project`, `conversation_id`, `operation` and
+`request_id`, with the new `revision` and all chats that are `kept_out`, or with an
+`error`. After a change of entries it also has those of the open conversation, so
+that the page does not wait for the next `outline`:
+
+- `remembered`: the entries that hold there, in the order in which they count.
+  `turn_uuid`, `role` and `number` identify an entry; `text` and `project` tell what
+  holds, and whether in the whole project; `question` is the position of its turn in the
+  conversation, or 0 if it was said in another one.
+- `forgotten`: the positions of the confirmations that no longer hold.
+
 `memory_messages(project, offset=0)` emits `memory_messages` with `project`,
 `offset`, `total`, `revision`, and up to 100 `messages`. Each message has
 `turn_uuid`, `role`, `conversation_id`, `conversation_name`, `turn_number`,
@@ -362,7 +391,7 @@ correlated failure emits `answer_settings_failed` with the same identity,
 `message`, and `verified`: if true, the engine successfully reread
 `profile.ini` and reconfigured the live chat, and returns its authoritative
 `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`,
-and `max_new_tokens`. The inactive temperature is retained on every save. If false, the page discards
+`max_new_tokens`, and `seed`. The inactive temperature is retained on every save. If false, the page discards
 pending edits and requires reopening the project before answering. The GUI
 ignores stale acknowledgements and discards queued edits after any failure.
 Uncorrelated callers receive the generic `error` event on failure. An
@@ -398,14 +427,11 @@ For `resume`, a supplied `conversation_id` must identify an existing
 conversation in the given project. An unknown, empty, or invalid explicit
 ID produces an `error` event rather than selecting a different chat; no
 model is activated. Omitting the field selects the most recently updated
-conversation. An `opened` event reports the actual selected ID when
+conversation that no other session, such as one in a notebook, has open. An
+`opened` event reports the actual selected ID when
 activation succeeds. This restores the active chat after Stop or engine
 restart; it does not recover unsaved partial model output. `new_conversation`
-may reuse an unused empty chat. The direct engine `reset()` operation
-remains available to recorded-experiment replay, where it always creates
-a new registered empty chat and emits `reset` with `archived: null`. It
-is not a desktop command and does not call the core `RAGSession.reset()`
-or archive the previous conversation.
+may reuse an unused empty chat.
 
 `readiness` applies to **new-project creation**, not `resume`. The page can
 close Settings and issue `resume` from either saved-project list when the
@@ -486,7 +512,7 @@ The `settings` and `opened` events include a `pdf_ocr` object:
 - `environment_diagnostics`: grouped runtime failures, each with a
   `message`, `severity: error`, `page_count`, and `sources` (objects with
   `path` and a list of physical `pages`). The source layer derives both
-  classified lists from the accepted page records, including legacy errors.
+  classified lists from the accepted page records.
 - `missing_cache_count`: accepted PDFs whose recorded extraction is missing
   or incompatible with the loaded generation.
 
@@ -651,13 +677,13 @@ reaches preview execution, it invalidates the previous preview even if the
 new proposal fails. Apply and other accepted semantic mutations also
 consume the preview. Closing/activating the project or refreshing sources
 invalidates it. Apply accepts only the identifier, never a client-supplied
-replacement manifest. The core revalidates exact bytes, inventory, root binding and
+replacement manifest. The core revalidates exact bytes, inventory and
 proposal before committing. Conflicts require a new inspection and preview.
 
 `inspection` includes `revision`, `sha256`, canonical `source_organization`,
-`source_root`, `binding_matches`, `selected`, `active_files`, `current_files`,
-`active_relations`, `inactive_files`, `inactive_relations`, `pending`,
-`pending_roles` and `retained_versions`. Successful apply/initialize/reconcile
+`selected`, `active_files`, `current_files`, `active_relations`,
+`inactive_files`, `inactive_relations`, `pending`, `pending_roles` and
+`retained_versions`. Successful apply/initialize/reconcile
 replies retain the committed revision/digest/state at the top level, and
 include `changed`, `discovery` and the refreshed inspection. The metadata
 refresh uses no model generation or physical index rebuild. `error` denotes
@@ -701,15 +727,15 @@ can accompany an event.
 | Setup | `readiness` (`backend`, `ready`, `environment_ready`, `unavailable_reason` (empty unless the selected backend is unsupported), `required_models`, `cached_models`, `missing_models`, `replacements`, `can_use_installed`, `install_command`, `install_commands` (backend-to-command map), `projects_folder`, `folder_confirmed`, `terms`, `terms_version`, `terms_accepted`, `copyright` (the Settings copyright line, built from the package authors)); `installed_models_used` (`replacements`, updated model settings); `backend_preference_saved`, `backend_preference_failed` (Qt events: saved `backend` or failed `backend` and `message`); `terms_acceptance_saved` (`version`); `terms_acceptance_failed` (`version`, `reason`, `message`, and `current_version` for outdated terms) |
 | Installation | `installation_started` (`total`, `backend`, `models`: the missing models in download order); `installation_progress` (`index`, `total`, `model_id`, progress details); `installation_model_complete` (`model_id`, elapsed times); `installation_complete` (`elapsed_seconds`) |
 | Projects folder (Qt) | `projects_folder` (`folder`: effective folder, `standard`: default without a saved choice, `saved`: saved choice or empty string, `missing`: whether a saved folder is unavailable); `projects_folder_cancelled` (native Browse dialog dismissed); `projects_folder_failed` (`message`: unable to save the chosen folder) |
-| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `model_generation_settings` (correlated preview, saved state and snapshot or error); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
+| Settings/models | `settings` (`profile`, project types, model choices, backend, search depth, `selection_reason_codes`, `thinking_switches`: cached model IDs mapped to `True` when toggling `enable_thinking` changes one sample rendered prompt, `False` when unchanged; omitted when unknown (not verified model reasoning)); `models_applied` (updated levels, models and profile, plus `thinking_switches`); `model_generation_settings` (correlated preview, saved state and snapshot or error); `indexing_applied` (`profile` after successful reopening and index revalidation); `source_cards_applied` (validated settings and card counts), `source_cards_regenerated` (card counts); `answer_settings_saved` (confirmed `temperature`, `nonthinking_temperature`, `thinking_temperature`, `thinking`, `max_new_tokens`, `seed`, plus `request_id` and `project` for correlated saves); `answer_settings_failed` (`request_id`, `project`, `message`, `verified`, plus reconciled settings when verified); `model_download_started`, `model_download_progress`, `model_downloaded` (model ID and download status); `project_behavior` (`behavior` containing validated editors, defaults, identity and revision; correlated save status or error); `settings_info` (validated core/tool descriptive catalog), `settings_info_failed` (metadata diagnostic only); `tool_settings` (`tools`, each with `name`, `summary`, `intents`, `settings`, `type_settings`, `per_intent`; after a save also `tool` and `saved` or `error`) |
 | Plugins | `plugins` (`request_id`, `operation`, optional `error`, `validation`, `change`, `canceled`, `inventory` with installed, runtime and pending records) |
 | Versions | `versions` (`request_id`, `project`, `creation_provenance`, `inventory` or `error`) |
 | Semantic source organization | `source_organization` (correlated operation, inspection, preview or mutation outcome); `source_organization_lifecycle` (project, operation, reconciliation outcome and pending roles) |
 | Managed source synchronization | `sources_synchronized` (`project`, `index_status`, `changes`, `skipped_source_formats`, `source_read_failures`, `workspace_files`); emitted before answering when automatic synchronization returns an outcome. The page refreshes the matching open workspace and source warnings without ending the answer operation. |
 | Source/project | `projects` (`projects`); `preview` (`roots`); `opened` (`project`, `type_id`, `profile`, `turns`, `source_organization`, workspace and conversation metadata); `question_suggestions` (`project`; `questions`, each with `intent` and `question`: ready-to-send example questions about the project's own sources; and `welcome`: headings about the same sources for the top of an empty chat; sent just before every `opened` of that project and before the `conversation_opened` of each new empty chat, chosen anew each time; an empty list keeps the project type's fixed suggestions or welcome prompts); `folder_changed` (`folder`, `operation`, `paths`, `workspace_files`); `source_changes` (`added`, `changed`, `deleted`, `edited`), sent after a saved project reopens if a file can be imported, updated or removed; `sources_checked` (`sources`; `add` with `name`, `kind`, number of `files` and `state`: `new`, `renamed` for a different source with a taken name, or `existing` when imported from the same path; left-out `files` with `path` and `reason_code`; `skipped_folders` without any file to copy; `changes` of existing sources since they were copied, by group), the answer to `check_sources`, which copies nothing |
 | Conversation memory | `conversation_feedback` (project, revision, entries or error); `message_feedback` (project, request ID, turn UUID/role, revision/entries or error); `memory_messages` (paged authoritative inventory); `memory_summaries` (project, request ID, `summaries` or error); `memory_exclusion` (project, request ID, turn UUID/role, revision/entries or error); `memory_status` (last indexed counts, enabled, stale feedback); `memory_sync_started`, `memory_synced`, `memory_sync_failed` (project, embedded count or error status) |
-| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns`, or `turns` null when unreadable), sent by Qt for a chat read while an answer runs |
-| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`); `answer_cancelled` (`usage`); `progress` (core progress record) |
+| Conversation | `conversation_opened` (`turns`, settings, usage, conversation metadata, `workspace_files`); `conversations` (catalog, active ID, `workspace_files`); `conversation_delete_started` (`conversation_id`); `conversation_viewed` (`conversation_id`, saved `turns` and their `outline`, or `turns` null when unreadable; `outline` is null if it cannot be made), sent by Qt for a chat read while an answer runs; `outline` (`project`, `conversation_id`, `request_id`; `topics`, each a list of questions with `number`, `turn_uuid`, `question`, `outcome` and `status`; the unanswered ones again in `not_found`; the number of `questions`; `remembered`, `forgotten` and `revision` as after `change_remembered`; the outline to copy in `markdown`; or an `error`); `project_overview` (`project`, `request_id`; `name` of the project; `chats` in the order of the request, each with `conversation_id`, `name`, `last_question` time, `continues`, `topics`, `questions` and `remembered`, the entries that hold only there; `remembered` with those for the whole project, each with the `conversation_id` and `name` of the chat that lists it, or empty ones; `not_found` with the chat of each question; `kept_out`; the number of `questions`; the `revision` for `change_remembered`; the overview to copy in `markdown`; or an `error`), sent by Qt; `remembered` (`project`, `conversation_id`, `operation`, `request_id`, `revision`, `kept_out` or error; after a change of entries also `remembered` and `forgotten`) |
+| Answer | `status` (`message`); `answer_phase` (`phase` and phase-specific details); `answer_activity` (`index`, `phase`, `label`, `started_ms`); `answer_delta` (`text`); `usage_progress` (token counts); `answered` (`turn`, `usage`, `workspace_files`, and what KíLín remembers in the conversation, as in `outline`); `answer_cancelled` (`usage`); `regeneration` (`project`, `conversation_id`, `request_id`; `turn_uuid` of the last answer, the `reason` why it cannot be regenerated or null, and the names of the settings that would differ in `changes`; or an `error`); `progress` (core progress record) |
 | Evidence (Qt worker) | `reference_preview` (`project`, `conversation_id`, `turn_uuid`, `turn_index`, `citation`, `request_id`, `path`, `page`, `start_line`, `end_line`, `location`, `note`, `lines`); `reference_error` (same request identity and `message`) |
 | Creation conflict | `workspace_conflict` (`workspace`, `existing_project`, `message`); current session remains active and destination is unchanged |
 | Diagnostics | `trace_ready` (`trace_path`, `scope`, `conversation_id`); `error` (`message`, optionally `trace_path`, `pending_choice`; `resume_released` for saved-project opening failures); `backend_failed` (`message`) |
@@ -743,6 +769,14 @@ boolean separate from the configured and effective thinking requests.
 The frontend displays the summary
 unchanged; if that field is absent, it reconstructs the line from available
 saved parameters.
+
+Seeds travel as text of decimal digits in both directions, because JavaScript
+rounds whole numbers above 2^53. In events they are `settings.profile.seed`,
+`answer_settings_saved.seed`, `answer_settings_failed.seed` and the `seed` of
+each turn object. The latter is null if the
+[seed](model_management.md#seeds-of-projects-and-turns) had no effect on the
+answer: no call was sampled, and no tool chose anything at random.
+`parameters.seed` is always there, but the page must not display that number.
 
 The browser calls the Qt slot `previewReference(conversation_id,
 turn_uuid, turn_index, citation, request_id)`, using the actual saved citation
@@ -797,8 +831,8 @@ hidden `.conversation_*.json.lock` sidecar stays at its original path.
 `conversation_delete_started` is sent before the archive operation, so an
 error may be followed by a refreshed catalog instead of deletion.
 The process-recovery events `stopped` and `backend_restarted`,
-`conversation_viewed`, `projects_folder`, `projects_folder_cancelled`,
-`projects_folder_failed`, and some `error` events
+`conversation_viewed`, `project_overview`, `projects_folder`,
+`projects_folder_cancelled`, `projects_folder_failed`, and some `error` events
 originate in `window.py`, not `engine.py`. Diagnostic trace event names such as `gui.project.settings.saved` are a **separate** trace
 schema and are not browser events.
 
@@ -859,7 +893,7 @@ both selected and skipped rows. The supported values are:
 | `outside_scope` | Entry outside the included paths |
 | `link_not_followed` | Descendant symbolic link or junction |
 | `excluded_directory` | Built-in protected or generated directory |
-| `unsupported_entry` | Nonregular filesystem entry |
+| `unsupported_entry` | Nonregular filesystem entry, or a name with a backslash or a leading drive letter |
 | `inspection_failed` | An entry or directory could not be inspected |
 
 The `settings` event includes a `selection_reason_codes` dictionary with
@@ -872,11 +906,9 @@ identifiers are errors; there is no silent fallback vocabulary. Other GUI
 settings and project profiles do not override this protocol resource.
 
 The GUI forwards codes from directory-scan reports unchanged. Explicitly
-selected individual files bypass filename and suffix filtering, as before;
-empty or oversized individual files carry the same `empty_file` or
-`file_too_large` code. The text of `reason`, selected-file ordering, and
-file-copy behavior remain unchanged. This is an additive protocol field,
-without a compatibility fallback to interpreting the English message.
+selected individual files bypass filename and suffix filtering; empty or
+oversized ones carry the same `empty_file` or `file_too_large` code. The page
+never interprets the English message.
 
 ### Answer phases and event ordering
 
@@ -903,6 +935,13 @@ and retrieval paths**. `answer_delta` reports batched model text; the
 browser's further character-by-character reveal is a presentation effect.
 An error may terminate the answer path without `answered`; a `cancel_answer`
 ends it with `answer_cancelled` instead.
+
+`regenerate` sends the same events. Its `answered.turn` names the turn that it
+replaces in `parameters.replaces_turn_uuid`. Lists of turns contain replaced
+turns at their saved positions, so an index into `turns` is always the position
+in the saved conversation. The page groups them; the
+[core](answering_pipeline.md#regenerating-the-last-answer) decides which ones
+are replaced and whether an answer can be regenerated.
 
 `opened` establishes an active project and the initial conversation state;
 `conversation_opened` switches the visible saved conversation. Catalog
@@ -989,8 +1028,11 @@ input thread, interactive wait and frontend agree about when it is usable.
 
 Review `kilin/gui/window.py`, `kilin/gui/engine.py`, `kilin/gui/web/app.js`
 and the core phase definitions in `kilin/rag.py` together. Update the command
-or event inventory in this page, the affected lifecycle description and
-[protocol tests](../tests/kilin/gui/test__protocol.py). Exercise
+or event inventory in this page, the affected lifecycle description and the
+tests of the [commands](../tests/kilin/gui/test_engine__protocol.py), the
+[events](../tests/kilin/gui/test_engine__events.py), the
+[bridge](../tests/kilin/gui/test_window__bridge.py) and the
+[shared names](../tests/kilin/gui/test__protocol.py). Exercise
 [exact resume](../tests/kilin/gui/test_engine__resume.py) and relevant
 frontend recovery/confirmation tests. The
 [source-backed inventory check](../tests/setup/test__documentation_assets.py)

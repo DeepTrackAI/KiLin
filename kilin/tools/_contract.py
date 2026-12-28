@@ -30,8 +30,8 @@ Key Features
 
 - **Context**
 
-    KíLín's services, including optional bounded retrieval, as plain
-    callables; complete hybrid ranking remains unchanged.
+    KíLín's services as plain callables, among them the ranking of all
+    passages and, where the host offers it, a bounded retrieval.
 
 - **Scoped sources**
 
@@ -74,10 +74,6 @@ Module Structure
 
     View-bound source access without unscoped fallback.
 
-- ``check_source_ids``
-
-    Validate a list of distinct role or relation identifiers.
-
 - ``ToolResult``
 
     What a tool returns.
@@ -102,6 +98,10 @@ Module Structure
 
     Return a setting that must be one of fixed values, or its default.
 
+- ``check_source_ids``
+
+    Return a list of distinct role or relation identifiers, or its default.
+
 Examples
 --------
 >>> from kilin.tools import ToolRequest, check_int
@@ -118,21 +118,24 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
+from random import Random
 from typing import TYPE_CHECKING, Final, Protocol, TypeAlias
 
-from kilin.tools._defaults import load_tool_defaults
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_optional_model_call_settings,
-)
-from kilin.workspace_resources import WorkspaceResource
+from kilin._instructions import InstructionContext
 from kilin.source_organization import SourceOrganization, _identifier
 from kilin.source_views import (
     SourceFileState, SourcePolicy, SourceScope, SourceView,
     validate_source_policy,
 )
+from kilin.tools._defaults import load_tool_defaults
+from kilin.tools._model_calls import (
+    ModelCallSettings,
+    load_model_call_settings,
+)
+from kilin.workspace_resources import WorkspaceResource
 
 if TYPE_CHECKING:
+    from kilin._document_resolution import DocumentResolution
     from kilin.chunking import Chunk
     from kilin.sources import SourceFile
     from kilin.sources._extraction import PdfPageExtraction
@@ -205,6 +208,10 @@ class EarlierTurn:
     pdf_extractions: tuple[PdfPageExtraction | None, ...], optional
         Original PDF page extraction metadata for the saved passages.
         Defaults to an empty tuple when not supplied.
+    source_resolution: Mapping[str, object] | None, optional
+        The saved decision on which documents the turn used. It gives no
+        access: the next operation checks every document in it again.
+        Defaults to ``None``.
 
     """
 
@@ -222,6 +229,7 @@ class EarlierTurn:
     sections: tuple[str | None, ...] = ()
     symbols: tuple[str | None, ...] = ()
     pdf_extractions: tuple[PdfPageExtraction | None, ...] = ()
+    source_resolution: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,13 +244,18 @@ class ToolRequest:
         The user's own words a tool may take values from: the question,
         followed by the questions of earlier turns it points back to.
     guidance: str | None, optional
-        Answer guidance (such as a length target) for tools whose answer
-        the model writes. Defaults to ``None``.
+        Answer guidance (such as a length target) and what the user asked
+        KíLín to remember, for tools whose answer the model writes. It
+        belongs next to the question, once. Defaults to ``None``.
     earlier: tuple[EarlierTurn, ...], optional
         The earlier turns the question points back to, newest first,
         including the turns those turns pointed back to ("turn this into a
         briefing" after "summarize that" after "walk me through Smith's
         paper"). Defaults to ``()``.
+    wishes: str, optional
+        Only the user's wishes about the answers, such as their language,
+        for tools that explain what a document says instead of using
+        ``guidance``. Defaults to ``""``.
 
     """
 
@@ -250,6 +263,7 @@ class ToolRequest:
     text: str
     guidance: str | None = None
     earlier: tuple[EarlierTurn, ...] = ()
+    wishes: str = ""
 
 
 class ToolTrace(Protocol):
@@ -377,7 +391,15 @@ class ToolSourceServices:
 
     @property
     def files(self) -> tuple[SourceFileState, ...]:
-        """Return physical member identities, including unindexed files."""
+        """Return the files of the view, including those without an index.
+
+        Returns
+        -------
+        tuple[SourceFileState, ...]
+            State of every evidence and lookup member, in inventory order.
+
+        """
+
         names = {path.as_posix() for path in
                  (*self.view.evidence, *self.view.lookup)}
         return tuple(item for item in self.view.operation.inventory.files
@@ -417,9 +439,9 @@ class ToolContext:
         Asks the selected answering model with inherited temperature and
         the tool-owned MODEL_CALLS thinking policy. Returns only the
         parsed-answer text; any thinking is captured by the coordinator
-        for display, not returned to the
-        tool. ``None`` inherits the session maximum. Explicit caps apply
-        only when effective thinking is off, never exceeding that maximum.
+        for display, not returned to the tool. ``None`` inherits the
+        session maximum. Explicit caps apply only when effective thinking
+        is off, never exceeding that maximum.
         A thinking call that exhausts its allowance inside unfinished
         thinking is retried once without thinking, with the same request
         and user allowance. Other failures, or a failed retry, raise
@@ -428,10 +450,10 @@ class ToolContext:
     write: Callable[[str, str, int | None], str]
         Inherits session thinking and temperature, independently of the
         internal MODEL_CALLS policy. Preserves thinking in the returned
-        answer and streams the complete reply to the user;
-        a tool using it returns ``streamed=True``. Completion is validated
-        before the reply can become a successful tool result. ``None``
-        inherits the user limit; a smaller cap applies only without thinking.
+        answer and streams the complete reply to the user; a tool using it
+        returns ``streamed=True``. Completion is validated before the reply
+        can become a successful tool result. ``None`` inherits the user
+        limit; a smaller cap applies only without thinking.
     model_id: str
         The answering model's ID, for plans and summaries.
     progress: Callable[..., None]
@@ -450,24 +472,24 @@ class ToolContext:
         ``write_pdf(markdown, path, label=...)`` attempts a one-page PDF
         and returns the actual page count. ``None`` when no renderer is
         available (for example notebooks without Qt). Defaults to ``None``.
+    choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
+        ``choose(question, options)`` asks the user to pick one option and
+        returns its index, or None when they cancel; None where nobody can
+        be asked, such as in a notebook. A tool then says what the question
+        has to name instead of guessing. Defaults to ``None``.
     retrieve: Callable[[RetrievalRequest], RetrievalResult] | None, optional
         Return bounded original evidence with source-first discovery and
         coverage reporting. None for contexts that provide ranking only.
         Tool-owned limits do not inherit answering-intent budgets.
-    choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
-        ``choose(question, options)`` asks the user to pick one option and
-        returns its index, or None when they cancel; None where nobody can
-        be asked (notebooks), so tools fall back to their best guess.
-        Defaults to ``None``.
-    source_root: pathlib.Path | None, optional
-        Saved project source directory. The selected-source reader rejects
-        this path when it is outside the project workspace. Defaults to
-        ``None`` when no source directory is supplied.
     model_attempt_count: Callable[[], int] | None, optional
         Cumulative number of internal answering-model generation attempts,
         including incomplete attempts and bounded recovery, for this tool
         run. ``None`` when the context cannot expose attempt accounting.
         The count can be sampled around ``ask_model`` without an extra call.
+    source_root: pathlib.Path | None, optional
+        Saved project source directory. The selected-source reader rejects
+        this path when it is outside the project workspace. Defaults to
+        ``None`` when no source directory is supplied.
     card: Callable[[pathlib.Path], Mapping[str, str] | None] | None, optional
         ``card(path)`` returns the fields of the indexed source's valid
         card by name: its metadata (``title``, ``authors``, ``year``,
@@ -490,15 +512,34 @@ class ToolContext:
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
         sources. Defaults to ``()``.
+    source_view: Callable | None, optional
+        ``source_view(policy, scope)`` returns the ``ToolSourceServices``
+        of one captured generation for this tool run. None when the host
+        cannot provide them. A tool requiring them must fail explicitly,
+        not fall back to ``rank`` or ``chunks``.
     validate_publication: Callable[[], None] | None, optional
         Revalidate the operation, including accepted source bytes on systems
         without reliable change timestamps, immediately before publishing a
         durable output. None denotes a host without this additional service.
-    source_view: Callable | None, optional
-        Bind scoped operations to one captured generation for this tool
-        run. None when the host cannot provide these services. A tool
-        requiring them must fail explicitly, not fall back to ``rank`` or
-        ``chunks``.
+    source_discovery: Callable | None, optional
+        ``source_discovery(policy)`` returns the accepted view, the selected
+        files, and the identifying card fields of each file, without binding
+        passage services or ranking.
+    record_source_resolution: Callable | None, optional
+        ``record_source_resolution(resolution)`` records which documents
+        the tool uses, with the captured source generation. The record
+        never authorizes a later use of the evidence.
+    instructions: InstructionContext, optional
+        Request-local resolved project and intent prompts. Empty for hosts
+        without behavioral configuration. Use ``instruct(system)`` for
+        model calls that write text for the user; the model callbacks
+        themselves do not inject behavioral instructions.
+    rng: random.Random, optional
+        The only source of a tool's random choices. KíLín starts it from the
+        seed of the turn, so the same question with the same seed repeats
+        them. For a library that takes a seed of its own, draw one:
+        ``rng.getrandbits(32)``. Defaults to an unseeded generator, for a
+        context made without a turn.
 
     """
 
@@ -531,6 +572,75 @@ class ToolContext:
         Callable[[SourcePolicy, SourceScope], ToolSourceServices] | None
     ) = None
     validate_publication: Callable[[], None] | None = None
+    source_discovery: Callable[[
+        SourcePolicy,
+    ], tuple[SourceView, tuple[Path, ...],
+             Mapping[Path, Mapping[str, str]]]] | None = None
+    record_source_resolution: Callable[[DocumentResolution], None] | None = (
+        None
+    )
+    instructions: InstructionContext = InstructionContext()
+    rng: Random = field(default_factory=Random)
+
+    def instruct(
+        self, system: str, *, source_count: int | None = None,
+        incomplete_coverage: bool = False,
+    ) -> str:
+        """Opt a model call that writes for the user into the instructions.
+
+        Use it for answers, report sections, headlines and their repairs,
+        source explanations and rewrites. Calls that find something keep
+        their own system prompt: reading notes, per-document notes and
+        checks, grammar and style findings, selection, classification and
+        routing. Instructions about the answer change what a small model
+        lists there, or how, and a parser reads those replies.
+
+        Compose before any operation-owned prompt-size checks. Use the
+        result as the system prompt of ``ask_model`` or ``write``.
+
+        Parameters
+        ----------
+        system: str
+            Nonempty operation-specific system prompt.
+        source_count: int | None, optional
+            Distinct physical sources actually citable in this call. None
+            leaves conditional instructions off; zero means unavailable.
+        incomplete_coverage: bool, optional
+            Incomplete or unestablished original-document coverage.
+
+        Returns
+        -------
+        str
+            The composed system prompt, unchanged in a context without
+            behavioral instructions.
+
+        Raises
+        ------
+        ValueError
+            If the operation-specific system prompt is empty.
+
+        """
+
+        if not isinstance(system, str) or not system.strip():
+            raise ValueError("Tool system prompt must be nonempty.")
+        facts = dict(source_count=source_count,
+                     incomplete_coverage=incomplete_coverage)
+        active = self.instructions.active(**facts)
+        composed = self.instructions.compose(system, **facts)
+        self.trace.emit(
+            "tool.instructions.prepared",
+            component="tool",
+            data={
+                "project": bool(self.instructions.project.strip()),
+                "intent": bool(self.instructions.intent.strip()),
+                "added_characters": len(composed) - len(system),
+                "conditional_prompts": [name for name, _ in active],
+                "conditional_source_count": source_count,
+                "conditional_incomplete_coverage": incomplete_coverage,
+            },
+            turn_id=self.trace_turn_id,
+        )
+        return composed
 
 
 def require_source_services(
@@ -559,10 +669,10 @@ def require_source_services(
         If the host does not supply the requested policy and scope.
 
     """
-    bind = getattr(context, "source_view", None)
-    if not callable(bind):
+
+    if context.source_view is None:
         raise RuntimeError("Scoped access requires ToolContext.source_view.")
-    result = bind(policy, scope)
+    result = context.source_view(policy, scope)
     if not isinstance(result, ToolSourceServices):
         raise RuntimeError("Host did not return scoped source services.")
     operation = result.view.operation
@@ -613,8 +723,7 @@ class ToolRouting:
 
     A tool whose use depends on the project's own files (the report
     templates under ``templates/<tool_name>/``) describes them for routing,
-    so a new file
-    is routed to without editing the project type.
+    so a new file is routed to without editing the project type.
 
     Attributes
     ----------
@@ -661,13 +770,10 @@ class Tool:
         intent before routing (``with_project_routing``); ``others`` are
         the settings of the project type's other intents using the same
         tool, whose cases the routing can leave to them.
-    model_calls: ModelCallSettings
-        Tool-owned policy for internal answering-model calls, available
-        after registration. Absent policies inherit the session.
-    resource_root: pathlib.Path
-        Package directory assigned by the registry, not by the author.
     workspace_resources: Callable | None
-        Optional declaration of packaged resources for a new project.
+        Optional ``workspace_resources(settings)``: the packaged files, as
+        a tuple of ``WorkspaceResource``, that a new project gets, such as
+        report templates.
     source_policies: Callable[[object], tuple[SourcePolicy, ...]] | None
         Optional pure declaration of policies used by validated settings.
         The core validates their identifiers against the project type and
@@ -677,6 +783,12 @@ class Tool:
     api_version: int
         Required integer API generation implemented by the tool,
         validated against the supported generation during registration.
+
+    Notes
+    -----
+    A registered tool also has a ``resource_root``, its package directory,
+    and from the ``defaults.json`` there ``model_calls`` and
+    ``internal_defaults``. The registry assigns them, not the author.
 
     """
 
@@ -728,7 +840,7 @@ class Tool:
 
         """
 
-        return load_optional_model_call_settings(
+        return load_model_call_settings(
             self.resource_root / "defaults.json"
         )
 
@@ -915,7 +1027,7 @@ def check_source_ids(
     where: str, data: Mapping[str, object], key: str,
     default: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
-    """Read distinct role or relation identifiers without normalization.
+    """Return a list of role or relation identifiers, or its default.
 
     Parameters
     ----------
@@ -931,9 +1043,17 @@ def check_source_ids(
     Returns
     -------
     tuple[str, ...]
-        Ordered identifiers. Vocabulary validation occurs separately.
+        The identifiers as written and in their order. Whether the project
+        type has them is checked with the tool's policies.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a list, or an identifier is malformed or
+        repeated.
 
     """
+
     values = data.get(key, default)
     if not isinstance(values, (list, tuple)):
         raise ValueError(f"{where}.{key} requires a list of identifiers.")
@@ -957,7 +1077,14 @@ def _validate_tool_policies(
     organization: SourceOrganization
         Vocabulary for the configuration boundary being checked.
 
+    Raises
+    ------
+    ValueError
+        If the tool does not declare a tuple of policies, or a policy names
+        a role or relation that the vocabulary does not have.
+
     """
+
     if tool.source_policies is not None:
         policies = tool.source_policies(settings)
         if not isinstance(policies, tuple) or any(

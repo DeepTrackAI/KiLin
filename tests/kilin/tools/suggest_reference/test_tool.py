@@ -1,8 +1,7 @@
-"""Test the suggest_reference tool package without live model backends.
+"""Test the suggestion of references without live model backends.
 
-Check configuration ownership, the registry entry and intent, settings
-validation, reading the statement, choosing the papers, and a full
-model-free run on a small project.
+Check the settings and the intent, reading the statement, choosing the
+papers, and a full model-free run on a small project.
 
 """
 
@@ -12,7 +11,6 @@ model-free run on a small project.
 
 from __future__ import annotations
 
-from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -23,10 +21,6 @@ from kilin.retrievals.requests import RetrievalResult
 from kilin.tools import suggest_reference as tool
 from kilin.tools._contract import ToolRequest
 from kilin.tools._registry import TOOL_SUGGEST_REFERENCE
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
 from tests.kilin.tools._shared._support import bind_sources, chunk
 
 STATEMENT = "anomalous diffusion is common in living cells"
@@ -46,27 +40,7 @@ OTHER = "Graph theory measures brain networks.\n"
 
 
 class TestSuggestReferencePackage(unittest.TestCase):
-    """Configuration, registry and intent."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        assert_registry_entry(
-            self, "suggest_reference", tool, non_followup=True
-        )
-
-    def test_packaged_defaults_are_documented(self) -> None:
-        assert_packaged_defaults(
-            self, tool, tool.SuggestReferenceSettings, check_values=False,
-        )
-
-    def test_verdict_tokens_inherit_session_by_default(self) -> None:
-        """An omitted limit never imposes the historical 250-token cap."""
-
-        settings = tool.parse_settings({}, "test")
-        self.assertNotIn("answer_tokens", {f.name for f in fields(settings)})
-        for obsolete in (None, 4096, 0, -1, "250", False, 131073):
-            with self.subTest(value=obsolete):
-                with self.assertRaisesRegex(ValueError, "unknown settings"):
-                    tool.parse_settings({"answer_tokens": obsolete}, "test")
+    """Settings and intent."""
 
     def test_invalid_project_type_settings(self) -> None:
         for values in (
@@ -171,7 +145,7 @@ class TestStatement(unittest.TestCase):
                     tool.request_of(question, Mock(return_value=reply)),
                     (question.strip(), ""),
                 )
-        # A statement reply is used as before.
+        # A reply with a statement is taken for the statement.
         self.assertEqual(
             tool.request_of(
                 topic, Mock(return_value="anomalous diffusion in cells")
@@ -252,13 +226,24 @@ class TestSuggestReferenceRun(unittest.TestCase):
         result, context = self._run()
         # A verbatim match alone is not grounds to exclude a source.
         self.assertEqual(context.ask_model.call_count, 4)
-        self.assertEqual(result.summary["left_out"], [])
-        self.assertEqual(result.summary["suggested"], 2)
+        # repeat.md gives no quote: its partial support is to check,
+        # listed but not counted as confirmed.
+        self.assertEqual(result.summary["suggested"], 1)
+        self.assertEqual(result.summary["unconfirmed"], 1)
         answer = result.answer
         self.assertIn(f"**Statement:** “{STATEMENT}”", answer)
-        self.assertIn("**2 of the 4 papers checked could be cited", answer)
-        self.assertIn("1. **Supported** · `review.md`", answer)
-        self.assertIn("2. **Partly supported** · `repeat.md`", answer)
+        self.assertIn(
+            "**1 of the 4 papers checked could be cited for it, and 1 more "
+            "may be, if you check it:**", answer,
+        )
+        self.assertIn(
+            "1. **Supported** · `review.md` · quote found · ", answer
+        )
+        self.assertIn("**To check:**", answer)
+        self.assertIn(
+            "2. **Partly supported** · `repeat.md` · no quote · "
+            "☆☆☆☆☆ (unrated)", answer,
+        )
         self.assertLess(answer.index("review.md"), answer.index("repeat.md"))
         self.assertIn(
             "*It says:* “Anomalous diffusion has been observed in the "
@@ -282,9 +267,10 @@ class TestSuggestReferenceRun(unittest.TestCase):
         result, context = self._run()
         ratings = result.summary["suitability"]
         self.assertEqual(ratings["review.md"], {"stars": 5, "score": 96})
-        self.assertEqual(ratings["repeat.md"], {"stars": 3.0, "score": 54})
+        # Support without a quote is not rated.
+        self.assertNotIn("repeat.md", ratings)
         self.assertIn("\u2605\u2605\u2605\u2605\u2605 (96/100)", result.answer)
-        self.assertIn("\u2605\u2605\u2605\u2606\u2606 (54/100)", result.answer)
+        self.assertNotIn("(54/100)", result.answer)
         for call in context.trace.emit.call_args_list:
             if call.args[0] != "tool.suggest_reference.paper":
                 continue
@@ -296,31 +282,19 @@ class TestSuggestReferenceRun(unittest.TestCase):
         self.assertNotIn("(0/100)", result.answer)
         self.assertEqual(context.ask_model.call_count, 4)
 
-    def test_verbatim_independent_paper_is_not_excluded(self) -> None:
+    def test_paper_with_the_exact_statement_is_kept(self) -> None:
         paper = chunk("v1", STATEMENT, path="published.md")
-        selected, excluded = tool.candidate_files(
+        self.assertEqual(tool.candidate_files(
             STATEMENT, {paper.path: [paper]},
             lambda _text: [SimpleNamespace(chunk=paper)], 5,
-        )
-        self.assertEqual(selected, [Path("published.md")])
-        self.assertEqual(excluded, [])
-
-    def test_explicitly_excluded_document(self) -> None:
-        paper = chunk("v1", STATEMENT, path="draft.md")
-        selected, excluded = tool.candidate_files(
-            STATEMENT, {paper.path: [paper]},
-            lambda _text: [SimpleNamespace(chunk=paper)], 5,
-            excluded=(Path("draft.md"),),
-        )
-        self.assertEqual(selected, [])
-        self.assertEqual(excluded, [Path("draft.md")])
+        ), [Path("published.md")])
 
     def test_no_supporting_paper(self) -> None:
         self.chunks = [chunk("o1", OTHER, path="other.md")]
         result, _ = self._run()
         self.assertIn(
-            "No direct or partial support was established among the 1 "
-            "papers", result.answer,
+            "No direct or partial support was established in the paper "
+            "checked.", result.answer,
         )
         self.assertIn("add the paper you have in mind", result.answer)
         self.assertEqual(result.evidence, ())
@@ -375,7 +349,8 @@ class TestSuggestReferenceRun(unittest.TestCase):
         )
         context.confirm.assert_called_once()
         self.assertEqual(context.ask_model.call_count, 1)
-        self.assertIn("Only the 1 most related of 4 papers", result.answer)
+        self.assertIn("Only the most related of 4 papers was checked",
+                      result.answer)
         result, context = self._run(choice="cancel", confirmation="always")
         context.ask_model.assert_not_called()
         self.assertIn("Not checked (cancelled)", result.answer)
@@ -385,7 +360,9 @@ class TestSuggestReferenceRun(unittest.TestCase):
             question="which paper should I cite for BRAPH2?"
         )
         context.ask_router.assert_not_called()
-        self.assertEqual(result.summary["name"], "BRAPH2")
+        # The saved record names the tool, as for every other question.
+        self.assertEqual(result.summary["name"], "suggest_reference")
+        self.assertEqual(result.summary["subject"], "BRAPH2")
         statement = (
             "BRAPH2 (BRAPH 2) was introduced (first presented) in this work."
         )

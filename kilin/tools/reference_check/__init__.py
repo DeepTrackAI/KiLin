@@ -1,55 +1,59 @@
 """Expose the registered ``reference_check`` tool.
 
-Its implementation, configuration, and its private citation finder and
-reference matcher are local to this package. The reference-list
-extractor is shared with other tools through ``kilin.tools._shared``.
+The tool compares the list of references of a paper with the files of the
+project, and finds where each reference is cited.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Claims**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    It also judges whether a cited paper supports the sentence that cites it.
+    Only this step asks the answering model.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``ReferenceCheckSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
 
-- ``check_references``, ``report_claims``, ``report_markdown`` and
-  ``chat_answer``
+- ``source_policies``
 
-    The rule-based check, its claims, and its two write-ups.
+    Which files the settings let the tool read.
+
+- ``run``
+
+    Answer one question.
+
+- ``check_references`` and ``ReferenceReport``
+
+    The part of the check that needs no model, and its result.
+
+- ``report_claims``
+
+    The sentences of a result that can be judged.
 
 Examples
 --------
 >>> from kilin.tools.reference_check import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"passages": 3}, "example").passages
+3
 
 """
 
 from kilin.tools import Tool
-
 from .tool import (
     ReferenceCheckSettings,
     ReferenceReport,
-    chat_answer,
     check_references,
     parse_settings,
     source_policies,
     report_claims,
-    report_markdown,
     run,
 )
 
@@ -57,12 +61,10 @@ __all__ = [
     "PLUGIN",
     "ReferenceCheckSettings",
     "ReferenceReport",
-    "chat_answer",
     "check_references",
     "parse_settings",
     "source_policies",
     "report_claims",
-    "report_markdown",
     "run",
 ]
 
@@ -76,6 +78,6 @@ PLUGIN = Tool(
     parse_settings=parse_settings,
     run=run,
     source_policies=source_policies,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

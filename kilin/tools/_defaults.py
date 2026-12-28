@@ -1,70 +1,66 @@
-"""Read and validate defaults owned by individual KíLín tools.
+"""Read the ``defaults.json`` of a tool and check its values.
 
-Each tool package can contain a ``defaults.json`` next to its Python
-implementation. This private reader keeps the package's configuration
-independent of the core ``kilin_defaults.json`` and returns defensive
-copies so one tool cannot change another tool's defaults at runtime.
+The file lies beside the code of the tool. A project type can change the
+values of its section ``SETTINGS``; the other sections belong to the tool.
+The private module ``_configuration`` of every tool package reads each value
+once, with the type and the range that the tool needs.
 
 Key Features
 ------------
 
-- **Independent files**
+- **Errors when the tool is imported**
 
-    Read each tool's configuration from the path it supplies.
+    A missing or unknown name, a wrong type and a value out of range are
+    refused, with the section and the name.
 
-- **Fail-fast validation**
+- **No second list of names**
 
-    Reject missing or unexpected keys, invalid types, and values outside
-    the tool's declared ranges.
-
-- **Read-once semantics**
-
-    Cache parsed JSON while giving each consumer an independent copy.
+    A name is known because the tool reads it.
 
 Module Structure
 ----------------
 
 - ``load_tool_defaults``
 
-    Return one tool's packaged JSON configuration.
+    The content of a file, as a copy that the caller may change.
 
-- ``require_keys`` and ``require_section``
+- ``require_section``
 
-    Validate complete objects and retrieve nested configuration groups.
+    One section of this content.
 
-- ``require_int``, ``require_number``, ``require_string``,
-  ``require_words``, and ``require_int_pair``
+- ``read_sections``, ``DefaultValues`` and ``refuse_unread``
 
-    Validate typed settings with clear file and key context.
+    The sections of a tool, their checked values, and the check that nothing
+    in them is unknown.
 
 Examples
 --------
->>> from pathlib import Path
->>> from kilin.tools._defaults import require_int
->>> require_int({'size': 3}, 'size', 'example', 1, 10)
+>>> from kilin.tools._defaults import DefaultValues, refuse_unread
+>>> settings = DefaultValues("example.SETTINGS", {"SIZE": 3})
+>>> settings.integer("SIZE", 1, 10)
 3
+>>> refuse_unread(settings)
 
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from functools import lru_cache
 import json
-from math import isfinite
 from pathlib import Path
-from typing import Mapping
+from typing import TypeVar
 
 __all__ = [
+    "DefaultValues",
     "load_tool_defaults",
-    "require_int",
-    "require_int_pair",
-    "require_keys",
-    "require_number",
+    "read_sections",
+    "refuse_unread",
     "require_section",
-    "require_string",
-    "require_words",
 ]
+
+_Value = TypeVar("_Value")
 
 
 @lru_cache(maxsize=None)
@@ -98,8 +94,6 @@ def _read_json(path: Path) -> dict[str, object]:
         ) from error
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a JSON object.")
-    if any(not isinstance(key, str) for key in data):
-        raise ValueError(f"{path} must have string section names.")
     return data
 
 
@@ -121,271 +115,322 @@ def load_tool_defaults(path: Path) -> dict[str, object]:
     return deepcopy(_read_json(Path(path).resolve()))
 
 
-def require_keys(
-    settings: Mapping[str, object],
-    expected: set[str],
-    where: str,
-) -> None:
-    """Reject missing or unknown settings in a configuration mapping.
-
-    Parameters
-    ----------
-    settings: Mapping[str, object]
-        One loaded object.
-    expected: set[str]
-        Exactly the keys permitted by its schema.
-    where: str
-        Location displayed in configuration errors.
-
-    Raises
-    ------
-    ValueError
-        If the object has missing or unknown keys.
-
-    """
-
-    actual = set(settings)
-    missing, unknown = sorted(expected - actual), sorted(actual - expected)
-    if missing or unknown:
-        raise ValueError(
-            f"{where}: missing keys {missing}; unknown keys {unknown}."
-        )
-
-
 def require_section(
-    settings: Mapping[str, object], name: str, where: str
+    defaults: Mapping[str, object], name: str, tool: str
 ) -> dict[str, object]:
-    """Return one required nested configuration object.
+    """Return one section of a tool's defaults.
 
     Parameters
     ----------
-    settings: Mapping[str, object]
-        Parent configuration object.
+    defaults: Mapping[str, object]
+        The content of ``defaults.json``.
     name: str
-        Required section name.
-    where: str
-        Location displayed in error messages.
+        The section, such as ``"SETTINGS"``.
+    tool: str
+        The tool, for the error.
 
     Returns
     -------
     dict[str, object]
-        Validated shallow copy of the section.
+        The values of the section by name.
 
     Raises
     ------
     ValueError
-        If the named section is not an object.
+        If the section is missing or not a JSON object.
 
     """
 
-    value = settings.get(name)
-    if not isinstance(value, dict) or any(
-        not isinstance(key, str) for key in value
-    ):
-        raise ValueError(f"{where}.{name} must be an object.")
-    return dict(value)
+    section = defaults.get(name)
+    if not isinstance(section, dict):
+        raise ValueError(f"{tool}.{name} must be an object.")
+    return section
 
 
-def require_int(
-    settings: Mapping[str, object],
-    name: str,
-    where: str,
-    minimum: int,
-    maximum: int,
-) -> int:
-    """Read a strictly typed integer within an inclusive range.
+class DefaultValues:
+    """The values of one section, each checked when it is read.
 
-    Parameters
-    ----------
-    settings: Mapping[str, object]
-        Configuration mapping.
-    name: str
-        Integer setting name.
-    where: str
-        Location displayed in errors.
-    minimum: int
-        Lowest allowed value.
-    maximum: int
-        Highest allowed value.
-
-    Returns
-    -------
-    int
-        Validated integer.
-
-    Raises
-    ------
-    ValueError
-        If the value is absent, boolean, or outside the range.
+    Every method that reads a value raises ``ValueError`` when the value is
+    missing or not what the tool needs.
 
     """
 
-    value = settings.get(name)
-    if type(value) is not int or not minimum <= value <= maximum:
-        raise ValueError(
-            f"{where}.{name} must be an integer from "
-            f"{minimum} to {maximum}."
+    def __init__(self, where: str, values: Mapping[str, object]) -> None:
+        """Keep the values until the tool reads them.
+
+        Parameters
+        ----------
+        where: str
+            The section, for errors, such as ``"find_fact.SETTINGS"``.
+        values: Mapping[str, object]
+            The values of the section by name.
+
+        """
+
+        self.where = where
+        self._values = values
+        self._unread = set(values)
+
+    @property
+    def unread(self) -> list[str]:
+        """Return the names that the tool has not read.
+
+        Returns
+        -------
+        list[str]
+            The names in alphabetical order.
+
+        """
+
+        return sorted(self._unread)
+
+    def _value(self, name: str, needed: str,
+               valid: Callable[[object], bool]) -> object:
+        """Return a value that passes a check.
+
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+        needed: str
+            What the value must be, for the error.
+        valid: Callable[[object], bool]
+            Whether a value is what the tool needs.
+
+        Returns
+        -------
+        object
+            The value.
+
+        Raises
+        ------
+        ValueError
+            If the value is missing or does not pass the check.
+
+        """
+
+        self._unread.discard(name)
+        if name not in self._values or not valid(self._values[name]):
+            raise ValueError(f"{self.where}.{name} must be {needed}.")
+        return self._values[name]
+
+    def integer(self, name: str, low: int, high: int) -> int:
+        """Return a whole number.
+
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+        low: int
+            Smallest allowed value.
+        high: int
+            Largest allowed value.
+
+        Returns
+        -------
+        int
+            The value.
+
+        """
+
+        return self._value(
+            name, f"an integer from {low} to {high}",
+            lambda value: type(value) is int and low <= value <= high,
         )
-    return value
 
+    def number(self, name: str, low: float, high: float) -> float:
+        """Return a number, whole or not.
 
-def require_number(
-    settings: Mapping[str, object],
-    name: str,
-    where: str,
-    minimum: float,
-    maximum: float,
-) -> float:
-    """Read a finite JSON number within an inclusive range.
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+        low: float
+            Smallest allowed value.
+        high: float
+            Largest allowed value.
 
-    Parameters
-    ----------
-    settings: Mapping[str, object]
-        Configuration mapping.
-    name: str
-        Numeric setting name.
-    where: str
-        Location displayed in errors.
-    minimum: float
-        Lowest allowed value.
-    maximum: float
-        Highest allowed value.
+        Returns
+        -------
+        float
+            The value.
 
-    Returns
-    -------
-    float
-        Validated numerical setting.
+        """
 
-    Raises
-    ------
-    ValueError
-        If the number is absent, nonfinite, or outside the range.
+        return float(self._value(
+            name, f"a number from {low} to {high}",
+            lambda value: type(value) in (int, float)
+            and low <= value <= high,
+        ))
 
-    """
+    def flag(self, name: str) -> bool:
+        """Return true or false.
 
-    value = settings.get(name)
-    if (
-        type(value) not in (float, int)
-        or not isfinite(value)
-        or not minimum <= value <= maximum
-    ):
-        raise ValueError(
-            f"{where}.{name} must be a finite number from "
-            f"{minimum} to {maximum}."
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+
+        Returns
+        -------
+        bool
+            The value.
+
+        """
+
+        return self._value(
+            name, "true or false", lambda value: type(value) is bool,
         )
-    return float(value)
 
+    def choice(self, name: str, choices: Sequence[str]) -> str:
+        """Return one of some fixed texts.
 
-def require_string(
-    settings: Mapping[str, object], name: str, where: str
-) -> str:
-    """Read a nonempty string without surrounding whitespace.
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+        choices: Sequence[str]
+            The allowed texts.
 
-    Parameters
-    ----------
-    settings: Mapping[str, object]
-        Configuration mapping.
-    name: str
-        String setting name.
-    where: str
-        Location displayed in errors.
+        Returns
+        -------
+        str
+            The value.
 
-    Returns
-    -------
-    str
-        Validated string setting.
+        """
 
-    Raises
-    ------
-    ValueError
-        If the string is absent, blank, or padded with whitespace.
-
-    """
-
-    value = settings.get(name)
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError(f"{where}.{name} must be a nonempty string.")
-    return value
-
-
-def require_words(
-    settings: Mapping[str, object], name: str, where: str
-) -> tuple[str, ...]:
-    """Read a nonempty sequence of distinct lowercase terms.
-
-    Parameters
-    ----------
-    settings: Mapping[str, object]
-        Configuration mapping.
-    name: str
-        Vocabulary setting name.
-    where: str
-        Location displayed in errors.
-
-    Returns
-    -------
-    tuple[str, ...]
-        Validated lowercase words, retaining configured order.
-
-    Raises
-    ------
-    ValueError
-        If the vocabulary is empty, malformed, or duplicated.
-
-    """
-
-    value = settings.get(name)
-    if (
-        not isinstance(value, list)
-        or not value
-        or any(
-            not isinstance(item, str)
-            or not item
-            or item != item.strip()
-            or item.lower() != item
-            or any(char.isspace() for char in item)
-            for item in value
+        return self._value(
+            name, f"one of: {', '.join(choices)}",
+            lambda value: value in choices,
         )
-        or len(set(value)) != len(value)
-    ):
-        raise ValueError(
-            f"{where}.{name} must be distinct lowercase words."
+
+    def words(self, name: str) -> tuple[str, ...]:
+        """Return a list of words in lower case, each of them once.
+
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The words in the order of the file.
+
+        """
+
+        return tuple(self._value(
+            name, "distinct lowercase words",
+            lambda value: isinstance(value, list) and bool(value)
+            and all(
+                isinstance(word, str) and word == word.lower()
+                and word.split() == [word]
+                for word in value
+            )
+            and len(set(value)) == len(value),
+        ))
+
+    def bounds(self, name: str) -> tuple[int, int]:
+        """Return the smallest and the largest value of a range.
+
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+
+        Returns
+        -------
+        tuple[int, int]
+            Two positive whole numbers, the smaller one first.
+
+        """
+
+        low, high = self._value(
+            name, "two positive bounds",
+            lambda value: isinstance(value, list) and len(value) == 2
+            and all(type(item) is int for item in value)
+            and 0 < value[0] <= value[1],
         )
-    return tuple(value)
+        return low, high
+
+    def checked(
+        self, name: str,
+        check: Callable[[str, Mapping[str, object], str], _Value],
+    ) -> _Value:
+        """Return a value that is checked like a setting of a project type.
+
+        Parameters
+        ----------
+        name: str
+            Name of the value.
+        check: Callable[[str, Mapping[str, object], str], object]
+            ``check(where, values, name)``, such as ``check_source_ids``.
+
+        Returns
+        -------
+        object
+            What the check returns.
+
+        """
+
+        self._value(name, "given", lambda value: value is not None)
+        return check(self.where, self._values, name)
 
 
-def require_int_pair(
-    settings: Mapping[str, object], name: str, where: str
-) -> tuple[int, int]:
-    """Read two positive increasing integer bounds.
+def read_sections(module: str, *names: str) -> tuple[DefaultValues, ...]:
+    """Return the sections of a tool's ``defaults.json``.
 
     Parameters
     ----------
-    settings: Mapping[str, object]
-        Configuration mapping.
-    name: str
-        Pair setting name.
-    where: str
-        Location displayed in errors.
+    module: str
+        ``__file__`` of a module in the package of the tool.
+    *names: str
+        The sections, all of them except ``MODEL_CALLS``: this one is read
+        when the tool is registered (see ``_model_calls``).
 
     Returns
     -------
-    tuple[int, int]
-        Inclusive lower and upper bounds.
+    tuple[DefaultValues, ...]
+        The sections in the order of ``names``.
 
     Raises
     ------
     ValueError
-        If the value is not an ordered positive integer pair.
+        If a section is missing, unknown or not an object.
+    OSError
+        If the file cannot be read.
 
     """
 
-    value = settings.get(name)
-    if (
-        not isinstance(value, list)
-        or len(value) != 2
-        or any(type(item) is not int or item <= 0 for item in value)
-        or value[0] > value[1]
-    ):
-        raise ValueError(f"{where}.{name} must be two positive bounds.")
-    return value[0], value[1]
+    path = Path(module).with_name("defaults.json")
+    tool = path.parent.name
+    defaults = load_tool_defaults(path)
+    unknown = sorted(set(defaults) - {*names, "MODEL_CALLS"})
+    if unknown:
+        raise ValueError(f"{tool} has unknown sections: {unknown}.")
+    return tuple(
+        DefaultValues(f"{tool}.{name}", require_section(defaults, name, tool))
+        for name in names
+    )
+
+
+def refuse_unread(*sections: DefaultValues) -> None:
+    """Refuse names that the tool has not read, such as misspelled ones.
+
+    Parameters
+    ----------
+    *sections: DefaultValues
+        Sections of which the tool has read all the values that it needs.
+
+    Raises
+    ------
+    ValueError
+        If a section has other names.
+
+    """
+
+    for section in sections:
+        if section.unread:
+            raise ValueError(
+                f"{section.where} has unknown names: {section.unread}."
+            )

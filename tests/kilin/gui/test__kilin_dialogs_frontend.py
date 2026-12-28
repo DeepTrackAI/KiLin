@@ -18,71 +18,87 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestQuestionsOfThePage(PageFixture):
+    """Every question stands in the dialog of KíLín, and "no" does nothing."""
+
+    def test_deleting_a_chat_a_source_or_an_output(self) -> None:
+        self.page(r"""
+const files = ["outputs/", "outputs/a.md", "sources/", "sources/b.md"];
+send("opened", { ...E.opened, workspace_files: files });
+const [{ conversation_id, name }] = E.opened.conversations;
+for (const [ask, title, method, value] of [
+  [() => click(".conversation-delete"), `Delete “${name}”?`,
+    "deleteConversation", [conversation_id]],
+  [() => removeSource("sources/b.md", true), "Delete “b.md”?",
+    "removeProjectSources", ['["sources/b.md"]']],
+  [() => deleteFromFolder("outputs", "outputs/a.md", true),
+    "Delete “a.md”?", "editFolder", [JSON.stringify({
+      folder: "outputs", operation: "remove", paths: ["outputs/a.md"] })]],
+]) {
+  ask();
+  assert.equal(text("kilin-ask-title"), title);
+  assert.equal(shown("kilin-ask-other"), false);
+  await answer("cancel");
+  assert.deepEqual(asked(method), []);
+  ask();
+  await answer("confirm");
+  assert.deepEqual(asked(method), [value]);
+  setBusy(false);
+}
+""")
+
+    def test_file_with_a_taken_name_is_replaced_or_gets_a_number(self):
+        self.page(r"""
+send("opened", { ...E.opened,
+  workspace_files: ["outputs/", "outputs/a.md"] });
+const add = () => signals.folderFilesSelected("outputs", "add",
+  ["/other/a.md", "/other/b.md"]);
+for (const [button, replace] of [["confirm", [true]], ["other", [false]],
+  ["cancel", []]]) {
+  add();
+  assert.equal(text("kilin-ask-title"), "“a.md” is already in outputs");
+  assert.deepEqual([text("kilin-ask-confirm"), text("kilin-ask-other")],
+    ["Replace", "Keep both"]);
+  await answer(button);
+  assert.deepEqual(asked("editFolder").map(
+    ([request]) => JSON.parse(request).replace), replace);
+  setBusy(false);
+}
+""")
+
+    def test_opening_a_file_or_a_project_that_exists(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+for (const [button, opened] of [["cancel", []],
+  ["confirm", [["outputs/a.md"]]]]) {
+  openWorkspaceFile("outputs/a.md");
+  assert.match(text("kilin-ask-title"), /^Open “a\.md”/);
+  await answer(button);
+  assert.deepEqual(asked("openWorkspaceFile"), opened);
+}
+for (const [button, resumed] of [["cancel", []], ["confirm", [["/p"]]]]) {
+  send("workspace_conflict", { message: "Taken.", workspace: "/p",
+    existing_project: true });
+  assert.equal(text("kilin-ask-title"), "Open the existing project?");
+  await answer(button);
+  assert.deepEqual(asked("resumeProject"), resumed);
+}
+""")
+
+
 class TestKilinDialogsFrontend(unittest.TestCase):
     """Ask in a KíLín dialog instead of the system pop-up."""
-
-    def test_dialog_has_a_title_message_and_two_buttons(self):
-        """One shared dialog; Cancel and the confirming action."""
-
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        start = page.index('<dialog id="kilin-ask"')
-        dialog = page[start : page.index("</dialog>", start)]
-        for part in (
-            "kilin-ask-title",
-            "kilin-ask-message",
-            "kilin-ask-cancel",
-            "kilin-ask-other",
-            "kilin-ask-confirm",
-        ):
-            self.assertIn(f'id="{part}"', dialog)
-
-    def test_delete_conversation_asks_in_the_kilin_dialog(self):
-        """Deleting a chat no longer uses the system pop-up."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        render = _function(source, "renderConversations")
-        self.assertNotIn("confirm(", render)
-        ask = 'await askKilin(`Delete “${item.name}”?`, "", "Delete")'
-        self.assertIn(ask, render)
-
-    def test_delete_source_asks_in_the_kilin_dialog(self):
-        """Deleting from sources no longer uses the system pop-up."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        remove = _function(source, "removeSource")
-        self.assertNotIn("confirm(", remove)
-        self.assertIn(
-            'await askKilin(`Delete ${what}?`, "", "Delete")', remove
-        )
 
     def test_no_system_pop_ups_are_left(self):
         """Every question asks in the KíLín dialog."""
 
         source = (_WEB / "app.js").read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(^|[^.\w])(alert|confirm|prompt)\(")
-        for name in (
-            "applyModelEdits",
-            "deleteFromFolder",
-            "folderFilesChosen",
-            "openWorkspaceFile",
-        ):
-            self.assertIn("await askKilin(", _function(source, name))
-        start = source.index('data.event === "workspace_conflict"')
-        conflict = source[start : source.index("data.event ===", start + 1)]
-        self.assertIn('askKilin("Open the existing project?"', conflict)
-
-    def test_taken_names_can_be_replaced_kept_or_cancelled(self):
-        """Replace, Keep both, or Cancel adds nothing."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        chosen = _function(source, "folderFilesChosen")
-        self.assertIn('"Replace", "Keep both");', chosen)
-        self.assertIn("if (!answer) return;", chosen)
-        self.assertIn("replace = answer === true;", chosen)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_answer_follows_the_button_pressed(self):

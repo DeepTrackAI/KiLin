@@ -69,10 +69,9 @@ class TestHybridSearch(unittest.TestCase):
         """Repeated results do not inflate one channel's contribution.
 
         """
-        rank = lambda c: SimpleNamespace(chunk=c)
-        results = rh.hybrid_search(
-            semantic=[rank(self.a), rank(self.a), rank(self.b)]
-        )
+        results = rh.hybrid_search(semantic=[
+            SimpleNamespace(chunk=item) for item in (self.a, self.a, self.b)
+        ])
         self.assertAlmostEqual(results[0].score, 1 / (self.rank_constant + 1))
         self.assertAlmostEqual(results[1].score, 1 / (self.rank_constant + 3))
 
@@ -90,6 +89,41 @@ class TestHybridSearch(unittest.TestCase):
         )
         self.assertEqual(
             [result.chunk.identifier for result in results], ["a", "b"]
+        )
+
+    def test_chunks_without_a_match_share_the_positions_left(self) -> None:
+        """Let the other channels order what the lexical one leaves out.
+
+        """
+        by_meaning = [
+            SimpleNamespace(chunk=chunk(name)) for name in "abcdefgh"
+        ]
+        for names, middle in (("", 4.5), ("h", 5), ("hg", 5.5), ("dbc", 6)):
+            by_words = [SimpleNamespace(chunk=chunk(name)) for name in names]
+            results = rh.hybrid_search(
+                semantic=by_meaning, lexical=by_words, count=8, complete=True,
+            )
+            with self.subTest(names=names):
+                self.assertEqual(
+                    {item.chunk.identifier: item.score for item in results}, {
+                        name: 1 / (self.rank_constant + position)
+                        + 1 / (self.rank_constant + (
+                            names.index(name) + 1 if name in names else middle
+                        ))
+                        for position, name in enumerate("abcdefgh", start=1)
+                    })
+                self.assertEqual(
+                    {item.chunk.identifier for item in results
+                     if "lexical" in item.channels}, set(names),
+                )
+                order = [item.chunk.identifier for item in results]
+                others = [name for name in order if name not in names]
+                self.assertEqual(others, sorted(others))
+        # Among the best few only, "a" gets nothing for the word it lacks.
+        results = rh.hybrid_search(semantic=by_meaning[:2], lexical=by_words)
+        self.assertEqual(
+            {item.chunk.identifier: item.score for item in results}["a"],
+            1 / (self.rank_constant + 1),
         )
 
     def test_count_and_rank_constant(self) -> None:

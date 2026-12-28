@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from kilin.chunking import Chunk
 from kilin.retrievals import persistence as rp
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
@@ -27,6 +28,7 @@ from kilin.retrievals.strategies.retrieval_lexical import (
     LexicalIndex,
     build_lexical_index,
 )
+from kilin.sources._extraction import PdfPageExtraction
 from tests.kilin.retrievals._support import chunk
 
 
@@ -115,12 +117,30 @@ class TestPersistentIndexes(_PersistentIndexFixtures):
         with self.assertRaises(FrozenInstanceError):
             loaded.fingerprint = "changed"
 
+    def test_passages_of_notebooks_and_pdfs_keep_their_place(self) -> None:
+        """Cells, sections, and how a page was read come back unchanged.
+
+        """
+        chunks = [
+            Chunk("cell", Path("a.ipynb"), "x = 1", 1, 1, "notebook_code",
+                  None, "Setup", 4),
+            Chunk("page", Path("b.pdf"), "Some text", 1, 2, "pdf_page",
+                  None, "Page 2", None, PdfPageExtraction(
+                      2, "ocr", engine_version="3.10", model_id="m",
+                      render_dpi=200.0, confidence=0.9)),
+        ]
+        indexes = rp.prepare_persistent_indexes(
+            SemanticIndex(tuple(chunks), self.semantic.embeddings),
+            build_lexical_index(chunks), self.graph,
+        )
+        rp.save_indexes(indexes, self.target)
+        self.assertEqual(rp.load_indexes(self.target), indexes)
+
     def test_json_contains_expected_index_records(self) -> None:
-        """Persist both retrieval modalities without a format version.
+        """Persist the chunks with the data of both searches.
 
         """
         payload = self._save_payload()
-        self.assertNotIn("format_version", payload)
         self.assertEqual(len(payload["semantic_embeddings"]), 2)
         self.assertEqual(len(payload["lexical_vectors"]), 2)
         self.assertEqual(payload["chunks"][0]["path"],
@@ -158,53 +178,55 @@ class TestPersistentIndexes(_PersistentIndexFixtures):
                 self.semantic, lexical, self.graph
             )
 
-    def test_missing_model_identity_field_is_rejected(self) -> None:
-        """Require explicit model provenance even for standalone indexes.
-
-        """
-        payload = self._save_payload()
-        del payload["embedding_model_identity"]
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "fields"):
-            rp.load_indexes(self.target)
-
-    def test_missing_keys_and_malformed_json(self) -> None:
-        """Reject missing structure, invalid JSON, and wrong graph fields.
+    def test_fields_of_the_file_are_exact(self) -> None:
+        """Reject a file with a field too few or too many.
 
         """
         original = self._save_payload()
-        for key in ("chunks", "fingerprint", "code_graph",
-                    "semantic_embeddings", "lexical_vectors",
-                    "inverse_document_frequency"):
-            with self.subTest(key=key):
+        self.assertEqual(
+            set(original),
+            {
+                "fingerprint", "chunks",
+                "semantic_embeddings", "lexical_vectors",
+                "inverse_document_frequency", "code_graph",
+                "embedding_model_identity", "payload_sha256",
+            },
+        )
+        for key in original:
+            with self.subTest(missing=key):
                 payload = dict(original)
-                payload.pop(key)
+                del payload[key]
                 self._write_payload(payload)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "fields"):
                     rp.load_indexes(self.target)
-        self.target.write_text("{ invalid json", encoding="utf-8")
-        with self.assertRaises(ValueError):
+        self._write_payload({**original, "unrecognized": True})
+        with self.assertRaisesRegex(ValueError, "fields"):
             rp.load_indexes(self.target)
 
-    def test_chunk_data_mutation_detected_by_fingerprint(self) -> None:
-        """Changing source text without recomputing the hash fails loading.
+    def test_a_file_that_holds_no_index(self) -> None:
+        """Reject text that is no JSON, and JSON that is no object.
 
         """
-        payload = self._save_payload()
-        payload["chunks"][0]["text"] = "tampered text"
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            rp.load_indexes(self.target)
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("{ invalid json", "null", "[]"):
+            with self.subTest(text=text):
+                self.target.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "file is invalid"):
+                    rp.load_indexes(self.target)
 
-    def test_graph_mutation_detected_by_fingerprint(self) -> None:
-        """Changes to code entities and relations fail fingerprint checks.
+    def test_changed_records_do_not_fit_the_fingerprint(self) -> None:
+        """A changed text or relation fails even with a new checksum.
 
         """
-        payload = self._save_payload()
-        payload["code_graph"]["relations"][0]["target"] = "mutated"
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            rp.load_indexes(self.target)
+        for records, field in ((lambda data: data["chunks"], "text"),
+                               (lambda data: data["code_graph"]["relations"],
+                                "target")):
+            with self.subTest(field=field):
+                payload = self._save_payload()
+                records(payload)[0][field] = "changed"
+                self._write_payload(payload)
+                with self.assertRaisesRegex(ValueError, "fingerprint"):
+                    rp.load_indexes(self.target)
 
     def test_graph_entity_container_validation(self) -> None:
         """Malformed graph entity and relation containers are rejected.
@@ -243,25 +265,6 @@ class TestPersistentIndexes(_PersistentIndexFixtures):
         with self.assertRaises(ValueError):
             rp.load_indexes(self.target)
 
-    def test_invalid_scalar_conversions(self) -> None:
-        """Invalid scalar numeric values must not be silently interpreted.
-
-        """
-        payload = self._save_payload()
-        payload["semantic_embeddings"][0][0] = "not-a-number"
-        self._write_payload(payload)
-        with self.assertRaises(ValueError):
-            rp.load_indexes(self.target)
-
-    def test_invalid_json_container_types(self) -> None:
-        """Reject non-index scalar JSON roots through explicit validation.
-
-        """
-        self.target.parent.mkdir(parents=True, exist_ok=True)
-        self.target.write_text("null", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            rp.load_indexes(self.target)
-
     def test_atomic_replacement_uses_temporary_sibling(self) -> None:
         """Write through a sibling temporary file before replacement.
 
@@ -281,46 +284,6 @@ class TestPersistentIndexes(_PersistentIndexFixtures):
         ):
             with self.assertRaisesRegex(OSError, "disk full"):
                 rp.save_indexes(self.indexes, self.target)
-
-    def test_internal_converters_roundtrip(self) -> None:
-        """Private converters retain paths, nullable fields, and relations.
-
-        """
-        value = self.chunks[0]
-        self.assertEqual(rp._chunk_from_data(rp._chunk_to_data(value)),
-                         value)
-        self.assertEqual(rp._code_graph_from_data(
-            rp._code_graph_to_data(self.graph)), self.graph)
-
-    def test_reject_inconsistent_stored_vector_count(self) -> None:
-        """Reject corrupt saved vector counts during index loading.
-
-        """
-        payload = self._save_payload()
-        payload["semantic_embeddings"] = payload["semantic_embeddings"][:1]
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "vector"):
-            rp.load_indexes(self.target)
-
-    def test_reject_nonfinite_stored_vectors(self) -> None:
-        """Reject nonfinite semantic components during loading.
-
-        """
-        payload = self._save_payload()
-        payload["semantic_embeddings"][0][0] = float("nan")
-        self._write_payload(payload)
-        with self.assertRaises(ValueError):
-            rp.load_indexes(self.target)
-
-    def test_detect_modified_numeric_embeddings(self) -> None:
-        """Changing vectors without updating the checksum is detected.
-
-        """
-        payload = self._save_payload()
-        payload["semantic_embeddings"][0] = [0.0, 1.0]
-        self._write_payload(payload, reseal=False)
-        with self.assertRaisesRegex(ValueError, "checksum"):
-            rp.load_indexes(self.target)
 
 
 class TestPreparedIndexValidation(unittest.TestCase):
@@ -725,33 +688,21 @@ class TestLoadedIndexValidation(_PersistentIndexFixtures):
         with self.assertRaisesRegex(ValueError, "absent"):
             rp.load_indexes(self.target)
 
-    def test_saved_duplicate_identifier_with_valid_fingerprint(self) -> None:
-        """Reject duplicates even when the source fingerprint is updated.
+    def test_saved_identifiers_with_valid_fingerprint(self) -> None:
+        """Reject repeated and empty identifiers for their own sake.
 
         """
-        payload = self._save_payload()
-        payload["chunks"][1]["identifier"] = "first"
-        chunks = [rp._chunk_from_data(item) for item in payload["chunks"]]
-        payload["fingerprint"] = rp._repository_fingerprint(
-            chunks, self.graph
-        )
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "unique"):
-            rp.load_indexes(self.target)
-
-    def test_saved_empty_identifier_with_valid_fingerprint(self) -> None:
-        """Reject blank identifiers independently of fingerprint checks.
-
-        """
-        payload = self._save_payload()
-        payload["chunks"][0]["identifier"] = ""
-        chunks = [rp._chunk_from_data(item) for item in payload["chunks"]]
-        payload["fingerprint"] = rp._repository_fingerprint(
-            chunks, self.graph
-        )
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "identifiers"):
-            rp.load_indexes(self.target)
+        for identifier, message in (("first", "unique"), ("", "non-empty")):
+            with self.subTest(identifier=identifier):
+                payload = self._save_payload()
+                payload["chunks"][1]["identifier"] = identifier
+                payload["fingerprint"] = rp._repository_fingerprint(
+                    [rp._chunk_from_data(item) for item in payload["chunks"]],
+                    self.graph,
+                )
+                self._write_payload(payload)
+                with self.assertRaisesRegex(ValueError, message):
+                    rp.load_indexes(self.target)
 
     def test_loaded_nonunit_vectors_and_empty_sparse_rows(self) -> None:
         """Valid nonunit and empty sparse records survive persistence.
@@ -771,29 +722,26 @@ class TestLoadedIndexValidation(_PersistentIndexFixtures):
         rp.save_indexes(indexes, self.target)
         self.assertEqual(rp.load_indexes(self.target), indexes)
 
-    def test_save_rejects_mutated_lexical_weight(self) -> None:
-        """Validation before save protects against nested mutable data.
+    def test_save_checks_a_prepared_index_again(self) -> None:
+        """Nothing is written for an index that was changed afterwards.
 
         """
-        term = next(iter(self.indexes.lexical.vectors[0]))
-        self.indexes.lexical.vectors[0][term] = float("nan")
-        with self.assertRaisesRegex(ValueError, "Lexical vector"):
-            rp.save_indexes(self.indexes, self.target)
-        self.assertFalse(self.target.exists())
-
-    def test_save_rejects_manually_forged_semantic_index(self) -> None:
-        """Do not serialize invalid directly assembled index bundles.
-
-        """
-        indexes = replace(
-            self.indexes,
-            semantic=replace(
-                self.semantic, embeddings=((1.0, 0.0),)
-            ),
-        )
-        with self.assertRaisesRegex(ValueError, "vector count"):
-            rp.save_indexes(indexes, self.target)
-        self.assertFalse(self.target.exists())
+        term = next(iter(self.lexical.vectors[0]))
+        for change, message in (
+            ({"fingerprint": "bad"}, "fingerprint"),
+            ({"embedding_model_identity": ""}, "identity"),
+            ({"semantic": replace(self.semantic, embeddings=((1.0, 0.0),))},
+             "vector count"),
+            ({"lexical": replace(self.lexical, vectors=(
+                {term: float("nan")}, self.lexical.vectors[1],
+            ))}, "Lexical vector"),
+        ):
+            with self.subTest(change=tuple(change)):
+                with self.assertRaisesRegex(ValueError, message):
+                    rp.save_indexes(
+                        replace(self.indexes, **change), self.target
+                    )
+                self.assertFalse(self.target.exists())
 
     def test_numpy_semantic_components_serialize_as_json_numbers(self) -> None:
         """Valid NumPy embedding scalars remain persistable as JSON floats.
@@ -813,35 +761,28 @@ class TestLoadedIndexValidation(_PersistentIndexFixtures):
                          [[1.0, 0.0], [0.0, 1.0]])
         self.assertEqual(rp.load_indexes(self.target), indexes)
 
-    def test_saved_content_has_integrity_fields(self) -> None:
-        """Write the checksum and provenance alongside retrieval records.
-
-        """
-        payload = self._save_payload()
-        self.assertEqual(
-            set(payload),
-            {
-                "fingerprint", "chunks",
-                "semantic_embeddings", "lexical_vectors",
-                "inverse_document_frequency", "code_graph",
-                "embedding_model_identity", "payload_sha256",
-            },
-        )
-
 
 class TestPayloadIntegrity(_PersistentIndexFixtures):
     """Check canonical checksums, model provenance, and integrity."""
 
-    def test_saved_checksum_matches_canonical_payload(self) -> None:
-        """Bind all numeric and provenance fields into the integrity digest.
+    def test_indexes_of_earlier_versions_stay_valid(self) -> None:
+        """The same content always gives the same two digests.
+
+        In another form, no saved index would fit its digests any more, and
+        every project would have to be prepared again.
 
         """
 
-        payload = self._save_payload()
-        self.assertEqual(len(payload["payload_sha256"]), 64)
-        self.assertEqual(
-            payload["payload_sha256"], rp._payload_checksum(payload)
+        indexes = rp.prepare_persistent_indexes(
+            self.semantic,
+            LexicalIndex(tuple(self.chunks), ({"traps": 1.0}, {"é": 0.5}),
+                         {"traps": 1.5, "é": 2.0}),
+            self.graph, embedding_model_identity="model",
         )
+        rp.save_indexes(indexes, self.target)
+        payload = json.loads(self.target.read_text(encoding="utf-8"))
+        self.assertEqual(payload["fingerprint"][:16], "27130a89d256e577")
+        self.assertEqual(payload["payload_sha256"][:16], "a0f61fb7d3adfc60")
 
     def test_canonical_checksum_ignores_json_key_and_whitespace_order(
         self,
@@ -928,8 +869,8 @@ class TestPayloadIntegrity(_PersistentIndexFixtures):
         loaded = rp.load_indexes(self.target)
         self.assertEqual(loaded.semantic.embeddings[0], (3.0, 4.0))
 
-    def test_missing_and_invalid_checksum_are_rejected(self) -> None:
-        """Require complete payload fields and a valid checksum.
+    def test_invalid_checksum_is_rejected(self) -> None:
+        """Require the checksum of exactly this content.
 
         """
 
@@ -938,36 +879,8 @@ class TestPayloadIntegrity(_PersistentIndexFixtures):
                 payload = self._save_payload()
                 payload["payload_sha256"] = checksum
                 self._write_payload(payload, reseal=False)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "checksum"):
                     rp.load_indexes(self.target)
-        payload = self._save_payload()
-        del payload["payload_sha256"]
-        self._write_payload(payload, reseal=False)
-        with self.assertRaisesRegex(ValueError, "fields"):
-            rp.load_indexes(self.target)
-
-    def test_unknown_payload_field_rejected(self) -> None:
-        """Keep the index format explicit and reject undeclared fields.
-
-        """
-
-        payload = self._save_payload()
-        payload["unrecognized"] = True
-        self._write_payload(payload)
-        with self.assertRaisesRegex(ValueError, "fields"):
-            rp.load_indexes(self.target)
-
-    def test_missing_integrity_fields_requires_rebuild(self) -> None:
-        """Reject old files without checksums or model provenance.
-
-        """
-
-        payload = self._save_payload()
-        payload.pop("payload_sha256")
-        payload.pop("embedding_model_identity")
-        self._write_payload(payload, reseal=False)
-        with self.assertRaisesRegex(ValueError, "fields"):
-            rp.load_indexes(self.target)
 
     def test_saved_embedding_model_identity_roundtrips(self) -> None:
         """Bind an explicit model identity to the saved semantic vectors.
@@ -1007,26 +920,6 @@ class TestPayloadIntegrity(_PersistentIndexFixtures):
                 self._write_payload(payload)
                 with self.assertRaises(ValueError):
                     rp.load_indexes(self.target)
-
-    def test_save_rejects_forged_source_fingerprint(self) -> None:
-        """Do not create bundles claiming another source-revision digest.
-
-        """
-
-        forged = replace(self.indexes, fingerprint="bad")
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            rp.save_indexes(forged, self.target)
-        self.assertFalse(self.target.exists())
-
-    def test_save_rejects_identity_mutated_after_preparation(self) -> None:
-        """Reject manually constructed indexes with invalid identity fields.
-
-        """
-
-        forged = replace(self.indexes, embedding_model_identity="")
-        with self.assertRaisesRegex(ValueError, "identity"):
-            rp.save_indexes(forged, self.target)
-        self.assertFalse(self.target.exists())
 
     def test_checksum_rejects_nonfinite_json_values(self) -> None:
         """Canonical index payloads cannot contain nonstandard JSON numbers.

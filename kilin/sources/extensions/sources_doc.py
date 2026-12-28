@@ -5,13 +5,16 @@ container file. The text sits in the ``WordDocument`` stream, and a small
 index there, the piece table, says which byte ranges hold text and whether
 each range uses one byte (Windows-1252) or two bytes (UTF-16) per letter.
 The reader opens the container with ``olefile``, follows the piece table,
-and keeps the main body text only. Headers, footers, footnotes, comments,
-text boxes, images, and formatting are not read, and headings are not
-recognized, so a ``.doc`` passage is cited by line range only. Macros and
-embedded objects are never executed.
+and keeps the body text with its footnotes and endnotes. Headers, footers,
+comments, text boxes, images, and formatting are not read, and headings are
+not recognized, so a ``.doc`` passage is cited by line range only. Deleted
+text of tracked changes is read too. Macros and embedded objects are never
+executed.
 
-Paragraphs become blocks separated by blank lines, and each table row
-becomes one line with its cells separated by `` | ``, as for ``.docx``.
+Paragraphs become blocks separated by blank lines, each table row becomes
+one line with its cells separated by `` | ``, and a note stands below the
+paragraph or table row that has its mark, as for ``.docx``. If the rows of a
+table have different numbers of cells, each row is a block of its own.
 Field codes, such as the target of a link, are dropped and the shown text
 kept. Line numbers refer to the extracted text, not to Word pages.
 
@@ -45,9 +48,6 @@ Module Structure
 
     Return Markdown-style sections of the extracted text.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -60,6 +60,7 @@ The old Word hook requires the ``olefile`` package when imported.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 import re
 import struct
@@ -74,12 +75,19 @@ except ModuleNotFoundError as error:
         name=error.name,
     ) from error
 
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import table_text, with_table_parts
 from kilin.sources.extensions import sources_md
-from kilin.repository import _source_access_error
+from kilin.sources.extensions.sources_md import (
+    _BLOCK_SEPARATOR,
+    _CELL_SEPARATOR,
+    _plain_line,
+)
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
     SourceUnit,
+    _read_failure,
 )
 
 __all__ = [
@@ -87,9 +95,10 @@ __all__ = [
     "extract_source_units",
 ]
 
-# First bytes of an old Office container and of a zip (.docx) file.
-OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
-ZIP_SIGNATURE: Final[bytes] = b"PK\x03\x04"
+_WORDS: Final = DOCUMENTS.papers
+
+# First bytes of a zip (.docx) file.
+_ZIP_SIGNATURE: Final[bytes] = b"PK\x03\x04"
 
 # File information block (FIB) at the start of the WordDocument stream.
 _WORD_IDENT: Final[int] = 0xA5EC
@@ -99,9 +108,19 @@ _FLAG_TABLE_1: Final[int] = 0x0200
 _FLAG_ENCRYPTED: Final[int] = 0x0100
 _FLAG_OBFUSCATED: Final[int] = 0x8000
 _FIB_BASE_SIZE: Final[int] = 32
-# Position of the main text length and of the piece table in the FIB.
+# Position of the main text length, of the document settings and of the piece
+# table in the FIB.
 _TEXT_LENGTH_INDEX: Final[int] = 3
+_SETTINGS_INDEX: Final[int] = 31
 _PIECE_TABLE_INDEX: Final[int] = 33
+# The two kinds of notes: the word in front of a note, the position in the FIB
+# of the length of their texts, of their marks and of the beginnings of their
+# texts, and the place of the rule for their numbers in the settings.
+_NOTES: Final[tuple[tuple[str, int, int, int, int], ...]] = (
+    ("Footnote", 4, 2, 3, 2), ("Endnote", 8, 46, 47, 52),
+)
+# The rule "count from 1 through the whole document".
+_COUNT_THROUGH: Final[bytes] = b"\x04\x00"
 
 # Piece table records and their flags.
 _CLX_PROPERTIES: Final[int] = 0x01
@@ -119,21 +138,11 @@ _CELL_END: Final[str] = "\x07"
 _PARAGRAPH_END: Final[str] = "\r"
 # Line, page, section, and column breaks start a new block.
 _BREAKS: Final[re.Pattern[str]] = re.compile(r"[\x0b\x0c\x0e]")
+# What ends a paragraph, or the table row that a mark of a note stands in.
+_BLOCK_END: Final[re.Pattern[str]] = re.compile(r"\x07\x07|[\r\x0c]")
 # Other control characters (pictures, notes, optional hyphens) carry no text.
-_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0f-\x1f]")
+_CONTROL: Final[re.Pattern[str]] = re.compile(r"[\x00-\x06\x08\x0f-\x1f]")
 _NON_BREAKING_HYPHEN: Final[str] = "\x1e"
-
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
-_BLOCK_SEPARATOR: Final[str] = "\n\n"
-# Errors raised by olefile, struct, and decoding for bad files.
-_READ_ERRORS: Final[tuple[type[Exception], ...]] = (
-    IndexError,
-    OSError,
-    struct.error,
-    ValueError,
-)
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -161,8 +170,8 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     """
 
     with target.open("rb") as handle:
-        start = handle.read(len(OLE_SIGNATURE))
-    if start.startswith(ZIP_SIGNATURE):
+        start = handle.read(len(_ZIP_SIGNATURE))
+    if start == _ZIP_SIGNATURE:
         # A .docx file with a .doc name; imported here to avoid a cycle.
         from kilin.sources.extensions import sources_docx
 
@@ -173,15 +182,10 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
         raw = _raw_text(target)
     except _DocumentProblem as problem:
         raise _SourceContentError(f"{problem}: {name}") from None
-    except _READ_ERRORS as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and error.errno is not None and not _source_access_error(error)
-            else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read Word file; it may be damaged or "
-            f"password-protected: {name}"
+    except Exception as error:  # Damage gives errors of many kinds.
+        raise _read_failure(
+            error, "Cannot read Word file; it may be damaged or "
+            f"password-protected: {name}",
         ) from error
 
     text = _BLOCK_SEPARATOR.join(_blocks(raw))
@@ -205,7 +209,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    return sources_md.extract_source_units(source_file)
+    return list(map(
+        with_table_parts, sources_md.extract_source_units(source_file)
+    ))
 
 
 class _DocumentProblem(Exception):
@@ -252,13 +258,24 @@ def _raw_text(target: Path) -> str:
         table_name = "1Table" if flags & _FLAG_TABLE_1 else "0Table"
         table = container.openstream(table_name).read()
 
-    text_length, clx_offset, clx_size = _fib_fields(word)
-    clx = table[clx_offset : clx_offset + clx_size]
-    return _piece_text(word, clx)[:text_length]
+    lengths, places = _fib_arrays(word)
+    offset, size = places[_PIECE_TABLE_INDEX]
+    stored = _stored_text(word, table[offset:offset + size])
+    text = _part(stored, 0, max(lengths[_TEXT_LENGTH_INDEX], 0))
+    # From the last mark to the first: notes of one block keep their order.
+    for position, line in sorted(
+        _note_lines(stored, table, lengths, places), reverse=True,
+    ):
+        block = _BLOCK_END.search(text, len(_part(stored, 0, position)))
+        end = len(text) if block is None else block.end()
+        text = _PARAGRAPH_END.join((text[:end], line, text[end:]))
+    return text
 
 
-def _fib_fields(word: bytes) -> tuple[int, int, int]:
-    """Return the body text length and piece table location from the FIB.
+def _fib_arrays(
+    word: bytes,
+) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+    """Return the lengths and the places that the FIB stores.
 
     Parameters
     ----------
@@ -267,9 +284,9 @@ def _fib_fields(word: bytes) -> tuple[int, int, int]:
 
     Returns
     -------
-    tuple[int, int, int]
-        Number of body characters, and the offset and size of the piece
-        table records in the table stream.
+    tuple[tuple[int, ...], tuple[tuple[int, int], ...]]
+        Lengths of the texts in characters, and the offset and size of each
+        table in the table stream.
 
     """
 
@@ -278,20 +295,95 @@ def _fib_fields(word: bytes) -> tuple[int, int, int]:
     (short_count,) = struct.unpack_from("<H", word, position)
     position += 2 + 2 * short_count
     (long_count,) = struct.unpack_from("<H", word, position)
-    longs = position + 2
-    position = longs + 4 * long_count
-    pairs = position + 2
-
-    (text_length,) = struct.unpack_from(
-        "<i", word, longs + 4 * _TEXT_LENGTH_INDEX
-    )
-    clx_offset, clx_size = struct.unpack_from(
-        "<II", word, pairs + 8 * _PIECE_TABLE_INDEX
-    )
-    return max(text_length, 0), clx_offset, clx_size
+    lengths = struct.unpack_from(f"<{long_count}i", word, position + 2)
+    position += 2 + 4 * long_count
+    (pair_count,) = struct.unpack_from("<H", word, position)
+    places = struct.unpack_from(f"<{2 * pair_count}I", word, position + 2)
+    return lengths, tuple(zip(places[::2], places[1::2]))
 
 
-def _piece_text(word: bytes, clx: bytes) -> str:
+def _part(stored: bytes, start: int, end: int) -> str:
+    """Return the text between two character positions of Word.
+
+    Parameters
+    ----------
+    stored: bytes
+        All text in UTF-16, two bytes for each position.
+    start: int
+        First position.
+    end: int
+        Position after the last one.
+
+    Returns
+    -------
+    str
+        Text with Word's control characters.
+
+    """
+
+    return stored[2 * start:2 * end].decode("utf-16-le")
+
+
+def _note_lines(
+    stored: bytes, table: bytes, lengths: tuple[int, ...],
+    places: tuple[tuple[int, int], ...],
+) -> list[tuple[int, str]]:
+    """Return each footnote and endnote as one paragraph.
+
+    Parameters
+    ----------
+    stored: bytes
+        All text in UTF-16. The notes come after the body.
+    table: bytes
+        Content of the table stream.
+    lengths: tuple[int, ...]
+        Lengths of the texts from the FIB.
+    places: tuple[tuple[int, int], ...]
+        Offset and size of each table from the FIB.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        Position of the mark in the body, and the note, such as "Footnote 2:
+        Smith (2020), p. 5." A note whose mark the author chose ("*") has no
+        number, and none has one if the count begins again on each page or in
+        each section.
+
+    """
+
+    lines = []
+    settings = places[_SETTINGS_INDEX][0]
+    for kind, length, marks, texts, rule in _NOTES:
+        offset, size = places[marks]
+        # n + 1 positions, then two bytes for each of the n marks.
+        count = (size - 4) // 6
+        if count < 1:
+            continue
+        positions = struct.unpack_from(f"<{count}I", table, offset)
+        automatic = struct.unpack_from(
+            f"<{count}H", table, offset + 4 * (count + 1)
+        )
+        borders = struct.unpack_from(
+            f"<{count + 1}I", table, places[texts][0]
+        )
+        start = sum(lengths[_TEXT_LENGTH_INDEX:length])
+        counted = table[settings + rule:][:2] == _COUNT_THROUGH
+        number = 0
+        for position, numbered, (first, last) in zip(
+            positions, automatic, pairwise(borders)
+        ):
+            label = kind
+            if counted and numbered:
+                number += 1
+                label += f" {number}"
+            text = _part(stored, start + first, start + last)
+            text = _BREAKS.sub(" ", text.replace(_PARAGRAPH_END, " "))
+            if _blocks(text):
+                lines.append((position, f"{label}: {text}"))
+    return lines
+
+
+def _stored_text(word: bytes, clx: bytes) -> bytes:
     """Join the text pieces listed in the piece table, in order.
 
     Parameters
@@ -303,8 +395,8 @@ def _piece_text(word: bytes, clx: bytes) -> str:
 
     Returns
     -------
-    str
-        Document text, including notes and headers after the body.
+    bytes
+        Document text in UTF-16, including notes and headers after the body.
 
     Raises
     ------
@@ -334,18 +426,18 @@ def _piece_text(word: bytes, clx: bytes) -> str:
         (location,) = struct.unpack_from(
             "<I", pieces, descriptors + _PIECE_SIZE * index + 2
         )
+        start = location & _PIECE_OFFSET
         if location & _PIECE_COMPRESSED:
-            start = (location & _PIECE_OFFSET) // 2
-            parts.append(word[start : start + length].decode("cp1252"))
+            start //= 2
+            data = word[start:start + length]
+            parts.append(data.decode("cp1252").encode("utf-16-le"))
         else:
-            start = location & _PIECE_OFFSET
-            data = word[start : start + 2 * length]
-            parts.append(data.decode("utf-16-le"))
-    return "".join(parts)
+            parts.append(word[start:start + 2 * length])
+    return b"".join(parts)
 
 
 def _blocks(raw: str) -> list[str]:
-    """Turn stored Word text into paragraph blocks and table rows.
+    """Turn stored Word text into paragraphs and tables.
 
     Parameters
     ----------
@@ -358,26 +450,69 @@ def _blocks(raw: str) -> list[str]:
         Nonempty blocks in reading order, with spaces normalized and
         Markdown markup escaped.
 
-    Notes
-    -----
-    A table cell ends with one cell mark and a row with two. An empty last
-    cell therefore also ends the row, so such a row may split in two.
-
     """
 
-    text = _shown_text(raw)
-    text = text.replace(_ROW_END, _PARAGRAPH_END)
-    text = text.replace(_CELL_END, _CELL_SEPARATOR)
-    text = text.replace(_NON_BREAKING_HYPHEN, "-")
+    text = _shown_text(raw).replace(_NON_BREAKING_HYPHEN, "-")
     text = _BREAKS.sub(_PARAGRAPH_END, text)
     text = _CONTROL.sub("", text)
 
-    blocks = []
+    blocks: list[str] = []
     for paragraph in text.split(_PARAGRAPH_END):
-        line = " ".join(paragraph.split())
-        if line:
-            blocks.append(_plain_line(line))
+        *cells, rest = paragraph.split(_CELL_END)
+        rows = _table_rows(cells)
+        above = blocks[-1] if blocks else ""
+        table = table_text(
+            rows, above if _WORDS.TABLE_CAPTION.match(above) else "",
+        )
+        # Without clear rows, two marks after each other end one, and each row
+        # is a block of its own.
+        lines = [] if rows else [
+            line.replace(_CELL_END, _CELL_SEPARATOR)
+            for line in "".join(
+                f"{cell}{_CELL_END}" for cell in cells
+            ).split(_ROW_END)
+        ]
+        blocks += [
+            "\n".join(map(_plain_line, block.splitlines())) for block in (
+                table.rstrip("\n"),
+                *(" ".join(line.split()) for line in [*lines, rest]),
+            ) if block
+        ]
     return blocks
+
+
+def _table_rows(cells: list[str]) -> list[list[str]]:
+    """Divide the cells of a table into rows.
+
+    Parameters
+    ----------
+    cells: list[str]
+        The texts in front of all cell marks.
+
+    Returns
+    -------
+    list[list[str]]
+        The rows. None if there is only one row or column, or if the rows
+        have different numbers of cells.
+
+    Notes
+    -----
+    Each cell ends with a mark, and each row with one more. After an empty cell
+    this looks the same as at the end of a row. So the number of columns is the
+    smallest one with which every row ends where nothing stands before a mark.
+
+    """
+
+    for count in range(1, len(cells) // 2):
+        size = count + 1
+        if len(cells) % size == 0 and not any(
+            cell.strip() for cell in cells[count::size]
+        ):
+            return [
+                cells[start:start + count]
+                for start in range(0, len(cells), size)
+            ] if count > 1 else []
+    return []
 
 
 def _shown_text(raw: str) -> str:
@@ -410,24 +545,3 @@ def _shown_text(raw: str) -> str:
         elif not any(fields):
             kept.append(character)
     return "".join(kept)
-
-
-def _plain_line(line: str) -> str:
-    """Escape a body line that Markdown would read as markup.
-
-    Parameters
-    ----------
-    line: str
-        One line of paragraph or table text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or code fence so
-        it cannot start a false section.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line

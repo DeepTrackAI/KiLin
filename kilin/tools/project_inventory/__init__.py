@@ -1,36 +1,39 @@
 """Expose the registered ``project_inventory`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool counts and lists the files of a project.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Exact counts**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    The numbers come from the list of selected files and the index. No model
+    is asked.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``InventorySettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
+
+- ``file_types_in``
+
+    The types of files that a question names.
 
 Examples
 --------
->>> from kilin.tools.project_inventory import parse_settings
->>> callable(parse_settings)
-True
+>>> from kilin.tools.project_inventory import file_types_in
+>>> file_types_in("How many notebooks are there?")
+('.ipynb',)
 
 """
 
@@ -58,6 +61,6 @@ PLUGIN = Tool(
     "which have searchable text.",
     parse_settings=parse_settings,
     run=run,
-    version="0.1.0",
+    version="0.2.0",
     api_version=1,
 )

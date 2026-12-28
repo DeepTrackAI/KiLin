@@ -24,9 +24,6 @@ Module Structure
 
     Return non-empty code and Markdown cells from one notebook.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -54,99 +51,8 @@ __all__ = [
 ]
 
 
-def _notebook_units(source_file: SourceFile) -> list[SourceUnit]:
-    """Extract code and Markdown cells without stored outputs or metadata.
-
-    Parameters
-    ----------
-    source_file: SourceFile
-        UTF-8 notebook JSON.
-
-    Returns
-    -------
-    list[SourceUnit]
-        Non-empty code and Markdown cells with one-based cell provenance.
-
-    Raises
-    ------
-    ValueError
-        If the notebook is malformed.
-
-    """
-
-    try:
-        notebook = json.loads(source_file.text)
-        cells = notebook["cells"]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise _SourceContentError(
-            f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
-        ) from error
-
-    if not isinstance(cells, list):
-        raise _SourceContentError(
-            f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
-        )
-
-    units: list[SourceUnit] = []
-    for cell_number, cell in enumerate(cells, start=1):
-        if not isinstance(cell, dict):
-            raise _SourceContentError(
-                f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
-            )
-
-        cell_type = cell.get("cell_type")
-        if not isinstance(cell_type, str):
-            raise _SourceContentError(
-                f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
-            )
-        if cell_type not in {"code", "markdown"}:
-            continue
-
-        raw_source = cell.get("source", "")
-        if isinstance(raw_source, list):
-            if not all(isinstance(line, str) for line in raw_source):
-                raise _SourceContentError(
-                    f"Invalid Jupyter notebook: "
-                    f"{source_file.path.as_posix()}"
-                )
-            cell_text = "".join(raw_source)
-        elif isinstance(raw_source, str):
-            cell_text = raw_source
-        else:
-            raise _SourceContentError(
-                f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
-            )
-
-        if not cell_text.strip():
-            continue
-
-        lines = cell_text.splitlines(keepends=True)
-        if not lines:
-            lines = [cell_text]
-
-        section: str | None = None
-        if cell_type == "markdown":
-            headings = _markdown_headings(lines)
-            if headings:
-                section = headings[0][1]
-
-        unit = _source_unit(
-            source_file.path,
-            lines,
-            1,
-            len(lines),
-            kind=f"notebook_{cell_type}",
-            section=section,
-            cell=cell_number,
-        )
-        if unit is not None:
-            units.append(unit)
-
-    return units
-
-
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
-    """Return non-empty code and Markdown cells from one notebook.
+    """Extract code and Markdown cells without stored outputs or metadata.
 
     Parameters
     ----------
@@ -156,8 +62,52 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Code and Markdown cell units in notebook order.
+        Non-empty code and Markdown cells with one-based cell provenance, in
+        notebook order.
+
+    Raises
+    ------
+    ValueError
+        If the notebook is malformed.
 
     """
 
-    return _notebook_units(source_file)
+    invalid = _SourceContentError(
+        f"Invalid Jupyter notebook: {source_file.path.as_posix()}"
+    )
+    try:
+        cells = json.loads(source_file.text)["cells"]
+    except (json.JSONDecodeError, KeyError, TypeError) as error:
+        raise invalid from error
+    if not isinstance(cells, list):
+        raise invalid
+
+    units: list[SourceUnit] = []
+    for cell_number, cell in enumerate(cells, start=1):
+        if not (isinstance(cell, dict)
+                and isinstance(cell.get("cell_type"), str)):
+            raise invalid
+        cell_type = cell["cell_type"]
+        if cell_type not in {"code", "markdown"}:
+            continue
+        # The text of a cell is one string or a list of lines.
+        source = cell.get("source", "")
+        parts = source if isinstance(source, list) else [source]
+        if not all(isinstance(part, str) for part in parts):
+            raise invalid
+        lines = "".join(parts).splitlines(keepends=True)
+        headings = (
+            _markdown_headings(lines) if cell_type == "markdown" else []
+        )
+        unit = _source_unit(
+            source_file.path,
+            lines,
+            1,
+            len(lines),
+            kind=f"notebook_{cell_type}",
+            section=headings[0][1] if headings else None,
+            cell=cell_number,
+        )
+        if unit is not None:
+            units.append(unit)
+    return units

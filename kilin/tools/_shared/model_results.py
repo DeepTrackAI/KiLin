@@ -1,4 +1,4 @@
-"""Validate short tool replies without confusing failure with no matches.
+"""Read short replies of the models, and mark what a tool could not finish.
 
 Sentence and item selectors request either numbered matches or an explicit
 ``NONE`` sentinel. Empty text and unparseable prose are not negative search
@@ -26,6 +26,10 @@ Module Structure
 
     Parse a completed selector reply or raise an incomplete-result error.
 
+- ``reply_object``
+
+    Read the JSON object in a reply.
+
 Examples
 --------
 >>> from kilin.tools._shared.model_results import selected_numbers
@@ -40,12 +44,19 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import replace
+import json
 import re
+from typing import Final
 
 from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import MESSAGES
 from kilin.tools._contract import ToolResult
 
-__all__ = ["incomplete_notice", "partial_result", "selected_numbers"]
+__all__ = [
+    "incomplete_notice", "partial_result", "reply_object", "selected_numbers",
+]
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 
 def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
@@ -62,7 +73,7 @@ def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
     -------
     list[int]
         Sorted unique valid identifiers. Out-of-batch numbers are ignored
-        when at least one valid identifier remains, as in earlier tools.
+        when at least one valid identifier remains.
 
     Raises
     ------
@@ -81,9 +92,32 @@ def selected_numbers(reply: str, allowed: Collection[int]) -> list[int]:
         if selected:
             return selected
     raise IncompleteModelResponse(
-        "The model did not return valid item numbers or NONE.",
+        _TEXTS.NO_NUMBERS,
         reason="invalid_output", raw_text=reply,
     )
+
+
+def reply_object(reply: str) -> dict[str, object]:
+    """Return the JSON object in a reply, whatever stands around it.
+
+    Parameters
+    ----------
+    reply: str
+        Reply of a model that was asked for one JSON object.
+
+    Returns
+    -------
+    dict[str, object]
+        The object, or ``{}`` when the reply has none that can be read.
+
+    """
+
+    match = re.search(r"\{.*\}", reply, flags=re.S)
+    try:
+        value = json.loads(match.group(0)) if match else {}
+    except ValueError:
+        return {}
+    return value
 
 
 def incomplete_notice(failures: Sequence[dict[str, object]]) -> str:
@@ -105,7 +139,7 @@ def incomplete_notice(failures: Sequence[dict[str, object]]) -> str:
     if not failures:
         return ""
     return (
-        "\n\n**Incomplete items** (not negative findings):\n"
+        f"\n\n{_TEXTS.INCOMPLETE_ITEMS}\n"
         + "\n".join(
             f"- {item['item']}: {item['message']}" for item in failures
         )

@@ -35,10 +35,6 @@ Module Structure
 
     Canonical string values for why a document was chosen for reading.
 
-- ``DOCUMENT_REASON_CHOICES``
-
-    Ordered collection of the document reasons.
-
 - ``CodeEntity``
 
     One named source-code element.
@@ -230,7 +226,6 @@ from kilin.retrievals.context_expansion import (
     plan_context_expansion,
 )
 from kilin.retrievals.document_reading import (
-    DOCUMENT_REASON_CHOICES,
     DOCUMENT_REASON_NAMED_FILE,
     DOCUMENT_REASON_NAMED_FUNCTION,
     DOCUMENT_REASON_SEARCH,
@@ -243,7 +238,6 @@ from kilin.retrievals.document_reading import (
 )
 
 __all__ = [
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",

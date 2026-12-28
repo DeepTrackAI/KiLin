@@ -20,6 +20,7 @@ from kilin._trace_project import OPERATION_RECORDING_VERSION
 from kilin.answering import RouteDecision
 from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.gui.engine import ChatEngine
 from kilin.project import open_project
 from kilin.project_type import RETRIEVAL_MODE_NONE
@@ -57,6 +58,7 @@ class FakeSession:
             ).get("turns", [])
         ]
         self.index_status = "rebuilt"
+        self.skipped_source_formats = self.source_read_failures = ()
         self.chat_session = SimpleNamespace(
             temperature=0.1,
             thinking=False,
@@ -200,7 +202,8 @@ class EngineRecordingFixture(unittest.TestCase):
             key=lambda node: node["event"]["sequence"],
         ) if node["event"]["event_type"] == event]
 
-    def _ask(self, question, *, interactive=False, tool=False, **options):
+    def _ask(self, question, *, interactive=False, tool=False, replaces=None,
+             **options):
         """Use the real question and save boundaries with fake inference."""
         session = self.engine.session
         use = ToolUse("project_inventory", object()) if tool else None
@@ -239,10 +242,19 @@ class EngineRecordingFixture(unittest.TestCase):
             with patch.object(
                 rag, "run_tool", side_effect=run
             ), patch.object(rag, "summarize_answer", return_value="Summary"):
-                self.engine.ask(question, **options)
+                if replaces is None:
+                    self.engine.ask(question, **options)
+                else:
+                    self.engine.regenerate(replaces, **options)
         self.assertFalse(any(event["event"] == "error"
                              for event in self.events), self.events)
         return session.turns[-1]
+
+    def _regenerate(self, **options):
+        """Regenerate the last answer like the page does."""
+        turn = self.engine.session.turns[-1]
+        return self._ask(turn.question, replaces=turn.conversation_turn_uuid,
+                         **options)
 
     def _record_complete_lifecycle(self):
         """Preserve identity, selections, and feedback across an archive."""
@@ -288,6 +300,13 @@ class EngineRecordingFixture(unittest.TestCase):
             )
         } | {"excluded": True, "revision": rating.revision,
              "request_id": 2})
+        engine.change_remembered({
+            "project": str(self.workspace), "operation": "keep_out",
+            "conversation_id": branch.conversation_id, "request_id": 3,
+            "revision": RememberedStore(self.workspace).load().revision,
+        })
+        self.assertEqual(RememberedStore(self.workspace).load().kept_out,
+                         {branch.conversation_id})
         engine.sync_memory_index(str(self.workspace))
         self.assertTrue(FeedbackStore(self.workspace).load().get(
             uuid, "assistant"
@@ -299,8 +318,6 @@ class EngineRecordingFixture(unittest.TestCase):
         engine.select_conversation(parent.conversation_id)
         engine.create_conversation()
         self.assertEqual(engine.active_conversation, empty)
-        engine.reset()
-        self.assertNotEqual(engine.active_conversation, empty)
         engine.delete_conversation(branch.conversation_id)
         engine.select_conversation(parent.conversation_id)
         self.assertEqual(engine.session.turns[0].conversation_turn_uuid, uuid)
@@ -330,9 +347,6 @@ class EngineRecordingFixture(unittest.TestCase):
         )[0]["name"], "My branch")
         self.assertEqual(len(self.project_details(
             "gui.conversation.select.unchanged"
-        )), 1)
-        self.assertEqual(len(self.project_details(
-            "gui.conversation.reset.result"
         )), 1)
         deleted = self.project_details("gui.conversation.deleted")[0]
         self.assertEqual(deleted["conversation_id"], branch.conversation_id)

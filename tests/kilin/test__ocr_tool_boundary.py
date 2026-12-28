@@ -52,6 +52,7 @@ class TestOcrToolBoundary(unittest.TestCase):
             retrieval_count=5, rank=Mock(return_value=[]),
             ask_router=Mock(return_value="NONE"),
             ask_model=Mock(return_value="Observation [1] and [2]."),
+            instruct=lambda system, **kwargs: system,
             write=Mock(return_value="Observations [1] and [2]."),
             choose=None, confirm=None, model_id="fake",
             progress=Mock(), done=Mock(),
@@ -146,7 +147,7 @@ class TestOcrToolBoundary(unittest.TestCase):
             self._run_result(ToolResult("Answer", (valid,),
                                         {"other": self.ocr}))
 
-    def test_legacy_evidence_unchanged(self):
+    def test_evidence_without_page_record_is_unchanged(self):
         item = _chunk_evidence(chunk("a", "Ordinary text."), 1)
         self.assertEqual(self._run_result(
             ToolResult("Answer", (item,), {})

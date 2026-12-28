@@ -19,8 +19,9 @@ import unittest
 from unittest.mock import patch
 
 from kilin.gui.engine import ChatEngine
-from kilin.gui.model_settings import read_effort_levels
+from kilin.gui.model_settings import read_effort_levels, read_search_depth
 from kilin.gui.preferences import default_effort_levels
+from kilin.model_settings import read_router_model, write_router_model
 from kilin.project import open_project
 from kilin.project_files import list_project_files
 from kilin.system_testing.traces import read_recording
@@ -127,7 +128,7 @@ class TestEngineModelTransitions(unittest.TestCase):
         trace = (
             self.engine.project_trace if project else self.engine.active_trace
         )
-        return trace.readable_path.read_text(
+        return trace.output_path.read_text(
             encoding="utf-8"
         )
 
@@ -387,6 +388,56 @@ class TestEngineModelTransitions(unittest.TestCase):
             original_profile,
         )
         self.assertIsNotNone(self.engine.session)
+
+    def test_failure_after_saving_puts_every_setting_back(self):
+        """Restore models, levels and depth, and open the same chat again."""
+        def saved():
+            root = self.project.root
+            return (open_project(root).profile,
+                    read_effort_levels(root, self.backend),
+                    read_router_model(root, self.backend),
+                    read_search_depth(root))
+
+        def fail_once(*arguments):
+            """Fail for the new model, and write the old one."""
+            write.side_effect = write_router_model
+            raise OSError("disk full")
+
+        conversation = self.engine.active_conversation.conversation_id
+        before = saved()
+        levels = default_effort_levels(self.backend)
+        levels[2]["model"] = "example/new-chat"
+        self.request.update(
+            effort_levels=levels, search_depth=[1, 2, 3, 4, 5],
+            router_model=levels[0]["model"])
+        for reopens in (True, False):
+            with (
+                self.subTest(reopens=reopens),
+                patch("kilin.gui.engine.write_router_model",
+                      side_effect=fail_once) as write,
+            ):
+                if not reopens:
+                    self.enterContext(patch.object(
+                        self.engine, "_reopen_project_conversation",
+                        side_effect=RuntimeError("no memory")))
+                self.events.clear()
+                self.engine.apply_model_settings(self.request)
+                self.assertEqual(
+                    self.events[-1]["message"],
+                    "Could not apply model settings: disk full")
+                self.assertEqual(saved(), before)
+                names = [event["event"] for event in self.events]
+                if reopens:
+                    self.assertNotIn("backend_failed", names)
+                    self.assertEqual(
+                        self.engine.session.chat_session.model_id,
+                        self.request["chat_model"])
+                    self.assertEqual(
+                        self.engine.active_conversation.conversation_id,
+                        conversation)
+                else:
+                    self.assertEqual(names[-2:], ["backend_failed", "error"])
+                    self.assertIsNone(self.engine.session)
 
     def test_incremental_add_preserves_snapshot_and_index(self):
         """Preserve an existing snapshot when the original file changes."""

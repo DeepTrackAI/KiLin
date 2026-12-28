@@ -3,23 +3,23 @@
   "settings": {
     "case_sensitive": {
       "title": "Case-sensitive matching",
-      "summary": "Distinguishes uppercase and lowercase letters during text matching.",
-      "description": "When enabled, matching uses exact letter case. When disabled, matching ignores case differences."
+      "summary": "Distinguishes uppercase and lowercase letters when it searches a term.",
+      "description": "When it is off, “mri” also finds “MRI”."
     },
     "whole_words": {
       "title": "Whole-word matching",
-      "summary": "Requires matched terms to form complete words.",
-      "description": "Prevents finding the search term merely inside a longer word."
+      "summary": "Finds a term only as a whole word.",
+      "description": "When it is off, a term is also found inside a longer word: “cell” in “cells” and “excellent”."
     },
     "context_lines": {
       "title": "Context lines",
-      "summary": "Sets how many neighboring lines are shown around a match.",
-      "description": "Adds nearby source lines to each match for inspection without modifying the underlying source."
+      "summary": "Sets how many lines before and after a mention its source shows.",
+      "description": "The list in the answer shows only the words around the term. The source that its citation opens has these lines too."
     },
     "max_listed": {
-      "title": "Maximum listed results",
-      "summary": "Caps the number of matches or items returned in a list.",
-      "description": "A lower cap produces shorter reports even when additional candidates exist in the source."
+      "title": "Maximum listed mentions",
+      "summary": "Caps how many mentions the answer lists with a citation.",
+      "description": "The counts always include all of them. The app offers to save a list of more than 20, and then shows at most 20 in the chat."
     }
   }
 }

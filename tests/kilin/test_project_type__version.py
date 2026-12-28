@@ -112,10 +112,10 @@ class TestProjectTypeVersions(unittest.TestCase):
         for invalid in ({key: value for key, value in identity.items()
                          if key != "version"}, {**identity, "version": "dev"}):
             with self.subTest(identity=invalid):
-                legacy = replace(
+                damaged = replace(
                     event, details={**event.details,
                                     "project_type_plugin": invalid},
                 )
-                result = plugin_observations((legacy,))[0]
+                result = plugin_observations((damaged,))[0]
                 self.assertEqual(result["status"], "invalid")
                 self.assertIsNone(result["identity"])

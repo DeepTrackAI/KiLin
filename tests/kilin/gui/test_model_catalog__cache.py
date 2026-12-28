@@ -89,16 +89,6 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
                 str(entry["model_id"]) for entry in downloaded_models()
             }
 
-    def test_missing_tokenizer_is_not_downloaded(self) -> None:
-        """Tokenizer configuration alone is not tokenization data."""
-
-        entry = self._snapshot("demo/no-tokenizer", {
-            "config.json": "{}", "model.safetensors": "weight",
-            "tokenizer_config.json": "{}",
-            "special_tokens_map.json": "{}",
-        })
-        self.assertEqual(self._downloaded(entry), set())
-
     def test_supported_single_file_tokenizers(self) -> None:
         """Accept the common tokenizer representations without parsing them."""
 
@@ -150,10 +140,15 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
         ]
         self.assertEqual(self._downloaded(*entries), set())
 
-    def test_empty_weights_and_tokenizers_are_not_complete(self) -> None:
-        """Reject zero-byte files without inspecting their contents."""
+    def test_missing_and_empty_files_are_not_complete(self) -> None:
+        """The settings of a tokenizer do not stand for the tokenizer."""
 
         entries = [
+            self._snapshot("demo/no-tokenizer", {
+                "config.json": "{}", "model.safetensors": "weight",
+                "tokenizer_config.json": "{}",
+                "special_tokens_map.json": "{}",
+            }),
             self._snapshot("demo/empty-weight", {
                 "config.json": "{}", "model.safetensors": "",
                 "tokenizer.json": "tokenizer",
@@ -169,48 +164,25 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
         ]
         self.assertEqual(self._downloaded(*entries), set())
 
-    def test_safetensors_index_requires_every_nonempty_shard(self) -> None:
-        """Prevent a partial multi-shard download from appearing ready."""
-
-        index = json.dumps({"weight_map": {
-            "layer1": "model-00001-of-00002.safetensors",
-            "layer2": "model-00002-of-00002.safetensors",
-        }})
-        required = {
-            "config.json": "{}", "tokenizer.json": "tokenizer",
-            "model.safetensors.index.json": index,
-            "model-00001-of-00002.safetensors": "weight",
-        }
-        complete = self._snapshot("demo/whole", {
-            **required, "model-00002-of-00002.safetensors": "weight",
-        })
-        partial = self._snapshot("demo/partial", required)
-        empty = self._snapshot("demo/empty-shard", {
-            **required, "model-00002-of-00002.safetensors": "",
-        })
-        self.assertEqual(
-            self._downloaded(complete, partial, empty), {"demo/whole"}
-        )
-
-    def test_pytorch_weight_index_has_the_same_requirements(self) -> None:
-        """Validate PyTorch's indexed binary checkpoint format as well."""
-
-        index = json.dumps({"weight_map": {
-            "a": "pytorch_model-00001-of-00002.bin",
-            "b": "pytorch_model-00002-of-00002.bin",
-        }})
-        required = {
-            "config.json": "{}", "vocab.txt": "tokenizer",
-            "pytorch_model.bin.index.json": index,
-            "pytorch_model-00001-of-00002.bin": "weight",
-        }
-        complete = self._snapshot("demo/torch-complete", {
-            **required, "pytorch_model-00002-of-00002.bin": "weight",
-        })
-        partial = self._snapshot("demo/torch-partial", required)
-        self.assertEqual(
-            self._downloaded(complete, partial), {"demo/torch-complete"}
-        )
+    def test_every_part_of_the_weights_is_needed(self) -> None:
+        for name, suffix in (("model", "safetensors"),
+                             ("pytorch_model", "bin")):
+            first, second = (f"{name}-0000{number}-of-00002.{suffix}"
+                             for number in (1, 2))
+            required = {
+                "config.json": "{}", "vocab.txt": "tokenizer",
+                f"{name}.{suffix}.index.json": json.dumps(
+                    {"weight_map": {"layer1": first, "layer2": second}}),
+                first: "weight",
+            }
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self._downloaded(
+                    self._snapshot(f"{suffix}/whole",
+                                   {**required, second: "weight"}),
+                    self._snapshot(f"{suffix}/partial", required),
+                    self._snapshot(f"{suffix}/empty",
+                                   {**required, second: ""}),
+                ), {f"{suffix}/whole"})
 
     def test_invalid_indexes_cannot_be_overridden_by_single_weights(
         self,
@@ -233,8 +205,8 @@ class TestCachedDownloadCompleteness(unittest.TestCase):
         ]
         self.assertEqual(self._downloaded(*entries), set())
 
-    def test_unindexed_legacy_weight_formats_remain_supported(self) -> None:
-        """Preserve simple nonempty NPZ and GGUF cache representations."""
+    def test_weights_in_one_npz_or_gguf_file(self) -> None:
+        """Accept a single weight file of these formats without an index."""
 
         entries = [
             self._snapshot(f"demo/{suffix}", {

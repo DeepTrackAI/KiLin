@@ -162,7 +162,7 @@ class TestSemanticSnapshotRecording(SemanticSnapshotFixture):
         for kind in (COMMITTED, APPLIED):
             self._emit(conversation, kind)
         conversation.close()
-        payload = json.loads(conversation.readable_path.read_text("utf-8"))
+        payload = json.loads(conversation.output_path.read_text("utf-8"))
         for node in semantic_nodes(payload):
             self.assertNotIn(REFERENCE, node["details"])
 

@@ -50,6 +50,10 @@ Module Structure
 
     Estimate all displayed evidence text and headers.
 
+- ``coverage_report``
+
+    Say which requested sources the evidence represents.
+
 Examples
 --------
 >>> from kilin.retrievals.evidence_budget import EvidenceLimits
@@ -60,7 +64,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Generic, Literal, Protocol, TypeVar
@@ -157,7 +161,7 @@ class EvidenceLimits:
     Raises
     ------
     ValueError
-        If limits are invalid or mutually inconsistent.
+        If a limit is not a positive integer, or the coverage is unknown.
 
     """
 
@@ -298,80 +302,10 @@ def allocate_evidence(
     """
 
     ordered = tuple(items)
-    by_path: dict[Path, list[int]] = {}
-    for index, item in enumerate(ordered):
-        by_path.setdefault(item.path, []).append(index)
-    preferred = tuple(dict.fromkeys(priority_sources))
-    priority = preferred or tuple(by_path)
-    chosen: list[int] = []
-    used: set[int] = set()
-    sources: set[Path] = set()
-    hit: set[str] = set()
-    token_total = 0
-    # Using the largest permitted citation width avoids underestimating
-    # a later, sequentially renumbered reference.
-    citation_width = len(str(limits.max_passages))
-
-    def add(index: int) -> bool:
-        """Accept a whole passage if all three limits permit it.
-
-        Parameters
-        ----------
-        index: int
-            Original evidence index to consider.
-
-        Returns
-        -------
-        bool
-            Whether this passage was newly accepted.
-
-        """
-
-        nonlocal token_total
-        if index in used:
-            return False
-        item = ordered[index]
-        if len(chosen) >= limits.max_passages:
-            hit.add("passages")
-            return False
-        if item.path not in sources and len(sources) >= limits.max_sources:
-            hit.add("sources")
-            return False
-        number = "9" * citation_width
-        rendered = evidence_block(item, int(number))
-        cost = estimate_tokens("\n\n" + rendered)
-        if token_total + cost > limits.max_tokens:
-            hit.add("tokens")
-            return False
-        chosen.append(index)
-        used.add(index)
-        sources.add(item.path)
-        token_total += cost
-        return True
-
-    # First guarantee the best *fitting* passage of each chosen source.
-    for path in priority:
-        for index in by_path.get(path, ()):
-            if add(index):
-                break
-    # Next attempt per-source quotas, without overriding hard limits.
-    for path in priority:
-        present = sum(ordered[index].path == path for index in chosen)
-        for index in by_path.get(path, ()):
-            if present >= limits.passages_per_source:
-                break
-            if add(index):
-                present += 1
-    # Related expansion and related-turn evidence compete for any space
-    # left after sources and quotas have been represented.
-    for index in range(len(ordered)):
-        add(index)
-    retained = tuple(ordered[index] for index in chosen)
-    return EvidenceSelection(
-        items=retained,
-        estimated_tokens=evidence_tokens(retained),
-        omitted=len(ordered) - len(retained),
-        limits_hit=tuple(sorted(hit)) if len(used) < len(ordered) else (),
+    sources = priority_sources or [item.path for item in ordered]
+    return _allocate(
+        ordered, limits, {path: (path,) for path in sources},
+        max_files=limits.max_sources,
     )
 
 
@@ -397,6 +331,12 @@ def allocate_group_evidence(
     EvidenceSelection[_EvidenceT]
         Deduplicated original passages and applicable budget diagnostics.
 
+    Raises
+    ------
+    ValueError
+        If two groups have the same anchor, or there are more groups than
+        ``max_sources``.
+
     Notes
     -----
     The anchor's best fitting passage is reserved for each selected group
@@ -407,97 +347,142 @@ def allocate_group_evidence(
     The token estimate includes headers and conservative citation widths.
 
     """
-    anchors = tuple(group.anchor for group in groups)
-    if len(set(anchors)) != len(anchors):
+
+    members = {group.anchor: group.evidence for group in groups}
+    if len(members) != len(groups):
         raise ValueError("Duplicate group anchor.")
     if len(groups) > limits.max_sources:
         raise ValueError("Selected groups exceed the logical source limit.")
-    members: dict[Path, list[Path]] = {}
-    for group in groups:
-        for path in group.evidence:
-            members.setdefault(path, []).append(group.anchor)
-    ordered = []
-    seen = set()
+    eligible = {path for paths in members.values() for path in paths}
+    # A passage can come twice, also from a past turn with another citation
+    # number or context label. Its place in the file and its text identify it.
+    distinct: dict[tuple, _EvidenceT] = {}
     for item in items:
-        # Coordinates include notebook cell/page information and exact
-        # text, not the citation number or context label of a past turn.
-        key = _exact_evidence_identity(item)
-        if item.path in members and key not in seen:
-            seen.add(key)
-            ordered.append(item)
-    by_path: dict[Path, list[int]] = {}
-    by_group: dict[Path, list[int]] = {anchor: [] for anchor in anchors}
-    for index, item in enumerate(ordered):
-        by_path.setdefault(item.path, []).append(index)
-        for anchor in members[item.path]:
-            by_group[anchor].append(index)
+        if item.path in eligible:
+            distinct.setdefault(_exact_evidence_identity(item), item)
+    return _allocate(tuple(distinct.values()), limits, members)
+
+
+def _allocate(
+    items: tuple[_EvidenceT, ...],
+    limits: EvidenceLimits,
+    groups: Mapping[Path, Sequence[Path]],
+    max_files: int | None = None,
+) -> EvidenceSelection[_EvidenceT]:
+    """Choose passages for each document, then fill the space that is left.
+
+    Parameters
+    ----------
+    items: tuple[_EvidenceT, ...]
+        Original passages in retrieval priority order.
+    limits: EvidenceLimits
+        Hard limits of passages and tokens, and passages wanted for each
+        document.
+    groups: Mapping[pathlib.Path, Sequence[pathlib.Path]]
+        Documents in order of priority, each with the files that belong to
+        it. A single file is a group of its own.
+    max_files: int | None, optional
+        Hard limit of files. Defaults to ``None``, no limit.
+
+    Returns
+    -------
+    EvidenceSelection[_EvidenceT]
+        Chosen passages and the limits that kept others out.
+
+    """
+
     chosen: list[int] = []
-    used: set[int] = set()
-    represented = dict.fromkeys(anchors, 0)
+    files: set[Path] = set()
     hit: set[str] = set()
-    token_total = 0
-    number = int("9" * len(str(limits.max_passages)))
+    tokens = 0
+    # Every passage is costed with the widest citation number that can occur,
+    # since the final numbers are given later.
+    citation = int("9" * len(str(limits.max_passages)))
 
     def add(index: int) -> bool:
-        """Add one physical item and update every selected membership.
+        """Take a whole passage if the limits permit it.
 
         Parameters
         ----------
         index: int
-            Original candidate index to consider.
+            Position of the passage.
 
         Returns
         -------
         bool
-            Whether the item was newly accepted within the hard limits.
+            Whether the passage is new and was taken.
 
         """
-        nonlocal token_total
-        if index in used:
+
+        nonlocal tokens
+        if index in chosen:
             return False
+        item = items[index]
+        cost = estimate_tokens("\n\n" + evidence_block(item, citation))
         if len(chosen) >= limits.max_passages:
             hit.add("passages")
-            return False
-        item = ordered[index]
-        cost = estimate_tokens("\n\n" + evidence_block(item, number))
-        if token_total + cost > limits.max_tokens:
+        elif (max_files is not None and item.path not in files
+                and len(files) >= max_files):
+            hit.add("sources")
+        elif tokens + cost > limits.max_tokens:
             hit.add("tokens")
-            return False
-        chosen.append(index)
-        used.add(index)
-        token_total += cost
-        for anchor in members[item.path]:
-            represented[anchor] += 1
-        return True
+        else:
+            chosen.append(index)
+            files.add(item.path)
+            tokens += cost
+            return True
+        return False
 
-    # Do not let long attachments consume the initial anchor reservation.
-    for anchor in anchors:
-        if any(index in used for index in by_path.get(anchor, ())):
-            continue
-        for index in by_path.get(anchor, ()):
-            if add(index):
+    candidates = {
+        anchor: [index for index, item in enumerate(items)
+                 if item.path in paths]
+        for anchor, paths in groups.items()
+    }
+
+    def taken(anchor: Path) -> int:
+        """Count the chosen passages of a document and its other files.
+
+        Parameters
+        ----------
+        anchor: pathlib.Path
+            The document.
+
+        Returns
+        -------
+        int
+            Number of passages.
+
+        """
+
+        return sum(index in chosen for index in candidates[anchor])
+
+    # The best passage that fits of each document itself comes first, so that
+    # long attachments cannot take its place.
+    for anchor in groups:
+        for index, item in enumerate(items):
+            if item.path == anchor and add(index):
                 break
-    # An unindexed or oversized anchor can still have supporting evidence;
-    # coverage must continue to distinguish that from the anchor itself.
-    for anchor in anchors:
-        if represented[anchor]:
+    # Without one, another file that belongs to the document stands for it.
+    for anchor in groups:
+        if taken(anchor):
             continue
-        for index in by_group[anchor]:
-            if add(index):
+        for index in candidates[anchor]:
+            if items[index].path != anchor and add(index):
                 break
-    for anchor in anchors:
-        for index in by_group[anchor]:
-            if represented[anchor] >= limits.passages_per_source:
+    for anchor in groups:
+        for index in candidates[anchor]:
+            if taken(anchor) >= limits.passages_per_source:
                 break
             add(index)
-    for index in range(len(ordered)):
+    # What is left goes to all passages in retrieval order.
+    for index in range(len(items)):
         add(index)
-    retained = tuple(ordered[index] for index in chosen)
+    retained = tuple(items[index] for index in chosen)
     return EvidenceSelection(
         items=retained,
         estimated_tokens=evidence_tokens(retained),
-        omitted=len(ordered) - len(retained),
-        limits_hit=tuple(sorted(hit)) if len(used) < len(ordered) else (),
+        omitted=len(items) - len(retained),
+        limits_hit=tuple(sorted(hit)),
     )
 
 

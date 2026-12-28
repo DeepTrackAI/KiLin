@@ -39,7 +39,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from kilin.sources.sources import SourceFile, SourceUnit, _source_unit
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = ["extract_source_units"]
 
@@ -65,35 +65,14 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """
 
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
-    starts = [
-        (index, match.group(1).strip())
-        for index, line in enumerate(lines, 1)
+    entries = [
+        (number, {
+            "kind": "bbl_entry", "symbol": match.group(1).strip() or None,
+            "section": "Bibliography",
+        })
+        for number, line in enumerate(lines, start=1)
         if (match := _ITEM.match(line)) is not None
     ]
-    if not starts:
-        unit = _source_unit(
-            source_file.path, lines, 1, len(lines), kind="bbl_text"
-        )
-        return [unit] if unit is not None else []
-    units = []
-    if starts[0][0] > 1:
-        initial = _source_unit(
-            source_file.path, lines, 1, starts[0][0] - 1,
-            kind="bbl_preamble",
-        )
-        if initial is not None:
-            units.append(initial)
-    for index, (start, key) in enumerate(starts):
-        end = (
-            starts[index + 1][0] - 1
-            if index + 1 < len(starts) else len(lines)
-        )
-        unit = _source_unit(
-            source_file.path, lines, start, end, kind="bbl_entry",
-            symbol=key or None, section="Bibliography",
-        )
-        if unit is not None:
-            units.append(unit)
-    return units
+    return _marked_units(source_file.path, lines, entries, {
+        "kind": "bbl_preamble" if entries else "bbl_text",
+    })

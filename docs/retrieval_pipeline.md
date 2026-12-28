@@ -8,14 +8,14 @@ combines them and expands evidence for explicit code or document references.
 The main orchestration belongs to `kilin.rag.RAGSession` and the algorithms
 live under `kilin/retrievals/`.
 
-![Semantic, lexical and code-aware channels rank aligned chunks before reciprocal-rank fusion and evidence selection.](figures/retrieval-indexes.svg)
+![The question is compared with vectors, word statistics and the code graph of the same passages; the three rankings are joined by place into numbered evidence.](figures/retrieval-indexes.svg)
 
-*Figure: The three passage-ranking channels of `hybrid` preserve different signals; reciprocal-rank fusion combines their ranks, and persisted indexes must pass integrity and model-identity validation.*
+*Figure: The `hybrid` strategy ranks the same passages in three ways and joins the places, never the scores. The code graph takes part only when code is named.*
 
 `kilin.retrievals.__init__` exposes the supported records and functions;
 private helpers and individual extension internals should not be treated as
-stable public interfaces. The three hybrid-ranking channels can operate over the
-**same ordered chunks** but employ different scores and heuristics.
+stable public interfaces. The three hybrid-ranking channels can operate over
+the **same ordered chunks** but employ different scores and heuristics.
 
 ## Semantic channel
 
@@ -63,10 +63,11 @@ recorded in the index settings (`document_headers`).
 `retrieval_lexical.py` tokenizes text into lowercase words, source-oriented
 identifier components and adjacent bigrams. It builds a normalized sparse
 TF-IDF representation using term counts and inverse document frequency.
-`lexical_search()` computes its channel-specific rank. The tokenizer is
-ASCII-oriented and does **not** perform stemming or general multilingual
-linguistic analysis. A lexical score should never be compared directly to a
-semantic score as though they represented the same scale.
+`lexical_search()` ranks the passages that share a term with the question.
+The others are left out, so they get no points when the rankings are combined.
+The tokenizer is ASCII-oriented and does **not** perform stemming or general
+multilingual linguistic analysis. A lexical score should never be compared
+directly to a semantic score as though they represented the same scale.
 
 ## Code-aware channel
 
@@ -94,21 +95,43 @@ function, or class (`names_code` in `context_expansion.py`). For ordinary
 prose, it would match common words to identifiers and introduce noise.
 Graph structure and chunk provenance must agree: a stale graph can misdirect
 named-function context even when semantic vectors remain readable.
-The `code_graph_format` index marker invalidates old graphs whenever the
-selected project sources can supply Python, MATLAB, notebook, JavaScript,
-R, or HTML-as-code relationships, unless graph building is disabled. It
-is separate from the JSON chunk format marker (`json_source_units`) and
-does not invalidate literature-only or HTML-as-page-text indexes.
+Several names can be equally near to the question, such as a MATLAB function
+and its file of the same name. The more specific name counts, then the first
+in the alphabet, so that a question gets its passages in the same order in
+every process.
+The index settings record the format of the graph (`code_graph_format`) if
+the project selects Python, MATLAB, notebook, JavaScript, R or HTML-as-code
+files and builds graphs. An index with another format is built again; an
+index without code does not depend on it. The format of JSON chunks has a
+marker of its own (`json_source_units`).
 
 Cross-language calls are explicitly declared by each language extension.
 For example, MATLAB `py.pkg.module.func(...)` resolves to a Python symbol
 only when the qualified name or a unique qualified suffix matches. An
 unrelated function with the same final name is **not** evidence of a call.
-Graph relations currently identify entities by qualified name alone: two
-files such as `pkg/utils.py` and `pkg/utils.js` can therefore share graph
-relation endpoints if they define equally named functions. These graph
-edges do not distinguish the languages; their callers and callees must
-be verified against source paths in that situation.
+Graph relations identify entities by their qualified name, which is
+unique in the graph. A name is built from the file's path without its
+extension (`pkg/utils.py` gives module `pkg.utils` and function
+`pkg.utils.helper`). Files whose module names would be the same get a
+qualifier after a colon: their file type when that tells them apart
+(`pkg/utils.py` and `pkg/utils.js` give `pkg.utils:py.helper` and
+`pkg.utils:js.helper`), otherwise their whole path (`a.b.py` and `a/b.py`
+give `a.b:a.b.py` and `a.b:a/b.py`). Other names have no qualifier.
+Language extensions match plain names within their declared reachability.
+Prefixed calls preserve the target language's qualified identity before
+the relation is emitted: even when MATLAB and Python define the same
+module and function, an explicit `py.` call can reach only Python.
+Multiple physical Python owners (including notebooks) remain ambiguous.
+An unresolved reference keeps its spelling unless that spelling is already
+a graph entity identity; then an explicit `unresolved:` label prevents a
+false graph hop to that entity.
+Literal HTML script and R source imports resolve the exact selected path,
+not another file with the same module spelling; missing paths remain
+unresolved. Remaining plain relation targets use only the caller's
+plain-call languages, not languages reachable exclusively by a prefix.
+Matching names against question words uses the plain name (`plain_name`),
+so `pkg.utils:py` still matches "utils";
+`module_names(path)` lists the three forms a file's module can take.
 
 JavaScript entities (`js_function`, `js_method`, `js_class`) participate in
 explicit-name, caller/callee, and class-method expansion. Retrieved
@@ -141,16 +164,18 @@ search. Non-unit embeddings retain the ordinary cosine contract. No extra
 query embedding, vector conversion, or rescoring is performed for expansion.
 RAG retains the complete eligible semantic ranking for expansion and uses
 the configured channel depth for ordinary fusion. Reusing the scores does
-not by itself deepen the fused semantic channel. Scores are query-local.
+not by itself deepen the fused semantic channel. The scores hold for one
+question only.
 
-Within the authorized membership, explicit code files and named functions
-are included in full by context expansion, subject to the final evidence
-limits. Every eligible direct neighbor requested by a relationship
-question contributes context outside the shared passage budget, but each
-long related function is still limited to `RELATED_CHUNKS_MAX` chunks
-(currently two). Those chunks prioritize call sites and question terms. Zero means unlimited for either passage cap;
-these settings are not a promise that every related function is included
-in full. Alternatives follow supported related passages in the shared budget.
+Within the authorized membership, explicit code files and named functions are
+included in full by context expansion, subject to the final evidence limits.
+Every eligible direct neighbor requested by a relationship question contributes
+context outside the shared passage budget, but each long related function is
+still limited to `RELATED_CHUNKS_MAX` chunks (currently two). Those chunks
+prioritize call sites and question terms. Zero means unlimited for either
+passage cap; these settings are not a promise that every related function is
+included in full. Alternatives follow supported related passages in the shared
+budget.
 
 For source-preferring intents, each channel ranks `SOURCE_SEARCH_DEPTH`
 times the retrieval count. Its best source-code results retain their order,
@@ -160,28 +185,16 @@ larger. Documentation and tests count as wanted results when asked for.
 Tutorials and tests can otherwise outrank the implementing code merely
 because they use a question's words more often.
 
-### Requested targets and broader evidence
+### Requested, related and alternative passages
 
-Retrieval resolves an explicit source scope before ranking. A `project`
-scope considers eligible project-wide members; a `preferred` scope
-prioritizes explicit operands while permitting other eligible candidates;
-a `restricted` scope admits only the authorized members. Semantic, lexical,
-card and graph ranking and subsequent context expansion must stay within
-that membership. Related helpers, tests, documentation and alternatives
-can contribute only when admitted by the resolved view. The complete
-eligible semantic ranking can be reused without another embedding call.
-See [Source views and operation snapshots](#source-views-and-operation-snapshots)
-for the membership and validation contracts.
-
-Final RAG evidence prioritizes requested targets, retains the existing
-ordering within each relevance group, and labels `context_role` as `direct`,
-`related`, or `alternative`. Direct targets win over other labels. The prompt
-instructs the model to attribute alternatives to their actual paths and
-symbols, not to equate differently qualified names without evidence. The
-optional label is persisted with evidence and included in traces; an
-absent label means unclassified (`None`). When evidence is reused
-from an earlier turn, its direct-target label becomes related; an
-alternative warning is retained. Source text is unchanged.
+Final RAG evidence prioritizes requested targets, keeps the order within each
+group, and labels `context_role` as `direct`, `related`, or `alternative`.
+Direct targets win over other labels. The prompt instructs the model to
+attribute alternatives to their actual paths and symbols, not to equate
+differently qualified names without evidence. The optional label is persisted
+with evidence and included in traces; an absent label means unclassified
+(`None`). When evidence is reused from an earlier turn, its direct-target label
+becomes related; an alternative warning is retained. Source text is unchanged.
 
 ## Hybrid combination: ranks rather than scores
 
@@ -195,175 +208,38 @@ stable chunk identifier for ties. `RETRIEVAL.RRF_RANK_CONSTANT` is the
 packaged default smoothing constant. Per-query retrieval count limits the
 ranked output; explicit context expansion may yield more evidence.
 
+To choose documents, or the parts of one document, the complete rankings are
+combined, not only their best results. A passage without a word of the question
+is not in the lexical ranking. It then gets the middle one of the positions
+that this ranking leaves, as do all others like it, so that the other channels
+decide their order. The same holds for documents. If such passages got nothing,
+every passage with the word "this" could come before them.
+
 This has two implications for developers: (1) changing the relative channel
 scales does not directly influence fusion, but changing **order** does;
 (2) an optimization must preserve the content and ordering of evidence,
 not just the number of embeddings or the final answer string.
 
-## Generic source-card contracts
+## Which documents a question means
 
-The `retrievals/source_cards/` package defines reusable **source-card
-records** used by the active source-card index. A
-`SourceDescriptor` describes a selected file by its relative path, known
-title, suffix and existing chunk identifiers, including files without
-extractable text. A file extension **does not classify its content**: a PDF
-is not necessarily a scientific paper, and a chunkless image need not have
-a card.
+Retrieval resolves an explicit source scope before ranking. A `project` scope
+considers eligible project-wide members; a `preferred` scope prioritizes
+explicit operands while permitting other eligible candidates; a `restricted`
+scope admits only the authorized members. The shared documentary resolver
+distinguishes these scopes from negative decisions (ambiguous, unresolved or
+unavailable documents) and output-only operations. Explicit operands restrict
+the scope unless the request also needs other documents. A missing document
+that a request asks to read never authorizes a broader search. Resolution
+identifies paths using metadata before opening a bound view; current selection,
+policy and the operation snapshot still determine authorization. Semantic,
+lexical, card and graph ranking and subsequent context expansion must stay
+within that membership. Related helpers, tests, documentation and alternatives
+can contribute only when admitted by the resolved view. The complete eligible
+semantic ranking can be reused without another embedding call. See
+[Source views and operation snapshots](#source-views-and-operation-snapshots)
+for the membership and validation contracts.
 
-A `SourceCard` contains the source path, registered card-kind ID, schema and
-validation versions, source SHA-256, optional model/generation fingerprints,
-kind-specific metadata and substantive `CardStatement` records. Statements
-refer to original chunk identifiers rather than PDF-only page coordinates.
-Generic validation checks source ownership, nonempty fields, duplicate
-references and that citations resolve to chunks permitted for card creation.
-A kind-specific validator remains responsible for content rules; citations
-establish traceability, **not proof of semantic support**. Only original
-source chunks can provide final answer evidence.
-
-`SourceCardResult` separately represents `valid`, `not_applicable` and
-`failed` outcomes. The `SourceCardRegistry` stores trusted Python kind
-implementations and rejects unknown/duplicate IDs or obsolete versions.
-A kind's deterministic `precheck` may rule out clearly ineligible sources;
-positive results are only candidates, with full eligibility deferred to the
-kind's generation/verification logic. Project JSON never imports kind code.
-
-The registered scientific-paper kind uses the independent source-card
-index and dedicated generation adapter. Bundled Literature source-first
-intents can use all four ranking channels.
-
-### Independent source-card index
-
-`retrievals/source_cards/index.py` stores `IndexedSourceCard` outcomes by
-`(source_path, card_kind)` and prepared `SourceCardVector` groups in separate
-containers. A valid card must pass the registered kind's schema checks and
-original-chunk provenance validation before admission with
-`prepare_source_card_index()`. Cached `not_applicable` and `failed` outcomes
-record source SHA-256 and schema/validation versions, so they need not be
-regenerated on every indexing attempt. Failed attempts can be retried on a
-change of generation model/settings or by explicit request; changing the
-model does not invalidate complete valid cards. Missing and stale records
-are identified by `plan_source_card_updates()`, which does not call a model.
-
-`retrievals/source_cards/persistence.py` uses **two separate atomic files**:
-
-- `indexes/source_cards.json` holds content, chunk references and outcomes.
-- `indexes/source_card_vectors.json` holds vector groups and the resolved
-  embedding model identity, without duplicating card content.
-
-Each file has a distinct format identifier and canonical SHA-256 payload
-checksum. Every vector group is also tied to the digest of its corresponding
-card and the exact ordered search texts from its card kind. An embedding
-model or text-projection change invalidates only the affected vectors; an
-unrelated card update does not force all vectors to be regenerated. Missing
-vector files are normal. After a partial two-file update, loading the vector
-file drops outdated groups individually, while retaining matching groups.
-Corrupt or unsupported files raise `ValueError` instead of silently loading
-bad data. Atomic writes protect each individual file, not the pair as a
-transaction; concurrent writers still need higher-level coordination.
-
-`search_source_cards()` performs standalone cosine search over already
-prepared vectors. A caller supplies a query embedding; it does not construct
-one, start a model, or add card text to the evidence presented to an answer.
-The default `source_first` strategy incorporates the card-vector search
-as a fourth source-ranking channel.
-
-### Dedicated generation adapter
-
-`source_cards/generation.py` provides `SourceCardGenerator`, an optional
-model-inference adapter independent of the active RAG answering and routing
-sessions. The model and inference parameters come from core-owned
-`[source_card_generation]` settings (see `model_management.md`). The
-model is loaded only on the first requested card and is released at the
-end of the generation batch. It uses the established validated completion
-contract; prompt selection and scientific content rules belong to the
-registered `scientific_paper` kind. The adapter validates the configured
-input budget; the kind enforces it when composing prompts.
-
-Literature projects generate missing or stale selected cards on opening
-or refreshing, when the saved indexing policy permits. No generation model is
-loaded when the current cards are reusable, and retrieval itself never
-runs card generation.
-
-### Scientific-paper cards
-
-`source_cards/kinds/scientific_paper.py` implements the trusted kind
-`scientific_paper` (schema version 1, validation version 1). Its substantive
-summary fields are `abstract`, `aim`, `methods`, `data`, `findings`, and
-`limitations`. Bibliographic metadata records `title`, `authors`, `year`,
-`venue`, and `identifiers` when available. Each
-nonempty substantive statement must cite original chunk IDs; the generated
-card is never direct evidence for an answer.
-
-The kind covers research articles, preprints, reviews, conference papers,
-methods papers and scientific-software papers. File extensions alone do not
-establish eligibility. A deterministic precheck rejects bibliography
-containers (`.bib` and `.bbl`) and sources with no extracted chunks or usable
-text. Bibliography containers are excluded before card-generation planning;
-cards for them are not reused or ranked. For the remaining candidates,
-**one** dedicated-model call jointly decides applicability and produces
-the card.
-An explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
-truncated or unsupported responses yield `failed`, not a speculative card.
-No separate eligibility or provenance model call is made. Non-paper sources
-remain available through ordinary retrieval.
-
-Passage selection takes the first three chunks in reading order and up to
-two lexical matches per methods/data/findings/limitations query. The entire system and user prompt, including labels,
-source metadata and excerpt text, is bounded by the configured estimated
-input-token limit. The first excerpt can be clipped while retaining its
-chunk identifier. Passages are encoded as quoted untrusted data; instructions
-embedded inside them have no authority. Field citations use numbered prompt
-excerpts and are converted to existing chunk IDs. Invalid citation groups
-cause their field to be omitted; at least one supported substantive field
-is required. Presence of a chunk reference does **not** prove that the
-statement is semantically entailed by that chunk.
-
-The indexing coordinator invokes this generator when scientific-paper
-cards need to be built; generated text never replaces source passages as
-answer evidence.
-The generic registry and persistence support independently validated
-registered kinds; a file extension alone never selects a content kind.
-
-## Automatic source-card indexing
-
-Literature projects enable the `scientific_paper` card kind by default.
-After normal extraction, chunking and semantic/lexical/graph indexing,
-`RAGSession` calls `reconcile_source_cards()` in
-`retrievals/source_cards/indexing.py` on both project opening and
-`refresh_sources()`. The coordinator checks source hashes, card-kind schema
-and validation versions, and existing records before calling the configured
-source-card generation model (whose packaged default is Qwen3-8B).
-It generates only missing or outdated cards, then embeds only missing or
-stale card search texts with the current embedding session. The card-generation session is released before loading
-the interactive answering model on initial project opening. A failed or
-ineligible card does not prevent normal passage search.
-
-There are **two independent derived cache files** under `indexes/`:
-`source_cards.json` for validated content, outcomes and source identities,
-and `source_card_vectors.json` for per-card embedding groups. Card content
-is saved before vectors; interrupted writes and corrupt derived caches
-can be recovered incrementally. Unchanged valid cards survive a change of
-generation model, while vector groups are rebuilt if the embedding model
-or search-text projection changes. A failed generation attempt can be
-retried on a source, schema, model or generation-settings change;
-a cached `not_applicable` result is reused until its source or kind
-validation changes.
-
-Project-type `capabilities.source_cards` defines default `enabled`, `kind`
-and `automatic` values. Project-level overrides are saved in
-`[source_cards]` of `profile.ini`, independently of generation-model
-settings. Source-specific overrides use case-sensitive, source-relative
-paths in `source_card_sources.json`. The master `enabled` switch disables
-the card channel, even when a source override requests a card. Individual
-sources can opt out or select another registered kind; the selected kind
-must still pass content eligibility. With `automatic = false`, valid cached
-cards can be searched, but missing and outdated cards are not generated.
-See [Configuration](configuration.md#source-card-indexing-policy).
-
-For each valid `scientific_paper` card, the kind projects three search
-texts (abstract/aim, methods/data, findings/limitations). The default
-`source_first` strategy uses these vectors as one source-ranking channel.
-Card text is never answer evidence: answers cite original source chunks.
+### All documents, or a number of them
 
 Explicit requests for all sources ("all five papers", "each study",
 "across the articles") are recognized independently of source ranking
@@ -395,27 +271,37 @@ receives an instruction to cite numbered evidence under each source heading.
 Headings are not citations. A paper named in a question is searched, not
 appended in full: code-oriented full-file expansion applies only to code files.
 
+### Names of files and authors
+
 A file is named in a question (`named_paths` in
-`retrievals/document_reading.py`) by its path, its file name, a stem that
-looks like a file name (with a digit, `_`, `-` or `.`, as in `smith2020`),
-a stem in backticks, or an author-year citation. A plain-word stem counts
-only when followed by a noun for that kind of file: a document noun for
-documents ("the hinton paper", "the architecture document"), "notebook" for
-notebooks, "module" or "script" for other files ("the chat module"). "File"
-is not enough: "the configuration file" in a question, or in text pasted
-into it, does not name `configuration.md`, and "the config file" does not
-name `config.py`. Author-prefix inference (issue 222) matches only
-documents, never code files or notebooks. For stems without digits, a
-candidate counts as an author name when it includes digits ("lee25"),
-starts with a capital letter in a possessive ("Smith's", "SMITH's",
-"McDonald's"), or precedes a document noun ("smith paper", "smith's
-review"). Existing bare-author matching for stems containing digits
-("smith" for `smith2020.pdf`) remains available when inference is enabled;
-it does not establish that a filename actually contains an author and year.
-Author candidates must be complete tokens, not parts of numeric,
-underscore-separated, hyphenated, dotted or path-qualified identifiers
-("model" in `download_model`, `model2024_loader`,
-`model2024-analysis.pdf` or `package.model`).
+`retrievals/document_reading.py`) by its path, its file name, a stem that looks
+like a file name (with a digit, `_`, `-` or `.`, as in `smith2020`), a stem in
+backticks, or an author-year citation. A plain-word stem counts only when
+followed by a noun for that kind of file: a document noun for documents ("the
+hinton paper", "the architecture document"), "notebook" for notebooks, "module"
+or "script" for other files ("the chat module"). "File" is not enough: "the
+configuration file" in a question, or in text pasted into it, does not name
+`configuration.md`, and "the config file" does not name `config.py`.
+
+A word that begins a file name names this file only if the question uses it as
+the name of an author (`_names_author`). Ordinary words begin file names too:
+"How does memory decay?" is not about `memory_2019.pdf` alone. Only documents
+are named in this way, never code files or notebooks. The word counts if it
+includes digits ("lee25"), starts with a capital letter in a possessive
+("Smith's", "SMITH's", "McDonald's"), or precedes a document noun ("smith
+paper", "smith's review"). If the file name has a number, as for a year, the
+word also counts if it has a capital letter inside a sentence ("What does Smith
+say?") without being a label ("Figure 3") or an abbreviation ("DNA"), or if it
+is one of the authors on the source card. In small letters, such an author
+counts only in a question without any capital letter: "Are the young mice
+faster?" does not name `young2018.pdf`. Some words are never authors: nouns for
+documents ("What does the paper report?", `paper_a.pdf`) and words that point
+to one ("the paper", "our paper", `our_model.pdf`). Behind "a" or "an", a noun
+marks no file: "Write a review article." does not name `review.docx`, but "the
+review article" does. Author candidates must be complete tokens, not parts of
+numeric, underscore-separated, hyphenated, dotted or path-qualified identifiers
+("model" in `download_model`, `model2024_loader`, `model2024-analysis.pdf` or
+`package.model`).
 
 Explicit names are matched case-insensitively at filename and path boundaries
 (with Unicode normalization for matching). Longer overlapping mentions take
@@ -432,46 +318,147 @@ name matches; fragments of longer filename-like identifiers are not
 treated as independent names.
 
 Ordinary RAG intents with `prefer_source_code = true` disable author-prefix
-inference throughout source-scope resolution, including earlier-turn
-questions and fallback search. This prevents incidental words such as
-"model" or "tool's" from selecting unrelated documentation with versioned
-filenames. Explicit paths, filenames, marked stems, source-card descriptions
-and earlier evidence remain available; the accepted source view still
-determines which files are eligible. Other intents and document-oriented
-tools retain the default author-matching behavior. Explicit names affect
-final scope resolution, so weak matches could incorrectly narrow or
-prioritize the search.
+inference throughout source-scope resolution, including earlier-turn questions
+and fallback search. A name in a question about code ("How does Model load
+it?") then does not select the documentation in `model2026_management.md`.
+Explicit paths, filenames, marked stems, source-card descriptions and earlier
+evidence remain available; the accepted source view still determines which
+files are eligible. Other intents and document-oriented tools retain the
+default author-matching behavior. Explicit names affect final scope resolution,
+so weak matches could incorrectly narrow or prioritize the search.
 
-Which document a follow-up means (`document_scope` in
-`tools/_shared/choose_document.py`) is decided by its wording when that is
-clear: words for one document ("its limitations", "that study") keep the
-document the earlier turns were about, and words for several ("these
-articles", "the other papers", "all") search the whole project. The router
-model judges only the remaining requests.
+### Follow-up questions
 
-A document can also be described instead of named ("the 2017 paper", "the
-BRAPH 2 paper", "the earlier BRAPH framework").
+Which document a follow-up means (`resolve_documents` in
+`kilin/_document_resolution.py`) is decided by its wording when that is clear:
+words for one document ("What are its limitations?", "that study") keep the
+document the earlier turns were about, and ask when there is none. A pronoun
+that can refer to something in the question itself ("the calibration procedure
+and its limits") also keeps that document, but when the earlier turns were not
+about one document it is no reason to ask. Words for several ("these articles",
+"the other papers", "all") or for the project itself ("the project evidence",
+"summarize this collection") search the whole project. After a preposition
+("one paper in this collection"), project wording only locates something else
+and does not widen the request. The router model judges only the remaining
+requests: SAME keeps the earlier document, ALL or DIFFERENT (another document
+that the question does not name) searches the whole project, and an unclear or
+failed reply asks the user to name the document.
+
+Tools that need exactly one document (`choose_document`: paper overviews,
+templated reports, full reading, reference and writing checks) ask the
+user when the request resolves to the whole project. The choice list holds
+at most four eligible files, the likeliest first, each with why it is
+offered: the files of the earlier turns ("used in turn 2"), the file whose
+passages rank highest for the question, preferring the tool's file types
+("best match for the question"), the other files among those passages
+("matches the question"), then other files, preferred types first ("in this
+project"). The ranking uses the operation's scoped source view and only
+orders the list; it never chooses. Where nobody can be asked, or the user
+cancels, the answer names the best matches and asks for a file.
+
+### Described documents
+
+A document can also be described instead of named ("the 2017 paper", "the BRAPH
+2 paper", "the Smith paper", "the earlier BRAPH framework").
 `retrievals/source_descriptions.py` matches such a description against the
-source cards: a year against the card's year (or, when the card has none,
-the year an author-year file name starts with), and every other word against
-the card's title; "earlier" or "original" (and "later" or "newer") pick
-the oldest (or newest) of the papers that fit. Numbered title names such
-as "BRAPH 2" and "BRAPH2" are treated as exact version aliases, not as
-general fuzzy matches. A description resolves only when exactly one paper
-fits; a paper with no known year fits any year, so it keeps a year
-description ambiguous.
+source cards: a year against the card's year (or, when the card has none, the
+year an author-year file name starts with), and every other word against the
+card's title, its authors and the name at the beginning of the file name. Among
+several papers with an author of that name, those with it as the first author
+count. "Earlier" or "original" (and "later" or "newer") pick the oldest (or
+newest) of the papers that fit. Numbered title names such as "BRAPH 2" and
+"BRAPH2" are treated as exact version aliases, not as general fuzzy matches. A
+description resolves only when exactly one paper fits; a paper with no known
+year fits any year, so it keeps a year description ambiguous. "This" or "that"
+before an article, preposition or verb ("identify this as a synthetic study")
+is a pronoun, not the start of a description.
 
-Named and described targets are combined. For comparisons, all reliably
-identified sources are retained, including the earlier turn's document
-when the question says "it". The `document_scope()` helper can withhold a
-narrow scope when only one comparison target is recognized. The final
-`RAGSession._ordinary_source_view()` resolution preserves explicitly named
-operands rather than losing them in that intermediate result. When a
-comparison search resolves to one eligible documentary operand,
-it uses a preferred scope so other eligible targets can still be discovered.
-Otherwise, a nonempty resolved scope is restricted to its authorized
-membership. No scope resolution guarantees that every requested source fits
-the evidence budget.
+A description that names a paper which is not there ("the Miller paper", "the
+2011 study") stops the request and asks the user to name the document. So does
+the name of an unknown file, if the request asks to read it: "Summarize
+report.pdf", "What does report.pdf say?". In "Which function writes
+report.pdf?", "Write a CONTRIBUTING.md" and "FileNotFoundError: data.txt", the
+file is only a topic, as is one in a statement or in a text to work on
+("Improve this sentence: ..."). Other words that fit no title stop nothing,
+because they often name a part of a document or its content: "the ablation
+study", "the full paper", "the abstract of the paper". A name is a word with a
+capital letter, or one with its year ("the lee25 paper"). Software with several
+papers about it ("the BRAPH software") is a topic, not one of them. Two
+exceptions apply to what stops a request. In a request for the whole project
+that is not a comparison ("summarize this collection; distinguish the three
+studies, the KíLín article and its supplement"), descriptions name parts of
+that whole: matched or not, they neither narrow nor stop it. A file the
+question itself presents as absent or hypothetical ("a missing BibTeX file
+(si_additions.bib)", "a hypothetical extra.bib") is a topic, not a document to
+read; "Read the missing file notes.pdf" still names one.
+
+### Named documents and the rest of the project
+
+Named and described targets are combined, and a resolved scope is restricted
+to them, unless the answer is in other documents. The words for this are in
+`kilin/languages/en/document_use.py`.
+
+| Request | Searched |
+| --- | --- |
+| "What does A say about our results?", "Which papers are cited in A?", "Read A and list the functions" | A |
+| "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A", "What does A report, and what did the original experiment show?" | The project, A first |
+| "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
+| "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
+
+"A first" is the scope *preferred*: the named documents come first, and the
+others are searched too.
+
+**A request is read step by step**, such as "Read A" and "list the functions".
+"The functions", "the sources" and "which papers" ask for others only in the
+step that names A. Behind "Read A", they are its own. "Other papers", "the
+project" and "who disagrees" ask for others in every step. "It" is the document
+that was named before, in this request or in an earlier turn: "Read A. Which
+papers support it?"
+
+### Comparisons
+
+A comparison retains all reliably identified sources, including the earlier
+turn's document when the question says "it", or its documents when it says
+"both papers". What else they are compared with can be anywhere in the project.
+
+| Comparison | Searched |
+| --- | --- |
+| "Compare A with B", "Read A and compare it with B" | A and B |
+| "Compare the two methods in A", "Compare the abstract of A with the conclusion" | A |
+| The same with an instruction: "... and list the methods", "... with regard to cost" | A and B |
+| "Compare A with our results", "Compare our results with A", "How does A change the comparison across all studies?" | The project, A first |
+| "Compare Raman scattering with fluorescence" | The project |
+| "Compare A with another paper", "Compare these studies with A" in a new chat | Nothing: the answer asks for the name |
+
+So **a comparison is refused only if it refers to a document that is neither
+named nor known from an earlier turn.** Tools that search, such as `find_fact`,
+follow the same rules; see
+[Which files a search reads](tool_packages.md#which-files-a-search-reads). A
+tool that reads whole documents takes the named ones alone, also if the project
+would be searched with them first, unless the question names the rest of the
+project ("all other papers"). For "Which papers cite A?" it takes the project.
+No scope resolution guarantees that every requested source fits the evidence
+budget.
+
+An explicit follow-up to a previous comparison or contrast (for example,
+"summarize that comparison" or "our first comparison") can inherit its exact
+saved operands as a set. A demonstrative plural ("both papers", "those
+documents", "the two papers", "which of the two") can also refer to an
+established set when conversational antecedents are supplied. "The two papers"
+is such a set only if the earlier turn is about two. Without a set, generic
+plurals retain project-wide behavior. This uses the nearest linked successful
+restricted resolution, not the files that happened to supply passages; for a
+comparison, linked turns that asked for one come first, and "first" takes the
+earliest of them. Explicitly added files ("revisit our first comparison using
+study_c.txt too") join an inherited set of several documents; a single earlier
+document is not taken for a comparison's set, and the request asks instead.
+Every member must still be selected and eligible under the current source
+policy. An unresolved historical comparison, including multiple evidence paths
+with no successful resolution record, is not permission to search the whole
+project. Singular references ("that paper") still require a unique operand, and
+explicit new filenames and project-wide requests retain precedence.
+Single-document reading still requires one document. Set inheritance does not
+introduce a model call or change retrieval or evidence budgets.
 
 ## Four-channel source-first retrieval and evidence budgets
 
@@ -484,6 +471,10 @@ see [logical-group retrieval](#logical-group-retrieval).
 A card-ranked source need not have any globally top-ranked passage to
 be selected. All answer evidence still comes from the original chunks,
 not from generated card statements.
+
+![Four rankings give points to documents; the documents that the question is about are chosen first, then their passages within two hard limits, and the result is numbered evidence with a report of the documents it covers.](figures/source-first-retrieval.svg)
+
+*Figure: `source_first` chooses documents first and passages second. Source cards help to choose documents and are never evidence.*
 
 Independent source discovery excludes `.bib` and `.bbl` before assigning
 channel positions or selecting source and passage quotas. Source-first
@@ -523,6 +514,19 @@ citation header, source-relative path and provenance label, and follows
 `document_reading.estimate_tokens` (one token per four characters, rounded
 up). This **is not** exact tokenizer or total conversation accounting.
 
+A source is represented if at least one original passage reaches the
+answer, not if its entire content was read. A compound PDF may contain
+many people, applications, or experiments. Even if every requested file
+is represented, not all of those records need be present. The coverage
+diagnostics include the initial passage-selection cap as well as final
+allocation limits; the former can exclude passages before final token
+budgeting. When `report_generation` hits a passage or token limit, the
+answering prompt and returned answer state that content coverage is
+limited and that the report is not an exhaustive inventory. This does
+not change retrieval quotas or supply missing content. For a complete
+inventory, a separately planned full-document reading workflow with
+explicit item-level coverage is needed.
+
 ### Per-intent source-first configuration
 
 Add these fields to an ordinary model-answering intent's `retrieval` object
@@ -549,7 +553,8 @@ comparison intent using the bundled Literature settings:
 ```json
 {
   "related_evidence": [
-    "supplement_to"
+    "supplement_to",
+    "attached_to"
   ],
   "related_lookup": [
     "bibliography_for"
@@ -580,23 +585,24 @@ exhaustive mode for that turn, regardless of the configured bounded default.
 A restriction to several resolved documentary operands admits only their
 authorized members.
 
-If not every requested source can be represented in exhaustive mode,
-KíLín appends a deterministic **Coverage incomplete** notice to the
-answer, without another model call. It identifies how many requested
-sources had at least one passage and notes unindexed sources separately.
-For a bounded question explicitly asking about a number of papers (for
-example, five), a shortfall between that number and the distinct files in
-the **final** answer evidence also produces a notice. It does not turn a
-bounded request into an exhaustive search, invent the identities of
-missing papers, or raise the configured hard limits.
+If not every requested source can be represented in exhaustive mode, KíLín
+appends a deterministic **Coverage incomplete** notice to the answer, without
+another model call. It identifies how many requested sources had at least one
+passage and notes unindexed sources separately. In grouped mode, it says
+instead how many of the documents were read, and whether linked files are
+missing. For a bounded question explicitly asking about a number of papers (for
+example, five), a shortfall between that number and the distinct files in the
+**final** answer evidence also produces a notice. It does not turn a bounded
+request into an exhaustive search, invent the identities of missing papers, or
+raise the configured hard limits.
 
 The saved turn parameters contain a `coverage` record (requested/represented
 counts, missing paths, limit reasons, estimated evidence tokens and
 `complete`), and the trace receives `retrieval.coverage`. For an explicit
 numeric count, the record additionally contains `specified_source_count`
 and `specified_count_met`; these fields refer to the number asked for,
-not the number of individually identified files. The existing `complete`
-field still describes the explicitly selected source set. All coverage
+not the number of individually identified files. `complete` describes the
+explicitly selected source set. All coverage
 reports express **source representation in the supplied context, not an
 exhaustive reading of each document**. No additional model calls or
 background batches are started. Where source basenames collide, the answer
@@ -621,6 +627,145 @@ Registered tools can use `ToolContext.retrieve()` without changing
 The supported answering retrieval strategies are `hybrid` and
 `source_first`. Literature project defaults use `source_first`.
 
+## Source cards
+
+A source card is a short description of one document, written by a model from
+chosen passages of it. Cards help to find documents and are **never
+evidence**: answers cite the original chunks. Literature projects write cards
+of scientific papers by default.
+
+### Generic source-card contracts
+
+The `retrievals/source_cards/` package defines the records. A
+`SourceDescriptor` describes a selected file by its relative path, known
+title, suffix and existing chunk identifiers, including files without
+extractable text. A file extension **does not classify its content**: a PDF
+is not necessarily a scientific paper, and a chunkless image need not have
+a card.
+
+A `SourceCard` contains the source path, registered card-kind ID, schema and
+validation versions, source SHA-256, optional model/generation fingerprints,
+kind-specific metadata and substantive `CardStatement` records. Statements
+refer to original chunk identifiers rather than PDF-only page coordinates.
+Generic validation checks source ownership, nonempty fields, duplicate
+references and that citations resolve to chunks permitted for card creation.
+A kind-specific validator remains responsible for content rules; citations
+establish traceability, **not proof of semantic support**.
+
+`SourceCardResult` separately represents `valid`, `not_applicable` and
+`failed` outcomes. The `SourceCardRegistry` stores trusted Python kind
+implementations and rejects unknown/duplicate IDs or obsolete versions.
+A kind's deterministic `precheck` may rule out clearly ineligible sources;
+positive results are only candidates, with full eligibility deferred to the
+kind's generation/verification logic. Project JSON never imports kind code.
+
+### Scientific-paper cards
+
+`source_cards/kinds/scientific_paper.py` implements the trusted kind
+`scientific_paper` (schema version 1, validation version 1). Its substantive
+summary fields are `abstract`, `aim`, `methods`, `data`, `findings`, and
+`limitations`. Bibliographic metadata records `title`, `authors`, `year`,
+`venue`, and `identifiers` when available. Each nonempty substantive statement
+must cite original chunk IDs.
+
+The kind covers research articles, preprints, reviews, conference papers,
+methods papers and scientific-software papers. File extensions alone do not
+establish eligibility. A deterministic precheck rejects bibliography containers
+(`.bib` and `.bbl`) and sources with no extracted chunks or usable text.
+Bibliography containers are excluded before card-generation planning; cards for
+them are not reused or ranked. For the remaining candidates, **one**
+dedicated-model call jointly decides applicability and produces the card. An
+explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
+truncated or unsupported responses yield `failed`, not a speculative card. No
+separate eligibility or provenance model call is made. Non-paper sources remain
+available through ordinary retrieval.
+
+Passage selection takes the first three chunks in reading order and up to two
+lexical matches per methods/data/findings/limitations query. The entire system
+and user prompt, including labels, source metadata and excerpt text, is bounded
+by the configured estimated input-token limit. The first excerpt can be clipped
+while retaining its chunk identifier. Passages are encoded as quoted untrusted
+data; instructions embedded inside them have no authority. Field citations use
+numbered prompt excerpts and are converted to existing chunk IDs. Invalid
+citation groups cause their field to be omitted; at least one supported
+substantive field is required. Presence of a chunk reference does **not** prove
+that the statement is semantically entailed by that chunk.
+
+For the search, the kind makes three texts of a card: abstract and aim,
+methods and data, findings and limitations.
+
+### Model that writes the cards
+
+`SourceCardGenerator` in `source_cards/generation.py` runs the model of the
+`[source_card_generation]` settings (see
+[Model management](model_management.md)), independent of the models for
+answers and routing. The packaged default is Qwen3-8B. The model is loaded for
+the first card that is needed and released after the last one, before the
+answering model is loaded when a project opens. If all cards are current, it
+is not loaded. A search never writes a card. The generator accepts only
+complete replies; the kind writes the prompt and keeps it within the
+configured input limit.
+
+### Automatic source-card indexing
+
+On opening a project and on `refresh_sources()`, `RAGSession` first indexes
+the passages, words and code. Then it calls `reconcile_source_cards()` in
+`retrievals/source_cards/indexing.py`, which writes the cards that are missing
+or out of date and embeds the search texts without current vectors, with the
+embedding model that is already loaded. A failed card, or a document that is
+not a paper, does not disturb the search in passages.
+
+`source_cards/index.py` keeps the outcomes by path and kind, and the vectors
+apart from them. Its `plan_source_card_updates()` names the missing and
+outdated cards without a model. `source_cards/persistence.py` saves both in
+`indexes/`:
+
+| File | Content | What makes an entry new |
+| --- | --- | --- |
+| `source_cards.json` | For each source the card, or why there is none; hash of the source, versions, model and settings. | The file or its extracted text changed, or the schema or validation version of the kind; a saved card does not pass its validation. A failed attempt is repeated with another model or other settings. A valid card outlives a change of the model. |
+| `source_card_vectors.json` | Vectors of the search texts of each valid card, and the identity of the embedding model. | The card, its search texts or the embedding model changed. |
+
+Each file has a format name and a SHA-256 checksum of its content, and is
+replaced in one step. The two together are not one transaction: cards are saved
+first, and after an interruption the reader drops the groups of vectors that no
+longer fit and keeps the others. A missing file counts as empty. A damaged
+file, or one of another format, raises `ValueError`; the coordinator notes it
+in the trace and builds the entries again. Programs that write at the same time
+need a coordination of their own.
+
+`search_source_cards()` compares the vector of a question with these vectors.
+It embeds nothing, starts no model and adds no card text to the evidence.
+`source_first` uses it as its fourth channel.
+
+Project-type `capabilities.source_cards` defines default `enabled`, `kind`
+and `automatic` values. Project-level overrides are saved in
+`[source_cards]` of `profile.ini`, independently of generation-model
+settings. Source-specific overrides use case-sensitive, source-relative
+paths in `source_card_sources.json`. The master `enabled` switch disables
+the card channel, even when a source override requests a card. Individual
+sources can opt out or select another registered kind; the selected kind
+must still pass content eligibility. With `automatic = false`, valid cached
+cards can be searched, but missing and outdated cards are not generated.
+See [Configuration](configuration.md#source-card-indexing-policy).
+
+### Regeneration and memory-safe refresh
+
+`RAGSession.refresh_source_cards()` reconciles only the derived card and
+embedding caches. `RAGSession.regenerate_source_cards()` explicitly forces
+new card-generation attempts but leaves extracted chunks and semantic,
+lexical and graph indexes unchanged. Both honor the saved project-wide card
+policy and per-source overrides. Model parameters and source eligibility are
+validated by the core, independently of the GUI.
+
+During initial project opening, card generation precedes interactive model
+loading. On refresh, the core checks for pending generation before releasing
+interactive resources. If new cards are needed, it saves the answering
+history, generation settings, and token totals; releases the answering
+and any separately loaded router model; generates cards with the dedicated
+model; then restores the answering session. A warm refresh requiring no
+cards does not reload interactive models. Failure to restore the answering
+model closes the session explicitly, requiring the project to be reopened.
+
 ## Named-document retrieval and full-document reading
 
 There are several distinct retrieval modes determined by the selected
@@ -643,11 +788,39 @@ document**, even if global top-k omitted its relevant passages; therefore
 simply deleting an additional ranking query can be a correctness regression.
 
 `retrievals/context_expansion.py` separately expands evidence near named source
-references using `ContextExpansionPlan` and the graph. This expansion is not the
-same as model-based intent routing in `answering.py`; the latter decides
+references using `ContextExpansionPlan` and the graph. This expansion is not
+the same as model-based intent routing in `answering.py`; the latter decides
 which **operation** to perform, not which chunk matches a function name.
 
 ## Index persistence and identity
+
+```text
+indexes/
+    source_text.json          text of every file, as it was read
+    retrieval.json            passages, vectors, word statistics, code graph
+    settings.json             what the index was built with
+    index_source_state.json   size and SHA-256 of every indexed file
+    source_cards.json         card of each document, or why it has none
+    source_card_vectors.json  vectors of the cards
+    conversation_memory.json  messages of the saved chats
+    suggestion_words.json     words for suggested questions
+
+What changed           Text      Passages, vectors  Cards          Card vectors
+---------------------  --------  -----------------  -------------  ------------
+one file               its       its                its            its
+recognition of scans   all PDFs  all PDFs           changed PDFs   new cards
+sizes of the passages  -         all                changed files  new cards
+embedding model        -         all                changed files  all
+model for the cards    -         -                  failed ones    new cards
+roles and links        -         -                  -              -
+```
+
+The table says what is made again, a dash means nothing. "Changed files" are
+those whose passages are no longer the same. Word statistics and the code graph
+are built for the whole project whenever a passage changes. Other settings of
+the index, such as the file types, count like the sizes of the passages, and so
+does a new format after an update of KíLín.
+[Conversation memory](conversation_memory.md) describes its own file.
 
 `PersistentIndexes` stores aligned semantic and lexical data plus a
 `CodeGraph`, source fingerprint and embedding-model identity. The persisted
@@ -677,19 +850,17 @@ the [project-root semantic manifest](source_manifest.md). Missing or
 incompatible index metadata prevents cache reuse. Rebuilding derived
 indexes does not modify original sources or user artifacts.
 
-Explicit OCR preparation additionally stores the PDF extraction identity and
-page records in the source-text cache. The source layer owns the cache codec,
-identity comparisons, and extraction statistics. Extraction metadata travels with the
-chunk through persistent indexes and saved evidence, without changing its
-text. OCR-derived chunks are identified by their extraction provenance as
-well as their text and coordinates. Legacy chunks and evidence without page
-records remain readable. Historical OCR previews show saved evidence rather
-than rereading the PDF using the native extractor. Project preparation
-records the effective OCR policy and resource identity; a change confined to
-PDF extraction preserves compatible non-PDF vectors. Reuse also requires
-the cached PDF text for source-reading tools. Scientific-paper card attempts,
-including failures and exclusions, additionally record the digest of their
-PDF chunk representation, separately from the physical source SHA-256.
+The extracted text of every file is kept beside the indexes; see
+[Cache of the extracted text](source_pipeline.md#cache-of-the-extracted-text).
+The record of a recognized PDF page travels with its chunk through the saved
+index and into saved evidence, and is part of the chunk's identity, but never
+of its text. The preview of an earlier citation shows the saved evidence and
+does not read the PDF again. The index settings record the mode and the
+identity of the text recognition. If only they change, the vectors of all other
+files stay valid. An index is used again only if the text of its PDFs is cached
+too, because tools read it. Attempts at a card of a PDF also record a digest of
+its chunks, beside the hash of the file, so that a PDF that is read differently
+gets a new card.
 
 ### Incremental updates
 
@@ -719,55 +890,8 @@ A project with no selected sources, or no extractable chunks, has index
 status `empty`. RAG keeps an empty retrieval container and the current
 source inventory in memory; it does not persist a dummy index or call the
 query embedder. Previously saved caches are not served as evidence in this
-state. Adding sources invokes normal indexing on refresh. Existing model
-loading and the selected type's prompt/tool policies are unchanged.
-
-## Retrieval versus generation
-
-`RAGSession.ask()` maps retrieved chunks or selected documents to `Evidence`
-records with source location and exact text. These are inputs to the
-answer-generation prompt or a registered tool. It may append evidence cited
-by related prior turns as configured. Retrieval **does not guarantee** that
-the model uses, cites or correctly interprets its evidence; KíLín performs a
-fast deterministic check for citation identifiers that do not correspond to
-available evidence. [Answering](answering_pipeline.md#citation-checks-and-answer-truthfulness)
-owns that diagnostic and its limitations.
-
-No universal evidence-token budget guarantees every retrieval result fits
-in a model's context. Full-document reading has its own configured budget.
-The index is a convenience for local content discovery; it does not assert
-that an answer is scientifically valid.
-
-## Tracing and performance analysis
-
-The RAG and retrieval paths emit timed spans/events for preparation,
-retrieval and generation; trace details can be expensive and sensitive.
-[Performance](performance.md) analyzes existing diagnostic traces without
-changing retrieval. Further optimization requires reproducible measurements
-and evidence-order invariance checks, not only fewer model calls.
-
-Progress wording describes actual work, not project IDs. Relationship
-search runs when the scoped graph contains entities and the question names
-code. The progress messages report the actual result count or explain
-which condition caused the channel to be skipped.
-
-## Change impact and verification
-
-Rank fusion deliberately compares channel order rather than incompatible
-raw score scales. A change to indexing text, tokenizer, embedding identity,
-context expansion or rank depth can therefore alter evidence without changing
-the final answer API. Review persistence identity, RAG orchestration and
-evidence labels alongside the specific ranking algorithm.
-
-Run [retrieval algorithms and persistence](../tests/kilin/retrievals/),
-[index provenance](../tests/kilin/test_rag__index_provenance.py),
-[retrieval corrections](../tests/kilin/test_rag__retrieval_corrections.py)
-and [empty workspaces](../tests/kilin/test_rag__empty_workspace.py).
-Check stable source coordinates, tie ordering, direct/related/alternative
-labels, incompatible-cache rejection and explicit failure cases. A
-deterministic unit substitute validates structure, not live embedding
-quality; evaluate ranking quality separately before claiming a retrieval
-improvement.
+state. Adding sources invokes normal indexing on refresh. Models, prompts and
+tools are those of any project of this type.
 
 ## Source views and operation snapshots
 
@@ -786,7 +910,7 @@ to resolve it.
 | Scope mode | Meaning |
 | --- | --- |
 | `project` | No explicit operands; consider eligible anchors project-wide. |
-| `preferred` | Keep explicit target operands first and permit other eligible candidates. |
+| `preferred` | Keep explicit target operands first and permit other eligible candidates. In a hybrid search, the best passage of each operand comes first; further ones leave half of the places to the others. |
 | `restricted` | Limit anchors to the explicit operands; an empty tuple means no targets, candidates or members. |
 
 `SourceScope` uses distinct canonical source-relative `Path` operands.
@@ -820,8 +944,8 @@ An explicit empty role tuple permits no matching roles; role filters for
 related members do not remove a selected anchor. Unknown policy identifiers
 are rejected against the **accepted** vocabulary, not today's installed
 project type. A mismatch requires explicit settings adoption or a revised
-policy. Comparison and grouping are separate from scope. The current
-`compare` behavior is not a grouping switch.
+policy. Comparison and grouping are separate from scope, and `compare` does
+not switch grouping on.
 
 ### Physical members and logical anchors
 
@@ -840,9 +964,8 @@ Membership and availability differ: a selected file without extracted
 passages can be a member, reported as `unindexed`. A missing or unresolved
 related path is reported as `unselected` or `unresolved` and is not included
 in usable membership. `raw_unavailable` identifies missing captured byte
-identity; it need not imply that indexed evidence is absent. Noncanonical
-source roots are rejected before creating a view. The view does not assert
-that a source was read or that its content supports a claim.
+identity; it need not imply that indexed evidence is absent. The view does
+not assert that a source was read or that its content supports a claim.
 
 ### Capturing and validating an operation
 
@@ -855,9 +978,9 @@ applicable indexing configuration (not just a chunk/graph fingerprint).
 Unindexed selected paths without captured hashes are visible but cannot be
 verified for a raw read. Stale index entries outside the selection are
 rejected. A `SourceOperation` freezes semantic revision, exact manifest-byte
-digest, source-root binding, physical inventory/generation, retained-version
-identities, scope and effective policy. Do not refresh one service's view
-mid-operation while another service uses the old snapshot.
+digest, physical inventory/generation, retained-version identities, scope and
+effective policy. Do not refresh one service's view mid-operation while
+another service uses the old snapshot.
 
 For a host/notebook that already captured its physical state, for example:
 
@@ -895,8 +1018,8 @@ during model work. The host must supply coherent captured generations and
 validate current state before using a view with different index objects.
 
 `read_source_bytes(project.root, project.source, view, path)` allows only a
-member of the captured view, applies the existing selected-file workspace
-containment checks, and returns bytes only when their SHA-256 matches the
+member of the captured view, checks that it is a selected file inside the
+workspace, and returns bytes only when their SHA-256 matches the
 captured identity. A changed root, unselected member, missing digest,
 symlink escape or changed bytes raises `SourceViewConflict`. This is a
 best-effort consistency and containment service, not a race-free filesystem
@@ -904,9 +1027,10 @@ opener or a Python sandbox. Trusted plugins retain the user's permissions.
 
 ### Enforcing a view before ranking
 
-A loaded `RAGSession` supplies a live view through `source_view(policy, scope)`.
-For example, a host with an already prepared session can request independent
-scientific evidence, including the permitted supplementary relation:
+A loaded `RAGSession` supplies a live view through
+`source_view(policy, scope)`. For example, a host with an already prepared
+session can request independent scientific evidence, including the permitted
+supplementary relation:
 
 ```python
 from pathlib import Path
@@ -933,8 +1057,8 @@ without a query embedding. Ordinary search resolves the question's recognized
 operands and uses its intent's `related_evidence` and `related_lookup` arrays.
 Explicit physical lookup may include dependent or bibliography files. A
 recognized removed operand or an ineligible explicit documentary operand
-fails rather than widening the scope. Natural-language operand recognition
-remains the existing name/description resolver, not a general file parser.
+fails rather than widening the scope. How a question names its operands:
+[Which documents a question means](#which-documents-a-question-means).
 
 The private `_scope` projection limits semantic vectors, lexical vectors,
 chunks and the code-entity graph before scoring or rank fusion. Original
@@ -948,8 +1072,8 @@ but prioritizes its operands; restricted scopes admit only their permitted
 physical members. Complete-document mode selects one eligible target or
 candidate, not an automatically merged document. Grouped views support
 source-first retrieval only; hybrid, complete-document and raw ranking
-requests using them fail explicitly. Existing ungrouped retrieval retains
-physical-source quotas.
+requests using them fail explicitly. Without grouping, the quotas count
+physical sources.
 
 The single-document tools `paper_overview`, `batch_review` and
 `generate_paper_summary` choose one eligible anchor through a bound source
@@ -963,24 +1087,24 @@ unindexed members. A related passage never counts as a read anchor. Explicit
 physical lookup stays single-file; explicit saved-output inputs remain
 outside the indexed-source view and do not enter the manifest.
 
-The project-wide `project_summary` uses the same accepted source policies.
-It enumerates independent anchors before applying `max_documents`. A
-logical group receives one bounded map excerpt, including permitted
-related evidence; no search or embedding is needed for this enumeration.
-Physical citation IDs are distinct from logical report rows. A shared
-attachment can contribute to multiple map prompts without becoming a
-separate row or duplicating its physical citation. Failed and omitted
-reads supply no evidence. Actual model calls and estimated prompt costs
-include repeated shared excerpts, while final physical source identities
-are deduplicated. See the [project-summary guide](../kilin/tools/project_summary/README.md).
+The project-wide `project_summary` uses the same accepted source policies. It
+enumerates independent anchors before applying `max_documents`. A logical group
+receives one bounded map excerpt, including permitted related evidence; no
+search or embedding is needed for this enumeration. Physical citation IDs are
+distinct from logical report rows. A shared attachment can contribute to
+multiple map prompts without becoming a separate row or duplicating its
+physical citation. Failed and omitted reads supply no evidence. Actual model
+calls and estimated prompt costs include repeated shared excerpts, while final
+physical source identities are deduplicated. See the
+[project-summary guide](../kilin/tools/project_summary/README.md).
 
-Ordinary turns record `evidence_source_sha256` in saved parameters.
-Current reuse or related-turn merging retains only evidence in the active
-view with matching captured source hashes, a unique exact indexed passage
-(including page, cell, kind and section), and unchanged on-disk source bytes.
-Missing provenance is not inferred from the current index. Only files
-actually reused are hashed, not the full corpus. Unverifiable evidence is not reused as
-current support; historical citations remain unchanged.
+Ordinary turns record `evidence_source_sha256` in saved parameters. Current
+reuse or related-turn merging retains only evidence in the active view with
+matching captured source hashes, a unique exact indexed passage (including
+page, cell, kind and section), and unchanged on-disk source bytes. Missing
+provenance is not inferred from the current index. Only files actually reused
+are hashed, not the full corpus. Unverifiable evidence is not reused as current
+support; historical citations remain unchanged.
 
 ### Logical-group retrieval
 
@@ -996,8 +1120,8 @@ Repeated passages and card kinds cannot inflate its score. A shared best
 member gives its parents equal channel rank (subsequent positions skip the
 tied ranks). Equal fused scores are ordered by source-relative anchor path.
 Lookup-only members do not vote or appear as supporting evidence; cards
-remain physical discovery hints. One existing query embedding and the
-projected physical channels serve all groups. Grouping never rebuilds or
+remain physical discovery hints. One query embedding and the projected
+physical channels serve all groups. Grouping never rebuilds or
 merges indexes.
 
 `max_sources` limits selected anchors, not their combined physical files.
@@ -1009,7 +1133,7 @@ ranked fitting anchor passage may be selected when a larger passage does not
 fit. Expand context only within the selected groups' evidence membership.
 Deduplicate shared physical passages before charging `max_passages` and
 `evidence_tokens`; one shared passage may contribute to each selected parent
-but consumes the global budget once. The existing evidence token estimate
+but consumes the global budget once. The estimate of evidence tokens
 includes physical citation headers and text, not the full model context.
 Any original lookup passages in a separate explicit lookup request are
 subject to that request's physical evidence budget.
@@ -1059,45 +1183,44 @@ by this setting.
 ## Tool-owned bounded retrieval
 
 The core `RetrievalRequest` and `RetrievalResult` records in
-`retrievals/requests.py` provide a bounded retrieval interface independent
-of answer generation and intent routing. Request construction and validation
+`retrievals/requests.py` provide a bounded retrieval interface independent of
+answer generation and intent routing. Request construction and validation
 require no model, but semantic retrieval can require query embedding.
 `ToolContext.retrieve(request)` delegates to the same `RAGSession._retrieve()`
-path used by ordinary answering. The request owns
-its strategy (`hybrid` or `source_first`), `EvidenceLimits`, explicit
-source-relative scope, comparison behavior, and optional registered
-source-card-kind filter. Omitted `scope` is project-wide; `scope=()` is an
-empty restriction. `scope_mode` explicitly selects the scope, or defaults
-to preferred for a single comparison operand and restricted for other
-explicit operands. Use `request.source_scope` for the normalized record.
-The private retrieval entry point requires an explicit normalized scope
-mode; there is no separate implicit named-document ranking path. Source
-selection prioritizes operands within the already authorized rankings.
-The current coordinator validates explicit operands against the captured
-physical inventory and handles empty restrictions without querying models.
-Both strategies support nonempty restricted and preferred operands and
-validated ungrouped views; source-first also accepts grouped documentary
-views. The coordinator resolves an operation when the
-caller omits a view, preserving independent-document source-first discovery
-and explicit physical lookup. The result returns the resolved view, original
-indexed `Chunk` objects
-in citation order, the source-ranked candidates (represented physical paths
-in grouped mode), and a deterministic coverage report. A selected source may not have a passage that fits the token budget;
-selection is **not** evidence that it supports the user's question.
+path used by ordinary answering. The request owns its strategy (`hybrid` or
+`source_first`), `EvidenceLimits`, explicit source-relative scope, comparison
+behavior, and optional registered source-card-kind filter. Omitted `scope` is
+project-wide; `scope=()` is an empty restriction. `scope_mode` explicitly
+selects the scope, or defaults to preferred for a single comparison operand and
+restricted for other explicit operands. Use `request.source_scope` for the
+normalized record. The private retrieval entry point requires an explicit
+normalized scope mode. Source selection prioritizes operands within the already
+authorized rankings. The coordinator validates explicit operands against the
+captured physical inventory and handles empty restrictions without querying
+models. Both strategies support nonempty restricted and preferred operands and
+validated ungrouped views; source-first also accepts grouped documentary views.
+The coordinator resolves an operation when the caller omits a view, preserving
+independent-document source-first discovery and explicit physical lookup. The
+result returns the resolved view, original indexed `Chunk` objects in citation
+order, the source-ranked candidates (represented physical paths in grouped
+mode), and a deterministic coverage report. A selected source may not have a
+passage that fits the token budget; selection is **not** evidence that it
+supports the user's question.
 
 Tools must opt in; `ToolContext.rank(query)` still returns a complete hybrid
-ranking without source cards or hard evidence limits. Exhaustive scanners use full rankings or original chunks **within their
-bound source views**, without imposing ordinary retrieval limits. `retrieve()` never inherits
-ordinary answering-intent limits: tools must declare their own budgets in
-validated tool settings. The hard limits cover selected original passages,
-source headers and estimated evidence tokens, not model output, full chat
-history, or the complete source contents. Unknown card kinds are rejected,
-and card-kind filtering applies only to source-first discovery.
+ranking without source cards or hard evidence limits. Exhaustive scanners use
+full rankings or original chunks **within their bound source views**, without
+imposing ordinary retrieval limits. `retrieve()` never inherits ordinary
+answering-intent limits: tools must declare their own budgets in validated tool
+settings. The hard limits cover selected original passages, source headers and
+estimated evidence tokens, not model output, full chat history, or the complete
+source contents. Unknown card kinds are rejected, and card-kind filtering
+applies only to source-first discovery.
 `RetrievalRequest.include_bibliographies` is optional and valid only for
-source-first retrieval: `None` recognizes explicit bibliography lookup
-from the query or scope, `False` requires independent document candidates,
-and `True` permits bibliography text. No value admits bibliography paper
-cards. Reference suggestions explicitly use `False`.
+source-first retrieval: `None` recognizes explicit bibliography lookup from the
+query or scope, `False` requires independent document candidates, and `True`
+permits bibliography text. No value admits bibliography paper cards. Reference
+suggestions explicitly use `False`.
 
 See [Tool retrieval and settings](tool_packages.md#tool-retrieval-and-settings)
 and [suggest_reference](../kilin/tools/suggest_reference/README.md) for a
@@ -1109,7 +1232,9 @@ concrete consumer.
 source view before scanning or ranking. Explicit paper-oriented requests
 use independent current document anchors; literal physical lookups retain
 selected dependents, retained versions, and bibliography containers. No
-relationship expansion is implicit in these tools. Exact restrictions
+relationship expansion is implicit in these tools; `find_fact` also reads
+the files linked to its documents by the relations in its `related_evidence`
+setting, unless the question names a dependent file itself. Exact restrictions
 preserve selected but unindexed members as coverage omissions, not negative
 matches. Long-list exports validate their captured view after confirmation.
 
@@ -1127,24 +1252,6 @@ items without fresh retrieval. Neither historical operation turns earlier
 text into verified current evidence. Physical project inventory and assistant
 guide operate on the physical inventory.
 
-### Regeneration and memory-safe refresh
-
-`RAGSession.refresh_source_cards()` reconciles only the derived card and
-embedding caches. `RAGSession.regenerate_source_cards()` explicitly forces
-new card-generation attempts but leaves extracted chunks and semantic,
-lexical and graph indexes unchanged. Both honor the saved project-wide card
-policy and per-source overrides. Model parameters and source eligibility are
-validated by the core, independently of the GUI.
-
-During initial project opening, card generation precedes interactive model
-loading. On refresh, the core checks for pending generation before releasing
-interactive resources. If new cards are needed, it saves the answering
-history, generation settings, and token totals; releases the answering
-and any separately loaded router model; generates cards with the dedicated
-model; then restores the answering session. A warm refresh requiring no
-cards does not reload interactive models. Failure to restore the answering
-model closes the session explicitly, requiring the project to be reopened.
-
 ## Independent conversation-memory retrieval
 
 Conversation memory is a separate index under
@@ -1161,7 +1268,8 @@ calling `refresh_sources()` or changing source-card indexes.
 for headless clients. The next eligible `RAGSession.ask()` reconciles stale
 conversation memory before searching. The memory search uses the loaded
 embedding model, a dedicated query instruction when applicable, semantic and
-lexical relevance gating, and only then a small Save/Like priority boost.
+lexical relevance gating, and only then a small priority for selected (liked or
+saved) messages.
 Each result has its own identity and active conversation origin, a maximum
 hit count, and a separate estimated token budget.
 
@@ -1174,8 +1282,57 @@ work with an intent's source retrieval mode set to `none`. No memory index is
 read or embedded when the project memory setting is disabled. See
 [Conversation memory](conversation_memory.md) for provenance and security.
 
+## Retrieval versus generation
+
+`RAGSession.ask()` maps retrieved chunks or selected documents to `Evidence`
+records with source location and exact text. These are inputs to the
+answer-generation prompt or a registered tool. It may append evidence cited by
+related prior turns as configured. Retrieval **does not guarantee** that the
+model uses, cites or correctly interprets its evidence; KíLín performs a fast
+deterministic check for citation identifiers that do not correspond to
+available evidence.
+[Answering](answering_pipeline.md#citation-checks-and-answer-truthfulness) owns
+that diagnostic and its limitations.
+
+No universal evidence-token budget guarantees every retrieval result fits
+in a model's context. Full-document reading has its own configured budget.
+The index is a convenience for local content discovery; it does not assert
+that an answer is scientifically valid.
+
+## Tracing and performance analysis
+
+The RAG and retrieval paths emit timed spans/events for preparation,
+retrieval and generation; trace details can be expensive and sensitive.
+[Performance](performance.md) analyzes existing diagnostic traces without
+changing retrieval. A faster version needs reproducible measurements and a
+check that the evidence keeps its order, not only fewer model calls.
+
+Progress wording describes actual work, not project IDs. Relationship
+search runs when the scoped graph contains entities and the question names
+code. The progress messages report the actual result count or explain
+which condition caused the channel to be skipped.
+
+## Change impact and verification
+
+Rank fusion deliberately compares channel order rather than incompatible
+raw score scales. A change to indexing text, tokenizer, embedding identity,
+context expansion or rank depth can therefore alter evidence without changing
+the final answer API. Review persistence identity, RAG orchestration and
+evidence labels alongside the specific ranking algorithm.
+
+Run [retrieval algorithms and persistence](../tests/kilin/retrievals/),
+[index provenance](../tests/kilin/test_rag__index_provenance.py),
+[retrieval corrections](../tests/kilin/test_rag__retrieval_corrections.py)
+and [empty workspaces](../tests/kilin/test_rag__empty_workspace.py).
+Check stable source coordinates, tie ordering, direct/related/alternative
+labels, incompatible-cache rejection and explicit failure cases. A
+deterministic unit substitute validates structure, not live embedding
+quality; evaluate ranking quality separately before claiming a retrieval
+improvement.
+
 ## Related
 
 [Source pipeline](source_pipeline.md),
 [Answering pipeline](answering_pipeline.md),
-[Package defaults](package_defaults.md), [Model management](model_management.md).
+[Package defaults](package_defaults.md),
+[Model management](model_management.md).

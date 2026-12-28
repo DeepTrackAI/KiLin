@@ -9,7 +9,6 @@ Use real project and conversation files with a fake RAG session.
 # pylint: disable=C0103:invalid-name
 
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,13 +16,12 @@ from unittest.mock import patch
 
 
 from kilin.atomic_writes import atomic_write_text
-from kilin.conversation_format import conversation_state
 from kilin.conversations import ConversationStore
 from kilin.gui.engine import ChatEngine
 from kilin.project import configure_project, open_project
 
 from kilin.workspace import prepare_sources_workspace
-from tests.kilin._conversation_support import saved_turn
+from tests.kilin._conversation_support import save_turns, saved_turn
 from tests.kilin.gui._engine_support import FakeSession
 
 
@@ -41,13 +39,9 @@ class TestEngineProjectRecovery(unittest.TestCase):
         )
         store = ConversationStore(self.project.root)
         self.active = store.ensure()
-        self.history_path = store.state_path(self.active)
-        payload = json.loads(self.history_path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [
-            saved_turn("Original question", "Original answer.")
-        ]
-        self.history_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.history_path = save_turns(store, self.active, [
+            saved_turn("Original question", "Original answer."),
+        ])
         # Ensure the selected chat is not the most recently created one.
         store.create()
         store.select(self.active.conversation_id)
@@ -75,6 +69,16 @@ class TestEngineProjectRecovery(unittest.TestCase):
         self.assertEqual(
             len(self.engine.conversation_store.conversations()), 2
         )
+
+    def _other(self):
+        """Write a second source beside the project."""
+        path = self.root / "other.txt"
+        path.write_text("Other text.", encoding="utf-8")
+        return path
+
+    def _indexed(self):
+        """Name the files that the session has in its index."""
+        return {chunk.path.name for chunk in self.engine.session.chunks}
 
     def test_rename_discovers_and_restores_selected_chat(self):
         """Keep the selected conversation after a workspace rename."""
@@ -115,6 +119,19 @@ class TestEngineProjectRecovery(unittest.TestCase):
         self.assertFalse((self.root / "renamed").exists())
         self.assert_chat_preserved(self.project.root)
         self.assertEqual(self.events[-1]["event"], "error")
+
+    def test_rename_that_cannot_be_undone_says_so(self):
+        """Move the folder back, and close a project that does not open."""
+        with patch.object(self.engine, "_activate_project",
+                          side_effect=RuntimeError("Failed loading model")):
+            self.engine.rename_project("renamed")
+        self.assertEqual([event["event"] for event in self.events][-2:],
+                         ["backend_failed", "error"])
+        self.assertIsNone(self.engine.session)
+        self.assertFalse((self.root / "renamed").exists())
+        self.engine.resume_project(
+            str(self.project.root), self.active.conversation_id)
+        self.assert_chat_preserved(self.project.root)
 
     def test_delete_moves_the_closed_project_to_deleted(self):
         """Refuse while open; once closed, move it and list the rest."""
@@ -415,6 +432,39 @@ class TestEngineProjectRecovery(unittest.TestCase):
         self.engine.add_project_sources([str(self.root / "missing.txt")])
         self.assert_chat_preserved(self.project.root)
         self.assertEqual(self.events[-1]["event"], "error")
+
+    def test_failed_removal_indexes_what_is_left(self):
+        """Refresh after a part of the files is gone, and keep the chat."""
+        def remove_first(project, paths, **_options):
+            (project.root / paths[0]).unlink()
+            raise OSError("disk error")
+
+        self.engine.add_project_sources([str(self._other())])
+        self.assertEqual(self._indexed(), {"original.txt", "other.txt"})
+        with patch("kilin.gui.engine.remove_workspace_sources",
+                   remove_first):
+            self.engine.remove_project_sources(
+                ["sources/original.txt", "sources/other.txt"])
+        self.assertEqual(self.events[-1]["message"],
+                         "Could not remove sources: disk error")
+        self.assertEqual(self._indexed(), {"other.txt"})
+        self.assert_chat_preserved(self.project.root)
+
+    def test_what_could_not_be_added_is_named(self):
+        """Add the readable files of a selection, and say what is missing."""
+        plan = {"sources": [str(self._other())],
+                "add": [{"name": "other.txt", "state": "new"}],
+                "unreadable": True,
+                "files": [{"path": "locked.txt", "reason": "denied"},
+                          {"path": "large.txt"}]}
+        with patch("kilin.gui.engine.preview_project_sources",
+                   return_value=plan):
+            self.engine.add_project_sources(["/anything"])
+        self.assertEqual(self._indexed(), {"original.txt", "other.txt"})
+        self.assertEqual(self.events[-1], {
+            "event": "error", "source_import_warning": True,
+            "message": "Some selected sources could not be added: "
+            "locked.txt: denied"})
 
 
 class TestEngineEmptyProjects(unittest.TestCase):

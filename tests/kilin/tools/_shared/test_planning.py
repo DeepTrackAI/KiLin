@@ -1,7 +1,8 @@
-"""Verify the recording boundary for tool plans and interactive choices.
+"""Test the plans of tools, the user's choices, and their record.
 
 Use deterministic callbacks and a mock diagnostic sink to test the exact
 proposal/outcome contract independently of the GUI and inference models.
+Test the division into parts and the expected time that plans show.
 
 """
 
@@ -13,12 +14,18 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from kilin.tools._defaults import DefaultValues
 from kilin.tools._shared.planning import (
     CONFIRMATION_ALWAYS,
     CONFIRMATION_NEVER,
+    ModelSpeed,
     ToolPlan,
+    all_of,
     ask_choice,
     confirm_plan,
+    number_of,
+    pack,
+    read_speed,
 )
 
 
@@ -132,6 +139,55 @@ class TestInteractionRecording(unittest.TestCase):
             self.assertEqual(self.context.trace.emit.call_args.kwargs[
                 "status"
             ], "failed")
+
+
+class TestPartsAndTime(unittest.TestCase):
+
+    def test_one_and_several(self):
+        self.assertEqual(
+            [number_of(number, "cited file") for number in (0, 1, 2)],
+            ["0 cited files", "1 cited file", "2 cited files"],
+        )
+        self.assertEqual([all_of(number, "file") for number in (1, 2)],
+                         ["the only file", "all 2 files"])
+
+    def test_items_fill_parts_in_their_order(self):
+        """A part takes items up to its limit, and at least one."""
+        for sizes, expected in (
+            ((), []),
+            ((3, 3, 3), [[3, 3], [3]]),
+            ((6, 1), [[6], [1]]),
+            ((9, 1, 1), [[9], [1, 1]]),
+            ((1, 9, 1), [[1], [9], [1]]),
+            ((0, 0, 6, 0), [[0, 0, 6, 0]]),
+        ):
+            with self.subTest(sizes=sizes):
+                self.assertEqual(pack(sizes, int, 6), expected)
+
+    def test_expected_time_of_calls(self):
+        speed = ModelSpeed(
+            call_seconds=1.5, prompt_tokens=100, reply_tokens=10,
+        )
+        self.assertEqual(speed.seconds(200, 30), 1.5 + 2 + 3)
+        self.assertEqual(speed.seconds(200, 30, calls=4), 6 + 2 + 3)
+        self.assertEqual(speed.seconds(200, calls=0), 2)
+
+    def test_speed_from_the_estimates_of_a_tool(self):
+        values = {"CALL_SECONDS": 1, "PROMPT_TOKENS_PER_SECOND": 700,
+                  "REPLY_TOKENS_PER_SECOND": 25}
+        self.assertEqual(read_speed(DefaultValues("example", values)),
+                         ModelSpeed(1, 700, 25))
+        for name in values:
+            for value in (None, -1, "1"):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaisesRegex(ValueError, name):
+                        read_speed(DefaultValues(
+                            "example", {**values, name: value}
+                        ))
+        with self.assertRaises(ValueError):
+            read_speed(DefaultValues(
+                "example", {**values, "REPLY_TOKENS_PER_SECOND": 0}
+            ))
 
 
 if __name__ == "__main__":

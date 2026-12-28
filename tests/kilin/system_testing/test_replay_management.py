@@ -10,7 +10,6 @@ independent validation. Old reference and replay bytes must be preserved.
 # pylint: disable=C0103:invalid-name
 
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 

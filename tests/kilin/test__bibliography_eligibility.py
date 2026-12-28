@@ -1,4 +1,4 @@
-"""Regression tests for bibliography lookup and independent document discovery.
+"""Check that bibliographies are searched, but never count as documents.
 
 Use real ranking, document selection and tool entry points with synthetic
 indexed text. No test loads an answering or embedding model.
@@ -36,14 +36,11 @@ from kilin.retrievals.source_cards.index import (
 from kilin.retrievals.source_cards.kinds.scientific_paper import (
     ScientificPaperKind,
 )
-from kilin.retrievals.source_descriptions import described_sources
+from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.retrievals.strategies.retrieval_semantic import SemanticResult
 from kilin.retrievals.strategies.retrieval_sources import source_first_search
 from kilin.source_card_policy import SourceCardPolicy, select_source_card_kinds
-from kilin.source_eligibility import (
-    bibliography_lookup, document_candidate, paper_request,
-)
 from kilin.tools import (
     batch_review, find_fact, find_passages, paper_overview, project_summary,
     reference_check, scan_and_list, suggest_reference,
@@ -107,37 +104,6 @@ class TestBibliographyEligibility(unittest.TestCase):
             trace_turn_id=None,
         )
 
-    def test_intrinsic_suffix_and_lookup_purpose(self) -> None:
-        """Recognize both formats without classifying arbitrary PDFs."""
-
-        self.assertFalse(document_candidate(self.bib.path))
-        self.assertFalse(document_candidate(self.bbl.path))
-        self.assertTrue(document_candidate(self.paper.path))
-        self.assertTrue(bibliography_lookup("Find Key2020 in refs.BIB."))
-        self.assertTrue(bibliography_lookup("List bibliography entries"))
-        self.assertTrue(bibliography_lookup("Key2020", (self.bbl.path,)))
-        self.assertTrue(paper_request("Which papers mention memory?"))
-        self.assertTrue(paper_request("Show papers on bibliography tools"))
-        self.assertFalse(paper_request('List all mentions of "papers"'))
-        self.assertFalse(paper_request("Which papers are in refs.bbl?"))
-        self.assertFalse(bibliography_lookup("Show refs.bib.txt"))
-
-    def test_paper_words_inside_source_filenames(self) -> None:
-        """Distinguish document names from paper-discovery requests."""
-
-        for question in (
-            "Describe manuscript.txt and supplement.txt.",
-            "Compare article.tex and SI.tex.",
-            "Read notes/article.tex.",
-            "Explain `paper.md`.",
-        ):
-            with self.subTest(question=question):
-                self.assertFalse(paper_request(question))
-        self.assertTrue(paper_request(
-            "Which papers discuss the method in article.tex?"
-        ))
-        self.assertTrue(bibliography_lookup("Find refs.bib entries."))
-
     def test_fusion_and_reference_candidates_before_limits(self) -> None:
         """A bibliography cannot occupy a paper slot in any channel."""
 
@@ -156,7 +122,7 @@ class TestBibliographyEligibility(unittest.TestCase):
         )
         self.assertEqual(lookup[0].path, self.bib.path)
         self.assertNotIn("cards", dict(lookup[0].channel_ranks))
-        picked, _ = candidate_files(
+        picked = candidate_files(
             "memory", {item.path: [item] for item in self.chunks},
             lambda _: self.semantic, 1,
         )
@@ -181,11 +147,11 @@ class TestBibliographyEligibility(unittest.TestCase):
                 ))
                 self.assertEqual(result.sources, (bibliography.path,))
                 self.assertEqual(result.passages, (bibliography,))
-        forced = session._retrieve_for_tool(RetrievalRequest(
-            "Key2020 in refs.BIB", EvidenceLimits(1, 1, 1, 1000),
-            scope=(self.bib.path,), include_bibliographies=False,
-        ))
-        self.assertEqual(forced.passages, ())
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            session._retrieve_for_tool(RetrievalRequest(
+                "Key2020 in refs.BIB", EvidenceLimits(1, 1, 1, 1000),
+                scope=(self.bib.path,), include_bibliographies=False,
+            ))
 
     def test_only_bibliographies_skip_discovery_and_model_calls(self):
         """An empty eligible collection must never widen to bibliography."""
@@ -247,6 +213,7 @@ class TestBibliographyEligibility(unittest.TestCase):
 
         context = self._context(self.chunks)
         context.choose = None
+        bind_sources(context)
         selection = choose_document(
             ToolRequest("Summarize a paper", "memory"), context,
             question="Which paper?", example="paper.pdf", paper_only=True,
@@ -257,7 +224,7 @@ class TestBibliographyEligibility(unittest.TestCase):
             ToolRequest(question, question), context,
             question="Which paper?", example="paper.pdf", paper_only=True,
         )
-        self.assertIn("bibliography", refused)
+        self.assertIn("a list of references", refused)
         raw = read_document(
             question, self.chunks, CodeGraph((), ()), self.ranked,
             max_tokens=1000, top=1,
@@ -268,7 +235,6 @@ class TestBibliographyEligibility(unittest.TestCase):
             self.ranked, max_tokens=1000, top=1,
         )
         self.assertEqual(chosen.path, self.paper.path)
-        bind_sources(context)
         policy = project_summary.source_policies(
             project_summary.parse_settings({}, "test")
         )[0]
@@ -295,9 +261,10 @@ class TestBibliographyEligibility(unittest.TestCase):
         self.assertEqual(search_source_cards(
             session.source_card_vectors, [1.0, 0.0], count=1,
         ), ())
-        self.assertEqual(described_sources("The 2020 paper", {
+        mentions = _description_mentions("The 2020 paper", {
             self.bib.path: {"title": "Memory", "year": "2020"},
-        }), [])
+        })
+        self.assertEqual([files for *_, files in mentions], [()])
         self.assertEqual(suggestion_files(self.chunks, prefer_code=False),
                          ("paper.pdf",))
         only = [self.bib, self.bbl]

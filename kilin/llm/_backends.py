@@ -8,7 +8,7 @@ are imported only when their loader or generation operation is invoked.
 Key Features
 ------------
 - Load one local or Hugging Face model through the selected backend.
-- Preserve existing MLX streaming and Torch generation policies.
+- Stream with MLX token by token; generate with Torch in one operation.
 - Keep callbacks, cancellation, language decisions, and usage local to a call.
 - Release owned resources after closing or a failed loading operation.
 
@@ -62,7 +62,7 @@ from ._rng import mlx_sampler, torch_rng
 from ._sampling import (
     FILTERS, NATIVE_SAMPLING_KEYS, active_sampling, defaults, model_defaults,
 )
-from ._types import GenerationSettings, ModelSignature
+from ._types import GenerationSettings, ModelSignature, _model_signature
 
 __all__ = []
 
@@ -318,17 +318,9 @@ class BackendRuntime:
                 "args" if self.backend == BACKEND_MLX else "config",
                 None,
             )
-        model_type = _config_value(config, "model_type")
-        architectures = _config_value(config, "architectures")
-        template = getattr(self.tokenizer, "chat_template", None)
-        return ModelSignature(
-            model_id=self.model_id,
-            backend=self.backend,
-            model_type=model_type if isinstance(model_type, str) else None,
-            architectures=tuple(
-                value for value in architectures if isinstance(value, str)
-            ) if isinstance(architectures, (list, tuple)) else (),
-            chat_template=template if isinstance(template, str) else None,
+        return _model_signature(
+            config, getattr(self.tokenizer, "chat_template", None),
+            model_id=self.model_id, backend=self.backend,
             requested_revision=self.requested_revision,
             resolved_revision=self.resolved_revision,
         )
@@ -481,7 +473,7 @@ class BackendRuntime:
 
 
 class MLXBackend(BackendRuntime):
-    """Run the existing MLX streaming sampler using per-call services.
+    """Generate with MLX, one token at a time.
 
     Parameters
     ----------
@@ -505,7 +497,7 @@ class MLXBackend(BackendRuntime):
     def generate(
         self, tokens: list[int], settings: GenerationSettings, call: CallState,
     ) -> BackendResult:
-        """Stream one response with the preserved MLX sampling policy.
+        """Stream one response.
 
         Parameters
         ----------
@@ -520,6 +512,11 @@ class MLXBackend(BackendRuntime):
         -------
         BackendResult
             Decoded text with native finish reason and generated-token count.
+
+        Raises
+        ------
+        GenerationCancelled
+            If the user stopped the call.
 
         """
 
@@ -635,9 +632,8 @@ class MLXBackend(BackendRuntime):
         return call.observation.result
 
 
-
 class TorchBackend(BackendRuntime):
-    """Run the existing Torch generation path without shared call settings.
+    """Generate with Transformers on Torch, in one operation per call.
 
     Parameters
     ----------
@@ -661,7 +657,7 @@ class TorchBackend(BackendRuntime):
     def generate(
         self, tokens: list[int], settings: GenerationSettings, call: CallState,
     ) -> BackendResult:
-        """Generate one response while preserving native configuration.
+        """Generate one response with the model's own configuration.
 
         Accept both tensor and structured generation results. Add call-local
         token exclusions to the native suppression list without mutating it.
@@ -679,6 +675,11 @@ class TorchBackend(BackendRuntime):
         -------
         BackendResult
             Decoded response, finish reason, and generated token-ID count.
+
+        Raises
+        ------
+        GenerationCancelled
+            If the user stopped the call.
 
         """
 
@@ -882,7 +883,7 @@ class TorchBackend(BackendRuntime):
 
         Returns
         -------
-        str or None
+        str | None
             Available decoded text, or None when tracing omits content or
             decoding fails. Secondary errors remain diagnostic only.
 
@@ -905,7 +906,7 @@ def load_backend(
     revision: str | None = None,
     trace: TraceSink | None = None,
 ) -> BackendRuntime:
-    """Load the selected backend once using the existing source policy.
+    """Load a model and its tokenizer with the selected backend.
 
     Parameters
     ----------

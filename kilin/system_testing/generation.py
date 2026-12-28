@@ -21,13 +21,21 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from html import escape
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from kilin._paths import is_linked, workspace_child_path
 from kilin.llm import read_llm_overrides, write_llm_overrides
 
+from ._experiment_files import ORIGINAL, REPLAY, ExperimentFiles
 from .experiment import Experiment
-from .reference import publish_receipt, receipt_path
+from .reference import publish_receipt
+from .timeline import QUESTION_KINDS
+
+if TYPE_CHECKING:
+    from .validation import ValidationReport
 
 __all__ = ["Recorder", "generate_reference", "check_output",
            "reference_overview"]
@@ -36,7 +44,8 @@ __all__ = ["Recorder", "generate_reference", "check_output",
 class Recorder:
     """Drive the real synchronous engine and verify command outcomes."""
 
-    def __init__(self, recording, relocated, project_type, settings):
+    def __init__(self, recording: Path, relocated: Path, project_type: str,
+                 settings: dict) -> None:
         """Configure a traced engine without loading a model.
 
         Parameters
@@ -71,13 +80,18 @@ class Recorder:
             read_command=self.read_command,
         )
 
-    def observe(self, event):
+    def observe(self, event: dict) -> None:
         """Collect acknowledgements and live interaction payloads.
 
         Parameters
         ----------
         event: dict
             Synchronous engine notification.
+
+        Raises
+        ------
+        RuntimeError
+            If a prompt comes before the last one was answered.
 
         """
         kind = event["event"]
@@ -94,13 +108,19 @@ class Recorder:
                         raise RuntimeError(self.failure)
                     self.prompt = (name, event[name])
 
-    def read_command(self):
+    def read_command(self) -> dict:
         """Answer only a predeclared local plan or unique option label.
 
         Returns
         -------
         dict
             Explicit approved engine response.
+
+        Raises
+        ------
+        RuntimeError
+            If the recipe did not name an answer for this prompt, or if the
+            plan leaves the computer.
 
         """
         try:
@@ -135,19 +155,26 @@ class Recorder:
             self.failure = str(error)
             raise
 
-    def call(self, method, *args, expected=None, **kwargs):
+    def call(self, method: Callable, *args: object,
+             expected: str | None = None, **kwargs: object) -> None:
         """Reject failures emitted by engine methods, not just exceptions.
 
         Parameters
         ----------
-        method: callable
+        method: Callable
             Ordinary synchronous engine command.
         *args: object
             Positional arguments forwarded to the command.
-        expected: str or None
-            Required acknowledgement event type, if any.
+        expected: str | None, optional
+            Required acknowledgement event type, if any. Defaults to None.
         **kwargs: object
             Keyword arguments forwarded to the command.
+
+        Raises
+        ------
+        RuntimeError
+            If the engine reported an error, if a prompt was not answered, or
+            if the expected event is missing.
 
         """
         self.events.clear()
@@ -165,7 +192,7 @@ class Recorder:
         if expected and not any(e["event"] == expected for e in self.events):
             raise RuntimeError(f"Missing acknowledgement: {expected}")
 
-    def active_id(self):
+    def active_id(self) -> str:
         """Return the current live conversation identity.
 
         Returns
@@ -176,15 +203,25 @@ class Recorder:
         """
         return self.engine.active_conversation.conversation_id
 
-    def open(self, sources=(), *, selected_files=None):
+    def open(self, sources: Sequence[Path] = (), *,
+             selected_files: list[str] | None = None) -> None:
         """Create a traced project, without GUI widgets.
 
         Parameters
         ----------
-        sources: sequence[pathlib.Path]
-            Local sources to copy into the new workspace.
-        selected_files: list[str] or None
-            Explicit file selection within imported source paths.
+        sources: Sequence[pathlib.Path], optional
+            Local sources to copy into the new workspace. Defaults to nothing.
+        selected_files: list[str] | None, optional
+            Explicit file selection within imported source paths. Defaults to
+            None.
+
+        Raises
+        ------
+        FileNotFoundError
+            If a source does not exist.
+        RuntimeError
+            If the engine opened another folder, or did not take over the
+            settings.
 
         """
         paths = [str(path.resolve(strict=True)) for path in sources]
@@ -200,7 +237,8 @@ class Recorder:
                 self.settings["max_new_tokens"]):
             raise RuntimeError("Creation generation settings differ.")
 
-    def save_llm_settings(self, model_id, backend, thinking, values):
+    def save_llm_settings(self, model_id: str, backend: str, thinking: bool,
+                          values: dict) -> dict:
         """Record one explicit model-mode override replacement or reset.
 
         Parameters
@@ -220,6 +258,13 @@ class Recorder:
             Actual validated saved record. An unchanged save does not add
             a command to the recording.
 
+        Raises
+        ------
+        RuntimeError
+            If the project of the recording is not open.
+        ValueError
+            If a setting is not supported.
+
         """
         session = self.engine.session
         if session is None or session.project.root != self.directory:
@@ -232,9 +277,12 @@ class Recorder:
             self.directory, model_id, backend, thinking,
         )
 
-    def ask(self, label, question, *, terms=(), source_names=(),
-            intent=None, plans=None, options=None, require=(),
-            expected_completion=None, **kwargs):
+    def ask(self, label: str, question: str, *, terms: Sequence[str] = (),
+            source_names: Sequence[str] = (), intent: str | None = None,
+            plans: dict | None = None, options: dict | None = None,
+            require: Sequence[str] = (),
+            expected_completion: str | None = None,
+            replaces: str | None = None, **kwargs: object) -> object:
         """Save a question and collect nonjudgmental review hints.
 
         Parameters
@@ -243,22 +291,30 @@ class Recorder:
             Human-readable label.
         question: str
             Exact user question to record.
-        terms: sequence[str]
-            Case-insensitive answer-content hints.
-        source_names: sequence[str]
-            Expected evidence basenames, used only as review hints.
-        intent: str or None
-            Optional expected intent, recorded as a review hint.
-        plans: dict or None
-            Approved local tool-plan choices keyed by tool name.
-        options: dict or None
-            Approved option-label prefixes keyed by prompt question.
-        require: sequence[str]
-            Interaction kinds expected as coverage observations.
-        expected_completion: str or None, optional
+        terms: Sequence[str], optional
+            Case-insensitive answer-content hints. Defaults to nothing.
+        source_names: Sequence[str], optional
+            Expected evidence basenames, used only as review hints. Defaults to
+            nothing.
+        intent: str | None, optional
+            Optional expected intent, recorded as a review hint. Defaults to
+            None.
+        plans: dict | None, optional
+            Approved local tool-plan choices keyed by tool name. Defaults to
+            None.
+        options: dict | None, optional
+            Approved option-label prefixes keyed by prompt question. Defaults
+            to None.
+        require: Sequence[str], optional
+            Interaction kinds expected as coverage observations. Defaults to
+            nothing.
+        expected_completion: str | None, optional
             Require a committed incomplete or partial outcome, or
             ``"complete"`` (no reported incompletion). Defaults to None,
             which records the observed outcome without an assertion.
+        replaces: str | None, optional
+            Identity of the last answer, if this one takes its place; see
+            ``regenerate``. Defaults to None.
         **kwargs: object
             Question-specific settings forwarded to the engine.
 
@@ -266,6 +322,14 @@ class Recorder:
         -------
         object
             Newly committed conversation turn.
+
+        Raises
+        ------
+        ValueError
+            If ``expected_completion`` is no known state.
+        RuntimeError
+            If the question fails, is not saved as one new turn, or is saved
+            with another temperature or completion than expected.
 
         """
         if expected_completion not in (None, "complete", "incomplete",
@@ -282,9 +346,12 @@ class Recorder:
         expected_temperature = generation.get(
             "temperature", generation.get(key, profile.temperature_for(mode))
         )
-        print(f"\n{label}: {question}")
+        print(f"\n{label}: {question}"
+              + (" (regenerated)" if replaces is not None else ""))
+        command = ((self.engine.ask, question) if replaces is None
+                   else (self.engine.regenerate, replaces))
         try:
-            self.call(self.engine.ask, question, expected="answered", **kwargs)
+            self.call(*command, expected="answered", **kwargs)
         finally:
             self.plans.clear()
             self.options.clear()
@@ -324,8 +391,40 @@ class Recorder:
         })
         return turn
 
-    def rename(self):
-        """Exercise the recorded project-folder relocation command."""
+    def regenerate(self, label: str, **options: object) -> object:
+        """Regenerate the last answer of the active chat.
+
+        Parameters
+        ----------
+        label: str
+            Human-readable label of the new answer.
+        **options: object
+            Options of ``ask``.
+
+        Returns
+        -------
+        object
+            Newly committed conversation turn.
+
+        Raises
+        ------
+        RuntimeError
+            As for ``ask``.
+
+        """
+        last = self.engine.session.turns[-1]
+        return self.ask(label, last.question,
+                        replaces=last.conversation_turn_uuid, **options)
+
+    def rename(self) -> None:
+        """Exercise the recorded project-folder relocation command.
+
+        Raises
+        ------
+        RuntimeError
+            If the renamed project does not come back with the same chat.
+
+        """
         active = self.active_id()
         before = [turn.conversation_turn_uuid
                   for turn in self.engine.session.turns]
@@ -338,13 +437,18 @@ class Recorder:
                     for turn in self.engine.session.turns] != before):
             raise RuntimeError("Project relocation did not restore the chat.")
 
-    def resume(self, conversation_id):
+    def resume(self, conversation_id: str) -> None:
         """Reopen a closed workspace at an explicitly selected chat.
 
         Parameters
         ----------
         conversation_id: str
             Existing conversation to restore.
+
+        Raises
+        ------
+        RuntimeError
+            If another chat is opened.
 
         """
         self.call(self.engine.resume_project, str(self.directory),
@@ -353,9 +457,11 @@ class Recorder:
             raise RuntimeError("Incorrect conversation restored.")
 
 
-def generate_reference(root: Path, experiment: str, project_type: str,
-                       settings: dict, expected_operations, record,
-                       check_coverage):
+def generate_reference(
+    root: Path, experiment: str, project_type: str, settings: dict,
+    expected_operations: Sequence[str], record: Callable,
+    check_coverage: Callable,
+) -> tuple[Recorder, ValidationReport]:
     """Record and publish one closed reference using a trusted recipe.
 
     Preserve incomplete staging directories and refuse existing references,
@@ -373,11 +479,11 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     settings: dict
         Explicit creation settings, including temperature, thinking and
         maximum new tokens.
-    expected_operations: sequence[str]
+    expected_operations: Sequence[str]
         Complete chronological command kinds expected from the recipe.
-    record: callable
+    record: Callable
         Trusted function accepting a Recorder and issuing engine commands.
-    check_coverage: callable
+    check_coverage: Callable
         Trusted function accepting the recorder and validated report,
         appending descriptive coverage observations before publication.
 
@@ -386,28 +492,38 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     tuple[Recorder, ValidationReport]
         Recorder and validated published reference report.
 
+    Raises
+    ------
+    ValueError
+        If the name is no single stem, or a folder is missing or a link.
+    FileExistsError
+        If a recording, a reference, a replay or a receipt is there.
+    RuntimeError
+        If the commands or the questions are not those of the recipe.
+    InvalidRecordingError
+        If the recording cannot be validated. It stays in ``_recordings``.
+
     """
     root = Path(root).resolve()
     if (not isinstance(experiment, str) or not experiment or
             experiment in (".", "..") or any(c in experiment for c in
                 ("/", "\\", ":", "\x00")) or
-            experiment.endswith(("_original", "_replay"))):
+            experiment.endswith((ORIGINAL, REPLAY))):
         raise ValueError("Expected a single experiment stem.")
     workspaces = root / "workspaces"
-    original = workspaces / f"{experiment}_original"
-    replay = workspaces / f"{experiment}_replay"
+    files = ExperimentFiles(workspaces, experiment)
+    original = files.original
     staging = root / "_recordings"
     recording = staging / f"{experiment}_recording"
     relocated = staging / f"{experiment}_relocated_recording"
     # Run the complete script once. Preserve failed or unfinished attempts.
-    protected = (original, replay, recording, relocated,
-                 receipt_path(original))
-    if staging.is_symlink() or (staging.exists() and not staging.is_dir()):
+    protected = (original, files.replay, recording, relocated, files.receipt)
+    if is_linked(staging) or (staging.exists() and not staging.is_dir()):
         raise ValueError(f"Expected a real staging directory: {staging}")
-    if workspaces.is_symlink() or not workspaces.is_dir():
+    if is_linked(workspaces) or not workspaces.is_dir():
         raise ValueError(f"Expected a real workspace folder: {workspaces}")
     for path in protected:
-        if path.exists() or path.is_symlink():
+        if path.exists() or is_linked(path):
             raise FileExistsError(f"Move the existing workspace first: {path}")
 
     staging.mkdir(exist_ok=True)
@@ -427,7 +543,7 @@ def generate_reference(root: Path, experiment: str, project_type: str,
             f"Unexpected command history:\n{actual_operations}\n"
             f"Expected:\n{expected_operations}"
         )
-    asks = [op for op in report.operations if op.kind == "ask"]
+    asks = [op for op in report.operations if op.kind in QUESTION_KINDS]
     if [op.request["question"] for op in asks] != [
             row["question"] for row in recorder.results]:
         raise RuntimeError(
@@ -440,7 +556,7 @@ def generate_reference(root: Path, experiment: str, project_type: str,
 
     # Publication is an ordinary move of an already closed recording, not a
     # simulated GUI rename. Never move a live workspace or overwrite a target.
-    if original.exists() or original.is_symlink():
+    if original.exists() or is_linked(original):
         raise FileExistsError(original)
     recorder.directory.rename(original)
     recorder.directory = original
@@ -456,8 +572,9 @@ def generate_reference(root: Path, experiment: str, project_type: str,
     return recorder, report
 
 
-def check_output(directory: Path, summary, *, label: str, tool: str,
-                 field: str, expected: str, template: str | None = None,
+def check_output(directory: Path, summary: dict | None, *, label: str,
+                 tool: str, field: str, expected: str,
+                 template: str | None = None,
                  require_valid: bool = False) -> list[str]:
     """Check the output attributed to one particular recorded question.
 
@@ -469,7 +586,7 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
     ----------
     directory: pathlib.Path
         Explicit directory to inspect or write artifacts in.
-    summary: dict or None
+    summary: dict | None
         Tool summary from the particular committed question.
     label: str
         Human-readable label.
@@ -479,10 +596,10 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
         Tool-summary field containing the saved filename.
     expected: str
         Expected workspace-relative saved output filename.
-    template: str or None
-        Expected report template identifier, if specified.
-    require_valid: bool
-        Require an explicit successful validation result.
+    template: str | None, optional
+        Expected report template identifier, if specified. Defaults to None.
+    require_valid: bool, optional
+        Require an explicit successful validation result. Defaults to False.
 
     Returns
     -------
@@ -516,19 +633,15 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
             Whether the reported output is a nonempty regular file.
 
         """
-        if not isinstance(relative, str):
+        if not isinstance(relative, str) or not relative.startswith(
+            "outputs/"
+        ):
             return False
-        path = Path(relative)
-        if (path.is_absolute() or len(path.parts) < 2 or
-                path.parts[0] != "outputs" or ".." in path.parts or
-                "\\" in relative):
+        try:
+            location = workspace_child_path(directory, relative)
+            return location.is_file() and location.stat().st_size > 0
+        except (ValueError, OSError):
             return False
-        location = directory
-        for part in path.parts:
-            location = location / part
-            if location.is_symlink():
-                return False
-        return location.is_file() and location.stat().st_size > 0
 
     if not present(expected):
         return [f"REVIEW: {label}: missing or empty file {expected}."]
@@ -544,7 +657,7 @@ def check_output(directory: Path, summary, *, label: str, tool: str,
     return messages
 
 
-def reference_overview(recorder: Recorder, report) -> str:
+def reference_overview(recorder: Recorder, report: ValidationReport) -> str:
     """Render saved reference answers and coverage without calling a model.
 
     Parameters
@@ -553,6 +666,11 @@ def reference_overview(recorder: Recorder, report) -> str:
         Completed reference recording adapter.
     report: ValidationReport
         Validation result for the published reference.
+
+    Returns
+    -------
+    str
+        HTML with counts, notes, and one panel for each question.
 
     """
     # Read the actual recorded answers; these are review hints, not pass/fail

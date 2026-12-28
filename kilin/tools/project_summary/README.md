@@ -1,69 +1,81 @@
-# project_summary
+# `project_summary`
 
-This package owns the `project_summary` registered tool: one report on all
-the documents of a project, written from a project template (`scope:
-project`). Where a search-based answer reads the few passages a question
-retrieves, this tool enumerates eligible independent logical documents before the
-configured `MAX_DOCUMENTS` limit. A skipped or failed member makes the
-saved report explicitly partial. It is offered by the
-`templated_project_report` intent of the Literature and Writing Assistant
-project types.
+Writes one report on all the documents of a project from a template and saves
+it in `outputs/`: "Write a project overview", "Make a literature table". A
+search answers from the few passages that fit a question. This tool reads
+something of every document, up to `MAX_DOCUMENTS`, and says which ones it
+could not read. The Literature and the Writing Assistant project types have it,
+as the intent `templated_project_report`.
 
-For "write a project overview", the tool:
+## How it works
 
-1. **Chooses the template**: the project template the question names (by
-   title or complete file name), otherwise the fixed configured template.
-   With `choose` and no named template, the tool uses the only valid project
-   template or asks the user to choose among several. If none is usable,
-   the tool reports the problem; without an interactive callback, the user
-   must name one when several are available. Names that overlap are resolved
-   by their complete boundaries; naming multiple templates is an error.
-   Invalid named or fixed templates are rejected without fallback; cancelled
-   or invalid interactive choices stop the report before reading documents.
-   The GUI receives the shared traced choice event before it waits for
-   an answer. A document-scoped template named in the request or set
-   as the fixed default is rejected; broken project templates are reported,
-   including invalid UTF-8 files.
-2. **Plans the work**: one model call per document and one per written
-   section, with an estimated time (`ESTIMATES`). With `CONFIRMATION`
-   `when_large`, a plan of more than `LARGE_BATCHES` calls asks first; the
-   quick version ("Shorter reading") uses a smaller aggregate group excerpt
-   (`QUICK_DOCUMENT_TOKENS`). Independent anchors beyond `MAX_DOCUMENTS`, in
-   path order, are left out and the plan says so. The saved report
-   also identifies omitted files in a **Coverage** section (up to ten
-   filenames; all omitted paths remain in result metadata).
-3. **Reads each selected document** (the map step, below).
-4. **Writes the report** (the reduce step, below), checks it against the
-   template (`TEMPLATE_VALIDATION`), and saves it to
-   `outputs/<template>_project_report.md`, closed by the numbered list of
-   the logical documents and physical sources. The chat answer is the
-   report; citation `[n]` names an original physical evidence file, with a
-   representative original passage shown as evidence. What the checks still found (sections
-   outside their limits or citing doubtfully, sections that could not be
-   written, documents that could not be read) is saved in the report, in
-   a **Check** list before the documents. In any partial result, a
-   prominent notice immediately below the headline identifies the report
-   as incomplete even before the reader reaches the checks. The metadata
-   reports `status: partial` and `valid: false` when a document failed,
-   a document was omitted, a per-document evidence check is unresolved,
-   or validation found a problem. `uncertain_checks` records every such
-   condition with its document number and reason; the saved **Check**
-   section shows up to ten. The `coverage` counts distinguish indexed,
-   selected, and successfully read documents.
+1. **Template.** The question names it, or it is the one of the setting; see
+   [Choosing the template](#choosing-the-template).
+2. **Documents.** All that stand on their own, in the order of their paths; see
+   [Documents and their files](#documents-and-their-files).
+3. **Plan.** One model call for each document and one for each section that the
+   model writes, with the expected time. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version ("Shorter reading") reads a shorter excerpt of each
+   document (`READING.QUICK_DOCUMENT_TOKENS`). Repairs, condensed notes and
+   repeated calls come on top. The plan says how many documents are left out.
+4. **Notes.** The model reads an excerpt of each document, takes notes for the
+   sections, and says which conditions of the template the document meets. Code
+   checks these answers against the original passages. See
+   [Reading a document](#reading-a-document) and
+   [How the answers on a document are checked](#how-the-answers-on-a-document-are-checked).
+5. **Report.** The model writes the sections about all documents and the
+   headline; code writes the entries and tables with one line per document, and
+   the lists of documents. See [Writing the sections](#writing-the-sections).
+6. **File.** The report is saved, with everything that is missing or doubtful.
+   See [The saved report](#the-saved-report).
 
-### Logical documents and physical sources
+Sections, headline and their repairs follow the
+[instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools).
+Notes, their condensing and the choice of documents do not.
 
-The host resolves one immutable project-wide document view after validating
-its template. Independent current anchors are enumerated in path order.
-Bibliographies (`.bib` and `.bbl`), retained historical versions and accepted
-dependent files do not become independent rows. The remaining anchors are
-not necessarily verified scientific publications. Unindexed or unavailable
-members are disclosed rather than silently represented by their parents.
+## Choosing the template
 
-The settings `target_roles`, `evidence_roles` and `related_evidence` control
-the accepted roles and one-hop relationships. Empty role filters impose no
-additional restriction; an empty relation list reads anchors alone. For
-example, in a project whose accepted vocabulary defines `supplement_to`:
+A project template is a Markdown file in `templates/project_summary/` of the
+project with `scope: project` at its top. How to write one is explained in the
+[guide](templates/README.md) that is installed with the two shipped templates:
+
+- **Project Overview** (`project_overview.md`): scope, themes, methods,
+  findings, gaps, where to start. Scope, themes and methods cover all
+  documents.
+- **Literature Table** (`literature_table.md`): an overview that covers all
+  documents, a table with a row for each study (aim, methods, data, main
+  finding), and a line for each review or other document.
+
+A template has sections written from all documents
+(`## Main Themes (180-260 words)`), and it can have:
+
+- **sections with an entry for each document**: `## Models (per document)` with
+  `When:` (which documents) and `Do:` (what to write for each, with an optional
+  `(max 30 words)`). `(per document, table)` with `Do: | Dataset | Size |`
+  gives a row of a table for each. A template can have 26 of them at most,
+  because each gets a letter;
+- `**Documents:** {documents}`: the number of documents, written by code;
+- `{key_documents}` in the instruction of a section with a limit on items: the
+  model chooses documents, and code writes their titles.
+
+The choice follows the same rules as
+[for one paper](../generate_paper_summary/README.md#choosing-the-template): a
+template that the question names counts before the setting, `choose` takes the
+only usable one or asks, and nothing else is taken in place of one that cannot
+be used. A template for one document is refused here. If both report tools have
+a template of the same name, a request about the whole project settles it;
+otherwise use the path, such as `templates/project_summary/lab notes.md`, in
+backticks or quotes.
+
+## Documents and their files
+
+A document is a source that stands on its own: no bibliography, no old version,
+and no file that is only linked to another one. It need not be a scientific
+paper. The settings for
+[roles and linked files](../../../docs/tool_packages.md#roles-and-linked-files)
+can restrict the documents and add their linked files. For example, if the
+project knows the relation `supplement_to`:
 
 ```json
 {
@@ -74,305 +86,210 @@ example, in a project whose accepted vocabulary defines `supplement_to`:
 }
 ```
 
-Two papers with a shared supplement yield two report rows (`G1`, `G2`) and
-three physical citation IDs (`[1]`, `[2]`, `[3]`). A table value from the
-supplement cites `[3]`, even when the row belongs to `G1`. The source list
-contains the supplement once; each row's membership and reading status is
-reported separately. A shared member is not independent confirmation of
-both papers. The report's numeric citations are allocated to physical paths,
-with anchor IDs first; failed or omitted reads can leave gaps. Unread paths
-never receive evidence records. The compact single-file report format is
-retained when every selected group has just its anchor and was read.
+Two papers that share a supplement are then two documents, `G1` and `G2`, with
+three files, `[1]`, `[2]` and `[3]`. A citation always names a file: a value
+from the supplement cites `[3]`, also in the row of `G1`. The supplement is
+listed once, and what was read of it is reported for each document. It does not
+count as independent confirmation of both papers. If each document has one file
+and all were read, the report needs no `G` numbers.
 
-Group excerpts reserve one fitting opening passage from each member before
-selecting further topical passages. The card, labelled original passages
-and attachments share a single approximate token budget per group. An
-oversized group passage is omitted, never cut. The historical first-passage
-exception remains for single-file excerpts. Shared file preparation is
-reused, but repeated input in different map prompts is still model work.
-Metadata `work` records attempted model and map calls, estimated prompt
-tokens, successful mapped passages and distinct physical passages. Plan
-time estimates use the prepared full and quick excerpts; subsequent
-condensation, repair and backend recovery may add calls.
+The main files get the first numbers. Files that could not be read keep their
+number and are never cited, so the numbers can have gaps.
 
-`coverage.indexed` counts eligible indexed anchors; `eligible_documents`
-includes unindexed anchors. `coverage.read` counts successful maps, not
-fully read manuscripts. `member_coverage` records each selected group's
-indexed, selected and successfully mapped passages, unavailable reasons and
-status (`read`, `omitted`, `failed`, `unavailable`). A `read` member supplied
-an excerpt, not necessarily its entire text. A missing member or one with no
-fitting passage makes the report partial. Failed maps cannot contribute
-citations. Stale views and generation cancellation prevent publication.
+## Reading a document
 
+The excerpt of a document has about `DOCUMENT_TOKENS` tokens, for all its files
+together:
 
-## Project templates
+- its source card (title, aim, methods, findings), if it has one;
+- its first passages (title, abstract). The very first one is always read,
+  however long it is. With several files, one first passage of each file comes
+  before all others, if it fits;
+- the passages that share most words with the template: the names and
+  instructions of its sections and its conditions. They are put into the order
+  of the document: by page in a PDF, by cell in a notebook.
 
-A project template is a report template in `templates/project_summary/`
-(see the tool's `README.md` in that folder and the shared parser) with
-`scope: project` in its front matter. Besides sections written from all
-documents (`## Main Themes (180-260 words)`), it can have:
+A passage that does not fit is left out, and never cut.
 
-- **per-document sections**: `## Models (per document)` with `When:` (which
-  documents) and `Do:` (what to write for each, optionally `(max 30
-  words)`); `(per document, table)` with `Do: | Dataset | Size |` gives a
-  table row per document. Templates support at most 26 per-document
-  sections (lettered A–Z); larger templates are rejected before use;
-- `**Documents:** {documents}`: the number of documents, written by code;
-- `{key_documents}` in a section's instruction: the model picks documents
-  (with an item limit), code writes their titles.
+One model call for each document asks for a note for each section about all
+documents, or `NONE`, and for each condition whether the document meets it
+(`YES`, `NO` or `UNCLEAR`), the words that decide it, and what `Do:` asks for:
+an entry, or one value for each column of the table. If a call fails, the
+document counts as not read, and the others go on.
 
-Two templates and a format guide are shipped and installed in new projects: **Project
-Overview** (`project_overview.md`: scope, themes, methods, findings,
-gaps, where to start; scope, themes and methods cover all documents) and **Literature Table**
-(`literature_table.md`: an overview covering all documents, a table row
-per study with its aim, methods, data and main finding, and a line per
-review or other document).
-Templates for one document belong in `templates/generate_paper_summary/`.
-That tool also lists and checks both report namespaces. A qualified path
-such as `templates/project_summary/project_overview.md` distinguishes
-identical names belonging to different report tools. If a name is shared,
-an explicit report scope can resolve the tie; otherwise KíLín requests a
-qualified path rather than choosing a tool by its order. Enclose complex
-paths in backticks or quotes, for example
-`templates/project_summary/lab notes.v2.md`. Include `.md` when an
-unquoted path is followed by other words; its first complete `.md` suffix
-ends the path. Qualified references match filenames, not title aliases.
-A qualified path in an unrelated plugin's namespace cannot select a
-built-in report template of the same name.
+### How the answers on a document are checked
 
-## Reading the selected documents (the map step)
+The answers are compared with the **original indexed passages** of the files
+that were read (`_facts.py`), without a model. The source card was written by a
+model, so it proves nothing: what is copied from it is checked like everything
+else.
 
-It reads a short excerpt of each document (`_documents.py`), of about
-`DOCUMENT_TOKENS` tokens:
+- **Quotes.** Words that stand in one passage in the same order are always
+  accepted. Case, punctuation and line breaks do not matter; signs, decimals,
+  percentages and inequalities do. An ellipsis in a quote can join passages of
+  one file, but not of two files. If a reply has several quotes for a
+  condition, the first one found in the document is used.
+- **Summaries.** An entry, a value or a quote in other words is accepted
+  sentence by sentence. One passage must have all numbers of the sentence with
+  their units, all its names, at least two thirds of its topic words, and at
+  least half of those of each clause. Another spelling of a unit is the same
+  unit ("1.8 micrometres", "1.8 µm"). Words of the template's own question do
+  not count.
+- **Opposites.** A summary is not accepted if only one of the two has a "not",
+  or if it says "increased" and the passage "reduced".
+- **Additions.** An ending that the passage does not support is replaced by
+  "…": "The mean drift was 2.4 micrometers, indicating a stable system" becomes
+  "The mean drift was 2.4 micrometers…". An ending that restricts the statement
+  ("but only in fixed samples") is never left out: the sentence is then not
+  accepted at all.
+- **Table rows.** A value without support is shown as *not confirmed*, and the
+  **Check** list names its column. If no value of a row is confirmed, the
+  document is **unclear**. `not reported` can stand for a missing value; a
+  repeated column heading is no value.
+- **"No".** That nothing is said does not make a "no", and neither does a
+  general quote. A document says "no" only in an exact quote in which the main
+  action of the condition is negated together with a topic word of the
+  condition. A related activity, a part of the documents ("not trained on
+  labeled data"), one of several alternatives, "not all" and a double negative
+  ("did not fail to train") are not enough. Without such a quote, the document
+  is **not found in the text read**: that is what the model answered, not a
+  statement about the whole document. It is **unclear** if the quote speaks of
+  the condition, or if a file of the document was not read.
+- A missing or invalid answer is **unclear**.
 
-- what the document's source card says (title, aim, methods, findings),
-  when it has one;
-- its opening passages (title, abstract); the first is always read for
-  a single-file document, while grouped excerpts skip openings that
-  do not fit the aggregate budget;
-- the passages that share most words with what the template asks for
-  (its sections' names and instructions, and its per-document conditions
-  and actions), in document order.
+These checks compare words, not meaning. They notice common ways to turn a
+finding around, but not a value that was given to the wrong one of two
+conditions in the same passage.
 
-Logical groups are numbered in anchor path order; physical source numbers
-are distinct identifiers. Notebook passages are
-read by cell number and then by their cell-local line ranges. PDF pages
-are likewise ordered by page number before page-local lines.
+## Writing the sections
 
-One model call per logical group with fitting passages (`_mapping.py`) asks for:
+**Sections about all documents.** The model writes each from the notes of all
+documents, compares and groups them, and cites them as `[n]`. If the notes
+exceed `READING.GROUP_TOKENS`, they are first condensed in groups, with their
+citations. Code then checks the section:
 
-1. a note for each section written from all documents (`notes`
-   sections): what the document contributes to it (for a section about
-   the collection as a whole, what the document is about), or `NONE`;
-2. for each per-document section, whether the document meets its `When:`
-   condition (`YES`, `NO` or `UNCLEAR`), the excerpt's words that decide
-   it, and for a yes the entry its `Do:` asks for; for a table, one
-   `VALUE` line per column, each asked for by its column's name.
+- Its length is within the limits of the template.
+- Every citation names a file that was read. Documents are cited and not named
+  in the text ("Document 4").
+- Every sentence, list item and part between semicolons that states something
+  has its own citation at its end. The citation of the sentence before does not
+  count.
+- At least one telling word of the statement stands in the cited file. Words
+  that most documents have do not count. This finds a wrong number; it does not
+  show that the file says the same.
+- A citation of several files does not tell what is from which file, so it is
+  checked more strictly. If commas or "and" separate several statements, each
+  of them needs a cited file that has all its telling words, its numbers and
+  names such as "Study A", and each cited file has to support one of them.
+  Otherwise each file has to support the whole statement. A summary in other
+  words can therefore stay doubtful although it is right.
+- Numbers, values with units and comparisons such as "p < 0.05" stand in the
+  cited file, with their sign, exponent (`5e-3`) and direction.
+- A sentence that says that documents agree or disagree cites at least two of
+  them in each citation. A file that they share does not count as two.
+- A section marked `all documents` cites every document that was read. A
+  document without a note for this section is given to the model with its title
+  and its other notes.
 
-Code checks the model's output against **original indexed passages**,
-separately from source cards and model-generated notes:
+A section with a problem is written again, at most `REPAIR_ATTEMPTS` times,
+with the problem and with the notes it was written from. (Only when documents
+are named instead of cited, it gets the section alone, which has the numbers.)
+After that, code writes "Document 1 and 4 both…" as "[1] and [4] both…", if all
+these documents exist, and removes brackets that cite nothing. It never changes
+a citation in any other way. What is still wrong stands in the **Check** list.
+If documents have several files, a section with such a problem, other than its
+length, is withheld.
 
-- Every segment of a quoted phrase must occur **in full and in order** in
-  the supplied excerpt and original source. An ellipsis may separate
-  segments from different passages of the same physical file, but a quote
-  may not splice different files or join passage boundaries continuously. A four-word prefix is no
-  longer sufficient. Numerical signs, decimal values, percentages and
-  mathematical inequalities are retained.
-- A proposed `ENTRY` must be found verbatim in an original passage and
-  the excerpt, before its word-limit trimming. Unsupported prose or
-  invented model names become unclear rather than appearing as verified
-  entries. The model is asked to use source wording; legitimate paraphrases
-  may be flagged as unverified.
-- Nonmissing `VALUE` cells must occur verbatim (after whitespace and
-  punctuation normalization) in an original source passage as well as in
-  the excerpt. If any cell is not found, the entire proposed row becomes
-  **unclear** rather than publishing the unsupported values. `not
-  reported` may represent a missing cell; a repeated column heading does
-  not count as a value. Paraphrased but legitimate values may therefore
-  also remain unclear.
-- `CHECK ...: NO` is **not** established by silence or by a general quote.
-  A negative result requires an exact quotation with explicit negation
-  and a topic term overlapping the template's `When:` clause in the
-  *negated clause*. The negation must apply to the condition's main
-  action, not a related activity or a restricted subset. Double negatives
-  ("did not fail to train"), partial quantifiers ("not all"), and limited
-  conditions ("not trained on labeled data") remain **unclear**. For
-  compound ``When:`` conditions, negating one alternative is not enough.
-  This conservative lexical check cannot prove document-wide absence;
-  unfamiliar grammar also remains **unclear**. An unread group member
-  prevents a confirmed negative classification.
-- Missing or invalid answers remain unclear. The model is instructed to
-  copy quotations, entries and table values without inventing or silently
-  normalizing them. Source validation is deterministic. It may trigger
-  the existing bounded section-repair calls, but adds no checking model.
+**Entries and tables for each document.** Written by code from the checked
+answers, never by the model: how many documents meet the condition ("3 of 12
+documents."), which are unclear and why, in which nothing was found, which were
+not read, and then one entry or row for each match. If nothing is confirmed and
+something is unclear or not read, it says "No confirmed matches" and not that
+there are none. If documents have several files, the quote for a condition and
+each value of a table have their own citation.
 
-The report identifies unclear documents and their reasons in each
-per-document section. When no matches are verified but some documents are
-unresolved or unread, the section says "No confirmed matches" rather than
-claiming none exist. Every unresolved check also makes the saved result
-`status: partial`, `valid: false`, with details in the result metadata
-and its **Check** section. Unverified table values are never published
-as confirmed cells. A document whose call fails is reported as not read;
-other documents continue.
+**Headline.** It is checked after each call, and written again at most
+`REPAIR_ATTEMPTS` times. If it is still too long, the shortest one is cut at a
+word, without a final "and" or "of". If not even its first word fits, it stays,
+and the **Check** list says so. Citations are removed from it. If there is no
+headline at all, the title of the template takes its place, and the **Check**
+list says why.
 
-## Writing the report (the reduce step)
+## The saved report
 
-`_reduce.py` writes each section in the template's order:
+The report is saved as `outputs/<template>_project_report.md` and shown in the
+chat. It ends with the numbered list of documents and files. A citation `[n]`
+opens a passage of the file that was read: one with a checked quote or a
+supported summary, if there is one. One passage cannot show all that a long
+document says.
 
-- **Sections from all documents**: one call per section from every
-  document's note for it, citing documents as `[n]`, comparing and
-  grouping them rather than describing them one by one. When the notes
-  exceed `GROUP_TOKENS`, each group is first condensed into short lines of
-  facts that keep their document numbers. The prompt asks for citations
-  such as `[2]` or `[1, 4]` (never "Document 2"), agreements and
-  disagreements between at least two documents, and no claims about what
-  the documents lack unless the notes show it. Code then checks each
-  section: every bracket must cite existing documents (`[n1]` or `[7]` of
-  five does not), documents must not be named in the text ("Document 4"),
-  and a section written from notes must cite at least one document. Each
-  substantive sentence, independent list item and semicolon-separated
-  assertion must also carry its own citation; a citation in a preceding
-  sentence cannot validate an uncited claim. Text following the final
-  citation must not introduce another unsupported assertion. Each
-  citation is additionally checked against **original indexed source
-  passages**, not the mapping model's notes or table entries. Numerical
-  values, value-unit pairs and statistical inequalities must have
-  matching literal anchors in their cited source, including signs,
-  scientific exponents (`5e-3`) and comparison direction. The existing
-  word-overlap check uses the clause preceding each citation and
-  compares distinctive word stems against the original indexed passages,
-  ignoring vocabulary common to most documents. A citation of several
-  documents is **not automatically treated as a list**. Where the prose
-  separates substantive assertions by commas or conjunctions, each part
-  must have an identifiable anchor in a cited source, and each cited
-  document must support at least one part. Source assignments also check
-  the exact signed values, value-unit pairs and comparisons belonging to
-  that part; distinct measurements need not appear in every document.
-  A single indivisible claim cited to multiple sources must be supported
-  by each source independently. The grouped-claim check conservatively
-  requires the substantive wording and numerical anchors to be present
-  in the original text, including short labels such as Study A and Study
-  B. Paraphrased or ambiguous attributions can therefore remain partial.
-  When source support cannot be established, the
-  model is asked to reconsider the citation; it is never silently changed
-  by code. In strict mode, a cited phrase with no recognizable source
-  anchor is flagged even without a better alternative. These checks do
-  not prove semantic entailment; statements can remain unsupported even
-  when some vocabulary overlaps the source. Literal checks identify
-  absent numbers, reversed signs and inequalities, and uncited
-  substantive assertions, but cannot prove scientific correctness. Short nonnumerical
-  fragments may not constitute separate claims. A sentence saying
-  documents agree, disagree, concur or conflict must cite at least
-  two documents in each citation (the shipped Project Overview has no
-  agreements section: notes taken one document at a time cannot show
-  agreement between documents) ("agree on X [1], and on Y [2]" is sent
-  back). A section marked `all documents` in its heading's brackets
-  (`## Scope of the Collection (80-120 words, all documents)`) must cite
-  every document read: one without a note for that section (a paper
-  says nothing of "the scope of the collection") is represented by its
-  title and its other notes, and the repair names those left out. A
-  section with such a problem, or outside its limits, is rewritten up to
-  `REPAIR_ATTEMPTS` times. Then code writes documents still named in the
-  text as citations ("Document 1 and 4 both…" becomes "[1] and [4]
-  both…", only when every number is a document), removes brackets still
-  citing no document, and lists what remains wrong in the report's Check
-  list. In group reports unresolved source attribution after repair withholds
-  that section rather than retaining a misleading physical citation. An
-  agreement needs independent group evidence, and `all documents` coverage
-  cannot be established by a shared supplement alone.
-- **Per-document sections**: assembled by code, never by the model: a
-  count ("3 of 12 documents."), the unclear documents with why and those
-  not read, then one entry or table row per matching logical group. In a
-  group report the condition quotation and every nonmissing table cell
-  have independently verified physical citation IDs.
-- **`{documents}`** and **`{key_documents}`**: the count, and the chosen
-  documents' titles, written by code.
-- **Citation evidence**: the tool's `[n]` citation identifies the entire
-  physical file. The displayed evidence excerpt is selected from an original
-  successfully mapped passage containing a checked positive or negative quotation,
-  where possible, rather than automatically taking only the first page.
-  One excerpt cannot establish every claim about a long document; the
-  report's physical source list retains the complete path.
-  `physical_locations` records its representative page/section, line range
-  and notebook cell. Reduction and repair use only the original passages
-  supplied in successful map calls, not unread passages from that file.
-- **The headline**, when the template asks for one, is checked immediately
-  after each call. The shared headline helper performs at most
-  `REPAIR_ATTEMPTS` targeted rewrites. If the shortest usable headline
-  is still too long, the existing word-boundary fallback is applied
-  without a final "and" or "of". If no whole word fits, the original
-  headline remains and the final Check list reports its length violation.
-  Numbered citations are removed from headlines. The existing publication
-  policy for explicitly partial project reports is unchanged.
+A report is partial when a document failed, was left out or has a file that was
+not read, when an answer on a document is unclear or not confirmed, or when a
+check failed. It is saved all the same:
 
-## Defaults (`defaults.json`)
+- A notice below the headline says that it is incomplete.
+- A **Check** list before the documents names sections outside their limits or
+  with doubtful citations, sections that could not be written, documents that
+  could not be read, and up to ten unclear answers.
+- A **Coverage** section names up to ten documents that were left out. If a
+  document has several files, or one could not be read, it also says how much
+  was read of each file.
+- The result has `status: partial` and `valid: false`, and all details:
+  `uncertain_checks` with document and reason, all paths that were left out,
+  and `member_coverage`, which tells for each file whether it was `read`,
+  `omitted`, `failed` or `unavailable`. A file that is `read` gave a part of
+  the excerpt, not its whole text. `coverage.read` counts documents in the same
+  sense. `physical_locations` has the place of each passage shown, and `work`
+  has the number of model calls and the estimated tokens of their prompts.
 
-### `SETTINGS`
-
-Project-type intent settings (the `tool` object) override these packaged
-defaults. Saved project-specific overrides take precedence for exposed
-settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
-
-- `TEMPLATE` (default `"choose"`): the project template's file name
-  without `.md`, or `choose` to use the only valid template or ask for a
-  choice when the question names none. An explicit name in the question
-  takes precedence over this setting.
-- `DOCUMENT_TOKENS` (default `2500`): approximate aggregate excerpt
-  tokens per logical group (300-16000).
-- `MAX_DOCUMENTS` (default `200`): most independent anchors (1-2000).
-- `TARGET_ROLES` (default `[]`): allowed accepted anchor roles.
-- `EVIDENCE_ROLES` (default `[]`): allowed accepted supporting roles.
-- `RELATED_EVIDENCE` (default `[]`): accepted evidence relation IDs to
-  expand. Empty lists preserve anchor-only reading unless an explicit
-  role filter or relationship is configured.
-- `REPAIR_ATTEMPTS` (default `2`): rewrites per nonconforming headline
-  or section outside its limits or with a citation problem (0-4).
-- `CONFIRMATION` (default `"when_large"`): `always`, `when_large` or
-  `never`.
-- `LARGE_BATCHES` (default `10`): with `when_large`, plans with more model
-  calls than this ask first (0-1000).
-
-### `READING`
-
-- `QUICK_DOCUMENT_TOKENS` (default `600`): aggregate group excerpt tokens
-  in the quick version (100-16000).
-- `GROUP_TOKENS` (default `6000`): most tokens of notes written from in
-  one call; more are condensed in groups first (1000-64000).
-
-### `TEMPLATE_VALIDATION`
-
-- `LIMIT_TOLERANCE` (default `0.1`): fraction by which word limits may be
-  missed either way (0-1).
-- `MIN_TOTAL_WORDS` (default `50`): smallest `max_words` a template may
-  set.
-
-### `ESTIMATES`
-
-Planning assumptions for the time shown in the plan, not limits.
-
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`) and
-  `REPLY_TOKENS_PER_SECOND` (default `25.0`): model speeds.
-- `CALL_SECONDS` (default `1.0`): fixed time per call.
-- `MAP_PROMPT_TOKENS` (default `300`) and `MAP_REPLY_TOKENS` (default
-  `250`): a document call's instructions and reply.
-- `SECTION_PROMPT_TOKENS` (default `300`) and `SECTION_REPLY_TOKENS`
-  (default `400`): a section call's instructions and reply.
-
-### `MODEL_CALLS`
-
-- `THINKING` (default `"off"`): `inherit`, `on` or `off` for the tool's
-  model calls.
+An existing file is
+[never overwritten](../../../docs/tool_packages.md#generated-output-safety). If
+the sources change during the run, or the user stops it, nothing is saved.
 
 ## Limits
 
-A document is read through a bounded excerpt, so some relevant facts
-may never be provided to the model. The verification step checks source
-wording, table values, numerical assertions, comparisons and citation
-anchors deterministically. It cannot prove that a paraphrase is true, that
-all relevant passages were read, or that a quoted fact supports the model's
-broader interpretation. In particular, a valid source quotation may be
-about a different experiment or data subset. `valid: true` therefore means
-**the automated structural, coverage and source-anchoring checks passed**,
-not that the scientific content has been independently established.
-Unresolved source evidence remains visible in a partial report. Researchers
-must check substantive conclusions against their original cited documents.
+A document is read in an excerpt, so relevant facts can be missing. The checks
+compare words, values and citations. They cannot show that a summary is right,
+that all relevant passages were read, or that a quote supports a wider
+conclusion: it can be about another experiment. So `valid: true` means that
+**the automatic checks of structure, coverage and sources passed**, and not
+that the content is right. Read the cited documents before you rely on a
+statement or a value.
+
+## Settings
+
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `TEMPLATE` | `choose` | a name, `choose` | File name of the template without `.md`, for a question that names none. `choose` takes the only one or asks. |
+| `DOCUMENT_TOKENS` | 2500 | 300–16000 | Estimated tokens that are read of a document, with all its files. |
+| `MAX_DOCUMENTS` | 200 | 1–2000 | Most documents. Later ones, in the order of their paths, are left out. |
+| `REPAIR_ATTEMPTS` | 2 | 0–4 | Most repairs of the headline and of each section. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 10 | 0–1000 | With `when_large`, plans with more model calls than this ask first. |
+| `TARGET_ROLES` | none | roles | Roles that a document may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to it may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too; an empty list reads only the document. |
+
+## Internal values
+
+Only the tool uses these values; a project cannot change them.
+
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `READING.QUICK_DOCUMENT_TOKENS` | 600 | 100–16000 | The same as `DOCUMENT_TOKENS`, for the quick version. |
+| `READING.GROUP_TOKENS` | 6000 | 1000–64000 | Most tokens of notes in one call; more are condensed first. |
+| `TEMPLATE_VALIDATION.LIMIT_TOLERANCE` | 0.1 | 0–1 | Share by which a limit on words may be missed. |
+| `TEMPLATE_VALIDATION.MIN_TOTAL_WORDS` | 50 | 1–100000 | Smallest `max_words` that a template may have. |
+| `ESTIMATES.MAP_PROMPT_TOKENS` | 300 | 0–100000 | Expected tokens of the instructions for a document. |
+| `ESTIMATES.MAP_REPLY_TOKENS` | 250 | 1–131072 | Expected tokens of the reply on a document. |
+| `ESTIMATES.SECTION_PROMPT_TOKENS` | 300 | 0–100000 | Expected tokens of the instructions for a section. |
+| `ESTIMATES.SECTION_REPLY_TOKENS` | 400 | 1–131072 | Expected tokens of a section. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy). It applies to all calls of this tool, also to those that write the report. |
+
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

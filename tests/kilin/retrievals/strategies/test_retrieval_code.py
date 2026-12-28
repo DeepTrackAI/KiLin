@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph
 from kilin.retrievals.strategies import retrieval_code as rc
@@ -310,6 +311,52 @@ class TestCodeSearch(unittest.TestCase):
             g, [chunk("one", symbol="run")], "pkg.run"
         )
         self.assertEqual(result[0].distance, 0)
+
+    def test_equally_near_names_do_not_depend_on_their_order(self) -> None:
+        """A function named like its file gets the same entity and rank.
+
+        Distances are collected from sets, so their order can differ from
+        one Python process to the next.
+
+        """
+        path = Path("m/smooth.m")
+        names = ("m.smooth", "m.smooth.smooth", "m.trim", "m.trim.trim")
+        source_graph = CodeGraph(entities=tuple(
+            CodeEntity(name, "matlab_function", path.with_name(
+                name.split(".")[1] + ".m"
+            ))
+            for name in names
+        ), relations=())
+        chunks = [
+            chunk("b", path="m/smooth.m", symbol="smooth"),
+            chunk("a", path="m/trim.m", symbol="trim"),
+        ]
+        for order in (names, names[::-1], names[1:] + names[:1]):
+            with self.subTest(order=order), patch.object(
+                rc, "_graph_distances", return_value=dict.fromkeys(order, 0)
+            ):
+                found = rc.code_search(
+                    source_graph, chunks, "Compare smooth and trim."
+                )
+                self.assertEqual(
+                    [(r.chunk.identifier, r.entity) for r in found],
+                    [("a", "m.trim.trim"), ("b", "m.smooth.smooth")],
+                )
+
+    def test_equally_specific_names_are_taken_alphabetically(self) -> None:
+        """Names of the same distance and depth have a fixed order, too.
+
+        """
+        names = ("b.run", "a.run")
+        source_graph = graph(*names)
+        for order in (names, names[::-1]):
+            with self.subTest(order=order), patch.object(
+                rc, "_graph_distances", return_value=dict.fromkeys(order, 0)
+            ):
+                found = rc.code_search(
+                    source_graph, [chunk("one", symbol="run")], "run"
+                )
+                self.assertEqual([r.entity for r in found], ["a.run"])
 
 
 if __name__ == "__main__":

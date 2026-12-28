@@ -1,36 +1,42 @@
 """Expose the registered ``paper_overview`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool summarizes one paper in the chat.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **The right paper**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    When it is not clear which paper is meant, the user chooses.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``OverviewSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``source_policies``
+
+    Which files the settings let the tool read.
+
+- ``run``
+
+    Answer one question.
+
+- ``overview_prompt``
+
+    The prompts that summarize a paper from its passages.
 
 Examples
 --------
 >>> from kilin.tools.paper_overview import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"max_tokens": 4000}, "example").max_tokens
+4000
 
 """
 
@@ -61,6 +67,6 @@ PLUGIN = Tool(
     parse_settings=parse_settings,
     source_policies=source_policies,
     run=run,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

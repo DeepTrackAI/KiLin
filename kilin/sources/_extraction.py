@@ -27,6 +27,7 @@ Module Structure
   passage against its source coordinates.
 - ``_encode_passage_metadata`` and ``_decode_passage_metadata``: the
   tool-result transport boundary.
+- ``_readable_signs``: the signs that a PDF does not name, in readable text.
 
 Examples
 --------
@@ -44,6 +45,7 @@ import math
 import re
 from pathlib import Path
 from typing import Literal
+import unicodedata
 
 __all__ = []
 
@@ -51,12 +53,15 @@ OcrMode = Literal["off", "auto", "force"]
 OCR_MODES = ("off", "auto", "force")
 _OCR_UNAVAILABLE_PREFIX = "OCR unavailable: "
 _PAGE_FAILURE_PREFIX = re.compile(r"^OCR failed on page [1-9][0-9]*: ")
-# Earlier extractions did not label initialization failures separately.
-_LEGACY_RUNTIME_ERRORS = (
-    "No module named ", "import of ", "No package metadata was found for ",
-    "Local OCR model missing:", "Local OCR model checksum mismatch:",
-    "Local OCR recognition dictionary is missing.",
+# A character of a PDF for which KíLín has no sign: "(cid:31)", or one that
+# Unicode leaves to private use.
+_UNMAPPED_GLYPH = re.compile("\\(cid:\\d+\\)|[\ue000-\uf8ff]")
+# In front of a number it can be a minus or "<".
+_LOST_SIGN = re.compile(
+    rf"(?:{_UNMAPPED_GLYPH.pattern})+(?=[^\S\n]*[.,]?\d)"
 )
+# TeX prints "≠" as a stroke and then "=" in the same place.
+_CROSSED_OUT = re.compile("\u0338([^\\w\\s()\\[\\]{}.,;:])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +130,29 @@ class PdfPageExtraction:
             or not 0 <= self.confidence <= 1
         ):
             raise ValueError("Invalid OCR recognition confidence.")
+
+
+def _readable_signs(text: str) -> str:
+    """Write the signs that a PDF does not name so that they can be read.
+
+    Parameters
+    ----------
+    text: str
+        Text of a PDF, as ``pdfminer.six`` returns it.
+
+    Returns
+    -------
+    str
+        The text without characters that nobody knows. In front of a number,
+        "□" tells that a sign is missing: "r = □0.39". A sign that is crossed
+        out is one character, such as "≠".
+
+    """
+
+    text = _CROSSED_OUT.sub(
+        lambda match: unicodedata.normalize("NFC", f"{match[1]}\u0338"), text,
+    )
+    return _UNMAPPED_GLYPH.sub("", _LOST_SIGN.sub("□", text))
 
 
 def _page_from_data(data: object) -> PdfPageExtraction:
@@ -211,24 +239,11 @@ def _classify_page_diagnostic(
 
     cause = _PAGE_FAILURE_PREFIX.sub("", message, count=1)
     if cause.startswith(_OCR_UNAVAILABLE_PREFIX):
-        cause = cause[len(_OCR_UNAVAILABLE_PREFIX):]
-        # Merge a known installation failure with matching legacy records.
-        stage, _, reason = cause.partition(": ")
-        if stage in ("PDF renderer", "Recognition engine") and (
-            reason.startswith(_LEGACY_RUNTIME_ERRORS)
-            or (reason.startswith("RapidOCR ")
-                and reason.endswith(" is required."))
-        ):
-            cause = reason
-        return "environment", "error", cause
-    if _PAGE_FAILURE_PREFIX.match(message) and (
-        cause.startswith(_LEGACY_RUNTIME_ERRORS)
-        or (cause.startswith("RapidOCR ") and cause.endswith(" is required."))
-    ):
-        return "environment", "error", cause
+        return ("environment", "error",
+                cause.removeprefix(_OCR_UNAVAILABLE_PREFIX))
     if message == "OCR recognized no text.":
         return "page", "info" if document_has_text else "warning", message
-    if _PAGE_FAILURE_PREFIX.match(message):
+    if cause != message:
         return "page", "error", cause
     return "page", "warning", message
 

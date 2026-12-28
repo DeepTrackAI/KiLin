@@ -1,36 +1,43 @@
 """Expose the registered ``find_fact`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool finds a fact, or a complete list, in one document or in all of them.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Complete or quick**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    Every passage is read. The user can choose a quick answer from the most
+    relevant ones instead.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``FactSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``source_policies``
+
+    Which files the settings let the tool read.
+
+- ``run``
+
+    Answer one question.
+
+- ``fact_prompt``
+
+    The prompts that answer from notes or passages.
 
 Examples
 --------
 >>> from kilin.tools.find_fact import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"extra_searches": 0}, "example").extra_searches
+0
 
 """
 
@@ -41,6 +48,7 @@ from .tool import (
     fact_prompt,
     parse_settings,
     run,
+    source_policies,
 )
 
 __all__ = [
@@ -49,6 +57,7 @@ __all__ = [
     "fact_prompt",
     "parse_settings",
     "run",
+    "source_policies",
 ]
 
 
@@ -57,7 +66,8 @@ PLUGIN = Tool(
     summary="Find a specific fact in one paper or every paper by reading "
     "every passage; the user can choose a quick answer instead.",
     parse_settings=parse_settings,
+    source_policies=source_policies,
     run=run,
-    version="0.2.0",
+    version="0.3.0",
     api_version=1,
 )

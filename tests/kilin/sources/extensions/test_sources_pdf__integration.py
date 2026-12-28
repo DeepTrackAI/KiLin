@@ -1,7 +1,7 @@
 """Integration tests for committed PDF source fixtures.
 
 The two-page synthetic PDF tests text extraction and page provenance.
-A scientific-paper fixture tests a historical text-spacing regression.
+A scientific paper tests the spaces between letters and words.
 
 """
 
@@ -82,8 +82,8 @@ class TestPdfIntegration(unittest.TestCase):
             [unit.section for unit in units], ["Page 1", "Page 2"]
         )
 
-    def test_scientific_pdf_spacing_regression(self) -> None:
-        """Check the historical DIVA spacing issue using a committed PDF."""
+    def test_words_of_a_scientific_pdf_keep_their_letters(self) -> None:
+        """Letters set close together or apart still make one word."""
 
         relative = Path("papers/patil25deep.pdf")
         file = sources_pdf.read_source_file(

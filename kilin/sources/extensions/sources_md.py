@@ -27,9 +27,6 @@ Module Structure
 
     The ATX headings outside code fences, with their level.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -40,14 +37,10 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from typing import Final
 
-from kilin.sources.sources import (
-    SourceFile,
-    SourceUnit,
-    _source_unit,
-)
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = [
     "extract_source_units",
@@ -55,8 +48,35 @@ __all__ = [
 ]
 
 MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+# Hashes that close a heading stand after a space, unlike the one of "C#".
+_CLOSING_HASHES = re.compile(r"(?:^|\s+)#+$")
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+# Word files and web pages become Markdown text: the blank line between two
+# blocks, the mark between two cells of a table row, and how a line begins that
+# would start a heading or a code fence.
+_BLOCK_SEPARATOR: Final[str] = "\n\n"
+_CELL_SEPARATOR: Final[str] = " | "
+_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
+
+
+def _plain_line(line: str) -> str:
+    """Escape a line of text that would start a heading or a code fence.
+
+    Parameters
+    ----------
+    line: str
+        One line of a paragraph or a table.
+
+    Returns
+    -------
+    str
+        The line, with a backslash in front if it begins with ``#`` or a
+        fence.
+
+    """
+
+    return f"\\{line}" if _MARKUP.match(line) else line
 
 
 def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
@@ -76,8 +96,9 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
     -----
     Fences may be indented by up to three spaces. A closing fence must use
     the opening character at least as many times, with only trailing spaces.
-    Backtick fence info strings cannot contain backticks. Heading detection
-    otherwise keeps the existing lightweight ATX syntax.
+    Backtick fence info strings cannot contain backticks. A heading is one
+    to six hashes at the start of a line, a space and a title. More hashes
+    can close it after another space; they do not belong to the title.
 
     """
 
@@ -104,7 +125,7 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, str]]:
 
         match = MARKDOWN_HEADING.match(line)
         if match is not None:
-            title = match.group(2).strip().rstrip("#").rstrip()
+            title = _CLOSING_HASHES.sub("", match.group(2)).strip()
             headings.append((line_number, title))
 
     return headings
@@ -133,57 +154,6 @@ def markdown_headings(lines: list[str]) -> list[tuple[int, int, str]]:
     ]
 
 
-def _markdown_units(path: Path, lines: list[str]) -> list[SourceUnit]:
-    """Identify Markdown preamble and heading sections.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative source path.
-    lines: list[str]
-        Source lines with their endings.
-
-    Returns
-    -------
-    list[SourceUnit]
-        Markdown units.
-
-    """
-
-    headings = _markdown_headings(lines)
-
-    units: list[SourceUnit] = []
-    first_heading = headings[0][0] if headings else len(lines) + 1
-    preamble = _source_unit(
-        path,
-        lines,
-        1,
-        first_heading - 1,
-        kind="markdown_preamble",
-    )
-    if preamble is not None:
-        units.append(preamble)
-
-    for index, (start_line, title) in enumerate(headings):
-        end_line = (
-            headings[index + 1][0] - 1
-            if index + 1 < len(headings)
-            else len(lines)
-        )
-        section = _source_unit(
-            path,
-            lines,
-            start_line,
-            end_line,
-            kind="markdown_section",
-            section=title,
-        )
-        if section is not None:
-            units.append(section)
-
-    return units
-
-
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """Return natural units from one Markdown source file.
 
@@ -200,7 +170,7 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """
 
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
-
-    return _markdown_units(source_file.path, lines)
+    return _marked_units(source_file.path, lines, [
+        (line, {"kind": "markdown_section", "section": title})
+        for line, title in _markdown_headings(lines)
+    ], {"kind": "markdown_preamble"})

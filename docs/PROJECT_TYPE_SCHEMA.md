@@ -1,7 +1,8 @@
 # Project-type JSON schema (version 2)
 
-The authoritative [versioning policy](versioning.md) governs release numbers,
-compatibility generations, and changelog maintenance.
+For authors of project types: every field of the JSON file, its values, and what
+holds without it. The [versioning policy](versioning.md) tells when the
+generation of this schema is raised.
 
 ## Identity and compatibility
 
@@ -25,6 +26,36 @@ The runtime parser, not a second schema implementation, is authoritative:
 see [project_type.py](../kilin/project_type.py). Schema generation is
 independent of the Python tool API and the application version.
 
+## What a definition consists of
+
+```text
+literature.json                  the file name is the ID of the type
+│
+├─ which type it is              schema_version, version, display_name,
+│                                description
+├─ which files it reads          extensions, max_file_bytes,
+│                                source_organization
+├─ how they are indexed          capabilities, retrieval_instruction
+├─ what every answer is told     system_prompt, conditional_prompts,
+│                                answer_guidance, conditional_answer_guidance
+├─ what counts from earlier      history, conversation_memory
+├─ how a new project starts      generation
+├─ what an empty chat shows      welcome_prompts, welcome_templates,
+│                                suggestions, suggestion_templates
+└─ intents                       one for each kind of question
+   ├─ question_answering         answers with the project's documents
+   │  ├─ when it is chosen       description, shortcuts, cues, requires,
+   │  │                          needs_text; default_intent if none fits
+   │  ├─ what it reads           retrieval, history, memory
+   │  └─ what it is told         system_prompt, answer_guidance, thinking …
+   └─ reference_check            leaves the answer to a tool
+      ├─ when it is chosen       the same fields
+      └─ tool                    its name, and settings that differ
+```
+
+An intent inherits what it does not set. The tables below have every field
+with its accepted values and defaults.
+
 ## Required project-wide fields
 
 | Field | Accepted value |
@@ -37,12 +68,22 @@ independent of the Python tool API and the application version.
 | `max_file_bytes` | Positive integer size limit per source file. |
 | `retrieval_instruction` | Nonblank task description for embedding queries. |
 | `system_prompt` | Nonblank shared answer instructions. |
+| `conditional_prompts` | Optional object of named system conditions (see below); absent means no project-wide conditions. |
+| `conditional_answer_guidance` | Optional object of project-owned final-answer conditions (see below). |
 | `history.exclude_disliked_answers` | Required boolean, excludes disliked answers from context without deleting history. |
 | `conversation_memory` | Object with all five fields below, even when disabled. |
 | `intents` | Nonempty object mapping intent IDs to their definitions, in routing order. |
 
 `history.recent_turns` is optional (integer 0–100; defaults to
 `PROJECT_TYPES.DEFAULT_RECENT_TURNS` in `kilin_defaults.json`, currently 2).
+`history.compact_context` is an optional object with two optional keys:
+`enabled` (boolean, default true) and `max_tokens` (integer 0–4096,
+default 512). Missing fields inherit the corresponding packaged defaults.
+Zero disables excerpts. The budget limits additional direct-answer prompt
+tokens including provenance overhead; it does not replace full history,
+memory or documentary evidence. The upper bound limits optional prompt
+growth; the model context window may impose a tighter limit.
+
 Conversation memory is distinct from recent or related turns and source
 retrieval. The memory object accepts exactly:
 
@@ -53,10 +94,6 @@ retrieval. The memory object accepts exactly:
 | `answers` | `none`, `selected`, or `all`. |
 | `max_hits` | Integer 1–20; maximum distinct retrieved conversation turns, each with up to two eligible messages within `max_tokens`. |
 | `max_tokens` | Integer 128–20000. |
-
-Generation 2 (beta 3) counts conversation turns rather than individual
-messages for `max_hits`. A generation-1 definition must be deliberately
-reviewed and updated before use; it is not silently reinterpreted.
 
 ## Optional project-wide fields
 
@@ -88,8 +125,7 @@ capture the accepted vocabulary and exact type identity in the
 [semantic source manifest](source_manifest.md); later changes to installed
 defaults require explicit adoption. Deterministic discovery executes under
 accepted settings. [Source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
-resolve accepted declarations without I/O; ranking integration remains
-subsequent work.
+resolve accepted declarations for each search.
 
 If the object is omitted, the neutral default is the single role
 `unassigned`, the two generic relations, and no automatic rules. If supplied,
@@ -162,15 +198,32 @@ Every intent requires a nonblank `description` for the router. An ordinary
 (non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
 own answer, so that prompt may be omitted for tool-backed intents.
 
+Use the project system prompt for the enduring role and boundaries; use
+the intent system prompt for the task objective and method. Neither should
+assume that evidence is supplied. Answer guidance should primarily describe
+presentation, organization and length; it need not repeat behavioral rules.
+Intent guidance (including empty text) takes precedence over caller guidance,
+which in turn takes precedence over the project default if supplied.
+
+KíLín assigns citation numbers to the citable evidence of each answer.
+Use conditional instructions for citation behavior instead of asking for
+citations or showing "[1]"-style examples in an unconditional
+`system_prompt` or `answer_guidance`. Those layers also reach answers
+without evidence, where smaller models may invent numbers. The technical
+citation mapping and validation remain core-owned.
+
 | Field | Accepted values and defaults |
 | --- | --- |
 | `description` | Required nonblank text describing when to select this intent. |
 | `system_prompt` | Instruction added to shared prompt; required for ordinary intents, optional text for a tool. |
+| `conditional_prompts` | Optional object; each named value overrides the project-wide value. Omitted names inherit. |
+| `conditional_answer_guidance` | Optional object; each named value overrides the project-wide final-answer guidance. Omitted names inherit. |
 | `answer_guidance` | Text or null, defaults to null (inherit). |
 | `history.policy` | `none`, `recent`, or `relevant` (default). |
 | `shortcuts` | List of regular expressions matching entire questions; skips model routing. |
-| `cues` | List of patterns searched in a question after history routing. |
+| `cues` | List of patterns searched in a question after history routing. A matching shortcut or cue also keeps the intent for questions that KíLín would answer [from the chat itself](about_the_chat.md#questions-about-the-chat), such as "What did we decide about the budget?" in minutes of meetings. |
 | `requires` | List of patterns, at least one of which a question must match for this route to stand. |
+| `needs_text` | List of patterns that name the [texts this intent works on](#intents-that-work-on-a-text). |
 | `thinking` | Boolean or null (default null, inherit); tools require null or omission. |
 | `memory.indexing` | `automatic` (default), `explicit`, or `never`. |
 | `memory.read` | Boolean, defaults to true. |
@@ -180,6 +233,144 @@ own answer, so that prompt may be omitted for tool-backed intents.
 Patterns are compiled case-insensitively. Missing pattern lists are empty.
 Write distinguishing descriptions and narrowly scoped patterns; do not make
 all intents match the same broad question.
+
+### Intents that work on a text
+
+Some intents only rework what the user supplied: `writing` does not search the
+documents. Without a text, such an intent has nothing to go by, and a model
+invents something. `needs_text` lists what these texts are called in the
+subject of the project type, and the requests for a new one:
+
+```text
+{
+  "needs_text": [
+    "\\b(?:titles?|abstracts?|introductions?|paragraphs?)\\b",
+    "\\b(?:draft|write|compose|suggest)\\b"
+  ]
+}
+```
+
+If a request matches one of the patterns and there is no text, the default
+intent of the project type answers it instead. KíLín decides whether there is
+one, in the same way for every project type:
+
+- **in the message:** a quotation, words behind a colon, a further sentence or
+  line;
+- **in the conversation:** the request points back ("make it shorter", "the last
+  sentence"), or an earlier turn is about the part that it names ("shorten the
+  introduction"). Only turns count whose message brought a text, or which this
+  intent or the default intent answered.
+
+Statements ("We use the 532 nm laser."), questions and lasting wishes are no
+requests; the router's choice stands for them, and in every doubtful case. No
+model is called for this rule, and the router does not see it. Choose a default
+intent that searches the documents, and give this field to other intents only.
+
+### Conditional instructions
+
+The optional `conditional_prompts` object can appear at the project-type
+root and in individual intents. It contains only the following names, in
+their deterministic composition order:
+
+| Condition | When active |
+| --- | --- |
+| `evidence_available` | At least one physical source provides citable material to this call. |
+| `evidence_unavailable` | No physical source provides citable material to this call. |
+| `multiple_sources` | More than one distinct physical source provides citable material (not passages, logical groups or past turns). |
+| `incomplete_coverage` | Original-document coverage is incomplete or cannot be established; indexed text alone cannot establish complete extraction. |
+
+Each value is `true` (use KíLín's default text), `false` (disable the
+condition), or nonblank text (replace the default). An omitted intent
+name inherits the project-wide setting. An omitted project-wide name
+has no conditional instruction. Unknown names, null, empty text and other
+types are rejected. The keys are not expressions or executable code.
+
+For example, this fragment belongs at the root of a complete type:
+
+```text
+{
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": "Explain agreements and disagreements with citations.",
+    "incomplete_coverage": true
+  }
+}
+```
+
+The framework default text in `kilin/_instructions.py` has the following
+purposes:
+
+- `evidence_available`: cite project-supported claims immediately after
+  the statements they support, using current evidence numbers only;
+  distinguish documented findings from reasoning.
+- `evidence_unavailable`: explicitly state the lack of citable project
+  evidence to the model, prohibit fabricated citations and project
+  attribution, and allow identified general knowledge, reasoning or
+  speculation only within the project and intent's role.
+- `multiple_sources`: attribute source-specific claims to their respective
+  sources and cite each side of a comparison separately.
+- `incomplete_coverage`: distinguish information not found in examined
+  material from absence in original documents; indexed text may be incomplete.
+
+A source-free intent can set these four names to `false`; it can also
+override only one name without affecting the others. With
+`evidence_available` off in both maps, an answer without citations stays as
+it is; otherwise KíLín adds the
+[missing citations](answering_pipeline.md#missing-citations). All six bundled
+types enable the four conditions, except for explicit opt-outs in
+small talk and dedicated source-free editing intents. Writing's
+`grounded_writing` intent replaces the citation-placement text so that
+citations appear in separate evidence notes, not in the copyable
+manuscript draft. It turns the multi-source text off: the numbers in the
+notes already identify each source. These are ordinary editable intent
+overrides; all other conditions inherit the project settings.
+
+Grounded brainstorming may use identified general scientific knowledge
+and provisional scientific reasoning even when no relevant project
+evidence reaches the answer. Creative brainstorming can explore even
+more freely. Their factual research and verification intents still
+require documentary support. The no-evidence condition does not grant
+permission to invent facts or override role-specific restrictions in
+Literature, Reviewing, Code or Writing.
+
+A type without the field has no conditions. The conditions add
+no model requests. System conditions operate only for direct answers and
+tools that supply call-local evidence facts (see [answering pipeline](answering_pipeline.md#effective-behavioral-instructions)).
+
+### Conditional answer guidance
+
+The optional `conditional_answer_guidance` object accepts the same condition
+names as `conditional_prompts`, but is an independent instruction channel.
+Values must be nonblank text or `false`; there is no framework text default
+and `true` is invalid. An omitted project-wide name contributes nothing.
+An omitted intent name inherits the matching project setting, while false
+explicitly disables it. Local saved overrides and Restore defaults work as
+for other project settings.
+
+For example, this fragment belongs at the root of a complete type:
+
+```text
+{
+  "conditional_answer_guidance": {
+    "evidence_available": "Cite the supporting passage after each claim.",
+    "evidence_unavailable": "Identify the absence of project evidence."
+  }
+}
+```
+
+The ordinary answering path resolves this text from the same call-local
+evidence facts as system conditions, but supplies it near the final
+request, separately from the system prompt and ordinary answer guidance.
+The two maps are editable independently; when customizing citation
+behavior, review both to avoid conflicting guidance. Each bundled type
+declares its text in its JSON definition; source-free opt-outs explicitly
+disable both maps. Grounded writing uses guidance for separate Evidence
+notes. When an intent replaces the citation text, show the notation, for
+example "[1]", in its `evidence_available` guidance. That text is sent only
+with evidence, and without the notation a model may name its sources in
+words instead of citing them. Tools use the system conditions and the ordinary
+guidance; this field does not reach their prompts.
 
 ### Retrieval object
 
@@ -216,14 +407,18 @@ comparison semantics. Both arrays must refer to the enclosing type's
 relation vocabulary; unknown IDs, duplicates and non-array values are errors.
 Tool-backed intents must omit both fields, even if empty; their policies are
 tool-owned. `reference_check` and `suggest_reference` declare role and
-relation settings in their `tool` objects. The registered tool validates
+relation settings in their `tool` objects, and `find_fact` its relations.
+The registered tool validates
 identifier syntax and its optional policy callback is validated against
 the type vocabulary; project overrides additionally use the accepted
 manifest vocabulary. Ordinary intents may retain declarations when retrieval is
 `none`, but no retrieval is enabled by these fields. Literature, writing and
-reviewing ordinary search intents declare `supplement_to` for evidence and
-`bibliography_for` for lookup. Other intents default to empty arrays. These
-are validated configuration; ordinary search now expands the allowed
+reviewing ordinary search intents declare `supplement_to` and the generic
+`attached_to` for evidence, and `bibliography_for` for lookup. The search
+intents of the other bundled types declare `attached_to`, their only
+dependency. A dependent file is not an independent candidate, so without its
+relation it is searched only when the question names it. Other intents default
+to empty arrays. Ordinary search expands the allowed
 one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its
 selected supplement, but `related_lookup: ["bibliography_for"]` does not
@@ -268,7 +463,10 @@ are still necessary project-wide fields even for a deterministic tool.
   "retrieval_instruction": "Find relevant notes.",
   "system_prompt": "Describe the selected project files.",
   "capabilities": {"code_graph": false},
-  "history": {"exclude_disliked_answers": true},
+  "history": {
+    "exclude_disliked_answers": true,
+    "compact_context": {"enabled": true, "max_tokens": 512}
+  },
   "conversation_memory": {
     "enabled": false,
     "questions": "all",

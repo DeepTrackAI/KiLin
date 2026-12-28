@@ -251,7 +251,7 @@ class _ReferencePreviewCache:
 
         Parameters
         ----------
-        key: tuple
+        key: tuple[pathlib.Path, pathlib.Path, bool, bool]
             Source root, relative file path, reading mode and cell mode.
 
         """
@@ -280,7 +280,7 @@ class _ReferencePreviewCache:
         notebook_cells: bool, optional
             Use the notebook adapter's physical code/Markdown cells instead
             of retaining raw JSON. Defaults to False.
-        reader: callable, optional
+        reader: Callable[..., list[SourceFile]], optional
             Selected-file reader. Defaults to the original source reader;
             tests can count calls without an actual document parser.
 
@@ -291,9 +291,11 @@ class _ReferencePreviewCache:
 
         Raises
         ------
-        OSError, ValueError
-            If the source is missing, unsafe, invalid, or changes during
-            extraction. The preview then displays the saved passage.
+        OSError
+            If the source is missing or cannot be read.
+        ValueError
+            If it is unsafe or invalid, or changes during extraction. The
+            preview then displays the saved passage, as for a missing one.
 
         Notes
         -----
@@ -380,7 +382,7 @@ def _preview_saved_evidence(
         Captured workspace, never a path supplied by a citation request.
     evidence: Evidence
         Exact saved evidence selected by conversation and citation identity.
-    reader: callable, optional
+    reader: Callable[..., list[SourceFile]], optional
         Original source reader. Defaults to ``read_repository_files``.
 
     Returns
@@ -722,7 +724,7 @@ class _PreviewTurns:
 
         Returns
         -------
-        tuple
+        tuple[str, tuple[Evidence, ...]]
             Turn UUID and immutable evidence records. The record's answer,
             question, parameters, and trace are not retained. Populate the
             derived GUI location for both engine and saved-file turns.

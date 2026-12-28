@@ -38,14 +38,16 @@ import shutil
 from typing import Final
 from uuid import uuid4
 
+from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_write_text
 from kilin.plugins._discovery import (
-    _check_package, _package_digest, _unique_pairs,
+    _check_package, _package_digest,
 )
 from kilin.plugins._lifecycle import (
-    PluginManagementError, _directory, _gate, _linked, _try_lock,
+    PluginManagementError, _directory, _gate, _try_lock,
 )
-from kilin.plugins._paths import _runtime_directory
+from kilin.plugins._paths import plugin_directory
 from kilin.plugins._versioning import _is_semver
 
 __all__ = [
@@ -133,6 +135,11 @@ def _check_name(kind: str, name: str) -> None:
     name: str
         Requested stable identifier.
 
+    Raises
+    ------
+    ValueError
+        If the category is unknown or the identifier is not allowed in it.
+
     """
 
     if kind not in _FOLDERS:
@@ -158,7 +165,7 @@ def _present(path: Path) -> bool:
 
     """
 
-    return _linked(path) or path.exists()
+    return is_linked(path) or path.exists()
 
 
 def _filename(kind: str, name: str) -> str:
@@ -241,6 +248,12 @@ def _check_operation(root: Path, state: Path,
     pathlib.Path
         Unoccupied queue destination.
 
+    Raises
+    ------
+    PluginManagementError
+        If a change of this plugin is pending, or the action does not fit
+        what is installed.
+
     """
 
     queue = _pending_folder(state, change.kind) / change.name
@@ -272,11 +285,17 @@ def _copy_candidate(kind: str, source: Path, payload: Path) -> None:
     payload: pathlib.Path
         Private staged entry with the original filename.
 
+    Raises
+    ------
+    ValueError
+        If the source or a file in it is a link or not regular, or the
+        source contains the plugin store.
+
     """
 
     if kind == "tool":
         directory = _check_package(source)
-        if _linked(source) or payload.resolve().is_relative_to(directory):
+        if is_linked(source) or payload.resolve().is_relative_to(directory):
             raise ValueError("Invalid or recursively nested plugin source.")
         # Reject special files before copytree can open them. Ignore caches
         # exactly as the discovery digest does; never copy generated code.
@@ -286,7 +305,7 @@ def _copy_candidate(kind: str, source: Path, payload: Path) -> None:
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
         )
     else:
-        if _linked(source) or not source.is_file():
+        if is_linked(source) or not source.is_file():
             raise ValueError(f"Expected a regular JSON file: {source}")
         shutil.copyfile(source, payload)
 
@@ -311,10 +330,15 @@ def _validate_payload(change: PendingPluginChange,
         Validated digest, implementation version, and compatibility
         generation appropriate to the plugin kind.
 
+    Raises
+    ------
+    ValueError
+        If the candidate is invalid, is not compatible with this KíLín, or
+        differs from what was validated before.
+
     """
 
     from kilin.plugins import validate_project_type, validate_tool
-    from kilin.project_type import PROJECT_TYPE_SCHEMA_VERSION
     from kilin.tools import PLUGIN_API_VERSION
 
     if change.kind == "tool":
@@ -326,7 +350,7 @@ def _validate_payload(change: PendingPluginChange,
         version = info.version if runtime else change.version
         api = info.api_version if runtime else change.api_version
         schema = None
-        if type(api) is not int or api != PLUGIN_API_VERSION:
+        if api != PLUGIN_API_VERSION:
             raise ValueError("Staged tool API is no longer compatible.")
     else:
         info = validate_project_type(payload, bind_tools=False)
@@ -335,13 +359,6 @@ def _validate_payload(change: PendingPluginChange,
         version = info.version
         api = None
         schema = info.schema_version
-        if type(schema) is not int or schema != PROJECT_TYPE_SCHEMA_VERSION:
-            raise ValueError("Staged project-type schema is incompatible.")
-    if not _is_semver(version):
-        raise ValueError("Invalid staged implementation version.")
-    if (not isinstance(info.sha256, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", info.sha256)):
-        raise ValueError("Invalid staged replacement digest.")
     if change.sha256 is not None:
         if info.sha256 != change.sha256:
             raise ValueError("Staged plugin changed after validation.")
@@ -372,11 +389,21 @@ def _stage(kind: str, name: str, action: str,
     PendingPluginChange
         Published immutable operation description.
 
+    Raises
+    ------
+    ValueError
+        If the identifier or the candidate is invalid.
+    PluginManagementError
+        If the action does not fit what is installed or pending, or another
+        process prepares a change of the same plugin.
+    OSError
+        If the candidate cannot be copied.
+
     """
 
     _check_name(kind, name)
     change = PendingPluginChange(kind, name, action)
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root) as state:
         _check_operation(root, state, change)
         staging = _directory(state / "staging")
@@ -392,12 +419,7 @@ def _stage(kind: str, name: str, action: str,
                 f"A change is being prepared for {kind} {name!r}."
             )
         try:
-            if _present(operation):
-                if _linked(operation) or not operation.is_dir():
-                    raise PluginManagementError(
-                        f"Invalid staging directory: {operation}"
-                    )
-                _retire(state, operation)
+            _retire(state, operation)
             operation.mkdir()
         except BaseException:
             os.close(fd)
@@ -429,8 +451,7 @@ def _stage(kind: str, name: str, action: str,
             with _gate(root) as state:
                 os.close(fd)
                 fd = None
-                if operation.exists():
-                    _retire(state, operation)
+                _retire(state, operation)
                 lock.unlink(missing_ok=True)
         finally:
             if fd is not None:
@@ -453,16 +474,21 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
     PendingPluginChange
         Validated operation and optional activation diagnostic.
 
+    Raises
+    ------
+    PluginManagementError
+        If the operation cannot be read or its journal is invalid.
+
     """
 
     try:
-        if _linked(operation) or not operation.is_dir():
+        if is_linked(operation) or not operation.is_dir():
             raise ValueError("Expected an ordinary operation directory.")
         manifest = operation / "change.json"
-        if _linked(manifest) or not manifest.is_file():
+        if is_linked(manifest) or not manifest.is_file():
             raise ValueError("Missing regular operation manifest.")
         data = json.loads(manifest.read_text(encoding="utf-8"),
-                          object_pairs_hook=_unique_pairs)
+                          object_pairs_hook=unique_keys(manifest.name))
         version = data.pop("format")
         if (type(version) is not int
                 or version != PENDING_OPERATION_FORMAT_VERSION):
@@ -497,7 +523,7 @@ def _read_change(operation: Path, kind: str) -> PendingPluginChange:
             raise ValueError("Invalid staged schema generation.")
         error = operation / "error.txt"
         if _present(error):
-            if _linked(error) or not error.is_file():
+            if is_linked(error) or not error.is_file():
                 raise ValueError("Invalid activation diagnostic file.")
             change = replace(change, error=error.read_text(encoding="utf-8"))
         return change
@@ -530,14 +556,20 @@ def _queued(state: Path) -> list[tuple[Path, PendingPluginChange]]:
 
 
 def _retire(state: Path, operation: Path) -> None:
-    """Atomically remove a completed operation from the visible queue.
+    """Atomically remove an operation from the queue or from staging.
 
     Parameters
     ----------
     state: pathlib.Path
         Verified management root.
     operation: pathlib.Path
-        Completed or safely canceled operation directory.
+        Directory of a completed, canceled or abandoned operation. Nothing
+        happens if it does not exist.
+
+    Raises
+    ------
+    PluginManagementError
+        If it is a link or not a directory.
 
     Notes
     -----
@@ -546,6 +578,10 @@ def _retire(state: Path, operation: Path) -> None:
 
     """
 
+    if not _present(operation):
+        return
+    if is_linked(operation) or not operation.is_dir():
+        raise PluginManagementError(f"Invalid staging directory: {operation}")
     destination = _directory(state / "retired") / uuid4().hex
     operation.rename(destination)
     shutil.rmtree(destination, ignore_errors=True)
@@ -566,9 +602,14 @@ def _digest(kind: str, path: Path) -> str:
     str
         Current content digest.
 
+    Raises
+    ------
+    ValueError
+        If the entry is missing, a link or not regular.
+
     """
 
-    if _linked(path):
+    if is_linked(path):
         raise ValueError(f"Linked published plugin: {path}")
     if kind == "tool":
         return _package_digest(_check_package(path))
@@ -592,6 +633,13 @@ def _apply_change(root: Path, state: Path, operation: Path,
     change: PendingPluginChange
         Validated journal entry.
 
+    Raises
+    ------
+    PluginManagementError
+        If it is unclear what an interrupted activation has done, or the
+        former plugin cannot be put back. Any other failure is written to
+        ``error.txt``, and the operation stays pending.
+
     Notes
     -----
     A backup with no target is an interrupted replacement/removal. A
@@ -603,7 +651,7 @@ def _apply_change(root: Path, state: Path, operation: Path,
     target = _target(root, change.kind, change.name)
     backup = operation / "backup"
     payload_dir = operation / "payload"
-    if _present(payload_dir) and (_linked(payload_dir)
+    if _present(payload_dir) and (is_linked(payload_dir)
                                   or not payload_dir.is_dir()):
         raise PluginManagementError(f"Invalid staged directory: {payload_dir}")
     payload = payload_dir / _filename(change.kind, change.name)
@@ -676,6 +724,11 @@ def _collect_staging(state: Path) -> None:
     state: pathlib.Path
         Verified management root while the gate is held.
 
+    Raises
+    ------
+    PluginManagementError
+        If the folder contains anything else than staging copies.
+
     """
 
     staging = _directory(state / "staging")
@@ -690,12 +743,7 @@ def _collect_staging(state: Path) -> None:
         if fd is None:
             continue
         try:
-            if _present(operation):
-                if _linked(operation) or not operation.is_dir():
-                    raise PluginManagementError(
-                        f"Invalid staging directory: {operation}"
-                    )
-                _retire(state, operation)
+            _retire(state, operation)
         finally:
             os.close(fd)
         lock.unlink(missing_ok=True)
@@ -718,7 +766,7 @@ def _activate_pending(root: Path, state: Path) -> None:
         _apply_change(root, state, operation, change)
     retired = _directory(state / "retired")
     for path in retired.iterdir():
-        if not _linked(path) and path.is_dir():
+        if not is_linked(path) and path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -737,6 +785,13 @@ def install_tool(path: Path, *, trusted: bool = False) -> PendingPluginChange:
     -------
     PendingPluginChange
         Validated, published operation; activation is deferred.
+
+    Raises
+    ------
+    ValueError
+        If ``trusted`` is not True, or the package is invalid.
+    PluginManagementError
+        If the tool is installed, or a change of it is pending.
 
     """
 
@@ -761,6 +816,13 @@ def update_tool(path: Path, *, trusted: bool = False) -> PendingPluginChange:
     PendingPluginChange
         Validated, published update; active files are unchanged.
 
+    Raises
+    ------
+    ValueError
+        If ``trusted`` is not True, or the package is invalid.
+    PluginManagementError
+        If the tool is not installed, or a change of it is pending.
+
     """
 
     if trusted is not True:
@@ -782,6 +844,13 @@ def uninstall_tool(name: str) -> PendingPluginChange:
     PendingPluginChange
         Published removal, effective at the next eligible startup.
 
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid.
+    PluginManagementError
+        If the tool is not installed, or a change of it is pending.
+
     """
 
     return _stage("tool", name, "remove")
@@ -799,6 +868,13 @@ def install_project_type(path: Path) -> PendingPluginChange:
     -------
     PendingPluginChange
         Published installation; tool binding occurs at runtime discovery.
+
+    Raises
+    ------
+    ValueError
+        If the file is not a valid project type.
+    PluginManagementError
+        If the type is installed, or a change of it is pending.
 
     """
 
@@ -821,6 +897,13 @@ def update_project_type(path: Path) -> PendingPluginChange:
     PendingPluginChange
         Published update; active definitions are unchanged.
 
+    Raises
+    ------
+    ValueError
+        If the file is not a valid project type.
+    PluginManagementError
+        If the type is not installed, or a change of it is pending.
+
     """
 
     source = Path(path).absolute()
@@ -842,6 +925,13 @@ def uninstall_project_type(name: str) -> PendingPluginChange:
     PendingPluginChange
         Published removal, effective at the next eligible startup.
 
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid.
+    PluginManagementError
+        If the type is not installed, or a change of it is pending.
+
     """
 
     return _stage("project_type", name, "remove")
@@ -858,7 +948,7 @@ def list_installed_plugins() -> tuple[InstalledPlugin, ...]:
 
     """
 
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root):
         result = []
         for kind, folder in _FOLDERS.items():
@@ -869,7 +959,7 @@ def list_installed_plugins() -> tuple[InstalledPlugin, ...]:
                 if kind == "project_type" and path.suffix != ".json":
                     continue
                 if kind == "tool" and not (
-                    path.is_dir() or _linked(path)
+                    path.is_dir() or is_linked(path)
                 ):
                     continue
                 try:
@@ -892,7 +982,7 @@ def pending_changes() -> tuple[PendingPluginChange, ...]:
 
     """
 
-    with _gate(_runtime_directory()) as state:
+    with _gate(plugin_directory()) as state:
         return tuple(change for _, change in _queued(state))
 
 
@@ -906,6 +996,13 @@ def cancel_pending_change(kind: str, name: str) -> None:
     name: str
         Identifier of the pending operation.
 
+    Raises
+    ------
+    ValueError
+        If the category or the identifier is invalid.
+    PluginManagementError
+        If there is no such operation, or its activation was interrupted.
+
     Notes
     -----
     An interrupted activation with a backup must first be recovered by
@@ -914,7 +1011,7 @@ def cancel_pending_change(kind: str, name: str) -> None:
     """
 
     _check_name(kind, name)
-    root = _runtime_directory()
+    root = plugin_directory()
     with _gate(root) as state:
         operation = _pending_folder(state, kind) / name
         change = _read_change(operation, kind)

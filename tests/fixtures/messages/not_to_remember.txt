@@ -1,0 +1,323 @@
+# Messages that ask for something else or only tell something, one on each line.
+
+# The first 94.
+Do you remember which buffer we used?
+What did I say about the deadline?
+From now on, how many samples do I need per week?
+In this project, which files mention the camera?
+In this chat, summarize the first two answers.
+In the future, such cameras will be much cheaper.
+The authors always use a 60x objective.
+I can never remember the difference between accuracy and precision.
+Never mind.
+I always forget how to cite a thesis.
+We have not decided anything about the journal yet.
+They decided to stop the study after a year.
+Is it settled that we need a second control?
+Find all sentences in this project that start with 'we'.
+List the decisions in this chat.
+Remember the paper about trapped ions? Compare its method with ours.
+The manual says to always wear gloves.
+Note the difference between the two curves and explain it.
+Translate 'from now on' into Italian.
+Write a sentence that begins with 'In this project, we'.
+What does 'never' mean in the second paragraph?
+My supervisor always changes the title at the last minute.
+In this project there are two folders with images. Count them.
+Which laser should we use from now on?
+I remember that you gave me a formula for this.
+What have we decided so far?
+The reviewers always ask for more data.
+Never seen such a result before!
+In the project folder there is a file called notes.md. Read it.
+From now on until the end of the experiment, how much time is left?
+Always the same error message... what does it mean?
+Summarize what we agreed on.
+We decided this together, didn't we?
+In this project, compare the two methods.
+Do not forget the units when you make the table.
+Remember me?
+In every project there are delays.
+Has it been decided who pays for the camera?
+In our last project we used a different stain.
+Please remind me what the exposure was.
+I will never understand this formula.
+The decision is not mine.
+In this project the authors used mice, right?
+Shorten the second paragraph.
+Use the red curve and compute its slope.
+Take the values from table 3 and round them.
+Keep the first sentence and rewrite the rest.
+Write it without the abbreviations.
+Make a list of the instruments.
+Leave out the last column and show the table again.
+Check whether the references are complete.
+Only the numbers, please.
+The same for calibration.txt.
+Put the two tables next to each other.
+Continue with the next section.
+Give the answer in metres.
+Explain figure 2 to a school class.
+Turn the abstract into three bullet points.
+Look it up in the supplement.
+Not so technical, please.
+Suggest a better word for 'crowded'.
+Switch to the second data set and repeat the calculation.
+Now with an exposure of 50 ms.
+Write a polite reminder to the co-authors.
+Read the note again.
+Togli l'ultima frase e riscrivi il paragrafo.
+Räkna om det i mikrometer.
+Zähl die Proben in der Tabelle.
+Compare les deux méthodes.
+Escribe un título más corto.
+That helps a lot.
+The second curve looks noisy to me.
+I haven't read the paper yet.
+Our lab has moved to the third floor.
+We could also try it without the dye.
+The beads come from a company in Basel.
+I'm not convinced.
+My colleague would rather use R.
+That's what I thought.
+There was a power cut last night.
+We normally keep the samples for a month.
+I was hoping for a smaller error.
+The student starts in February.
+Reviewer 1 liked the introduction.
+It's cold in the lab today.
+The numbers in table 1 are from 2024.
+Maybe we should ask a statistician.
+Non ho ancora letto l'articolo.
+Det var inte vad jag menade.
+Die Probe sieht seltsam aus.
+Je préfère la deuxième image, mais je ne suis pas sûr.
+El microscopio es nuevo.
+
+# Written later, to measure and correct the rule.
+Remember when we talked about the noise?
+Do you always use the same model?
+Which of these should we always check?
+What should I keep in mind when I use this method?
+What do I have to remember about the calibration?
+Is it better to always randomize the samples?
+The paper says that one should never freeze the samples.
+Why did the authors decide to exclude the first trial?
+The authors decided to exclude the first trial. Why?
+From now on until May there are only six weeks.
+Explain the sentence "From now on, only the control group is considered."
+Summarize the decisions of the board in minutes.pdf.
+In this project folder, find the file with the raw data.
+In this chat we have talked a lot about lasers.
+In this chat I asked you about the noise. What was your answer?
+In this project, how many animals were used?
+In this project report, what is missing?
+In this paper, the authors use a green laser.
+In this project, find the longest file.
+In this conversation, list the open points.
+For this project, write a short abstract.
+For this chat, suggest a title.
+For the whole project, make a list of the abbreviations.
+We always get the same result, whatever we do.
+I always forget the unit of viscosity.
+I never understood why the signal drops.
+We never found the reason for the drift.
+I remember the first version was better.
+I can't remember the name of the method.
+We agreed with the reviewer on this point, but he still rejected the paper.
+We have to decide between two lasers.
+We should decide which laser to buy.
+Have we agreed on a deadline?
+Did we decide to use the blue filter?
+Help me to decide between the two protocols.
+The decision of the editor is attached. Write a reply.
+Note the units in the second column. What do they mean?
+Note that the table has two parts. Compare them.
+Keep the structure, but make the text shorter.
+Keep the second paragraph as it is and shorten the others.
+Make your last answer shorter.
+Give your answer as a table.
+Give me all answers of the questionnaire.
+Compare the answers of both groups.
+Check every answer in the questionnaire for typing errors.
+Start with the first section.
+End the text with a question.
+Write every number in the abstract as a word.
+Put all results into one table.
+List all files that mention the camera.
+Give all values with their uncertainties.
+Use only the first three papers for this comparison.
+In your answer, name the page.
+Answer in one sentence: what is the main result?
+Answer in German: what does the plan say about the weather?
+Never heard of it. What is a noctule?
+Always? Or only in winter?
+That is always the case.
+This never works for me.
+The experiment was decided long ago.
+It is decided by the committee who gets the money.
+The camera should be calibrated every time it is moved.
+Every time I open the file I get an error.
+When you compare the two, what do you notice?
+Whenever the lamp is on, the signal is noisy. Why?
+In the future we will probably use two cameras.
+In future experiments the temperature should be controlled.
+I want to know how the samples were stored.
+We want to publish in May. Is the text ready?
+Can you remember the name of the second author?
+Will you remember this tomorrow?
+What do you always do first?
+Do we have a decision about the journal?
+Remember, remember, the fifth of November: who wrote that?
+How can I make sure that nobody forgets the calibration?
+Which rule should I follow from now on when I name my files?
+Is there a rule for the units in this project?
+Are all the samples in this project from the same lake?
+Show me the decisions that are in minutes.md.
+Find out whether they decided to repeat the measurement.
+Add a sentence that says that we decided to repeat the measurement.
+Write that we have decided to stop the study.
+Tell me what we should always keep in mind with this method.
+Explain why one should never look into the laser.
+What happens if the pump is always on?
+We measured the samples twice.
+We usually measure in the morning.
+We use Python for the analysis.
+I decided nothing yet.
+I haven't decided yet which journal to choose.
+We could not decide between the two methods.
+The editor decided to reject the paper.
+The committee agreed on a new date.
+According to the plan, the first measurement is always at noon.
+The protocol says that the samples must never be frozen.
+Sofia always writes very long emails.
+It never rains in June here.
+In this study, the samples were frozen.
+In this experiment, all temperatures were controlled.
+In this section, the authors discuss the errors.
+In this file, all lengths are in millimetres.
+In our paper we compare two methods.
+In our lab, the lights are always off.
+In this project, are all lengths in millimetres?
+In this project, show me the files about the camera.
+In this project, describe the method in one paragraph.
+In this chat, what was my first question?
+In this conversation, translate the last answer.
+For this project, prepare a short plan.
+For the project report, write an introduction.
+Please keep the numbers and shorten the text.
+Keep going.
+Keep the references, but remove the headings.
+Never mind the last question, tell me about the camera.
+Never before has a paper confused me so much.
+Always is a strong word.
+Please answer in Swedish.
+Answer briefly.
+Please use a table.
+Do not use a table.
+Don't use bullet points here.
+Shorter, please.
+Give me the answer in kelvin.
+Write the answer as a list.
+End with a conclusion.
+Begin with the methods.
+Start the summary with the main result.
+Make every sentence shorter.
+Check all answers in answers.txt.
+Your answer is too long.
+Your last answers were better.
+All answers are wrong.
+Every answer in the survey was anonymous.
+No answer was found in the file.
+Any answers yet?
+We need short answers for the form in form.docx. Write them.
+Note the difference between the two methods.
+Note: this is only the first draft. Please correct the grammar.
+Save the figure as a PDF.
+Save this as a file.
+Save my work.
+Forget it.
+Forget what I said about the samples.
+Remind me of the title.
+As a result, the signal was lower.
+As a rule of thumb, how many samples do I need?
+When I open the file, I see nothing.
+If we use the blue filter, do we always need a longer exposure?
+Can you always trust these numbers?
+Would you always use a t-test here?
+Could you repeat that?
+Can you note the page numbers in the table?
+What do the authors always assume?
+What did the group decide about the budget?
+Which decision was taken in the last meeting?
+What should I never do with this instrument?
+Do I have to remember the settings?
+How long will the project take from now on?
+What is the rule for the names?
+Summarize what was decided in the meeting of 3 May.
+Explain the decision to leave out the third group.
+Give reasons why we should always blind the samples.
+Quote the sentence with 'never' in it.
+Rewrite the sentence so that it says 'in this project'.
+Translate into German: From now on, the samples are kept at 4 °C.
+Correct this sentence: In this project, we was looking at bees.
+Improve my text: We decided to use a green laser because it was available.
+The laser is always on during the measurement.
+The values never exceed 20 mV.
+The samples were always kept in the dark.
+Everyone agreed on the plan.
+They agreed to repeat the study.
+My colleagues and I disagree about the method.
+We discussed the decision yesterday.
+I am still thinking about the decision.
+We might decide this later.
+Maybe we should always use two cameras.
+I think the authors never tested this.
+I would never have found this.
+I have never used this program.
+You never answered my question.
+You always give the same answer.
+You forgot the second file.
+You remembered the wrong number.
+In this project folder there is no such file.
+In this chapter, the author describes the method.
+In the project from 2019 the same method was used, wasn't it?
+In this project, list all the people who are mentioned.
+In this project, how do we name the samples?
+In this chat, repeat your first answer.
+For this chat, a short overview, please.
+For the project, find three papers about bats.
+In this discussion, what is the weakest point?
+Now shorten your answer.
+Now keep only the first two sentences.
+Then compare it with the other paper.
+Also check the units.
+And always the same question: why?
+Use the names from the list.
+Use metres instead of feet.
+Use a formal tone.
+Treat the two groups separately.
+Avoid the word 'very' in the abstract.
+Call the second method B in the table.
+Assume that the temperature is constant. How long does it take?
+Consider only the first experiment. What was the result?
+Focus on the results section.
+Skip the introduction and summarize the rest.
+Leave the numbers as they are.
+Do it again.
+Try again with the other file.
+Never do that.
+Don't do that again?
+Any decision yet?
+Decisions, decisions!
+Note: see page 4. What does it say?
+Notes from the meeting: we agreed to submit in May. Summarize them.
+Final decision?
+Agreed.
+Decided!
+OK, remember?
+Let's go on with the next file.
+Let's compare the two papers.
+Answer every question in questions.txt.
+Answer the question in the project description.
+We need three more samples in this experiment.

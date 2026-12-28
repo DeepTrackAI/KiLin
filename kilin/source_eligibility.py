@@ -37,28 +37,18 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
+
 __all__ = [
     "is_bibliography", "document_candidate", "bibliography_lookup",
     "paper_request", "without_source_filenames",
 ]
 
+_WORDS: Final = MESSAGES.document_choice
+
 _BIBLIOGRAPHY_SUFFIXES: Final[frozenset[str]] = frozenset({".bib", ".bbl"})
-_PAPER_WORDS = re.compile(
-    r"\b(?:papers?|articles?|stud(?:y|ies)|publications?|preprints?|"
-    r"manuscripts?)\b", re.IGNORECASE,
-)
-_BIBLIOGRAPHY_WORDS = re.compile(
-    r"\b(?:bibliograph(?:y|ies|ic)|bibtex|citation keys?|bib entries)\b",
-    re.IGNORECASE,
-)
 _BIBLIOGRAPHY_OPERAND = re.compile(
     r"\.(?:bib|bbl)(?![\w]|\.\w)", re.IGNORECASE,
-)
-_LOOKUP_WORDS = re.compile(
-    r"\b(?:bibliograph(?:y|ic)|bibtex)\s+(?:keys?|entries|entry|"
-    r"database|files?|metadata)\b|\bcitation keys?\b|"
-    r"\b(?:in|from)\s+(?:(?:the|a|my|our)\s+)?"
-    r"(?:bibliography|bibtex)\b", re.IGNORECASE,
 )
 _QUOTED_TERMS = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
 
@@ -148,9 +138,9 @@ def bibliography_lookup(
     return (
         any(is_bibliography(path) for path in scope)
         or bool(_BIBLIOGRAPHY_OPERAND.search(question))
-        or bool(_BIBLIOGRAPHY_WORDS.search(question)) and (
-            not _PAPER_WORDS.search(question)
-            or bool(_LOOKUP_WORDS.search(question))
+        or bool(_WORDS.BIBLIOGRAPHY_WORDS.search(question)) and (
+            not _WORDS.PAPER_WORDS.search(question)
+            or bool(_WORDS.LOOKUP_WORDS.search(question))
         )
     )
 
@@ -171,6 +161,5 @@ def paper_request(question: str) -> bool:
     """
 
     wording = without_source_filenames(_QUOTED_TERMS.sub("", question))
-    return bool(_PAPER_WORDS.search(wording)) and not bibliography_lookup(
-        question
-    )
+    return (bool(_WORDS.PAPER_WORDS.search(wording))
+            and not bibliography_lookup(question))

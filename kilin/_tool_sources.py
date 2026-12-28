@@ -26,6 +26,7 @@ True
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
@@ -38,9 +39,9 @@ from kilin.source_views import (
     read_source_bytes, resolve_source_view,
 )
 from kilin.tools._contract import ToolSourceServices
-from kilin.trace_logging import NullTraceLogger
 
 if TYPE_CHECKING:
+    from kilin._document_resolution import DocumentResolution
     from kilin.rag import RAGSession
     from kilin.sources import SourceFile
 
@@ -73,6 +74,7 @@ class ToolSourceHost:
         self._session = session
         self._turn_id = turn_id
         self._state = None
+        self.resolution = None
         self._services = {}
         self._vectors: dict[str, list[float]] = {}
 
@@ -90,14 +92,68 @@ class ToolSourceHost:
             If the accepted semantic or physical state no longer agrees.
 
         """
-        if getattr(self._session, "_source_snapshot", None) is not None:
-            self._session._validate_frozen_sources()
+        self._session._validate_frozen_sources()
         if self._state is not None:
             current = self._session._source_operation_state()
             if current != self._state:
                 raise SourceViewConflict(
                     "Tool source operation changed; restart it."
                 )
+
+    def discover(
+        self, policy: SourcePolicy,
+    ) -> tuple[SourceView, tuple[Path, ...],
+               Mapping[Path, Mapping[str, str]]]:
+        """Expose identifying metadata without binding passage services.
+
+        Parameters
+        ----------
+        policy: SourcePolicy
+            Accepted purpose and role restrictions for target discovery.
+
+        Returns
+        -------
+        tuple
+            The policy view, selected and known inactive path identities,
+            and accepted identifying metadata. No ranked passages or raw
+            source bytes are opened by this discovery call.
+
+        """
+        if self._state is None:
+            self._state = self._session._source_operation_state()
+        else:
+            self.validate()
+        inspection, inventory = self._state
+        view = resolve_source_view(inspection, inventory, policy)
+        known = tuple(dict.fromkeys((*inventory.selected, *(
+            Path(item.path) for item in inspection.inactive_files
+        ))))
+        metadata_view = resolve_source_view(
+            inspection, inventory, SourcePolicy(),
+        )
+        return view, known, self._session._card_metadata(view=metadata_view)
+
+    def record_resolution(self, decision: DocumentResolution) -> None:
+        """Record operands, not authority to reuse historical evidence.
+
+        Parameters
+        ----------
+        decision: DocumentResolution
+            Documentary interpretation, including negative outcomes.
+
+        """
+        if self._state is None:
+            self.discover(SourcePolicy())
+        inspection, inventory = self._state
+        view = resolve_source_view(inspection, inventory, SourcePolicy())
+        self.resolution = decision.record(
+            revision=view.operation.revision,
+            index_generation=inventory.index_generation,
+        )
+        self._session.trace.emit(
+            "tool.document_resolution", component="tool",
+            data=self.resolution, turn_id=self._turn_id,
+        )
 
     def bind(
         self, policy: SourcePolicy, scope: SourceScope,
@@ -122,17 +178,13 @@ class ToolSourceHost:
         else:
             self.validate()
         inspection, inventory = self._state
-        if not inspection.binding_matches:
-            raise SourceViewConflict(
-                "Source root does not match the project sources directory."
-            )
         # Resolve before caching: native Path equality must not authorize
         # differently spelled operands on Windows.
         view = resolve_source_view(inspection, inventory, policy, scope)
         key = (policy, scope.mode, tuple(p.as_posix() for p in scope.paths))
         if key not in self._services:
             self._services[key] = self._bind_view(view)
-            getattr(self._session, "trace", NullTraceLogger()).emit(
+            self._session.trace.emit(
                 "tool.source_view.resolved", component="tool",
                 data={
                     "revision": view.operation.revision,
@@ -170,8 +222,7 @@ class ToolSourceHost:
         names = {path.as_posix() for path in allowed}
         chunks = tuple(chunk for chunk in session.chunks
                        if chunk.path.as_posix() in names)
-        if getattr(session, "_source_snapshot", None) is not None:
-            session._verify_source_paths(chunk.path for chunk in chunks)
+        session._verify_source_paths(chunk.path for chunk in chunks)
         candidates = {path.as_posix() for path in view.candidates}
         scope = view.operation.scope
 
@@ -233,9 +284,7 @@ class ToolSourceHost:
             if path.as_posix() not in candidates:
                 raise SourceViewConflict("Card is outside the source view.")
             fields = session._card_fields(path)
-            if (fields is not None
-                    and getattr(session, "_source_snapshot", None)
-                    is not None):
+            if fields is not None:
                 session._verify_source_paths((path,))
             return fields
 

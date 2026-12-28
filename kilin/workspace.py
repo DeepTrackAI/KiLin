@@ -3,17 +3,16 @@
 ``prepare_sources_workspace`` exclusively creates a new project, copies
 selected local inputs into ``sources``, and records origins in
 ``sources.json``, with each copy's size and modification time at import.
-The current ownership format requires explicit source kinds and inventory
-containers. Missing copy stamps remain unknown after partial failures;
-unsupported record generations are rejected without conversion.
-An explicit destination must be nonexistent or empty. Default names are
-allocated without reusing occupied folders, even for identical sources.
-``add_project_sources`` deliberately imports into a saved project, preserving
-existing snapshots unless replacement is explicitly requested. It never
-creates or reconfigures the project. Source names are disambiguated as needed.
-Directory inputs use conservative repository scanning. Individual-file
-inputs bypass scan extension and protected-name filters, while retaining
-size and filesystem checks.
+Each record names the kind of its source and the files copied from it; a copy
+whose import failed halfway may have no stamp. A file of another format
+generation is rejected. An explicit destination must be nonexistent or empty.
+Default names are allocated without reusing occupied folders, even for
+identical sources. ``add_project_sources`` deliberately imports into a saved
+project, preserving existing snapshots unless replacement is explicitly
+requested. It never creates or reconfigures the project. Source names are
+disambiguated as needed. Directory inputs use conservative repository scanning.
+Individual-file inputs bypass scan extension and protected-name filters, while
+retaining size and filesystem checks.
 
 The explicit import API is cumulative: reselecting sources copies their current
 selected files but does not remove old copies merely because the originals
@@ -101,6 +100,18 @@ Module Structure
 
     Apply individual changes, optionally retaining both source versions.
 
+- ``SourceChanges`` and ``SourceAction``
+
+    Found differences by category, and what a caller can do with a file.
+
+- ``SourceVersion``
+
+    One retained version with its path and its digest.
+
+- ``SOURCE_MANIFEST_VERSION``
+
+    Format generation of ``sources.json``.
+
 - ``list_source_versions``
 
     List the separate indexed-source identities of retained versions.
@@ -109,9 +120,6 @@ Module Structure
 
     Preserve explicitly imported files and tracked historical versions during
     RAG source scanning.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------
@@ -129,24 +137,29 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 import shutil
 import stat
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import (
-    Callable, Final, Iterator, Literal, Mapping, NotRequired, Sequence,
-    TypeAlias,
-    TypedDict, cast,
+    Callable, Final, Iterator, Literal, Mapping, NamedTuple, NotRequired,
+    Sequence, TypeAlias, TypedDict, cast,
 )
 import unicodedata
 
+from kilin._json import unique_keys
+from kilin._paths import (
+    is_linked, linked_folder_message, portable_path_identity,
+    relative_posix_path, workspace_child_path,
+)
 from kilin._project_creation import check_available, destination_path
 from kilin._source_ownership import read_mirror_manifest, source_ownership
 from kilin._source_manifest import canonical_path, check_aliases
+from kilin.atomic_writes import atomic_write_text
 from kilin.project import (
     _require_project_type, _read_project,
     ProjectTypeId,
@@ -154,6 +167,7 @@ from kilin.project import (
     _preparing_project,
     open_project,
 )
+from kilin.project_files import _delete_path, _require_separate
 from kilin.project_layout import validate_project_sources
 from kilin.repository import _source_access_error, scan_repository
 from kilin.source_manifest import (
@@ -203,6 +217,13 @@ _VERSION_DIRECTORY: Final[str] = ".kilin_versions"
 SourceAction: TypeAlias = Literal[
     "import", "replace", "keep", "keep_both", "delete"
 ]
+# What can be decided for each kind of difference.
+_ACTIONS: Final[dict[str, tuple[SourceAction, ...]]] = {
+    "added": ("import", "keep"),
+    "changed": ("replace", "keep", "keep_both"),
+    "deleted": ("delete", "keep"),
+    "edited": ("replace", "keep", "keep_both", "delete"),
+}
 
 
 class _CopyStamp(TypedDict):
@@ -310,6 +331,31 @@ class _SourceRecord(TypedDict):
     stamps: dict[str, _CopyStamp]
     kind: Literal["file", "folder"]
     versions: NotRequired[list[_StoredVersion]]
+
+
+class _Difference(NamedTuple):
+    """One file that is not the same in a source and in the project.
+
+    Attributes
+    ----------
+    record: _SourceRecord
+        Record of the source it belongs to.
+    group: Literal["added", "changed", "deleted", "edited"]
+        The original is new, changed, or gone, or the copy was edited.
+    source: pathlib.Path
+        The original.
+    copy: pathlib.Path
+        Its copy below ``sources/``, or where the copy would be.
+    relative: str
+        Name relative to the original folder.
+
+    """
+
+    record: _SourceRecord
+    group: Literal["added", "changed", "deleted", "edited"]
+    source: Path
+    copy: Path
+    relative: str
 
 
 def default_workspace_path(
@@ -506,7 +552,6 @@ def add_project_sources(
     )
 
 
-
 def preview_project_sources(
     project: QAProject, source_paths: Sequence[str | Path], *,
     _skip_unreadable: bool = False,
@@ -571,21 +616,10 @@ def preview_project_sources(
         if not isinstance(value, (str, Path)) or not str(value).strip():
             raise ValueError("Choose source files or folders.")
         try:
-            requested = Path(value).expanduser()
-            if requested.is_symlink():
-                raise ValueError(f"Do not add a symbolic link: {requested}")
-            source = requested.resolve(strict=True)
-            if not source.is_file() and not source.is_dir():
-                raise ValueError(f"Choose a regular file or folder: {source}")
+            source = _chosen_source(value, root)
             if source in seen:
                 continue
             seen.add(source)
-            if (source == root or source.is_relative_to(root)) and not any(
-                source.is_relative_to(root / folder)
-                and source != root / folder
-                for folder in _COPYABLE_WORKSPACE_FOLDERS
-            ):
-                raise ValueError("Do not add the workspace as its own source.")
             kind = "file" if source.is_file() else "folder"
             record = imported.get(str(source))
             if record is not None and record["kind"] != kind:
@@ -618,21 +652,11 @@ def preview_project_sources(
                 files = [source.name]
                 selected = 1
             else:
-                excluded = (
-                    (root.relative_to(source).as_posix(),)
-                    if root.is_relative_to(source) else ()
-                )
-                report = scan_repository(
-                    source,
-                    extensions=project.profile.extensions,
-                    max_file_bytes=project.profile.max_file_bytes,
-                    exclude_paths=excluded,
-                )
+                report = _scan_source_folder(source, project)
                 if not report["complete"]:
                     raise ValueError(
                         f"Could not completely scan source folder: {source}"
                     )
-                report = _filter_source_formats(report)
                 plan["files"].extend({
                     "path": f"{source.name}/{row['path']}",
                     "reason_code": row["reason_code"],
@@ -682,10 +706,94 @@ def preview_project_sources(
     return plan
 
 
+def _chosen_source(value: str | Path, workspace: Path | None) -> Path:
+    """Check a file or folder that was chosen as a source.
+
+    Parameters
+    ----------
+    value: str | pathlib.Path
+        Its path as given.
+    workspace: pathlib.Path | None
+        Project that it is added to, or None for a folder that KíLín is
+        still going to make.
+
+    Returns
+    -------
+    pathlib.Path
+        Full path of an ordinary file or folder.
+
+    Raises
+    ------
+    ValueError
+        If it is a link, no ordinary file or folder, or part of the project.
+        A file that KíLín wrote (``outputs/``) or a template may become a
+        source; the rest of the project may not.
+    OSError
+        If it does not exist or cannot be reached.
+
+    """
+
+    source = Path(value).expanduser()
+    if is_linked(source):
+        raise ValueError(f"Do not add a link or a junction: {source}")
+    source = source.resolve(strict=True)
+    if not source.is_file() and not source.is_dir():
+        raise ValueError(f"Choose a regular file or folder: {source}")
+    if (
+        workspace is not None and source.is_relative_to(workspace)
+        and not any(
+            source.is_relative_to(workspace / folder)
+            and source != workspace / folder
+            for folder in _COPYABLE_WORKSPACE_FOLDERS
+        )
+    ):
+        raise ValueError("Do not add the workspace as its own source.")
+    return source
+
+
+def _scan_source_folder(
+    source: Path, project: QAProject
+) -> dict[str, object]:
+    """List the files of a source folder that the project can take over.
+
+    Parameters
+    ----------
+    source: pathlib.Path
+        Original folder. If the project lies inside it, it is left out.
+    project: QAProject
+        Project whose settings name the file types and the largest size.
+
+    Returns
+    -------
+    dict[str, object]
+        Report of ``scan_repository``. If it is ``complete``, that is if
+        every folder could be read, files that KíLín cannot use are marked
+        as skipped.
+
+    Raises
+    ------
+    OSError
+        If the folder cannot be read.
+
+    """
+
+    excluded = (
+        (project.root.relative_to(source).as_posix(),)
+        if project.root.is_relative_to(source) else ()
+    )
+    report = scan_repository(
+        source,
+        extensions=project.profile.extensions,
+        max_file_bytes=project.profile.max_file_bytes,
+        exclude_paths=excluded,
+    )
+    return _filter_source_formats(report) if report["complete"] else report
+
+
 def _prepare_sources_workspace(
     source_paths: Sequence[str | Path],
     type_id: ProjectTypeId,
-    workspace_directory: str | Path,
+    workspace: Path,
     *,
     selected_files: Mapping[str, Sequence[str]] | None = None,
     replace_existing: bool = False,
@@ -703,8 +811,9 @@ def _prepare_sources_workspace(
         Original source inputs.
     type_id: ProjectTypeId
         Registered project type, derived from the saved profile for imports.
-    workspace_directory: str | pathlib.Path
-        Explicit project destination or preferred allocation path.
+    workspace: pathlib.Path
+        Root of ``existing``, checked destination of a new project, or, with
+        ``allocate``, the path that is tried first.
     selected_files: Mapping[str, Sequence[str]] | None, optional
         Per-source selections. Defaults to None.
     replace_existing: bool, optional
@@ -727,6 +836,13 @@ def _prepare_sources_workspace(
     QAProject
         Created or deliberately updated project.
 
+    Raises
+    ------
+    NotADirectoryError
+        If the destination is a file.
+    ValueError
+        If the paths, the type, the settings or the selection are invalid.
+
     """
 
     started_at = perf_counter()
@@ -743,42 +859,16 @@ def _prepare_sources_workspace(
         raise ValueError("Choose source files or folders.")
     if type(replace_existing) is not bool:
         raise ValueError("replace_existing must be true or false.")
-    if not str(workspace_directory).strip():
-        raise ValueError("Choose a workspace folder.")
-
-    workspace = (
-        Path(workspace_directory).expanduser().resolve()
-        if existing is not None
-        else destination_path(
-            workspace_directory, allow_occupied_link=allocate
-        )
-    )
-    if workspace in {Path.home().resolve(), Path(workspace.anchor)}:
-        raise ValueError(
-            "Choose a project workspace, not a home or drive root."
-        )
-    if not allocate and workspace.exists() and not workspace.is_dir():
-        raise NotADirectoryError(f"Choose a workspace folder: {workspace}")
     if existing is not None:
+        if workspace in {Path.home().resolve(), Path(workspace.anchor)}:
+            raise ValueError(
+                "Choose a project workspace, not a home or drive root."
+            )
         # Reject invalid ownership before even borrowed trace failure events.
         _source_records(workspace)
     chosen: list[Path] = []
     for value in source_paths:
-        source = Path(value).expanduser()
-        if source.is_symlink():
-            raise ValueError(f"Do not add a symbolic link: {source}")
-        source = source.resolve(strict=True)
-        if not source.is_file() and not source.is_dir():
-            raise ValueError(f"Choose a regular file or folder: {source}")
-        # A file KíLín wrote (outputs/) or a template may become a source;
-        # the rest of the workspace (sources, indexes, logs) may not.
-        inside = source == workspace or source.is_relative_to(workspace)
-        if not allocate and inside and not any(
-            source.is_relative_to(workspace / folder)
-            and source != workspace / folder
-            for folder in _COPYABLE_WORKSPACE_FOLDERS
-        ):
-            raise ValueError("Do not add the workspace as its own source.")
+        source = _chosen_source(value, None if allocate else workspace)
         if source not in chosen:
             chosen.append(source)
 
@@ -807,9 +897,6 @@ def _prepare_sources_workspace(
                 f"missing: {missing}; unexpected: {unexpected}."
             )
 
-    source_root = workspace / PROJECT_SOURCES_DIRECTORY
-    if not allocate and source_root.is_symlink():
-        raise ValueError("The workspace sources folder must not be a link.")
     preparation = (
         nullcontext((existing, None))
         if existing is not None
@@ -847,20 +934,6 @@ def _prepare_sources_workspace(
         with preparation as (project, journal):
             workspace = project.root
             source_root = project.source
-            # A suggested path can be occupied; only the claimed root defines
-            # the creation boundary. Never inspect a skipped project's sources.
-            if allocate and any(
-                source == workspace or source.is_relative_to(workspace)
-                for source in chosen
-            ):
-                raise ValueError("Do not add the workspace as its own source.")
-            managed = (workspace / PROJECT_SOURCES_DIRECTORY).resolve(
-                strict=True
-            )
-            if project.source != managed:
-                raise ValueError(
-                    "project.source must use the managed sources/ folder."
-                )
             manifest_path = workspace / "sources.json"
             records = _source_records(workspace)
             by_original = {item["original"]: item for item in records}
@@ -884,9 +957,7 @@ def _prepare_sources_workspace(
                 selection = (
                     selections[original] if selections is not None else None
                 )
-                files = _selected_source_files(
-                    source, project, workspace, selection
-                )
+                files = _selected_source_files(source, project, selection)
                 paths.extend(
                     record["name"] if kind == "file"
                     else f"{record['name']}/{relative}"
@@ -937,14 +1008,15 @@ def _prepare_sources_workspace(
             with reconciliation:
                 for source, record, files, selection in imports:
                     destination = source_root / record["name"]
-                    copied, preserved = [], []
+                    copied: list[str] = []
+                    preserved: list[str] = []
                     try:
-                        copied, preserved = _copy_source(
+                        _copy_source(
                             source, destination, files, kind=record["kind"],
                             replace_existing=replace_existing,
                             on_create=(journal.note if journal is not None
                                        else None),
-                            progress=(copied, preserved),
+                            copied=copied, preserved=preserved,
                         )
                     except BaseException as error:
                         if journal is None and (copied or preserved):
@@ -1035,6 +1107,8 @@ def _record_import(
             relative for relative in inventory
             if _is_regular_snapshot(destination, relative)
         )
+    if record not in records:
+        records.append(record)
     try:
         _stamp_copies(record, destination, copied)
     except OSError as error:
@@ -1044,17 +1118,12 @@ def _record_import(
         record["stamps"] = {name: stamp for name, stamp in
                             record["stamps"].items()
                             if name in unchanged}
-        if record not in records:
-            records.append(record)
         try:
             _write_records(manifest, records)
         except OSError as failure:
             error.add_note(f"Partial import provenance failed: {failure!r}")
         raise
-    if record not in records:
-        records.append(record)
     _write_records(manifest, records)
-
 
 
 def _unique_name(source: Path, used: set[str], root: Path) -> str:
@@ -1095,7 +1164,6 @@ def _unique_name(source: Path, used: set[str], root: Path) -> str:
     return name
 
 
-
 def _eligible_file_size(source: Path, max_file_bytes: int) -> bool:
     """Check the size policy shared by source imports and synchronization.
 
@@ -1128,13 +1196,20 @@ def _filter_source_formats(
         explicit imports and retained versions.
     _retain_unreadable: bool, optional
         Preserve safe selected files with inaccessible content for project
-        inventory and indexing. Defaults to False for strict previews.
+        inventory and indexing. Defaults to False.
 
     Returns
     -------
     dict[str, object]
         Scan report with unsupported paths marked skipped and removed from
         the selected paths and byte count. The input is not modified.
+
+    Raises
+    ------
+    ValueError
+        If a selected file is missing, is a link, or lies outside the source.
+    OSError
+        If a file cannot be read and unreadable files are not kept.
 
     Notes
     -----
@@ -1189,7 +1264,6 @@ def _filter_source_formats(
 def _selected_source_files(
     source: Path,
     project: QAProject,
-    workspace: Path,
     selected_files: Sequence[str] | None,
 ) -> list[str]:
     """Resolve eligible source files before diagnostics or copying begin.
@@ -1201,9 +1275,6 @@ def _selected_source_files(
     project: QAProject
         Resolved project whose profile provides extension and size-selection
         rules.
-    workspace: pathlib.Path
-        Resolved managed-workspace path excluded from source copies when
-        applicable.
     selected_files: Sequence[str] | None
         Optional selected filenames relative to a directory or the original
         filename for a direct source file. None uses the scan selection.
@@ -1232,13 +1303,12 @@ def _selected_source_files(
 
     """
 
-    profile = project.profile
     if source.is_file():
         if selected_files is not None and list(selected_files) != [
             source.name
         ]:
             raise ValueError(f"Invalid file selection: {source}")
-        if not _eligible_file_size(source, profile.max_file_bytes):
+        if not _eligible_file_size(source, project.profile.max_file_bytes):
             raise ValueError(
                 f"File is empty or exceeds the size limit: {source}"
             )
@@ -1247,18 +1317,9 @@ def _selected_source_files(
             raise ValueError(f"{reason}: {source}")
         return [canonical_path(source.name)]
 
-    excludes: tuple[str, ...] = ()
-    if workspace.is_relative_to(source):
-        excludes = (workspace.relative_to(source).as_posix(),)
-    report = scan_repository(
-        source,
-        extensions=profile.extensions,
-        exclude_paths=excludes,
-        max_file_bytes=profile.max_file_bytes,
-    )
+    report = _scan_source_folder(source, project)
     if not report["complete"]:
         raise ValueError(f"Could not completely scan source folder: {source}")
-    report = _filter_source_formats(report)
     selected = report["selected_files"]
     if selected_files is not None:
         unsupported = [
@@ -1283,10 +1344,11 @@ def _copy_source(
     selected_files: Sequence[str],
     *,
     kind: Literal["file", "folder"],
-    replace_existing: bool = False,
-    on_create: Callable[[Path], None] | None = None,
-    progress: tuple[list[str], list[str]] | None = None,
-) -> tuple[list[str], list[str]]:
+    replace_existing: bool,
+    on_create: Callable[[Path], None] | None,
+    copied: list[str],
+    preserved: list[str],
+) -> None:
     """Copy a validated selection while protecting existing snapshots.
 
     Parameters
@@ -1299,18 +1361,15 @@ def _copy_source(
         Preflighted filenames relative to the original source.
     kind: {"file", "folder"}
         Explicit source kind validated before the batch begins.
-    replace_existing: bool, optional
-        Replace existing regular snapshot files when True. Defaults to False.
-    on_create: Callable[[pathlib.Path], None] | None, optional
+    replace_existing: bool
+        Whether to replace existing regular snapshot files.
+    on_create: Callable[[pathlib.Path], None] | None
         Record newly created snapshot paths for first-creation rollback.
-    progress: tuple[list[str], list[str]] | None, optional
-        Caller-owned copied and preserved lists, recording actual successes
-        even if a later file copy fails.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        Original-relative filenames copied and preserved, respectively.
+    copied: list[str]
+        Receives the names of the copied files, one by one, so that the
+        caller knows them even if a later one fails.
+    preserved: list[str]
+        Receives in the same way the names of copies that stay as they are.
 
     Notes
     -----
@@ -1320,7 +1379,6 @@ def _copy_source(
 
     """
 
-    copied, preserved = progress if progress is not None else ([], [])
     if kind == "folder":
         if on_create is not None:
             on_create(destination)
@@ -1335,7 +1393,6 @@ def _copy_source(
             copied.append(relative)
         else:
             preserved.append(relative)
-    return copied, preserved
 
 
 def _copy_file(
@@ -1358,6 +1415,7 @@ def _copy_file(
         to False.
     on_create: Callable[[pathlib.Path], None] | None, optional
         Record a prospective new destination before writing its contents.
+        Defaults to ``None``.
 
     Returns
     -------
@@ -1367,8 +1425,8 @@ def _copy_file(
     Raises
     ------
     ValueError
-        If the destination or one of its parents is a symbolic link, or an
-        existing destination is not a regular file.
+        If the destination or one of its parents is a link or a junction, or
+        an existing destination is not a regular file.
     OSError
         If creating directories, copying metadata/content, or replacing the
         target fails.
@@ -1383,11 +1441,12 @@ def _copy_file(
 
     """
 
-    if destination.is_symlink():
-        raise ValueError(f"Do not copy through a symbolic link: {destination}")
+    if is_linked(destination):
+        raise ValueError(
+            f"Do not copy through a link or a junction: {destination}")
     for parent in destination.parents:
-        if parent.is_symlink():
-            raise ValueError(f"Do not copy through a symbolic link: {parent}")
+        if is_linked(parent):
+            raise ValueError(linked_folder_message(parent))
     if destination.exists():
         if not destination.is_file():
             raise ValueError(
@@ -1435,11 +1494,11 @@ def _is_regular_snapshot(destination: Path, relative: str) -> bool:
     """
 
     path = destination / relative
-    if path.is_symlink() or path.is_junction() or not path.is_file():
+    if is_linked(path) or not path.is_file():
         return False
     parent = path.parent
     while parent != destination:
-        if parent.is_symlink() or parent.is_junction():
+        if is_linked(parent):
             return False
         parent = parent.parent
     return True
@@ -1575,6 +1634,12 @@ def _validate_import_paths(
         Tracked regular copies explicitly deleted by this batch before its
         imports. Defaults to None. Untracked files cannot authorize traversal.
 
+    Raises
+    ------
+    ValueError
+        If a path is unsafe, differs from another one only in capitals, lies
+        below a file, or leads through a link.
+
     Notes
     -----
     Canonical and alias checks use the same identity rules as semantic source
@@ -1607,8 +1672,8 @@ def _validate_import_paths(
             children.setdefault(parent, set()).add(component)
             parent /= component
     for parent, selected in children.items():
-        if parent.is_symlink() or parent.is_junction():
-            raise ValueError(f"Do not copy through a symbolic link: {parent}")
+        if is_linked(parent):
+            raise ValueError(linked_folder_message(parent))
         if not parent.exists():
             continue
         if not parent.is_dir():
@@ -1625,8 +1690,9 @@ def _validate_import_paths(
         check_aliases((*selected, *matching))
     for relative in paths:
         target = root / relative
-        if target.is_symlink() or target.is_junction():
-            raise ValueError(f"Do not copy through a symbolic link: {target}")
+        if is_linked(target):
+            raise ValueError(
+                f"Do not copy through a link or a junction: {target}")
         if target.exists() and not target.is_file():
             raise ValueError(
                 f"Snapshot destination is not a regular file: {target}"
@@ -1644,7 +1710,7 @@ def _source_records(
         Current canonical workspace root.
     allow_mirror: bool, optional
         Permit valid mirror ownership for selection, inspection, or explicit
-        local removal. Defaults to False for cumulative import operations.
+        local removal. Defaults to False.
 
     Returns
     -------
@@ -1672,34 +1738,6 @@ def _source_records(
             )
         return []
     return _read_records(root / "sources.json")
-
-
-def _unique_source_fields(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    """Reject duplicate fields before interpreting source ownership JSON.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        JSON object fields in their original order.
-
-    Returns
-    -------
-    dict[str, object]
-        Object containing every distinct field.
-
-    Raises
-    ------
-    ValueError
-        If an object repeats a field with an ambiguous recorded value.
-
-    """
-
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate workspace source fields.")
-    return result
 
 
 def _read_records(path: Path) -> list[_SourceRecord]:
@@ -1735,7 +1773,7 @@ def _read_records(path: Path) -> list[_SourceRecord]:
         return []
     payload = json.loads(
         path.read_text(encoding="utf-8"),
-        object_pairs_hook=_unique_source_fields,
+        object_pairs_hook=unique_keys(path.name),
     )
     if (not isinstance(payload, dict)
             or type(payload.get("version")) is not int
@@ -1859,33 +1897,16 @@ def _write_records(path: Path, records: list[_SourceRecord]) -> None:
         Complete current source ownership records, including required file
         and stamp containers and optional retained versions.
 
-    Notes
-    -----
-    Uses a newly created temporary file in the same directory and replaces
-    the manifest after writing it completely. Temporary files are cleaned up
-    on errors. There is no multi-writer coordination.
+    Raises
+    ------
+    OSError
+        If the file cannot be written. The old one is then unchanged.
 
     """
 
-    stream = NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        delete=False,
-    )
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            stream.write(
-                json.dumps({"version": SOURCE_MANIFEST_VERSION,
-                            "sources": records}, indent=2)
-                + "\n"
-            )
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write_text(path, json.dumps(
+        {"version": SOURCE_MANIFEST_VERSION, "sources": records}, indent=2,
+    ) + "\n")
 
 
 def remove_workspace_sources(
@@ -1917,21 +1938,19 @@ def remove_workspace_sources(
     ValueError
         If the project references external sources, an input path is unsafe,
         or a requested snapshot does not exist.
+    TypeError
+        If ``project`` is not a ``QAProject``.
 
     Notes
     -----
-    All paths are checked before deletion. Source-origin records are updated
+    All paths are checked for portable names, links, junctions and physical
+    containment before deletion. Source-origin records are updated
     after deletion, including when an I/O error interrupts a batch. Index
     refresh is intentionally left to the caller.
 
     """
 
-    if not isinstance(project, QAProject):
-        raise TypeError("Expected an opened QAProject.")
-    current = _read_project(project.root, require_registered_type=False)
-    if current.source != project.source:
-        raise ValueError("Project source changed; reopen before removal.")
-    project = current
+    project = _read_again(project)
     root = _managed_root(project)
     managed = root / PROJECT_SOURCES_DIRECTORY
     if not isinstance(paths, (list, tuple)) or not paths:
@@ -1943,35 +1962,25 @@ def remove_workspace_sources(
             raise ValueError("Choose a workspace-relative source path.")
         relative = PurePosixPath(value)
         if (
-            relative.is_absolute()
-            or PureWindowsPath(value).drive
-            or "\\" in value
-            or any(part in ("", ".", "..") for part in value.split("/"))
+            not relative_posix_path(value, portable=True)
             or len(relative.parts) < 2
             or relative.parts[0] != PROJECT_SOURCES_DIRECTORY
         ):
             raise ValueError(
                 f"Only items inside sources/ can be removed: {value}"
             )
-        target = root.joinpath(*relative.parts)
-        current = root
-        for part in relative.parts:
-            current = current / part
-            if current.is_symlink():
-                raise ValueError(f"Do not remove symbolic links: {value}")
+        target = workspace_child_path(root, value)
         if not target.exists():
             raise ValueError(f"Source not found: {value}")
-        if target == managed / _VERSION_DIRECTORY:
+        resolved = target.resolve(strict=True)
+        if resolved == managed or not resolved.is_relative_to(managed):
+            raise ValueError(f"Source path escaped its root: {value}")
+        if portable_path_identity(resolved) == portable_path_identity(
+            managed / _VERSION_DIRECTORY
+        ):
             raise ValueError("Remove retained versions individually.")
         targets.append(target)
-    if len(set(targets)) != len(targets):
-        raise ValueError("Duplicate source paths.")
-    for index, target in enumerate(targets):
-        if any(
-            target.is_relative_to(other)
-            for j, other in enumerate(targets) if index != j
-        ):
-            raise ValueError("Cannot remove a folder and its child together.")
+    _require_separate([target.resolve(strict=True) for target in targets])
 
     manifest = root / "sources.json"
     records = _source_records(root, allow_mirror=True)
@@ -1980,10 +1989,7 @@ def remove_workspace_sources(
             lambda: _prune_removed_records(manifest, managed, records)
         ):
             for target in targets:
-                if target.is_dir():
-                    shutil.rmtree(target)
-                else:
-                    target.unlink()
+                _delete_path(target)
     return [target.relative_to(root).as_posix() for target in targets]
 
 
@@ -2033,23 +2039,14 @@ def _prune_removed_records(
         retained: list[_SourceRecord] = []
         for record in records:
             destination = managed / record["name"]
-            if destination.is_symlink():
+            if is_linked(destination):
                 record["files"] = []
-            elif record["kind"] == "file" and destination.is_file():
-                record["files"] = [
-                    Path(record["original"]).name
-                    if Path(record["original"]).name in
-                    record["files"] else ""
-                ]
-                record["files"] = [
-                    value for value in record["files"] if value
-                ]
-            elif record["kind"] == "folder" and destination.is_dir():
+            elif record["kind"] == "folder":
                 record["files"] = [
                     item for item in record["files"]
                     if _is_regular_snapshot(destination, item)
                 ]
-            else:
+            elif not destination.is_file():
                 record["files"] = []
             if "versions" in record:
                 record["versions"] = [
@@ -2094,10 +2091,8 @@ def find_source_changes(project: QAProject) -> SourceChanges:
     root = _managed_root(project)
     changes = _empty_changes()
     records = _source_records(root, allow_mirror=True)
-    for _record, group, _source, copy, _relative in _differences(
-        project, root, records
-    ):
-        changes[group].append(copy.relative_to(root).as_posix())
+    for item in _differences(project, root, records):
+        changes[item.group].append(item.copy.relative_to(root).as_posix())
     for paths in changes.values():
         paths.sort()
     return changes
@@ -2183,6 +2178,10 @@ def sync_project_sources(
         would overwrite a user-owned snapshot without explicit permission.
     OSError
         If reading, copying, or saving the source inventory fails.
+    TypeError
+        If ``project`` is not a ``QAProject``.
+    FileNotFoundError
+        If the original of a file to import or replace is gone.
 
     Notes
     -----
@@ -2201,93 +2200,46 @@ def sync_project_sources(
 
     """
 
-    if not isinstance(project, QAProject):
-        raise TypeError("Expected an opened QAProject.")
-    current = _read_project(project.root, require_registered_type=False)
-    if current.source != project.source:
-        raise ValueError("Project source changed; reopen before sync.")
-    project = current
+    project = _read_again(project)
     root = _managed_root(project)
     done = _empty_changes()
     manifest = root / "sources.json"
     records = _source_records(root)
-    pending = _differences(project, root, records)
-    changes_by_path = {
-        copy.relative_to(root).as_posix(): (
-            record, group, source, copy, relative
-        )
-        for record, group, source, copy, relative in pending
+    pending = {
+        item.copy.relative_to(root).as_posix(): item
+        for item in _differences(project, root, records)
     }
     if decisions is not None:
-        if not isinstance(decisions, Mapping):
-            raise ValueError("Source decisions must map paths to actions.")
-        for path, action in decisions.items():
-            if not isinstance(path, str) or path not in changes_by_path:
-                raise ValueError(
-                    f"Source is not pending synchronization: {path}"
-                )
-            group = changes_by_path[path][1]
-            allowed = {
-                "added": ("import", "keep"),
-                "changed": ("replace", "keep", "keep_both"),
-                "deleted": ("delete", "keep"),
-                "edited": ("replace", "keep", "keep_both", "delete"),
-            }[group]
-            if not isinstance(action, str) or action not in allowed:
-                raise ValueError(
-                    f"Invalid action for {group} source: {action}"
-                )
-            source = changes_by_path[path][2]
-            if group == "edited" and action in ("replace", "keep_both"):
-                if not _regular_original(source):
-                    raise ValueError(
-                        f"Cannot replace a copy of a deleted source: {path}"
-                    )
-            if group == "edited" and action == "delete":
-                if _regular_original(source):
-                    raise ValueError(
-                        f"Cannot delete a copy of an existing source: {path}"
-                    )
-            if action == "import" and (
-                changes_by_path[path][3].exists()
-                or changes_by_path[path][3].is_symlink()
-            ):
-                raise ValueError(
-                    f"New source conflicts with a workspace copy: {path}"
-                )
+        _check_decisions(decisions, pending)
+    actions = {
+        path: _sync_action(path, item, decisions)
+        for path, item in pending.items()
+    }
+    # Check everything and plan the versions before a file is changed.
     paths = []
     archives: dict[str, _StoredVersion] = {}
     removed: set[str] = set()
-    for record, group, source, copy, relative in pending:
-        path = copy.relative_to(root).as_posix()
-        action = (
-            decisions.get(path, "keep") if decisions is not None else
-            {
-                "added": "keep", "changed": (
-                    "replace" if relative in record["files"] else "keep"
-                ),
-                "deleted": "delete", "edited": "keep",
-            }[group]
-        )
-        if action == "delete":
+    for path, (record, _, source, copy, relative) in pending.items():
+        if actions[path] == "delete":
             removed.add(copy.relative_to(project.source).as_posix())
-        if action in ("import", "replace", "keep_both") and (
-            _regular_original(source)
-            and not _eligible_file_size(
-                source, project.profile.max_file_bytes
-            )
-        ):
-            raise ValueError(
-                f"Source is empty or exceeds the file-size limit: {source}"
-            )
-        if action in ("import", "replace", "keep_both"):
+        elif actions[path] != "keep":
             if _regular_original(source):
+                if not _eligible_file_size(
+                    source, project.profile.max_file_bytes
+                ):
+                    raise ValueError(
+                        "Source is empty or exceeds the file-size limit: "
+                        f"{source}"
+                    )
                 reason = _unsupported_format_reason(source)
                 if reason is not None:
                     raise ValueError(f"{reason}: {source}")
             canonical_path(relative)
             paths.append(copy.relative_to(project.source).as_posix())
-            if action == "keep_both" and not _same_contents(source, copy):
+            if (
+                actions[path] == "keep_both"
+                and not _same_contents(source, copy)
+            ):
                 version = _plan_source_version(root, record, relative, copy)
                 archives[path] = version
                 paths.append(version["path"])
@@ -2300,24 +2252,18 @@ def sync_project_sources(
     )
     with _reconcile_source_operation(project, active_trace, on_organization):
         modified = False
+
         def persist() -> None:
             """Save the completed portion of this synchronization."""
             if modified:
                 _write_records(manifest, records)
 
         with _finish_source_batch(persist):
-            for record, group, source, copy, relative in pending:
-                path = copy.relative_to(root).as_posix()
-                action = (
-                    decisions.get(path, "keep") if decisions is not None else
-                    {
-                        "added": "keep", "changed": (
-                            "replace" if relative in record["files"]
-                            else "keep"
-                        ),
-                        "deleted": "delete", "edited": "keep",
-                    }[group]
-                )
+            for path, (record, group, source, copy, relative) in (
+                pending.items()
+            ):
+                action = actions[path]
+                original = Path(record["original"])
                 if action == "keep":
                     if decisions is not None and group == "deleted":
                         _untrack_file(record, relative)
@@ -2334,16 +2280,15 @@ def sync_project_sources(
                 if action == "import":
                     if (
                         not _regular_original(source)
-                        or _linked_source_parent(
-                            Path(record["original"]), source
-                        )
+                        or _linked_source_parent(original, source)
                     ):
                         raise ValueError(
                             "The newly selected file is no longer safe: "
                             f"{source}"
                         )
-                    size = source.stat().st_size
-                    if not 0 < size <= project.profile.max_file_bytes:
+                    if not _eligible_file_size(
+                        source, project.profile.max_file_bytes
+                    ):
                         raise ValueError(
                             f"New file is empty or exceeds the limit: {source}"
                         )
@@ -2354,19 +2299,29 @@ def sync_project_sources(
                         )
                     _copy_file(source, copy)
                     modified = True
-                    record["files"] = sorted(
-                        set(record["files"]) | {relative}
-                    )
-                    stamps = record["stamps"]
-                    stamps.pop(relative, None)
-                    stamps[relative] = _copy_stamp(copy)
+                    _track_file(record, relative, copy)
                     done["added"].append(path)
-                elif action in ("replace", "keep_both"):
+                elif action == "delete":
+                    if _regular_original(source) or source.is_symlink():
+                        raise ValueError(
+                            f"The original source is available again: {source}"
+                        )
+                    copy.unlink()
+                    modified = True
+                    _untrack_file(record, relative)
+                    folder = project.source / record["name"]
+                    parent = copy.parent
+                    while (
+                        parent != folder and parent.is_relative_to(folder)
+                        and not any(parent.iterdir())
+                    ):
+                        parent.rmdir()
+                        parent = parent.parent
+                    done["deleted"].append(path)
+                else:
                     if (
                         not _regular_original(source)
-                        or _linked_source_parent(
-                            Path(record["original"]), source
-                        )
+                        or _linked_source_parent(original, source)
                     ):
                         raise FileNotFoundError(
                             "Source disappeared during synchronization: "
@@ -2389,30 +2344,8 @@ def sync_project_sources(
                     else:
                         _copy_file(source, copy, replace_existing=True)
                     modified = True
-                    record["files"] = sorted(
-                        set(record["files"]) | {relative}
-                    )
-                    stamps = record["stamps"]
-                    stamps.pop(relative, None)
-                    stamps[relative] = _copy_stamp(copy)
+                    _track_file(record, relative, copy)
                     done["changed"].append(path)
-                elif action == "delete":
-                    if _regular_original(source) or source.is_symlink():
-                        raise ValueError(
-                            f"The original source is available again: {source}"
-                        )
-                    copy.unlink()
-                    modified = True
-                    _untrack_file(record, relative)
-                    folder = root / PROJECT_SOURCES_DIRECTORY / record["name"]
-                    parent = copy.parent
-                    while (
-                        parent != folder and parent.is_relative_to(folder)
-                        and not any(parent.iterdir())
-                    ):
-                        parent.rmdir()
-                        parent = parent.parent
-                    done["deleted"].append(path)
                 active_trace.emit(
                     "workspace.sync.file", component="workspace",
                     data={
@@ -2431,6 +2364,82 @@ def sync_project_sources(
     return done
 
 
+def _check_decisions(
+    decisions: Mapping[str, SourceAction], pending: Mapping[str, _Difference]
+) -> None:
+    """Refuse decisions that do not fit the differences found now.
+
+    Parameters
+    ----------
+    decisions: Mapping[str, SourceAction]
+        Chosen action by the path of a copy in the project.
+    pending: Mapping[str, _Difference]
+        Present differences by the same paths.
+
+    Raises
+    ------
+    ValueError
+        If a file has no difference any more, or if the action is not
+        possible for it.
+
+    """
+
+    if not isinstance(decisions, Mapping):
+        raise ValueError("Source decisions must map paths to actions.")
+    for path, action in decisions.items():
+        if not isinstance(path, str) or path not in pending:
+            raise ValueError(f"Source is not pending synchronization: {path}")
+        _, group, source, copy, _ = pending[path]
+        if not isinstance(action, str) or action not in _ACTIONS[group]:
+            raise ValueError(f"Invalid action for {group} source: {action}")
+        if group == "edited" and action in ("replace", "keep_both"):
+            if not _regular_original(source):
+                raise ValueError(
+                    f"Cannot replace a copy of a deleted source: {path}"
+                )
+        if group == "edited" and action == "delete":
+            if _regular_original(source):
+                raise ValueError(
+                    f"Cannot delete a copy of an existing source: {path}"
+                )
+        if action == "import" and (copy.exists() or copy.is_symlink()):
+            raise ValueError(
+                f"New source conflicts with a workspace copy: {path}"
+            )
+
+
+def _sync_action(
+    path: str, item: _Difference,
+    decisions: Mapping[str, SourceAction] | None,
+) -> SourceAction:
+    """Return what the synchronization does with one file.
+
+    Parameters
+    ----------
+    path: str
+        Path of the copy in the project.
+    item: _Difference
+        How the copy and its original differ.
+    decisions: Mapping[str, SourceAction] | None
+        Checked decisions, or None for a synchronization without questions.
+
+    Returns
+    -------
+    SourceAction
+        The decision, or "keep" for a file without one. Without decisions,
+        copies that nobody edited follow their originals, and new files are
+        not taken over.
+
+    """
+
+    if decisions is not None:
+        return decisions.get(path, "keep")
+    if item.group == "deleted":
+        return "delete"
+    tracked = item.relative in item.record["files"]
+    return "replace" if item.group == "changed" and tracked else "keep"
+
+
 def _empty_changes() -> SourceChanges:
     """Create distinct mutable lists for source change categories.
 
@@ -2442,6 +2451,26 @@ def _empty_changes() -> SourceChanges:
     """
 
     return SourceChanges(added=[], changed=[], deleted=[], edited=[])
+
+
+def _track_file(record: _SourceRecord, relative: str, copy: Path) -> None:
+    """Enter a new or replaced copy in the record of its source.
+
+    Parameters
+    ----------
+    record: _SourceRecord
+        Mutable persisted source inventory.
+    relative: str
+        Filename relative to the original.
+    copy: pathlib.Path
+        The copy, whose present size and time are saved.
+
+    """
+
+    record["files"] = sorted(set(record["files"]) | {relative})
+    # If the copy cannot be read, no stamp is better than the old one.
+    record["stamps"].pop(relative, None)
+    record["stamps"][relative] = _copy_stamp(copy)
 
 
 def _untrack_file(record: _SourceRecord, relative: str) -> None:
@@ -2559,6 +2588,8 @@ def _archive_source_version(
     ------
     OSError
         If copying fails or the snapshot changed after planning its version.
+    FileExistsError
+        If something already has the path of the version.
 
     """
 
@@ -2588,11 +2619,8 @@ def _hash_file(path: Path) -> str:
 
     """
 
-    digest = sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def _same_contents(source: Path, copy: Path) -> bool:
@@ -2655,6 +2683,38 @@ def _managed_root(project: QAProject) -> Path:
     return root
 
 
+def _read_again(project: QAProject) -> QAProject:
+    """Read the files of an opened project before its sources are changed.
+
+    Parameters
+    ----------
+    project: QAProject
+        Project as it was opened, perhaps a long time ago.
+
+    Returns
+    -------
+    QAProject
+        The project with its present settings. Its type need not be known.
+
+    Raises
+    ------
+    TypeError
+        If the input is not a project.
+    ValueError
+        If its files are invalid or its sources are now somewhere else.
+    OSError
+        If the project cannot be read.
+
+    """
+
+    if not isinstance(project, QAProject):
+        raise TypeError("Expected an opened QAProject.")
+    current = _read_project(project.root, require_registered_type=False)
+    if current.source != project.source:
+        raise ValueError("Project source changed; reopen the project.")
+    return current
+
+
 def _linked_source_parent(original: Path, source: Path) -> bool:
     """Check whether a tracked source passes through a linked subfolder.
 
@@ -2669,13 +2729,13 @@ def _linked_source_parent(original: Path, source: Path) -> bool:
     -------
     bool
         True if a parent of the tracked file, below the source root, is a
-        symbolic link. The direct-file case has no such parents.
+        symbolic link or junction. The direct-file case has no such parents.
 
     """
 
     parent = source.parent
     while source != original and parent != original:
-        if parent.is_symlink():
+        if is_linked(parent):
             return True
         parent = parent.parent
     return False
@@ -2683,15 +2743,7 @@ def _linked_source_parent(original: Path, source: Path) -> bool:
 
 def _differences(
     project: QAProject, root: Path, records: list[_SourceRecord]
-) -> list[
-    tuple[
-        _SourceRecord,
-        Literal["added", "changed", "deleted", "edited"],
-        Path,
-        Path,
-        str,
-    ]
-]:
+) -> list[_Difference]:
     """Compare tracked files and discover eligible new originals recursively.
 
     Parameters
@@ -2705,8 +2757,13 @@ def _differences(
 
     Returns
     -------
-    list[tuple]
-        Source record, change category, original, copy, and relative name.
+    list[_Difference]
+        Tracked files that differ, and new files, source by source.
+
+    Raises
+    ------
+    OSError
+        If an original folder cannot be read.
 
     Notes
     -----
@@ -2724,7 +2781,7 @@ def _differences(
     for record in records:
         original = Path(record["original"])
         destination = managed / record["name"]
-        if original.is_symlink() or destination.is_symlink():
+        if is_linked(original) or is_linked(destination):
             continue
         kind = record["kind"]
         if kind == "file":
@@ -2763,7 +2820,7 @@ def _differences(
                     group = "changed"
             if _copy_stamp(copy) != stamp:
                 group = "edited"
-            found.append((record, group, source, copy, relative))
+            found.append(_Difference(record, group, source, copy, relative))
 
         # Discovery is deliberately independent of archive storage and does
         # not turn inaccessible source folders into an empty selection.
@@ -2780,25 +2837,15 @@ def _differences(
                         managed, record["name"]
                     ) else "added"
                 )
-                found.append((
+                found.append(_Difference(
                     record, group, original, destination, original.name
                 ))
-        elif original.is_dir() and not original.is_symlink():
-            excluded = (
-                (root.relative_to(original).as_posix(),)
-                if root.is_relative_to(original) else ()
-            )
-            report = scan_repository(
-                original,
-                extensions=project.profile.extensions,
-                max_file_bytes=project.profile.max_file_bytes,
-                exclude_paths=excluded,
-            )
+        elif original.is_dir() and not is_linked(original):
+            report = _scan_source_folder(original, project)
             if not report["complete"]:
                 raise OSError(
                     f"Could not completely scan source folder: {original}"
                 )
-            report = _filter_source_formats(report)
             tracked = set(record["files"])
             for relative in report["selected_files"]:
                 if relative not in tracked:
@@ -2807,7 +2854,7 @@ def _differences(
                             destination, relative
                         ) else "added"
                     )
-                    found.append((
+                    found.append(_Difference(
                         record, group, original / relative,
                         destination / relative, relative
                     ))
@@ -2835,7 +2882,11 @@ def include_explicit_imports(
     Raises
     ------
     ValueError
-        If the source manifest or scan entries are malformed.
+        If the source manifest, the scan entries, or the scan's
+        selected_files (a list of relative path strings, as produced by
+        scan_repository) are malformed or missing. The scan is checked
+        only for a project with managed sources (``sources.json``); for any
+        other project the report is returned unchanged.
     OSError
         If an existing source manifest or snapshot cannot be read.
 
@@ -2868,8 +2919,13 @@ def include_explicit_imports(
             f"{_VERSION_DIRECTORY}/"
         ):
             indexed[relative] = dict(item)
+    names = report.get("selected_files")
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) for name in names
+    ):
+        raise ValueError("Invalid project source scan selection.")
     selected = {
-        name for name in report.get("selected_files", [])
+        name for name in names
         if not name.startswith(f"{_VERSION_DIRECTORY}/")
     }
     for record in records:

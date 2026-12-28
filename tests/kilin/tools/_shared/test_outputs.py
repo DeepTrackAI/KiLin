@@ -1,4 +1,4 @@
-"""Test private output-directory management without legacy migrations.
+"""Test the folder for the files that tools save, and reading from it.
 
 The core initializes outputs for new projects. Shared output helpers may
 also create the directory on first use, but they must not move unrelated
@@ -20,6 +20,8 @@ import unittest
 from unittest.mock import patch
 
 from kilin.tools._shared.outputs import (
+    load_output,
+    output_files,
     output_folder,
     publish_output_file,
     save_output_file,
@@ -74,9 +76,46 @@ class TestSharedOutputs(unittest.TestCase):
                 linked.symlink_to(elsewhere, target_is_directory=True)
             except (NotImplementedError, OSError):
                 self.skipTest("Symbolic links are unavailable")
-            with self.assertRaisesRegex(ValueError, "cannot be a link"):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
                 output_folder(root)
             self.assertEqual(list(elsewhere.iterdir()), [])
+
+
+class TestReading(unittest.TestCase):
+    """Read a file that the user or a tool saved."""
+
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        folder = output_folder(self.root)
+        (folder / "drafts").mkdir()
+        (folder / "drafts" / "paper.md").write_text(
+            "# Paper\n\nCells grow.\n", encoding="utf-8"
+        )
+        (folder / "empty.md").write_text("", encoding="utf-8")
+        (folder / "data.csv").write_text("a,b\n", encoding="utf-8")
+
+    def test_passages_of_a_file(self) -> None:
+        document = load_output(self.root, "drafts/paper.md")
+        self.assertEqual(document.path, Path("outputs/drafts/paper.md"))
+        self.assertIn("Cells grow.", document.passages[0].text)
+        self.assertEqual(document.passages[0].path, document.path)
+        self.assertGreater(document.estimated_tokens, 0)
+        self.assertIn(Path("drafts/paper.md"), output_files(self.root))
+
+    def test_files_that_cannot_be_read(self) -> None:
+        for name, error, message in (
+            ("../secret.md", ValueError, "inside the outputs folder"),
+            (self.root / "outputs/empty.md", ValueError, "inside"),
+            ("data.csv", ValueError, "data.csv cannot be read"),
+            ("empty.md", ValueError, "no readable text"),
+            ("paper.md", FileNotFoundError, "drafts/paper.md"),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(
+                error, message
+            ):
+                load_output(self.root, name)
 
 
 class TestOutputFilePublication(unittest.TestCase):

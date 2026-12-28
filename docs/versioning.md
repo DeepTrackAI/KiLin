@@ -7,20 +7,32 @@ reason for departing from it. The technical contracts remain defined in their
 own reference documents. If implementation and policy disagree, report the
 inconsistency rather than inventing a different versioning rule.
 
-## Scope and release transition
+## Releases of KíLín
 
-KíLín `0.1.0b1` is the first published beta and `0.1.0b2` the second.
-The current release is `0.1.0b3`, to be followed by release candidates and
-the first stable release, `0.1.0`. This policy defines the versioning
-contracts for beta 2 and later.
+Every release has an annotated Git tag, `v<version>`, which is never changed.
+Betas and release candidates are tagged on `develop`, stable releases on `main`.
+
+| Release | Stage |
+| --- | --- |
+| `0.1.0b1`, `0.1.0b2`, `0.1.0b3` | Published betas |
+| `0.1.0b4` | The present release |
+| `0.1.0b5` and so on, if needed | Further betas |
+| `0.1.0rc1` and so on | Release candidates |
+| `0.1.0` | The first stable release |
+
+[Development](development.md#public-prerelease-sequence) has the steps of a
+release, [Installers](release.md) what belongs to macOS and Windows, and
+[Upgrading](upgrading.md) what a user has to know.
+
+## What has a version
 
 Versions identify different objects and MUST evolve independently:
 
-| Object | Scheme | Authority | Initial beta 2 value |
+| Object | Scheme | Authority | Present value |
 | --- | --- | --- | --- |
-| KíLín application | Canonical PEP 440 release | `pyproject.toml`; runtime `kilin.__version__` | `0.1.0b2` |
-| Individual tool | Semantic Versioning 2.0.0 | `Tool.version` | `0.1.0` for bundled tools |
-| Individual project type | Semantic Versioning 2.0.0 | JSON `version` | `0.1.0` for bundled types |
+| KíLín application | Canonical PEP 440 release | `pyproject.toml`; runtime `kilin.__version__` | The present release |
+| Individual tool | Semantic Versioning 2.0.0 | `Tool.version` | Each its own; `kilin --versions` lists them |
+| Individual project type | Semantic Versioning 2.0.0 | JSON `version` | Each its own; `kilin --versions` lists them |
 | Tool API | Positive integer | `kilin.tools.PLUGIN_API_VERSION` | `1` |
 | Project-type schema | Positive integer | `kilin.project_type.PROJECT_TYPE_SCHEMA_VERSION` | `2` |
 | Trace format | Positive integer | `TRACE_FORMAT_VERSION` in `kilin/_trace_project.py` | `1` |
@@ -141,14 +153,11 @@ validation MUST reject booleans, floats, strings, and other non-integers;
 `1`. The current runtime supports one generation of each contract. There
 is no requirement to implement compatibility adapters for older generations.
 
-Beta 2 published tool API and project-type schema generation 1.
-After publishing beta 2, incompatible changes to either MUST
-increment its generation even during pre-stable development. A published
-API or schema generation MUST NOT be reset or reused for a different
-incompatible contract to obtain a particular stable-release number. Beta 3
-uses project-type schema generation 2 because `max_hits` now counts turns.
-The tool API remains generation 1. The trace format has an authoritative
-generation 1, whose initial stable
+The tool API has generation 1 and the project-type schema generation 2; both
+are published. An incompatible change to either MUST increment its generation,
+also before the first stable release. A published API or schema generation
+MUST NOT be reset or reused for a different incompatible contract to obtain a
+particular stable-release number. The trace format has generation 1, whose
 contract is finalized at KíLín 0.1.0; incompatible changes after that
 release MUST increment its generation. Pre-stable trace representations
 need not be compatible with the final generation 1 contract.
@@ -202,19 +211,21 @@ for the trace format or the application version.
 | Comparison report | `kilin.system_testing.comparison.COMPARISON_FORMAT_VERSION` |
 | Reference receipt | `kilin.system_testing.reference.REFERENCE_RECEIPT_FORMAT_VERSION` |
 | Replay receipt | `kilin.system_testing.replay_management.REPLAY_RECEIPT_FORMAT_VERSION` |
+| Generation sweep | `kilin.system_testing.sweep._FORMAT` |
+
+Other files have a name instead of a number, for example `project_behavior.json`
+and the three files of the conversation memory: the ratings, the remembered
+entries and the index. `kilin --versions` lists every format.
 
 Readers of a conversation document reject an explicitly declared trace
 version that is not a supported integer. A state-only conversation can
 exist without a trace header before tracing begins; this is not a claim of
 compatibility with an unsupported trace generation. System-test inspection
-reports unsupported traces without decoding their events. Existing numbered
-and descriptive retrieval, source-card, and settings format identifiers
-retain their own declarations and meanings.
+reports unsupported traces without decoding their events.
 
 The persisted project profile and standalone conversation resume state are
-unnumbered current schemas. Required fields are enforced directly; a missing
-field is not a request for an older-version default. This prerelease cleanup
-does not add migration paths or invent historical format generations.
+unnumbered. Required fields are enforced directly; a missing
+field is not a request for an older-version default.
 Conversation state embedded in a trace follows the same strict validation
 while the pre-stable trace contract remains generation 1 under the policy
 above. The schema and legitimate lifecycle states are documented in
@@ -222,16 +233,16 @@ above. The schema and legitimate lifecycle states are documented in
 
 ## Project creation provenance
 
-A new project records immutable origin metadata in `profile.ini` at the
-existing atomic creation boundary, using the actual captured runtime and
+A new project records immutable origin metadata in `profile.ini` when it is
+published, using the actual captured runtime and
 project-type identity. The five fields are:
 
 ```ini
 [metadata]
-created_with_kilin = 0.1.0b2
+created_with_kilin = 0.1.0b4
 created_with_project_type = literature
-created_with_project_type_version = 0.1.0
-created_with_project_type_schema_version = 1
+created_with_project_type_version = 0.4.0
+created_with_project_type_schema_version = 2
 created_with_project_type_sha256 = <captured SHA-256 digest>
 ```
 
@@ -371,7 +382,7 @@ same plugin-record inventory rather than a separately collected catalog.
 ## Release checklist
 
 Use the [development procedure](development.md#public-prerelease-sequence)
-and [native release guidance](release.md) for technical build and publication
+and the page on the [installers](release.md) for technical build and publication
 steps. For every application release, the release maintainer MUST:
 
 1. Establish the exact intended release baseline and compare it with the
@@ -379,7 +390,8 @@ steps. For every application release, the release maintainer MUST:
    versions, API/schema/trace generations, and persistent-format changes.
    Change only the declarations whose contracts or implementations warrant
    an increment. Check that all required plugin declarations are explicit.
-2. Set the canonical application version in `pyproject.toml` and synchronize
+2. Set the canonical application version in `pyproject.toml`, bring the list of
+   [releases](#releases-of-kílín) up to date, and synchronize
    the root package entry in `uv.lock` without unrelated dependency changes.
    Update the release version in `CITATION.cff`; set the actual release date
    when it is known. Maintain consistency assertions against the authoritative
@@ -388,7 +400,9 @@ steps. For every application release, the release maintainer MUST:
    installation commands, GitHub release URLs, and versioned native assets.
    Regenerate `README.pypi.md` with `python -m setup.generate_pypi_readme`
    and verify with `python -m setup.generate_pypi_readme --check`; do not
-   edit the generated file manually. Update the release procedure and
+   edit the generated file manually. Bring [Upgrading](upgrading.md) up to
+   date: what is different since the last release, tried with a project that
+   the last release has made, and the known problems. Update the release procedure and
    applicable active-release examples. Keep historical examples accurate.
 4. After changelog activation, finalize the relevant independent changelog
    entries. Before activation, retain the introductory files without release
@@ -425,5 +439,5 @@ intentional prerelease incompatibilities, and deferred work explicitly.
 [Development](development.md), [Tool API](PLUGIN_API.md),
 [Project-type schema](PROJECT_TYPE_SCHEMA.md),
 [Plugin authoring](PLUGIN_AUTHORING.md), [Trace recording](trace_recording.md),
-[Project workspaces](project_workspaces.md), [Release guidance](release.md),
+[Project workspaces](project_workspaces.md), [Installers](release.md),
 [System testing](system_testing.md).

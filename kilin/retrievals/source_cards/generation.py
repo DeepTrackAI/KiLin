@@ -7,9 +7,9 @@ A generator loads its model only for the first requested card, reuses the
 LLM for subsequent cards, and releases it at the end of the batch.
 
 This module does not choose source kinds, compose scientific-paper prompts,
-or determine which cards need rebuilding. The registered scientific-paper
-registered card kind supplies its prompts. The indexing coordinator calls
-this adapter only for pending sources; index search loads no model.
+or determine which cards need rebuilding. The registered card kind supplies
+the prompts. The indexing coordinator calls this adapter only for pending
+sources; index search loads no model.
 
 Key Features
 ------------
@@ -68,13 +68,17 @@ class SourceCardGenerator:
     backend: str
         Selected backend, ``mlx`` or ``torch``; ``auto`` is not accepted.
     allow_download: bool
-        Project's existing model-download policy. No separate setting may
-        override a project-wide restriction on downloading models.
+        Whether the project may download models. There is no separate
+        setting for source cards.
     trace: TraceSink | None, optional
         Optional caller-owned trace sink. Defaults to ``None``.
     llm_factory: Callable[..., LLM] | None, optional
         Optional model construction adapter for deterministic tests. The
         default is ``create_llm``. Defaults to ``None``.
+    seed: int | None, optional
+        Seed of the project. Above temperature zero, every card is sampled
+        with it, so the same source gives the same card again, whatever
+        other cards are made. Defaults to ``None``, native randomness.
 
     Notes
     -----
@@ -98,6 +102,7 @@ class SourceCardGenerator:
         allow_download: bool,
         trace: TraceSink | None = None,
         llm_factory: Callable[..., LLM] | None = None,
+        seed: int | None = None,
     ) -> None:
         """Validate settings without loading a language model.
 
@@ -113,6 +118,8 @@ class SourceCardGenerator:
             Caller-owned trace sink. Defaults to ``None``.
         llm_factory: Callable[..., LLM] | None, optional
             Model construction adapter for tests. Defaults to ``None``.
+        seed: int | None, optional
+            Seed for sampled cards. Defaults to ``None``.
 
         Raises
         ------
@@ -134,6 +141,7 @@ class SourceCardGenerator:
         self.backend = backend
         self.allow_download = allow_download
         self.trace = trace
+        self.seed = seed
         self._llm_factory = (
             create_llm if llm_factory is None else llm_factory
         )
@@ -233,6 +241,11 @@ class SourceCardGenerator:
                 {"role": "system", "content": system.strip()},
                 {"role": "user", "content": prompt.strip()},
             ],
+            settings=(
+                {"seed": self.seed}
+                if self.seed is not None and self.settings.temperature > 0
+                else None
+            ),
             trace=self.trace,
             inherit_sampling=False,
             language_context=(),

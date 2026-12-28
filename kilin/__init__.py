@@ -18,8 +18,8 @@ Key Features
 
 - **Public facade**
 
-    Collect the existing public classes, constants, and functions without
-    wrapping or changing their behavior.
+    Collect the public classes, constants, and functions of the modules,
+    without wrapping them.
 
 - **Separate lifecycles**
 
@@ -62,6 +62,12 @@ else:
 from .chat import ASSISTANT_ROLE, SYSTEM_ROLE, USER_ROLE, ChatSession
 from .answer_timeline import AnswerTimeline, AnswerTimelineStep
 from .chunking import Chunk, chunk_source_units
+from .conversation_outline import (
+    ConversationOutline,
+    OutlineEntry,
+    OutlineTopic,
+    outline_conversation,
+)
 from .embeddings import EmbeddingSession
 from .llm import (
     GenerationParameter,
@@ -140,6 +146,12 @@ from .project_behavior import (
     project_behavior_settings,
     save_project_behavior,
 )
+from .project_overview import (
+    Continuation,
+    OverviewChat,
+    ProjectOverview,
+    outline_project,
+)
 from .answering import (
     MACHINE_STATE_ANSWERING,
     MachineState,
@@ -164,7 +176,6 @@ from .source_views import (
 from .source_manifest import (
     SOURCE_MANIFEST_FILE,
     SOURCE_ORGANIZATION_FORMAT,
-    SourceRoot,
     OrganizationIdentity,
     AcceptedOrganization,
     SourceRole,
@@ -213,6 +224,7 @@ from .project_type import (
     RETRIEVAL_MODE_SEARCH,
     RETRIEVAL_STRATEGY_CHOICES,
     RETRIEVAL_STRATEGY_HYBRID,
+    CompactContextSettings,
     ConversationMemorySettings,
     HistoryPolicy,
     Intent,
@@ -270,15 +282,14 @@ from .rag import (
     RAGSession,
     SourceMetadataRefresh,
 )
+from .regeneration import Regeneration, RegenerationRefused
 from .repository import (
     build_repository_manifest,
     compare_repository_manifests,
-    detect_repository_changes,
     scan_repository,
 )
 from .retrievals.requests import SourceGroupCoverage, group_coverage
 from .retrievals import (
-    DOCUMENT_REASON_CHOICES,
     DOCUMENT_REASON_NAMED_FILE,
     DOCUMENT_REASON_NAMED_FUNCTION,
     DOCUMENT_REASON_SEARCH,
@@ -401,6 +412,8 @@ __all__ = [
     "CodeGraph",
     "CodeRelation",
     "CodeResult",
+    "Continuation",
+    "ConversationOutline",
     "ConversationTurn",
     "DEFAULT_CHAT_MODEL_MLX",
     "DEFAULT_CHAT_MODEL_TORCH",
@@ -443,12 +456,15 @@ __all__ = [
     "QUERY_FORMAT_PLAIN",
     "QUERY_FORMAT_QWEN3",
     "QueryFormat",
+    "ProjectOverview",
     "ProjectProfile",
     "ProjectCreationProvenance",
     "ProgressCallback",
     "ProgressEvent",
     "QAProject",
     "RAGSession",
+    "Regeneration",
+    "RegenerationRefused",
     "SourceMetadataRefresh",
     "ContextExpansionPlan",
     "SYSTEM_ROLE",
@@ -482,7 +498,6 @@ __all__ = [
     "create_llm",
     "describe_llm",
     "inspect_llm_settings",
-    "detect_repository_changes",
     "download_model",
     "expand_retrieval_context",
     "extract_source_units",
@@ -503,6 +518,8 @@ __all__ = [
     "load_indexes",
     "model_is_available",
     "open_project",
+    "outline_conversation",
+    "outline_project",
     "plan_context_expansion",
     "read_document",
     "SourceCardGenerationSettings",
@@ -511,7 +528,6 @@ __all__ = [
     "read_source_card_generation_settings",
     "DocumentSelection",
     "DocumentReason",
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",
@@ -576,6 +592,7 @@ __all__ = [
     "RETRIEVAL_STRATEGY_CHOICES",
     "RETRIEVAL_STRATEGY_HYBRID",
     "HistoryPolicy",
+    "CompactContextSettings",
     "ConversationMemorySettings",
     "Intent",
     "MemoryAnswerPolicy",
@@ -588,8 +605,10 @@ __all__ = [
     "SourceOrganization",
     "SOURCE_MANIFEST_FILE",
     "SOURCE_ORGANIZATION_FORMAT",
-    "SourceRoot",
     "OrganizationIdentity",
+    "OutlineEntry",
+    "OutlineTopic",
+    "OverviewChat",
     "AcceptedOrganization",
     "SourceRole",
     "RelationKey",

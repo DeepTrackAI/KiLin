@@ -23,12 +23,14 @@ from kilin.conversation_ownership import (
     ConversationLockedError,
 )
 from kilin.conversations import ConversationStore
+from kilin.conversation_memory import feedback
 from kilin.conversation_memory.feedback import (
     FeedbackConflictError,
     FeedbackStore,
 )
 from kilin.conversation_memory.models import MessageFeedback
-from kilin.rag import ConversationTurn, _turn_to_data
+from kilin.rag import ConversationTurn
+from tests.kilin._conversation_support import save_turns
 
 
 class TestFeedbackStore(unittest.TestCase):
@@ -44,17 +46,8 @@ class TestFeedbackStore(unittest.TestCase):
         self.two = ConversationTurn("2026-11-15T10:00:00+00:00",
                                     "Repeated question", "Same answer",
                                     (), {})
-        self._set_turns(self.parent.conversation_id, [self.one, self.two])
+        save_turns(self.conversations, self.parent, [self.one, self.two])
         self.feedback = FeedbackStore(self.root)
-
-    def _set_turns(self, conversation_id, turns):
-        path = self.conversations.state_path(conversation_id)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [
-            _turn_to_data(turn) for turn in turns
-        ]
-        path.write_text(json.dumps(payload), encoding="utf-8")
 
     def _update(self, turn=None, *, role="assistant", saved=False,
                 reaction="neutral", revision=None, conversation=None):
@@ -64,6 +57,19 @@ class TestFeedbackStore(unittest.TestCase):
             role, saved=saved, reaction=reaction,
             expected_revision=revision,
         )
+
+    def test_file_has_the_ratings_that_differ_from_the_default(self):
+        turn = self.one.conversation_turn_uuid
+        self._update(saved=True)
+        self._update(role="user", reaction="liked")
+        self.feedback.update(self.parent.conversation_id, turn, "user",
+                             saved=None, reaction=None, excluded=True)
+        self.assertEqual(json.loads(
+            (self.root / "memory/feedback.json").read_text("utf-8")
+        ), {"format": "conversation-memory-feedback", "entries": {turn: {
+            "assistant": {"saved": True, "reaction": "neutral"},
+            "user": {"saved": False, "reaction": "liked", "excluded": True},
+        }}})
 
     def test_reading_missing_feedback_creates_nothing(self):
         self.assertFalse((self.root / "memory").exists())
@@ -106,6 +112,10 @@ class TestFeedbackStore(unittest.TestCase):
         ).saved)
         reloaded = FeedbackStore(self.root).load()
         self.assertEqual(reloaded.entries, cleared.entries)
+        self.assertEqual(self.feedback.reset(
+            self.parent.conversation_id, self.one.conversation_turn_uuid,
+            "user",
+        ).entries, {})
 
     def test_independently_generated_identical_text_has_own_rating(self):
         self.assertNotEqual(self.one.conversation_turn_uuid,
@@ -212,35 +222,109 @@ class TestFeedbackStore(unittest.TestCase):
                     self._update(**values)
         self.assertEqual(self.feedback.path.read_bytes(), before)
 
-    def test_corrupt_and_unknown_formats_fail_without_replacement(self):
+    def _refused(self, message="feedback is invalid"):
+        """Neither read nor replace the present file."""
+        before = self.feedback.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, message):
+            self.feedback.load()
+        with self.assertRaisesRegex(ValueError, message):
+            self._update(reaction="liked")
+        self.assertEqual(self.feedback.path.read_bytes(), before)
+
+    def test_damaged_files_are_refused_and_kept(self):
         self._update(saved=True)
+        saved = json.loads(self.feedback.path.read_bytes())
         for content in (
-            "{invalid json", "[]", '{"format":"other","entries":{}}',
-            '{"format":"conversation-memory-feedback","entries":',
+            b"{", b"\xff", b"[]", *(json.dumps(wrong).encode() for wrong in (
+                {**saved, "format": "other"}, {**saved, "entries": []},
+                {**saved, "more": 1}, {"entries": {}},
+            )),
         ):
             with self.subTest(content=content):
-                self.feedback.path.write_text(content, encoding="utf-8")
-                before = self.feedback.path.read_bytes()
-                with self.assertRaises(ValueError):
-                    self.feedback.load()
-                with self.assertRaises(ValueError):
-                    self._update(reaction="liked")
-                self.assertEqual(self.feedback.path.read_bytes(), before)
+                self.feedback.path.write_bytes(content)
+                self._refused()
+        turn = self.one.conversation_turn_uuid
+        rating = {"saved": True, "reaction": "liked"}
+        for entries, message in (
+            ({"1": {"user": rating}}, "UUID"),
+            ({turn: {"system": rating}}, "role"),
+            ({turn: {}}, "is invalid"), ({turn: [rating]}, "is invalid"),
+            ({turn: {"user": []}}, "is invalid"),
+            ({turn: {"user": {"saved": True}}}, "is invalid"),
+            ({turn: {"user": {**rating, "more": 1}}}, "is invalid"),
+            ({turn: {"user": {**rating, "saved": 1}}}, "Invalid"),
+            ({turn: {"user": {**rating, "reaction": "good"}}}, "Invalid"),
+            ({turn: {"user": {"saved": False, "reaction": "neutral"}}},
+             "must not be stored"),
+        ):
+            with self.subTest(entries=entries):
+                self.feedback.path.write_text(json.dumps({
+                    **saved, "entries": entries,
+                }), encoding="utf-8")
+                self._refused(f"(?i){message}")
 
-    def test_file_symlink_is_rejected(self):
-        victim = self.root / "victim.json"
-        victim.write_text("unchanged", encoding="utf-8")
-        directory = self.root / "memory"
-        directory.mkdir()
+    def test_too_large_files_are_neither_read_nor_written(self):
+        self._update(saved=True)
+        size = self.feedback.path.stat().st_size
+        with patch.object(feedback, "_MAX_BYTES", size - 1):
+            self._refused()
+        with patch.object(feedback, "_MAX_BYTES", size):
+            self.assertEqual(len(self.feedback.load().entries), 1)
+            with self.assertRaisesRegex(ValueError, "exceeds its limit"):
+                self._update(turn=self.two, saved=True)
+        self.assertEqual(self.feedback.path.stat().st_size, size)
+
+    def test_links_and_other_files_are_refused(self):
+        memory = self.root / "memory"
+        memory.write_text("A file", encoding="utf-8")
+        for action in (self.feedback.load, self._update):
+            with self.assertRaisesRegex(ValueError, "folder is invalid"):
+                action()
+        self.assertEqual(memory.read_text(encoding="utf-8"), "A file")
+        memory.unlink()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
         try:
-            self.feedback.path.symlink_to(victim)
+            memory.symlink_to(elsewhere, target_is_directory=True)
         except (NotImplementedError, OSError) as error:
             self.skipTest(f"Symbolic links unavailable: {error}")
-        with self.assertRaises(ValueError):
+        for action in (self.feedback.load, self._update):
+            with self.assertRaisesRegex(ValueError, "must not be a link"):
+                action()
+        memory.unlink()
+        memory.mkdir()
+        target = elsewhere / "target.json"
+        target.write_text("unchanged", encoding="utf-8")
+        self.feedback.path.symlink_to(target)
+        self._refused("cannot be a link")
+        self.feedback.path.unlink()
+        self.feedback.path.mkdir()
+        with self.assertRaisesRegex(ValueError, "feedback is invalid"):
             self.feedback.load()
-        with self.assertRaises(ValueError):
-            self._update(saved=True)
-        self.assertEqual(victim.read_text(encoding="utf-8"), "unchanged")
+
+    def test_only_turns_of_an_active_chat_are_rated(self):
+        turn = self.one.conversation_turn_uuid
+        for name, message in (("", "active conversation ID"),
+                              (None, "active conversation ID"),
+                              ("conversation_other", "active project turn")):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.feedback.update(name, turn, "user", saved=True,
+                                         reaction="neutral")
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            FeedbackStore(self.root / "missing").update(
+                self.parent.conversation_id, turn, "user", saved=True,
+                reaction="neutral",
+            )
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            self._update(reaction="excellent")
+        self.assertFalse((self.root / "memory").exists())
+        # The chat can lose the turn before the file is locked.
+        with patch.object(ConversationStore, "contains_turn",
+                          side_effect=[True, False]):
+            with self.assertRaisesRegex(ValueError, "active project turn"):
+                self._update(saved=True)
+        self.assertFalse(self.feedback.path.exists())
 
     def test_rating_never_modifies_conversation_checkpoint(self):
         path = self.conversations.state_path(self.parent)

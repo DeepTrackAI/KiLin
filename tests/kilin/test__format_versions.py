@@ -23,6 +23,7 @@ from kilin.system_testing import analysis, comparison, reference
 from kilin.system_testing import replay_management, traces
 from kilin.workspace import SOURCE_MANIFEST_VERSION, _read_records
 from kilin.workspace import _write_records
+from tests.kilin.system_testing._analysis_support import report
 from tests.kilin.system_testing._trace_support import _trace_events
 
 
@@ -169,16 +170,8 @@ class TestFormatVersions(unittest.TestCase):
 
     def test_comparison_report_loader_uses_own_generation(self):
         path = self.root / "example_comparison.json"
-        payload = {k: {} for k in (
-            "summary", "original", "replayed", "files", "final_state",
-            "embedding_evaluation",
-        )}
         self.assertEqual(comparison.COMPARISON_FORMAT_VERSION, 2)
-        payload.update(format_version=comparison.COMPARISON_FORMAT_VERSION,
-                       alignment={"status": "complete"}, operations=[],
-                       report_issues=[])
-        for side in ("original", "replayed"):
-            payload[side].update(event_count=0, event_counts={})
+        payload = report()
         path.write_text(json.dumps(payload), encoding="utf-8")
         self.assertEqual(analysis.load_report(path), payload)
         # Comparison reports have an independent format generation.
@@ -194,11 +187,6 @@ class TestFormatVersions(unittest.TestCase):
                         ValueError, "format version; regenerate"):
                     analysis.load_report(path)
                 self.assertEqual(path.read_bytes(), before)
-        # Exercise the same loader with a nonempty independent inventory.
-        for side in ("original", "replayed"):
-            payload[side].update(event_count=2, event_counts={"ask": 2})
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        self.assertEqual(analysis.load_report(path), payload)
         for side in ("original", "replayed"):
             for missing in (True, False):
                 with self.subTest(side=side, missing_counts=missing):

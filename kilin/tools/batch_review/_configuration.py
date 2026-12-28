@@ -1,163 +1,77 @@
 """Validate the defaults owned by the batch_review tool.
 
-Unknown configuration keys and incorrect types are rejected at import.
-Project-type values override only the per-tool SETTINGS defaults.
-MODEL_CALLS owns the internal thinking policy, independently of the GUI.
-
 Key Features
 ------------
 
-- **Isolated configuration**
+- **Settings and internal values**
 
-    Read and validate the tool-local JSON file.
+    A project type can change the values of ``SETTINGS``; the others belong
+    to the tool.
+
+- **Checked at import**
+
+    A missing or unknown name, a wrong type and a value out of range are
+    refused when the tool is imported.
 
 Module Structure
 ----------------
 
-- ``MODEL_CALLS``
+- ``DEFAULT_...``
 
-    Validated policy for internal answering-model requests.
+    Values of ``SETTINGS``.
 
-- ``DEFAULT_*`` and internal constants
+- The other names
 
-    Validated settings and algorithm parameters.
+    Values of ``ESTIMATES``: how long the plan expects the work to take.
 
 Examples
 --------
 >>> from kilin.tools.batch_review import _configuration
->>> bool(_configuration._DEFAULTS)
+>>> _configuration.DEFAULT_PART_TOKENS > 0
 True
 
 """
 
 from __future__ import annotations
 
-from kilin.tools import check_source_ids
-
-from pathlib import Path
 from typing import Final
 
-from kilin.tools._defaults import (
-    load_tool_defaults,
-    require_int,
-    require_keys,
-    require_number,
-    require_section,
-    require_string,
-)
-
-from kilin.tools._model_calls import (
-    ModelCallSettings,
-    load_model_call_settings,
-)
+from kilin.tools import CONFIRMATION_CHOICES, check_source_ids
+from kilin.tools._defaults import read_sections, refuse_unread
+from kilin.tools._shared.planning import read_speed
 
 __all__ = [
-    "DEFAULT_TARGET_ROLES",
-    "DEFAULT_EVIDENCE_ROLES",
-    "DEFAULT_RELATED_EVIDENCE",
-
-    "ANSWER_REPLY_TOKENS",
-    "NOTE_REPLY_TOKENS",
-    "MODEL_CALLS",
-    "DEFAULT_PART_TOKENS",
-    "DEFAULT_MAX_MODEL_CALLS",
-    "DEFAULT_CONFIRMATION",
-    "DEFAULT_LARGE_BATCHES",
-    "PROMPT_TOKENS_PER_SECOND",
-    "REPLY_TOKENS_PER_SECOND",
-    "PROMPT_OVERHEAD_TOKENS",
+    "ANSWER_REPLY_TOKENS", "DEFAULT_CONFIRMATION", "DEFAULT_EVIDENCE_ROLES",
+    "DEFAULT_LARGE_BATCHES", "DEFAULT_MAX_MODEL_CALLS", "DEFAULT_PART_TOKENS",
+    "DEFAULT_RELATED_EVIDENCE", "DEFAULT_TARGET_ROLES", "NOTE_REPLY_TOKENS",
+    "PROMPT_OVERHEAD_TOKENS", "SPEED",
 ]
 
-_DEFAULTS = load_tool_defaults(
-    Path(__file__).with_name("defaults.json")
+_settings, _estimates = read_sections(__file__, "SETTINGS", "ESTIMATES")
+
+DEFAULT_PART_TOKENS: Final = _settings.integer("PART_TOKENS", 1000, 16000)
+DEFAULT_MAX_MODEL_CALLS: Final = _settings.integer("MAX_MODEL_CALLS", 1, 200)
+DEFAULT_CONFIRMATION: Final = _settings.choice(
+    "CONFIRMATION", CONFIRMATION_CHOICES
 )
-require_keys(_DEFAULTS, {
-    "MODEL_CALLS",
-    "SETTINGS",
-    "ESTIMATES",
-}, "batch_review")
-_SETTINGS = require_section(
-    _DEFAULTS, "SETTINGS", "batch_review"
+DEFAULT_LARGE_BATCHES: Final = _settings.integer("LARGE_BATCHES", 0, 100)
+DEFAULT_TARGET_ROLES: Final = _settings.checked(
+    "TARGET_ROLES", check_source_ids
 )
-require_keys(
-    _SETTINGS, {
-        "PART_TOKENS",
-        "MAX_MODEL_CALLS",
-        "CONFIRMATION",
-        "LARGE_BATCHES",
-        "TARGET_ROLES", "EVIDENCE_ROLES", "RELATED_EVIDENCE",
-    }, "batch_review.SETTINGS"
+DEFAULT_EVIDENCE_ROLES: Final = _settings.checked(
+    "EVIDENCE_ROLES", check_source_ids
 )
-DEFAULT_PART_TOKENS: Final[int] = (
-    require_int(_SETTINGS, "PART_TOKENS", "batch_review.SETTINGS", 1000, 16000)
-)
-DEFAULT_MAX_MODEL_CALLS: Final[int] = (
-    require_int(_SETTINGS, "MAX_MODEL_CALLS", "batch_review.SETTINGS", 1, 200)
-)
-DEFAULT_CONFIRMATION: Final[str] = (
-    require_string(_SETTINGS, "CONFIRMATION", "batch_review.SETTINGS")
-)
-if DEFAULT_CONFIRMATION not in ('always', 'when_large', 'never'):
-    raise ValueError("batch_review.SETTINGS.CONFIRMATION is not supported.")
-DEFAULT_LARGE_BATCHES: Final[int] = (
-    require_int(_SETTINGS, "LARGE_BATCHES", "batch_review.SETTINGS", 0, 100)
-)
-_ESTIMATES = require_section(
-    _DEFAULTS, "ESTIMATES", "batch_review"
-)
-require_keys(
-    _ESTIMATES, {
-        "ANSWER_REPLY_TOKENS",
-        "NOTE_REPLY_TOKENS",
-        "PROMPT_TOKENS_PER_SECOND",
-        "REPLY_TOKENS_PER_SECOND",
-        "PROMPT_OVERHEAD_TOKENS",
-    }, "batch_review.ESTIMATES"
-)
-NOTE_REPLY_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "NOTE_REPLY_TOKENS", "batch_review.ESTIMATES", 1, 131072
-)
-ANSWER_REPLY_TOKENS: Final[int] = require_int(
-    _ESTIMATES, "ANSWER_REPLY_TOKENS", "batch_review.ESTIMATES", 1, 131072
-)
-PROMPT_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "PROMPT_TOKENS_PER_SECOND",
-        "batch_review.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-REPLY_TOKENS_PER_SECOND: Final[float] = (
-    require_number(
-        _ESTIMATES,
-        "REPLY_TOKENS_PER_SECOND",
-        "batch_review.ESTIMATES",
-        0.001,
-        1000000000.0,
-    )
-)
-PROMPT_OVERHEAD_TOKENS: Final[int] = (
-    require_int(
-        _ESTIMATES,
-        "PROMPT_OVERHEAD_TOKENS",
-        "batch_review.ESTIMATES",
-        0,
-        100000,
-    )
+DEFAULT_RELATED_EVIDENCE: Final = _settings.checked(
+    "RELATED_EVIDENCE", check_source_ids
 )
 
-MODEL_CALLS: Final[ModelCallSettings] = load_model_call_settings(
-    Path(__file__).with_name("defaults.json")
+SPEED: Final = read_speed(_estimates)
+NOTE_REPLY_TOKENS: Final = _estimates.integer("NOTE_REPLY_TOKENS", 1, 131072)
+ANSWER_REPLY_TOKENS: Final = _estimates.integer(
+    "ANSWER_REPLY_TOKENS", 1, 131072
+)
+PROMPT_OVERHEAD_TOKENS: Final = _estimates.integer(
+    "PROMPT_OVERHEAD_TOKENS", 0, 100000
 )
 
-DEFAULT_TARGET_ROLES: Final[tuple[str, ...]] = check_source_ids(
-    "batch_review.SETTINGS", _SETTINGS, "TARGET_ROLES"
-)
-DEFAULT_EVIDENCE_ROLES: Final[tuple[str, ...]] = check_source_ids(
-    "batch_review.SETTINGS", _SETTINGS, "EVIDENCE_ROLES"
-)
-DEFAULT_RELATED_EVIDENCE: Final[tuple[str, ...]] = check_source_ids(
-    "batch_review.SETTINGS", _SETTINGS, "RELATED_EVIDENCE"
-)
+refuse_unread(_settings, _estimates)

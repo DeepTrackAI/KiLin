@@ -142,6 +142,11 @@ def _latex_links(
         Detected relationships, targets whose text could not be read, and
         diagnostics. A read failure is not evidence that a link vanished.
 
+    Raises
+    ------
+    ValueError
+        If the links exceed the limit of the manifest.
+
     """
     selected = {Path(name) for name in paths}
     bibliographies = {Path(name) for name in selected_paths

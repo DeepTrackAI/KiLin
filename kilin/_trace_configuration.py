@@ -34,7 +34,9 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Final
 
-from kilin._trace_snapshots import snapshot_bytes, snapshot_reference
+from kilin._trace_snapshots import (
+    is_snapshot_reference, snapshot_bytes, snapshot_reference,
+)
 
 __all__ = [
     "CONFIGURATION_EVENT",
@@ -57,7 +59,7 @@ def configuration_content_bytes(configuration: Mapping[str, object]) -> bytes:
 
     Parameters
     ----------
-    configuration: mapping of str to object
+    configuration: Mapping[str, object]
         Complete JSON-ready effective configuration. The ``behavior`` mapping
         must contain ``project``; absence never means a null or empty path.
 
@@ -126,7 +128,7 @@ def resolve_configuration_reference(
         Compact payload of the current configuration observation.
     sequence: int
         Sequence number of that observation.
-    latest: tuple of int and dict or None
+    latest: tuple[int, dict] | None
         Sequence and details of the most recent preceding full observation in
         this project trace. References do not replace this candidate.
 
@@ -146,11 +148,7 @@ def resolve_configuration_reference(
     key = CONFIGURATION_CONTENT_REFERENCE
     reference = details.get(key)
     if (set(details) != {key, "project"}
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid project configuration reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError(

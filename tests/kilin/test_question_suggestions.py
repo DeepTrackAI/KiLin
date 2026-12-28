@@ -17,6 +17,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import random
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -35,6 +36,7 @@ from kilin.question_suggestions import (
     suggestion_words,
     welcome_prompts,
 )
+from kilin.retrievals.source_cards import SourceCardIndex
 from tests.kilin.tools._shared._support import chunk
 
 TEMPLATES = (
@@ -203,7 +205,8 @@ class TestModelWords(unittest.TestCase):
     def test_unusable_replies_give_no_words(self) -> None:
         """Treat prose, broken JSON, and wrong types as no words."""
 
-        for reply in ("No JSON here.", "{broken", '{"topics": "one"}', "[]"):
+        for reply in ("No JSON here.", "{broken", "{broken}", "[]",
+                      '{"topics": "one"}'):
             with self.subTest(reply=reply):
                 words = ask_for_words(CHUNKS, (), Mock(return_value=reply))
                 self.assertEqual(words, SuggestionWords((), ()))
@@ -307,6 +310,32 @@ class TestModelWords(unittest.TestCase):
         words = checked_words(SuggestionWords(("t cell",), ()), chunks)
         self.assertEqual(words.topics, ("T cell",))
 
+    def test_code_is_described_by_the_names_it_defines(self) -> None:
+        """The model can pick functions as terms, each name once."""
+
+        chunks = tuple(
+            replace(chunk(f"c{number}", "Load the data.", path="load.py"),
+                    symbol=symbol)
+            for number, symbol in enumerate(
+                ("Loader", "Loader.read", "Loader", None)
+            )
+        )
+        ask = Mock(return_value="{}")
+        ask_for_words(chunks, (), ask)
+        self.assertIn(
+            "- load.py: defines Loader, Loader.read. Load the data.",
+            ask.call_args.args[1],
+        )
+
+    def test_a_bibliography_alone_has_no_topics(self) -> None:
+        """A list of references says little about the papers of a project."""
+
+        chunks = (chunk("b", "@article{one, title={One}}", path="refs.bib"),)
+        ask = Mock()
+        self.assertEqual(ask_for_words(chunks, (), ask, prefer_code=False),
+                         SuggestionWords((), ()))
+        ask.assert_not_called()
+
 
 class TestWordPool(unittest.TestCase):
     """Pick the pool once, save it, and reuse it until the sources change."""
@@ -382,21 +411,52 @@ class TestWordPool(unittest.TestCase):
         )
         ask.assert_not_called()
 
-    def test_model_reads_the_first_files_and_a_random_mix(self) -> None:
-        """Show the first files and another random mix on each pick."""
+    def test_model_reads_the_first_files_and_a_fixed_mix(self) -> None:
+        """Show the first files and a mix that depends on the files alone."""
+
+        def read(chunks):
+            ask = Mock(return_value="{}")
+            ask_for_words(chunks, (), ask)
+            return re.findall(r"(?m)^- ([^:]+): ", ask.call_args.args[1])
 
         chunks = [chunk("own", "My draft.", path="draft.pdf")] + [
             chunk(f"r{n}", f"Paper {n}.", path=f"refs/r{n:02d}.pdf")
             for n in range(40)
         ]
-        prompts = []
-        for seed in (1, 2):
-            ask = Mock(return_value="{}")
-            ask_for_words(chunks, (), ask, random.Random(seed))
-            prompts.append(ask.call_args.args[1])
-        self.assertTrue(all("- draft.pdf: My draft." in p for p in prompts))
-        self.assertEqual(prompts[0].count("\n- "), prompts[1].count("\n- "))
-        self.assertNotEqual(prompts[0], prompts[1])
+        names = read(chunks)
+        self.assertEqual(len(names), 12)
+        self.assertEqual(names[0], "draft.pdf")
+        # The same files again, in whatever order they were indexed.
+        self.assertEqual(read(chunks), names)
+        self.assertEqual(read(chunks[::-1]), names)
+        # A mix from the whole list rather than its beginning, and one file
+        # more changes at most one of them.
+        self.assertGreater(max(int(name[1:3]) for name in names[1:]), 20)
+        more = read(chunks + [chunk("n", "New.", path="refs/r99.pdf")])
+        self.assertGreaterEqual(len(set(more) & set(names)), 11)
+
+    def test_model_reads_every_file_of_a_small_project(self) -> None:
+        """Keep the ranked order when no file has to be left out."""
+
+        chunks = [chunk(f"c{n}", f"Paper {n}.", path=f"p{n}.pdf")
+                  for n in range(12)]
+        ask = Mock(return_value="{}")
+        ask_for_words(chunks, (), ask, prefer_code=False)
+        self.assertEqual(
+            re.findall(r"(?m)^- (p\d+)\.pdf: ", ask.call_args.args[1]),
+            sorted(f"p{n}" for n in range(12)),
+        )
+
+    def test_a_pool_that_cannot_be_saved_is_used(self) -> None:
+        """A full disk costs a second model call, not the questions."""
+
+        with unittest.mock.patch(
+            "kilin.question_suggestions.atomic_write_text",
+            side_effect=OSError("disk is full"),
+        ):
+            words = self._pool(Mock(return_value=REPLY))
+        self.assertEqual(words.topics, ("variational autoencoders",))
+        self.assertFalse((self.indexes / SUGGESTION_WORDS_FILE).exists())
 
 
 class TestFreshQuestions(unittest.TestCase):
@@ -536,7 +596,7 @@ class TestSessionPool(unittest.TestCase):
             _closed=False,
             _suggestion_pool=None,
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),
@@ -596,7 +656,7 @@ class TestSessionPool(unittest.TestCase):
             _closed=False,
             _suggestion_pool=None,
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),
@@ -666,7 +726,7 @@ class TestSessionPool(unittest.TestCase):
 
         session = SimpleNamespace(
             chunks=list(CHUNKS),
-            source_cards=None,
+            source_cards=SourceCardIndex(()),
             project=SimpleNamespace(
                 indexes=Path("/unused"),
                 profile=SimpleNamespace(type_id="literature"),

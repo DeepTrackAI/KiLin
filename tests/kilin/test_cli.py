@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
 
-from kilin import cli
+from kilin import cli, runtime
 from kilin.runtime import (
     BACKEND_AUTO,
     BACKEND_MLX,
@@ -201,54 +201,6 @@ class TestCommandLine(unittest.TestCase):
         gui_main.assert_called_once()
 
 
-class TestSelectedBackend(unittest.TestCase):
-    """Test CLI dependency-backend selection independently of hardware."""
-
-    def test_explicit_backends_do_not_probe_platform(self) -> None:
-        """Honor explicit requests without asking about the host CPU."""
-
-        for backend in (BACKEND_MLX, BACKEND_TORCH):
-            with self.subTest(backend=backend):
-                with patch.object(cli.platform, "machine") as machine:
-                    selected = cli._selected_backend(backend)
-                self.assertEqual(selected, backend)
-                machine.assert_not_called()
-
-    def test_auto_prefers_mlx_on_apple_silicon(self) -> None:
-        """Recognize Apple Silicon with any machine-name capitalization."""
-
-        for machine_name in ("arm64", "ARM64", "Arm64"):
-            with self.subTest(machine=machine_name):
-                with (
-                    patch.object(cli.sys, "platform", "darwin"),
-                    patch.object(
-                        cli.platform, "machine", return_value=machine_name
-                    ),
-                ):
-                    selected = cli._selected_backend(BACKEND_AUTO)
-                self.assertEqual(selected, BACKEND_MLX)
-
-    def test_auto_uses_torch_on_other_platforms(self) -> None:
-        """Choose PyTorch for Intel macOS, Linux, and Windows."""
-
-        cases = (
-            ("darwin", "x86_64"),
-            ("linux", "aarch64"),
-            ("linux", "x86_64"),
-            ("win32", "AMD64"),
-        )
-        for operating_system, machine_name in cases:
-            with self.subTest(platform=operating_system, machine=machine_name):
-                with (
-                    patch.object(cli.sys, "platform", operating_system),
-                    patch.object(
-                        cli.platform, "machine", return_value=machine_name
-                    ),
-                ):
-                    selected = cli._selected_backend(BACKEND_AUTO)
-                self.assertEqual(selected, BACKEND_TORCH)
-
-
 class TestGUIEnvironment(unittest.TestCase):
     """Verify optional dependency preparation without executing ``uv``."""
 
@@ -256,8 +208,8 @@ class TestGUIEnvironment(unittest.TestCase):
         """Choose MLX dependencies rather than PyTorch on native macOS."""
 
         with (
-            patch.object(cli.sys, "platform", "darwin"),
-            patch.object(cli.platform, "machine", return_value="ARM64"),
+            patch.object(runtime.platform, "system", return_value="Darwin"),
+            patch.object(runtime.platform, "machine", return_value="ARM64"),
             patch.object(cli, "find_spec", return_value=object()) as found,
             patch.object(cli.shutil, "which") as which,
             patch.object(cli.subprocess, "run") as sync,
@@ -315,7 +267,7 @@ class TestGUIEnvironment(unittest.TestCase):
             ) as invalidate,
         ):
             with self.assertRaisesRegex(
-                RuntimeError, "uv sync --extra gui --extra torch"
+                RuntimeError, "uv sync --inexact --extra gui --extra torch"
             ):
                 cli._ensure_gui_environment(BACKEND_TORCH)
 
@@ -341,7 +293,7 @@ class TestGUIEnvironment(unittest.TestCase):
                 ) as invalidate,
             ):
                 with self.assertRaisesRegex(
-                    RuntimeError, "uv sync --extra gui --extra mlx"
+                    RuntimeError, "uv sync --inexact --extra gui --extra mlx"
                 ):
                     cli._ensure_gui_environment(BACKEND_MLX)
 
@@ -410,7 +362,7 @@ class TestGUIEnvironment(unittest.TestCase):
                     # The CLI canonicalizes __file__ before choosing cwd.
                     run.assert_called_once_with(
                         [
-                            "/fake/uv", "sync", "--extra", "gui",
+                            "/fake/uv", "sync", "--inexact", "--extra", "gui",
                             "--extra", extra,
                         ],
                         cwd=root.resolve(),

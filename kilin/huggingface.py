@@ -50,9 +50,6 @@ Module Structure
 
     Download or reuse a model snapshot in Hugging Face's shared cache.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -300,13 +297,12 @@ def download_model(
 
     Notes
     -----
-    The identifier in this example is a placeholder. The Hub client determines
-    download behavior and may access the network. This wrapper does not load a
-    model or validate backend compatibility.
+    The Hub client determines download behavior and may access the network.
+    This wrapper does not load a model or validate backend compatibility.
 
     Examples
     --------
-    For an actual accessible repository identifier, permit a Hub download:
+    With the identifier of a model repository on the Hub:
 
     >>> import kilin
     >>> path = kilin.download_model("organization/model")
@@ -395,20 +391,15 @@ def _progress_tqdm(
             Returns
             -------
             bool | None
-                The progress-bar update status.
+                Always True: the counts were reported.
 
             """
 
-            # tqdm skips its counter entirely while disabled. Keep the counter
-            # ourselves so GUI downloads stay silent but still expose bytes.
-            if self.disable:
-                self.n += n or 0
-                self._kilin_report()
-                return True
-
-            result = super().update(n)
+            # tqdm does not count while its output is off. Count here, so
+            # that downloads stay silent but still report their bytes.
+            self.n += n or 0
             self._kilin_report()
-            return result
+            return True
 
         def _kilin_report(self) -> None:
             """Send completed and expected bytes for the aggregate bar."""

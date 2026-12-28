@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from pathlib import Path
 
+from kilin._paths import is_linked
 from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 __all__ = []
@@ -78,7 +79,7 @@ def selected_source_file(
         # its ancestors (such as /var on macOS).
         if (
             source_root.name != PROJECT_SOURCES_DIRECTORY
-            or source_root.is_symlink() or source_root.is_junction()
+            or is_linked(source_root)
         ):
             return None
         source = source_root.resolve(strict=True)
@@ -90,7 +91,7 @@ def selected_source_file(
         candidate = source
         for part in path.parts:
             candidate = candidate / part
-            if candidate.is_symlink() or candidate.is_junction():
+            if is_linked(candidate):
                 return None
         target = candidate.resolve(strict=True)
         if target.is_relative_to(source) and target.is_file():

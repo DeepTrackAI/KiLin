@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError
 import math
 from pathlib import Path
+from typing import get_args
+import unicodedata
 import unittest
 
 from kilin.defaults import load_defaults_section
@@ -89,7 +91,7 @@ class TestDocumentPathMatching(unittest.TestCase):
             [Path("papers/smith2020.pdf"), Path("papers/smith2024.pdf")],
         )
         self.assertEqual(
-            dr.named_paths("lee25 paper", self.paths, authors=True),
+            dr.named_paths("Summarize lee25.", self.paths, authors=True),
             [Path("papers/lee25networks.pdf")],
         )
 
@@ -121,10 +123,112 @@ class TestDocumentPathMatching(unittest.TestCase):
                     [Path("papers/smith_review.pdf")],
                 )
         self.assertEqual(
-            dr.named_paths("How does the smith method work?", paths,
+            dr.named_paths("How does the Smith method work?", paths,
                            authors=True),
             [Path("papers/smith2020.pdf")],
         )
+
+    def test_ordinary_words_are_no_authors(self) -> None:
+        """A file name can begin with a word of the question."""
+        paths = [Path(name) for name in (
+            "memory_2019.pdf", "results2.md", "paper1.pdf", "paper2.pdf",
+            "document_a.pdf", "figure1.md", "review1.docx", "study_a.txt",
+        )]
+        for question, names in (
+            ("How does memory decay?", ()),
+            ("How does memory decay in Paris?", ()),
+            ("Memory decays with time. Why?", ()),
+            ("Memory decays. How does memory recover?", ()),
+            ("What are the results?", ()),
+            ("Which paper measures the diffusion coefficient?", ()),
+            ("What does the paper report about noise?", ()),
+            ("What does the Paper report about noise?", ()),
+            ("Which document reports the noise?", ()),
+            ("What does Figure 3 show?", ()),
+            ("Study A enrolled 40 patients.", ()),
+            ("In our study, Study A comes first.", ()),
+            ("Review the abstract.", ()),
+            ("What does the memory paper say?", ("memory_2019.pdf",)),
+            ("What does Memory say about noise?", ("memory_2019.pdf",)),
+            ("Compare paper1 with paper2.", ("paper1.pdf", "paper2.pdf")),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
+
+    def test_words_that_name_nobody(self) -> None:
+        """No determiner is an author, and "a review" is no known file."""
+        paths = [Path(name) for name in (
+            "the_role_of_noise.pdf", "our_model.pdf", "in_vivo.pdf",
+            "one_shot2020.pdf", "review.docx", "noise2021.pdf",
+        )]
+        for question, names in (
+            ("Summarize the paper.", ()),
+            ("Improve our paper.", ()),
+            ("What is shown in paper 3?", ()),
+            ("Is there one paper about lasers?", ()),
+            ("Write a review article about lasers.", ()),
+            ("Write a short review article about lasers.", ()),
+            ("Is there a noise paper?", ()),
+            ("Summarize the review article.", ("review.docx",)),
+            ("Compare a draft with the review article.", ("review.docx",)),
+            ("Write a summary of review article.", ("review.docx",)),
+            ("Summarize the noise paper.", ("noise2021.pdf",)),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
+
+    def test_short_names_and_names_with_accents(self) -> None:
+        paths = [Path(name) for name in (
+            "li2019.pdf", "he2016.pdf", "m\u00fcller_2020.pdf",
+            unicodedata.normalize("NFD", "bj\u00f6rk21.pdf"))]
+        for question, position in (
+            ("Summarize the Li paper.", 0), ("What does Li say?", 0),
+            ("What does He say about residual networks?", 1),
+            ("Summarize the He et al. paper.", 1),
+            ("What does he say about residual networks?", None),
+            ("Summarize the M\u00fcller paper.", 2),
+            ("Does M\u00fcller agree?", 2), ("Does Bj\u00f6rk agree?", 3),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [] if position is None else [paths[position]])
+
+    def test_authors_written_as_names(self) -> None:
+        paths = [Path(name) for name in (
+            "smith2020.pdf", "lee21.pdf", "park_review.pdf", "dna_2019.pdf")]
+        for question, names in (
+            ("What does Smith say about dyes?", ("smith2020.pdf",)),
+            ("Compare Smith with Lee.", ("smith2020.pdf", "lee21.pdf")),
+            ('Is "Smith" right?', ("smith2020.pdf",)),
+            ("According to Lee, what limits the force?", ("lee21.pdf",)),
+            ("Smith et al. use a dye. Which one?", ("smith2020.pdf",)),
+            ("Smith (2020) uses a dye. Which one?", ("smith2020.pdf",)),
+            ("Summarize Smith 2020.", ("smith2020.pdf",)),
+            ("Compare the models \u2013 Smith and Lee.",
+             ("smith2020.pdf", "lee21.pdf")),
+            ("Compare:\n- Smith 2020\n- Lee et al.",
+             ("smith2020.pdf", "lee21.pdf")),
+            # Any first word has a capital letter.
+            ("Smith uses a dye. Which one?", ()),
+            ("Check this:\n- Smith uses a dye\n  - Lee uses none", ()),
+            ("Check this\nSmith uses a dye\n2) Lee uses none", ()),
+            # An abbreviation needs the noun.
+            ("How does DNA bind?", ()),
+            ("What does the DNA paper say?", ("dna_2019.pdf",)),
+            ("What does smith say about dyes?", ()),
+            # Without a year, the noun is needed.
+            ("What does Park say?", ()),
+            ("What does the park paper say?", ("park_review.pdf",)),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    dr.named_paths(question, paths, authors=True),
+                    [Path(name) for name in names])
 
     def test_author_names_never_select_code_files(self) -> None:
         """Words read as author names do not limit the search to code.
@@ -306,11 +410,15 @@ class TestDocumentPathMatching(unittest.TestCase):
         """Do not match author prefixes inside unrelated words.
 
         """
-        self.assertFalse(dr._starts_stem("smithsonian", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith_data", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith2025", {"smith"}))
-        self.assertTrue(dr._starts_stem("smith", {"smith"}))
-        self.assertFalse(dr._starts_stem("smith25", {"other"}))
+        for stem, named in (
+            ("smithsonian", False), ("smith_data", True), ("smith-data", True),
+            ("smith2025", True), ("smith", True), ("other25", False),
+        ):
+            with self.subTest(stem=stem):
+                paths = [Path(f"{stem}.pdf")]
+                self.assertEqual(
+                    dr.named_paths("the smith paper", paths, authors=True),
+                    paths if named else [])
 
     def test_named_paths_keeps_input_order(self) -> None:
         """Multiple file-name matches preserve the candidate path ordering.
@@ -533,28 +641,6 @@ class TestReadDocument(unittest.TestCase):
         self.assertEqual(selection.path, Path("b.py"))
         self.assertEqual(selection.reason, dr.DOCUMENT_REASON_SEARCH)
 
-    def test_explicit_path_override_when_ranked_has_other_file(self) -> None:
-        """Caller-selected path is respected independently of rankings.
-
-        """
-        selection = dr.read_document(
-            "question", self.chunks, self.graph,
-            [ranked(self.c, 1.0)], max_tokens=100,
-            path=Path("a.py"),
-        )
-        self.assertEqual(selection.path, Path("a.py"))
-        self.assertEqual(selection.reason, dr.DOCUMENT_REASON_NAMED_FILE)
-
-    def test_explicit_path_without_ranked_results(self) -> None:
-        """An explicitly selected file needs no search hit to be read.
-
-        """
-        selection = dr.read_document(
-            "question", self.chunks, self.graph, [],
-            max_tokens=100, path=Path("a.py"),
-        )
-        self.assertEqual([c.identifier for c in selection.chunks], ["a", "b"])
-
     def test_budget_keeps_relevance_and_source_order(self) -> None:
         """Select relevant chunks first but return them in source order.
 
@@ -598,54 +684,16 @@ class TestReadDocument(unittest.TestCase):
         )
         self.assertEqual(selection.path, Path("a.py"))
 
-    def test_target_selection_uses_identifier_deduplication(self) -> None:
-        """Identical duplicate records count as one source chunk.
-
-        """
-        target = [self.a, self.a]
-        selection = dr._fit(
-            target, [], 100, path=Path("a.py"), functions=(),
-            reason=dr.DOCUMENT_REASON_NAMED_FILE,
-        )
-        self.assertEqual(selection.estimated_tokens,
-                         dr.estimate_tokens(self.a.text))
-        self.assertEqual(selection.total_chunks, 1)
-        self.assertEqual(selection.chunks, (self.a,))
-        self.assertTrue(selection.complete)
-
-    def test_named_functions_remain_in_one_file(self) -> None:
-        """A selection cannot combine functions from different files.
-
-        """
-        chunks = [
-            chunk("one", "hello", path="a.py", symbol="foo"),
-            chunk("two", "hello", path="b.py", symbol="bar"),
-        ]
-        graph = CodeGraph(
-            (
-                CodeEntity("a.foo", "python_function", Path("a.py")),
-                CodeEntity("b.bar", "python_function", Path("b.py")),
-            ),
-            (),
-        )
-        selected = dr.read_document(
-            "Explain foo and bar", chunks, graph, [], max_tokens=100
-        )
-        self.assertEqual(selected.path, Path("a.py"))
-        self.assertEqual(selected.functions, ("a.foo",))
-        self.assertEqual([value.identifier for value in selected.chunks],
-                         ["one"])
-        self.assertTrue(all(value.path == selected.path
-                            for value in selected.chunks))
-
-    def test_document_reason_choices_are_canonical(self) -> None:
+    def test_document_reasons_are_canonical(self) -> None:
         """Keep the public selection reasons stable across the package.
 
         """
-        self.assertEqual(
-            dr.DOCUMENT_REASON_CHOICES,
-            ("named_function", "named_file", "search"),
+        reasons = (
+            dr.DOCUMENT_REASON_NAMED_FUNCTION, dr.DOCUMENT_REASON_NAMED_FILE,
+            dr.DOCUMENT_REASON_SEARCH,
         )
+        self.assertEqual(reasons, ("named_function", "named_file", "search"))
+        self.assertEqual(reasons, get_args(dr.DocumentReason))
 
 
 class TestDocumentProvenance(unittest.TestCase):

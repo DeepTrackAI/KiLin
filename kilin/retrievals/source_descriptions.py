@@ -1,18 +1,19 @@
 """Resolve papers a question describes instead of naming.
 
-"The 2017 paper", "the BRAPH 2 paper" or "the earlier BRAPH framework"
-can describe indexed documents without naming their files. Source cards
-record each source's title and year; ambiguous descriptions do not match.
-Explicit versioned names ("BRAPH 2", "BRAPH2") also resolve when a
-unique source-card title starts with that name.
+"The 2017 paper", "the BRAPH 2 paper", "the Smith paper" or "the earlier
+BRAPH framework" can describe indexed documents without naming their files.
+Source cards record each source's title, authors and year. Explicit versioned
+names ("BRAPH 2", "BRAPH2") also resolve when a source-card title starts with
+that name.
 
 Key Features
 ------------
 
-- **Year and title words**
+- **Year, title words and authors**
 
     "The 2017 paper" matches the card year; "the BRAPH 2 paper" matches
-    every word against the card title.
+    every word against the card title, and "the Smith paper" against its
+    authors and the beginning of the file name.
 
 - **Earlier and later**
 
@@ -21,14 +22,19 @@ Key Features
 
 - **No guessing**
 
-    Ambiguous or unmatched descriptions resolve to nothing.
+    A description keeps every source that it fits: none, one or several.
+
+- **Determiners, not pronouns**
+
+    "This" or "that" before an article, preposition or verb ("identify
+    this as a synthetic study") is a pronoun and starts no description.
 
 Module Structure
 ----------------
 
-- ``described_sources``
+- ``_description_mentions``
 
-    Return unambiguous described or version-named sources.
+    Find the descriptions in a question, with the sources that each fits.
 
 Examples
 --------
@@ -37,8 +43,8 @@ Examples
 ...     Path("a.pdf"): {"title": "BRAPH: graph software", "year": "2017"},
 ...     Path("b.pdf"): {"title": "BRAPH 2: a framework", "year": "2026"},
 ... }
->>> described_sources("How does it compare with the 2017 paper?", cards)
-[PosixPath('a.pdf')]
+>>> _description_mentions("How does it compare with the 2017 paper?", cards)
+[(25, 39, (PosixPath('a.pdf'),))]
 
 """
 
@@ -49,28 +55,13 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 
-__all__ = ["described_sources"]
+__all__ = []
 
-# Nouns that end a description of one document.
-_NOUN: Final[str] = (
-    r"(?:paper|article|study|work|publication|preprint|manuscript|version"
-    r"|framework|software|toolbox|toolkit)"
-)
-# "the 2017 paper", "the earlier BRAPH framework", "this deep learning
-# article": a determiner, up to four words, and a document noun.
-_DESCRIPTION: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:the|that|this)\s+(?P<words>(?:[\w-]+\s+){{1,4}}?){_NOUN}\b",
-    re.IGNORECASE,
-)
-# "the paper from 2017", "that study published in 2019"; not "which
-# paper from 2024", a search among the papers.
-_YEAR_AFTER: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?:the|that|this)\s+{_NOUN}\s+(?:from|of|in|published\s+in)\s+"
-    r"(?P<year>(?:19|20)\d\d)\b",
-    re.IGNORECASE,
-)
+_WORDS: Final = MESSAGES.document_names
+
 _YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:19|20)\d\d$")
 # Recognize an explicitly mentioned versioned title, with or without
 # a space before the version ("BRAPH 2", "BRAPH2"). Match the start
@@ -79,80 +70,64 @@ _VERSION_NAME: Final[re.Pattern[str]] = re.compile(
     r"(?<!\w)(?P<name>[a-z][a-z_-]{2,})[\s-]*"
     r"(?P<version>[1-9]\d?)(?!\w)", re.IGNORECASE,
 )
+# The first author of a file name: "smith2017", "smith_nature".
+_STEM_NAME: Final[re.Pattern[str]] = re.compile(
+    r"^[^\W\d_]{2,}(?=[\d_-]|$)")
+# Behind the first of several authors.
+_BETWEEN_AUTHORS: Final[re.Pattern[str]] = re.compile(
+    rf"[,;&]|\s{MESSAGES.common_words.AND}\s", re.IGNORECASE)
 # An author-year file name: "smith2017", "patil25deep".
 _STEM_YEAR: Final[re.Pattern[str]] = re.compile(
     r"^[a-z]+(?P<year>\d{4}|\d{2})(?![0-9])"
 )
-# Words that order sources by year instead of describing one.
-_OLDEST: Final[frozenset[str]] = frozenset(
-    {"earlier", "original", "first", "previous", "older", "old"}
-)
-_NEWEST: Final[frozenset[str]] = frozenset(
-    {"later", "newer", "latest", "new", "recent", "updated"}
-)
-# Words that describe no particular source.
-_IGNORED: Final[frozenset[str]] = frozenset(
-    {"a", "an", "the", "of", "on", "in", "about", "for", "and", "same",
-     "other", "whole", "main", "entire", "one", "two", "both", "each"}
-)
 
 
-def described_sources(
-    question: str, cards: Mapping[Path, Mapping[str, str]]
-) -> list[Path]:
-    """Return the sources a question describes by year or title.
+def _description_mentions(
+    question: str, cards: Mapping[Path, Mapping[str, str]],
+) -> list[tuple[int, int, tuple[Path, ...]]]:
+    """Retain informative descriptions, even with zero or many matches.
 
     Parameters
     ----------
     question: str
-        The user's question.
+        User wording.
     cards: Mapping[pathlib.Path, Mapping[str, str]]
-        For each source with a card, its metadata; ``title`` and ``year``
-        are used.
+        Accepted document-description metadata.
 
     Returns
     -------
-    list[pathlib.Path]
-        In question order, each uniquely matched source. Descriptions
-        match card years (or author-year stems) and title words, with
-        "earlier" or "newer" selecting a unique oldest or newest paper.
-        Versioned names can match a unique card-title prefix without a
-        document noun; joined and spaced version numbers are equivalent.
-        Uninformative descriptions ("the earlier paper") match nothing.
+    list of tuple
+        Text spans and all fitting candidates. Uninformative demonstratives
+        are left to the antecedent resolver.
 
     """
-
     cards = {path: card for path, card in cards.items()
              if document_candidate(path)}
-    matches: list[tuple[int, Path]] = []
-    for match in _DESCRIPTION.finditer(question):
-        path = _resolve(_tokens(match.group("words")), cards)
-        if path is not None:
-            matches.append((match.start(), path))
-    for match in _YEAR_AFTER.finditer(question):
-        path = _resolve([match.group("year")], cards)
-        if path is not None:
-            matches.append((match.start(), path))
+    matches = []
+    for pattern in (_WORDS.DESCRIPTION, _WORDS.YEAR_AFTER):
+        for match in pattern.finditer(question):
+            words = (_tokens(match.group("words"))
+                     if pattern is _WORDS.DESCRIPTION
+                     else [match.group("year")])
+            candidates = _resolve_candidates(words, cards)
+            if candidates is not None:
+                matches.append((*match.span(), tuple(candidates)))
     for match in _VERSION_NAME.finditer(question):
         name = match.group("name").strip("-_").casefold()
         version = match.group("version")
-        candidates = [
+        candidates = tuple(
             path for path, card in cards.items()
             if _version_prefix(card.get("title", ""), name, version)
-        ]
-        if len(candidates) == 1:
-            matches.append((match.start(), candidates[0]))
-    found: list[Path] = []
-    for _, path in sorted(matches, key=lambda item: item[0]):
-        if path not in found:
-            found.append(path)
-    return found
+        )
+        if candidates:
+            matches.append((*match.span(), candidates))
+    return sorted(matches, key=lambda item: item[:2])
 
 
-def _resolve(
+def _resolve_candidates(
     words: list[str], cards: Mapping[Path, Mapping[str, str]]
-) -> Path | None:
-    """Return the one source a description fits, if any.
+) -> list[Path] | None:
+    """Return fitting sources, or None for an uninformative description.
 
     Parameters
     ----------
@@ -163,31 +138,62 @@ def _resolve(
 
     Returns
     -------
-    pathlib.Path | None
-        The single fitting source, or None.
+    list[pathlib.Path] | None
+        Candidate alternatives; None when no identifying words occur.
 
     """
 
     order = (
-        "oldest" if _OLDEST & set(words)
-        else "newest" if _NEWEST & set(words) else None
+        "oldest" if _WORDS.OLDEST & set(words)
+        else "newest" if _WORDS.NEWEST & set(words) else None
     )
     years = [word for word in words if _YEAR.match(word)]
     title_words = [
         word for word in words
-        if word not in _OLDEST | _NEWEST | _IGNORED and word not in years
+        if word not in _WORDS.OLDEST | _WORDS.NEWEST | _WORDS.IGNORED
+        and word not in years
     ]
     if not years and not title_words:
         return None
 
     known = {path: _year(path, card) for path, card in cards.items()}
+
+    def named(path: Path, *, first: bool = False) -> bool:
+        """Tell whether the title or the authors have all words.
+
+        Parameters
+        ----------
+        path: pathlib.Path
+            A source with a card.
+        first: bool, optional
+            Only the first author counts. Defaults to ``False``.
+
+        Returns
+        -------
+        bool
+            True if no word is missing.
+
+        """
+
+        card = cards[path]
+        stem = _STEM_NAME.match(path.stem.casefold())
+        return set(title_words) <= (
+            _title_terms(card.get("title", ""))
+            | _author_names(card.get("authors", ""), first=first)
+            | ({stem[0]} if stem else set()))
+
     # A source without a known year may be the one meant, so it stays a
     # candidate for any year and keeps the description ambiguous.
     fitting = [
-        path for path, card in cards.items()
+        path for path in cards
         if all(known[path] in (None, int(year)) for year in years)
-        and set(title_words) <= _title_terms(card.get("title", ""))
+        and named(path)
     ]
+    if len(fitting) > 1:
+        # The paper of Smith and Lee is "the Smith paper", even if Smith has
+        # also written one with Jones as the first author.
+        fitting = [path for path in fitting
+                   if named(path, first=True)] or fitting
     if len(fitting) > 1 and order is not None:
         dated = [
             (known[path], path) for path in fitting
@@ -198,7 +204,31 @@ def _resolve(
             pick = dated[0] if order == "oldest" else dated[-1]
             same = [item for item in dated if item[0] == pick[0]]
             fitting = [pick[1]] if len(same) == 1 else fitting
-    return fitting[0] if len(fitting) == 1 else None
+    return fitting
+
+
+def _author_names(authors: str, *, first: bool = False) -> set[str]:
+    """Return the names of the authors of a paper.
+
+    Parameters
+    ----------
+    authors: str
+        Authors as in its metadata.
+    first: bool, optional
+        Only the first author. Defaults to ``False``.
+
+    Returns
+    -------
+    set[str]
+        Lowercase words of two or more letters, without the numbers of
+        affiliations.
+
+    """
+
+    if first:
+        authors = _BETWEEN_AUTHORS.split(authors, maxsplit=1)[0]
+    names = ("".join(filter(str.isalpha, token)) for token in _tokens(authors))
+    return {name for name in names if len(name) > 1}
 
 
 def _version_prefix(title: str, name: str, version: str) -> bool:

@@ -11,7 +11,7 @@ import unittest
 from kilin.retrievals.code_graph import code_graph as cg
 from kilin.retrievals.code_graph.extensions import code_graph_js as js
 from kilin.sources import extract_source_units
-from tests.kilin.retrievals._support import source_file
+from tests.kilin.retrievals._support import known_names, source_file
 
 SCRIPT = """// helper("x") in a comment is not a call
 function helper(a) {
@@ -68,7 +68,7 @@ class TestJavaScriptCodeGraphExtension(unittest.TestCase):
 
     def test_extension_alone(self) -> None:
         relations = js.extract_code_relations(
-            source_file("a.js", "function a() {\n  b();\n}\n"), {}
+            source_file("a.js", "function a() {\n  b();\n}\n"), known_names()
         )
         self.assertEqual(relations, {cg.CodeRelation("a.a", "calls", "b")})
 
@@ -105,6 +105,26 @@ class TestJavaScriptCodeGraphExtension(unittest.TestCase):
                 for relation in graph.relations
             )
         )
+
+    def test_calls_inside_the_brackets_of_a_call_or_a_signature(self):
+        text = (
+            "function run() {\n"
+            "  save(load(1), (2));\n"
+            "  return {\n"
+            "    fake(first = make(3)) { return 1; }\n"
+            "  };\n"
+            "}\n"
+            "function cut() { open(load(\n"
+        )
+        file = source_file("mini.js", text)
+        graph = cg.build_code_graph([file], extract_source_units([file]))
+        self.assertEqual({
+            (relation.source, relation.target) for relation in graph.relations
+            if relation.relation == "calls"
+        }, {
+            ("mini.run", "save"), ("mini.run", "load"), ("mini.run", "make"),
+            ("mini.cut", "open"), ("mini.cut", "load"),
+        })
 
     def test_nested_object_signature_is_not_a_call(self) -> None:
         text = (

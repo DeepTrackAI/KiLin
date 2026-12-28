@@ -8,12 +8,13 @@ Missing metadata is distinct from an invalid or unsafe existing entry.
 Key Features
 ------------
 - Read-only ownership classification without inferring an owner's identity.
-- Strict mirror provenance using the existing repository content format.
+- Strict mirror provenance in the content format of ``kilin.repository``.
 
 Module Structure
 ----------------
 - ``source_ownership`` checks metadata entries and mutual exclusion.
-- ``read_mirror_manifest`` validates the complete single-folder inventory.
+- ``read_mirror_manifest`` and ``validate_mirror_manifest`` check the
+  complete single-folder inventory, from the disk or from a new scan.
 
 Examples
 --------
@@ -30,6 +31,7 @@ from pathlib import Path
 import stat
 from typing import Literal
 
+from kilin._json import unique_keys
 from kilin._source_manifest import canonical_path, check_aliases
 from kilin.repository import _manifest_files
 
@@ -105,28 +107,6 @@ def source_ownership(root: Path) -> Literal["imports", "mirror"] | None:
     return "mirror" if mirror else None
 
 
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate JSON keys before ownership records are interpreted.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        One JSON object's ordered key/value pairs.
-
-    Returns
-    -------
-    dict[str, object]
-        Mapping preserving every distinct recorded key.
-
-    """
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate mirror provenance key: {key!r}.")
-        result[key] = value
-    return result
-
-
 def read_mirror_manifest(root: Path) -> dict[str, object]:
     """Read a complete mirror inventory without repairing missing metadata.
 
@@ -162,7 +142,8 @@ def read_mirror_manifest(root: Path) -> dict[str, object]:
     path = root / "source_snapshot.json"
     try:
         value = json.loads(
-            path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs,
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=unique_keys(path.name),
         )
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("Invalid mirror provenance JSON.") from error

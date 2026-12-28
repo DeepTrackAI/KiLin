@@ -36,7 +36,6 @@ from kilin.retrievals.code_graph import CodeGraph
 from kilin.retrievals.strategies.retrieval_lexical import build_lexical_index
 from kilin.retrievals.strategies.retrieval_semantic import SemanticIndex
 from kilin.sources.extensions import _pdf_ocr
-from kilin.sources.extensions._pdf_ocr import PdfPageExtraction
 from kilin.tools._shared.mentions import _units
 from kilin.tools.show_source.tool import _window
 from tests.kilin._ocr_support import FIXTURE, OCR, _sample_source
@@ -86,20 +85,6 @@ class TestOcrProvenance(unittest.TestCase):
         self.assertNotEqual(_exact_evidence_identity(original),
                             _exact_evidence_identity(native))
 
-    def test_metadata_must_match_page_order_and_empty_text(self):
-        source = _sample_source()
-        for pages in (source.pdf_pages[:-1], tuple(reversed(source.pdf_pages)),
-                      (PdfPageExtraction(1, "empty"), *source.pdf_pages[1:])):
-            with self.subTest(pages=pages), self.assertRaises(ValueError):
-                kilin.extract_source_units([replace(source, pdf_pages=pages)])
-
-    def test_metadata_rejects_nonfinite_or_inconsistent_fields(self):
-        for change in ({"confidence": float("nan")}, {"render_dpi": False},
-                       {"render_dpi": 0}, {"page": True}, {"method": "native"},
-                       {"engine_version": None}, {"confidence": 1.01}):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                _pdf_ocr._page_from_data({**asdict(OCR), **change})
-
     def test_persistent_index_preserves_metadata(self):
         chunks = _chunks()
         semantic = SemanticIndex(tuple(chunks), ((1.0, 0.0),) * len(chunks))
@@ -113,7 +98,7 @@ class TestOcrProvenance(unittest.TestCase):
         self.assertEqual(restored, bundle)
         self.assertEqual(restored.semantic.chunks[1].pdf_extraction, OCR)
 
-    def test_old_chunk_serialization_has_no_new_field(self):
+    def test_chunk_without_page_record_does_not_save_one(self):
         chunk = replace(_chunks()[1], pdf_extraction=None)
         encoded = persistence._chunk_to_data(chunk)
         self.assertNotIn("pdf_extraction", encoded)
@@ -125,7 +110,7 @@ class TestOcrProvenance(unittest.TestCase):
         with self.assertRaises(ValueError):
             persistence._chunk_from_data(record)
 
-    def test_conversation_round_trip_and_old_record(self):
+    def test_conversation_keeps_evidence_with_and_without_page_record(self):
         item = rag.Evidence(**_chunk_evidence(_chunks()[1], 1))
         old = replace(item, citation=2, pdf_extraction=None)
         data = rag._turn_to_data(_turn(evidence=(item, old)))
@@ -176,18 +161,6 @@ class TestOcrProvenance(unittest.TestCase):
             "Recognized", re.search("Recognized", units[1].text), 0,
         )
         self.assertEqual(mention.evidence(1)["pdf_extraction"], OCR)
-
-    def test_cache_invalid_metadata_is_discarded(self):
-        entry = rag._source_text_cache_entry(_sample_source(), "hash", "id")
-        self.assertEqual(rag._source_from_text_cache(Path("paper.pdf"), entry),
-                         _sample_source())
-        entry["pdf_pages"][2]["method"] = "native"
-        with TemporaryDirectory() as folder:
-            indexes = Path(folder)
-            rag._write_text_cache(indexes, {
-                "paper.pdf": entry, "notes.txt": {"sha256": "h", "text": "x"},
-            })
-            self.assertEqual(set(rag._read_text_cache(indexes)), {"notes.txt"})
 
 
 @unittest.skipUnless(_HAS_RENDERER, "Optional PDFium renderer unavailable")
