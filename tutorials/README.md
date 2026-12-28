@@ -87,18 +87,10 @@ or project chat.
 
 Most tutorials work with the included `kilin/` Python package. The source
 code is itself a realistic, reproducible example repository.
-Tutorials 160 and 190 use literature PDFs:
-
-- The complete supplementary article corpus, if available, lives under
-  `_si_article_/literature_repo/`, with PDF files under `papers/`.
-- Populated `_si_article_/code_repo/` and `_si_article_/literature_repo/`
-  are intentionally absent from space-saving source ZIP exports. Their
-  contents remain part of the full supplementary materials, not mandatory
-  dependencies of the tutorial series.
-- When a paper is absent from that corpus, Tutorials 160 and 190 use the
-  small PDFs provided in `tests/fixtures/pdfs/`. They tell you which file was
-  selected. If neither location exists, the notebook raises an informative
-  `FileNotFoundError` instead of silently choosing unrelated documents.
+Tutorials 160 and 190 use literature PDFs: the small copies provided in
+`tests/fixtures/pdfs/`. If a file is missing, the notebook raises an
+informative `FileNotFoundError` instead of silently choosing unrelated
+documents.
 
 Tutorial 170 creates a new uniquely named demonstration workspace
 under `sandbox/` for the source organization exercise. Its fictional files

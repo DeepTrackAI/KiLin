@@ -69,7 +69,9 @@ app = [
     "torch==2.14.0; sys_platform != 'darwin' or platform_machine != 'arm64'",
     "transformers==5.16.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
 ]
-# Extra dependencies for the CodeRAG-Bench evaluation notebooks only.
+# Extra dependencies for the benchmark notebooks of KiLinBenchmarks
+# (https://github.com/DeepTrackAI/KiLinBenchmarks), which run in this
+# environment.
 bench = [
     "datasets==5.0.1",
     "pytrec_eval==0.5",

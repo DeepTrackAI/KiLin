@@ -331,7 +331,7 @@ class TestTutorials(unittest.TestCase):
                     file.read_text(encoding="utf-8"),
                 )
 
-    def test_optional_article_corpus_paths(self) -> None:
+    def test_literature_tutorials_use_bundled_pdfs(self) -> None:
         for number in (160, 190):
             file = next(TUTORIALS.glob(f"{number}_*.ipynb"))
             document = json.loads(file.read_text(encoding="utf-8"))
@@ -341,7 +341,6 @@ class TestTutorials(unittest.TestCase):
                 if cell["cell_type"] == "code"
             )
             with self.subTest(file=file.name):
-                self.assertIn('root / "_si_article_"', code)
                 self.assertIn(
                     'root / "tests" / "fixtures" / "pdfs"', code
                 )
