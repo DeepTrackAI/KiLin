@@ -23,7 +23,13 @@
   "extensions": [".md", ".txt"],
   "max_file_bytes": 2000000,
   "retrieval_instruction": "Find observations, methods, limitations, and evidence relevant to the question.",
-  "system_prompt": "Distinguish observations in project sources from interpretations and proposed hypotheses. Cite evidence immediately after supported claims. State when the supplied evidence is insufficient. Never invent measurements or references.",
+  "system_prompt": "Distinguish observations in project sources from interpretations and proposed hypotheses. State when the supplied evidence is insufficient. Never invent measurements or references.",
+  "conditional_prompts": {
+    "evidence_available": true,
+    "evidence_unavailable": true,
+    "multiple_sources": true,
+    "incomplete_coverage": true
+  },
   "answer_guidance": "Use concise scientific language. Make uncertainty explicit.",
   "history": {
     "recent_turns": 0,
@@ -49,14 +55,20 @@
       "description": "Summarize or compare the recorded evidence and its limitations.",
       "system_prompt": "Answer from supplied evidence only. Distinguish recorded results from interpretations. If an answer cannot be supported, say what information is missing.",
       "history": {"policy": "none"},
-      "retrieval": {"mode": "search"},
+      "retrieval": {
+        "mode": "search",
+        "related_evidence": ["attached_to"]
+      },
       "shortcuts": ["summarize the recorded evidence"]
     },
     "hypotheses": {
       "description": "Propose testable hypotheses or follow-up experiments, distinguishing proposals from evidence.",
-      "system_prompt": "First identify relevant observations with citations. Then label every proposed hypothesis as a hypothesis, explain its rationale, and suggest a test. Do not present proposals as established findings.",
+      "system_prompt": "First identify relevant observations. Then label every proposed hypothesis as a hypothesis, explain its rationale, and suggest a test. Do not present proposals as established findings.",
       "history": {"policy": "none"},
-      "retrieval": {"mode": "search"},
+      "retrieval": {
+        "mode": "search",
+        "related_evidence": ["attached_to"]
+      },
       "shortcuts": ["propose testable hypotheses"]
     }
   },

@@ -309,7 +309,9 @@ def _exercise(root: Path, candidate: Path, tool: Path | None) -> None:
     assert organization.relation_ids == ("attached_to", "related_to")
     assert not organization.automatic_rules
     for intent in config.intents.values():
-        assert not intent.related_evidence and not intent.related_lookup
+        expected = ("attached_to",) if intent.tool is None else ()
+        assert tuple(intent.related_evidence) == expected, intent
+        assert not intent.related_lookup, intent
     print("Source organization:", organization.default_role)
     _check_routes(config, with_tool=tool is not None)
     workspace = root / "workspace"
