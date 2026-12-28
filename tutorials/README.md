@@ -55,7 +55,7 @@ reopening an existing project preserves its saved setting.
 - [160 · Execution traces](./160_logging_trace.ipynb): Inspect project and conversation traces, exact available generation evidence, call outcomes and timings.
 - [170 · Project types](./170_project_types.ipynb): Author and validate a JSON user project type, inspect intent routing, and exercise accepted source roles, relationships and scoped views without a model.
 - [180 · Conversation memory](./180_conversation_memory.ipynb): Ask KíLín to remember something, outline a chat and a project, ask what was said, and steer the search in earlier messages with Like, Dislike, and Exclude, without a model.
-- [190 · Custom tools](./190_create_custom_tool.ipynb): Explore a paper-summary tool and test a user tool package with the public plugin API.
+- [190 · Custom tools](./190_create_custom_tool.ipynb): Write and test a small tool with the public plugin API, then look at a shipped one that writes a report on a paper.
 - [200 · Research-assistant capstone](./200_end_to_end_research_assistant.ipynb): Create a literature project from bundled example notes, evaluate offline retrieval and citations, and optionally run a complete RAG session.
 - [210 · Develop project types with an LLM](./210_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
 - [220 · Develop tools with an LLM](./220_develop_tools_with_llm.ipynb): Generate and test a bounded CSV statistics tool and bind it to a project type using only the public plugin API.

@@ -19,7 +19,7 @@ import unittest
 import kilin
 
 from tests._tutorial_support import (
-    ROOT, run_tutorial, tutorial_root, writing_llm,
+    ROOT, notebook_cells, run_tutorial, tutorial_root, writing_llm,
 )
 
 
@@ -33,7 +33,42 @@ class TestCustomToolTutorial(unittest.TestCase):
         self.root = tutorial_root(
             self.enterContext(TemporaryDirectory()),
             PAPER, "examples/plugins/tools/word_count",
+            "examples/plugins/project_types/output-word-count.json",
         )
+
+    def test_the_small_tool_comes_first(self) -> None:
+        run = run_tutorial(190, self.root)
+
+        self.assertLess(len(run.output), 20_000)
+        small, report = run.output.split("title: Research Briefing")
+        for line in (
+            "Counted 10 words\nnote.md has 10 whitespace-separated words.\n"
+            "Frequent words: the (4), trap (1), holds (1)\n",
+            "Another path: Choose a Markdown output basename.",
+            '"name": "word_count"',
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, small)
+        # What the text says about the stand-in context: no more is needed.
+        self.assertEqual(
+            set(vars(run.names["small_context"])), {"project_root", "done"},
+        )
+        self.assertIn("patil25deep_summary.md has ", report)
+        self.assertEqual(report.count("\n- Lew, T. T. S."), 1)
+
+    def test_the_cells_show_the_settings_of_the_package(self) -> None:
+        package = (
+            ROOT / "examples/plugins/tools/word_count/__init__.py"
+        ).read_text(encoding="utf-8")
+        cells = "\n".join(notebook_cells(190).values())
+        for line in (
+            "    top_words: int = 5\n",
+            '    reject_unknown(where, data, ("top_words",))\n',
+            'top_words=check_int(where, data, "top_words", 5, 1, 50)\n',
+        ):
+            with self.subTest(line=line):
+                self.assertIn(line, package)
+                self.assertIn(line, cells)
 
     def test_the_report_and_the_word_count(self) -> None:
         names = run_tutorial(190, self.root).names
