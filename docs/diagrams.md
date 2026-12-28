@@ -27,6 +27,7 @@ necessarily a normal part of an offline RAG operation.
 
 | Editable SVG | Authoritative document | Main question |
 | --- | --- | --- |
+| [glance.svg](figures/glance.svg) | [Documentation index](README.md) | How does a document become an answer that can be checked, and what comes from the network? |
 | [architecture.svg](figures/architecture.svg) | [Architecture](architecture.md) | Which components can operate without Qt? |
 | [workspace-ownership.svg](figures/workspace-ownership.svg) | [Project workspaces](project_workspaces.md) | What is packaged, user-wide, or per-project? |
 | [source-ingestion.svg](figures/source-ingestion.svg) | [Source pipeline](source_pipeline.md) | How do selection, imports and chunks differ? |

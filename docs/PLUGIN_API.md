@@ -1,7 +1,9 @@
 # Python tool plugin API
 
-The authoritative [versioning policy](versioning.md) governs release numbers,
-compatibility generations, and changelog maintenance.
+For authors of tools in Python: what a tool declares, gets and returns, what it
+may import, and how plugins are stored, checked and installed. The
+[versioning policy](versioning.md) tells when the generation of this API is
+raised.
 
 ## Scope and compatibility
 
@@ -182,7 +184,7 @@ than constructing a RAG session, importing the GUI, or invoking another tool.
 Treat indexed data and host-owned records as read-only.
 
 `guidance` has the answer guidance of the project and what the user asked KíLín
-[to remember](answering_pipeline.md#in-later-answers). Put it next to the question, once,
+[to remember](about_the_chat.md#in-later-answers). Put it next to the question, once,
 in the call that writes the answer, and in no call that finds or checks something. A tool
 that says or rewrites what a document says uses `wishes` instead: only the user's wishes
 about the answers, such as their language. It is empty if there are none.

@@ -11,7 +11,6 @@ are never executed during test initialization.
 
 from __future__ import annotations
 
-import ast
 import json
 import shutil
 from pathlib import Path
@@ -300,26 +299,6 @@ class TestCleanRepository(unittest.TestCase):
             ))
             self.assertEqual(archive.testzip(), None)
 
-    def test_repository_tutorial_exclusions(self) -> None:
-        notebook = ROOT / "tutorials/50_repository_files.ipynb"
-        content = json.loads(notebook.read_text(encoding="utf-8"))
-        exclusions = None
-        for cell in content["cells"]:
-            if cell["cell_type"] != "code":
-                continue
-            tree = ast.parse("".join(cell["source"]))
-            for statement in tree.body:
-                if not isinstance(statement, ast.Assign):
-                    continue
-                if any(
-                    isinstance(target, ast.Name)
-                    and target.id == "EXCLUDE_PATHS"
-                    for target in statement.targets
-                ):
-                    exclusions = ast.literal_eval(statement.value)
-        self.assertIsNotNone(exclusions)
-        self.assertIn("tests", exclusions)
-
     def test_cleanup_never_enters_workspaces(self):
         self.track_sources()
         (self.root / "sandbox/project/.DS_Store").touch()
@@ -329,6 +308,7 @@ class TestCleanRepository(unittest.TestCase):
                     for path in removable}
         self.assertIn("docs/.DS_Store", relative)
         self.assertNotIn("sandbox/project/.DS_Store", relative)
+
 
 if __name__ == "__main__":
     unittest.main()

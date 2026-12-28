@@ -1,7 +1,7 @@
 # Development, tests, packaging and repository maintenance
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
+For everybody who changes KíLín: where things are, how code, tests and pages are
+written, what GitHub checks, and the steps of a release.
 
 ## Scope and supported environment
 
@@ -24,6 +24,9 @@ kilin/                # Python core and optional gui/ package
     languages/         # Words that are recognized, and texts, by language
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
+    llm/               # Language models: loading, settings, generation
+    conversation_memory/ # Likes, remembered entries, search in messages
+    system_testing/    # Recording, replaying and comparing sessions
     tools/             # Distribution tool descriptors and resources
     plugins/           # User discovery, validation and managed activation
     gui/               # Optional engine, Qt bridge and web UI
@@ -31,6 +34,8 @@ kilin/                # Python core and optional gui/ package
 tests/kilin/          # Mirrored core + gui/ + tool tests
 assets/                # Maintenance/benchmark notebooks and helpers
 .github/workflows/     # CI tests, package and documentation validation
+examples/              # Plugins and a small test suite to copy
+setup/                 # Setup scripts, installers, checks of packages
 tutorials/             # Progressive notebooks, some SVG examples
 docs/                  # Architecture and reference documentation
 sandbox/               # Local development workspaces; export empty
@@ -40,8 +45,8 @@ The numbered notebooks in `tutorials/` introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
-custom tools, an end-to-end research assistant capstone, and LLM-assisted
-plugin development.
+custom tools, an end-to-end research assistant capstone, LLM-assisted
+plugin development, generation evaluation, and system tests of one's own.
 Their first cell calls `prepare_notebook()` from `setup/notebook.py`, which adds
 missing packages to the checkout's `.venv` with `uv sync --inexact` and the
 backend of this computer. It removes nothing, such as the desktop app or a second
@@ -134,7 +139,7 @@ model-free test does not establish model quality or native GUI behavior.
 
 ### Maintaining an integrated reference
 
-Choose the [primary contract](README.md#contract-ownership) before editing.
+Choose the [primary contract](README.md#all-pages-in-reading-order) before editing.
 Read its source implementation, validators, callers and failure tests;
 resolve discrepancies in favor of the executable code and log suspected
 implementation defects separately. Comments, an earlier PR description or a
@@ -255,6 +260,27 @@ the base suite. Test model/GUI integrations separately on supported
 hardware; optional skips must be counted explicitly rather than described
 as passes. A checked-in ZIP must not include transient caches, the contents
 of local `sandbox/`, user secrets or weights.
+
+### Tests of the tutorials
+
+The tests run the code of every tutorial, without a real model:
+
+- `tests/_tutorial_support.py` makes a small checkout in a temporary folder and
+  runs the cells of a notebook there, so that nothing is written into the real
+  one. Vectors that count words take the place of the embedding model. Loading a
+  language model is an error, unless the test supplies one.
+- `tests/_tutorial_suite_run.py` runs the suite of
+  [Tutorial 240](../tutorials/240_system_tests.ipynb) in a process of its own, as
+  its users do.
+
+`tests/test__tutorials.py` checks the links of the notebooks, also those to a
+heading. So if a heading of a page changes, it names the tutorials that lead
+there.
+
+Whether the answers make sense, only real models can show. Before a release, run
+`assets/check_tutorials.ipynb` on a computer that has them, with
+`RUN_OPTIONAL_PARTS = True`. It runs all tutorials in Jupyter, each in a kernel of
+its own. Read the executed copies in `sandbox/tutorial_checks/`.
 
 ### Selecting tests and diagnosing slow runs
 
@@ -442,14 +468,46 @@ users install: Qt plus the platform's backend, chosen by environment
 markers. `kilin-gui` is a GUI script, so Windows opens it without a
 console.
 
+### Exports of the source
+
+For reproducible PR review, compare against the **actual** last approved
+archive/commit, not an earlier working directory. Provide a Git patch and a
+ZIP of only changed/new files in repository-relative paths, with explicit
+deletions when needed. A separate full source export is useful when requested
+for release or transfer; it is not needed to apply a focused revision.
+
+Clean source ZIP exports must also include the tracked root files
+`README.pypi.md` and `MANIFEST.in`: they are required to rebuild the
+PyPI distribution description. Keep their top-level selection enabled in
+`assets/clean_repository.ipynb`; see the
+[README publication contract](readme_publication.md).
+The default selection also includes the Git-tracked root `CHANGELOG.md`,
+which repository versioning checks expect to be present. When selected,
+export rejects a missing or untracked changelog rather than omitting it.
+
+The root `LICENSE` holds the Apache License 2.0 text declared by
+`pyproject.toml`. It must be committed to Git and present in source ZIPs,
+source distributions, and installed wheels. The source-export notebook
+requires `"LICENSE": True` and refuses missing or untracked licence files.
+The publication verifier (`python -m setup.check_pypi_distribution`)
+compares the actual wheel and source distribution licence bytes with the
+nonempty checkout file. The independent isolated wheel check verifies the
+installed licence text; repository tests verify the checkout file. Check
+the generated source ZIP as part of release verification.
+
+A source export is not a user-data backup. It should exclude `.DS_Store`,
+`__MACOSX`, AppleDouble files, caches, model weights, `sandbox/` contents,
+`.env` secrets, generated build files and unselected top-level entries. The
+`clean_repository.ipynb` notebook includes Git-tracked `.github/`
+workflows in its default top-level selection; export should not overwrite an existing ZIP without explicit intervention.
+
 ### Public prerelease sequence
 
-The published betas are `0.1.0b1`, `0.1.0b2`, `0.1.0b3` and `0.1.0b4`, to
-be followed by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
-beta or RC iterations are needed, increment their sequence numbers. Do
-not upload `0.1.0` to PyPI until it is the intended stable release.
-Public prereleases remain subject to the security and platform limits in
-[Release guidance](release.md); a public package is not a signed native app.
+The [versioning policy](versioning.md#releases-of-kílín) lists the releases and
+their order. Do not upload `0.1.0` to PyPI until it is the intended stable
+release. Public prereleases remain subject to the security limits in
+[Security](security.md) and to those of the [installers](release.md); a public
+package is not a signed native app.
 The [README publication contract](readme_publication.md) governs the
 generated PyPI description and all tag-pinned documentation URLs.
 
@@ -497,7 +555,8 @@ generated PyPI description and all tag-pinned documentation URLs.
    SHA-256 checksums. The builders use wheels from the tagged checkout,
    independently of PyPI publication. Both installers remain experimental,
    without Developer ID notarization or Windows code signing; complete the
-   manual installation acceptance checks on real systems before distribution.
+   [manual checks](release.md#manual-acceptance) on real systems before
+   distribution.
    For a local comparison, build using `bash setup/macos/build_app.sh --wheel`
    or `powershell -NoProfile -ExecutionPolicy Bypass -File setup\windows\build_installer.ps1 -Wheel`.
 5. Confirm the tag points to the exact source commit used for the reviewed
@@ -516,122 +575,6 @@ generated PyPI description and all tag-pinned documentation URLs.
    for checking the production release. Confirm the published README images,
    links, citation, licence and exact version on PyPI, and verify installation
    from the published package.
-
-The builder resolves `uv` symlinks (including Homebrew's), checks that
-its target is an Apple-silicon executable, and bundles the resolved binary.
-`UV_BINARY` may specify an executable path instead of searching `PATH`.
-It builds in a private temporary directory under `dist/`. The builder
-leaves existing `dist/kilin-*.whl` files untouched and no longer deletes
-the checkout's `build/` directory; the packaging backend may still use
-`build/` for its own intermediate files. With `--wheel`, the temporary
-wheel is embedded in the app rather than written to public `dist/`.
-The existing named app
-and DMG outputs are retained until the replacement build is complete.
-Ordinary publication errors restore the previous pair of outputs. Build
-interruption during the final two renames is not a power-loss-atomic
-transaction; retain separately archived release artifacts as needed.
-Temporary staging directories are removed after successful builds and
-handled failures. The macOS Finder layout operation may still request
-permission; denying it leaves a DMG with the default layout. Set
-`KILIN_SKIP_FINDER_LAYOUT=1` for noninteractive CI and test builds.
-
-The app holds only a launcher, the icon and `uv`. First launch installs
-Python 3.12 and `kilin[app]` under
-`~/Library/Application Support/kilin/runtime/` (with `install.log`; the
-application-owned download cache is removed after activation). Models
-are downloaded later by the desktop setup flow. Removing `runtime/`
-removes application environments, not projects or preferences beside it.
-
-The macOS launcher uses stable, **version-specific virtual environments**
-at `runtime/releases/<release-id>/`. The identifier is the SHA-256 digest
-of the expanded installation requirement plus the bundled wheel checksum,
-when provided. A rebuilt wheel with the same version but different bytes
-therefore receives a distinct destination. Python virtual environments are
-never renamed after installation: console scripts may contain absolute
-interpreter paths that would break after relocation.
-
-The small `runtime/active` file selects the current environment as
-`releases/<release-id>`. The launcher validates the `kilin-gui` and Python
-entry points and installed distribution metadata, records a complete
-`.installed` marker, and **atomically replaces** the active pointer only
-after installation succeeds. A crash before activation leaves the previous
-pointer intact; a crash afterwards selects the completed new release. On
-retry, an incomplete *inactive* directory for the requested release is
-rebuilt, while a completed but not yet active release can be reused.
-
-Only the versioned layout is supported. An old `runtime/app` directory is
-neither selected nor removed; without an active pointer, the launcher
-installs or reuses the requested current release. A pointer containing
-`app` or other invalid content is rejected without modification. After
-stopping any older app, inspect an invalid pointer manually before retrying.
-The pointer contains one relative release name followed by a newline.
-Reuse requires the exact requested release identifier, the matching
-`.installed` marker, and executable Python and GUI entry points. A real
-virtual environment may link its Python interpreter, but the managed
-runtime, releases and release directories, `bin`, GUI script and marker
-must not be symbolic links. Ordinary aliases of ancestor directories
-remain supported. Installation also refuses linked lock, log, Python
-installation and cache paths before writing to them. These checks protect
-managed entries, not against arbitrary concurrent filesystem changes.
-
-Failed updates preserve the previous working installation and selection,
-but **do not silently launch the previous version** from a newer app. The
-launcher reports the failure for correction and retry. Previous releases
-are **not** automatically removed: another desktop process may
-still be using one, and model/backend environments can consume significant
-disk space. Keep this in mind when upgrading or rebuilding wheels.
-
-The installer serializes runtime changes using the system `lockf` utility
-and a persistent `runtime/.install.lock` file. The kernel releases the
-lock when an installer exits, including after a crash; **do not delete
-the lock file** to clear a stale install. A concurrent launch waits up to
-five minutes by default and reports an error instead of waiting forever.
-For diagnostics, `KILIN_INSTALL_LOCK_TIMEOUT` sets a wait of 0-600 seconds.
-If the runtime directory or lock file cannot be created, installation
-stops with an error without invoking `uv`. An older app may have left a
-`runtime/.installing` directory: the launcher does not remove it because
-an old installer might still be running. Quit older instances, verify
-that no installation is in progress, and only then manually remove that
-legacy directory before retrying. The file lock and legacy directory are
-distinct.
-
-The launcher continues to show native macOS alerts and notifications for
-real installations. Unit tests use temporary copies with `osascript`
-redirected to an isolated test executable; negative-path tests must not
-open modal dialogs, require approval, or depend on a desktop session. The
-mocked locking/installation suite does not replace a native Apple Silicon
-acceptance test of the actual application and the system `lockf` utility.
-
-For reproducible PR review, compare against the **actual** last approved
-archive/commit, not an earlier working directory. Provide a Git patch and a
-ZIP of only changed/new files in repository-relative paths, with explicit
-deletions when needed. A separate full source export is useful when requested
-for release or transfer; it is not needed to apply a focused revision.
-
-Clean source ZIP exports must also include the tracked root files
-`README.pypi.md` and `MANIFEST.in`: they are required to rebuild the
-PyPI distribution description. Keep their top-level selection enabled in
-`assets/clean_repository.ipynb`; see the
-[README publication contract](readme_publication.md).
-The default selection also includes the Git-tracked root `CHANGELOG.md`,
-which repository versioning checks expect to be present. When selected,
-export rejects a missing or untracked changelog rather than omitting it.
-
-The root `LICENSE` holds the Apache License 2.0 text declared by
-`pyproject.toml`. It must be committed to Git and present in source ZIPs,
-source distributions, and installed wheels. The source-export notebook
-requires `"LICENSE": True` and refuses missing or untracked licence files.
-The publication verifier (`python -m setup.check_pypi_distribution`)
-compares the actual wheel and source distribution licence bytes with the
-nonempty checkout file. The independent isolated wheel check verifies the
-installed licence text; repository tests verify the checkout file. Check
-the generated source ZIP as part of release verification.
-
-A source export is not a user-data backup. It should exclude `.DS_Store`,
-`__MACOSX`, AppleDouble files, caches, model weights, `sandbox/` contents,
-`.env` secrets, generated build files and unselected top-level entries. The
-`clean_repository.ipynb` notebook includes Git-tracked `.github/`
-workflows in its default top-level selection; export should not overwrite an existing ZIP without explicit intervention.
 
 ## Pull-request verification procedure
 

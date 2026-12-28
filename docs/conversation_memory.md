@@ -155,7 +155,7 @@ silently reset. Feedback is retained across rebuilds of disposable indexes.
 ## What the user asked to remember
 
 `memory/remembered.json` has the sentences that KíLín
-[remembers](answering_pipeline.md#what-is-remembered), and the chats that the user keeps
+[remembers](about_the_chat.md#what-is-remembered), and the chats that the user keeps
 out of the overview:
 
 ```json
@@ -216,7 +216,7 @@ or else the whole message, and of an answer the one sentence that was saved with
 ## Chats kept out of the overview
 
 The user can keep a chat out of the
-[overview of the project](answering_pipeline.md#overview-of-a-project).
+[overview of the project](about_the_chat.md#overview-of-a-project).
 `RememberedStore.keep_out(conversation_id)` adds it to `kept_out` in the same file. It
 only accepts chats that are not deleted. A decision stays when its chat is deleted,
 because the file of the chat can be moved back.
@@ -416,7 +416,7 @@ UUIDs or execution timestamps. Truly indistinguishable occurrences may
 resolve to different navigational origins, without changing model context.
 
 An explicit historical request such as *"Did we discuss optical tweezers?"* is
-answered with [quotes of the saved turns](answering_pipeline.md#questions-about-the-chat),
+answered with [quotes of the saved turns](about_the_chat.md#questions-about-the-chat),
 with or without this memory. Only if they do not answer it, because nobody mentioned
 the topic or the question wants a certain length or form, it
 uses a separate conservative path here. `recall_topic()` recognizes narrowly
@@ -480,7 +480,7 @@ citation claims.
 The desktop page places **Like** and **Dislike** controls below both saved
 questions and completed answers. Dislike overrides memory selection and, under
 the project default, excludes the paired turn from automatic chat context.
-[**Remember this**](answering_pipeline.md#what-is-remembered) lets every later
+[**Remember this**](about_the_chat.md#what-is-remembered) lets every later
 answer follow a message, not only those for which a search finds it. Buttons
 target an active conversation ID, stable turn UUID and message role, and use
 the feedback store's optimistic revision. They are disabled during answer
@@ -603,3 +603,10 @@ explicit/hard-never policies, edits to feedback, index corruption, archiving,
 model changes, search budgets, historical lookups, exclusion lifecycle, and
 the four source/memory prompt configurations. Native model/backend and Qt
 tests remain necessary for end-to-end production verification.
+
+## Related
+
+[The chat itself](about_the_chat.md),
+[Conversation ownership](conversation_ownership.md),
+[Retrieval pipeline](retrieval_pipeline.md), [Configuration](configuration.md),
+[Security](security.md#conversation-memory-trust-and-privacy).

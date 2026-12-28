@@ -3,7 +3,8 @@
 Two experiments that show what a suite of your own needs. Copy this folder to a place
 of its own, not into the checkout of KíLín, and replace the experiments by yours.
 [A test suite of your own](../../docs/system_testing.md#a-test-suite-of-your-own)
-explains each step.
+explains each step, and [Tutorial 240](../../tutorials/240_system_tests.ipynb) adds
+an experiment to a copy of it.
 
 | File | What it is |
 | --- | --- |

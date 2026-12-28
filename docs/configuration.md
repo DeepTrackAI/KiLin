@@ -236,10 +236,23 @@ Brainstorming (Grounded) searches
 the indexed project sources for every substantive ideation intent.
 When no relevant evidence is supplied, it can still develop provisional
 ideas from clearly identified general scientific knowledge and reasoning.
-Code Repository uses hybrid search and the saved project-profile
-`retrieval_count` instead of these source-first limits. Larger evidence
-budgets may improve coverage but consume more model context and increase
-latency; projects can override per-intent limits in Settings → Intents.
+Larger evidence budgets may improve coverage but consume more model context
+and increase latency; projects can override per-intent limits in Settings →
+Intents.
+
+### Search depth
+
+The five steps of search depth, next to the effort levels, are numbers of
+passages. **They count only where an intent searches without limits of its
+own.** Of the bundled project types, this is Code. All searching intents of the
+other types have the [limits above](#source-first-retrieval-limits), so there
+another step finds the same passages. Change the limits of the intent instead,
+in Settings → Intents.
+
+From Python, `RAGSession.ask(..., retrieval_count=...)` and otherwise
+`[retrieval] count` of the profile take the place of the step, with the same
+rule. Tools that search for passages, such as `find_fact`, always use
+`[retrieval] count`, also in the app.
 
 The bundled Writing Assistant definition includes Word documents,
 LaTeX manuscripts and bibliographies, Python/MATLAB code, and notebooks
@@ -258,7 +271,7 @@ pipeline:
 | --- | --- | --- |
 | `enabled` | Boolean | Enables project-local conversation-memory indexing and retrieval |
 | `questions` | `all`, `none` | Automatic indexing of eligible user questions |
-| `answers` | `none`, `selected`, `all` | Forbid answer indexing, require explicit Save/Like, or index eligible non-disliked answers automatically |
+| `answers` | `none`, `selected`, `all` | Forbid answer indexing, require a Like, or index eligible non-disliked answers automatically |
 | `max_hits` | Integer 1–20 | Maximum retrieved conversation turns per answer (up to two eligible messages each) |
 | `max_tokens` | Integer 128–20,000 | Independent memory-context token budget |
 | `history.exclude_disliked_answers` | Boolean | Exclude rejected question/answer pairs from ordinary conversational context, routing, evidence reuse and tools; defaults to true |
@@ -273,8 +286,8 @@ answers from chat context, independently of memory enablement.
 
 An intent may set `memory.indexing` to `automatic`, `explicit`, or `never`.
 `automatic` follows the project-wide content policies; `explicit` requires
-Save/Like before indexing the eligible content; `never` forbids indexing,
-even after Save/Like. `memory.read` independently controls whether the
+a Like before indexing the eligible content; `never` forbids indexing,
+even after a Like. `memory.read` independently controls whether the
 intent may retrieve earlier memories. Intents omitting `memory` default
 to `automatic` and `read: true`. The built-in small-talk intents use
 `never` and `read: false`; file inventories and whole-document overviews
@@ -439,8 +452,9 @@ cards. See [Retrieval pipeline](retrieval_pipeline.md#automatic-source-card-inde
   indexing settings; `project_behavior.json` may override an existing
   project's prompts, routing and per-intent retrieval behavior.
 - **Router/effort/depth:** routing selects an intent, effort chooses an
-  answering model as supported by the backend, and search depth chooses the
-  number of passages; these are separate controls.
+  answering model as supported by the backend, and
+  [search depth](#search-depth) chooses the number of passages in Code
+  projects; these are separate controls.
 - **Question guidance:** intent-specific answer guidance takes precedence
   over caller guidance and project-type guidance; an explicit empty string
   can suppress project default guidance but not a configured intent rule.

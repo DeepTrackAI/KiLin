@@ -21,9 +21,9 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from tests._tutorial_support import TUTORIALS, run_tutorial, tutorial_root
 
-ROOT = Path(__file__).resolve().parents[1]
-TUTORIALS = ROOT / "tutorials"
+
 DATA = TUTORIALS / "data" / "210_220_llm_plugins"
 TYPES = DATA / "project_types"
 BASE = TYPES / "tutorial-research-notes.json"
@@ -55,12 +55,28 @@ class TestLLMPluginTutorials(unittest.TestCase):
         })
         self.assertEqual(organization["automatic_rules"], [])
         self.assertFalse(base["conversation_memory"]["enabled"])
+        # KíLín's own instructions ask for citations, if there is evidence.
+        self.assertEqual(base["conditional_prompts"], {
+            "evidence_available": True, "evidence_unavailable": True,
+            "multiple_sources": True, "incomplete_coverage": True,
+        })
+        self.assertEqual(
+            extended["conditional_prompts"], base["conditional_prompts"],
+        )
+        for text in (base["system_prompt"], *(
+            intent["system_prompt"] for intent in base["intents"].values()
+        )):
+            self.assertNotRegex(text, r"(?i)\bcit(e|ation)")
         self.assertEqual(set(base["intents"]), {"evidence", "hypotheses"})
         self.assertEqual(set(extended["intents"]),
                          {"evidence", "hypotheses", "statistics"})
         for name, intent in base["intents"].items():
             self.assertEqual(extended["intents"][name], intent)
             self.assertNotIn("tool", intent)
+            # A file attached to another one is searched together with it.
+            self.assertEqual(intent["retrieval"], {
+                "mode": "search", "related_evidence": ["attached_to"],
+            })
         statistics = extended["intents"]["statistics"]
         self.assertEqual(statistics["tool"],
                          {"name": TOOL.name, "max_rows": 1000})
@@ -179,17 +195,33 @@ class TestLLMPluginTutorials(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--trusted", result.stderr)
 
-    def test_project_type_lifecycle(self) -> None:
-        result = self._check(BASE, "--verify")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Tutorial draft verification: PASS", result.stdout)
+    def _run(self, number: int) -> str:
+        """Run a notebook with its last check and return what it prints."""
+        with TemporaryDirectory() as directory:
+            # The checker starts processes that import this copy of KíLín.
+            root = tutorial_root(
+                directory, "kilin", "examples/plugins",
+                "tutorials/data/210_220_llm_plugins",
+                "docs/PROJECT_TYPE_SCHEMA.md", "docs/PLUGIN_AUTHORING.md",
+                "docs/PLUGIN_API.md",
+            )
+            run = run_tutorial(
+                number, root, changes={"RUN_REVIEWED_DRAFT": "True"},
+            )
+            self.assertTrue(run.names["draft"].is_relative_to(
+                root / "sandbox",
+            ))
+        self.assertIn("Tutorial draft verification: PASS", run.output)
+        return run.output
 
-    def test_tool_lifecycle(self) -> None:
-        result = self._check(CSV_TYPE, "--tool", TOOL, "--verify", "--trusted")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_project_type_tutorial(self) -> None:
+        output = self._run(210)
+        self.assertIn("schema_version 999 is unsupported", output)
+
+    def test_tool_tutorial(self) -> None:
+        output = self._run(220)
         self.assertIn("CSV execution, settings, rejection and repeat checks",
-                      result.stdout)
-        self.assertIn("Tutorial draft verification: PASS", result.stdout)
+                      output)
 
 
 if __name__ == "__main__":

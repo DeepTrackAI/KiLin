@@ -7,20 +7,32 @@ reason for departing from it. The technical contracts remain defined in their
 own reference documents. If implementation and policy disagree, report the
 inconsistency rather than inventing a different versioning rule.
 
-## Scope and release transition
+## Releases of KíLín
 
-KíLín `0.1.0b1` is the first published beta, `0.1.0b2` the second and
-`0.1.0b3` the third. The current release is `0.1.0b4`, to be followed by
-release candidates and the first stable release, `0.1.0`. This policy
-defines the versioning contracts for beta 2 and later.
+Every release has an annotated Git tag, `v<version>`, which is never changed.
+Betas and release candidates are tagged on `develop`, stable releases on `main`.
+
+| Release | Stage |
+| --- | --- |
+| `0.1.0b1`, `0.1.0b2`, `0.1.0b3` | Published betas |
+| `0.1.0b4` | The present release |
+| `0.1.0b5` and so on, if needed | Further betas |
+| `0.1.0rc1` and so on | Release candidates |
+| `0.1.0` | The first stable release |
+
+[Development](development.md#public-prerelease-sequence) has the steps of a
+release, [Installers](release.md) what belongs to macOS and Windows, and
+[Upgrading](upgrading.md) what a user has to know.
+
+## What has a version
 
 Versions identify different objects and MUST evolve independently:
 
-| Object | Scheme | Authority | Initial beta 2 value |
+| Object | Scheme | Authority | Present value |
 | --- | --- | --- | --- |
-| KíLín application | Canonical PEP 440 release | `pyproject.toml`; runtime `kilin.__version__` | `0.1.0b2` |
-| Individual tool | Semantic Versioning 2.0.0 | `Tool.version` | `0.1.0` for bundled tools |
-| Individual project type | Semantic Versioning 2.0.0 | JSON `version` | `0.1.0` for bundled types |
+| KíLín application | Canonical PEP 440 release | `pyproject.toml`; runtime `kilin.__version__` | The present release |
+| Individual tool | Semantic Versioning 2.0.0 | `Tool.version` | Each its own; `kilin --versions` lists them |
+| Individual project type | Semantic Versioning 2.0.0 | JSON `version` | Each its own; `kilin --versions` lists them |
 | Tool API | Positive integer | `kilin.tools.PLUGIN_API_VERSION` | `1` |
 | Project-type schema | Positive integer | `kilin.project_type.PROJECT_TYPE_SCHEMA_VERSION` | `2` |
 | Trace format | Positive integer | `TRACE_FORMAT_VERSION` in `kilin/_trace_project.py` | `1` |
@@ -370,7 +382,7 @@ same plugin-record inventory rather than a separately collected catalog.
 ## Release checklist
 
 Use the [development procedure](development.md#public-prerelease-sequence)
-and [native release guidance](release.md) for technical build and publication
+and the page on the [installers](release.md) for technical build and publication
 steps. For every application release, the release maintainer MUST:
 
 1. Establish the exact intended release baseline and compare it with the
@@ -378,7 +390,8 @@ steps. For every application release, the release maintainer MUST:
    versions, API/schema/trace generations, and persistent-format changes.
    Change only the declarations whose contracts or implementations warrant
    an increment. Check that all required plugin declarations are explicit.
-2. Set the canonical application version in `pyproject.toml` and synchronize
+2. Set the canonical application version in `pyproject.toml`, bring the list of
+   [releases](#releases-of-kílín) up to date, and synchronize
    the root package entry in `uv.lock` without unrelated dependency changes.
    Update the release version in `CITATION.cff`; set the actual release date
    when it is known. Maintain consistency assertions against the authoritative
@@ -387,7 +400,9 @@ steps. For every application release, the release maintainer MUST:
    installation commands, GitHub release URLs, and versioned native assets.
    Regenerate `README.pypi.md` with `python -m setup.generate_pypi_readme`
    and verify with `python -m setup.generate_pypi_readme --check`; do not
-   edit the generated file manually. Update the release procedure and
+   edit the generated file manually. Bring [Upgrading](upgrading.md) up to
+   date: what is different since the last release, tried with a project that
+   the last release has made, and the known problems. Update the release procedure and
    applicable active-release examples. Keep historical examples accurate.
 4. After changelog activation, finalize the relevant independent changelog
    entries. Before activation, retain the introductory files without release
@@ -424,5 +439,5 @@ intentional prerelease incompatibilities, and deferred work explicitly.
 [Development](development.md), [Tool API](PLUGIN_API.md),
 [Project-type schema](PROJECT_TYPE_SCHEMA.md),
 [Plugin authoring](PLUGIN_AUTHORING.md), [Trace recording](trace_recording.md),
-[Project workspaces](project_workspaces.md), [Release guidance](release.md),
+[Project workspaces](project_workspaces.md), [Installers](release.md),
 [System testing](system_testing.md).

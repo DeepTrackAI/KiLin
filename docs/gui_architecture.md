@@ -247,7 +247,7 @@ the page only starts and shows it:
 - After Stop or an error, the earlier answer is shown as before.
 
 The **Outline** of a chat stands between Workspace and References. The
-[core](answering_pipeline.md#outline-of-a-conversation) makes it from the saved
+[core](about_the_chat.md#outline-of-a-conversation) makes it from the saved
 turns; `gui/web/outline_panel.js` only draws it:
 
 - The page asks for it with `outline` whenever the engine becomes idle or the user
@@ -267,7 +267,7 @@ turns; `gui/web/outline_panel.js` only draws it:
 
 The **overview of the project** is a page of its own in place of the chat. The icon
 next to "Conversations" opens it, and showing any chat closes it. The
-[core](answering_pipeline.md#overview-of-a-project) makes it;
+[core](about_the_chat.md#overview-of-a-project) makes it;
 `gui/web/overview_page.js` draws it with the same lines as the outline:
 
 - `ChatBridge.requestOverview()` reads the saved chats on a worker of the window, not in
@@ -281,7 +281,7 @@ next to "Conversations" opens it, and showing any chat closes it. The
 
 #### Remembered entries
 
-The [core](answering_pipeline.md#what-is-remembered) keeps what the user asked to
+The [core](about_the_chat.md#what-is-remembered) keeps what the user asked to
 remember; `gui/web/remembered_entries.js` draws it in three places and sends what the
 user clicks with `change_remembered`:
 
@@ -303,7 +303,7 @@ entries of the open chat, and the last revision goes with every change. Everythi
 locked during an answer and in a chat that is only read. What cannot be saved, for
 example the 41st entry of a chat, is told where the app tells its errors.
 
-**Answers from the chat itself** ([quotes and lists](answering_pipeline.md#questions-about-the-chat))
+**Answers from the chat itself** ([quotes and lists](about_the_chat.md#questions-about-the-chat))
 are ordinary answers whose text the core has written. `gui/web/chat_answers.js`
 completes them with the references that are saved with the turn:
 
