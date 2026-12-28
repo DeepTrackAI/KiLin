@@ -62,6 +62,7 @@ reopening an existing project preserves its saved setting.
 - [210 · Develop project types with an LLM](./210_develop_project_types_with_llm.ipynb): Specify, generate, review, validate, and evaluate a JSON project type using a reproducible reference draft.
 - [220 · Develop tools with an LLM](./220_develop_tools_with_llm.ipynb): Generate and test a bounded CSV statistics tool and bind it to a project type using only the public plugin API.
 - [230 · Evaluate LLM generation](./230_evaluate_llm_generation.ipynb): Plan independent sampling experiments and optionally measure completion, reliability, quality, cost and seed variability.
+- [240 · System tests of your own](./240_system_tests.ipynb): Write a small suite that asks a project the same questions again after each change, check it without a model, and optionally record, replay and compare the answers.
 
 ## Choose a learning path
 
@@ -80,6 +81,7 @@ reopening an existing project preserves its saved setting.
 | Design tools for research workflows | [190](./190_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [200](./200_end_to_end_research_assistant.ipynb) | No for the core checks; the part with all three models is optional |
 | Develop plugins with an LLM | [210](./210_develop_project_types_with_llm.ipynb), [220](./220_develop_tools_with_llm.ipynb) | No for reference checks; external LLM optional |
+| Notice which answers change after an update or a change of your own | [240](./240_system_tests.ipynb) | No for writing and checking the tests; recording them needs all three models |
 | Evaluate generation settings | [30](./30_llm_generation.ipynb), [230](./230_evaluate_llm_generation.ipynb) | No for planning; explicit inference optional |
 
 If you only want an introduction to KíLín as an end user, start with 10,
@@ -110,7 +112,8 @@ Tutorials 210 and 220 use reference JSON, a bounded Python CSV tool, and
 fictional input in `tutorials/data/210_220_llm_plugins/`. They are
 self-contained; using an external LLM is optional. Structural checks use
 a temporary plugin store, and lifecycle and trusted execution checks are
-explicitly opt-in.
+explicitly opt-in. Tutorial 240 tests the project type of Tutorial 210 with two
+invented notes.
 
 For a real project, replace the example source directory with your own
 existing code or literature folder. The original source files are input;
@@ -133,11 +136,12 @@ conversation history. To resume a saved chat, also set
 `RESUME_CONVERSATION` to its existing `session.conversation_path` (absolute
 or relative to that workspace). Leave it as `None` for a new conversation.
 
-Tutorials 150, 160, 180, 190, 200 and 230 choose a new numbered folder if an
+Tutorials 150, 160, 180, 190, 200, 230 and 240 choose a new numbered folder if an
 earlier run exists, and never delete an earlier one. Tutorials 210 and 220
 create a fresh draft folder and run their optional acceptance tests in a
-disposable store. Tutorial 110 replaces its own index, and Tutorial 170 its own
-example types. Do not add `sandbox/`, Hugging Face model caches, or source PDFs
+disposable store. The tests of Tutorial 240 have a plugin store of their own, too.
+Tutorial 110 replaces its own index, and Tutorial 170 its own example types.
+Do not add `sandbox/`, Hugging Face model caches, or source PDFs
 to version control.
 
 Traces may contain prompts, retrieved passages, model output, paths, and
@@ -152,8 +156,10 @@ sharing them. Disable detailed tracing in Tutorial 150 if not needed.
 
 Tutorial 230 compares settings of a model. To ask a whole project the same
 questions again after each change, and to see which answers differ, write system
-tests. [A test suite of your own](../docs/system_testing.md#a-test-suite-of-your-own)
-explains it step by step, with a small [example](../examples/system_tests/README.md).
+tests: Tutorial 240 begins with a small one.
+[A test suite of your own](../docs/system_testing.md#a-test-suite-of-your-own)
+is the reference, and the [example](../examples/system_tests/README.md) is a suite
+to copy.
 
 ## After a tutorial
 

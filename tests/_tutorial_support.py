@@ -39,7 +39,7 @@ from tests.kilin._llm_fakes import fake_llm
 
 __all__ = [
     "ROOT", "TUTORIALS", "TutorialRun", "notebook_cells", "notebook_path",
-    "run_tutorial", "tutorial_root", "writing_llm",
+    "run_tutorial", "stand_ins", "tutorial_root", "writing_llm",
 ]
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,7 +199,7 @@ def run_tutorial(
     names: dict[str, object] = {"__name__": "__main__"}
     output = StringIO()
     with (
-        _stand_ins(root, create_llm),
+        stand_ins(root, create_llm),
         chdir(folder),
         redirect_stdout(output),
     ):
@@ -310,7 +310,7 @@ def _changed(
 
 
 @contextmanager
-def _stand_ins(
+def stand_ins(
     root: Path, create_llm: Callable[..., object] | None,
 ) -> Iterator[None]:
     """Replace the environment, the models and the display of a notebook.

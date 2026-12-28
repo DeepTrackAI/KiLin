@@ -101,7 +101,7 @@ class TestTutorials(unittest.TestCase):
         items = notebooks()
         self.assertEqual(
             [int(item.name.split("_", 1)[0]) for item in items],
-            list(range(10, 240, 10)),
+            list(range(10, 250, 10)),
         )
         self.assertTrue((TUTORIALS / "README.md").is_file())
         for file in items:
