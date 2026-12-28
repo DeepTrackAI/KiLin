@@ -14,14 +14,16 @@ checkout: they import the local `kilin/` package and the repository's
    interpreter in the checkout's `.venv` as its kernel. The initial setup cells
    check the environment; if they request a kernel switch, switch and rerun.
 3. Start with [Tutorial 10](./10_setup.ipynb) to check the computing backend.
-   Choose `auto`, `mlx` (Apple Silicon), or `torch` where supported.
+   Choose `auto`, `mlx` (Apple Silicon), or `torch`. On a Mac with Apple Silicon,
+   PyTorch is not installed by itself; Tutorial 10 says how to add it.
 4. A project needs three models: a chat model, a router and an embedding
    model. Which ones depends on the backend, and they may require substantial
    disk space and memory. [Tutorial 20](./20_huggingface_models.ipynb) shows
    which of them are missing, and downloads them.
 
 The `prepare_notebook()` helper may invoke `uv sync` or a platform
-setup script to repair missing Python dependencies. That step can
+setup script to add missing Python packages. It removes none, so the desktop
+app and other packages of the environment stay. That step can
 require network access even when model downloads are disabled. Install
 dependencies before working offline and review setup commands if
 automatic package installation is not acceptable.
@@ -73,7 +75,7 @@ reopening an existing project preserves its saved setting.
 | Combine evidence and examine retrieval guarantees | [120](./120_hybrid_ranking.ipynb), [130](./130_context_expansion.ipynb) | Embedding |
 | Inspect source-card indexing and source-first retrieval | [140](./140_source_cards.ipynb) | No |
 | Use the complete project-question-answering workflow | [150](./150_project_chat.ipynb), [160](./160_logging_trace.ipynb) | Chat and embedding; 150 also the router |
-| Organize manuscripts, supplements and bibliographies | [170, source organization exercise](./170_project_types.ipynb) | No |
+| Organize manuscripts, supplements and bibliographies | [170, Section 9](./170_project_types.ipynb) | No |
 | Configure project behavior and conversation memory | [170](./170_project_types.ipynb), [180](./180_conversation_memory.ipynb) | No for the memory exercise (deterministic stand-in vectors) |
 | Design tools for research workflows | [190](./190_create_custom_tool.ipynb) | No for the main example; real-model section optional |
 | Apply and verify the complete research workflow | [200](./200_end_to_end_research_assistant.ipynb) | No for the core checks; the part with all three models is optional |
@@ -89,7 +91,7 @@ or project chat.
 
 Most tutorials work with the included `kilin/` Python package. The source
 code is itself a realistic, reproducible example repository.
-Tutorials 160 and 190 use one paper each, from the PDFs that KíLín is tested
+Tutorials 60, 160 and 190 use one paper each, from the PDFs that KíLín is tested
 with (`tests/fixtures/pdfs/`).
 
 Tutorial 170 creates a new uniquely named demonstration workspace
