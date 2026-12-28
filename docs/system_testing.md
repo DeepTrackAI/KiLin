@@ -47,7 +47,9 @@ A suite is a folder with experiments that matter to you: your documents, your
 questions, and your project types and tools if you have some. After a change of
 KíLín, of a model or of a setting it shows you what has changed in the answers.
 KíLín has all the code that a suite needs. [`examples/system_tests/`](../examples/system_tests/)
-is a small complete suite that you can copy.
+is a small complete suite that you can copy. To learn it by doing, begin with
+[Tutorial 240](../tutorials/240_system_tests.ipynb): it adds an experiment to this
+suite and checks it, without a model, and then records and replays it if you like.
 
 | Path | What it is | Who writes it |
 | --- | --- | --- |

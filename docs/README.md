@@ -27,7 +27,7 @@ and reports become files of the project.
 | Know how files are read | [Source pipeline](source_pipeline.md) | [Signs in PDFs](pdf_signs.md), [saved indexes](retrieval_pipeline.md#index-persistence-and-identity) |
 | Write a project type or a tool | [Plugin authoring](PLUGIN_AUTHORING.md) | [Project-type schema](PROJECT_TYPE_SCHEMA.md), [Tool API](PLUGIN_API.md) |
 | Change the app | [GUI architecture](gui_architecture.md) | [GUI protocol](gui_protocol.md), [Conversation ownership](conversation_ownership.md) |
-| Compare answers before and after a change | [System testing](system_testing.md#a-test-suite-of-your-own) | [Performance](performance.md) |
+| Compare answers before and after a change | [Tutorial 240](../tutorials/240_system_tests.ipynb) | [System testing](system_testing.md#a-test-suite-of-your-own), [Performance](performance.md) |
 | Test, build or release | [Development](development.md) | [Versioning](versioning.md), [Installers](release.md) |
 
 ## All pages, in reading order
