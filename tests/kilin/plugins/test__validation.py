@@ -145,6 +145,10 @@ class TestToolValidation(unittest.TestCase):
 
     def test_packages_are_loaded_once_and_from_source(self):
         name = "kilin.plugins._user_a_tool"
+        # Written before the package is loaded: Python remembers the files of
+        # a folder until its time changes, and two quick changes can have the
+        # same time.
+        (self.tool / "compiled.pyc").write_bytes(b"")
         with patch.dict(sys.modules), patch.object(
             sys, "meta_path", list(sys.meta_path),
         ):
@@ -156,7 +160,6 @@ class TestToolValidation(unittest.TestCase):
             with self.assertRaisesRegex(ImportError, "are reserved"):
                 finder.find_spec(f"{name}.__pycache__.helper",
                                  [str(self.tool)])
-            (self.tool / "compiled.pyc").write_bytes(b"")
             with self.assertRaisesRegex(ImportError, "source modules"):
                 finder.find_spec(f"{name}.compiled", [str(self.tool)])
             _discovery._discard_user_package("a_tool")
