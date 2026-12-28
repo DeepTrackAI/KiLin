@@ -1,7 +1,8 @@
 # Diagnostic trace recording
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
+What KíLín records of its work, when it writes the records, and what happens if
+that fails. How the files are built is in
+[Trace architecture](trace_architecture.md).
 
 Enabled tracing records all available structured diagnostic events, including
 complete prompts, model responses, retrieved content and token IDs. Trace

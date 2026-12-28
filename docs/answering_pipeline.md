@@ -1,5 +1,9 @@
 # Answering, routing, tools and conversation lifecycle
 
+What happens between a message and the saved turn: who answers it, what the
+answer gets of the documents and of the chat, and how it is checked, saved,
+stopped or made again.
+
 ## Top-level API and state ownership
 
 `kilin.rag.RAGSession` is the coordinator for one opened project,

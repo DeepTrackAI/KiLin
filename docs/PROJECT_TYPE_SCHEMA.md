@@ -1,7 +1,8 @@
 # Project-type JSON schema (version 2)
 
-The authoritative [versioning policy](versioning.md) governs release numbers,
-compatibility generations, and changelog maintenance.
+For authors of project types: every field of the JSON file, its values, and what
+holds without it. The [versioning policy](versioning.md) tells when the
+generation of this schema is raised.
 
 ## Identity and compatibility
 

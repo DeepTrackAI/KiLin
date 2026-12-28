@@ -1,7 +1,8 @@
 # Authoring your own KíLín plugins
 
-The authoritative [versioning policy](versioning.md) governs release numbers,
-compatibility generations, and changelog maintenance.
+For everybody who wants a project type or a tool of their own: the way from a
+first draft to the installed plugin. The [versioning policy](versioning.md) tells
+when the version of a plugin is raised.
 
 ## Choose the smallest extension
 

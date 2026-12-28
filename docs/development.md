@@ -1,7 +1,7 @@
 # Development, tests, packaging and repository maintenance
 
-The authoritative [versioning policy](versioning.md) defines version
-ownership, compatibility, and contributor obligations.
+For everybody who changes KíLín: where things are, how code, tests and pages are
+written, what GitHub checks, and the steps of a release.
 
 ## Scope and supported environment
 
@@ -24,6 +24,9 @@ kilin/                # Python core and optional gui/ package
     languages/         # Words that are recognized, and texts, by language
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
+    llm/               # Language models: loading, settings, generation
+    conversation_memory/ # Likes, remembered entries, search in messages
+    system_testing/    # Recording, replaying and comparing sessions
     tools/             # Distribution tool descriptors and resources
     plugins/           # User discovery, validation and managed activation
     gui/               # Optional engine, Qt bridge and web UI
@@ -31,6 +34,8 @@ kilin/                # Python core and optional gui/ package
 tests/kilin/          # Mirrored core + gui/ + tool tests
 assets/                # Maintenance/benchmark notebooks and helpers
 .github/workflows/     # CI tests, package and documentation validation
+examples/              # Plugins and a small test suite to copy
+setup/                 # Setup scripts, installers, checks of packages
 tutorials/             # Progressive notebooks, some SVG examples
 docs/                  # Architecture and reference documentation
 _si_article_/          # Paper work, benchmarks and source corpora

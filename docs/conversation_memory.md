@@ -603,3 +603,10 @@ explicit/hard-never policies, edits to feedback, index corruption, archiving,
 model changes, search budgets, historical lookups, exclusion lifecycle, and
 the four source/memory prompt configurations. Native model/backend and Qt
 tests remain necessary for end-to-end production verification.
+
+## Related
+
+[The chat itself](about_the_chat.md),
+[Conversation ownership](conversation_ownership.md),
+[Retrieval pipeline](retrieval_pipeline.md), [Configuration](configuration.md),
+[Security](security.md#conversation-memory-trust-and-privacy).

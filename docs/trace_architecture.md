@@ -1,5 +1,8 @@
 # Project and conversation diagnostic traces
 
+How the trace files are built, numbered and shared. What is recorded, and when,
+is in [Trace recording](trace_recording.md).
+
 The project and conversation traces share a single event-number namespace
 within each workspace. Event payloads are stored in grouped JSON diagnostics.
 
@@ -459,3 +462,9 @@ For offline inspection of a closed workspace, see
 [System testing](system_testing.md). The validator expands compact span
 terminals, checks global event identity, and uses explicit command boundaries
 rather than inferring commands from display titles.
+
+## Related
+
+[Trace recording](trace_recording.md),
+[Conversation ownership](conversation_ownership.md),
+[Performance](performance.md), [System testing](system_testing.md).
