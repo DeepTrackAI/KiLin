@@ -1,13 +1,13 @@
 {
   "corpus": "kilin-code",
-  "corpus_description": "KíLín kilin/ package and tutorials/ notebooks at commit 6cb105d20 (2026-12-03). The source includes the packaged JSON defaults and project types. Tutorial citation filenames follow the renumbered series; original cell and line positions are unchanged. Citation positions must be rechecked when the KíLín source changes.",
+  "corpus_description": "KíLín kilin/ package and tutorials/ notebooks at release v0.1.0b3, commit 401b778 (2026-12-17). The source includes the packaged JSON defaults and project types. Tutorial citation filenames follow the renumbered series; original cell and line positions are unchanged. Citation positions must be rechecked when the KíLín source changes.",
   "tasks": [
     {
       "task_id": "A1",
       "question": "Why does chunk_source_units skip source units and chunks whose text is only whitespace?",
       "gold_citations": [
-        "kilin/chunking.py:364-365",
-        "kilin/chunking.py:832"
+        "kilin/chunking.py:366-367",
+        "kilin/chunking.py:875"
       ],
       "fact_checklist": [
         "The per-unit splitter rejects empty or whitespace-only text.",
@@ -37,8 +37,7 @@
       "task_id": "A3",
       "question": "What is KíLín's default RAG system prompt, word for word?",
       "gold_citations": [
-        "kilin/rag.py:436-441",
-        "kilin/project_types/code.json:16"
+        "kilin/project_types/code.json:38"
       ],
       "fact_checklist": [
         "It instructs grounding in supplied project evidence.",
@@ -53,8 +52,9 @@
       "task_id": "A4",
       "question": "How does RAGSession format numbered evidence for a chat answer?",
       "gold_citations": [
-        "kilin/retrievals/evidence_budget.py:190-216",
-        "kilin/rag.py:7350-7485"
+        "kilin/retrievals/evidence_budget.py:213-234",
+        "kilin/_evidence_provenance.py:288-301",
+        "kilin/rag.py:9531-9687"
       ],
       "fact_checklist": [
         "Each item starts with [n] and a path plus line range.",
@@ -83,8 +83,8 @@
       "task_id": "A6",
       "question": "What happens when scan_repository encounters more than its max_entries limit?",
       "gold_citations": [
-        "kilin/repository.py:437-500",
-        "kilin/repository.py:566-575"
+        "kilin/repository.py:434-497",
+        "kilin/repository.py:563-572"
       ],
       "fact_checklist": [
         "The default max_entries limit is 10,000.",
@@ -112,24 +112,26 @@
       "task_id": "A8",
       "question": "What retrieval_count and max_new_tokens defaults does KíLín ship for a new project profile?",
       "gold_citations": [
-        "kilin/kilin_defaults.json:221-231",
-        "kilin/project.py:212-239"
+        "kilin/kilin_defaults.json:221-233",
+        "kilin/project.py:236-238",
+        "kilin/project.py:252-255",
+        "kilin/project_types/code.json:54-59"
       ],
       "fact_checklist": [
         "Project-profile retrieval_count defaults to 5.",
-        "Project-profile max_new_tokens defaults to 8192.",
+        "Project-profile max_new_tokens is unset (null) by default, so generation may use the remaining context budget.",
         "The defaults come from packaged kilin_defaults.json through project.py, not from literals in the profile constructor."
       ],
       "requires_abstention": false,
-      "reference_answer": "Project-profile retrieval_count defaults to 5. Project-profile max_new_tokens defaults to 8192. The defaults come from packaged kilin_defaults.json through project.py, not from literals in the profile constructor."
+      "reference_answer": "Project-profile retrieval_count defaults to 5. Project-profile max_new_tokens is unset (null) by default, so generation may use the remaining context budget. The defaults come from packaged kilin_defaults.json through project.py, not from literals in the profile constructor."
     },
     {
       "task_id": "A9",
       "question": "What distinguishes KíLín's built-in code and literature project types?",
       "gold_citations": [
         "kilin/project_type.py:1-45",
-        "kilin/project_types/code.json:1-16",
-        "kilin/project_types/literature.json:1-17"
+        "kilin/project_types/code.json:1-38",
+        "kilin/project_types/literature.json:1-52"
       ],
       "fact_checklist": [
         "Different project type JSON files select extension lists and source folder names.",
@@ -143,8 +145,8 @@
       "task_id": "A10",
       "question": "What data does indexes_are_current compare to determine whether a persisted index can be reused?",
       "gold_citations": [
-        "kilin/retrievals/persistence.py:366-409",
-        "kilin/retrievals/persistence.py:473-506"
+        "kilin/retrievals/persistence.py:367-410",
+        "kilin/retrievals/persistence.py:474-507"
       ],
       "fact_checklist": [
         "It compares a deterministic SHA-256 fingerprint of chunks and the code graph.",
@@ -170,7 +172,7 @@
       "task_id": "A12",
       "question": "Does KíLín use a configurable registry of fourth-party retrieval channels inside RAGSession._retrieve, or explicit search calls?",
       "gold_citations": [
-        "kilin/rag.py:4584-4682"
+        "kilin/rag.py:6340-6458"
       ],
       "fact_checklist": [
         "The reviewed retrieval path directly calls semantic_search, lexical_search, and code_search before hybrid fusion.",
@@ -276,7 +278,7 @@
       "task_id": "A20",
       "question": "Does the GUI restrict model downloads to MODEL_CHOICES, or does it accept validated custom model identifiers?",
       "gold_citations": [
-        "kilin/gui/engine.py:1522-1559",
+        "kilin/gui/engine.py:1668-1705",
         "kilin/gui/model_catalog.py:1-7"
       ],
       "fact_checklist": [

@@ -1,0 +1,136 @@
+{
+  "date": "2026-12-25T18:48:17+00:00",
+  "environment": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.8",
+    "os_version": "26.6.2",
+    "model": "Mac16,7",
+    "chip": "Apple M4 Pro",
+    "memory_gb": 48,
+    "mlx": "0.32.3"
+  },
+  "kilin_checkout": "401b7784946d9307a3ca08deb1da76a7c665206c",
+  "use_router": true,
+  "temperature": 0.2,
+  "indexed_revision": {
+    "ref": "HEAD",
+    "commit": "401b7784946d9307a3ca08deb1da76a7c665206c",
+    "excluded": [
+      "example_repos",
+      "assets",
+      "_si_article_",
+      "benchmarks",
+      "paper"
+    ]
+  },
+  "router_model": "Qwen/Qwen3-4B-MLX-4bit",
+  "models": {
+    "chat": "Qwen/Qwen3-8B-MLX-4bit",
+    "embedding": "mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ"
+  },
+  "cold_open": {
+    "label": "cold",
+    "wall_s": 1128.18,
+    "index_status": "rebuilt",
+    "backend": "mlx",
+    "operations_s": {
+      "source.read": 0.09,
+      "source.extract": 1.02,
+      "source.chunk": 69.23,
+      "model.embedding.load": 1.83,
+      "index.code_graph.build": 6.18,
+      "index.semantic.build": 1020.32,
+      "index.lexical.build": 2.11,
+      "index.save": 20.78,
+      "model.chat.load": 1.88,
+      "indexing": 1123.92,
+      "session.ready": 1128.15
+    }
+  },
+  "corpus": {
+    "source_files": 935,
+    "chunks": 16483,
+    "graph_entities": 13151,
+    "graph_relations": 85179
+  },
+  "warm_open": {
+    "label": "warm",
+    "wall_s": 16.67,
+    "index_status": "reused",
+    "backend": "mlx",
+    "operations_s": {
+      "model.embedding.load": 0.24,
+      "index.load": 14.39,
+      "model.chat.load": 0.58,
+      "indexing": 15.31,
+      "session.ready": 16.64
+    }
+  },
+  "questions": [
+    {
+      "repeat": 1,
+      "question_id": "routing",
+      "intent": "code_explanation",
+      "open_s": 16.54,
+      "wall_s": 36.22,
+      "answer_characters": 1240,
+      "answer_sha256": "8972a90846804d8706a9398d176ad4b4de63ada5f246b4c7df557fd0861b2895",
+      "verdict": null,
+      "trace_file": "conversation_2026-12-25T19-07-28.json",
+      "turn_s": 35.53,
+      "routing_s": 4.23,
+      "semantic_s": 1.17,
+      "lexical_s": 0.06,
+      "code_s": 2.41,
+      "generation_s": 18.34,
+      "output_tokens": 246,
+      "output_tokens_per_second": 13.4,
+      "llm_calls": 1
+    },
+    {
+      "repeat": 1,
+      "question_id": "index_reuse",
+      "intent": "code_explanation",
+      "open_s": 17.09,
+      "wall_s": 30.47,
+      "answer_characters": 1088,
+      "answer_sha256": "a182bb5a7dca420fe08773ce703e37fc7867b6ff880c38d4098dbb48fea5d67e",
+      "verdict": null,
+      "trace_file": "conversation_2026-12-25T19-08-22.json",
+      "turn_s": 29.77,
+      "routing_s": 2.59,
+      "semantic_s": 1.09,
+      "lexical_s": 0.05,
+      "code_s": 2.58,
+      "generation_s": 14.41,
+      "output_tokens": 199,
+      "output_tokens_per_second": 13.8,
+      "llm_calls": 1
+    },
+    {
+      "repeat": 1,
+      "question_id": "index_storage",
+      "intent": "code_explanation",
+      "open_s": 16.7,
+      "wall_s": 33.9,
+      "answer_characters": 1207,
+      "answer_sha256": "cb59b36bad362e8246d305bd83deb62bd1817844911919b64dd9023ed3c59695",
+      "verdict": null,
+      "trace_file": "conversation_2026-12-25T19-09-10.json",
+      "turn_s": 33.2,
+      "routing_s": 2.46,
+      "semantic_s": 1.11,
+      "lexical_s": 0.06,
+      "code_s": 2.33,
+      "generation_s": 18.03,
+      "output_tokens": 230,
+      "output_tokens_per_second": 12.8,
+      "llm_calls": 1
+    }
+  ],
+  "peak_memory_gb": {
+    "process": 11.71,
+    "mlx": 7.83
+  }
+}

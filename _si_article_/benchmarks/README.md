@@ -56,8 +56,8 @@ DeepTrack checkout are never modified by these operations.
 
 - `gold/dogfood_kilin_code.json` contains 22 questions, including five
   deliberate abstention cases. Citation paths and line numbers were checked
-  by hand against commit **6cb105d20 (3 December 2026)** and describe that
-  revision; review them whenever code or notebooks change. An overlapping
+  by hand against release **v0.1.0b3 (commit 401b778, 17 December 2026)**
+  and describe that revision; review them whenever code or notebooks change. An overlapping
   chunk does not, by itself, establish that the written reference answer is
   scientifically or technically correct.
 - `gold/dogfood_deeptrack_code.json` retains the historical DeepTrack2
