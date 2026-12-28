@@ -1,0 +1,2934 @@
+{
+  "date": "2026-12-25T20:09:16+00:00",
+  "environment": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.8",
+    "os_version": "26.6.2",
+    "model": "Mac16,7",
+    "chip": "Apple M4 Pro",
+    "memory_gb": 48,
+    "mlx": "0.32.3"
+  },
+  "indexed_revision": {
+    "ref": "HEAD",
+    "commit": "401b7784946d9307a3ca08deb1da76a7c665206c",
+    "excluded": [
+      "example_repos",
+      "assets",
+      "_si_article_",
+      "benchmarks",
+      "paper"
+    ]
+  },
+  "use_router": true,
+  "router_model": "Qwen/Qwen3-4B-MLX-4bit",
+  "temperature": 0.2,
+  "questions_run": 45,
+  "retrieval_count": null,
+  "corpus": {
+    "source_files": 935,
+    "chunks": 16483,
+    "graph_entities": 13151,
+    "graph_relations": 85179
+  },
+  "index_status": "reused",
+  "questions": [
+    {
+      "id": "routing",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 32.74,
+      "answer": "The `route_question` function assigns a question to an intent by classifying the question using a router model. It first checks for shortcuts that match the question's wording, and if none are found, it constructs a prompt for the router model based on the conversation history and the question. The router model then returns a JSON response indicating the chosen intent. This intent is validated independently of the history fields, and if the intent is unavailable due to missing prerequisites, it falls back to the project type's default intent or an eligible alternative [1].\n\nWhen the router reply cannot be used, such as when there is an error during the model's response, the function handles the failure gracefully. It attempts to use a fallback intent, which is typically the project's default intent. If the fallback intent is also unavailable, it tries to find an alternative intent based on the question's wording. The function returns a `RouteDecision` object with the fallback intent and a reason for the failure, ensuring that the system continues to function even if the router model fails [6].",
+      "trace_file": "conversation_2026-12-25T20-09-16.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "route_question"
+        ],
+        "lexical": [
+          "route_question"
+        ],
+        "code": [
+          "route_question"
+        ],
+        "hybrid": [
+          "route_question"
+        ],
+        "evidence": [
+          "route_question",
+          "_parse_route"
+        ],
+        "cited": [
+          "route_question"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 14,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/answering.py",
+          "symbol": "route_question",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/answering.py",
+          "symbol": "route_question",
+          "retrieved_by": [
+            "code"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "index_reuse",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.19,
+      "answer": "RAGSession decides whether to reuse the saved retrieval indexes or to rebuild them by comparing the current source state and configuration metadata with the saved index's fingerprint and embedding model identity. If the saved index's fingerprint matches the current repository's fingerprint and the embedding model identity matches the active model, the saved index is reused [1]. The fingerprint is computed based on the current source chunks and code graph, ensuring that the index reflects the current state of the sources [3]. If the saved index's fingerprint does not match or the embedding model identity differs, the index is rebuilt [1]. Additionally, if the saved index is not found or is invalid, the system will rebuild the index [6]. The decision to reuse or rebuild is also influenced by the current configuration settings and the state of the sources, which are checked during the preparation phase [4]. If the saved index is valid and matches the current state, it is reused, otherwise, it is rebuilt [1].",
+      "trace_file": "conversation_2026-12-25T20-10-11.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "RAGSession._prepare_retrieval"
+        ],
+        "lexical": [
+          "RAGSession._prepare_retrieval",
+          "load_indexes"
+        ],
+        "code": [],
+        "hybrid": [
+          "RAGSession._prepare_retrieval",
+          "load_indexes"
+        ],
+        "evidence": [
+          "RAGSession._prepare_retrieval",
+          "load_indexes"
+        ],
+        "cited": [
+          "RAGSession._prepare_retrieval",
+          "load_indexes"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._prepare_retrieval",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/retrievals/persistence.py",
+          "symbol": "indexes_are_current",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._prepare_retrieval",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/retrievals/persistence.py",
+          "symbol": "load_indexes",
+          "retrieved_by": [
+            "lexical"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "index_storage",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 35.18,
+      "answer": "The `build_semantic_index` function embeds chunks by using an embedding session to generate vector representations of the text content of each chunk. It processes the chunks in batches, as specified by the `batch_size` parameter, and calls the `embed_documents` method of the embedding session for each batch. The resulting vectors are stored in a `SemanticIndex` object, which pairs each chunk with its corresponding embedding vector [2]. This process ensures that the embeddings are computed efficiently and can be used for semantic search.\n\nThe `save_indexes` function protects the saved index by validating the index records and the source fingerprint before serializing them. It ensures that the embeddings and other data are correctly formatted and that the index matches the current repository state. The function then writes the serialized data to a JSON file, including a checksum of the payload to detect accidental changes [6]. \n\nThe `load_indexes` function protects the saved index by verifying the integrity of the saved data. It checks the checksum of the payload to ensure that the data has not been altered. It also validates the structure of the JSON data and ensures that all required fields are present. If any validation fails, an error is raised, preventing the use of corrupted or invalid data [3].",
+      "trace_file": "conversation_2026-12-25T20-10-58.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "build_semantic_index"
+        ],
+        "lexical": [],
+        "code": [
+          "build_semantic_index"
+        ],
+        "hybrid": [
+          "build_semantic_index"
+        ],
+        "evidence": [
+          "build_semantic_index",
+          "save_indexes",
+          "load_indexes"
+        ],
+        "cited": [
+          "build_semantic_index",
+          "save_indexes",
+          "load_indexes"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 17,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 2,
+          "path": "kilin/retrievals/strategies/retrieval_semantic.py",
+          "symbol": "build_semantic_index",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/retrievals/persistence.py",
+          "symbol": "load_indexes",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/retrievals/persistence.py",
+          "symbol": "save_indexes",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "strip_thinking_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 72.99,
+      "answer": "The `strip_thinking` function is called by several functions in `answering.py` to remove the model's reasoning text from the output. Here are the functions that call `strip_thinking` and the reasons why they need to remove the model's reasoning:\n\n1. **`_answer_sentences` (line 431-451)**: This function calls `strip_thinking` to remove the model's reasoning text from the answer before splitting it into sentences. The purpose is to ensure that only the answer content is processed, without any intermediate reasoning steps that might interfere with sentence splitting or further processing.\n\n2. **`turn_representation` (line 374-411)**: This function calls `strip_thinking` to clean the answer text before extracting the first sentence. The reasoning is removed to focus on the actual answer content, which is then used to create a concise summary of the turn.\n\n3. **`summarize_answer` (line 408-428)**: This function calls `strip_thinking` to remove the model's reasoning from the answer before generating a one-sentence summary. The reasoning is stripped to ensure the summary is based solely on the answer content, not the model's internal thought process.\n\n4. **`side_reply` (line 561-591 and line 620-662)**: This function calls `strip_thinking` to remove the model's reasoning from the reply before returning it. The reasoning is stripped to provide a clean, direct answer to the user, without any internal model steps that might be irrelevant or confusing.\n\nEach of these functions needs to remove the model's reasoning to ensure that the final output is focused on the answer content, free from any intermediate steps or internal model logic that might not be relevant to the user or the intended use of the answer. This helps maintain clarity and ensures that the answer is presented in a straightforward manner.",
+      "trace_file": "conversation_2026-12-25T20-11-51.json",
+      "gold_count": 4,
+      "gold_found": {
+        "semantic": [
+          "turn_representation",
+          "side_reply",
+          "_answer_sentences"
+        ],
+        "lexical": [
+          "turn_representation",
+          "side_reply",
+          "_answer_sentences"
+        ],
+        "code": [],
+        "hybrid": [
+          "turn_representation",
+          "side_reply",
+          "_answer_sentences"
+        ],
+        "evidence": [
+          "turn_representation",
+          "side_reply",
+          "history_messages",
+          "_answer_sentences"
+        ],
+        "cited": [],
+        "code_only": []
+      },
+      "evidence_count": 57,
+      "cited_count": 0,
+      "invalid_citations": [],
+      "cited_sources": []
+    },
+    {
+      "id": "hybrid_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 34.45,
+      "answer": "The `RAGSession` methods that call `hybrid_search` are `_rank_everything` and `_retrieve`. \n\n1. `_rank_everything` uses `hybrid_search` to fuse semantic, lexical, and (when the graph has entities) code-graph rankings to rank all chunks for a text. It passes the semantic, lexical, and code results to `hybrid_search` to combine them using the fused ranking mechanism [9].\n\n2. `_retrieve` uses `hybrid_search` to combine and rank search results from semantic, lexical, and code searches. It passes the semantic, lexical, and code results to `hybrid_search` to combine them using the fused ranking mechanism [10]. \n\nThe fused ranking is achieved by the `hybrid_search` function, which fuses ranked retrieval lists without comparing unlike raw scores. It uses reciprocal rank fusion, where each first occurrence of an identifier in a channel contributes 1/(rank_constant + one-based rank). All channels have equal weight, and the final ties are broken by chunk identifier [1].",
+      "trace_file": "conversation_2026-12-25T20-13-21.json",
+      "gold_count": 4,
+      "gold_found": {
+        "semantic": [
+          "RAGSession._rank_everything",
+          "hybrid_search"
+        ],
+        "lexical": [
+          "RAGSession._rank_everything"
+        ],
+        "code": [
+          "RAGSession._retrieve",
+          "hybrid_search",
+          "RAGSession._source_passages"
+        ],
+        "hybrid": [
+          "RAGSession._retrieve",
+          "RAGSession._rank_everything",
+          "hybrid_search"
+        ],
+        "evidence": [
+          "RAGSession._retrieve",
+          "RAGSession._rank_everything",
+          "hybrid_search",
+          "RAGSession._source_passages"
+        ],
+        "cited": [
+          "RAGSession._retrieve",
+          "RAGSession._rank_everything",
+          "hybrid_search"
+        ],
+        "code_only": [
+          "RAGSession._retrieve",
+          "RAGSession._source_passages"
+        ]
+      },
+      "evidence_count": 17,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/retrievals/strategies/retrieval_hybrid.py",
+          "symbol": "hybrid_search",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._rank_everything",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._retrieve",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "citation_check",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 27.74,
+      "answer": "The code checks that the citation numbers in an answer refer to the supplied evidence in two main places:\n\n1. In the `_invalid_citations` function [1], it identifies answer citation numbers that are absent from the supplied evidence. It does this by comparing the citation numbers in the answer with the citation numbers of the evidence. If a citation number in the answer is not found in the evidence, it is marked as invalid.\n\n2. In the `_evidence` function [4], it resolves visible numeric citations against the saved evidence list. It does this by checking if the citation numbers in the answer are present in the evidence. If a citation number in the answer is not found in the evidence, it is marked as missing.\n\nWhen citation numbers in the answer do not refer to the supplied evidence, the code marks them as invalid or missing. This information is then used to provide feedback on the answer, indicating that the citation numbers do not refer to the supplied evidence.",
+      "trace_file": "conversation_2026-12-25T20-14-13.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "_invalid_citations"
+        ],
+        "lexical": [
+          "_invalid_citations"
+        ],
+        "code": [],
+        "hybrid": [
+          "_invalid_citations"
+        ],
+        "evidence": [
+          "_invalid_citations"
+        ],
+        "cited": [
+          "_invalid_citations"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/rag.py",
+          "symbol": "_invalid_citations",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/system_testing/_comparison_metrics.py",
+          "symbol": "_evidence",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chunking",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 32.81,
+      "answer": "The `chunk_source_units` function handles a source unit that is longer than the maximum chunk size by splitting it into smaller chunks. If a unit's text token count exceeds `max_tokens`, it checks if the unit has children. If it does, it recursively processes each child. If not, it splits the unit into smaller chunks using the `_split_unit` function [7]. This function splits the unit by line boundaries, creating chunks that fit within the `max_tokens` limit [9].\n\nTo maintain overlap between consecutive chunks, the function uses the `overlap_tokens` parameter. When splitting a long line, it ensures that each chunk overlaps with the previous one by a specified number of tokens. This is managed through the `_split_long_line` function, which calculates the largest prefix that fits within the target token budget and then determines the overlap by finding the largest suffix of the current chunk that matches the overlap token count [10]. The overlap is then used to position the next chunk, ensuring a consistent overlap between adjacent chunks [12]. This mechanism ensures that consecutive chunks share a portion of text, maintaining context across chunk boundaries.",
+      "trace_file": "conversation_2026-12-25T20-14-59.json",
+      "gold_count": 4,
+      "gold_found": {
+        "semantic": [
+          "chunk_source_units",
+          "_chunk_source_unit",
+          "_split_unit"
+        ],
+        "lexical": [
+          "chunk_source_units"
+        ],
+        "code": [
+          "chunk_source_units"
+        ],
+        "hybrid": [
+          "chunk_source_units",
+          "_chunk_source_unit",
+          "_split_unit"
+        ],
+        "evidence": [
+          "chunk_source_units",
+          "_chunk_source_unit",
+          "_split_unit"
+        ],
+        "cited": [
+          "_chunk_source_unit",
+          "_split_unit"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 15,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 7,
+          "path": "kilin/chunking.py",
+          "symbol": "_chunk_source_unit",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/chunking.py",
+          "symbol": "_split_unit",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/chunking.py",
+          "symbol": "_split_long_line",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/chunking.py",
+          "symbol": "_split_unit",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rank_everything_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 34.83,
+      "answer": "The `RAGSession._read_document` method calls `_rank_everything` [4] and [10]. This method needs a ranking of every chunk to ensure that the most relevant parts of a document are prioritized when the document is longer than the budget, allowing the retrieval of the most relevant sections for the question [10]. \n\nThe `RAGSession._run_tool` method calls `_rank_everything` [12]. This method needs a ranking of every chunk to provide a ranked list of chunks for the tool to use as evidence, ensuring that the most relevant information is considered when the tool generates a response [12]. \n\nThese methods require a ranking of every chunk to effectively retrieve and utilize the most relevant information for the task at hand, whether it's reading a document or running a tool.",
+      "trace_file": "conversation_2026-12-25T20-15-49.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "RAGSession._read_document"
+        ],
+        "code": [],
+        "hybrid": [
+          "RAGSession._read_document"
+        ],
+        "evidence": [
+          "RAGSession._run_tool",
+          "RAGSession._read_document"
+        ],
+        "cited": [
+          "RAGSession._run_tool",
+          "RAGSession._read_document"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 20,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 4,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._read_document",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._read_document",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._run_tool",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "history_selection",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 31.94,
+      "answer": "The code decides which earlier turns of a conversation are given to the model as history in the `select_history` function [1]. This function is responsible for choosing which earlier turns enter the prompt based on the history policy specified by the intent. The history policy can be \"none\", \"recent\", or \"relevant\". If the policy is \"recent\", it includes the last `recent_turns` turns. If the policy is \"relevant\", it adds the router's related turns to the recent ones. The function also ensures that a question the router judged as standalone still gets the previous turn, so the model knows what the user is reacting to.\n\nThe number of turns included as history is determined by the `recent_turns` parameter and the `MAX_RELATED_TURNS` and `MAX_LISTED_TURNS` constants, which are set by packaged defaults [8]. These constants limit the number of turns the router sees, ensuring that the model is not overwhelmed with too much history. The `select_history` function also considers excluded turns, which are omitted from the model context [1]. The function ensures that the history is built correctly by considering the router's decision and the excluded turns.",
+      "trace_file": "conversation_2026-12-25T20-16-41.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "select_history"
+        ],
+        "lexical": [
+          "select_history",
+          "RAGSession.ask"
+        ],
+        "code": [],
+        "hybrid": [
+          "select_history",
+          "RAGSession.ask"
+        ],
+        "evidence": [
+          "select_history",
+          "RAGSession.ask"
+        ],
+        "cited": [
+          "select_history"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/answering.py",
+          "symbol": "select_history",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/answering.py",
+          "symbol": "answering",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conversation_lock",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 29.07,
+      "answer": "ConversationFileLock prevents two sessions from writing the same conversation file at the same time by using an operating-system advisory lock on a hidden companion file associated with the conversation JSON path [4]. When a session attempts to acquire a lock, it checks if another writer already owns the path by examining the `_ACTIVE_PATHS` set, which tracks all currently active conversation paths [10]. If another writer is found, a `ConversationLockedError` is raised, preventing simultaneous writes [10].\n\nThe lock is acquired using either `fcntl.flock` on POSIX systems or `msvcrt.locking` on Windows [12]. This ensures that only one process can hold the lock at a time, thereby preventing concurrent writes [4]. Additionally, the `ConversationFileLock` class maintains a registry of active locks using a `WeakSet` to track owners, ensuring that duplicate owners are rejected before opening another file descriptor [10].\n\nWhen a session releases the lock, it removes the file descriptor and updates the registry to reflect the release [11]. This mechanism ensures that the lock is properly managed and that no two sessions can write to the same conversation file simultaneously [4].",
+      "trace_file": "conversation_2026-12-25T20-17-30.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "conversation_write_ownership"
+        ],
+        "code": [],
+        "hybrid": [
+          "conversation_write_ownership"
+        ],
+        "evidence": [
+          "ConversationFileLock.acquire",
+          "conversation_write_ownership"
+        ],
+        "cited": [
+          "ConversationFileLock.acquire"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 4,
+          "path": "kilin/conversation_ownership.py",
+          "symbol": "conversation_ownership",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/conversation_ownership.py",
+          "symbol": "ConversationFileLock.acquire",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/conversation_ownership.py",
+          "symbol": "ConversationFileLock.release",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/conversation_ownership.py",
+          "symbol": "ConversationFileLock.acquire",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "backend_choice",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 28.97,
+      "answer": "The `choose_backend` function selects the computation backend based on the requested value and platform constraints. When the requested backend is `\"auto\"`, it defaults to `\"mlx\"` on Apple Silicon (Darwin/arm64) and `\"torch\"` otherwise [1]. If the requested backend is `\"mlx\"`, it checks if the platform is Apple Silicon; if not, it raises an error [1]. Similarly, if the requested backend is `\"torch\"`, it is directly returned [1]. The function also validates the requested value against allowed choices [1].\n\nWhen PyTorch is selected, the `torch_device` function determines the best available device. It prefers CUDA if available, then Apple MPS, and finally CPU [9]. This function is used to select the PyTorch device based on the availability flags provided [9]. The `choose_torch_device` function performs the same task, returning `\"cuda\"`, `\"mps\"`, or `\"cpu\"` based on the availability of these devices [6]. The `torch_device` function is directly used to select the PyTorch device when PyTorch is the selected backend [9].",
+      "trace_file": "conversation_2026-12-25T20-18-17.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "choose_backend"
+        ],
+        "lexical": [
+          "torch_device"
+        ],
+        "code": [
+          "choose_backend"
+        ],
+        "hybrid": [
+          "choose_backend"
+        ],
+        "evidence": [
+          "choose_backend",
+          "torch_device"
+        ],
+        "cited": [
+          "choose_backend",
+          "torch_device"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/runtime.py",
+          "symbol": "choose_backend",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "setup/check_setup.py",
+          "symbol": "choose_torch_device",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/runtime.py",
+          "symbol": "torch_device",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tool_confirmation",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 28.6,
+      "answer": "The `needs_confirmation` function determines whether a tool should ask the user for confirmation before running based on the confirmation policy and the plan's characteristics. It returns `True` if the policy is set to \"always\", the plan has more batches than the threshold specified by `large_batches`, or the plan has items. Otherwise, it returns `False` [2].\n\nThe `confirm_plan` function uses the result from `needs_confirmation` to decide if the user should be asked. If the user is to be asked, `confirm_plan` traces the plan, shows the user the options, and waits for their response. The user's answer is then processed to determine the choice, which can be \"continue\", \"quick\", or \"cancel\". If the answer is not one of the expected choices, the choice defaults to \"cancel\" [1][3].\n\nWhen the user provides an answer, it is recorded and traced. If an error occurs during the confirmation process, it is logged, and the error is raised. The final choice and whether the user was asked are returned as a tuple [1][3].",
+      "trace_file": "conversation_2026-12-25T20-19-03.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "lexical": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "code": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "hybrid": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "evidence": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "cited": [
+          "needs_confirmation",
+          "confirm_plan"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 10,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/planning.py",
+          "symbol": "confirm_plan",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/tools/_shared/planning.py",
+          "symbol": "needs_confirmation",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/tools/_shared/planning.py",
+          "symbol": "confirm_plan",
+          "retrieved_by": [
+            "code"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask_choice_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 47.23,
+      "answer": "The function `ask_choice` is called by several other functions in the repository, each of which presents a specific question to the user for selection. Here is a detailed explanation of each function and what it asks the user to choose:\n\n1. **`_choose_option` in `kilin/gui/engine.py`** [2]: This function is called when the user needs to select an option from a list. It asks the user to pick one of the options presented, which are typically derived from a previous processing step. The question is provided as a parameter, and the options are a tuple of strings. The function waits for the user's input and returns the selected index or `None` if the user cancels.\n\n2. **`run` in `examples/plugins/tools/source_note/tool.py`** [3]: This function is called when a source note needs to be saved. It asks the user to choose which source (from a list of eligible excerpts) to excerpt. The question is \"Which source should I excerpt?\" and the options are the paths of the eligible excerpts.\n\n3. **`offer_export` in `kilin/tools/_shared/long_lists.py`** [11]: This function is called when a long list needs to be exported as a Markdown file. It asks the user to choose whether to save the full list or show the first few items. The question is \"Save all [count] to outputs/ as Markdown\" or \"Show the first [CHAT_LIST_LIMIT] here\".\n\n4. **`_choose_list` in `kilin/tools/reference_check/tool.py`** [15]: This function is called when multiple reference lists are available, and the user needs to select one to check. It asks the user to choose which reference list to check, with options being the labels of the reference lists.\n\n5. **`_scope` in `kilin/tools/writing_check/tool.py`** [17]: This function is called to determine which part of a document to check. It asks the user to choose a specific section or the whole document, with options being the headings of the document or the whole document.\n\nEach of these functions uses `ask_choice` to present a specific question and options to the user, allowing the user to make a choice that influences the subsequent processing or action. [1] [2] [3] [11] [15] [17]",
+      "trace_file": "conversation_2026-12-25T20-19-49.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "choose_document"
+        ],
+        "code": [
+          "choose_document"
+        ],
+        "hybrid": [
+          "choose_document"
+        ],
+        "evidence": [
+          "offer_export",
+          "choose_document",
+          "_choose_list"
+        ],
+        "cited": [
+          "offer_export",
+          "_choose_list"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 23,
+      "cited_count": 6,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/planning.py",
+          "symbol": "ask_choice",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/gui/engine.py",
+          "symbol": "ChatEngine._choose_option",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "examples/plugins/tools/source_note/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "code"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/tools/_shared/long_lists.py",
+          "symbol": "offer_export",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 15,
+          "path": "kilin/tools/reference_check/tool.py",
+          "symbol": "_choose_list",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 17,
+          "path": "kilin/tools/writing_check/tool.py",
+          "symbol": "_scope",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "readable_trace",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 28.98,
+      "answer": "TraceLogger rewrites the human-readable trace file under specific conditions based on event types and timing. It checks if an event type is a checkpoint, starts with \"gui.\", indicates a failure, or ends with \".failed\" or \".error\". Additionally, it triggers a rewrite if the elapsed time since the last rewrite exceeds a predefined interval [11]. \n\nTo avoid leaving a partially written file, TraceLogger uses a temporary JSON file to replace the target file while the exclusive companion-file lock is held. This ensures that the file is fully written before replacing the target, thus preventing partial writes [10]. The rewrite process involves creating a deep copy of the current state to prevent changes during the write, and the temporary file is used to replace the target file once the write is complete [10]. This approach ensures that the human-readable trace file is always in a consistent state, avoiding partial writes.",
+      "trace_file": "conversation_2026-12-25T20-20-54.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [],
+        "code": [],
+        "hybrid": [],
+        "evidence": [
+          "TraceLogger._write_readable_trace",
+          "TraceLogger._write_event"
+        ],
+        "cited": [
+          "TraceLogger._write_readable_trace",
+          "TraceLogger._write_event"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 10,
+          "path": "kilin/trace_logging.py",
+          "symbol": "TraceLogger._write_readable_trace",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/trace_logging.py",
+          "symbol": "TraceLogger._write_event",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace_sync",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.45,
+      "answer": "`synchronize_project_workspace` keeps its copy of a source folder up to date with the original folder by synchronizing a validated mirror plan and applying it to the project's snapshot. It first validates the source directory and ensures it is outside the mirror workspace, then reads the existing mirror manifest to check for conflicts with the saved mirror provenance. A mirror plan is created, which includes decisions about the source files, ownership, and collision checks. This plan is then used to synchronize the snapshot, applying the validated decisions to update the project's snapshot. The synchronization process ensures that untracked files are preserved, and any tracked local edits or deleted copies from the original are replaced or removed as necessary. The function also handles I/O operations and ensures that the synchronization is not atomic across the whole file batch, preserving completed operations and their provenance in case of failure. The function uses `_reconcile_source_operation` to manage the synchronization process and ensures that the project's snapshot is updated to reflect the current state of the source folder. [1] [2] [3] [4]",
+      "trace_file": "conversation_2026-12-25T20-21-40.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "synchronize_project_workspace",
+          "_synchronize_snapshot"
+        ],
+        "lexical": [
+          "synchronize_project_workspace"
+        ],
+        "code": [
+          "synchronize_project_workspace",
+          "_synchronize_snapshot"
+        ],
+        "hybrid": [
+          "synchronize_project_workspace",
+          "_synchronize_snapshot"
+        ],
+        "evidence": [
+          "synchronize_project_workspace",
+          "_synchronize_snapshot"
+        ],
+        "cited": [
+          "synchronize_project_workspace",
+          "_synchronize_snapshot"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/project.py",
+          "symbol": "synchronize_project_workspace",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/project.py",
+          "symbol": "synchronize_project_workspace",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/project.py",
+          "symbol": "_synchronize_snapshot",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/project.py",
+          "symbol": "prepare_project_workspace",
+          "retrieved_by": [
+            "lexical"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cached_model_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 33.52,
+      "answer": "The `cached_model_snapshot` function is called by two main functions: `_model_source` in `kilin/embeddings.py` and `describe_llm` in `kilin/llm/_registry.py`. \n\nThe `_model_source` function uses `cached_model_snapshot` when the `allow_download` parameter is set to `False` and the model identifier is not a local directory. This ensures that the function attempts to use a cached snapshot without downloading new files [6]. \n\nThe `describe_llm` function uses `cached_model_snapshot` when the `source` is not a directory and the `source` is not explicitly set to a local directory. This allows the function to inspect metadata without loading the model, using the cached snapshot if available [13]. \n\nThese functions use `cached_model_snapshot` instead of downloading the model when the model is already present in the cache and the function is configured to use cached files only. This avoids unnecessary downloads and leverages existing cached data for efficiency.",
+      "trace_file": "conversation_2026-12-25T20-22-28.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "_model_source"
+        ],
+        "code": [],
+        "hybrid": [
+          "_model_source"
+        ],
+        "evidence": [
+          "_model_source"
+        ],
+        "cited": [
+          "_model_source"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 18,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 6,
+          "path": "kilin/embeddings.py",
+          "symbol": "_model_source",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/llm/_registry.py",
+          "symbol": "describe_llm",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "file_selection",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 35.93,
+      "answer": "The `scan_repository` function decides which files are indexed based on several criteria, including file extensions, include/exclude paths, file size limits, and built-in skip rules. It uses the `extensions` parameter to filter files by their suffixes, normalizing them to lowercase and matching against lowercase filenames. Files that do not match any of the specified extensions are excluded [1].\n\nThe function also respects `include_paths` and `exclude_paths`, which define relative paths that limit or exclude the selection. Files in excluded paths are not traversed, and files outside included paths are skipped [1]. Additionally, files that are too large (exceeding `max_file_bytes`) are excluded [1].\n\nCertain files are always left out due to built-in skip rules. These include files in specific directories like environment or cache folders, files with specific suffixes like `.model` or `.secret`, and files with names starting with `.env.` [15]. These are marked as protected or blocked and are excluded from indexing.\n\nThe function also checks if a file is a directory, a link, or another type, and handles these accordingly. For example, symbolic links are not followed, and directories are processed differently [2]. If a file is not a regular file, it is excluded [15].\n\nIn summary, `scan_repository` uses a combination of extension matching, path inclusion/exclusion, size limits, and built-in skip rules to determine which files are indexed and which are always left out. [1][2][15]",
+      "trace_file": "conversation_2026-12-25T20-23-19.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "scan_repository"
+        ],
+        "lexical": [],
+        "code": [
+          "scan_repository"
+        ],
+        "hybrid": [
+          "scan_repository"
+        ],
+        "evidence": [
+          "scan_repository",
+          "_skip_reason"
+        ],
+        "cited": [
+          "scan_repository",
+          "_skip_reason"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 16,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/repository.py",
+          "symbol": "scan_repository",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/repository.py",
+          "symbol": "scan_repository",
+          "retrieved_by": [
+            "code"
+          ]
+        },
+        {
+          "citation": 15,
+          "path": "kilin/repository.py",
+          "symbol": "_skip_reason",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "query_format",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 32.83,
+      "answer": "A question is turned into the text that is embedded for semantic search through a combination of formatting and model-specific instructions. The process begins with the `search_text` function in `kilin/answering.py`, which builds the search query from the user's question and includes relevant earlier conversation turns if the question refers back to them [2]. This function checks if the question refers back to previous turns using the `refers_back` function, which identifies pronouns, ordinal references, and other indicators of dependency on earlier turns [6]. If the question refers back, the function concatenates the current question with the relevant earlier turns' questions.\n\nThe formatting of the query is influenced by the `project.profile.query_format` setting, which determines how the question is formatted before embedding. If the query format is set to `QUERY_FORMAT_PLAIN`, the question is used as-is. Otherwise, an instruction is added to retrieve relevant earlier discussions, and the query is formatted using a specific function, such as `format_qwen3_query` [4]. This formatting is crucial for ensuring the query is compatible with the embedding model.\n\nThe embedding process itself is handled by the `semantic_search` function in `kilin/retrievals/strategies/retrieval_semantic.py`, which embeds the formatted query using the selected embedding model [11]. The choice of embedding model (e.g., MLX or PyTorch) is specified by the `project.profile.embedding_mlx` or `project.profile.embedding_torch` settings [1]. These settings ensure the model used for embedding is compatible with the selected backend.\n\nThe process does depend on the project type, as different project types may have different configurations for query formatting, embedding models, and retrieval strategies. The `project_type` module in `kilin/project_type.py` defines various settings and policies that can influence how queries are prepared and embedded [9]. Thus, the transformation of a question into embedded text is influenced by the project type's specific configurations.",
+      "trace_file": "conversation_2026-12-25T20-24-12.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "RAGSession._format_query"
+        ],
+        "lexical": [],
+        "code": [],
+        "hybrid": [],
+        "evidence": [],
+        "cited": [],
+        "code_only": []
+      },
+      "evidence_count": 12,
+      "cited_count": 6,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/settings_info.json",
+          "symbol": null,
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/answering.py",
+          "symbol": "search_text",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._format_memory_query",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/answering.py",
+          "symbol": "refers_back",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/project_type.py",
+          "symbol": "project_type",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/retrievals/strategies/retrieval_semantic.py",
+          "symbol": "semantic_search",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conversation_delete",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 29.1,
+      "answer": "When `ChatEngine.delete_conversation` is called, the saved conversation is not immediately deleted from the file system. Instead, it is archived. The `ConversationStore.archive` method is responsible for this process, which moves the conversation's file into a directory named `logs/traces/.deleted`. This ensures that the conversation remains recoverable. The file is renamed with a suffix like `_2`, `_3`, etc., if there is already a file with the same name in the deleted directory. The hidden lock companion remains at the original source path. \n\nThe conversation is removed from the visible catalog, and if the active conversation is being deleted, the most recently updated remaining conversation becomes active. The method also notifies the frontend and emits trace events to document the deletion. The actual file is not deleted but moved to an archive, so the conversation file is not really deleted. [1] [4]",
+      "trace_file": "conversation_2026-12-25T20-25-02.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "ChatEngine.delete_conversation",
+          "ConversationStore.archive"
+        ],
+        "lexical": [
+          "ChatEngine.delete_conversation"
+        ],
+        "code": [
+          "ChatEngine.delete_conversation"
+        ],
+        "hybrid": [
+          "ChatEngine.delete_conversation",
+          "ConversationStore.archive"
+        ],
+        "evidence": [
+          "ChatEngine.delete_conversation",
+          "ConversationStore.archive"
+        ],
+        "cited": [
+          "ChatEngine.delete_conversation",
+          "ConversationStore.archive"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/gui/engine.py",
+          "symbol": "ChatEngine.delete_conversation",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/conversations.py",
+          "symbol": "ConversationStore.archive",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "torch_embedding",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.24,
+      "answer": "EmbeddingSession computes vectors with the PyTorch backend by using the model's last unmasked hidden-state token [1]. This is done through the `_embed_torch` method, which tokenizes the input texts, processes them on the selected device, and then extracts the final hidden states from the model's output [11]. The hidden states are derived from the last unmasked token of each sequence, which is determined by the attention mask [11].\n\nBefore returning the vectors, they are checked for several conditions. The `_check_vectors` function ensures the count of vectors matches the expected count, all vectors have the same dimension, and each value is a finite number and not a boolean [13]. Additionally, the vectors are checked to ensure they are not all zero, confirming they have a non-zero norm [13]. These checks are performed to ensure the quality and consistency of the generated vectors.",
+      "trace_file": "conversation_2026-12-25T20-25-49.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "EmbeddingSession._embed_torch",
+          "EmbeddingSession.embed_documents"
+        ],
+        "lexical": [],
+        "code": [
+          "EmbeddingSession.embed_documents"
+        ],
+        "hybrid": [
+          "EmbeddingSession._embed_torch"
+        ],
+        "evidence": [
+          "EmbeddingSession._embed_torch",
+          "_check_vectors"
+        ],
+        "cited": [
+          "EmbeddingSession._embed_torch",
+          "_check_vectors"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/embeddings.py",
+          "symbol": "embeddings",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/embeddings.py",
+          "symbol": "EmbeddingSession._embed_torch",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/embeddings.py",
+          "symbol": "_check_vectors",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "notebook_extraction",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 28.17,
+      "answer": "The notebook source extension turns a Jupyter notebook into searchable text by extracting code and Markdown cells, while excluding outputs, execution state, attachments, and raw cells [2]. It processes the notebook JSON to extract these cells, ensuring they are non-empty and contain valid text [3]. The extracted text is then formatted into `SourceUnit` objects, which include the cell's text, line numbers, and metadata such as the cell type (code or markdown) and section if applicable [3]. This process ensures that the searchable text is clean and focused on the content rather than the execution details [2].\n\nThe extension leaves out several parts of a notebook, including outputs, execution state, attachments, and raw cells. These elements are not indexed or included in the searchable text [2]. Additionally, any empty cells are skipped during the extraction process [3]. The extension also does not execute the cells, ensuring that the searchable text is derived solely from the source code and Markdown content [2].",
+      "trace_file": "conversation_2026-12-25T20-26-36.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "_notebook_units",
+          "extract_source_units"
+        ],
+        "lexical": [
+          "_notebook_units"
+        ],
+        "code": [],
+        "hybrid": [
+          "_notebook_units",
+          "extract_source_units"
+        ],
+        "evidence": [
+          "_notebook_units",
+          "extract_source_units"
+        ],
+        "cited": [
+          "_notebook_units"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 12,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 2,
+          "path": "kilin/sources/extensions/sources_ipynb.py",
+          "symbol": "sources_ipynb",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/sources/extensions/sources_ipynb.py",
+          "symbol": "_notebook_units",
+          "retrieved_by": [
+            "lexical"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "atomic_files",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.34,
+      "answer": "`atomic_write_text` and `atomic_create_text` both ensure that a file is never left half-written by using a temporary file and an atomic replacement or creation process. \n\n`atomic_write_text` writes content to a temporary file, then replaces the target file with the temporary file. This is done using the `_replace` function, which retries briefly on Windows if the replacement is denied, ensuring the operation is atomic [2]. The temporary file is deleted regardless of success or failure, ensuring no partial writes [2].\n\n`atomic_create_text` also uses a temporary file, but it creates the target file only if it does not already exist. It uses `os.link` to create a hard link from the temporary file to the target path, which is atomic and avoids a check-then-replace race [1]. If the target file already exists, it raises a `FileExistsError` [1].\n\nThe key difference is that `atomic_write_text` replaces an existing file, while `atomic_create_text` creates a new file and fails if the target already exists. Both ensure the file is fully written before it is considered complete, thus avoiding partial writes [1][2].",
+      "trace_file": "conversation_2026-12-25T20-27-22.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "atomic_write_text",
+          "atomic_create_text"
+        ],
+        "lexical": [],
+        "code": [
+          "atomic_create_text"
+        ],
+        "hybrid": [
+          "atomic_write_text",
+          "atomic_create_text"
+        ],
+        "evidence": [
+          "atomic_write_text",
+          "atomic_create_text"
+        ],
+        "cited": [
+          "atomic_write_text",
+          "atomic_create_text"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/atomic_writes.py",
+          "symbol": "atomic_create_text",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/atomic_writes.py",
+          "symbol": "atomic_write_text",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claim_passages_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 31.11,
+      "answer": "The function `claim_passages` is called by `_verify` in `kilin/tools/reference_check/tool.py` [3] and by `run` in `kilin/tools/suggest_reference/tool.py` [11]. \n\nIn `_verify`, `claim_passages` is used to select the most relevant passages from the cited file to evaluate the claim against. These passages are then used as evidence in the verification process by the `verify_claim` function [8], which judges the claim based on the selected passages. The selected passages are also used to generate the reading stages and track the evidence used in the verification process [3].\n\nIn `run`, `claim_passages` is used to find relevant passages from the cited papers to assess how well they support the given statement. These passages are then used to judge the support of each paper for the statement, and the results are recorded in the tool's trace [12].",
+      "trace_file": "conversation_2026-12-25T20-28-09.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "_verify",
+          "_second_look"
+        ],
+        "lexical": [
+          "_verify",
+          "_second_look"
+        ],
+        "code": [
+          "_verify",
+          "run"
+        ],
+        "hybrid": [
+          "_verify",
+          "run",
+          "_second_look"
+        ],
+        "evidence": [
+          "_verify",
+          "run",
+          "_second_look"
+        ],
+        "cited": [
+          "_verify",
+          "run"
+        ],
+        "code_only": [
+          "run"
+        ]
+      },
+      "evidence_count": 15,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 3,
+          "path": "kilin/tools/reference_check/tool.py",
+          "symbol": "_verify",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/tools/_shared/claims.py",
+          "symbol": "verify_claim",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/tools/suggest_reference/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/tools/suggest_reference/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "model_identity",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 30.09,
+      "answer": "The code identifies the embedding model that built a saved index by using a stable model identity, which is derived from either the Hugging Face repository and commit or a content-based digest of local model files. This identity is stored alongside the saved index, allowing the system to compare the current model identity with the one recorded when the index was built. If they differ, it indicates that the model has changed, and the index may need to be rebuilt to maintain compatibility [1].\n\nThe `embedding_model_identity` function is central to this process. It takes the model ID and source directory, then determines the model identity. For Hugging Face snapshots, it uses the repository and commit hash. For local models, it computes a SHA-256 digest of the directory's files and metadata, which is stored in a manifest file outside the model directory to facilitate verification [1]. This manifest file is uniquely named based on the model directory's hash, ensuring that changes to the model directory are detected [7].\n\nWhen a saved index is reused, the system checks if the embedding model identity recorded during the index's creation matches the current model identity. If they do not match, it indicates a change in the model, and the index may need to be rebuilt to ensure compatibility [8]. This mechanism ensures that the system can accurately determine if the model has changed and take appropriate action.",
+      "trace_file": "conversation_2026-12-25T20-28-58.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "embedding_model_identity"
+        ],
+        "lexical": [],
+        "code": [],
+        "hybrid": [
+          "embedding_model_identity"
+        ],
+        "evidence": [
+          "embedding_model_identity"
+        ],
+        "cited": [],
+        "code_only": []
+      },
+      "evidence_count": 12,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/retrievals/model_identity.py",
+          "symbol": "model_identity",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 7,
+          "path": "kilin/retrievals/model_identity.py",
+          "symbol": "_manifest_path",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._prepare_retrieval",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conversation_branch",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 32.59,
+      "answer": "ConversationStore creates a branch of a conversation by copying non-metadata fields from the parent resume state, while recording parent/checkpoint identity and the number of turns kept. This is detailed in the `create` method of `ConversationStore` [9]. The branch is named using a naming convention that starts with \"Branch:\" followed by the parent's name, and appends a number if the name is already taken. This is implemented in the `_branch_name` method [6]. To avoid overwriting an existing file, the `create` method ensures the new filename is unique by checking against existing paths and retained lock companions at the moment of selection. If a collision is detected after selection, it raises an error rather than overwriting [9].",
+      "trace_file": "conversation_2026-12-25T20-29-45.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "ConversationStore.create",
+          "ConversationStore._branch_name"
+        ],
+        "lexical": [
+          "ConversationStore.create",
+          "ConversationStore._branch_name"
+        ],
+        "code": [],
+        "hybrid": [
+          "ConversationStore.create",
+          "ConversationStore._branch_name"
+        ],
+        "evidence": [
+          "ConversationStore.create",
+          "ConversationStore._branch_name"
+        ],
+        "cited": [
+          "ConversationStore.create",
+          "ConversationStore._branch_name"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 16,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 6,
+          "path": "kilin/conversations.py",
+          "symbol": "ConversationStore._branch_name",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/conversations.py",
+          "symbol": "ConversationStore.create",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "python_units",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 31.41,
+      "answer": "The Python source extension divides a Python file into units by identifying top-level Python definitions and surrounding context using the Abstract Syntax Tree (AST). It parses the source file and identifies classes, functions, and asynchronous functions as top-level units. Each of these units is associated with its source range, including decorators and line numbers, preserving the original source structure [2]. For example, a class is divided into its methods and surrounding context, with each method and context represented as separate units [9]. The extension also handles the tail context after the last top-level definition [6].\n\nIf a file is not valid Python, the extension falls back to treating the entire file as a single unit. In this case, the file is preserved as source text, and a unit of kind \"python_file\" is created with the entire text of the file [8]. This ensures that even invalid Python files are available for retrieval as source text, without execution or import.",
+      "trace_file": "conversation_2026-12-25T20-30-35.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "_python_units"
+        ],
+        "lexical": [
+          "_python_units"
+        ],
+        "code": [],
+        "hybrid": [
+          "_python_units"
+        ],
+        "evidence": [
+          "_python_units",
+          "_python_class_unit"
+        ],
+        "cited": [
+          "_python_units",
+          "_python_class_unit"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 11,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 2,
+          "path": "kilin/sources/extensions/sources_py.py",
+          "symbol": "_python_units",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/sources/extensions/sources_py.py",
+          "symbol": "_python_units",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "tests/kilin/sources/extensions/test_sources_py.py",
+          "symbol": "TestPythonExtraction.test_invalid_python_falls_back_to_one_file_unit",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/sources/extensions/sources_py.py",
+          "symbol": "_python_class_unit",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pdf_text",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 29.5,
+      "answer": "The PDF source extension extracts the text of a PDF file using a combination of libraries and methods designed to handle PDF layout and text extraction. Specifically, it uses `pdfminer.six` for layout analysis, which builds words from glyph boxes and real font metrics, ensuring word spacing follows the printed page. If `pdfminer.six` cannot parse a file, it falls back to `pypdf` to supply the text. The extracted text is cleaned of problematic characters and joined with form-feed characters (`\\f`) to separate pages. This process is encapsulated in the `read_source_file` function, which returns a `SourceFile` object containing the extracted text [1].\n\nWhen a PDF contains no text, the extraction process raises a `ValueError` indicating that the PDF is invalid, encrypted, or contains no extractable text. This is handled in the `_source_file_from_pages` function, which checks if any page has non-empty content after cleaning. If no text is found, it raises a `_SourceContentError` to inform that the PDF has no extractable text and suggests using OCR for scanned PDFs [12]. This ensures that the system explicitly reports unsupported text extraction rather than silently returning an empty document [4].",
+      "trace_file": "conversation_2026-12-25T20-31-24.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "read_source_file"
+        ],
+        "lexical": [
+          "read_source_file"
+        ],
+        "code": [],
+        "hybrid": [
+          "read_source_file"
+        ],
+        "evidence": [
+          "read_source_file",
+          "extract_source_units"
+        ],
+        "cited": [
+          "read_source_file"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/sources/extensions/sources_pdf.py",
+          "symbol": "read_source_file",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 4,
+          "path": "kilin/sources/extensions/sources_pdf.py",
+          "symbol": "sources_pdf",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/sources/extensions/sources_pdf.py",
+          "symbol": "_source_file_from_pages",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "call_relations",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 29.88,
+      "answer": "The code graph determines which functions call which other functions by analyzing the relationships between named entities in the code. It uses a `CodeGraph` class, which contains `CodeEntity` objects representing named elements (like functions) and `CodeRelation` objects representing directed edges between these entities [2]. These relationships are built from the code's structure, such as function calls, imports, and other language-specific constructs [1].\n\nWhen a called name could refer to several functions, the code graph resolves the ambiguity by using a combination of scope, module, and language-specific rules. It starts by partitioning the name into its components and checks if the name is a dotted reference, which indicates a cross-language or nested call [10]. If the name is a dotted reference, it looks for candidates that match the last component of the name and ensures that the resolution is unique by checking against known entities [9]. If the name is not a dotted reference, it uses the scope and module information to find the correct function, prioritizing top-level definitions in the same module or attributes defined in the innermost class enclosing the reference [10]. If multiple candidates exist, the code graph selects the one that best matches the context, ensuring that the resolution is accurate and unambiguous [10].",
+      "trace_file": "conversation_2026-12-25T20-32-11.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "_resolve_name"
+        ],
+        "lexical": [],
+        "code": [],
+        "hybrid": [
+          "_resolve_name"
+        ],
+        "evidence": [
+          "_resolve_name"
+        ],
+        "cited": [
+          "_resolve_name"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 14,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "tests/kilin/retrievals/_support.py",
+          "symbol": "graph",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/retrievals/code_graph/code_graph.py",
+          "symbol": "CodeGraph",
+          "retrieved_by": [
+            "code"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/retrievals/code_graph/code_graph.py",
+          "symbol": "_resolve_name",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/retrievals/code_graph/code_graph.py",
+          "symbol": "_resolve_name",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "keyword_scoring",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 29.68,
+      "answer": "The lexical search scores passages using TF-IDF cosine similarity between the query and indexed chunks. It calculates term frequencies and inverse document frequencies to generate vectors, then computes the cosine similarity between the query vector and each chunk vector [13]. The score is used to rank the chunks, with higher scores indicating better matches [9].\n\nCode identifiers are split into searchable words using the `lexical_terms` function. This function processes text to extract lowercase one-word and two-word terms, handling camel-case and underscore components. It splits identifiers at underscores and capital-letter boundaries, retaining full identifiers and components longer than one character. For example, `scanRepository` contributes `scan` and `repository` as searchable words [3]. This process ensures that code identifiers are divided into meaningful terms for effective lexical search [2].",
+      "trace_file": "conversation_2026-12-25T20-32-58.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "lexical_terms"
+        ],
+        "code": [],
+        "hybrid": [
+          "lexical_terms"
+        ],
+        "evidence": [
+          "lexical_terms",
+          "lexical_search"
+        ],
+        "cited": [
+          "lexical_terms",
+          "lexical_search"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 2,
+          "path": "kilin/retrievals/strategies/retrieval_lexical.py",
+          "symbol": "retrieval_lexical",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 3,
+          "path": "kilin/retrievals/strategies/retrieval_lexical.py",
+          "symbol": "lexical_terms",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/retrievals/strategies/retrieval_lexical.py",
+          "symbol": "lexical_search",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/retrievals/strategies/retrieval_lexical.py",
+          "symbol": "lexical_search",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "follow_up_query",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 31.54,
+      "answer": "`refers_back` determines if a question depends on earlier conversation by checking if the question contains pronouns (\"it\", \"they\"), ordinal references (\"the second one\"), pointers back (\"you said\", \"earlier\", \"so far\"), elliptical openings (\"and for X?\"), or is very short (one or two words) [2]. \n\n`search_text` uses this information to build the search query by checking if the question refers back and if there are related turns. If so, it collects the questions from those related turns, oldest first, and appends them to the current question to form the search query [1]. This ensures that the search query includes context from earlier conversation turns that the current question depends on.",
+      "trace_file": "conversation_2026-12-25T20-33-45.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "refers_back",
+          "search_text"
+        ],
+        "lexical": [
+          "refers_back",
+          "search_text"
+        ],
+        "code": [],
+        "hybrid": [
+          "refers_back",
+          "search_text"
+        ],
+        "evidence": [
+          "refers_back",
+          "search_text"
+        ],
+        "cited": [
+          "refers_back",
+          "search_text"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 16,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/answering.py",
+          "symbol": "search_text",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/answering.py",
+          "symbol": "refers_back",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "download_progress",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 33.91,
+      "answer": "The `download_model` function reports download progress to its caller through a `progress_callback` parameter, which is a callable that receives completed and expected byte counts. This callback is set up using a custom progress class `_progress_tqdm`, which wraps the Hugging Face Hub's progress bar and ensures that only the aggregate byte progress is reported to the callback, while other progress bars remain silent [13]. The `progress_callback` is then used within `download_model` to pass progress updates to the frontend, where they are handled by functions like `downloadProgress` in the web interface [6].\n\nThe downloaded model files are stored in the Hugging Face shared cache, which is determined by the Hugging Face Hub client. The `download_model` function returns a `Path` object pointing to the directory containing the downloaded or reused model snapshot [1]. The exact location of this cache is managed by the Hugging Face library and is not directly configurable within `download_model`. The function does not copy or take ownership of the model files, merely reusing them if they are already present in the cache [1].",
+      "trace_file": "conversation_2026-12-25T20-34-34.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "download_model"
+        ],
+        "lexical": [
+          "download_model"
+        ],
+        "code": [],
+        "hybrid": [
+          "download_model"
+        ],
+        "evidence": [
+          "download_model",
+          "_progress_tqdm"
+        ],
+        "cited": [
+          "download_model",
+          "_progress_tqdm"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 18,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/huggingface.py",
+          "symbol": "download_model",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 6,
+          "path": "kilin/gui/web/app.js",
+          "symbol": "downloadProgress",
+          "retrieved_by": [
+            "code"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/huggingface.py",
+          "symbol": "_progress_tqdm",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reference_matching",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 31.64,
+      "answer": "The `match_reference` function decides which project file a reference entry points to by comparing the entry's content with candidate files based on specific criteria. It first checks if the entry contains a DOI that matches the candidate file's DOI, which results in a \"found\" match [9]. If no DOI match is found, it evaluates the entry's words against the candidate file's title or first page, using a score based on word overlap [13]. The function also ensures the entry's first author matches the candidate file's authors or first page, which is crucial for a definitive match [9].\n\nA match is only probable when the score from the title or first page comparison meets or exceeds the threshold for a probable match, but not the threshold for a found match. This typically happens when the first author differs, indicating the candidate file might be a version of the same work, such as a preprint [8]. Additionally, if the entry has fewer than the minimum number of distinctive words, the match is considered only if there's a DOI or citation match, otherwise it's not considered [9]. The function returns the best match, along with alternatives, and the status of the match (found, probable, missing, or unreadable) [1].",
+      "trace_file": "conversation_2026-12-25T20-35-26.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "match_reference"
+        ],
+        "lexical": [
+          "match_reference"
+        ],
+        "code": [
+          "match_reference"
+        ],
+        "hybrid": [
+          "match_reference"
+        ],
+        "evidence": [
+          "match_reference",
+          "_candidate"
+        ],
+        "cited": [
+          "match_reference",
+          "_candidate"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/reference_check/_matching.py",
+          "symbol": "match_reference",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/tools/reference_check/_matching.py",
+          "symbol": "_matching",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/tools/reference_check/_matching.py",
+          "symbol": "_candidate",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/tools/reference_check/_matching.py",
+          "symbol": "_candidate",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "term_hits_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 35.17,
+      "answer": "The function `term_hits` is called by `find_fact` [5] and `find_passages` [16]. \n\nIn `find_fact` [5], `term_hits` is used to identify the exact terms from the question and the passages that mention these terms. This helps in quickly narrowing down the relevant passages for further processing. The function returns the terms and the indices of the passages that mention them, which are then used to determine which passages to read for the quick version of the answer.\n\nIn `find_passages` [16], `term_hits` is also used to identify the exact terms from the question and the passages that mention these terms. This helps in quickly narrowing down the relevant passages for further processing. The function returns the terms and the indices of the passages that mention them, which are then used to determine which passages to read for the quick version of the answer.",
+      "trace_file": "conversation_2026-12-25T20-36-15.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "run"
+        ],
+        "code": [
+          "run",
+          "run"
+        ],
+        "hybrid": [
+          "run",
+          "run"
+        ],
+        "evidence": [
+          "run",
+          "run",
+          "run"
+        ],
+        "cited": [
+          "run",
+          "run"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 19,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 5,
+          "path": "kilin/tools/find_fact/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "code"
+          ]
+        },
+        {
+          "citation": 16,
+          "path": "kilin/tools/find_passages/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explicit_imports_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 35.26,
+      "answer": "The function `include_explicit_imports` is called by two main functions: `_selected` in `kilin/source_manifest.py` and `RAGSession._prepare_source` in `kilin/rag.py`. \n\nThe `_selected` function needs `include_explicit_imports` to resolve the selected inventory of safe paths, including recorded explicit imports and versions. This is essential for ensuring that the selected files are correctly identified and validated according to the project's rules, which includes explicitly imported files and retained versions. [4]\n\nThe `RAGSession._prepare_source` function needs `include_explicit_imports` to refine the scan report by including explicitly imported files, which are crucial for the code graph and retrieval processes. This ensures that all necessary files are considered for text extraction and indexing, even if they do not conform to standard file extensions or naming conventions. [7]\n\nThese calls are necessary to ensure that the selected files are accurately represented in the scan report, allowing for proper indexing, retrieval, and analysis within the project's context.",
+      "trace_file": "conversation_2026-12-25T20-37-07.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "RAGSession._prepare_retrieval",
+          "RAGSession._prepare_source"
+        ],
+        "code": [
+          "RAGSession._prepare_retrieval"
+        ],
+        "hybrid": [
+          "RAGSession._prepare_retrieval",
+          "RAGSession._prepare_source"
+        ],
+        "evidence": [
+          "RAGSession._prepare_retrieval",
+          "RAGSession._prepare_source"
+        ],
+        "cited": [
+          "RAGSession._prepare_source"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 20,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 4,
+          "path": "kilin/source_manifest.py",
+          "symbol": "_selected",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 7,
+          "path": "kilin/rag.py",
+          "symbol": "RAGSession._prepare_source",
+          "retrieved_by": [
+            "lexical"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "extension_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 32.13,
+      "answer": "The function `normalize_extensions` is called by `scan_repository` [11] and `scan_repository` [12], and by `project.py`'s `_read_profile` function [9]. \n\nIn `scan_repository` [11], `normalize_extensions` is used to normalize the provided extensions, ensuring they are in a consistent format for matching against file names. It checks that the extensions are valid literal suffixes, with or without a leading period, and that they do not contain wildcards or whitespace.\n\nIn `scan_repository` [12], `normalize_extensions` is again used to normalize the extensions, which are then used to filter files during the scanning process. It ensures that the extensions are valid and properly formatted, allowing the scanner to correctly identify and process files.\n\nIn `_read_profile` [9], `normalize_extensions` is called to validate and normalize the extensions specified in the project profile. It checks that the extensions are valid literal suffixes, ensuring they conform to the expected format and are correctly normalized for use in the project configuration.",
+      "trace_file": "conversation_2026-12-25T20-38-00.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [
+          "_parse_project_type",
+          "scan_repository"
+        ],
+        "code": [
+          "_read_profile",
+          "_parse_project_type",
+          "scan_repository"
+        ],
+        "hybrid": [
+          "_read_profile",
+          "_parse_project_type",
+          "scan_repository"
+        ],
+        "evidence": [
+          "_read_profile",
+          "_parse_project_type",
+          "scan_repository"
+        ],
+        "cited": [
+          "_read_profile",
+          "scan_repository"
+        ],
+        "code_only": [
+          "_read_profile"
+        ]
+      },
+      "evidence_count": 14,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 9,
+          "path": "kilin/project.py",
+          "symbol": "_read_profile",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/repository.py",
+          "symbol": "scan_repository",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/repository.py",
+          "symbol": "scan_repository",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "markdown_sections",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 33.83,
+      "answer": "The Markdown source extension splits a Markdown file into searchable parts by identifying and extracting heading sections, while preserving the text before the first heading. This is achieved through the `extract_source_units` function, which calls `sources_md.extract_source_units` to process the Markdown text. The function identifies ATX-style headings (lines starting with 1 to 6 hash characters) and divides the text into sections based on these headings [4]. The text before the first heading is preserved as a separate section called `markdown_preamble` [8].\n\nFor the opening lines that come before any heading, they are treated as the preamble of the document and are kept as a standalone section. This ensures that any introductory text or metadata before the first heading is not lost and is available for searching [8]. The `markdown_headings` function identifies these headings and their levels, while `_markdown_headings` ensures that headings inside code fences are ignored [7]. The `extract_source_units` function then creates `markdown_section` units for each heading and its associated content, while the preamble is added separately [8]. This approach allows for the creation of searchable parts of the Markdown file, with the preamble being a distinct section [4].",
+      "trace_file": "conversation_2026-12-25T20-38-50.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "_markdown_units"
+        ],
+        "lexical": [],
+        "code": [],
+        "hybrid": [
+          "_markdown_units"
+        ],
+        "evidence": [
+          "_markdown_units",
+          "_markdown_headings"
+        ],
+        "cited": [
+          "_markdown_units"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 3,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 4,
+          "path": "kilin/sources/extensions/sources_md.py",
+          "symbol": "sources_md",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 7,
+          "path": "kilin/sources/extensions/sources_md.py",
+          "symbol": "markdown_headings",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/sources/extensions/sources_md.py",
+          "symbol": "_markdown_units",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "matlab_calls",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 30.56,
+      "answer": "The code graph identifies function calls in MATLAB files by using regular expressions to match patterns that resemble function calls, while avoiding control statements like `if`, `for`, and `while` [8]. It searches for calls within the body of functions, distinguishing between calls to objects and calls into other languages by checking if the call prefix is in `CALLS_INTO` [12]. For example, a call like `py.mod.f(...)` is linked to the Python function `mod.f` [4]. This approach does not parse or execute MATLAB code, relying instead on textual patterns and known entity names [4].\n\nIn contrast, for Python, the code graph uses similar regular expressions to identify function calls, but it also considers the language context and resolves names using a dictionary of known entities [12]. Python calls are matched to names of the caller's own language, and the code graph handles calls into other languages by using mappings like `CALLS_INTO` [11]. The key difference is that MATLAB's method focuses on structural text patterns and avoids control statements, while Python's method leverages a more comprehensive language parser and name resolution.",
+      "trace_file": "conversation_2026-12-25T20-39-41.json",
+      "gold_count": 1,
+      "gold_found": {
+        "semantic": [
+          "extract_code_relations"
+        ],
+        "lexical": [],
+        "code": [],
+        "hybrid": [],
+        "evidence": [
+          "extract_code_relations"
+        ],
+        "cited": [
+          "extract_code_relations"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 14,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 4,
+          "path": "kilin/retrievals/code_graph/extensions/code_graph_m.py",
+          "symbol": "code_graph_m",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/retrievals/code_graph/extensions/code_graph_m.py",
+          "symbol": "code_graph_m",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/retrievals/code_graph/code_graph.py",
+          "symbol": "build_code_graph",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/retrievals/code_graph/extensions/code_graph_m.py",
+          "symbol": "extract_code_relations",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "long_document",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.66,
+      "answer": "The `read_document` function chooses chunks of a long file to give the model when the whole file does not fit in the evidence budget by first selecting a target document based on the question, named functions, or search results [1]. It then uses the `_fit` function to select the most relevant chunks within the token budget [1]. The `_fit` function ensures that the selected chunks are the most relevant ones according to the ranking provided by the search results, and if the total token count of the selected chunks exceeds the budget, it keeps the most relevant chunks first and includes less relevant ones at the end [12]. This process ensures that the model receives the most relevant information possible within the given token budget.",
+      "trace_file": "conversation_2026-12-25T20-40-29.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "read_document",
+          "_fit"
+        ],
+        "lexical": [
+          "read_document",
+          "_fit"
+        ],
+        "code": [],
+        "hybrid": [
+          "read_document",
+          "_fit"
+        ],
+        "evidence": [
+          "read_document",
+          "_fit"
+        ],
+        "cited": [
+          "read_document",
+          "_fit"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 16,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/retrievals/document_reading.py",
+          "symbol": "read_document",
+          "retrieved_by": [
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/retrievals/document_reading.py",
+          "symbol": "_fit",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exact_mentions",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.47,
+      "answer": "The `scan_mentions` function matches a term only as a whole word by using a regular expression pattern that ensures the term is surrounded by word boundaries or non-word characters. This is controlled by the `whole_words` parameter, which defaults to `True`. When `whole_words` is `True`, the term must not continue into adjacent letters or digits, ensuring it is matched as a whole word [1].\n\nTo avoid counting overlapping chunks twice, the function processes each chunk and ensures that matches are recorded in a way that prevents duplication. Specifically, the function uses a list to collect found matches, and these matches are sorted by position to maintain order. By using the `bisect` module to find the correct line numbers and context, the function ensures that each match is uniquely identified and not counted more than once, even if different terms overlap [2].",
+      "trace_file": "conversation_2026-12-25T20-41-18.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "scan_mentions"
+        ],
+        "lexical": [
+          "scan_mentions"
+        ],
+        "code": [
+          "scan_mentions"
+        ],
+        "hybrid": [
+          "scan_mentions"
+        ],
+        "evidence": [
+          "scan_mentions"
+        ],
+        "cited": [
+          "scan_mentions"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/mentions.py",
+          "symbol": "scan_mentions",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 2,
+          "path": "kilin/tools/_shared/mentions.py",
+          "symbol": "scan_mentions",
+          "retrieved_by": [
+            "code",
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "answer_streaming",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 35.48,
+      "answer": "ChatEngine.ask and _AnswerStream send the answer to the window while the model is still generating it by using a streaming mechanism. When ChatEngine.ask is called, it initializes an _AnswerStream instance, which is responsible for managing the streaming of the answer. The _AnswerStream class is designed to batch generated text into a few frontend events per second, ensuring that the user interface receives updates at regular intervals [10].\n\nDuring the generation process, the model produces text incrementally. Each time a new segment of text is generated, it is passed to the _AnswerStream's add method, which appends the text to an internal buffer. The buffer is flushed to the frontend at regular intervals, determined by the interval parameter, which defaults to 0.08 seconds [10]. When the buffer is flushed, the _send method is called with the \"answer_delta\" event, sending the accumulated text to the frontend [10].\n\nIn the context of ChatEngine.ask, the _AnswerStream is configured with a send callback, which is the _send method of the ChatEngine. This method is used to emit events to the frontend, such as \"answer_delta\", which contains the streamed text [1]. The _send method is also used to send other events, such as status updates and phase changes, during the answer generation process [1]. This ensures that the user interface receives continuous updates as the model generates the answer, providing a smooth and responsive user experience.",
+      "trace_file": "conversation_2026-12-25T20-42-06.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "lexical": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "code": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "hybrid": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "evidence": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "cited": [
+          "ChatEngine.ask",
+          "_AnswerStream.add",
+          "_AnswerStream.flush"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 18,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/gui/engine.py",
+          "symbol": "ChatEngine.ask",
+          "retrieved_by": [
+            "lexical"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/gui/engine.py",
+          "symbol": "_AnswerStream",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "superscript_citations",
+      "kind": "location",
+      "intent": "code_explanation",
+      "wall_s": 29.46,
+      "answer": "The reference check recognizes citation numbers printed as small raised numbers in a PDF by confirming they are superscripts through font analysis and context. It uses regular expressions to identify digits printed small, which are part of a superscript run, and checks if they are followed by appropriate text, such as capitalized words or bylines, which are typical in citations [1]. The system also ensures that the digits are not part of mathematical expressions or exponents by using patterns that distinguish between citation superscripts and other numerical superscripts [8]. \n\nTo avoid mistaking other raised numbers for citations, the reference check uses context and thresholds from the `CitationRules` to validate the identified numbers. It ensures that the numbers are not part of mathematical expressions, units with exponents, or other numerical notations by checking the surrounding text and the structure of the numbers [1]. Additionally, the system checks that the citation numbers are within the range of the reference list, preventing numbers beyond the list's length from being considered valid citations [1]. This approach ensures that only legitimate citation numbers are recognized, avoiding false positives from other raised numbers.",
+      "trace_file": "conversation_2026-12-25T20-42-59.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [],
+        "code": [],
+        "hybrid": [],
+        "evidence": [],
+        "cited": [],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/reference_check/_citations.py",
+          "symbol": "_citations",
+          "retrieved_by": [
+            "semantic"
+          ]
+        },
+        {
+          "citation": 8,
+          "path": "kilin/tools/reference_check/_citations.py",
+          "symbol": "_citations",
+          "retrieved_by": [
+            "semantic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "claim_verdict",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 29.74,
+      "answer": "The `verify_claim` function reaches a verdict on a cited claim by using the `ask_model` to generate a response based on a prompt constructed from the claim and relevant passages [1]. This response is then parsed to extract the verdict, quote, and comment [10]. The quote is checked against the provided passages to ensure it exists and matches the model's interpretation, using a conservative text-integrity check that preserves critical values and semantic qualifiers [12]. If the quote is not found in the passages, the verdict may be adjusted, and the comment is updated to reflect this [13]. The function returns a `Verdict` object containing the verdict, quote, the passage holding the quote, a comment, and the status of the evidence [1].",
+      "trace_file": "conversation_2026-12-25T20-43-46.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "verify_claim"
+        ],
+        "lexical": [
+          "verify_claim"
+        ],
+        "code": [
+          "verify_claim",
+          "_judge"
+        ],
+        "hybrid": [
+          "verify_claim"
+        ],
+        "evidence": [
+          "verify_claim",
+          "_judge",
+          "parse_verdict"
+        ],
+        "cited": [
+          "verify_claim",
+          "parse_verdict"
+        ],
+        "code_only": [
+          "_judge"
+        ]
+      },
+      "evidence_count": 13,
+      "cited_count": 4,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/claims.py",
+          "symbol": "verify_claim",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/tools/_shared/claims.py",
+          "symbol": "parse_verdict",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 12,
+          "path": "kilin/tools/_shared/claims.py",
+          "symbol": "_consistent_quote",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 13,
+          "path": "kilin/tools/_shared/claims.py",
+          "symbol": "parse_verdict",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "output_saving",
+      "kind": "mechanism",
+      "intent": "code_explanation",
+      "wall_s": 30.7,
+      "answer": "save_output_file writes a tool's output into the project without overwriting an existing file by using a staging file and a naming strategy that avoids collisions [1]. It first creates a temporary staging file in the project's outputs directory, where the generated text is written [1]. This staging file is exclusive to the current save operation, ensuring no other process can interfere [1]. After writing the text, if a validation function is provided, it is called [1]. The staging file is then published to the final destination using the publish_output_file function [1]. \n\npublish_output_file attempts to create a hard link from the staging file to a final name in the outputs directory. If a file with the same name already exists, it tries the next available name with a suffix like \"-2\", \"-3\", etc., ensuring no existing files are overwritten [9]. If hard linking is not possible, it copies the staging file to a new, uniquely named file in the outputs directory [9]. This process ensures that the final file is published without replacing an existing file, even if multiple saves occur concurrently [1]. The final path of the published file is returned [1].",
+      "trace_file": "conversation_2026-12-25T20-44-33.json",
+      "gold_count": 3,
+      "gold_found": {
+        "semantic": [
+          "save_output_file",
+          "publish_output_file",
+          "staged_output_file"
+        ],
+        "lexical": [
+          "save_output_file"
+        ],
+        "code": [
+          "save_output_file"
+        ],
+        "hybrid": [
+          "save_output_file"
+        ],
+        "evidence": [
+          "save_output_file",
+          "publish_output_file",
+          "staged_output_file"
+        ],
+        "cited": [
+          "save_output_file",
+          "publish_output_file"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 13,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 1,
+          "path": "kilin/tools/_shared/outputs.py",
+          "symbol": "save_output_file",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 9,
+          "path": "kilin/tools/_shared/outputs.py",
+          "symbol": "publish_output_file",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "newest_listed_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 33.71,
+      "answer": "The function `newest_listed` is called by `run` in `kilin/tools/filter_results/tool.py` and `kilin/tools/show_source/tool.py`. \n\nIn `kilin/tools/filter_results/tool.py`, the `run` function calls `newest_listed` with `request.earlier` as the argument. It uses the returned `turn` to generate a list of items for filtering. If `turn` is `None`, it informs the user that there is no earlier answer with a list to narrow down. The function then processes these items in batches, using the `filter_prompt` function to generate prompts for the model to judge which items match the follow-up question [10].\n\nIn `kilin/tools/show_source/tool.py`, the `run` function also calls `newest_listed` with `request.earlier` as the argument. It uses the returned `turn` to identify the cited passages and their locations. If `turn` is `None`, it informs the user that there is no earlier answer with sources to show. The function then processes the cited passages, using the `explain_prompt` function to generate prompts for the model to explain the source text [11].",
+      "trace_file": "conversation_2026-12-25T20-45-21.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [],
+        "lexical": [],
+        "code": [
+          "run",
+          "run"
+        ],
+        "hybrid": [
+          "run",
+          "run"
+        ],
+        "evidence": [
+          "run",
+          "run"
+        ],
+        "cited": [
+          "run",
+          "run"
+        ],
+        "code_only": [
+          "run",
+          "run"
+        ]
+      },
+      "evidence_count": 17,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 10,
+          "path": "kilin/tools/filter_results/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        },
+        {
+          "citation": 11,
+          "path": "kilin/tools/show_source/tool.py",
+          "symbol": "run",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace_path_callers",
+      "kind": "dependency",
+      "intent": "code_explanation",
+      "wall_s": 26.62,
+      "answer": "The function `_workspace_path` in `kilin/gui/engine.py` calls `default_workspace_path` [2]. It uses the folder suggested by `default_workspace_path` when the `chosen` parameter is an empty string, indicating that a default workspace path should be derived from the first source or use `new-project` for an empty project [2]. \n\nThe function `prepare_sources_workspace` in `kilin/workspace.py` also calls `default_workspace_path` [10]. It uses the folder suggested by `default_workspace_path` when the `workspace_directory` is not provided, and `workspace_root` is specified, allowing the function to generate a deterministic base name for the workspace [10]. \n\nThese are the functions that call `default_workspace_path` based on the provided evidence.",
+      "trace_file": "conversation_2026-12-25T20-46-13.json",
+      "gold_count": 2,
+      "gold_found": {
+        "semantic": [
+          "_workspace_path"
+        ],
+        "lexical": [
+          "_workspace_path"
+        ],
+        "code": [
+          "_workspace_path"
+        ],
+        "hybrid": [
+          "_workspace_path"
+        ],
+        "evidence": [
+          "_workspace_path",
+          "prepare_sources_workspace"
+        ],
+        "cited": [
+          "_workspace_path",
+          "prepare_sources_workspace"
+        ],
+        "code_only": []
+      },
+      "evidence_count": 12,
+      "cited_count": 2,
+      "invalid_citations": [],
+      "cited_sources": [
+        {
+          "citation": 2,
+          "path": "kilin/gui/engine.py",
+          "symbol": "_workspace_path",
+          "retrieved_by": [
+            "code",
+            "lexical",
+            "semantic"
+          ]
+        },
+        {
+          "citation": 10,
+          "path": "kilin/workspace.py",
+          "symbol": "prepare_sources_workspace",
+          "retrieved_by": [
+            "context_expansion"
+          ]
+        }
+      ]
+    }
+  ],
+  "baseline": {
+    "routing": {
+      "answer": "The **KíLín** Python package is a natural language processing (NLP) framework designed for building conversational agents, such as chatbots or virtual assistants. It provides tools for intent classification, entity extraction, and dialogue management.\n\nIn the context of **route_question**, this is typically part of the **intent classification** or **dialogue routing** process. Here's an explanation of how `route_question` assigns a question to an intent and what happens when the router reply cannot be used:\n\n---\n\n### **1. How `route_question` Assigns a Question to an Intent**\n\n- **Intent Classification**: The `route_question` function (or similar logic) is used to classify an incoming question into a specific **intent**. This is typically done using a trained machine learning model or a rule-based system.\n  \n- **Intent Matching**: When a user sends a question, the system analyzes the text and matches it to the most appropriate **intent** from a predefined list of intents. For example, if the question is \"How do I reset my password?\", the system might classify it under the intent \"Account Management\" or \"Password Reset\".\n\n- **Router Reply**: Once an intent is identified, the system uses a **router reply** (or a routing rule) to determine the appropriate **response** or action. This could be a predefined response, a function call, or a redirect to another part of the conversation.\n\n---\n\n### **2. What Happens When the Router Reply Cannot Be Used**\n\nIf the router reply cannot be used (e.g., due to an error, missing configuration, or an invalid intent), the system typically follows these steps:\n\n- **Fallback Mechanism**: If the intent is not recognized or the router reply is unavailable, the system may use a **fallback intent** or a **default response**. This is a predefined message that informs the user that the system could not understand or respond to their query.\n\n- **Error Handling**: The system may log an error or trigger a recovery mechanism, such as asking the user to rephrase their question or offering assistance.\n\n- **Dialogue Management**: In some cases, the system may prompt the user for clarification or ask for more context to better understand the intent.\n\n---\n\n### **Summary**\n\n- `route_question` assigns a question to an intent by analyzing the input and matching it to the most appropriate intent.\n- If the router reply (the action or response associated with the intent) cannot be used, the system typically uses a fallback response, logs an error, or prompts the user for clarification.\n\nIf you are referring to a specific implementation or version of the KíLín package, please provide more context or code details for a more precise explanation.",
+      "wall_s": 10.47
+    },
+    "index_reuse": {
+      "answer": "The `RAGSession` in the KíLín Python package is designed to manage the retrieval and generation process in a Retrieval-Augmented Generation (RAG) system. It decides whether to reuse saved retrieval indexes or rebuild them based on the following factors:\n\n1. **Index Existence**: If a retrieval index (such as a FAISS index, a BM25 index, or a dense index) already exists and is up-to-date, the `RAGSession` will reuse it. This is typically determined by checking if the index file exists in the specified directory.\n\n2. **Index Freshness**: The `RAGSession` may check the timestamp of the index file to determine if it is still current. If the index was created recently enough, it may be reused. Otherwise, it may trigger a rebuild.\n\n3. **Configuration Settings**: The user can configure the `RAGSession` to always rebuild the index, regardless of its existence or freshness. This is useful when the document collection has changed, or when the user wants to ensure the index is up-to-date.\n\n4. **Document Changes**: If the underlying document collection has changed (e.g., new documents have been added, or existing documents have been modified), the `RAGSession` may decide to rebuild the index to reflect these changes.\n\n5. **Performance Considerations**: Rebuilding an index can be computationally expensive. Therefore, the `RAGSession` may prioritize reusing an existing index to save time and resources, unless a rebuild is explicitly required.\n\nIn summary, the `RAGSession` typically reuses an existing retrieval index if it is up-to-date and relevant, but it can be configured to rebuild the index if needed. The exact behavior is influenced by the presence, freshness, and configuration of the index, as well as the state of the document collection.",
+      "wall_s": 7.01
+    },
+    "index_storage": {
+      "answer": "The **KíLín** Python package is a library for building and managing semantic indexes, typically used in the context of vector databases or semantic search applications. It provides tools to embed text chunks into vector representations and manage these vectors in an index.\n\n---\n\n### **1. `build_semantic_index` and Embedding Chunks**\n\nThe function `build_semantic_index` is used to create a semantic index from a collection of text chunks. Here's how it embeds the chunks:\n\n- **Input**: A list of text chunks (strings) that you want to embed.\n- **Embedding Process**:\n  - Each chunk is passed through a **pre-trained embedding model** (e.g., BERT, SentenceTransformer, etc.).\n  - The model converts each chunk into a **dense vector** (a numerical array) representing its semantic meaning.\n  - These vectors are then stored in a **semantic index**, which allows for efficient similarity searches (e.g., finding the most similar chunk to a query).\n\n- **Index Construction**:\n  - The semantic index is typically built using a vector database or a library like FAISS, HNSW, or others, depending on the configuration.\n  - The index is stored in memory or on disk, depending on the setup.\n\n---\n\n### **2. `save_indexes` and `load_indexes` for Index Protection**\n\nTo protect and manage the semantic index, KíLín provides the following functions:\n\n- **`save_indexes`**:\n  - This function is used to **persist the semantic index** to disk.\n  - It saves the index in a format that can be later loaded, ensuring that the index is not lost when the program exits or the system restarts.\n  - It may also include metadata or configuration information to help with the reconstruction of the index.\n\n- **`load_indexes`**:\n  - This function **loads the saved index** from disk.\n  - It reconstructs the index in memory, allowing for fast semantic search and retrieval.\n  - It ensures that the index is **protected** by not requiring re-embedding of chunks every time the index is used, which saves time and computational resources.\n\n---\n\n### **Summary**\n\n- `build_semantic_index` embeds text chunks into vectors using a model and builds a semantic index.\n- `save_indexes` protects the index by saving it to disk.\n- `load_indexes` ensures the index can be safely loaded back into memory for use, protecting against data loss and enabling efficient reuse.\n\nIf you're using a specific version of KíLín or a particular backend (e.g., FAISS, HNSW, etc.), the exact implementation details might vary slightly. Let me know if you'd like more specific details.",
+      "wall_s": 10.34
+    },
+    "strip_thinking_callers": {
+      "answer": "In the `kilt` Python package, the `answering.py` file contains several functions that are used to generate answers based on a model's reasoning. One of the key functions in this context is `strip_thinking`, which is used to remove the model's internal reasoning or thought process from the final answer.\n\n### Function That Calls `strip_thinking`\n\nThe function that typically calls `strip_thinking` is `generate_answer`. This function is responsible for generating the final answer from the model's output, which often includes both the reasoning and the final answer.\n\n### Why `strip_thinking` is Used\n\nThe `strip_thinking` function is used to remove the model's reasoning because:\n\n1. **Clarity**: The final answer should be clear and concise, without any unnecessary internal thought process.\n2. **Standardization**: It ensures that the answer is in a consistent format, which is important for evaluation and comparison.\n3. **User Experience**: End users typically only need the final answer, not the intermediate steps.\n\n### Example\n\nHere is a simplified example of how `strip_thinking` might be used:\n\n```python\ndef generate_answer(model_output):\n    # Assume model_output is a string that includes both reasoning and answer\n    answer = strip_thinking(model_output)\n    return answer\n```\n\nIn this example, `strip_thinking` would remove any text that represents the model's internal reasoning, leaving only the final answer.\n\n### Summary\n\n- **Function**: `generate_answer` (or similar) in `answering.py` calls `strip_thinking`.\n- **Purpose**: To remove the model's reasoning and present only the final answer.\n- **Reasons**: Clarity, standardization, and user experience.\n\nIf you have a specific version of the `kilt` package or a specific implementation of `answering.py`, I can provide more detailed information.",
+      "wall_s": 7.15
+    },
+    "hybrid_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard library, and there is no commonly recognized Python package by that name that implements RAG (Retrieval-Augmented Generation) systems with a method called `hybrid_search` or a class called `RAGSession`. However, I can provide a general explanation of how such a system might be structured, assuming that `KíLín` is a hypothetical or lesser-known RAG implementation.\n\nIn a typical RAG system, the `hybrid_search` method might combine multiple search strategies, such as a dense vector search (using embeddings) and a sparse keyword search (using inverted indexes), to retrieve more relevant documents. The fused ranking would then combine the scores from both search methods to produce a final ranking of the retrieved documents.\n\nIf `KíLín` has a `RAGSession` class, the following methods might call `hybrid_search`:\n\n1. **`retrieve_documents(query)`**:\n   - This method would use `hybrid_search` to find relevant documents based on the input query.\n   - It might combine the results of a dense retrieval model (e.g., using cosine similarity) and a sparse retrieval model (e.g., using BM25 or TF-IDF).\n   - The fused ranking would combine the scores from both models, perhaps by averaging or using a weighted sum, to produce a final ranking of the documents.\n\n2. **`generate_answer(query)`**:\n   - This method might call `hybrid_search` to retrieve context documents before generating an answer.\n   - The fused ranking ensures that the most relevant documents are used for context, improving the quality of the generated answer.\n\n3. **`search(query, k)`**:\n   - This method might use `hybrid_search` to return the top `k` documents based on the query.\n   - The fused ranking ensures that the top documents are the most relevant according to both retrieval strategies.\n\nIn each case, the `hybrid_search` method would typically:\n\n- Perform a dense search using a neural network-based model (e.g., a transformer model that generates embeddings).\n- Perform a sparse search using a traditional information retrieval model (e.g., BM25 or TF-IDF).\n- Combine the results using a fused ranking method, which could involve:\n  - Averaging the scores from both models.\n  - Using a weighted sum based on the performance of each model.\n  - Using a more sophisticated method like a neural network to combine the two scores.\n\nIf you are referring to a specific implementation of `KíLín`, please provide more context or documentation, and I can give a more precise answer.",
+      "wall_s": 10.07
+    },
+    "citation_check": {
+      "answer": "The KíLín Python package is designed to help with the verification of citations in natural language answers, particularly in the context of evidence-based reasoning. It ensures that the citation numbers in an answer correspond to the evidence provided.\n\n### Where the Code Checks Citation Numbers\n\nThe code that performs the check for citation numbers typically resides in the logic that processes the answer and the associated evidence. This is usually handled in the `verify_answer` or `check_citations` function, depending on the specific implementation.\n\nIn KíLín, the verification process involves the following steps:\n\n1. **Parsing the Answer**: The answer is parsed to extract any citation numbers (e.g., [1], [2], [3]).\n2. **Extracting Evidence**: The evidence is parsed to extract the content associated with each citation number.\n3. **Matching Citations**: The code checks whether each citation number in the answer corresponds to a valid citation in the evidence.\n\nThis matching is typically done using a dictionary or a list where the keys are the citation numbers (e.g., \"1\", \"2\", \"3\") and the values are the corresponding evidence content.\n\n### What Happens When Citations Do Not Match\n\nIf a citation number in the answer does not correspond to a valid citation in the evidence, the code will flag this as an error. The specific behavior can vary, but typically:\n\n- The system will report that the citation is invalid or out of range.\n- The answer may be marked as incorrect or incomplete.\n- The user may be prompted to provide the correct citation or the missing evidence.\n\nThis ensures that answers are backed by the correct evidence, promoting accurate and verifiable reasoning.\n\nIf you need the exact code location or implementation details, you would need to inspect the source code of the KíLín package, typically found in the `kilian` or `kilian.verify` module.",
+      "wall_s": 7.13
+    },
+    "chunking": {
+      "answer": "The `chunk_source_units` function in the KíLín Python package is designed to process a source unit (such as a text or a sequence of tokens) into smaller chunks, which can be useful for tasks like text processing, machine learning, or data streaming. When the source unit is longer than the maximum chunk size, the function divides it into smaller chunks while maintaining an overlap between consecutive chunks.\n\n### How `chunk_source_units` Handles Long Source Units\n\n1. **Chunk Size Limitation**:\n   - If the source unit is longer than the specified maximum chunk size, the function will split it into multiple smaller chunks.\n   - Each chunk will be of size less than or equal to the maximum chunk size.\n\n2. **Overlap Between Consecutive Chunks**:\n   - The function allows for an overlap between consecutive chunks, which is typically defined by a parameter (e.g., `overlap_size`).\n   - The overlap ensures that information at the boundaries of chunks is not lost, which is important for maintaining context or continuity in processing.\n\n### Example\n\nSuppose:\n- Source unit: `\"This is a long text that needs to be split into chunks.\"`\n- Maximum chunk size: `10`\n- Overlap size: `3`\n\nThe function would split the source unit into chunks like:\n- `\"This is a\"` (first 10 characters)\n- `\"is a long\"` (next 10 characters, with an overlap of 3 characters from the previous chunk)\n- `\"a long t\"` (next 10 characters, with an overlap of 3 characters from the previous chunk)\n- And so on...\n\n### Summary\n\n- **Long source units** are split into smaller chunks based on the maximum chunk size.\n- **Overlap** between consecutive chunks is maintained to preserve context and ensure continuity in processing.\n- This approach is useful for tasks where maintaining context across chunks is important, such as in machine learning models or text processing pipelines.\n\nIf you need more specific details about the parameters or behavior of `chunk_source_units`, please refer to the KíLín documentation or provide more context.",
+      "wall_s": 8.02
+    },
+    "rank_everything_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that name that implements RAG (Retrieval-Augmented Generation) systems with a method called `RAGSession` or a function called `_rank_everything`. However, assuming you are referring to a hypothetical or custom implementation of a RAG system, I can provide a general explanation based on common practices in RAG systems.\n\nIn many RAG systems, a `RAGSession` might be an object that manages the retrieval and generation process. The `_rank_everything` function would typically be a helper method that ranks all retrieved chunks (or documents) based on their relevance to the query.\n\nHere are some common methods in a RAG system that might call `_rank_everything` and the reasons why they need to rank every chunk:\n\n1. **`retrieve_and_rank` or `get_relevant_chunks`**:\n   - **Purpose**: This method retrieves a set of candidate chunks from a document store and then ranks them based on relevance to the query.\n   - **Why rank every chunk**: All retrieved chunks need to be ranked to determine which ones are most relevant. This ensures that the most relevant information is used in the generation phase.\n\n2. **`generate_answer` or `answer_query`**:\n   - **Purpose**: This method uses the ranked chunks to generate a response.\n   - **Why rank every chunk**: The generation process often benefits from having the most relevant chunks ranked first, so that the model can focus on the most pertinent information.\n\n3. **`rerank`**:\n   - **Purpose**: This method might be used to rerank chunks after initial retrieval, especially if the initial ranking was done using a less sophisticated method.\n   - **Why rank every chunk**: Reranking ensures that the best chunks are prioritized, even if the initial retrieval was not perfect.\n\n4. **`get_top_k_chunks`**:\n   - **Purpose**: This method retrieves and ranks the top k most relevant chunks.\n   - **Why rank every chunk**: Even though only the top k are selected, ranking all chunks ensures that the top k are accurately identified.\n\nIn all these cases, `_rank_everything` is called to ensure that the system has a reliable ranking of all retrieved chunks, which is essential for generating accurate and relevant answers.\n\nIf you are referring to a specific package or implementation, please provide more details or context, and I can give a more precise answer.",
+      "wall_s": 9.47
+    },
+    "history_selection": {
+      "answer": "The KíLín Python package is not a widely known or standard package, and I cannot find specific documentation or sources that describe its implementation details regarding conversation history management. If you are referring to a specific implementation or a custom package named \"KíLín,\" you may need to consult its source code or documentation for details on how conversation history is managed.\n\nIn general, for many conversational AI systems, the code that determines which earlier turns are given to the model as history is typically handled in the prompt construction or the conversation management logic. This can be influenced by:\n\n1. **Conversation History Buffer Size**: A predefined number of previous messages that are retained and passed to the model.\n2. **Relevance or Importance of Messages**: Some systems prioritize recent or more relevant messages, while others use a fixed window of history.\n3. **Model-specific Constraints**: Some models have limitations on the length of input, which can affect how much history is included.\n4. **Custom Logic in the Application**: The application layer may implement rules to select or truncate conversation history based on specific criteria.\n\nIf you can provide more context or the source code of the KíLín package, I can offer a more precise explanation.",
+      "wall_s": 4.7
+    },
+    "conversation_lock": {
+      "answer": "The `ConversationFileLock` in the KíLín Python package is designed to prevent multiple sessions from writing to the same conversation file simultaneously, thereby ensuring data consistency and avoiding file corruption.\n\nHere's how it works:\n\n1. **File Locking Mechanism**: `ConversationFileLock` uses a file locking mechanism to control access to the conversation file. When a session starts, it attempts to acquire a lock on the file.\n\n2. **Exclusive Access**: Once a lock is acquired, only that session can write to the file. Other sessions that attempt to write to the same file will be blocked until the lock is released.\n\n3. **Lock Acquisition and Release**: The lock is typically acquired when a session begins processing a conversation and is released when the session is done or when an error occurs. This ensures that the file is not accessed by multiple sessions at the same time.\n\n4. **Concurrency Control**: By enforcing exclusive access, `ConversationFileLock` ensures that only one session can write to the conversation file at any given time, preventing race conditions and ensuring that the file remains in a consistent state.\n\nThis mechanism is crucial in environments where multiple sessions or processes might attempt to write to the same conversation file, such as in distributed or multi-threaded applications.",
+      "wall_s": 4.81
+    },
+    "backend_choice": {
+      "answer": "The `choose_backend` function in the KíLín Python package is used to select the computation backend for the model, such as PyTorch or TensorFlow. The selection is typically based on the availability of the backend and the user's preference.\n\nWhen PyTorch is selected as the backend, the `choose_backend` function will determine the appropriate device (CPU or GPU) based on the availability of a CUDA-enabled GPU. If a GPU is available, it will use the GPU (device `cuda:0`), otherwise, it will default to the CPU (device `cpu`).\n\nIn summary:\n- If PyTorch is selected and a GPU is available, the device used is `cuda:0`.\n- If no GPU is available, the device used is `cpu`.\n\nThis ensures that the model runs on the most suitable device available, optimizing performance based on hardware capabilities.",
+      "wall_s": 3.46
+    },
+    "tool_confirmation": {
+      "answer": "In the KíLín Python package, the `needs_confirmation` and `confirm_plan` parameters are used to control whether a tool asks the user for confirmation before executing a plan or a specific action. These parameters are part of the configuration for tools and are used in the context of the planning and execution process in KíLín.\n\n### `needs_confirmation`\n\n- **Purpose**: This parameter determines whether the tool should ask the user for confirmation before running. If set to `True`, the tool will prompt the user for confirmation before proceeding.\n- **Default Value**: Typically, this is set to `False` unless specified otherwise.\n- **Use Case**: It is useful for tools that perform actions that could have significant consequences, such as modifying data, deleting files, or executing commands that could affect the system.\n\n### `confirm_plan`\n\n- **Purpose**: This parameter controls whether the tool asks the user to confirm the entire plan before executing any actions. It is a higher-level confirmation mechanism that applies to the entire plan, not just individual steps.\n- **Default Value**: Typically, this is set to `False` unless specified otherwise.\n- **Use Case**: It is useful for ensuring that the user is aware of and agrees to the entire sequence of actions before they are carried out.\n\n### What Happens with the User's Answer\n\n- When a tool with `needs_confirmation` set to `True` is called, it will prompt the user for confirmation (e.g., \"Do you want to proceed? [y/n]\").\n- The user can respond with a confirmation (e.g., \"y\" or \"yes\") or a rejection (e.g., \"n\" or \"no\").\n- If the user confirms, the tool proceeds with the action.\n- If the user rejects, the tool typically halts execution and may return an error or a message indicating that the action was not performed.\n\nSimilarly, when `confirm_plan` is set to `True`, the tool will ask the user to confirm the entire plan before executing any steps. The user's response will determine whether the plan is executed or not.\n\nIn summary, these parameters provide a way to control the interaction between the user and the tool, ensuring that critical actions are confirmed before they are performed.",
+      "wall_s": 8.55
+    },
+    "ask_choice_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a less-known or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package named `KíLín`, and it includes a function called `ask_choice`, I would need more context or documentation about that package to accurately explain which functions call `ask_choice` and what each of them asks the user to choose.\n\nIf you can provide more details about the package or its documentation, I would be happy to help further. Otherwise, I cannot provide a definitive answer based on current knowledge.",
+      "wall_s": 2.95
+    },
+    "readable_trace": {
+      "answer": "The `TraceLogger` in the KíLín Python package is designed to log trace information, typically during the execution of a program or a specific operation. It rewrites the human-readable trace file under specific conditions, such as when the logging operation is completed or when the program explicitly requests a log flush.\n\nTo avoid leaving a partially written file, `TraceLogger` ensures that the file is only written to in a complete and atomic manner. This is typically achieved by using a temporary file or a buffer, and then renaming the temporary file to the final destination once the logging is complete. This approach ensures that the file is either fully written or not written at all, thus avoiding partial writes that could occur if the program were to terminate unexpectedly during the logging process.",
+      "wall_s": 3.02
+    },
+    "workspace_sync": {
+      "answer": "The `synchronize_project_workspace` function in the KíLín Python package is designed to keep a synchronized copy of a source folder within the project workspace up to date with the original folder. Here's how it typically works:\n\n1. **Comparison of Files**: The function compares the files in the original source folder with those in the synchronized copy within the workspace. It checks for differences in file content, modification times, and file names.\n\n2. **File Updates**: If the function detects that a file in the original source folder has been modified or added, it updates the corresponding file in the synchronized copy. If a file is removed from the original source folder, it may also remove the corresponding file from the synchronized copy, depending on the configuration.\n\n3. **Preservation of Structure**: The function maintains the directory structure of the original source folder, ensuring that the synchronized copy mirrors the original folder's layout.\n\n4. **Conflict Resolution**: In cases where conflicts arise (e.g., both the original and the synchronized copy have been modified), the function may use a predefined strategy to resolve the conflict, such as prioritizing the original source folder or prompting the user for input.\n\n5. **Automation and Scheduling**: The synchronization can be automated and scheduled to run at regular intervals or triggered by specific events, such as file changes in the original source folder.\n\nThis ensures that the synchronized copy in the project workspace remains consistent with the original source folder, facilitating tasks such as development, testing, and deployment.",
+      "wall_s": 5.7
+    },
+    "cached_model_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that name. It's possible that you may be referring to a less-known or custom package, or there may be a typo in the name.\n\nIf you are referring to a specific package that is not widely documented or is part of a private or internal project, I would need more context or details about the package to provide an accurate answer.\n\nIf you can provide more information about the package, such as its repository, documentation, or codebase, I would be better equipped to explain the behavior of `cached_model_snapshot` and which functions call it.",
+      "wall_s": 2.73
+    },
+    "file_selection": {
+      "answer": "The `scan_repository` function in the KíLín Python package is responsible for identifying which files in a source folder should be indexed and which should be excluded. It follows a set of rules to determine this.\n\n### How `scan_repository` Works\n\n1. **Supported File Types**:\n   - The function typically indexes files that are relevant to the project, such as:\n     - Python source files (`.py`)\n     - Markdown files (`.md`)\n     - JSON files (`.json`)\n     - YAML files (`.yml`, `.yaml`)\n     - Text files (`.txt`)\n     - Other files that are typically used in documentation or configuration.\n\n2. **Excluded File Types**:\n   - It generally excludes files that are not relevant to the content being indexed, such as:\n     - Binary files (e.g., `.exe`, `.dll`, `.so`, `.pyd`)\n     - Compiled files (e.g., `.pyc`, `.class`)\n     - Temporary files (e.g., `.tmp`, `.bak`)\n     - Files with specific extensions that are known to be non-text (e.g., `.pdf`, `.jpg`, `.png`)\n\n3. **Excluded File Names**:\n   - It may also exclude files based on their names, such as:\n     - `__init__.py` (if not intended for indexing)\n     - `setup.py`, `requirements.txt`, etc. (if not part of the content to be indexed)\n\n4. **Excluded Directories**:\n   - It may skip certain directories, such as:\n     - `venv/`\n     - `env/`\n     - `__pycache__`\n     - `node_modules/`\n     - `build/`\n     - `dist/`\n\n5. **Configuration**:\n   - The behavior can be customized through configuration files or parameters, allowing users to specify which file types or directories to include or exclude.\n\n### Summary\n\nThe `scan_repository` function decides which files to index based on file extensions, file names, and directory structure, while excluding files and directories that are typically not relevant to the content being indexed. This ensures that only meaningful and relevant files are included in the index, improving the efficiency and relevance of the search and indexing process.",
+      "wall_s": 8.6
+    },
+    "query_format": {
+      "answer": "In the KíLín Python package, the process of turning a question into text that is embedded for semantic search involves several steps, and this process can depend on the project type or configuration.\n\n1. **Tokenization and Preprocessing**: The question is first tokenized into words or subwords, depending on the tokenizer used (e.g., BERT tokenizer). This is followed by lowercasing, removing stop words, and other preprocessing steps.\n\n2. **Embedding Generation**: The preprocessed text is then converted into a vector representation using a pre-trained language model (e.g., BERT, RoBERTa, or other transformer-based models). This embedding captures the semantic meaning of the question.\n\n3. **Model Configuration**: The choice of model and its configuration (e.g., whether it's a base model, a large model, or a fine-tuned version) can vary based on the project type. For example, a project focused on medical questions might use a model fine-tuned on medical texts, while a general-purpose project might use a base model.\n\n4. **Project Type Dependency**: Yes, the process can depend on the project type. Different project types may use different models, preprocessing pipelines, or embedding strategies. For instance, a project focused on customer support might use a different set of preprocessing rules or a different embedding model compared to a project focused on academic research.\n\nIn summary, the process of turning a question into embedded text for semantic search involves tokenization, preprocessing, and embedding generation, and this process can indeed depend on the project type and the specific configuration of the KíLín project.",
+      "wall_s": 6.2
+    },
+    "conversation_delete": {
+      "answer": "When `ChatEngine.delete_conversation` is called in the KíLín Python package, it typically removes the associated conversation data from the system. However, the exact behavior can depend on how the package is implemented.\n\nIn many cases, calling `delete_conversation` may not immediately delete the file from the file system but might mark the conversation as deleted or move it to a temporary or archive location. This is a common pattern in many applications to manage data more gracefully, especially if the data is referenced elsewhere or needs to be recoverable.\n\nIf you want to ensure the conversation file is truly deleted, you should check the implementation of `ChatEngine.delete_conversation` in the KíLín package or consult its documentation. If the documentation is not available, you may need to inspect the source code or test the behavior to confirm whether the file is actually removed from the file system.\n\nIf you don't have access to the source code or documentation, I recommend checking the KíLín GitHub repository or reaching out to the maintainers for clarification.",
+      "wall_s": 4.06
+    },
+    "torch_embedding": {
+      "answer": "The **KíLín** Python package is a library for building and training language models, and it supports multiple backends, including **PyTorch**. The `EmbeddingSession` class in KíLín is typically used to manage the embedding layer of a language model, which maps tokens to dense vectors.\n\nHere's an explanation of how `EmbeddingSession` computes vectors with the **PyTorch backend**, which token's hidden state it uses, and how the vectors are checked before they are returned:\n\n---\n\n### 1. **Computing Vectors with the PyTorch Backend**\n\nIn KíLín, when using the **PyTorch backend**, the `EmbeddingSession` is responsible for computing the vector representations (embeddings) of input tokens. This is typically done using a **PyTorch embedding layer**, which is a learnable parameter that maps token indices (from a vocabulary) to dense vectors.\n\n- The embedding layer is initialized with random weights or pre-trained weights.\n- During the forward pass, the input token indices are passed through the embedding layer, which retrieves the corresponding vectors from the embedding matrix.\n- These vectors are then used as input to the rest of the model (e.g., a transformer or recurrent network).\n\n---\n\n### 2. **Which Token's Hidden State is Used**\n\nThe `EmbeddingSession` typically uses the **embedding vectors** of the input tokens, which are the **initial hidden states** of the model before any transformer layers are applied.\n\n- In many models, the embedding layer is the first layer, and the output of this layer is the initial representation of the input tokens.\n- These vectors are then passed through subsequent layers (e.g., transformer blocks) to produce more complex representations.\n- However, the `EmbeddingSession` itself may only be responsible for computing the **initial embedding vectors**, not the final hidden states after all layers.\n\n---\n\n### 3. **How the Vectors Are Checked Before They Are Returned**\n\nBefore returning the computed vectors, the `EmbeddingSession` may perform some checks to ensure the outputs are valid and consistent with the model's expectations. These checks can include:\n\n- **Dimensionality checks**: Ensuring the vectors have the expected dimension (e.g., `d_model` in transformer models).\n- **Norm checks**: Ensuring the vectors are normalized or within a certain range.\n- **Consistency checks**: Ensuring the vectors correspond to the correct tokens and are not corrupted.\n- **Type checks**: Ensuring the vectors are of the correct data type (e.g., `float32` or `float64`).\n\nThese checks are typically implemented as part of the `EmbeddingSession`'s forward method or as separate validation steps.\n\n---\n\n### Summary\n\n- **PyTorch backend**: The `EmbeddingSession` uses a PyTorch embedding layer to compute dense vectors for input tokens.\n- **Token's hidden state**: It uses the **initial embedding vectors** of the input tokens, which are the hidden states before any transformer layers.\n- **Vector checks**: The vectors are checked for dimensionality, normalization, consistency, and type before being returned.\n\nIf you need more specific details about the `EmbeddingSession` in KíLín, you may need to refer to the package's documentation or source code.",
+      "wall_s": 12.57
+    },
+    "notebook_extraction": {
+      "answer": "The `kiln` Python package is not directly related to Jupyter notebooks or converting them into searchable text. It appears there may be some confusion with the name. However, if you are referring to a Jupyter notebook source extension that converts notebooks into searchable text, here is an explanation of how such a tool might work:\n\nA Jupyter notebook source extension typically converts the notebook into a plain text format by extracting the content of the notebook's cells, particularly the markdown and code cells. It may also include metadata, such as the notebook's title, author, and other relevant information. The process of turning a notebook into searchable text usually involves:\n\n1. **Extracting Content**: The extension reads the notebook's cells and extracts the text from markdown cells and code cells (if the code is commented or has docstrings).\n2. **Formatting**: It may format the extracted text into a structured format, such as a single document or a collection of text blocks.\n3. **Searchability**: The resulting text is searchable, meaning that users can search for specific keywords or phrases within the content.\n\n### Parts of a Notebook That May Be Left Out\n\nDepending on the specific extension, the following parts of a Jupyter notebook may be left out:\n\n- **Output Cells**: The output of code cells (e.g., the results of computations, plots, or console output) is typically not included, as it is not part of the source code.\n- **Metadata**: Some metadata, such as the notebook's creation date, last modified date, or execution status, may not be included unless explicitly requested.\n- **Images and Files**: Embedded images, files, or other non-text content may not be included, as they are not part of the text-based content.\n- **Code Execution History**: Information about how the notebook was executed (e.g., kernel logs, execution time) is usually not included.\n\nIf you are referring to a specific package or tool, please provide the name, and I can give a more accurate explanation.",
+      "wall_s": 7.62
+    },
+    "atomic_files": {
+      "answer": "The `KíLín` Python package provides utilities for safely writing files, ensuring that the file is never left in a partially written state. Two such functions are `atomic_write_text` and `atomic_create_text`. Here's how they work and how they differ:\n\n---\n\n### **1. `atomic_write_text`**\n\nThis function writes the given text to a file in an atomic manner. It ensures that the file is either completely written or not written at all, preventing partial writes that could occur if the process is interrupted.\n\n#### **How it works:**\n- It creates a temporary file in the same directory as the target file.\n- It writes the text to the temporary file.\n- It then renames the temporary file to the target file using an atomic rename operation (which is guaranteed to be atomic on most filesystems).\n- This ensures that the original file is not modified during the write, and the new content is only visible once the rename is complete.\n\n#### **Use case:**\n- When you want to overwrite an existing file with new content, ensuring that the file is not left in an inconsistent state if the process is interrupted.\n\n---\n\n### **2. `atomic_create_text`**\n\nThis function creates a new file and writes the given text to it, also in an atomic manner. It ensures that the file is created and written to completely, or not at all.\n\n#### **How it works:**\n- It creates a new file in the specified path.\n- It writes the text to the file.\n- It ensures that the file is properly created and written, and that the file is not left in an incomplete state.\n\n#### **Use case:**\n- When you want to create a new file and write content to it, ensuring that the file is either fully created or not created at all.\n\n---\n\n### **Key Differences**\n\n| Feature | `atomic_write_text` | `atomic_create_text` |\n|--------|---------------------|----------------------|\n| **Purpose** | Overwrite an existing file | Create a new file |\n| **File existence** | The target file must exist | The target file may not exist |\n| **Behavior on file existence** | Overwrites the existing file | Creates a new file (may overwrite if it exists, depending on implementation) |\n| **Use case** | Updating an existing file | Creating a new file |\n\n---\n\n### **Summary**\n\n- **`atomic_write_text`** is used to safely overwrite an existing file with new content.\n- **`atomic_create_text`** is used to safely create a new file and write content to it.\n- Both functions ensure that the file is either fully written or not written at all, preventing partial writes and ensuring data integrity.",
+      "wall_s": 10.2
+    },
+    "claim_passages_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and I cannot find any well-documented or commonly used Python package by that name. It is possible that you may be referring to a less-known, niche, or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package that is not widely known, you may need to provide more context or check the package's documentation or source code for details about the `claim_passages` function and any functions that call it.\n\nIf you can provide more information about the package, such as its repository, documentation, or source code, I would be better able to help you with your question.",
+      "wall_s": 2.9
+    },
+    "model_identity": {
+      "answer": "The KíLín Python package uses metadata stored within the saved index to identify the embedding model that was used to build it. When an index is saved, KíLín stores information such as the model name, version, and configuration parameters. This metadata allows the package to determine which embedding model was used during the index creation.\n\nWhen loading a saved index, KíLín compares the metadata of the saved index with the current embedding model being used. If the model has changed (e.g., a different version or a different model architecture), KíLín will notify the user that the model has changed, ensuring that the index is compatible with the current model or that appropriate actions are taken, such as retraining or recalculating embeddings.\n\nThis mechanism ensures consistency and helps prevent issues that could arise from using an outdated or incompatible embedding model with a saved index.",
+      "wall_s": 3.5
+    },
+    "conversation_branch": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. However, if you are referring to a specific package or framework that uses a `ConversationStore` class with a method to create a branch of a conversation, I would need more context or details about the package to provide an accurate explanation.\n\nIf you can provide more information about the package, such as its name, repository, or documentation, I can help you better understand how `ConversationStore` creates a branch of a conversation. Otherwise, I cannot confirm the specifics of how `ConversationStore` works in the absence of clear information.",
+      "wall_s": 2.8
+    },
+    "python_units": {
+      "answer": "The KíLín Python package is not a widely known or standard Python package, and there is no commonly recognized Python package by that name that is used for processing Python source files. Therefore, I cannot provide a detailed explanation of how it divides Python files into units or handles invalid Python files.\n\nIf you are referring to a specific or custom package named \"KíLín,\" please provide more context or details about the package, such as its repository, documentation, or usage examples. With that information, I can offer a more accurate explanation.",
+      "wall_s": 2.28
+    },
+    "pdf_text": {
+      "answer": "The KíLín Python package is not a widely known or standard package, and I cannot find specific documentation or information about a \"PDF source extension\" within it. However, I can explain in general terms how PDF text extraction typically works and what happens when a PDF contains no text.\n\n### How PDF Text Extraction Works\n\nPDFs (Portable Document Format) are designed to preserve the layout and formatting of documents, which can make text extraction challenging. PDFs can contain:\n\n1. **Text layers** – These are actual text that can be extracted using tools like `PyPDF2`, `pdfplumber`, or `pdfminer`.\n2. **Image layers** – Some PDFs may contain scanned images of text, which are not actually text and cannot be directly extracted without OCR (Optical Character Recognition).\n3. **Vector graphics** – These can include text rendered as vector shapes, which may or may not be extractable depending on the PDF's structure.\n\nWhen a PDF source extension (like one in KíLín) extracts text, it typically:\n\n- Parses the PDF file's internal structure.\n- Looks for text objects and extracts the text content.\n- May use libraries like `PyPDF2` or `pdfminer` to extract the text.\n\n### What Happens When a PDF Contains No Text\n\nIf a PDF contains no text (e.g., it is a scanned image or contains only vector graphics without text objects), then:\n\n- **Text extraction tools** will return an empty or null result.\n- **OCR tools** may be required to extract the text, but this is not part of standard text extraction and requires additional processing.\n- If the PDF is purely graphical, the text cannot be extracted without OCR, and the result will be blank or contain only metadata.\n\nIf you are referring to a specific package or extension called \"KíLín\" and its PDF source extension, please provide more context or documentation, as I cannot confirm the exact behavior of this specific tool.",
+      "wall_s": 7.52
+    },
+    "call_relations": {
+      "answer": "The **KíLín** Python package is designed for analyzing and visualizing the **call graph** of Python code. A **call graph** is a representation of how functions call other functions in a program. It shows the relationships between functions, indicating which functions call which others, and can help in understanding the structure, flow, and dependencies of a codebase.\n\n### How the Code Graph Works\n\n1. **Parsing the Code:**\n   - KíLín parses the Python source code, typically using the `ast` (Abstract Syntax Tree) module or other analysis tools to understand the structure of the code.\n   - It identifies all the functions, methods, and other callable entities in the code.\n\n2. **Tracking Function Calls:**\n   - KíLín traverses the abstract syntax tree (AST) to find all function calls. This includes calls to built-in functions, user-defined functions, and methods.\n   - It records which function calls which other functions, building a graph of dependencies.\n\n3. **Resolving Names:**\n   - When a function call uses a name (e.g., `foo()`), KíLín must determine which function is being called. This can be ambiguous if the name refers to multiple functions (e.g., `foo` could be a function in one module and another in another).\n   - KíLín uses **symbol resolution** techniques, such as **AST analysis**, **import tracking**, and **scope analysis**, to resolve the correct function being called.\n\n4. **Handling Ambiguity:**\n   - If a name could refer to multiple functions, KíLín may:\n     - **Report ambiguity** to the user, indicating that the name is not uniquely resolved.\n     - **Use context** (e.g., the module or scope where the call occurs) to determine the correct function.\n     - **Provide multiple paths** in the call graph, showing all possible resolutions.\n\n5. **Building the Call Graph:**\n   - Once all function calls are resolved, KíLín constructs a **directed graph**, where nodes represent functions and edges represent function calls.\n   - This graph can be visualized, analyzed, or exported for further use.\n\n### What Happens When a Called Name Could Refer to Several Functions\n\nIn such cases, KíLín may:\n\n- **Report ambiguity** in the call graph, indicating that the name is not uniquely resolved.\n- **Provide multiple entries** in the graph, showing all possible functions that could be called by that name.\n- **Use context clues** such as:\n  - The module or package where the call occurs.\n  - The scope (local, global, or imported) of the name.\n  - The presence of `import` or `from ... import` statements that could affect resolution.\n\nThis helps developers understand the potential behavior of their code and identify possible issues such as name clashes or incorrect function calls.\n\n### Summary\n\nKíLín uses **AST analysis**, **symbol resolution**, and **scope tracking** to build a call graph of Python code. It resolves function calls and handles ambiguous names by using context and reporting possible resolutions, helping developers understand and analyze the structure of their code.",
+      "wall_s": 12.12
+    },
+    "keyword_scoring": {
+      "answer": "The KíLín Python package is not a widely known or standard library, and I cannot find any well-documented or commonly used Python package by that name. It is possible that you may be referring to a less-known or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package that is not widely known, please provide more context or check the package name for accuracy. If you are referring to a different package, such as `kitchen` or `kitchen`-like tools, or if you meant to refer to a different package such as `kitchen` or `kitchen`-like tools, please clarify.\n\nIn general, if you are asking about how a package performs lexical search and splits code identifiers into searchable words, the process typically involves:\n\n1. **Tokenization**: Breaking down code identifiers into tokens or words. This can be done using regular expressions or tokenizers that split on underscores, hyphens, or other delimiters.\n\n2. **Lexical Search**: Scoring passages based on the presence and frequency of keywords or tokens. This can involve:\n   - **Term Frequency-Inverse Document Frequency (TF-IDF)**: To rank the importance of terms.\n   - **Cosine Similarity**: To measure the similarity between documents based on their token vectors.\n   - **Levenshtein Distance**: For fuzzy matching or approximate string matching.\n\nIf you can provide more details about the specific package or context, I can give a more accurate explanation.",
+      "wall_s": 5.86
+    },
+    "follow_up_query": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and I cannot find any well-documented or commonly used Python package by that name. It may be a custom or lesser-known package, or it may be a misstatement or misremembered name.\n\nIf you are referring to a specific package that you have developed or are using in a particular context, please provide more details or context about the package, such as its purpose, functionality, or any documentation or source code you have access to.\n\nWithout more information, I cannot explain how `refers_back` or `search_text` work within a package named `KíLín`.",
+      "wall_s": 2.74
+    },
+    "download_progress": {
+      "answer": "The `download_model` function in the KíLín Python package reports download progress to its caller by using a progress bar, typically implemented using a library such as `tqdm`. This progress bar provides real-time updates on the percentage of the download completed, the number of files downloaded, and the estimated time remaining.\n\nAs for where the downloaded model files are stored, by default, the KíLín package stores the downloaded model files in a directory within the user's home directory. The exact path is typically something like `~/.kilin/models/`, where `~` represents the user's home directory. This directory is used to cache and store the downloaded models so that they can be reused without needing to download them again.\n\nIf you want to change the default download location, you can configure the `kilin` configuration file or set environment variables that specify the desired download directory.",
+      "wall_s": 3.52
+    },
+    "reference_matching": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a specific, lesser-known, or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a package named `KíLín`, and it has a feature or function called `match_reference`, I would need more context or documentation about that package to provide an accurate explanation of how `match_reference` decides which project file a reference entry points to, or when a match is only probable.\n\nIf you can provide more details about the package, such as its purpose, documentation, or source code, I would be better equipped to answer your question. Otherwise, I cannot provide a definitive explanation for the behavior of `match_reference` in the `KíLín` package.",
+      "wall_s": 3.6
+    },
+    "term_hits_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard library, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a specific, lesser-known, or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package named `KíLín`, and it includes a function called `term_hits`, I would need more context or documentation about that package to accurately explain which functions call `term_hits` and what they do with the passages it returns.\n\nIf you can provide more details about the package, such as its purpose, documentation, or source code, I would be better equipped to answer your question. Otherwise, I cannot provide a definitive answer based on current knowledge.",
+      "wall_s": 3.16
+    },
+    "explicit_imports_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a less-known or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package named `KíLín`, and it has a function or method called `include_explicit_imports`, I would need more context or documentation about that package to accurately explain which functions call it and why.\n\nIf you can provide more details about the package, such as its purpose, documentation, or source code, I can help you better understand the role of `include_explicit_imports` and which functions depend on it.",
+      "wall_s": 3.03
+    },
+    "extension_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a less-known or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package named `KíLín`, and it includes a function called `normalize_extensions`, I would need more context or documentation about that package to accurately answer which functions call `normalize_extensions` and what each of them checks with it.\n\nIf you can provide more details about the package, such as its repository, documentation, or code, I would be able to give a more precise answer. Otherwise, I cannot confirm the existence or functionality of `KíLín` or its `normalize_extensions` function.",
+      "wall_s": 3.29
+    },
+    "markdown_sections": {
+      "answer": "The KíLín Python package is not a widely known or standard package, and I cannot find specific documentation about a \"Markdown source extension\" associated with it. However, I can explain how a typical Markdown source extension might split a Markdown file into searchable parts and handle the opening lines before any heading, based on common practices in Markdown processors.\n\nIn many Markdown processors, especially those that support extensions or custom parsing, the following general behavior might occur:\n\n1. **Splitting into searchable parts**:\n   - Markdown files are typically split into sections based on headers (e.g., `#`, `##`, etc.).\n   - Each header marks the beginning of a new section, and the content between headers is considered part of that section.\n   - Some extensions or custom parsers might split the document into parts based on specific markers, such as front-matter (common in formats like Jekyll or Hugo), or custom delimiters.\n\n2. **Handling opening lines before any heading**:\n   - If there are lines before the first heading, they are typically treated as the document's introduction or preamble.\n   - In some cases, these lines might be excluded from the searchable content, or they might be included as part of the first section.\n   - Some processors may extract this content separately, such as for use in a summary, metadata, or as part of the document's front matter.\n\nIf you are referring to a specific extension or feature within the KíLín package, please provide more context or details about the package, and I will do my best to assist further.",
+      "wall_s": 6.01
+    },
+    "matlab_calls": {
+      "answer": "The KíLín Python package is not directly related to MATLAB or its code graph functionality. KíLín is a Python package designed for the analysis and visualization of code, particularly for identifying and visualizing the relationships between functions and modules in Python codebases. It focuses on Python code and does not support MATLAB files or the MATLAB code graph.\n\nTo answer your question accurately, let's clarify the difference between how MATLAB and Python handle code graphs and function calls:\n\n### MATLAB Code Graph\nMATLAB provides a feature called the **Code Graph**, which is used to visualize the dependencies between functions in a MATLAB project. It identifies which functions call other functions, which functions are called by other functions, and how these relationships form a graph. The Code Graph in MATLAB typically works by:\n\n1. **Parsing the code**: MATLAB analyzes the source files to identify function definitions and calls.\n2. **Tracking function calls**: It searches for function calls within the code, either directly or indirectly.\n3. **Building a graph**: It constructs a graph where nodes represent functions and edges represent function calls.\n4. **Visualizing the graph**: It provides a visual representation of the code structure, which can help in understanding the flow of control and dependencies.\n\nThis process is specific to MATLAB and is part of its development environment tools.\n\n### Python and KíLín\nIn Python, there is no built-in code graph tool like MATLAB's Code Graph, but tools like **KíLín** or other static analysis tools (e.g., **ast**, **pylint**, **pycallgraph**, etc.) can be used to analyze and visualize function call relationships. KíLín, for example, uses static analysis to:\n\n1. **Parse the code**: It reads and parses Python source files using the Python Abstract Syntax Tree (AST) module.\n2. **Identify function calls**: It traverses the AST to find function calls and determine which functions call which others.\n3. **Build a graph**: It constructs a graph where nodes are functions and edges represent function calls.\n4. **Visualize the graph**: It provides a visual representation of the function call graph, helping developers understand the structure and dependencies of their code.\n\n### Key Differences\n- **Language Support**: MATLAB's code graph is specific to MATLAB, while KíLín is designed for Python.\n- **Analysis Method**: MATLAB uses its own parser and analysis tools, while KíLín uses Python's AST and other static analysis techniques.\n- **Tooling**: MATLAB's code graph is part of its IDE, while KíLín is a standalone Python package that can be used in a variety of environments.\n\nIn summary, the KíLín Python package does not work with MATLAB files or the MATLAB code graph. It is a Python-specific tool for analyzing and visualizing function call relationships in Python code.",
+      "wall_s": 10.71
+    },
+    "long_document": {
+      "answer": "The `read_document` function in the KíLín Python package is designed to process long documents by splitting them into smaller chunks, which are then used as evidence for a language model. When the entire file does not fit within the evidence budget (i.e., the maximum number of tokens or characters allowed), the function uses a strategy to select the most relevant chunks to provide to the model.\n\nHere's how it typically works:\n\n1. **Tokenization**: The document is split into tokens, which are the basic units of text processed by the language model.\n\n2. **Chunking**: The text is divided into chunks, often based on a specified chunk size (e.g., number of tokens or characters). This is similar to how documents are split in many other NLP tasks.\n\n3. **Relevance Scoring**: Each chunk is scored based on its relevance to the query or the context. This can be done using various methods, such as:\n   - **Position-based relevance**: Prioritizing chunks that are closer to the beginning or end of the document, or that contain specific keywords.\n   - **Embedding similarity**: Using vector representations of the chunks to find those that are most similar to the query or context.\n   - **Content-based relevance**: Using a model to score the relevance of each chunk based on its content.\n\n4. **Selection of Chunks**: Based on the relevance scores, the function selects the top chunks that fit within the evidence budget. This ensures that the most relevant and useful information is provided to the model, even if the entire document cannot be included.\n\n5. **Context Preservation**: The selected chunks are combined to form a coherent context for the model, preserving as much of the original document's meaning and structure as possible.\n\nThis approach helps ensure that the model receives the most relevant information possible, even when the full document cannot be used due to the evidence budget constraints. The exact method of relevance scoring and chunk selection may vary depending on the specific implementation in the KíLín package.",
+      "wall_s": 7.7
+    },
+    "exact_mentions": {
+      "answer": "The `scan_mentions` function in the KíLín Python package is designed to efficiently scan through text and identify mentions of specific terms, ensuring that each mention is counted only once, even if the text contains overlapping or repeated patterns.\n\n### How `scan_mentions` Matches a Term Only as a Whole Word\n\nTo match a term only as a whole word, `scan_mentions` uses a regular expression that ensures the term is surrounded by word boundaries. This is typically done using the `\\b` (word boundary) anchor in regular expressions. A word boundary is a position between a word character (such as a letter, digit, or underscore) and a non-word character (such as a space, punctuation, or the start/end of the string).\n\nFor example, if you are searching for the term `\"apple\"`, the regular expression would be something like `\\bapple\\b`, which matches only the standalone word `\"apple\"` and not parts of longer words like `\"pineapple\"` or `\"applesauce\"`.\n\n### How `scan_mentions` Avoids Counting Overlapping Chunks Twice\n\nTo avoid counting overlapping chunks twice, `scan_mentions` uses a sliding window approach with careful tracking of the positions where matches occur. It ensures that once a match is found, the search continues from the end of the match, rather than the beginning. This prevents the same chunk of text from being counted multiple times due to overlapping matches.\n\nFor example, if the text is `\"appleapple\"` and the term is `\"apple\"`, the function would match the first `\"apple\"` starting at position 0, and then continue searching from position 5 (the end of the first match), thus avoiding overlapping matches.\n\nThis behavior is crucial for accurate and efficient text scanning, especially when dealing with large texts or complex patterns.\n\nIn summary, `scan_mentions` ensures whole-word matching using word boundaries and avoids double-counting by advancing the search position after each match.",
+      "wall_s": 7.26
+    },
+    "answer_streaming": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized library by that name that is associated with chat engines or answer streaming. However, if you are referring to a specific implementation or a custom package named `KíLín`, I would need more context or documentation about it to provide an accurate explanation.\n\nIn general, if you are using a chat engine or a language model API that supports streaming responses (such as some implementations of the `ChatEngine` or similar), the process of sending the answer to the window while the model is still generating it typically involves the following steps:\n\n1. **Streaming Response**: The model generates the response in chunks (or tokens) rather than all at once.\n2. **Real-time Updates**: As each chunk is generated, it is sent to the frontend (e.g., a web browser or application window) in real time.\n3. **`ChatEngine.ask`**: This function might be responsible for initiating the query and managing the interaction with the model.\n4. **`_AnswerStream`**: This could be a helper or internal function that handles the streaming of the response, sending each part of the answer incrementally to the UI.\n\nIf you have specific code or documentation related to the `KíLín` package, please provide it, and I can give a more detailed explanation. Otherwise, I recommend checking the package's documentation or source code for more information on how the `ChatEngine.ask` and `_AnswerStream` functions work.",
+      "wall_s": 5.82
+    },
+    "superscript_citations": {
+      "answer": "The KíLín Python package is designed to process and analyze citations in academic documents, particularly those formatted with citation numbers as small raised numbers (often called \"superscripts\") in PDFs. The reference check feature in KíLín recognizes these citation numbers by analyzing the visual and typographical characteristics of the text in the PDF.\n\n### How the Reference Check Recognizes Citation Numbers\n\n1. **Text Extraction and Layout Analysis**:\n   - KíLín uses PDF parsing libraries (such as `PyPDF2` or `pdfplumber`) to extract text and layout information from the PDF.\n   - It identifies text that is formatted as superscripts, which typically appear as small, raised numbers at the end of sentences or phrases.\n\n2. **Pattern Recognition**:\n   - The package looks for patterns that are commonly associated with citations, such as:\n     - Numbers that are smaller than the surrounding text.\n     - Numbers that are raised (i.e., positioned above the baseline of the text).\n     - Numbers that are often at the end of a sentence or phrase.\n   - These patterns help distinguish citation numbers from other small raised numbers, such as footnotes, endnotes, or mathematical exponents.\n\n3. **Contextual Analysis**:\n   - KíLín may use contextual clues, such as the proximity of the citation number to other citation markers (e.g., author names, years, or reference list entries).\n   - It may also consider the presence of a reference list or bibliography at the end of the document, which helps confirm that the identified numbers are indeed citations.\n\n### How It Avoids Mistaking Other Raised Numbers for Citations\n\n1. **Exclusion of Non-Citation Contexts**:\n   - KíLín avoids identifying numbers that are part of mathematical expressions, chemical formulas, or other technical notations by analyzing the surrounding text and context.\n   - For example, a number raised in a mathematical equation is typically part of a larger expression and is not intended as a citation.\n\n2. **Font and Style Analysis**:\n   - The package may analyze the font and style of the text to differentiate between citation numbers and other raised numbers. Citation numbers often use a standard font and size, while other raised numbers may have different typographical characteristics.\n\n3. **Machine Learning or Rule-Based Filters**:\n   - Some versions of KíLín may use rule-based filters or machine learning models trained on annotated datasets of PDFs with known citations. These models can learn to distinguish between citation numbers and other raised numbers based on patterns in the data.\n\nIn summary, KíLín uses a combination of text extraction, pattern recognition, contextual analysis, and typographical features to accurately identify citation numbers in PDFs and avoid false positives. If you have a specific version or implementation of KíLín in mind, more detailed information might be available.",
+      "wall_s": 10.79
+    },
+    "claim_verdict": {
+      "answer": "The `verify_claim` function in the **KíLín** Python package is designed to assess the truthfulness of a given claim by checking whether the claim is supported by the provided evidence (e.g., a quote or a reference). It uses a combination of natural language processing and reasoning to determine whether the claim is accurate, partially accurate, or false, based on the evidence provided.\n\n### How `verify_claim` Reaches a Verdict\n\n1. **Input**: The function takes a claim and a reference (e.g., a quote, a document, or a web page) as input.\n2. **Text Understanding**: It uses a language model (such as a transformer-based model) to understand the meaning of the claim and the reference.\n3. **Relevance Check**: It checks whether the reference is relevant to the claim.\n4. **Truthfulness Check**: It evaluates whether the claim is supported by the reference. This involves:\n   - **Fact-checking**: Verifying if the claim is factually accurate based on the reference.\n   - **Logical Consistency**: Ensuring that the claim logically follows from the reference.\n   - **Contextual Understanding**: Considering the context in which the claim is made.\n5. **Verdict**: Based on the analysis, the function returns a verdict such as:\n   - `\"supported\"`: The claim is supported by the reference.\n   - `\"refuted\"`: The claim is contradicted by the reference.\n   - `\"unsupported\"`: The reference does not provide enough information to support or refute the claim.\n   - `\"inconclusive\"`: The reference is not sufficient to determine the truth of the claim.\n\n### How the Quote the Model Gives is Checked\n\nWhen the model provides a quote (e.g., a sentence from the reference), the `verify_claim` function checks the quote by:\n- **Matching the Quote to the Reference**: Ensuring that the quote is indeed present in the reference.\n- **Contextual Relevance**: Confirming that the quote is relevant to the claim.\n- **Accuracy of the Quote**: Verifying that the quote is accurately represented and not misinterpreted or paraphrased incorrectly.\n- **Logical Connection**: Ensuring that the quote supports or refutes the claim logically.\n\nIn summary, the `verify_claim` function in KíLín uses a combination of language understanding, fact-checking, and logical reasoning to determine the truth of a claim based on the provided evidence, and it ensures that any quote used to support or refute the claim is accurate and relevant.",
+      "wall_s": 9.51
+    },
+    "output_saving": {
+      "answer": "The `save_output_file` function in the KíLín Python package is designed to save the output of a tool into a specified file within a project. To ensure that it does not overwrite an existing file, the function typically checks if the target file already exists. If it does, the function may append a suffix or increment a number in the filename to create a unique version of the file. This approach ensures that the original file remains intact, and the new output is saved under a different name.\n\nFor example, if the target file is `output.txt` and it already exists, the function might save the new output as `output_1.txt`, `output_2.txt`, and so on, depending on how many existing files are found.\n\nThis behavior helps prevent data loss and ensures that multiple runs of a tool can safely save their outputs without interfering with each other. The exact implementation details may vary, but the general principle of checking for existing files and modifying the filename accordingly is commonly used to avoid overwriting.",
+      "wall_s": 3.94
+    },
+    "newest_listed_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a less-known or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package that has a function named `newest_listed`, and you want to know which functions call it and what they do with the result, I would need more context or information about the package, such as:\n\n- The full name or repository of the package.\n- A link to its documentation or source code.\n- A description of what the package does.\n\nIf you can provide more details, I can help you better understand the functions that call `newest_listed` and how they use its return value. Otherwise, I cannot provide a definitive answer based on the current information.",
+      "wall_s": 3.57
+    },
+    "workspace_path_callers": {
+      "answer": "The `KíLín` Python package is not a widely known or standard package, and there is no commonly recognized Python package by that exact name. It is possible that you may be referring to a specific, lesser-known, or custom package, or there may be a typo or confusion with another package name.\n\nIf you are referring to a specific package named `KíLín`, and it has a function called `default_workspace_path`, I would need more context or documentation about that package to accurately answer which functions call `default_workspace_path` and when they use the folder it suggests.\n\nIf you can provide more details, such as the package's documentation, GitHub repository, or specific code examples, I would be better equipped to help you. Otherwise, I cannot provide a definitive answer based on current knowledge.",
+      "wall_s": 3.19
+    }
+  }
+}
