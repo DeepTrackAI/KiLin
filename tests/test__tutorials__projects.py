@@ -45,8 +45,21 @@ class TestProjectTypeTutorial(unittest.TestCase):
         self.assertEqual(run.output.count("\nNew question: "), 1)
 
     def test_the_source_organization_is_accepted(self) -> None:
-        names = run_tutorial(170, self.root).names
+        run = run_tutorial(170, self.root)
 
+        names = run.names
+        # Roles and links come last, behind the routing and the new type.
+        types, organization = run.output.split("Default role: unassigned\n")
+        self.assertIn("Install the JSON through Settings", types)
+        self.assertEqual(
+            re.findall(r"(?m)^(\S+) --(\w+)--> (\S+)$", organization),
+            [
+                ("refs.bib", "bibliography_for", "study_a.tex"),
+                ("refs.bib", "bibliography_for", "study_b.tex"),
+                ("supplement.md", "supplement_to", "study_a.tex"),
+                ("supplement.md", "supplement_to", "study_b.tex"),
+            ],
+        )
         project = names["review"]
         inspection = kilin.inspect_source_manifest(project)
         manifest = inspection.snapshot.manifest
