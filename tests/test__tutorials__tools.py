@@ -138,6 +138,39 @@ class TestCustomToolTutorial(unittest.TestCase):
             run.names["word_count_result"].answer,
         )
 
+    def test_a_report_that_is_too_long_is_saved_with_a_warning(self) -> None:
+        seeds = set()
+
+        def write(messages: list[dict[str, str]], seed: int | None) -> str:
+            """Write each section as long as it may be, in one sentence."""
+
+            seeds.add(seed)
+            system, prompt = (message["content"] for message in messages)
+            if "\n\nWrite bullet notes with every fact" in prompt:
+                number = re.search(r"(?m)^\[(\d+)\] ", prompt)[1]
+                return f"- A plant has stress [{number}]"
+            if "choose references" in system:
+                return "1, 2, 3"
+            limit = re.search(r"about \d+ words \(\d+-(\d+)\)", prompt)
+            if limit is None:
+                return "Plants show their stress early"
+            return "Plants" + " grow" * (int(limit[1]) - 1) + " [1]."
+
+        run = run_tutorial(
+            190, self.root, changes={"RUN_REAL_MODEL": "True"},
+            create_llm=writing_llm(write),
+        )
+
+        self.assertEqual(seeds, {42})
+        self.assertRegex(
+            run.output,
+            r"The report has \d+ words in its sections; it may have at most "
+            r"700\.\n\nSave the report despite these warnings\?\n\n"
+            r"-> Save report anyway\n",
+        )
+        self.assertIn("\nvalid: False\nproblems: ['The report has", run.output)
+        self.assertTrue(run.names["saved"].is_file())
+
     def test_notes_that_do_not_end_are_read_again_in_halves(self) -> None:
         """Refuse a list of notes that was cut off, as a session does."""
 
