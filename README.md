@@ -47,12 +47,12 @@ while citations retain their original physical source locations.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
-**Upgrading from beta 3:** Back up your managed projects and user plugins
-before updating. No settings or custom project types need changes; code
-projects rebuild their code graph once, on first use. Reference checks now
-list support without a found quote as unrated, to check. See the
-[upgrade guidance](docs/release.md#upgrading-from-beta-3), which also
-covers upgrading from beta 2.
+**Upgrading from beta 3:** Copy your projects and plugins first, because
+beta 3 cannot read chats that this version has continued. Your settings and
+your own project types stay valid. A project reads its files again and renews
+its index when it is opened for the first time. See
+[Upgrading, and known problems](docs/upgrading.md), also for beta 2 and for
+[what does not work yet](docs/upgrading.md#known-problems-in-010b4).
 
 <p align="center">
   <a href="https://play.ki.se/media/t/0_vkyrp51c">

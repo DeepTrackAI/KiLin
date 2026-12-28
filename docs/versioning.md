@@ -387,7 +387,9 @@ steps. For every application release, the release maintainer MUST:
    installation commands, GitHub release URLs, and versioned native assets.
    Regenerate `README.pypi.md` with `python -m setup.generate_pypi_readme`
    and verify with `python -m setup.generate_pypi_readme --check`; do not
-   edit the generated file manually. Update the release procedure and
+   edit the generated file manually. Bring [Upgrading](upgrading.md) up to
+   date: what is different since the last release, tried with a project that
+   the last release has made, and the known problems. Update the release procedure and
    applicable active-release examples. Keep historical examples accurate.
 4. After changelog activation, finalize the relevant independent changelog
    entries. Before activation, retain the introductory files without release

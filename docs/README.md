@@ -67,6 +67,7 @@ responsibility, not authority over the source implementation.
 | [Trace-format changelog](TRACE_FORMAT_CHANGELOG.md) | Trace-format generation history. |
 | [Development](development.md) | Coding/documentation process, test runners, packaging and PR verification. |
 | [README publication](readme_publication.md) | Branch-relative README links, generated PyPI metadata, release tags and checks. |
+| [Upgrading, and known problems](upgrading.md) | What to do before a new version, what is different afterwards, and what does not work yet. |
 | [Native installers and releases](release.md) | macOS and Windows installer builds, release automation, native artifact checks, limitations and manual testing. |
 | [Module map](module_map.md) | Complete production Python inventory and the primary reference for each module. |
 | [Architecture diagrams](diagrams.md) | Editable SVG inventory, ownership, accessibility and visual-maintenance rules. |
