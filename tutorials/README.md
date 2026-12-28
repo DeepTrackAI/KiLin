@@ -15,7 +15,9 @@ checkout: they import the local `kilin/` package and the repository's
    check the environment; if they request a kernel switch, switch and rerun.
 3. Start with [Tutorial 10](./10_setup.ipynb) to check the computing backend.
    Choose `auto`, `mlx` (Apple Silicon), or `torch`. On a Mac with Apple Silicon,
-   PyTorch is not installed by itself; Tutorial 10 says how to add it.
+   PyTorch is not installed by itself; Tutorial 10 says how to add it. Without it,
+   some tutorials print "PyTorch was not found. Models won't be available …". This is no
+   error, because KíLín computes with MLX there.
 4. A project needs three models: a chat model, a router and an embedding
    model. Which ones depends on the backend, and they may require substantial
    disk space and memory. [Tutorial 20](./20_huggingface_models.ipynb) shows
