@@ -142,5 +142,5 @@ mutate an already published tag or attempt to change immutable PyPI files.
 
 ## Related
 
-[Development](development.md), [Release procedures](release.md),
+[Development](development.md), [Installers](release.md),
 [Technical documentation index](README.md).

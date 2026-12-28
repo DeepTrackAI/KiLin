@@ -25,7 +25,7 @@ replace one another. The supported environment is defined in
 | Add a sign that PDFs lose or name wrongly | [Signs in PDFs](pdf_signs.md#add-a-sign) | [Source pipeline](source_pipeline.md) |
 | Add a type, reader or tool | [Extension interfaces](extension_interfaces.md) | [Configuration](configuration.md), [tool services](tool_packages.md) |
 | Change desktop behavior | [GUI architecture](gui_architecture.md) | [Protocol](gui_protocol.md), [conversation ownership](conversation_ownership.md) |
-| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [Native installers and releases](release.md), [Performance](performance.md), [Security](security.md) |
+| Debug/test/release | [Development](development.md) | [README publication](readme_publication.md), [Installers](release.md), [Performance](performance.md), [Security](security.md) |
 
 ## Contract ownership
 
@@ -68,7 +68,7 @@ responsibility, not authority over the source implementation.
 | [Development](development.md) | Coding/documentation process, test runners, packaging and PR verification. |
 | [README publication](readme_publication.md) | Branch-relative README links, generated PyPI metadata, release tags and checks. |
 | [Upgrading, and known problems](upgrading.md) | What to do before a new version, what is different afterwards, and what does not work yet. |
-| [Native installers and releases](release.md) | macOS and Windows installer builds, release automation, native artifact checks, limitations and manual testing. |
+| [Installers for macOS and Windows](release.md) | How they are built, what they install, updates and failures, the workflow of a release tag, manual tests and signing. |
 | [Module map](module_map.md) | Complete production Python inventory and the primary reference for each module. |
 | [Architecture diagrams](diagrams.md) | Editable SVG inventory, ownership, accessibility and visual-maintenance rules. |
 

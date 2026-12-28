@@ -127,4 +127,4 @@ Python tool API is still generation 1.
 
 [Installation](../README.md#installation),
 [Project workspaces](project_workspaces.md),
-[Versioning](versioning.md), [Native installers and releases](release.md).
+[Versioning](versioning.md), [Installers](release.md).
