@@ -5,6 +5,10 @@ from Python, extend it or maintain it. The main [README](../README.md) tells how
 to install it, the [README of the interface](../kilin/gui/README.md) how to use
 the app, and the [tutorials](../tutorials/) show each part in a notebook.
 
+![Everything happens on your computer: KíLín reads your documents into passages, finds those for your question, and a language model or a tool writes an answer whose citations lead back to the passages. Programs and models come from the network, and references if you allow it.](figures/glance.svg)
+
+*Figure: From your documents to an answer that you can check, on your computer.*
+
 KíLín reads copies of your documents and divides them into passages, which know
 their file and place. For a question it finds the passages that fit, by meaning,
 words and code. A language model on your computer, or a tool, writes the answer,

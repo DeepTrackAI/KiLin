@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="880" viewBox="0 0 1280 880" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">KíLín at a glance</title>
+<desc id="figure-description">Everything in the large area happens on your computer. On the left are copies of your documents, your question, and your chats with what KíLín was asked to remember. In the middle KíLín reads the documents into passages, finds the passages for your question, and a language model on your computer or a tool writes the answer, whose citations are compared with the passages. On the right you get an answer with citations, a click on a citation shows the passage in your document, and reports are saved as files. The answer is saved in the chat. Below the area is what comes from the network: programs and models when you install them, and references that KíLín looks up only if you allow it.</desc>
+<defs>
+  <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-amber" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#D97706" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-blue" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#0284C7" stroke-width="1.4" stroke-linecap="round"/></marker>
+</defs>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .area { font-size: 16px; font-weight: 700; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .label { font-size: 15px; font-weight: 700; }
+</style>
+<rect width="1280" height="880" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">KíLín at a glance</text>
+<text x="46" y="76" font-size="18" fill="#64748B">From your documents to an answer that you can check, on your computer</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect id="your-computer" x="30" y="112" width="1220" height="582" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.6"/>
+<text class="area" x="52" y="142" fill="#334155">ON YOUR COMPUTER</text>
+<g id="your-project">
+  <rect x="50" y="160" width="350" height="512" rx="16" fill="#DCF7E8" stroke="#D6DEE9"/>
+  <text class="area" x="72" y="190" fill="#065F46">YOUR PROJECT</text>
+</g>
+<g id="kilin">
+  <rect x="460" y="160" width="360" height="512" rx="16" fill="#ECEFFE" stroke="#D6DEE9"/>
+  <text class="area" x="482" y="190" fill="#3730A3">KÍLÍN</text>
+</g>
+<g id="what-you-get">
+  <rect x="880" y="160" width="350" height="512" rx="16" fill="#E0F2FE" stroke="#D6DEE9"/>
+  <text class="area" x="902" y="190" fill="#075985">WHAT YOU GET</text>
+</g>
+<g id="documents">
+  <rect x="70" y="206" width="310" height="156" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="70" y="206" width="6" height="156" rx="3" fill="#059669"/>
+  <text class="name" x="92" y="239">Your documents</text>
+  <text class="detail" x="92" y="268">PDF, Word, web pages, LaTeX,</text>
+  <text class="detail" x="92" y="294">code, notebooks and text.</text>
+  <text class="detail" x="92" y="320">KíLín works on copies; your</text>
+  <text class="detail" x="92" y="346">files stay as they are</text>
+</g>
+<g id="question">
+  <rect x="70" y="378" width="310" height="90" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="70" y="378" width="6" height="90" rx="3" fill="#0284C7"/>
+  <text class="name" x="92" y="411">Your question</text>
+  <text class="detail" x="92" y="440">In your own words</text>
+</g>
+<g id="chats">
+  <rect x="70" y="506" width="310" height="130" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="70" y="506" width="6" height="130" rx="3" fill="#059669"/>
+  <text class="name" x="92" y="539">Your chats</text>
+  <text class="detail" x="92" y="568">All questions and answers, and</text>
+  <text class="detail" x="92" y="594">what KíLín should remember,</text>
+  <text class="detail" x="92" y="620">such as “lengths in mm”</text>
+</g>
+<g id="read">
+  <rect x="480" y="206" width="320" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="206" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="239">1  Read</text>
+  <text class="detail" x="502" y="268">Text, tables and signs become</text>
+  <text class="detail" x="502" y="294">passages with file and place</text>
+</g>
+<g id="find">
+  <rect x="480" y="346" width="320" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="346" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="379">2  Find</text>
+  <text class="detail" x="502" y="408">The passages for your question,</text>
+  <text class="detail" x="502" y="434">by meaning, words and code</text>
+</g>
+<g id="write">
+  <rect x="480" y="486" width="320" height="130" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="486" width="6" height="130" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="519">3  Write and check</text>
+  <text class="detail" x="502" y="548">A language model or a tool writes.</text>
+  <text class="detail" x="502" y="574">Then the citations are compared</text>
+  <text class="detail" x="502" y="600">with the passages</text>
+</g>
+<g id="answer">
+  <rect x="900" y="206" width="310" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="206" width="6" height="104" rx="3" fill="#0284C7"/>
+  <text class="name" x="922" y="239">An answer</text>
+  <text class="detail" x="922" y="268">Statements with their source:</text>
+  <text class="detail" x="922" y="294">“Dyes fade in light [2].”</text>
+</g>
+<g id="passage">
+  <rect x="900" y="346" width="310" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="346" width="6" height="104" rx="3" fill="#0284C7"/>
+  <text class="name" x="922" y="379">The passage</text>
+  <text class="detail" x="922" y="408">A click on [2] shows it in</text>
+  <text class="detail" x="922" y="434">your document</text>
+</g>
+<g id="report">
+  <rect x="900" y="486" width="310" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="900" y="486" width="6" height="104" rx="3" fill="#0284C7"/>
+  <text class="name" x="922" y="519">Files</text>
+  <text class="detail" x="922" y="548">Reports as Markdown and PDF,</text>
+  <text class="detail" x="922" y="574">in the folder outputs/</text>
+</g>
+<polyline id="documents-to-read" points="380,258 476,258" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="read-to-find" points="640,310 640,342" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="find-to-write" points="640,450 640,482" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="question-to-find" points="380,398 476,398" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<polyline id="chats-to-write" points="380,560 476,560" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="write-to-answer" points="800,540 850,540 850,258 896,258" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="write-to-report" points="800,540 896,540" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="answer-to-passage" points="1055,310 1055,342" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)"/>
+<polyline id="answer-to-chats" points="640,616 640,656 225,656 225,640" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<text class="label" x="430" y="648" text-anchor="middle" fill="#065F46">saved</text>
+<g id="network">
+  <rect x="30" y="716" width="1220" height="92" rx="16" fill="#FFF2D9" stroke="#D6DEE9"/>
+  <text class="area" x="52" y="746" fill="#92400E">FROM THE NETWORK</text>
+  <text class="detail" x="52" y="778"><tspan font-weight="700" fill="#0F172A">Programs and models</tspan> are downloaded when you install them</text>
+  <text class="detail" x="640" y="778"><tspan font-weight="700" fill="#0F172A">References</tspan> are looked up only if you allow it</text>
+</g>
+<rect y="826" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="826" x2="1236" y2="826" stroke="#E2E8F0"/>
+<text x="45" y="859" font-size="16" fill="#475569">KíLín sends your documents, questions and answers to no service · A model can be wrong: check the passages</text>
+<text x="1235" y="859" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+</svg>
