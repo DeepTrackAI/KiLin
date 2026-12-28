@@ -48,7 +48,7 @@ def _write(messages: list[dict[str, str]], seed: int | None) -> str:
 
     question = messages[-1]["content"]
     if "You route questions" in messages[0]["content"]:
-        goes_on = "New question: Can you explain that" in question
+        goes_on = "New question: When should I use NumPy" in question
         return json.dumps({
             "intent": "code_explanation" if "semantic" in question
             else "question_answering",
@@ -93,7 +93,7 @@ class TestChatTutorials(unittest.TestCase):
         )
         self.assertIn(outline.markdown(), run.output)
         self.assertIn(
-            "retrieval_query: Can you explain that in more detail? "
+            "retrieval_query: When should I use NumPy for that? "
             + names["QUESTION"], run.output,
         )
 
@@ -120,7 +120,7 @@ class TestChatTutorials(unittest.TestCase):
                 "ENABLE_TRACE": "False",
                 "START_NEW_CONVERSATION": "True",
                 "NEXT_QUESTION": repr(
-                    f"{wish} Can you explain that in more detail?"
+                    f"{wish} When should I use NumPy for that?"
                 ),
             },
             create_llm=writing_llm(_write),
