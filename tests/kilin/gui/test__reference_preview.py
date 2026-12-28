@@ -458,25 +458,18 @@ class TestReferencePreviewCoordinates(unittest.TestCase):
         self.assertEqual([line["number"] for line in preview["lines"]
                           if line["highlighted"]], [3])
 
-    def test_changed_text_uses_saved_passage(self):
-        preview = _reference_context("before\nchanged\nafter", "original",
-                                     2, 2, False)
-        self.assertEqual(preview["start_line"], 2)
-        self.assertEqual(preview["end_line"], 2)
-        self.assertIn("could not be verified", preview["note"])
-        self.assertEqual(preview["lines"], [
-            {"number": 2, "text": "original", "highlighted": True},
-        ])
+    def test_other_text_at_the_lines_gives_the_saved_passage(self):
+        """Also when the text stands somewhere else now."""
 
-    def test_moved_text_uses_saved_passage(self):
-        preview = _reference_context("before\nchanged\noriginal", "original",
-                                     2, 2, False)
-        self.assertEqual(preview["start_line"], 2)
-        self.assertEqual(preview["end_line"], 2)
-        self.assertIn("could not be verified", preview["note"])
-        self.assertEqual(preview["lines"], [
-            {"number": 2, "text": "original", "highlighted": True},
-        ])
+        for text in ("before\nchanged\nafter", "before\nchanged\noriginal"):
+            with self.subTest(text=text):
+                preview = _reference_context(text, "original", 2, 2, False)
+                self.assertEqual(preview["start_line"], 2)
+                self.assertEqual(preview["end_line"], 2)
+                self.assertIn("could not be verified", preview["note"])
+                self.assertEqual(preview["lines"], [
+                    {"number": 2, "text": "original", "highlighted": True},
+                ])
 
     def test_partial_line_excerpt_keeps_its_recorded_coordinates(self):
         text = "value = 100 + 200\nvalue = 300 + 200"

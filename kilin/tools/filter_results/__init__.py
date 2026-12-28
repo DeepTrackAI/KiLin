@@ -1,36 +1,39 @@
 """Expose the registered ``filter_results`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool keeps those items of an earlier answer that match a follow-up
+question.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **No new search**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    Only the passages that the earlier answer listed are judged.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``FilterSettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
+
+- ``filter_prompt``
+
+    The prompts that ask which items match.
 
 Examples
 --------
 >>> from kilin.tools.filter_results import parse_settings
->>> callable(parse_settings)
-True
+>>> parse_settings({"item_characters": 300}, "example").item_characters
+300
 
 """
 

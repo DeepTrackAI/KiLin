@@ -9,13 +9,14 @@ and index preparation. Only model computation uses an offline substitute.
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import errno
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from kilin import rag, workspace
+from kilin import workspace
 from kilin.project import configure_project, initialize_project, open_project
 from kilin.repository import scan_repository, build_repository_manifest
 from kilin.repository_reason_codes import (
@@ -46,12 +47,12 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         with ZipFile(self.binary, "w") as archive:
             archive.writestr("ppt/slides/slide1.xml", "<slide/>")
 
-    def _project(self, *, legacy: bool = False):
-        """Build actual ownership records, optionally with legacy bytes."""
+    def _project(self, *, binary: bool = False):
+        """Create a project, optionally with a copy that cannot be read."""
 
-        files = [self.text, self.binary] if legacy else [self.text]
-        if legacy:
-            # Reproduce the old permissive importer only during setup.
+        files = [self.text, self.binary] if binary else [self.text]
+        if binary:
+            # An import refuses such a file, so its check is switched off.
             with patch.object(workspace, "_unsupported_format_reason",
                               return_value=None):
                 return workspace.prepare_sources_workspace(
@@ -135,9 +136,9 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
             )
 
     def test_existing_binary_is_preserved_and_excluded(self) -> None:
-        """Reopen an actual legacy import without rewriting its ownership."""
+        """Open a project with an unreadable copy without changing it."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         project = open_project(project.root)
         manifest = project.root / "sources.json"
         before = manifest.read_bytes()
@@ -206,10 +207,10 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         workspace.sync_project_sources(project, decisions={added: "import"})
         self.assertEqual(len(self._selection(project)["selected_files"]), 2)
 
-    def test_legacy_binary_version_is_preserved_but_not_indexed(self) -> None:
-        """Retain the archived bytes when a legacy source becomes readable."""
+    def test_binary_version_is_preserved_but_not_indexed(self) -> None:
+        """Retain the archived bytes when the original becomes readable."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         before = self.binary.read_bytes()
         self.binary.write_text("A readable text replacement.",
                                encoding="utf-8")
@@ -238,10 +239,10 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_repository_files(report)
 
-    def test_rebuild_reuse_and_trace_of_legacy_workspace(self) -> None:
+    def test_rebuild_reuse_and_trace_with_an_unreadable_copy(self) -> None:
         """Index only the remaining readable data with real RAG code."""
 
-        project = self._project(legacy=True)
+        project = self._project(binary=True)
         session = _session(project.root)
         session.project = project
         embedding = FakeEmbeddings()
@@ -276,6 +277,63 @@ class TestWorkspaceSourceFormats(unittest.TestCase):
         for event in scans:
             self._assert_skipped(event.details, self.binary.name)
         self.assertTrue((project.source / self.binary.name).is_file())
+
+    def test_damaged_scans_are_refused(self) -> None:
+        """Do not index files of a list that is not complete."""
+
+        project = self._project()
+        scan = {"entries": [], "selected_files": [],
+                "repository": str(project.source)}
+        for report, message in (
+            ({**scan, "entries": None}, "scan report"),
+            ({**scan, "entries": ["a.md"]}, "scan entry"),
+            ({**scan, "selected_files": "a.md"}, "scan selection"),
+            ({**scan, "selected_files": ["missing.odd"]},
+             "Unsafe or missing"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    workspace.include_explicit_imports(project, report)
+
+    def test_a_large_version_is_kept_but_not_indexed(self) -> None:
+        """The size limit of the project counts for old versions too."""
+
+        project = self._project()
+        self.text.write_text("Short.", encoding="utf-8")
+        workspace.sync_project_sources(project, decisions={
+            f"sources/{self.text.name}": "keep_both",
+        })
+        version = workspace.list_source_versions(project)[0]["version"]
+        name = version.removeprefix("sources/")
+        self.assertIn(name, self._selection(project)["selected_files"])
+        project = configure_project(project.root, {"max_file_bytes": 10})
+        report = self._selection(project)
+        self.assertEqual(report["selected_files"], [self.text.name])
+        self.assertTrue((project.root / version).is_file())
+
+    def test_an_unreadable_file_stays_in_the_project(self) -> None:
+        """Keep it for the index, which says so; a preview refuses it."""
+
+        project = self._project()
+        denied = PermissionError(errno.EACCES, "denied")
+        limit = OSError(errno.EMFILE, "too many open files")
+        for error, kept in ((denied, True), (limit, False)):
+            with self.subTest(error=error), patch.object(
+                workspace, "_unsupported_format_reason", side_effect=error,
+            ):
+                if kept:
+                    self.assertEqual(
+                        self._selection(project)["selected_files"],
+                        [self.text.name],
+                    )
+                else:
+                    with self.assertRaisesRegex(OSError, "too many"):
+                        self._selection(project)
+                with self.assertRaises(OSError):
+                    workspace._filter_source_formats({
+                        "repository": str(project.source), "entries": [],
+                        "selected_files": [self.text.name],
+                    })
 
 
 if __name__ == "__main__":

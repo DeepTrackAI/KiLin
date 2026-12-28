@@ -23,14 +23,24 @@ Key Features
 
 - **Active-origin reconciliation**
 
-    Remove archived, deleted, or ineligible occurrences on synchronization.
+    Remove archived, deleted, replaced, or ineligible occurrences on
+    synchronization.
 
 Module Structure
 ----------------
 
-- ``MemoryRecord`` and ``MemoryIndex``
+- ``MemoryRecord``, ``MemoryOrigin`` and ``MemoryIndex``
 
-    Immutable retrieval records and the corresponding vector cache.
+    Immutable retrieval records, the chats that contain them, and the
+    corresponding vectors.
+
+- ``SavedMessages``
+
+    The messages of saved chats, kept until their files change.
+
+- ``memory_fingerprint``
+
+    Identity of a text for the reuse of its vector.
 
 - ``synchronize_memory``
 
@@ -47,34 +57,33 @@ True
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import batched
 import json
 from math import isfinite
 from pathlib import Path
 import re
 from typing import Final
 
+from kilin._conversation_values import ConversationValues
+from kilin._paths import is_linked, linked_folder_message
 from kilin.answering import strip_thinking
-from kilin.conversation_format import (
-    conversation_state,
-    read_conversation_json,
-)
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
-from kilin.conversation_memory.models import require_saved_turn_ids
 from kilin.conversation_memory.persistence import (
     memory_index_path,
     read_memory_index,
     write_memory_index,
 )
 from kilin.project_type import ProjectType
+from kilin.regeneration import replaced_turns
 
 __all__ = [
     "MemoryIndex",
     "MemoryRecord",
     "MemoryOrigin",
+    "SavedMessages",
     "memory_fingerprint",
     "synchronize_memory",
 ]
@@ -87,12 +96,7 @@ _WORDS: Final[re.Pattern[str]] = re.compile(r"\s+")
 # when it matches a persisted index. Cache only that verified observation,
 # never records or source text. Diagnostic edits can then reuse vectors
 # without rewriting an otherwise current index.
-_OBSERVED_MANIFESTS: OrderedDict[
-    tuple[str, str], tuple[
-        tuple[tuple[str, int, int], ...], str, str, tuple[int, int]
-    ]
-] = OrderedDict()
-_MAX_OBSERVED_PROJECTS: Final[int] = 12
+_OBSERVED_MANIFESTS: dict[tuple[str, str], tuple[object, ...]] = {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +127,8 @@ class MemoryRecord:
     role: str
         User question or assistant answer.
     text: str
-        Searchable text with hidden thinking removed from answers.
+        Searchable text: at most the first 12,000 characters, without the
+        hidden thinking of answers.
     timestamp: str
         Timestamp of the completed turn.
     fingerprint: str
@@ -151,7 +156,7 @@ class MemoryIndex:
     Attributes
     ----------
     model_identity: str
-        Identity inherited from the verified primary-source index.
+        Identity of the embedding model that calculated the vectors.
     records: tuple[MemoryRecord, ...]
         Indexed message occurrences with independent feedback.
     vectors: Mapping[str, tuple[float, ...]]
@@ -207,13 +212,14 @@ def _manifest(root: Path) -> tuple[tuple[str, int, int], ...]:
     Raises
     ------
     ValueError
-        If a conversation folder or file is a symbolic link.
+        If the conversation folder or a file is linked, the folder is not a
+        directory, or a file is too large.
 
     """
 
     folder = root / "logs" / "traces"
-    if folder.is_symlink():
-        raise ValueError("The conversation folder must not be a link.")
+    if is_linked(folder):
+        raise ValueError(linked_folder_message(folder))
     if not folder.exists():
         return ()
     if not folder.is_dir():
@@ -259,56 +265,182 @@ def _policy_digest(config: ProjectType) -> str:
     return sha256(encoded).hexdigest()
 
 
+@dataclass(frozen=True, slots=True)
+class _SavedMessage:
+    """A question or an answer of a saved conversation.
+
+    Attributes
+    ----------
+    turn_uuid: str
+        Identity of the turn, the same in every branch.
+    role: str
+        ``user`` for a question, ``assistant`` for an answer.
+    text: str
+        Complete text without hidden thinking.
+    timestamp: str
+        When the turn was completed.
+    intent: object
+        Saved intent of the turn, or None. The project need not define it.
+    conversation_id: str
+        Conversation that has the turn.
+    conversation_name: str
+        Name of that conversation.
+    turn_number: int
+        One-based position in it.
+
+    """
+
+    turn_uuid: str
+    role: str
+    text: str
+    timestamp: str
+    intent: object
+    conversation_id: str
+    conversation_name: str
+    turn_number: int
+
+
+class SavedMessages(ConversationValues[tuple[_SavedMessage, ...]]):
+    """The messages of saved conversations, kept until their files change.
+
+    A session keeps one, so that a question reads only the conversations that
+    changed since the question before it. The files of a project can have a
+    hundred megabytes, because they also have the diagnostics.
+
+    """
+
+    def __init__(self) -> None:
+        """Begin without any message."""
+
+        super().__init__(_messages)
+
+
+def _messages(
+    path: Path, state: dict[str, object],
+) -> tuple[_SavedMessage, ...]:
+    """Take the messages of a conversation that are in use.
+
+    Left out are turns that a regenerated answer replaced, answers that were
+    not completed, and empty messages.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        File of the conversation.
+    state: dict[str, object]
+        Its validated saved state.
+
+    Returns
+    -------
+    tuple[_SavedMessage, ...]
+        Questions and answers, in their order.
+
+    """
+
+    messages = []
+    conversation_id = state.get("conversation_id", path.stem)
+    conversation_name = state.get("name", conversation_id)
+    turns = state.get("turns", [])
+    replaced = replaced_turns(turn["parameters"] for turn in turns)
+    for number, turn in enumerate(turns, 1):
+        if number in replaced:
+            # In a branch, the same turn can still be in use.
+            continue
+        parameters = turn["parameters"]
+        texts = {"user": turn["question"].strip()}
+        if not parameters.get("completion"):
+            texts["assistant"] = strip_thinking(turn["answer"]).strip()
+        for role, text in texts.items():
+            if text:
+                messages.append(_SavedMessage(
+                    turn["conversation_turn_uuid"], role, text,
+                    turn["timestamp"], parameters.get("intent"),
+                    conversation_id, conversation_name, number,
+                ))
+    return tuple(messages)
+
+
+def _saved_messages(
+    root: Path, manifest: tuple[tuple[str, int, int], ...],
+    kept: SavedMessages | None = None,
+) -> Iterator[_SavedMessage]:
+    """Read the messages of the active conversations that are in use.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Project workspace root.
+    manifest: tuple[tuple[str, int, int], ...]
+        Conversation files, as from ``_manifest``.
+    kept: SavedMessages | None, optional
+        Messages from earlier calls. Defaults to ``None``, which reads every
+        file.
+
+    Yields
+    ------
+    _SavedMessage
+        Every message, once for each conversation that has it.
+
+    Raises
+    ------
+    ValueError
+        If a conversation file is malformed.
+
+    """
+
+    if kept is None:
+        kept = SavedMessages()
+    paths = [root / "logs" / "traces" / name for name, _, _ in manifest]
+    kept.keep(paths)
+    for path in paths:
+        yield from kept.read(path)
+
+
 def _eligible(
-    role: str, intent: object, config: ProjectType,
-    feedback: FeedbackSnapshot, turn_uuid: str,
+    message: _SavedMessage, config: ProjectType, feedback: FeedbackSnapshot,
 ) -> tuple[bool, int]:
     """Apply explicit and automatic policy to one saved message.
 
     Parameters
     ----------
-    role: str
-        User question or assistant answer.
-    intent: object
-        Validated stored intent, if still defined in the project.
+    message: _SavedMessage
+        Message to judge. Without an intent that the project defines, it is
+        not eligible.
     config: ProjectType
         Effective project content and intent settings.
     feedback: FeedbackSnapshot
         Authoritative project feedback.
-    turn_uuid: str
-        Identity of the stored turn.
 
     Returns
     -------
     tuple[bool, int]
-        Eligibility and bounded feedback-priority tier.
+        Eligibility, and the priority: 2 for a liked message, 1 for a saved
+        one, otherwise 0.
 
     """
 
+    intent, role = message.intent, message.role
     policy = config.intents.get(intent) if isinstance(intent, str) else None
     if policy is None or policy.memory_indexing == "never":
         return False, 0
-    rating = feedback.get(turn_uuid, role)
+    rating = feedback.get(message.turn_uuid, role)
     if rating.reaction == "disliked" or rating.excluded:
         return False, 0
     selected = rating.selected
-    if role == "assistant" and config.conversation_memory.answers == "none":
-        return False, 0
     if policy.memory_indexing == "explicit" and not selected:
         return False, 0
-    if role == "user":
-        allowed = config.conversation_memory.questions == "all" or selected
-    else:
-        allowed = (
-            config.conversation_memory.answers == "all" or selected
-        )
+    settings = config.conversation_memory
+    if role == "assistant" and settings.answers == "none":
+        return False, 0
+    content = settings.questions if role == "user" else settings.answers
     priority = 2 if rating.reaction == "liked" else int(rating.saved)
-    return allowed, priority
+    return content == "all" or selected, priority
 
 
 def _read_records(
     root: Path, manifest: tuple[tuple[str, int, int], ...],
     config: ProjectType, feedback: FeedbackSnapshot,
+    kept: SavedMessages | None,
 ) -> tuple[MemoryRecord, ...]:
     """Collect eligible occurrences from active saved conversations.
 
@@ -322,11 +454,14 @@ def _read_records(
         Effective intent and content policies.
     feedback: FeedbackSnapshot
         Validated user feedback snapshot.
+    kept: SavedMessages | None
+        Messages from earlier calls, or None to read every file.
 
     Returns
     -------
     tuple[MemoryRecord, ...]
-        One distinct UUID/role record with all active branch origins.
+        One record for each turn and role, with all active branch origins,
+        ordered by time.
 
     Raises
     ------
@@ -335,74 +470,73 @@ def _read_records(
 
     """
 
-    entries: dict[
-        tuple[str, str], tuple[str, str, int, list[MemoryOrigin]]
-    ] = {}
-    for name, _, _ in manifest:
-        path = root / "logs" / "traces" / name
-        payload = read_conversation_json(path.read_text(encoding="utf-8"))
-        record = conversation_state(payload)
-        turns = record.get("turns", [])
-        ids = require_saved_turn_ids(turns)
-        conversation_id = record.get("conversation_id", path.stem)
-        if not isinstance(conversation_id, str) or not conversation_id:
-            raise ValueError("The conversation identifier is invalid.")
-        for number, (turn, turn_uuid) in enumerate(zip(turns, ids), 1):
-            params = turn["parameters"]
-            intent = params.get("intent")
-            timestamp = turn["timestamp"]
-            for role, field in (("user", "question"),
-                                ("assistant", "answer")):
-                if role == "assistant" and params.get("completion"):
-                    continue
-                eligible, priority = _eligible(
-                    role, intent, config, feedback, turn_uuid
-                )
-                if not eligible:
-                    continue
-                raw_text = turn[field]
-                text = (
-                    strip_thinking(raw_text) if role == "assistant"
-                    else raw_text
-                ).strip()
-                if not text:
-                    continue
-                text = text[:_MAX_MESSAGE_CHARS]
-                key = (turn_uuid, role)
-                origin = MemoryOrigin(conversation_id, number)
-                previous = entries.get(key)
-                if previous is None:
-                    entries[key] = (text, timestamp, priority, [origin])
-                else:
-                    old_text, old_date, old_priority, origins = previous
-                    if old_text != text or old_date != timestamp:
-                        raise ValueError(
-                            "Branches disagree on an inherited memory turn."
-                        )
-                    origins.append(origin)
-                    entries[key] = (
-                        old_text, old_date, max(old_priority, priority),
-                        origins,
-                    )
-    records: list[MemoryRecord] = []
-    for (turn_uuid, role), values in entries.items():
-        text, timestamp, priority, origins = values
-        records.append(MemoryRecord(
+    contents: dict[tuple[str, str], tuple[str, str, int]] = {}
+    origins: dict[tuple[str, str], set[MemoryOrigin]] = {}
+    for message in _saved_messages(root, manifest, kept):
+        eligible, priority = _eligible(message, config, feedback)
+        if not eligible:
+            continue
+        key = (message.turn_uuid, message.role)
+        text = message.text[:_MAX_MESSAGE_CHARS]
+        content = (text, message.timestamp, priority)
+        if contents.setdefault(key, content) != content:
+            raise ValueError("Branches disagree on an inherited memory turn.")
+        origins.setdefault(key, set()).add(
+            MemoryOrigin(message.conversation_id, message.turn_number)
+        )
+    records = [
+        MemoryRecord(
             turn_uuid, role, text, timestamp,
             memory_fingerprint(role, text), priority,
-            tuple(sorted(set(origins), key=lambda item: (
+            tuple(sorted(origins[turn_uuid, role], key=lambda item: (
                 item.conversation_id, item.turn_number
             ))),
-        ))
+        )
+        for (turn_uuid, role), (text, timestamp, priority) in contents.items()
+    ]
     return tuple(sorted(records, key=lambda item: (
         item.timestamp, item.turn_uuid, item.role
     )))
 
 
+def _checked_vector(
+    value: object, dimension: int | None,
+) -> tuple[float, ...]:
+    """Require one finite vector as long as the others.
+
+    Parameters
+    ----------
+    value: object
+        Embedding from the model or from the saved index.
+    dimension: int | None
+        Length of the other vectors, or None for the first one.
+
+    Returns
+    -------
+    tuple[float, ...]
+        The same numbers.
+
+    Raises
+    ------
+    ValueError
+        If the vector is empty, has another length or another type, or
+        contains a value that is not a finite number.
+
+    """
+
+    if (
+        not isinstance(value, (list, tuple)) or not value
+        or any(type(number) not in (float, int) or not isfinite(number)
+               for number in value)
+    ):
+        raise ValueError("The computed memory embedding is invalid.")
+    if dimension not in (None, len(value)):
+        raise ValueError("Memory embedding dimensions do not match.")
+    return tuple(float(number) for number in value)
+
+
 def _decode(
     saved: dict[str, object], model_identity: str,
-    manifest: tuple[tuple[str, int, int], ...], policy_digest: str,
-    feedback_revision: str,
 ) -> MemoryIndex | None:
     """Validate a saved index for reuse without trusting its JSON records.
 
@@ -412,79 +546,50 @@ def _decode(
         Checksum-validated derived JSON.
     model_identity: str
         Identity of the current embedding model.
-    manifest: tuple[tuple[str, int, int], ...]
-        Current active conversation file inventory.
-    policy_digest: str
-        Effective index-membership policy hash.
-    feedback_revision: str
-        Feedback file's SHA-256 revision.
 
     Returns
     -------
     MemoryIndex | None
-        Valid index if its model and structural data match, else None.
+        Index of the same model with valid data, else None. It can be stale:
+        its vectors are still valid for unchanged texts, and the caller
+        checks whether its records are current.
 
     """
 
+    if (
+        saved["model_identity"] != model_identity
+        or not isinstance(saved["vectors"], dict)
+        or not isinstance(saved["records"], list)
+    ):
+        return None
+    vectors: dict[str, tuple[float, ...]] = {}
+    records: list[MemoryRecord] = []
+    dimension = None
     try:
-        if saved["model_identity"] != model_identity:
-            return None
-        vectors = saved["vectors"]
-        records = saved["records"]
-        if not isinstance(vectors, dict) or not isinstance(records, list):
-            return None
-        decoded_vectors: dict[str, tuple[float, ...]] = {}
-        dimension = None
-        for key, vector in vectors.items():
-            if (
-                not isinstance(key, str)
-                or re.fullmatch(r"[0-9a-f]{64}", key) is None
-                or not isinstance(vector, list)
-                or not vector
-                or any(
-                    type(value) not in (float, int) or not isfinite(value)
-                    for value in vector
-                )
-            ):
+        for key, value in saved["vectors"].items():
+            if re.fullmatch(r"[0-9a-f]{64}", key) is None:
                 return None
-            if dimension is None:
-                dimension = len(vector)
-            if len(vector) != dimension:
-                return None
-            decoded_vectors[key] = tuple(float(v) for v in vector)
-        decoded_records: list[MemoryRecord] = []
-        for value in records:
-            if not isinstance(value, dict) or set(value) != {
-                "turn_uuid", "role", "text", "timestamp",
-                "fingerprint", "priority", "origins",
-            }:
-                return None
-            origins = tuple(MemoryOrigin(**item) for item in value["origins"])
-            record = MemoryRecord(**{**value, "origins": origins})
+            vectors[key] = _checked_vector(value, dimension)
+            dimension = len(value)
+        for value in saved["records"]:
+            # Missing and unknown fields raise TypeError or KeyError.
+            record = MemoryRecord(**{**value, "origins": tuple(
+                MemoryOrigin(**origin) for origin in value["origins"]
+            )})
             if (
                 record.role not in ("user", "assistant")
                 or not isinstance(record.text, str) or not record.text
                 or record.fingerprint != memory_fingerprint(
                     record.role, record.text
                 )
-                or record.fingerprint not in decoded_vectors
+                or record.fingerprint not in vectors
                 or record.priority not in (0, 1, 2)
             ):
                 return None
-            decoded_records.append(record)
-        index = MemoryIndex(
-            model_identity, tuple(decoded_records), decoded_vectors
-        )
-        # A validated stale index can supply vectors for unchanged content.
-        if (
-            saved["manifest"] != [list(item) for item in manifest]
-            or saved["policy_digest"] != policy_digest
-            or saved["feedback_revision"] != feedback_revision
-        ):
-            return index
-        return index
+            records.append(record)
     except (KeyError, TypeError, ValueError):
         return None
+    return MemoryIndex(model_identity, tuple(records), vectors)
 
 
 def synchronize_memory(
@@ -493,6 +598,7 @@ def synchronize_memory(
     embedding_session: object,
     *,
     model_identity: str,
+    messages: SavedMessages | None = None,
 ) -> MemoryIndex:
     """Synchronize the independent memory index with active conversations.
 
@@ -503,9 +609,14 @@ def synchronize_memory(
     config: ProjectType
         Validated effective project behavior.
     embedding_session: object
-        Already loaded embedding session with ``embed_documents``.
+        Already loaded embedding session with ``embed_documents``. It is
+        only called for texts without a saved vector.
     model_identity: str
         Verified current embedding-model identity.
+    messages: SavedMessages | None, optional
+        Messages that the caller keeps between calls, so that unchanged
+        conversations are not read again. Defaults to ``None``, which reads
+        every conversation if one of them changed.
 
     Returns
     -------
@@ -515,12 +626,17 @@ def synchronize_memory(
     Raises
     ------
     ValueError
-        If project state, policy or active conversation data is invalid.
+        If the feedback, an active conversation or a calculated vector is
+        invalid.
+    ConversationLockedError
+        If another writer owns the index file.
+    OSError
+        If a file cannot be read or written.
 
     Notes
     -----
-    Disabled memory returns immediately, without accessing the filesystem or
-    embedding model. The index does not automatically delete old checkpoints.
+    Disabled memory returns an empty index immediately, without accessing the
+    filesystem or embedding model. A saved index then stays as it is.
 
     """
 
@@ -531,111 +647,56 @@ def synchronize_memory(
     feedback = FeedbackStore(root).load()
     digest = _policy_digest(config)
     path = memory_index_path(root)
-    saved = read_memory_index(path)
-    previous = (
-        _decode(saved, model_identity, manifest, digest, feedback.revision)
-        if saved is not None else None
-    )
-    cache_key = (str(root), model_identity)
-    index_stat = path.stat() if path.is_file() else None
-    index_signature = (
-        (index_stat.st_size, index_stat.st_mtime_ns)
-        if index_stat is not None else (-1, -1)
-    )
-    if (
-        previous is not None
-        and _OBSERVED_MANIFESTS.get(cache_key) == (
-            manifest, digest, feedback.revision, index_signature
+
+    def observation() -> tuple[object, ...]:
+        """Describe everything that the index depends on, and its file."""
+
+        stat = path.stat() if path.is_file() else None
+        return manifest, digest, feedback.revision, (
+            None if stat is None else (stat.st_size, stat.st_mtime_ns)
         )
-    ):
-        _OBSERVED_MANIFESTS.move_to_end(cache_key)
+
+    saved = read_memory_index(path)
+    previous = None if saved is None else _decode(saved, model_identity)
+    key = (str(root), model_identity)
+    current = observation()
+    if previous is not None and _OBSERVED_MANIFESTS.get(key) == current:
         return previous
-    records = _read_records(root, manifest, config, feedback)
+    records = _read_records(root, manifest, config, feedback, messages)
     # Detailed traces share the conversation JSON. An unrelated progress
     # event may change its file stat without changing committed turns.
     # Avoid rewriting the index merely because diagnostic events changed.
     if (
         previous is not None
         and previous.records == records
-        and saved is not None
         and saved["policy_digest"] == digest
         and saved["feedback_revision"] == feedback.revision
     ):
-        _OBSERVED_MANIFESTS[cache_key] = (
-            manifest, digest, feedback.revision, index_signature
-        )
-        _OBSERVED_MANIFESTS.move_to_end(cache_key)
-        if len(_OBSERVED_MANIFESTS) > _MAX_OBSERVED_PROJECTS:
-            _OBSERVED_MANIFESTS.popitem(last=False)
+        _OBSERVED_MANIFESTS[key] = current
         return previous
-    _OBSERVED_MANIFESTS.pop(cache_key, None)
-    text_by_fingerprint = {
-        item.fingerprint: item.text for item in records
-    }
-    old_vectors = previous.vectors if previous is not None else {}
-    vectors = {
-        key: old_vectors[key] for key in text_by_fingerprint
-        if key in old_vectors
-    }
-    missing = sorted(set(text_by_fingerprint) - set(vectors))
+    texts = {item.fingerprint: item.text for item in records}
+    known = previous.vectors if previous is not None else {}
+    vectors = {item: known[item] for item in texts if item in known}
     dimension = len(next(iter(vectors.values()))) if vectors else None
-    for start in range(0, len(missing), _BATCH_SIZE):
-        batch = missing[start:start + _BATCH_SIZE]
-        prepared = [text_by_fingerprint[key] for key in batch]
+    missing = sorted(texts.keys() - vectors.keys())
+    for batch in batched(missing, _BATCH_SIZE):
         embedded = embedding_session.embed_documents(
-            prepared, purpose="documents"
+            [texts[item] for item in batch], purpose="documents"
         )
         if len(embedded) != len(batch):
             raise ValueError("Memory embedding count does not match input.")
-        for key, vector in zip(batch, embedded):
-            if (
-                not isinstance(vector, (list, tuple))
-                or not vector
-                or any(
-                    type(value) not in (float, int) or not isfinite(value)
-                    for value in vector
-                )
-            ):
-                raise ValueError("The computed memory embedding is invalid.")
-            if dimension is None:
-                dimension = len(vector)
-            if len(vector) != dimension:
-                raise ValueError("Memory embedding dimensions do not match.")
-            vectors[key] = tuple(float(value) for value in vector)
-    content = {
+        for item, vector in zip(batch, embedded):
+            vectors[item] = _checked_vector(vector, dimension)
+            dimension = len(vector)
+    write_memory_index(path, {
         "model_identity": model_identity,
-        "manifest": [list(item) for item in manifest],
+        "manifest": manifest,
         "policy_digest": digest,
         "feedback_revision": feedback.revision,
-        "records": [
-            {
-                "turn_uuid": item.turn_uuid,
-                "role": item.role,
-                "text": item.text,
-                "timestamp": item.timestamp,
-                "fingerprint": item.fingerprint,
-                "priority": item.priority,
-                "origins": [
-                    {
-                        "conversation_id": origin.conversation_id,
-                        "turn_number": origin.turn_number,
-                    }
-                    for origin in item.origins
-                ],
-            }
-            for item in records
-        ],
-        "vectors": {key: list(value) for key, value in vectors.items()},
-    }
-    write_memory_index(path, content)
-    written_stat = path.stat()
-    _OBSERVED_MANIFESTS[cache_key] = (
-        manifest, digest, feedback.revision,
-        (written_stat.st_size, written_stat.st_mtime_ns),
-    )
-    _OBSERVED_MANIFESTS.move_to_end(cache_key)
-    if len(_OBSERVED_MANIFESTS) > _MAX_OBSERVED_PROJECTS:
-        _OBSERVED_MANIFESTS.popitem(last=False)
+        "records": [asdict(item) for item in records],
+        "vectors": vectors,
+    })
+    _OBSERVED_MANIFESTS[key] = observation()
     return MemoryIndex(
         model_identity, records, vectors, changed=True,
         embedded_count=len(missing),

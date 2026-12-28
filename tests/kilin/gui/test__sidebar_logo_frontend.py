@@ -18,46 +18,123 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import (
+    PAGE_DOM,
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _WEB = _ROOT / "kilin/gui/web"
 
 
+class TestSidebarInThePage(PageFixture):
+
+    def test_logo_and_new_project_ask_before_they_leave(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+for (const id of ["home-logo", "new-project"]) {
+  setBusy(true);
+  assert.ok(at(id).disabled);
+  setBusy(false);
+  click(id);
+  assert.ok(at("leave-project").open);
+  click("leave-project-cancel");
+  assert.ok(!at("leave-project").open);
+}
+assert.deepEqual(asked("closeProject"), []);
+click("home-logo");
+click("leave-project-confirm");
+assert.equal(asked("closeProject").length, 1);
+assert.ok(shown("setup") && !at("leave-project").open);
+""")
+
+    def test_chats_are_sorted_renamed_and_moved(self) -> None:
+        self.page(r"""
+const chat = (id, name, day) => ({ conversation_id: id, name, empty: false,
+  updated_at_utc: `2026-01-0${day}T00:00:00Z` });
+send("opened", { ...E.opened, active_conversation_id: "a", conversations: [
+  chat("a", "Beta", 1), chat("b", "Gamma", 3), chat("c", "Alpha", 2)] });
+const chats = () => at("conversation-list").children;
+const names = () => chats().map((row) => text(row.children[0]));
+const choose = (words) => {
+  const items = sourceMenu.querySelectorAll("button");
+  click(items.find((item) => text(item).startsWith(words)));
+};
+assert.deepEqual(names(), ["Gamma", "Alpha", "Beta"]);
+click("sort-conversations");
+choose("Alphabetical");
+assert.deepEqual(names(), ["Alpha", "Beta", "Gamma"]);
+assert.ok(chats().every(({ draggable }) => !draggable));
+click("sort-conversations");
+choose("Manual");
+const before = names();
+const moved = {};
+const dataTransfer = { setData: (type, id) => { moved[type] = id; },
+  getData: (type) => moved[type] };
+chats()[2].dispatchEvent(new Event("dragstart", { dataTransfer }));
+chats()[0].dispatchEvent(new Event("drop", { dataTransfer }));
+assert.deepEqual(names(), [before[2], before[0], before[1]]);
+const item = chats()[0].children[0];
+item.dispatchEvent(new Event("contextmenu"));
+choose("Rename");
+const field = chats()[0].querySelector("input");
+field.value = "Delta";
+press(field, "Enter");
+assert.deepEqual(asked("renameConversation"),
+  [[item.dataset.conversationId, "Delta"]]);
+""")
+
+    def test_header_names_the_chat(self) -> None:
+        self.page(r"""
+send("opened", E.opened);
+for (const id of ["conversation-name", "topbar-chat-name"]) {
+  assert.equal(text(id), "Generated title");
+}
+assert.equal(text("topbar-turn-count"), "2 turns");
+// A chat without a question has no title yet.
+const [chat] = E.opened.conversations;
+send("conversation_opened", { ...E.opened, turns: [],
+  conversations: [{ ...chat, name: "Conversation 1", empty: true }] });
+assert.equal(shown("conversation-name"), false);
+assert.equal(text("topbar-chat-name"), "New chat");
+""")
+
+    def test_open_project_is_marked_until_it_is_left(self) -> None:
+        self.page(r"""
+const project = (name, path) => ({ name, project: path, type_id: "writing",
+  available: true });
+const projects = [project("Mine", E.opened.project),
+  project("Other", "/projects/Other")];
+const items = () => page.querySelectorAll(".project-item");
+const active = () => items().map((x) => x.classList.contains("active"));
+send("projects", { projects });
+asked("listSavedProjects");
+send("opened", E.opened);
+// The list is asked for again: the project may be a new one.
+assert.deepEqual(asked("listSavedProjects"), [[""]]);
+send("projects", { projects });
+assert.deepEqual(active(), [true, false]);
+setBusy(true);
+assert.ok(items().every(({ disabled }) => disabled));
+setBusy(false);
+click("new-project");
+click("leave-project-confirm");
+send("projects", { projects });
+assert.deepEqual(active(), [false, false]);
+""")
+
+
 class TestSidebarLogoFrontend(unittest.TestCase):
     """Go back to the start screen, or switch project, from the panel."""
 
-    def test_logo_tops_the_panel_and_replaces_new_project(self):
-        """First in the panel; the bottom New project button is gone."""
+    def test_logo_tops_the_panel(self):
 
         page = (_WEB / "index.html").read_text(encoding="utf-8")
         start = page.index('<aside id="conversations-panel"')
         panel = page[start : page.index("</aside>", start)]
         first = panel.index("<button")
         self.assertEqual(panel.index('<button id="home-logo"'), first)
-        self.assertNotIn("change-project", page)
-        self.assertIn('<dialog id="leave-project"', page)
-
-    def test_logo_and_new_project_ask_then_return_to_launch(self):
-        """Busy clicks are ignored; Close project returns to launch."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        start = source.index('for (const id of ["home-logo", "new-project"])')
-        click = source[start : source.index("});", start)]
-        self.assertIn("if (busy) return;", click)
-        self.assertIn('byId("leave-project").showModal();', click)
-        start = source.index('byId("leave-project-confirm").addEventListener')
-        confirm = source[start : source.index("});", start)]
-        self.assertIn("returnToLaunch();", confirm)
-        self.assertIn(
-            "bridge.closeProject();", _function(source, "returnToLaunch")
-        )
-        busy = _function(source, "setBusy")
-        self.assertIn('byId("home-logo").disabled = value;', busy)
-        self.assertIn('byId("new-project").disabled = value;', busy)
-        self.assertNotIn("change-project", source)
 
     def test_logo_is_the_qilin(self):
         """Project sidebar and launch both use the full unchanged qilin."""
@@ -120,10 +197,12 @@ class TestSidebarLogoFrontend(unittest.TestCase):
             page.index(marker)
             for marker in (
                 'id="home-logo"',
+                'id="sidebar-lists"',
                 'data-section="projects"',
                 'id="sort-projects"',
                 'id="new-project"',
                 '<nav id="project-list"',
+                'id="sidebar-divider"',
                 'data-section="conversations"',
                 'id="sort-conversations"',
                 'id="new-chat"',
@@ -143,29 +222,93 @@ class TestSidebarLogoFrontend(unittest.TestCase):
             ".sidebar-section.collapsed nav { display: none; }", styles
         )
 
-    def test_conversations_sort_rename_and_hover_delete(self):
-        """Sorted and draggable; right-click renames; × on hover only."""
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_names_are_edited_in_place(self):
+        """Enter or leaving the field saves another name, Escape does not."""
 
         source = (_WEB / "app.js").read_text(encoding="utf-8")
-        render = _function(source, "renderConversations")
-        self.assertIn("sidebarConversationOrder(", render)
-        self.assertIn("makeReorderable(row, id, ids", render)
-        self.assertIn(
-            '["Rename", () => renameInSidebar(row, button, item)]', render
-        )
-        styles = (_WEB / "styles.css").read_text(encoding="utf-8")
-        self.assertNotIn(
-            ":has(.conversation-item.active) .conversation-delete", styles
-        )
+        code = "".join(_function(source, name) for name in (
+            "editSidebarName", "renameProjectInSidebar", "renameInSidebar"))
+        script = r"""
+let busy = false, ready = true;
+const sent = [], list = new Node("nav"), button = new Node("button");
+const bridge = {
+  renameProject: (name) => sent.push(["project", name]),
+  renameConversation: (...values) => sent.push(values),
+};
+// Only what is in the page can be disabled.
+const setBusy = (on) => { busy = on; assert.equal(list.children[0], button); };
+const calls = [];
+for (const name of ["focus", "select"]) {
+  Node.prototype[name] = () => calls.push(name);
+}
+list.append(button);
+""" + code + r"""
+const edit = (rename, typed, end) => {
+  sent.length = calls.length = 0;
+  rename();
+  const [input] = list.children;
+  assert.equal(input.value, "First");
+  assert.equal(input.getAttribute("aria-label"), "Rename First");
+  assert.deepEqual(calls, ["focus", "select"]);
+  input.value = typed;
+  const event = { key: end, preventDefault() {} };
+  if (end !== "blur") input.handlers.keydown(event);
+  // A field that is taken out of the page also loses the focus.
+  if (end !== "a") input.handlers.blur();
+  assert.deepEqual(list.children, [end === "a" ? input : button]);
+  if (end === "a") input.replaceWith(button);
+  return sent;
+};
+const chat = () => renameInSidebar(
+  button, { conversation_id: "one", name: "First" });
+const project = () => renameProjectInSidebar(button, { name: "First" });
+assert.deepEqual(edit(chat, " Second ", "Enter"), [["one", "Second"]]);
+assert.deepEqual(edit(chat, "Second", "blur"), [["one", "Second"]]);
+for (const [typed, end] of [["Second", "Escape"], ["Second", "a"],
+  ["First", "Enter"], [" ", "Enter"]]) {
+  assert.deepEqual(edit(chat, typed, end), []);
+}
+assert.deepEqual(edit(project, "Second", "Enter"), [["project", "Second"]]);
+assert.equal(busy, true);
+assert.deepEqual(edit(project, "Second", "Enter"), []);
+assert.deepEqual(edit(chat, "Second", "Enter"), []);
+busy = false; ready = false;
+assert.deepEqual(edit(project, "Second", "Enter"), []);
+"""
+        result = run_node(PAGE_DOM + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_header_shows_only_the_chat(self):
-        """Only the chat, centred between the toggles; no project heading."""
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_title_in_the_header_is_saved_when_it_is_left(self):
+        """Enter ends the edit; an empty title is not sent."""
 
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        self.assertNotIn("OPEN PROJECT", page)
-        self.assertNotIn('id="project-name"', page)
-        self.assertIn('<h1 id="conversation-name"', page)
-        self.assertIn('<strong id="topbar-chat-name"></strong>', page)
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        start = source.index("function commitConversationName()")
+        end = source.index("function returnToLaunch()", start)
+        code = source[start:source.rindex("/**", start, end)]
+        script = r"""
+let busy = false, activeConversationId = "one";
+const sent = [], title = byId("conversation-name");
+const bridge = { renameConversation: (...values) => sent.push(values) };
+title.blur = () => title.handlers.blur();
+""" + code + r"""
+const press = (key) => title.handlers.keydown(
+  { key, target: title, preventDefault() {} });
+title.textContent = "  New title\n";
+press("a");
+assert.deepEqual(sent, []);
+press("Enter");
+assert.deepEqual(sent, [["one", "New title"]]);
+title.textContent = " "; press("Enter");
+title.textContent = "Later"; busy = true; press("Enter");
+busy = false; activeConversationId = null; press("Enter");
+assert.equal(sent.length, 1);
+"""
+        result = run_node(PAGE_DOM + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_header_centres_the_chat_between_the_toggles(self):
         styles = (_WEB / "styles.css").read_text(encoding="utf-8")
         self.assertIn(
             ".chat-open #open-models, .chat-open #connection "
@@ -177,37 +320,6 @@ class TestSidebarLogoFrontend(unittest.TestCase):
         self.assertIn("#toggle-workspace { margin-left: auto; }", styles)
         self.assertIn(
             ".chat-open .topbar-project { position: absolute;", styles
-        )
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        summary = _function(source, "updateChatSummary")
-        self.assertIn('byId("conversation-name").textContent', summary)
-        start = source.index('data.event === "opened"')
-        opened = source[start : source.index("} else if (data.event", start)]
-        self.assertNotIn("settingsAfterOpen", opened)
-        rename = _function(source, "renameProjectInSidebar")
-        self.assertIn("bridge.renameProject(name);", rename)
-
-    def test_projects_list_follows_the_open_project(self):
-        """Refreshed when a project opens; disabled while busy."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        start = source.index('data.event === "opened"')
-        opened = source[start : source.index("} else if (data.event", start)]
-        self.assertIn("openProjectPath = data.project;", opened)
-        # The chat order is kept per project, so set it before drawing.
-        self.assertLess(
-            opened.index("openProjectPath = data.project;"),
-            opened.index("renderConversations(data);"),
-        )
-        self.assertIn('bridge.listSavedProjects("");', opened)
-        start = source.index('data.event === "projects"')
-        listed = source[start : source.index("} else if (data.event", start)]
-        self.assertIn(
-            "renderSidebarProjects(savedProjects, openProjectPath);", listed
-        )
-        self.assertIn(".project-item", _function(source, "setBusy"))
-        self.assertIn(
-            'openProjectPath = "";', _function(source, "returnToLaunch")
         )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")

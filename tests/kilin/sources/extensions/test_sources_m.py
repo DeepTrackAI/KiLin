@@ -91,6 +91,79 @@ class TestMatlabExtraction(unittest.TestCase):
         self.assertEqual([unit.kind for unit in units], ["matlab_script"])
         self.assertEqual(units[0].text, text)
 
+    def test_comment_blocks_hold_no_declarations(self) -> None:
+        """Leave out classes and functions between "%{" and "%}"."""
+
+        block = "%{\nclassdef Old\n%{\nfunction inner\n%}\nfunction b\n%}\n"
+        code = "function a\n%{ one line\nend\n"
+        for text, expected in (
+            (block + code, [("matlab_script", "file"),
+                            ("matlab_function", "a")]),
+            # Without its end, a block goes on to the end of the file.
+            (block + "%{\n" + code, [("matlab_script", "file")]),
+            # An end without a beginning is one comment.
+            ("%}\n" + code, [("matlab_script", "file"),
+                             ("matlab_function", "a")]),
+        ):
+            with self.subTest(text=text):
+                units = sources_m.extract_source_units(
+                    SourceFile(Path("file.m"), text)
+                )
+                self.assertEqual(
+                    [(unit.kind, unit.symbol) for unit in units], expected,
+                )
+
+    def test_every_form_of_declaration_is_named(self) -> None:
+        """Name functions without inputs, and declarations of many lines."""
+
+        for declaration, name in (
+            ("function plot", "plot"),
+            ("function plot % r = other(x)", "plot"),
+            ("function r = plot", "plot"),
+            ("function [r, s] = plot", "plot"),
+            ("function[r,s]=plot(x)", "plot"),
+            ("function [] = plot(x)", "plot"),
+            ("function r = ... first = 1\n    plot(x)", "plot"),
+            ("function [r, ... first\n  s] = ...\n  plot(x)", "plot"),
+            ("function r = get.Power(obj)", "get.Power"),
+            ("function obj = set.Power(obj, value)", "set.Power"),
+            ("function r =", None),
+            ("function [r", None),
+        ):
+            text = f"{declaration}\n    other(1);\nend\n"
+            with self.subTest(declaration=declaration):
+                units = sources_m.extract_source_units(
+                    SourceFile(Path("file.m"), text)
+                )
+                self.assertEqual(
+                    [(unit.kind, unit.symbol) for unit in units],
+                    [("matlab_function", name)],
+                )
+
+    def test_only_a_class_has_blocks(self) -> None:
+        """Read the words for blocks as variables in other places."""
+
+        body = "events = load('x');\nproperties(1);\nmethods = {};\n"
+        function = f"function run\n{body}end\n"
+        units = sources_m.extract_source_units(
+            SourceFile(Path("run.m"), body + function)
+        )
+        self.assertEqual(
+            [(unit.kind, unit.text) for unit in units],
+            [("matlab_script", body), ("matlab_function", function)],
+        )
+        units = sources_m.extract_source_units(SourceFile(Path("A.m"), (
+            "classdef A\nproperties % kept\nx\nend\nmethods (Static, ...\n"
+            f"    Hidden)\n{function}end\n"
+            "Events\nend\nenumeration(a)\nend\nend\n"
+        )))
+        self.assertEqual(
+            [unit.kind for unit in units[0].children],
+            ["matlab_class_context", "matlab_properties_block",
+             "matlab_methods_block", "matlab_method", "matlab_events_block",
+             "matlab_enumeration_block"],
+        )
+
     def test_incomplete_function_declaration_keeps_source(self) -> None:
         """Retain a visible function marker without a parsed name."""
 

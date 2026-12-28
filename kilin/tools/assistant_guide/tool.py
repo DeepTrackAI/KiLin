@@ -8,9 +8,10 @@ project's own files and topics, and they change from one answer to the
 next. Every answer ends with how to add and remove files, and a question
 about files, such as "how to drag files", gets only what sources are and
 these steps. A project without sources is told how to add its files
-first, followed by the project type's fixed suggestions. The guide
-answer is deterministic, but its initial suggestion pool can require
-one router-model request. File-help questions never generate that pool.
+first, followed by the project type's fixed suggestions. No model writes
+the answer. Only the suggestions can need one request to the router model,
+when the project has none that are up to date; a question about files needs
+none. The seed of the turn decides which examples an answer shows.
 
 Key Features
 ------------
@@ -48,9 +49,6 @@ Module Structure
 
     Answer with one example question per kind of request.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> from kilin.tools.assistant_guide import parse_settings
@@ -63,9 +61,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-import random
-import re
-from typing import Final
+from random import Random
 
 from kilin.tools import (
     ToolContext,
@@ -74,71 +70,15 @@ from kilin.tools import (
     check_int,
     reject_unknown,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "GuideSettings",
     "parse_settings",
     "run",
 ]
-
-# With sources: the examples, then how to add more files.
-_WITH_SOURCES: Final[str] = (
-    "Here is what I can do with the files in this project, with one "
-    "example for each kind of request. Copy an example into the question "
-    "box and send it to try it:"
-)
-_CLOSING: Final[str] = (
-    "You can also ask your own question in your own words; I pick the "
-    "right kind of request for it."
-)
-_MORE_SOURCES: Final[str] = "To add more files:"
-# How to add and remove files; ends every answer.
-_FILE_STEPS: Final[tuple[str, ...]] = (
-    "1. Drag files or folders onto **sources** in the Workspace panel on "
-    "the right.",
-    "2. Or click **+** in the message box, choose **Attach file** or "
-    "**Attach folder**, and send your question.",
-    "",
-    "To remove a file, right-click it under **sources** and choose "
-    "**Delete**.",
-)
-# Without sources: the steps, then the project type's fixed suggestions.
-_NO_SOURCES: Final[str] = (
-    "This project has no sources yet, so I cannot answer from your files. "
-    "To add them:"
-)
-# Sources can exist even when no question template can be filled.
-_NO_EXAMPLES: Final[str] = (
-    "This project has sources, but no source-specific example questions "
-    "are available yet. You can still ask about the indexed files."
-)
-_WITHOUT_SOURCES: Final[str] = "Here are the kinds of things you can ask:"
-# A question about files, such as "How do I add my papers?": what sources
-# are and the steps only.
-_NO_SOURCES_YET: Final[str] = "This project has no sources yet."
-_ABOUT_SOURCES: Final[str] = (
-    "Sources are the files I read and answer from. When you add them, I "
-    "copy them into this project and index them so I can search them; "
-    "your original files are not changed. To add files:"
-)
-_NOW_ASK: Final[str] = (
-    'Once they are indexed, ask "What can you do for me?" to see example '
-    "questions about your own files."
-)
-# A question about files rather than about KíLín in general: it names an
-# action on files or the files themselves, such as "how to drag files".
-_FILE_ACTION: Final[re.Pattern[str]] = re.compile(
-    r"\b(add|adding|upload|uploading|import|attach|drag|drop|remove|delete"
-    r"|put|place)\b",
-    re.IGNORECASE,
-)
-_FILE_WORD: Final[re.Pattern[str]] = re.compile(
-    r"\b(files?|folders?|papers?|pdfs?|documents?|sources?)\b",
-    re.IGNORECASE,
-)
-# Varies the examples from one answer to the next.
-_RANDOM: Final[random.Random] = random.Random()
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,8 +138,9 @@ def run(
     request: ToolRequest
         The user's question; its wording does not change the answer.
     context: ToolContext
-        KíLín's services; ``context.suggestions`` gives the examples and
-        ``context.fixed_suggestions`` the fallback.
+        KíLín's services; ``context.suggestions`` gives the examples,
+        ``context.rng`` picks one for each kind of request, and
+        ``context.fixed_suggestions`` is the fallback.
 
     Returns
     -------
@@ -215,23 +156,26 @@ def run(
     suggestions = (
         list(context.suggestions()) if context.suggestions is not None else []
     )
-    examples = _one_per_intent(suggestions)[: settings.max_listed]
+    examples = _one_per_intent(suggestions, context.rng)
+    examples = examples[: settings.max_listed]
     if examples:
-        lines = [_WITH_SOURCES, ""]
+        lines = [_WORDS.WITH_SOURCES, ""]
         lines += [
             f"- **{_label(intent)}**: {question}"
             for intent, question in examples
         ]
-        lines += ["", _CLOSING, "", _MORE_SOURCES, "", *_FILE_STEPS]
+        lines += ["", _WORDS.CLOSING, "", _WORDS.REMEMBERS, "",
+                  _WORDS.MORE_SOURCES, "",
+                  *_WORDS.FILE_STEPS]
     else:
         lines = [
-            _NO_EXAMPLES if has_sources else _NO_SOURCES,
+            _WORDS.NO_EXAMPLES if has_sources else _WORDS.NO_SOURCES,
             "",
-            *_FILE_STEPS,
+            *_WORDS.FILE_STEPS,
         ]
         fixed = _other_requests(context.fixed_suggestions, request.question)
         if fixed:
-            lines += ["", _WITHOUT_SOURCES, ""]
+            lines += ["", _WORDS.WITHOUT_SOURCES, ""]
             lines += [f"- {text}" for text in fixed[: settings.max_listed]]
 
     summary: dict[str, object] = {
@@ -246,7 +190,9 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    context.done(f"Listed {len(examples)} examples", evidence_count=0)
+    context.done(
+        f"Listed {number_of(len(examples), 'example')}", evidence_count=0
+    )
     return ToolResult("\n".join(lines), (), summary)
 
 
@@ -266,7 +212,8 @@ def _about_files(question: str) -> bool:
 
     """
 
-    return bool(_FILE_ACTION.search(question) or _FILE_WORD.search(question))
+    return bool(_WORDS.FILE_ACTION.search(question)
+                or _WORDS.FILE_WORD.search(question))
 
 
 def _file_steps(context: ToolContext) -> ToolResult:
@@ -286,8 +233,8 @@ def _file_steps(context: ToolContext) -> ToolResult:
     """
 
     has_sources = _has_sources(context)
-    lines = [] if has_sources else [_NO_SOURCES_YET, ""]
-    lines += [_ABOUT_SOURCES, "", *_FILE_STEPS, "", _NOW_ASK]
+    lines = [] if has_sources else [_WORDS.NO_SOURCES_YET, ""]
+    lines += [_WORDS.ABOUT_SOURCES, "", *_WORDS.FILE_STEPS, "", _WORDS.NOW_ASK]
     summary: dict[str, object] = {
         "name": "assistant_guide",
         "examples": 0,
@@ -323,7 +270,9 @@ def _has_sources(context: ToolContext) -> bool:
     return bool(context.chunks) or bool(context.source_files())
 
 
-def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
+def _one_per_intent(
+    suggestions: Sequence[object], rng: Random
+) -> list[tuple[str, str]]:
     """Pick one question at random for each intent, in first-seen order.
 
     Parameters
@@ -331,6 +280,9 @@ def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
     suggestions: Sequence[object]
         Items with ``intent`` and ``question``, possibly several per
         intent.
+    rng: random.Random
+        The turn's generator, which varies the examples from one answer to
+        the next and repeats them with the same seed.
 
     Returns
     -------
@@ -343,7 +295,7 @@ def _one_per_intent(suggestions: Sequence[object]) -> list[tuple[str, str]]:
     for item in suggestions:
         by_intent.setdefault(item.intent, []).append(item.question)
     return [
-        (intent, _RANDOM.choice(questions))
+        (intent, rng.choice(questions))
         for intent, questions in by_intent.items()
     ]
 

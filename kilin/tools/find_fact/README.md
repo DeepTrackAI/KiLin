@@ -1,72 +1,92 @@
-# find_fact
+# `find_fact`
 
-This package owns the `find_fact` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Finds a fact, or a complete list, in one paper or in all: "What sample size
+does that paper use?", "Which model does each paper use?", "Give a full list of
+the datasets in that paper". A search ranks a few passages, and the one with
+the fact may not be among them. This tool can read every passage instead.
 
-Fact searches bind the accepted source generation before ranking or
-reading. Paper-oriented wording selects independent current document anchors;
-physical lookup includes selected dependents, retained versions and
-bibliographies. No related-file expansion is implicit. Named ineligible
-operands do not widen the search, and selected files without indexed text
-are reported as coverage omissions.
+## How it works
 
-## Defaults
+1. The files are chosen:
+   [which files a search reads](../../../docs/tool_packages.md#which-files-a-search-reads).
+   Files that are linked to these documents by a relation in
+   `RELATED_EVIDENCE`, such as supplements, are read after them, whether or not
+   the question mentions them. Only direct links count, and a bibliography is
+   never read as a linked file. A question that names a linked file itself,
+   such as a supplement, reads only the files that it names.
+2. Reading everything takes time, so by default the user always chooses first:
+   read everything, a quick answer, or cancel. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The plan for named documents lists the linked files.
+3. **Everything:** each file is read in parts. For each part, the model writes
+   notes that cite the numbers of its passages, and answers from all notes, one
+   document at a time. It is told which files are linked to which document, and
+   to give their facts in the answer for that document.
+4. **Quick, with exact terms in the question:** notes are taken only on the
+   passages with these terms. A document can word a term differently: "37 ms
+   exposure" for "exposure time". If some of the terms have no match, the
+   passages ranked closest to them are read too, in turns, up to one page of
+   results (the project's `retrieval_count`), and the plan says so. Names of
+   documents and phrases such as "linked supplementary evidence" are not
+   searched for.
+5. **Quick, without exact terms or without a match:** the model answers from
+   the best-ranked passages. Before that, it is asked whether these passages
+   answer the question. If it clearly says no, the next page of results is
+   added, up to `EXTRA_SEARCHES` times.
 
-### `SETTINGS`
+All passages have one numbering across the files, so a citation is never
+ambiguous. Only cited passages are kept as evidence. A phrase in quotes that is
+cited to the wrong passage gets the number of the passage that contains it.
+Citations to passages that do not exist are counted in the result. If the
+answer has no citation but names one, such as "Citation: 10", the number is
+[put in brackets](../../../docs/answering_pipeline.md#citations-written-as-words).
+Notes that cite
+[a page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes)
+or
+[the passage next to the right one](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one)
+are corrected.
 
-- `PART_TOKENS` (default `6000`): Estimated tokens of passages per reading part (1000-16000). Allowed range: 1000–16000.
-- `MAX_MODEL_CALLS` (default `200`): Most reading parts (1-500). Allowed range: 1–500.
-- `CONFIRMATION` (default `"always"`): When to ask before reading; ``always`` by default, because the user chooses between a thorough and a quick answer. Allowed values: always, when_large, never.
-- `LARGE_BATCHES` (default `0`): With ``when_large``, plans with more parts than this ask first. Allowed range: 0–100.
-- `EXTRA_SEARCHES` (default `1`): Maximum extra ranked pages in a quick answer when the answering model clearly says the first selection is insufficient; `0` disables checking. Range: 0–5.
-- `MAX_CHECK_CHARACTERS` (default `12000`): Maximum characters in a complete evidence-check prompt. Oversized checks are skipped without dropping the passages. Range: 128–100000.
+The final answer follows the
+[instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools);
+notes, terms and the check of the passages do not.
 
-### `ESTIMATES`
+A part whose notes reach the output limit is read again
+[in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+A part that still fails is left out, and a document without any completed part
+is not said to have no facts. The model is told that parts are missing, the
+answer names them, and the result is
+[partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
+Without any usable note there is no final answer. Selected files without
+searchable text are named as well.
 
-- `ANSWER_REPLY_TOKENS` (default `512`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
-- `NOTE_REPLY_TOKENS` (default `256`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
+## Settings
 
-- `PROMPT_TOKENS_PER_SECOND` (default `700.0`): Estimated prompt-processing throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `REPLY_TOKENS_PER_SECOND` (default `25.0`): Estimated model generation throughput, tokens per second; planning only. Allowed range: 0.001–1000000000.0.
-- `NOTES_PROMPT_TOKENS` (default `300`): Notes prompt tokens used by this tool during execution. Allowed range: 0–100000.
-- `CALL_SECONDS` (default `1.0`): Fixed per-call overhead, seconds, for planning estimates. Allowed range: 0–1000000000.0.
-- `QUICK_ANSWER_SECONDS` (default `2.0`): Quick answer seconds used by this tool during execution. Allowed range: 0–1000000000.0.
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `PART_TOKENS` | 6000 | 1000–16000 | Estimated tokens of a part. |
+| `MAX_MODEL_CALLS` | 200 | 1–500 | Most parts. Later parts are not read, and the answer says so. |
+| `CONFIRMATION` | `always` | `always`, `when_large`, `never` | When to ask first. `always`, because the user chooses between a thorough and a quick answer. |
+| `LARGE_BATCHES` | 0 | 0–100 | With `when_large`, plans with more parts than this ask first. |
+| `EXTRA_SEARCHES` | 1 | 0–5 | Most further pages of results for a quick answer without exact terms. 0 turns the question to the model off. |
+| `MAX_CHECK_CHARACTERS` | 12000 | 128–100000 | Longest prompt of that question. With a longer one it is not asked, and the passages stay as they are. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too. The project types `literature` and `reviewing` have `supplement_to` and `attached_to`, `code` has `attached_to`. |
 
-## Model completion
+## Internal values
 
-Model calls must finish with usable final text. A token-limit stop, unfinished
-thinking block or missing final answer makes the operation incomplete; it is
-not a zero-match result. The coordinator saves an explicit failure notice
-and completion metadata without adding retries. Internal parsers never
-receive thinking text.
+Only the tool uses these values; a project cannot change them.
 
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `ESTIMATES.NOTES_PROMPT_TOKENS` | 300 | 0–100000 | Expected tokens of the instructions in each call. |
+| `ESTIMATES.QUICK_ANSWER_SECONDS` | 2 | 0–1000000000 | Expected time of a quick answer without notes. |
+| `ESTIMATES.NOTE_REPLY_TOKENS` | 256 | 1–131072 | Expected tokens of the notes on a part. |
+| `ESTIMATES.ANSWER_REPLY_TOKENS` | 512 | 1–131072 | Expected tokens of the final answer. |
+| `MODEL_CALLS.THINKING` | `inherit` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy) before it writes notes. The final answer follows the chat. |
 
-## Generation settings
-
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
-
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"inherit"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-Independent reading parts continue after incomplete model results. A wholly
-failed document is omitted from the synthesis notes, never labelled as having
-no facts. Valid notes from other parts remain usable with an explicit coverage
-warning. Partial results identify failed parts and exclude their passages from
-result evidence. With no usable notes the dependent answer is not generated.
-Only the shared internal-call adapter owns the one nonthinking retry.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

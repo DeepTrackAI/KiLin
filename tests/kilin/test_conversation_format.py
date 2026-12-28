@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 import unittest
-from unittest.mock import patch
 
 from kilin import conversation_format as fmt
 
@@ -40,7 +39,6 @@ class TestConversationFormatConstants(unittest.TestCase):
         self.assertEqual(set(fmt.__all__), expected)
         for name in expected:
             self.assertTrue(hasattr(fmt, name))
-        self.assertFalse(hasattr(fmt, "LEGACY_CONVERSATION_KEY"))
 
     def test_session_identifiers_are_stable(self) -> None:
         self.assertEqual(fmt.CONVERSATION_SESSION_KEY, "05_conversations")
@@ -159,25 +157,6 @@ class TestConversationState(unittest.TestCase):
                         {"sessions": invalid}, create=create
                     )
 
-    def test_reject_top_level_legacy_field_even_if_current_exists(
-        self,
-    ) -> None:
-        for old_state in ({"checkpoint_id": "old"}, None, [], "text"):
-            for create in (False, True):
-                with self.subTest(old_state=old_state, create=create):
-                    payload = {"conversation": old_state, "sessions": {
-                        fmt.CONVERSATION_SESSION_KEY:
-                            fmt.new_conversation_session({"turns": []}),
-                    }}
-                    self._assert_invalid_unchanged(payload, create=create)
-
-    def test_reject_nested_legacy_trace_sessions(self) -> None:
-        for create in (False, True):
-            payload = {"sessions": {
-                fmt.CONVERSATION_SESSION_KEY: fmt.new_conversation_session(),
-            }, "trace": {"sessions": {"old": {"title": "Old"}}}}
-            self._assert_invalid_unchanged(payload, create=create)
-
     def test_reject_missing_or_malformed_canonical_session(self) -> None:
         invalid = (
             None,
@@ -201,14 +180,6 @@ class TestConversationState(unittest.TestCase):
                     self._assert_invalid_unchanged({"sessions": {
                         fmt.CONVERSATION_SESSION_KEY: value,
                     }}, create=create)
-
-    def test_reject_grouped_legacy_field_in_reserved_session(self) -> None:
-        for create in (False, True):
-            session = fmt.new_conversation_session()
-            session["conversation"] = {"turns": [1]}
-            self._assert_invalid_unchanged({"sessions": {
-                fmt.CONVERSATION_SESSION_KEY: session,
-            }}, create=create)
 
     def test_reject_noncanonical_conversation_key(self) -> None:
         for create in (False, True):
@@ -234,22 +205,6 @@ class TestConversationState(unittest.TestCase):
             fmt.CONVERSATION_SESSION_KEY: fmt.new_conversation_session(),
         }}
         self.assertEqual(fmt.conversation_state(payload), {})
-
-    def test_reject_obsolete_chat_messages_in_resume_state(self) -> None:
-        for create in (False, True):
-            session = fmt.new_conversation_session({
-                "turns": [], "chat_messages": [{"role": "user"}],
-            })
-            payload = {"sessions": {fmt.CONVERSATION_SESSION_KEY: session}}
-            self._assert_invalid_unchanged(payload, create=create)
-
-    def test_reject_bad_new_session_without_mutating_payload(self) -> None:
-        with patch.object(
-            fmt, "new_conversation_session",
-            return_value={"resume_state": []},
-        ):
-            self._assert_invalid_unchanged({"trace_id": "retained"},
-                                           create=True)
 
     def test_conflicting_reserved_key_preserves_other_sessions(self) -> None:
         runtime = {"category": "runtime", "operations": {"saved": 1}}

@@ -21,6 +21,7 @@ matrix, how to inspect changes, and what maintainers should verify.
 ```text
 kilin/                # Python core and optional gui/ package
     project_types/     # Validated distribution project type definitions
+    languages/         # Words that are recognized, and texts, by language
     sources/           # Format-specific text readers/extractors
     retrievals/        # Search, graph, index persistence
     tools/             # Distribution tool descriptors and resources
@@ -41,12 +42,16 @@ _si_article_/          # Paper work, benchmarks and source corpora
 sandbox/               # Local development workspaces; export empty
 ```
 
-The repository includes 21 numbered tutorial notebooks. They introduce
+The numbered notebooks in `tutorials/` introduce
 installation, model cache, generation, repository scanning, extraction,
 embeddings, semantic/lexical/code retrieval, indexes, routing, RAG sessions,
 trace logging, project types, source organization, conversation memory,
 custom tools, an end-to-end research assistant capstone, and LLM-assisted
 plugin development.
+Their first cell calls `prepare_notebook()` from `setup/notebook.py`, which adds
+missing packages to the checkout's `.venv` with `uv sync --inexact` and the
+backend of this computer. It removes nothing, such as the desktop app or a second
+backend that was added by hand.
 Notebook examples are not a substitute for production API tests and must
 not rely on changes to hidden
 per-user files. `assets/clean_repository.ipynb` supports a controlled clean
@@ -73,6 +78,8 @@ production timing hooks.
 - Package defaults are validated and read-only. A tool owns its `defaults.json`
   and README; shared tool internals are private and not cross-imported from
   sibling tool packages.
+- Words that KíLín recognizes and texts that it writes without a model stand in
+  [language files](languages.md), not between the code.
 - A source reader returns provenance-bearing records rather than running
   user code. Retrieval indexes must be checked against source/model identity.
 - Conversation-file ownership and atomic writes are explicit; do not bypass
@@ -95,7 +102,9 @@ rationale, preconditions or constraints rather than restating an assignment.
 
 Python source follows a strict **79-character** line limit, with the
 repository's normal Pylint suppression header retained in test files where
-needed. Public exports should follow each module's `__all__` convention.
+needed. No tool formats the code: an editor should not do it when a file is
+saved. Ruff finds longer lines, and names that are unused or not defined.
+Public exports should follow each module's `__all__` convention.
 `private` (`_`-prefixed) modules and names are not made public by describing
 them here. The authoritative workflow includes baseline comparison,
 preservation of tests and review of design changes **one at a time**.
@@ -194,34 +203,46 @@ and the README synchronization test detects stale content. Review
 and commit any locally regenerated README with its source changes.
 Keep new tests discoverable by **both** runners. Its naming convention is
 `test_<module>.py` for a module, `test_<module>__<aspect>.py` for a focused
-aspect, and `test__<topic>.py` for a cross-module concern. Tests under
-`tests/kilin/gui/`, `tests/kilin/retrievals/`,
-`tests/kilin/sources/` and `tests/kilin/tools/` mirror the package.
+aspect, and `test__<topic>.py` for a cross-module concern. Tests of the scripts
+of the interface's page are named `test__<topic>_frontend.py`. The folders of
+`tests/kilin/` mirror those of the package: `conversation_memory/`, `gui/`,
+`languages/`, `llm/`, `plugins/`, `retrievals/`, `sources/`,
+`system_testing/` and `tools/`.
 
 Preserve a private production module's leading underscore: `_matching.py`
 is covered by `test__matching.py`. Prefer private, non-discovered support
 modules for shared fixtures rather than importing another test module.
 For example, `tests/kilin/_project_type_support.py` supplies independent
-project-type definitions to the loader and cross-module contract tests.
+project-type definitions to the loader and cross-module contract tests,
+`tests/kilin/_project_support.py` makes projects,
+`tests/kilin/_workspace_support.py` a workspace with sources, and
+`tests/kilin/_conversation_store_support.py` a store of chats.
+`tests/kilin/_conversation_support.py` writes saved chats,
+`tests/kilin/_llm_fakes.py` has models without weights, and
+`tests/kilin/gui/_window_support.py` has the desktop window without a Qt
+application.
 
-Shared test adapters belong in private, non-discovered support modules.
-`tests/kilin/gui/_frontend_support.py` owns the existing top-level
-JavaScript function extraction and isolated Node subprocess invocation;
-individual GUI tests still check their own event/DOM behavior. The
-extractor intentionally uses the existing source terminator, not a full
-JavaScript parser. Prefer ``extract_function()`` to repeated manual
-function slicing. ``run_node()`` accepts optional ``args`` appended
-after Node's ``-e`` script (``process.argv[1:]``), plus a timeout and
-environment overrides. Tests retain their own Node-availability skip
-gates and assertions. Prefer behavioral tests over additional
-source-text checks when a future frontend refactor is considered.
-`tests/kilin/tools/_contract_support.py` owns common tool registry and
-packaged-default assertions; each package retains its own tests for
-invalid settings and tool-specific behavior.
+Two support modules run the scripts of the interface in Node.js, without Qt
+and without a browser:
+
+- `tests/kilin/gui/_page_support.py` runs the whole page. The engine sends its
+  events, the user clicks and types, and the test checks what the page shows
+  and what it asks the engine for. Use it when several functions work
+  together. The events are those of the real engine.
+- `tests/kilin/gui/_frontend_support.py` runs single functions.
+  ``extract_function()`` takes one from the source, up to the next line that
+  is only ``}``, and ``run_node()`` runs a script, with optional ``args``
+  (``process.argv[1:]``), a timeout and environment overrides.
+
+`tests/kilin/tools/` has the tests of what all tools have in common, such as
+the registration and the packaged defaults, and
+`tests/kilin/tools/_shared/_support.py` small sources and contexts for them.
+Each package retains its own tests for invalid settings and tool-specific
+behavior.
 
 The large RAG coordinator tests are organized by contract:
 `test_rag.py` retains records, evidence, and coordinator helpers;
-`test_rag__retrieval.py`, `test_rag__answering.py`,
+`test_rag__index.py`, `test_rag__retrieval.py`, `test_rag__answering.py`,
 `test_rag__conversation.py`, and `test_rag__trace.py` exercise focused
 subsystems. The private `tests/kilin/_rag_support.py` holds deterministic
 session, evidence, intent, and model-patching fixtures used by those tests
@@ -234,12 +255,10 @@ also applies to fixtures imported by subprocess scripts. The architectural
 check in `tests/test__test_runner.py` rejects direct imports of discoverable
 test modules, including package-style and relative imports.
 
-Frontend behavior checks should run the actual JavaScript function or
-handler with a minimal Node-based Qt/DOM substitute when practical. Source
-text checks remain appropriate for structural contracts, such as event
-registration, but should not stand in for observable behavior. Neither
-isolated Node tests nor mocked engine tests replace the optional native
-WebEngine smoke test.
+Tests of the page run its functions. Looking for words in a script does not
+show that it works; such checks are for the layout and for the links between
+files. Neither isolated Node tests nor mocked engine tests replace the
+optional native WebEngine smoke test.
 
 Unit tests should use isolated temporary files, deterministic fake models
 and controlled clocks where appropriate. Never require model downloads for
@@ -312,16 +331,16 @@ five branch/PR workflows and a tag-triggered release workflow under
 
 | Workflow | Validation | Required checks |
 | --- | --- | --- |
-| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF tests; all on Ubuntu, macOS and Windows |
+| `tests.yml` | Core tests, newer Python compatibility checks, isolated Qt/PDF tests, offline OCR, Ruff | Python 3.12, 3.13 and 3.14 core tests; Python 3.12 Qt/PDF and OCR tests; all on Ubuntu, macOS and Windows; Ruff on Ubuntu |
 | `package.yml` | Wheel/sdist, installed package and PyPI description verification | Ubuntu / Python 3.12 |
 | `docs.yml` | Documentation contracts and generated PyPI README freshness | Ubuntu / Python 3.12 |
 | `macos_app.yml` | Real Apple Silicon .app/.dmg build, signature, mounted-image inspection and installer regression tests | macOS / Python 3.12, ad-hoc signing |
 | `windows_app.yml` | Real Inno Setup build, silent install, isolated runtime and shortcut checks, failed reinstall recovery, uninstall | Windows x64, unsigned installer smoke |
 | `native_release.yml` | Version-tag validation, both reusable native smoke workflows, asset and checksum publication | Matching `v*` tag; both native jobs must succeed |
 
-All twelve jobs in `tests.yml` are required for the workflow to succeed.
+All jobs in `tests.yml` are required for the workflow to succeed.
 Core tests on Python 3.12, 3.13 and 3.14 and the dedicated Python 3.12
-Qt/PDF checks run on Ubuntu, macOS and Windows. Installation or test
+Qt/PDF and OCR checks run on Ubuntu, macOS and Windows. Installation or test
 failures on any of these configurations fail the workflow. This CI policy
 does not by itself establish full Windows support for all runtime backends
 and user workflows; Windows x64 setup support remains experimental.
@@ -360,8 +379,10 @@ lock file for the new range. Do not conceal incompatibilities through
 unconditional skips or unreviewed dependency upgrades.
 
 The Qt job installs the `gui` extra together with the locked test group
-on Python 3.12 and executes the PDF adapter and GUI protocol tests in
-distinct processes. The optional native
+on Python 3.12 and executes the tests of the PDF adapter, and those of the
+window and its bridge, in distinct processes. In the other jobs these tests
+are skipped, so a new test that needs PySide6 has to be named in the Qt job.
+The optional native
 WebEngine smoke test stays opt-in; CI does not create a browser session or
 download language-model weights. `HF_HUB_OFFLINE=1` prevents unintended
 Hub access during core and GUI tests.
@@ -388,6 +409,12 @@ uv run --no-sync python -m pytest -q
 uv run --no-sync python -m tests
 python -m unittest tests.setup.test__documentation_assets -v
 uv build
+```
+
+The core job on Ubuntu ends with Ruff, in the version of the group `lint`:
+
+```sh
+uv run --locked --only-group lint ruff check kilin setup tests
 ```
 
 The CI service provides the macOS and Windows environments; a local Linux
@@ -428,8 +455,8 @@ console.
 
 ### Public prerelease sequence
 
-The published betas are `0.1.0b1`, `0.1.0b2` and `0.1.0b3`, to be followed
-by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
+The published betas are `0.1.0b1`, `0.1.0b2`, `0.1.0b3` and `0.1.0b4`, to
+be followed by `0.1.0rc1` and stable `0.1.0`. Use matching immutable Git tags. If further
 beta or RC iterations are needed, increment their sequence numbers. Do
 not upload `0.1.0` to PyPI until it is the intended stable release.
 Public prereleases remain subject to the security and platform limits in
@@ -454,7 +481,7 @@ generated PyPI description and all tag-pinned documentation URLs.
    The generated description points to `v<version>`, not to `main` or
    `develop`. Review its tag-pinned images and links, and confirm the
    current artwork's redistribution rights before publication.
-2. Run both complete test suites on Python 3.12, the formatting checks,
+2. Run both complete test suites on Python 3.12, Ruff, the
    documentation checks, and the package/installation CI workflows.
    Check `kilin --version`, `kilin --versions --json`, and the desktop
    Versions section against the release manifest. Check that the generated

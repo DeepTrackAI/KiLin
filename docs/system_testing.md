@@ -16,6 +16,30 @@ See [trace architecture](trace_architecture.md) for the recording format and
 [conversation ownership](conversation_ownership.md) for checkpoint and archive
 semantics.
 
+## From the recipe to the transcript
+
+![A recipe is recorded once and gives a reference. After a change, the recorded steps are replayed and give a second project. Both are compared and checked without a model, and a transcript shows their answers side by side.](figures/system-test-run.svg)
+
+*Figure: A system test repeats the same steps before and after a change, and shows what is different in the answers.*
+
+1. **Record once.** A recipe says what a user does in the app: open files, ask
+   questions, begin another chat. The first run does this with the engine of the
+   app and the real models. The result is the reference, a project with every
+   step, answer and seed. It stays the same until the recipe changes.
+2. **Replay after a change** of KíLín, of a model or of a setting. A run does the
+   recorded steps once more, with the same seeds and choices, and this gives a
+   second project.
+3. **Compare and read.** Without a model, KíLín compares both projects step by
+   step and tells where they began to differ. If a [`suite.py`](#what-must-hold)
+   says what must hold whatever a model writes, this is checked in both. The
+   [transcript](#transcripts) shows the answers side by side.
+   [Comments](#reviewers-comments) of those who read it are kept apart from the
+   recordings, and appear in it.
+
+[A test suite of your own](#a-test-suite-of-your-own) shows how to do this for
+your documents. The sections before it describe each part: what a reference has
+to be, how it is validated, replayed and compared, and what the numbers mean.
+
 ## Preparing an original reference workspace
 
 - Create a **new** project with ordinary tracing enabled throughout. Use the
@@ -29,9 +53,12 @@ semantics.
 - Add sources through normal project operations, including selected folder
   subsets and additive synchronization. Do not remove, replace, rename or
   manually edit managed sources. Retain all managed copies.
-- Ask questions, respond to choices and plans, and use normal conversation
-  creation, selection, branching, renaming, deletion, reset, feedback,
-  exclusion, memory synchronization and source-card regeneration commands.
+- Ask questions, regenerate the last answer, respond to choices and plans, and
+  use normal conversation creation, selection, branching, renaming, deletion,
+  reset, feedback, exclusion, memory synchronization and source-card
+  regeneration commands. Chats can be kept out of the project overview and
+  taken back in, and everything that KíLín is asked to remember can be changed
+  with its buttons.
 - Do not manually alter templates, generated outputs, profile files, traces,
   indexes, or saved feedback. Avoid cancelled or interrupted operations and
   concurrent writers. A committed incomplete model result is a valid recorded
@@ -43,9 +70,9 @@ semantics.
 - Keep the original workspace unchanged. Replay requires a separate sibling
   workspace path that does not yet exist.
 
-GUI appearance and view-only actions are not replay inputs. Older recordings
-or direct core-only sessions that do not contain the required command and
-creation metadata are not complete reference experiments. No migration of
+GUI appearance and view-only actions are not replay inputs. A recording
+without the required commands and creation metadata, such as that of a direct
+core-only session, is not a complete reference experiment. No migration of
 traces or inference of missing commands is attempted. Regenerate references
 that lack the current recording protocol.
 
@@ -125,16 +152,31 @@ it remains a blocking reference issue but its durable effect is not erased
 from the candidate history. Feedback mutations are checked against their
 recorded revisions and final authoritative state.
 
+[What KíLín remembers](answering_pipeline.md#what-is-remembered) is followed from
+step to step: the messages that asked for it, and every click that changed it.
+The saved file must be the result, word for word.
+
 Recorded explicit settings are interpreted using the original displayed
 values or submitted request, not the current package defaults. Saved profile
 settings and behavior revisions are checked against historical configuration
-records. For recordings predating PDF OCR, the additional effective
-`ocr_mode` field is excluded from the final profile comparison only when
-it was absent from both the historical profile and the saved INI and the
-reader supplies the fixed `auto` fallback. An explicitly saved OCR policy
-must agree with the recorded profile. No historical configuration is
-rewritten; new replays use the current creation defaults and report
-configuration differences normally.
+records. No historical configuration is rewritten; new replays use the current
+creation defaults and report configuration differences normally.
+
+The [seed](model_management.md#seeds-of-projects-and-turns) recorded with every
+question must be the one that was saved with its answer, and every conversation
+must have the number that it was created with.
+
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) is a
+command of its own, `regenerate`, with everything that a question has. Its
+request, the core turn and the saved turn must name the same replaced answer.
+This has to be the last one of the conversation, to the same question. The marks
+of the question must have moved to the new turn. A refused attempt, or marks that
+could not be copied, make the recording unsuitable as a reference. Recordings
+without regenerated answers stay valid as they are.
+
+A question [about the chat](answering_pipeline.md#questions-about-the-chat) can be
+asked for the documents instead (`Recorder.ask(..., from_documents=True)`). Its
+request, the core turn and the saved turn must agree on this.
 
 A `save_llm_settings` operation is reconstructed from the existing
 `project.llm_settings.changed` event after an atomic replacement of one
@@ -160,6 +202,25 @@ successful model history by the ordinary answering pipeline.
 
 Python, platform and installed-package differences are reported as warnings;
 no model availability or inference-quality check is performed.
+
+### Manual source mutations
+
+A prepared session detects changes made directly to its managed sources
+on open and before a question. Content or semantic changes detected through
+automatic synchronization emit the project event
+`source.synchronization.external`, with its reason, available previous and
+new content/semantic identities, and index delta. Turn parameters include
+`source_index_generation`. Index and lifecycle failures remain separately
+diagnosed. A hash-equal metadata touch does not create an external-change
+event or change the index generation.
+
+The strict replay validator reports `source.history.external` when these
+events are present. It cannot reconstruct arbitrary manually replaced or
+deleted historical bytes from the final source tree. It does not interpret
+a manual change as a recorded import or invent historical contents. Ordinary
+recorded additive imports and unchanged questions keep their existing replay
+policy. Preserve an independent source snapshot if exact historical
+reproduction is necessary.
 
 ## Replaying a reference
 
@@ -206,7 +267,9 @@ for difference in result.differences:
 `replay()` validates again before any execution. An optional `destination`
 argument selects another absent sibling directory. By default the suffix
 `_original` is replaced with `_replay`, or `_replay` is appended. Existing
-paths, including empty directories and symbolic links, are refused. Move or
+paths, including empty directories, symbolic links and junctions, are
+refused. Trace and artifact readers also reject nonportable or escaping
+managed child paths and do not descend into linked directories. Move or
 remove an earlier replay yourself before running another. The package never
 automatically replaces or deletes a workspace.
 
@@ -223,21 +286,34 @@ comparison = experiment.compare()
 
 The default interaction policy remains `"strict"`. Diagnostic mode explicitly
 authorizes Continue for unmatched model plans and records unconsumed
-historical responses. An intervention abandons the remaining recorded
-responses for that question; these are never reused for another prompt.
-Unexpected network plans, unmatched option questions, protocol errors,
+historical responses. If the user chose the quick answer in the recorded plan
+of the same tool, it chooses the quick answer again: the plan's scope or
+wording changed, not the user's choice. An intervention abandons the remaining
+recorded responses for that question; these are never reused for another prompt.
+
+Diagnostic mode also selects a recorded option whose label changed only in
+its trailing parenthesized annotation, such as a document's reason:
+`tiunn26braph2.pdf (best match for the question)` is selected as
+`tiunn26braph2.pdf (in this project)` when that is the one live option with
+the name `tiunn26braph2.pdf`. Only the last trailing group is dropped, so
+`Smith (2020).pdf` and `Smith (2021).pdf` remain different names. The
+selection is recorded as an intervention with both labels. The user's
+decision is unchanged, so the question's remaining recorded responses are
+kept. Strict replay still requires the exact label.
+
+Unexpected network plans, other unmatched option questions, protocol errors,
 source/state mismatches and invalid recordings still stop execution.
 No turn is skipped or fabricated; all existing turn-identity and lifecycle
 checks remain mandatory. A failed replay is retained as before.
 
 A managed replay receipt records the mode, original sequence, abandoned
-proposals and decisions, live prompt, synthetic response and reason for
+proposals and decisions (for a renamed option, the consumed proposal and
+decision), live prompt, synthetic response and reason for
 each intervention. Comparison relaxes semantic-response matching only at
 those question sequences and only when both recording prefixes exactly
 match the verified diagnostic receipt. A fully aligned diagnostic
 comparison has status `diagnostic`, not `complete`; it cannot certify strict
-release acceptance. Older receipts retain strict comparison behavior.
-Use a fresh strict replay for release verification.
+release acceptance. Use a fresh strict replay for release verification.
 
 ### Semantic source organization
 
@@ -268,16 +344,15 @@ a command that no longer succeeds stops replay and retains the partial
 workspace. Initialization of an already initialized manifest is replayable as
 a no-op; external deletion of metadata is not a supported replay input.
 Physical source history is still additive: replacement, detachment and removal
-remain unsupported, and arbitrary source-root relocation is not replayed.
+remain unsupported.
 
 Comparison reports include semantic snapshots and bound source-view scope,
 policy, group membership and coverage observations, including at questions.
 Changed inherited policies, discovery results and physical index generation
 are reported as differences rather than silently normalized. Preview tokens,
 command IDs and relocated project paths are not semantic inputs. Unavailable
-observations from older recordings are not treated as equal. The first
-observed divergence may be a semantic observation; this is not a causal
-claim.
+observations are not treated as equal. The first observed divergence may be a
+semantic observation; this is not a causal claim.
 
 ### Execution and settings
 
@@ -318,10 +393,29 @@ reported difference. A source command with no identifiable retained input
 cannot be reproduced and is rejected. Do not include irrelevant, unretained
 sources in reference commands.
 
+Every question gets the seed that was saved with the original answer, whatever
+chose it then, and the replayed project gets the seed of the original one. A
+replay in the same environment therefore repeats sampled answers too, as long
+as the program sends the same prompts.
+
+A regenerated answer replaces the corresponding answer of the replay, with the
+recorded settings and seed. The replay does not ask again whether the answer can
+differ. What the check of this version finds is recorded and compared.
+
+A question about the chat is answered again from the turns of the replay, so its quotes
+change if the answers before it do. A transcript lists the quoted questions by their
+turn numbers.
+
+The replay remembers what its own messages ask for, and repeats the clicks of the
+recording for the corresponding messages. A sentence that was remembered from an
+answer is the one of the new answer. If the recognition has changed, so that
+a message is remembered in another way, the first click on it can stop the replay.
+
 Every question is executed in the mapped conversation with its recorded
 inputs. New conversation and turn IDs are allocated normally; branch
 prefixes must consist of the corresponding replayed turns. Explicit names,
-feedback, exclusions, memory synchronization, archive operations, selection,
+feedback, exclusions, chats that are kept out of the project overview, changes
+of what KíLín remembers, memory synchronization, archive operations, selection,
 reset, project reopenings and card regeneration are replayed through the
 same engine. Replay calls the engine reset operation directly rather than
 through the desktop command loop. It creates and selects a new registered
@@ -340,13 +434,16 @@ the reference.
 Only responses actually requested from the original user are replayed.
 Option responses require the same question and a unique matching label in
 the live choices; the original numeric position is not reused. An option
-reordering or other option-list difference is recorded. Confirmation plans
-must retain their tool, action, scope, and semantic details, including the
-meaning of quick mode when selected. Ordinary model-work counts may differ
-and are reported. Network approvals additionally require matching work
-counts. Timing estimates are not replay inputs. An unexpected, missing,
-cancelled, or ambiguous interaction stops the run; there is no fallback
-choice, retry, or new approval inferred from a changed model response.
+reordering or other option-list difference is recorded. Diagnostic replay
+can also select an option whose annotation alone changed (see
+[Diagnostic interaction replay](#diagnostic-interaction-replay)).
+Confirmation plans must retain their tool, action, scope, and semantic
+details, including the meaning of quick mode when selected. Ordinary
+model-work counts may differ and are reported. Network approvals additionally
+require matching work counts. Timing estimates are not replay inputs. An
+unexpected, missing, cancelled, or ambiguous interaction stops the run; there
+is no fallback choice, retry, or new approval inferred from a changed model
+response.
 
 `ReplayResult` contains the closed replay workspace path, completed operation
 count, original-to-replay conversation IDs and turn UUIDs, observed
@@ -362,6 +459,71 @@ observed differences, and final validation when available. The partial replay
 is closed if possible and retained for diagnosis; it is never presented as a
 successful replay. Invalid original recordings raise `InvalidRecordingError`
 before replay. Destination conflicts are rejected before execution.
+
+## Repeating single questions
+
+A complete replay is the test that decides. It takes long, though, and after
+the first changed answer all later questions of the chat have another history.
+`repeat_question()` asks one recorded question by itself, for example while you
+change the code that it uses:
+
+```python
+experiment = Experiment("260_long_chat_original")
+outcome = experiment.repeat_question(17)
+print(outcome.status, outcome.first_difference)
+```
+
+`repeat_questions()` does this with all questions of the recording, or with the
+numbers that you give it. The numbers are those of the transcripts, from 1. A
+regenerated answer counts as a question.
+
+```python
+from kilin.system_testing.questions import repeat_report
+
+print(repeat_report(experiment.repeat_questions()))
+```
+
+| Outcome | Meaning |
+| --- | --- |
+| `same` | The new answer equals the recorded one exactly |
+| `different` | It does not |
+| `refused` | The question cannot be asked by itself; `reason` says why |
+| `failed` | It got no answer, for example because a tool asked something else than in the recording; `reason` holds the error |
+
+`first_difference` tells where both executions began to differ: a setting, an
+excerpt, a prompt, a reply. It can be there although the answers are the same.
+`comparison` holds all observations in the form of
+[a comparison report](#comparing-recorded-workspaces).
+
+**What a question finds.** Each question runs in a temporary copy of the
+workspace, with KíLín's ordinary engine and the real models. Before it starts,
+the copy is put back to the moment before the question:
+
+- the chats that existed then, with their names and their turns up to that
+  moment. Conversation memory therefore finds the same earlier turns;
+- the ratings of messages and the messages left out of the memory;
+- the chats that are kept out of the project overview;
+- everything that KíLín was asked to remember until then and that still held;
+- the settings of the project and of the models, and the chat model that was
+  loaded;
+- the generated files. A report of the same question gets the same name again.
+
+The question gets the seed, the settings, the approved plans and the choices of
+the recording. The recording itself is only read, and the copy is deleted.
+
+**What it does not show.**
+
+- A question is refused if files were imported, the organization of the sources
+  was changed, or other source cards were made after it: the copy has the
+  sources of the end. Only a replay can test it.
+- Every question gets the recorded history. What a changed answer does to the
+  questions after it, only a replay shows.
+- Each question opens the project again and loads the models. For all questions
+  of a recording, this takes longer than a replay.
+
+By default the interaction policy is `diagnostic`, so that a changed plan of a
+tool is a difference and not a failure (see
+[Diagnostic interaction replay](#diagnostic-interaction-replay)).
 
 ## Comparing recorded workspaces
 
@@ -401,6 +563,13 @@ includes the mapped conversation IDs and turn UUIDs and any unmatched
 command suffixes. Each operation retains intermediate stage observations,
 source manifests and settings differences. Each matched committed question
 is counted once, including when its turn is inherited in multiple branches.
+A `regenerate` operation also has `regeneration`: for both sides, whether the
+earlier answer depended on chance or on the user, which settings differed from
+it, and which marks of the question were kept. A question has `remembered`: what
+KíLín was asked to remember with it, what the answer was given of the list, and
+whether both are the same. The conversations of `final_state` tell in
+`remembered_equal` whether the same holds in them at the end. A sentence that was
+remembered from an answer may have other words.
 
 ### Metrics and coverage
 
@@ -418,14 +587,11 @@ is counted once, including when its turn is inherited in multiple branches.
   Source agreement compares only managed relative paths. Empty unions
   are unavailable; one empty side and one nonempty side give zero.
   Matching content does not establish matching physical locations.
-  The historical `jaccard`, rank-prefix and mean absolute rank displacement
-  metrics retain their original identity (without page and kind) for
-  compatibility. Scores and generated chunk identifiers are excluded.
-  Source-only rankings have unavailable structural and content metrics.
-  Ranking occurrences are paired by channel and ordinal, not assumed
-  to describe identical searches. Older reports remain readable without
-  inventing new aggregate metrics; recompute from retained recordings
-  to obtain all three levels.
+  `jaccard`, rank-prefix overlap and mean absolute rank displacement use
+  the identity without page and kind. Scores and generated chunk identifiers
+  are excluded. Source-only rankings have unavailable structural and content
+  metrics. Ranking occurrences are paired by channel and ordinal, not assumed
+  to describe identical searches.
 - Citations: numbered bracket citations are resolved against each saved
   evidence list, so renumbering alone does not imply changed evidence. The
   parser reports unresolved references and is syntactic; it does not check
@@ -512,12 +678,12 @@ recognized Hugging Face snapshot revision, effective generation settings
 (including suppression fields), template settings, thinking flag, token
 counts, count coverage, native termination reason, and LLM outcome. Exact
 model-output metrics and hashes use `02_raw_generated_text`, not the
-normalized `01_generated_answer` section. Older traces without a raw
-artifact have unavailable exact output. A paired terminal event may have
-no decoded text or only partial usage. Comparisons are by enclosing stage and
-occurrence, not by semantic equivalence. Snapshot revisions are recognized
-lexically in the matching repository cache path. Unversioned local model
-paths do not establish revision identity; no model files are opened.
+normalized `01_generated_answer` section. A paired terminal event may have
+no decoded text, and then no exact output, or only partial usage. Comparisons
+are by enclosing stage and occurrence, not by semantic equivalence. Snapshot
+revisions are recognized lexically in the matching repository cache path.
+Unversioned local model paths do not establish revision identity; no model
+files are opened.
 
 `summary.model_reproducibility` counts input calls and unpaired inputs in
 matched commands. Each equality statistic has `equal`, `available` and
@@ -607,15 +773,16 @@ per experiment so a divergent run does not suppress unrelated comparisons.
 Model-call comparisons retain requested, resolved, and provenance records
 separately from the active `generation` dictionary. Differences in inactive
 filters or seeds at temperature zero do not establish a difference in active
-sampling settings; nonneutral penalties remain part of that comparison. A
-comparison between traces with and without the resolved native sampling record
-leaves settings equivalence unknown. The active dictionary describes managed
-controls, not all native model configuration, accelerator state, or effective
-kernel behavior. Application replay still reexecutes the recorded operation;
-it does not reconstruct arbitrary Python-only sampling overrides or historical
-native RNG states. Recorded project-local advanced override changes can be
-replayed through the supported project settings commands described above.
-A matching seed is not a guarantee of identical generated output.
+sampling settings; nonneutral penalties remain part of that comparison. The
+active dictionary describes managed controls, not all native model
+configuration, accelerator state, or effective kernel behavior. Application
+replay still reexecutes the recorded operation; it does not reconstruct
+arbitrary Python-only sampling overrides or historical native RNG states.
+Recorded project-local advanced override changes can be replayed through the
+supported project settings commands described above.
+
+Each question lists the seed of both answers. A matching seed is not a
+guarantee of identical generated output.
 
 ## Limits and ownership
 
@@ -662,9 +829,10 @@ moving an existing replay into a unique directory under `_replay_archive`
 outside workspace discovery and executing a fresh replay. `error` refuses
 an existing replay. An archive uses a same-filesystem rename, not
 copy-and-delete. A failed replay preserves the previous archive and any
-partial new recording. No policy overwrites an original. A nonstandard archive directory must be separate from the
-workspace discovery directory, and only directories with the `_replay`
-suffix can be archived. Close both projects before invoking this API.
+partial new recording. No policy overwrites an original. A nonstandard
+archive directory must be separate from the workspace discovery directory,
+and only directories with the `_replay` suffix can be archived. Close both
+projects before invoking this API.
 
 A `ManagedReplay` distinguishes a completed execution, retained recording,
 and failed action. A `retained` action status does not certify recording
@@ -674,7 +842,7 @@ results independently. Only a successful fresh execution writes an exclusive
 and output trace fingerprints, package content digest, available Git revision
 and dirty status, Python/platform information, and UTC execution bounds.
 Model identities and resolved revisions remain in the recorded trace model
-observations. A missing historical receipt is reported as unavailable; the
+observations. A missing receipt is reported as unavailable; the
 inspection machine's environment is never attributed to a retained replay.
 Failure to publish provenance is reported separately from replay completion.
 Receipts are local integrity observations, not cryptographic attestations of
@@ -695,11 +863,14 @@ Publish only after the reference is complete and closed. The receipt records
 the original event prefix, command count, managed source/template/output
 hashes and generator coverage observations. It is never rewritten by an
 ordinary replay or inspection. Later closed GUI inspection may extend the
-trace without modifying the published prefix or managed files. Additional
+trace without modifying the published prefix or managed files. It may also use
+a later KíLín, whose effective defaults differ: at the end of a recording, the
+settings of sessions that only open the project, select chats and close it are
+not compared with those of the reference. The saved files still are. Additional
 substantive commands are reported as an extension; changed prefix or file
 contents are reported separately. These observations do not override the
 recording validator or block intentionally extended valid references.
-Older or manually recorded references without receipts remain usable.
+A reference without a receipt, such as one recorded by hand, can be used, too.
 
 Comparison reports include `reference_publication` and `replay_execution`
 observations, including whether the recorded input matches the current
@@ -713,9 +884,10 @@ detect changes that have been restored before inspection.
 ## Scripted references and notebook batch workflows
 
 KíLín owns the recording, validation, replay, comparison and analysis
-interfaces and the packaged notebook templates. The experimental repository
-owns trusted experiment recipes, local source fixtures, reference and replay
-workspaces, and experimental results. Comparison reports use format 2;
+interfaces, the packaged notebook templates, and the
+[transcripts and run bundles](#a-test-suite-of-your-own). The experimental
+repository owns trusted experiment recipes, local source fixtures, reference
+and replay workspaces, and experimental results. Comparison reports use format 2;
 reference-publication and replay-execution receipts are independently
 versioned and each currently uses format 1.
 
@@ -741,6 +913,8 @@ versioned and each currently uses format 1.
   `"complete"` (no explicit incompletion recorded, not a correctness
   verdict). Omit the expectation for stochastic experiments; observed
   completion metadata is retained in the recipe results and overview.
+  `Recorder.regenerate(label, ...)` replaces the last answer of the active
+  chat, with the options of `ask`, and is the operation `regenerate`.
 - `kilin.system_testing.batch` provides `discover_originals`, `run_batch`,
   `load_snapshot`, `collect_issues`, `group_issues` and `save_batch_summary`.
   It manages replay through `Experiment.run_replay`, compares each pair
@@ -782,8 +956,8 @@ coverage, behavioral agreement and tool-outcome transitions. A complete
 comparison may still contain review findings. Blocking recording, replay,
 alignment, comparison and requested artifact failures are critical;
 intermediate failed stages in otherwise valid matched commands, incomplete
-tool outcomes, unresolved citations and configuration or behavior changes
-require review. Ordinary text differences, known relocation differences,
+tool outcomes, unresolved citations, other remembered things and configuration
+or behavior changes require review. Ordinary text differences, known relocation differences,
 nonzero-temperature variation with identical recorded inputs and historical
 generator hints are informational. A reproduced limitation is not evidence
 of a new regression, and an incomplete-to-complete transition is not proof
@@ -834,17 +1008,329 @@ without it, answer text remains escaped. Normal system-testing imports do
 not load Jupyter, a model backend or Qt. Generating and replaying actual
 experiments still requires the configured KíLín backend and models.
 
+## A test suite of your own
+
+A suite is a folder with experiments that matter to you: your documents, your
+questions, and your project types and tools if you have some. After a change of
+KíLín, of a model or of a setting it shows you what has changed in the answers.
+KíLín has all the code that a suite needs. [`examples/system_tests/`](../examples/system_tests/)
+is a small complete suite that you can copy.
+
+| Path | What it is | Who writes it |
+| --- | --- | --- |
+| `workspaces/<name>_generator.ipynb` | The recipe: what the experiment does | You |
+| `workspaces/<name>_fixtures/` | Its documents and other input files | You |
+| `workspaces/GENERATOR_FIXTURES.md` | Fingerprints of the input files (optional) | You |
+| `suite.py` | What must hold, whatever a model writes (optional) | You |
+| `run_all.ipynb` | Your settings, and a few calls | You |
+| `workspaces/<name>_original/`, `<name>_reference.json` | The reference and its receipt | The first run |
+| `workspaces/<name>_replay/`, `_comparison.*`, `_analysis.md` | The last replay, and what is different | Every run |
+| `transcripts/` | Both, side by side, for people to read, and a list of all comments | Every run |
+| `comments/` | What reviewers think of the answers | [The form](#reviewers-comments) |
+| `_run_bundles/` | One zip for each run | Every run |
+
+### Make a suite, step by step
+
+1. **Copy the example** to a folder beside the checkout of KíLín. The checkout has to be
+   [set up](../README.md#getting-started) with `setup/setup.sh` or, on Windows,
+   `setup/setup.ps1`, which also installs Jupyter. With a link, your suite uses the same
+   environment:
+
+   ```bash
+   ln -s ../KiLin/.venv .venv
+   uv run jupyter lab
+   ```
+
+   On Windows, `mklink /J .venv ..\KiLin\.venv` in the command prompt makes the link.
+2. **Write a recipe**, `workspaces/<name>_generator.ipynb`. Names usually begin with
+   a number (`030_two_papers`), because experiments run in alphabetical order. The
+   important part is a function that does what a user would do in the app:
+
+   ```python
+   def record(recorder):
+       """Ask about two papers, and go on in a second chat."""
+       recorder.open([FILES / "first.pdf", FILES / "second.pdf"])
+       recorder.ask("Q01", "Which method does first.pdf use?",
+                    source_names=("first.pdf",), terms=("interferometry",))
+       recorder.call(recorder.engine.create_conversation,
+                     expected="conversation_opened")
+       recorder.ask("Q02", "Compare the methods of both papers.")
+   ```
+
+   `source_names` and `terms` say what a good answer has. A missing one is noted, but
+   it is no error, because a model may word its answer differently. What must never
+   happen, you check yourself, and raise an error. Steps that many recipes share, such as
+   reports, settings, reopening a project or regenerated answers, are in
+   `kilin.system_testing.recipe_support` and in
+   [`Recorder`](#scripted-references-and-notebook-batch-workflows).
+3. **List the input files** in `GENERATOR_FIXTURES.md`, so that a file that was changed
+   by accident stops the run. `uv run python -m kilin.system_testing.check` prints the
+   line for a new file.
+4. **Say what must hold** in [`suite.py`](#what-must-hold).
+5. **Run it** with [`run_all.ipynb`](#run-a-suite). The first run records the references,
+   and each later one replays them.
+6. **Keep it in Git**: recipes, input files, references, receipts, transcripts and
+   comments. The `.gitignore` of the example leaves out what a run makes again.
+   Its `.gitattributes` is necessary: references have fingerprints, and Git must not
+   change their line ends. References contain the full documents and answers, so think
+   of who can read the repository.
+
+If you change a recipe, its reference has to be recorded again. Remove the old one and its
+replay with [`clear_originals` and `clear_replays`](#clear-the-results), and set
+`run_generators=True` for the next run.
+
+### What must hold
+
+A model can word an answer in many ways. Some things have to hold anyway, and KíLín can
+check them in the recordings, in references and in replays:
+
+```python
+from pathlib import Path
+
+from kilin.system_testing.recorded_contracts import AnswerRules
+from kilin.system_testing.source_contracts import SourceRules
+from kilin.system_testing.suite import Suite
+
+SUITE = Suite(
+    Path(__file__).parent,
+    sources={"030_two_papers": SourceRules(
+        questions=2, scopes={1: ("first.pdf",)})},
+    answers={"010_first_chat": AnswerRules(evidence=False)},
+)
+```
+
+- `SourceRules`: how many questions there are, which files the answer to a question may
+  use, which bibliography belongs to a text, and which files are only a part of another
+  document. An answer from a file that was not permitted is an error. If the routing
+  model has not restricted the search as you intended, this is a note.
+- `AnswerRules`: whether there may be evidence, whether the messages from the
+  conversation memory are checked, which questions ask for a report, and a check of
+  your own for each answer.
+- `plugins`: tools and project types that KíLín does not have itself. They are installed
+  for the tests only, in a plugin store of their own.
+- `baseline`: one version of KíLín that records all references. Each of them then gets
+  a certificate, `<name>_baseline.json`, and a run with `baseline_version` set accepts
+  no other. Without it, you compare any two versions.
+
+All of this is optional, and a suite without `suite.py` works too.
+
+### Run a suite
+
+`run_all.ipynb` begins with two calls. The first one gives the tests empty settings and a
+plugin store of their own, so that nothing depends on what you have set in the app:
+
+```python
+from kilin.system_testing.isolation import configure_environment
+from kilin.system_testing.suite import load_suite
+
+SUITE = load_suite()
+configure_environment(SUITE.workspaces, plugins=SUITE.plugins)
+```
+
+Then `SuiteRun` does the rest:
+
+```python
+from kilin.system_testing.suite_run import RunSettings, SuiteRun
+
+run = SuiteRun(SUITE, RunSettings(backend="mlx", run_generators=True))
+run.run()  # Record, replay, compare and check, one after the other.
+run.review()  # Prints what to look at, and returns the overview as HTML.
+run.save_summary()  # workspaces/_suite_summary.md and .json
+run.save_bundle()  # One zip in _run_bundles/
+```
+
+| What do you want? | `run_generators` | `run_replay` |
+| --- | --- | --- |
+| Compare this KíLín with the references | `False` | `True` |
+| Record the missing references, and replay them | `True` | `True` |
+| Analyze the last replays again, without a model | `False` | `False` |
+
+Creating `SuiteRun` checks the settings, the recipes and the input files. This takes
+a moment and needs no model. An error of one experiment does not stop the others, and
+if the code of KíLín changes on disk, no further experiment starts. `RunSettings` has
+all settings with their defaults.
+
+Commands for the folder of a suite, for all experiments or for the named ones:
+
+```bash
+uv run python -m kilin.system_testing.check
+uv run python -m kilin.system_testing.transcripts
+```
+
+### Read the results
+
+Begin with `workspaces/_suite_summary.md`. A complete run only says that all questions
+could be asked again. Whether the answers are as good as before is for you to decide.
+Read the transcripts, first those of the experiments that need a review.
+
+| What you see | What it means |
+| --- | --- |
+| An experiment is blocked | The replay stopped, or a rule is broken. Look at it before anything else. |
+| An answer used a file that it was not allowed to use | An error of KíLín, not of the model. |
+| The search was not restricted as intended | The routing model understood the question differently. This does not prove an error. |
+| Another answer at temperature 0 | Compare first what the model got: settings, prompt, evidence, history. If all are the same, the model or its library has changed. |
+| Another answer at a higher temperature | Expected, unless the seed is fixed. Judge whether it is supported by the evidence. |
+| An answer is incomplete, or no longer is | Look at the reason and at the token limits. |
+| The result of a tool is unknown | There is no information. The same answer does not prove that the tool succeeded. |
+| A measurement is not available | It is not zero. Without documents there are no citations to compare. |
+| Another duration | Only compare it on the same computer and with the same settings. |
+
+### Clear the results
+
+`clear_originals`, `clear_replays` and `clear_transcripts` in `kilin.system_testing.clearing`
+remove what a run has made, for all experiments or for the named ones. They never touch
+recipes, input files or comments, and `delete=False` only lists the files:
+
+```python
+from kilin.system_testing.clearing import clear_replays
+
+clear_replays(SUITE, ["010_first_chat"], delete=False)
+```
+
+The rest of this section describes the parts that can also be used on their own. They
+need no model, and they never change a workspace.
+
+### Transcripts
+
+A transcript shows an experiment turn by turn for people to read, the reference
+on the left and the replay on the right:
+
+```python
+from kilin.system_testing.transcripts import export_transcripts
+
+export_transcripts("workspaces")  # writes transcripts/<stem>.md and an index
+```
+
+The same from the folder of the suite, for example after new comments, for all
+experiments or for the named ones:
+
+```bash
+uv run python -m kilin.system_testing.transcripts
+uv run python -m kilin.system_testing.transcripts 020_literature
+uv run python -m kilin.system_testing.transcripts --check
+```
+
+- Each turn says whether the answer is the same, different or was not reached.
+  Changed words are marked. *Details* compares what can explain a difference,
+  and the turn's status names the details that differ.
+- Regenerated answers and all their earlier versions are shown. Each one says
+  which turn it replaces and which one replaced it.
+- Pages leave out timestamps, identifiers, timings and absolute paths. A diff of
+  two versions of a page therefore shows changed behavior and new comments only.
+  `check=True` reports what is out of date without writing.
+- During a run, pass its `results` and `comparisons` from `batch.run_batch`. The
+  page then says how this replay ended, and a replay of an earlier run is never
+  shown as the result of this one. Without them, the saved comparison, analysis
+  and `_batch_summary.json` are used, and the page says that they are historical.
+- `stems` selects experiments and leaves the other pages and index entries as
+  they are, so a runner can write each page as soon as its experiment is done.
+- Without `stems`, pages are removed whose reference no longer exists. Only files
+  whose first line is KíLín's marker (`generated_marker`) are ever removed.
+
+The labels `Q01`, `Q02` … come from the recipe: from literal calls of `Recorder.ask`
+and `recipe_support.ask_report`. What a suite can add: `question_helpers` for its own
+functions that ask a question, and `script`, its own script that writes the pages,
+named in them.
+
+### Reviewers' comments
+
+Whether an answer is good is decided by people. Their comments are stored apart
+from the recordings, in one file for each experiment and reviewer
+(`comments/<stem>_<username>.json`), and are shown in the transcript. In a notebook, there
+is a form to write them, which needs `ipywidgets` (in the dependency group `dev`):
+
+```python
+from kilin.system_testing.suite import load_suite
+from kilin.system_testing.transcript_review import TranscriptReview
+
+TranscriptReview(load_suite()).form
+```
+
+The same without the form:
+
+```python
+from pathlib import Path
+from kilin.system_testing.transcript_comments import (
+    load_reviews, review_targets, save_review, update_comments,
+)
+from kilin.system_testing.transcripts import load_chats, ordered_turns
+
+folder, stem = Path("comments"), "010_hello_world"
+targets = review_targets(ordered_turns(load_chats(
+    Path("workspaces") / f"{stem}_original")))
+saved = load_reviews(folder, stem).get("anna", {})
+edited = update_comments(saved, targets, {"experiment": "Clear answers."})
+save_review(folder, stem, "anna", edited, expected=saved)
+```
+
+A comment refers to the exact text of an original question and to the answer that
+it was written for. If that answer changes, the comment is shown as stale until
+the reviewer edits or reconfirms it. If the question is gone, it moves to the
+historical comments. A new replay changes neither. `save_review` refuses to
+overwrite a file that changed since it was loaded.
+
+`transcripts/COMMENTS.md` lists the comments of all experiments, to keep track of what
+has to improve. Each one has a link to its question and says whether the last replay
+gave the same answer. The index of the transcripts links to it, and counts the comments
+of each experiment by the word that they begin with, such as `TODO:` or `CHECK:`. Any
+word in capital letters works, if a colon follows. The list is written together with the
+transcripts, also when the form saves, as soon as there is a comment.
+
+### Which code ran
+
+A long run must not be attributed to code that it did not execute. Python goes on
+with the modules it imported, also when the checkout is switched meanwhile:
+
+```python
+from kilin.system_testing.source_identity import (
+    git_source, kilin_source, source_label,
+)
+
+print(source_label(kilin_source()))  # gv/topic @ ffdc289, clean
+```
+
+The first call of `kilin_source` remembers the source; `configure_environment`
+makes it. A later call raises `RuntimeError` if the files on disk have changed.
+`SuiteRun` calls it before each experiment and stops when it fails: the finished
+experiments remain valid, the next ones would not be. `git_source` describes the
+suite's own checkout in the same form.
+
+### Run bundles
+
+`save_run_bundle` writes one zip with the files of a run, to compare it later or
+to let somebody else look at it. Its name says which KíLín recorded the
+references and which one replayed them:
+
+```python
+from kilin.system_testing.run_bundle import save_run_bundle
+
+save_run_bundle(".", ["010_hello_world"], kilin_source(),
+                suite=git_source("."), extra=["comments"])
+```
+
+It contains the batch summary and, for each experiment, the comparison, analysis,
+publication receipt and transcript. With `traces=True` (the default), the traces,
+outputs and settings of both workspaces are added, but not the source files.
+`extra` names the suite's own files and folders. `SuiteRun.save_bundle` adds its
+summary, and the recipe, the certificate and the comments of each experiment. A
+recording tells only the version of the KíLín that made it; a suite that knows the
+commit, for example from its certificates, passes it as `recorded`.
+`MANIFEST.json` lists both sources and all files. An existing bundle is never
+replaced. Bundles contain the full questions and answers: review them before
+sharing.
+
 ## Plugin provenance and availability
 
 Configuration snapshots record the project-type and configured tool
 identities; tool spans record the selected implementation. The environment
 receipt records the required plugin identities at fresh replay preflight.
 Known changes in version, API/schema or content digest are environment
-differences, not answer-quality assessments. Older absent identities remain
-unknown. Historical validation, retained replay inspection and comparison do
-not require importing the original plugins. Fresh replay resolves the current
-compatible requirements before creating a destination, loading models or
-archiving a previous managed replay. It does not reconstruct historical code.
+differences, not answer-quality assessments. An identity that a recording
+gives as unknown stays unknown. Validation, inspection of a retained replay
+and comparison do not import the original plugins. Fresh replay resolves the
+current compatible requirements before creating a destination, loading models
+or archiving a previous managed replay. It does not reconstruct historical
+code.
 See [the plugin API provenance contract](PLUGIN_API.md#system-testing-provenance-and-replay).
 
 
@@ -941,21 +1427,9 @@ Review them before sharing. Neither an experiment nor a summary modifies
 packaged model defaults. Use measured evidence and independent validation
 before proposing a separate model-profile change.
 
-### Manual source mutations
+## Related
 
-A prepared session detects changes made directly to its managed sources
-on open and before a question. Content or semantic changes detected through
-automatic synchronization emit the project event
-`source.synchronization.external`, with its reason, available previous and
-new content/semantic identities, and index delta. Turn parameters include
-`source_index_generation`. Index and lifecycle failures remain separately
-diagnosed. A hash-equal metadata touch does not create an external-change
-event or change the index generation.
-
-The strict replay validator reports `source.history.external` when these
-events are present. It cannot reconstruct arbitrary manually replaced or
-deleted historical bytes from the final source tree. It does not interpret
-a manual change as a recorded import or invent historical contents. Ordinary
-recorded additive imports and unchanged questions keep their existing replay
-policy. Preserve an independent source snapshot if exact historical
-reproduction is necessary.
+[Trace architecture](trace_architecture.md),
+[Conversation ownership](conversation_ownership.md),
+[Answering lifecycle](answering_pipeline.md),
+[Plugin API](PLUGIN_API.md), [Development](development.md).

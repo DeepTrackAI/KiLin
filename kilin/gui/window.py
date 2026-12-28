@@ -46,6 +46,15 @@ Module Structure
 
     Read one authorized citation away from the Qt event thread.
 
+- ``_OverviewJob``
+
+    Read the chats of a project for the overview, away from the Qt event
+    thread.
+
+- ``saved_conversation_turns``
+
+    Read the turns of a saved chat without the engine.
+
 - ``SourceDropView``
 
     Accept only local files and folders dropped onto the window.
@@ -100,12 +109,15 @@ from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QWidget
 
+from kilin._paths import is_linked
 from kilin._project_creation import cleanup_stopped_creation
 from kilin.conversation_format import (
     conversation_state,
     read_conversation_json,
 )
 from kilin.plugins._lifecycle import _ensure_runtime
+from kilin.project_overview import outline_project
+from kilin.gui._outline import overview_data, saved_outline
 from kilin.gui._paths import (
     default_workspace_directory,
     saved_workspace_folder,
@@ -151,7 +163,7 @@ class _ReferencePreviewJob(QRunnable):
         Project-local cache used only by the sequential worker.
     identity: dict[str, object]
         Project, conversation, turn, citation and request identity.
-    complete: callable
+    complete: Callable[[dict], None]
         Qt signal emitter; delivery to the bridge is queued.
 
     """
@@ -173,7 +185,7 @@ class _ReferencePreviewJob(QRunnable):
             Sequential worker's project-local source cache.
         identity: dict[str, object]
             Correlation fields echoed on success and failure.
-        complete: callable
+        complete: Callable[[dict], None]
             Queued completion signal emitter.
 
         """
@@ -200,6 +212,60 @@ class _ReferencePreviewJob(QRunnable):
         self._complete({**result, **self._identity})
 
 
+class _OverviewJob(QRunnable):
+    """Read the chats of a project away from the desktop thread.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Active project root.
+    order: list[str]
+        Identifiers of the chats, as the page lists them.
+    identity: dict[str, object]
+        Project and request number, returned with the result.
+    complete: Callable[[dict], None]
+        Qt signal emitter; delivery to the bridge is queued.
+
+    """
+
+    def __init__(
+        self, root: Path, order: list[str], identity: dict[str, object],
+        complete: Callable[[dict], None],
+    ) -> None:
+        """Keep the request without reading anything.
+
+        Parameters
+        ----------
+        root: pathlib.Path
+            Active project root.
+        order: list[str]
+            Identifiers of the chats, as the page lists them.
+        identity: dict[str, object]
+            Project and request number, returned with the result.
+        complete: Callable[[dict], None]
+            Qt signal emitter; delivery to the bridge is queued.
+
+        """
+
+        super().__init__()
+        self._root = root
+        self._order = order
+        self._identity = identity
+        self._complete = complete
+
+    def run(self) -> None:
+        """Return the overview, or why it could not be made."""
+
+        try:
+            result = overview_data(
+                outline_project(self._root, order=self._order))
+        except Exception as error:
+            # A damaged file must not abort a running answer.
+            result = {"error": str(error)}
+        self._complete({
+            "event": "project_overview", **result, **self._identity})
+
+
 class ChatBridge(QObject):
     """Expose Qt signals and slots connecting the page to backend commands.
 
@@ -214,6 +280,8 @@ class ChatBridge(QObject):
         Serialized engine or desktop event sent back to the web page.
     _reference_ready: Signal(dict)
         Internal queued completion from the single preview worker.
+    _overview_ready: Signal(dict)
+        Internal queued completion of an overview of the project.
     pathsSelected: Signal(list)
         Local source paths chosen using native dialogs.
     attachmentsSelected: Signal(list)
@@ -336,6 +404,14 @@ class ChatBridge(QObject):
 
     askQuestion(question, effort, settings_json)
         Request one answer with the current conversation settings.
+    regenerateAnswer(turn_uuid, effort, settings_json)
+        Request another answer to the last question, in place of this one.
+    requestRegeneration(request_json)
+        Ask the core whether the last answer can be regenerated.
+    requestOutline(request_json)
+        Ask the core for the outline of the open conversation.
+    requestOverview(request_json)
+        Read the outlines of all chats of the project.
     choosePlan(choice)
         Answer a tool plan that waits for the user's choice.
     previewReference(conversation_id, turn_uuid, turn_index, citation,
@@ -371,6 +447,9 @@ class ChatBridge(QObject):
         Request revisioned feedback for the active project.
     saveMessageFeedback(request_json)
         Forward a validated feedback write to the backend engine.
+    changeRemembered(request_json)
+        Remember a message, change or remove what KíLín remembers, or keep a
+        chat out of the project overview.
     requestMemoryMessages(project, offset)
         Inspect saved messages and their current memory status.
     requestMemorySummaries(project, request_json)
@@ -410,6 +489,7 @@ class ChatBridge(QObject):
 
     event = Signal(str)
     _reference_ready = Signal(dict)
+    _overview_ready = Signal(dict)
     pathsSelected = Signal(list)
     attachmentsSelected = Signal(list)
     folderFilesSelected = Signal(str, str, list)
@@ -441,6 +521,12 @@ class ChatBridge(QObject):
         self._reference_ready.connect(
             self._deliver_reference, Qt.ConnectionType.QueuedConnection,
         )
+        self._overview_pool = QThreadPool(self)
+        self._overview_pool.setMaxThreadCount(1)
+        self._overview_request: dict[str, object] | None = None
+        self._overview_ready.connect(
+            self._deliver_overview, Qt.ConnectionType.QueuedConnection,
+        )
 
     def _invalidate_reference(self) -> None:
         """Discard queued requests and ignore any running request's reply."""
@@ -458,9 +544,11 @@ class ChatBridge(QObject):
         self.project_root = None
 
     def _shutdown_reference_previews(self) -> None:
-        """Join the current reader after invalidating the project."""
+        """Join the current readers after invalidating the project."""
 
         self._preview_pool.waitForDone()
+        self._overview_pool.clear()
+        self._overview_pool.waitForDone()
 
     def _capture_reference_event(self, event: dict) -> None:
         """Retain committed evidence already delivered to the desktop.
@@ -511,6 +599,24 @@ class ChatBridge(QObject):
                                   for key, value in request.items()):
             return
         self._preview_request = None
+        self.event.emit(json.dumps(result))
+
+    @Slot(dict)
+    def _deliver_overview(self, result: dict) -> None:
+        """Forward the overview that was asked for last.
+
+        Parameters
+        ----------
+        result: dict
+            Event of the worker, with the project and number of its request.
+
+        """
+
+        request = self._overview_request
+        if request is None or any(
+                result.get(key) != value for key, value in request.items()):
+            return
+        self._overview_request = None
         self.event.emit(json.dumps(result))
 
     @Slot()
@@ -634,31 +740,31 @@ class ChatBridge(QObject):
 
         """
 
-        try:
-            folder = str(standard_workspace_directory())
-        except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
-            return
-        self.projectsFolderChosen.emit(folder)
+        self._choose_folder_of(standard_workspace_directory)
 
     @Slot()
     def confirmProjectsFolder(self) -> None:
         """Confirm the projects folder in use, as KíLín setup asks."""
 
+        self._choose_folder_of(default_workspace_directory)
+
+    def _choose_folder_of(self, setting: Callable[[], Path]) -> None:
+        """Choose the projects folder that a setting names.
+
+        Parameters
+        ----------
+        setting: Callable[[], pathlib.Path]
+            Gives the folder. The page is told why if the setting is invalid.
+
+        """
+
         try:
-            folder = str(default_workspace_directory())
+            folder = str(setting())
         except ValueError as error:
-            self.event.emit(
-                json.dumps({
-                    "event": "projects_folder_failed",
-                    "message": str(error),
-                })
-            )
+            self.event.emit(json.dumps({
+                "event": "projects_folder_failed",
+                "message": str(error),
+            }))
             return
         self.projectsFolderChosen.emit(folder)
 
@@ -819,9 +925,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine scans the sources later.
 
         """
 
@@ -872,9 +976,8 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        Sources that are no list of strings give an ``error`` event. The
+        engine creates the project later.
 
         """
 
@@ -903,18 +1006,19 @@ class ChatBridge(QObject):
     ) -> None:
         """Request one answer with the current conversation settings.
 
-        These settings affect generation but do not change profile.ini or the
-        saved retrieval indexes.
+        The engine also saves the answer settings in ``profile.ini``. The
+        retrieval indexes do not change.
 
         Parameters
         ----------
         question: str
             User question forwarded to the loaded RAG session.
         effort: str
-            Light, instant, lagom, thorough, or deep GUI effort preset.
+            JSON text with the zero-based effort level (``model``) and
+            search-depth step (``search_depth``), as for ``ChatEngine.ask``.
         settings_json: str
-            JSON-encoded profile or generation-settings dictionary for the
-            requested operation.
+            JSON-encoded answer settings: temperatures, thinking, answer length
+            and seed.
 
         Raises
         ------
@@ -923,9 +1027,7 @@ class ChatBridge(QObject):
 
         Notes
         -----
-        Decoding and signal emission occur in the GUI process. The engine
-        performs the operation later. The openProject slot separately emits an
-        error for a decoded source value that is not a list of strings.
+        The engine answers later.
 
         """
 
@@ -937,6 +1039,103 @@ class ChatBridge(QObject):
                 "generation_settings": json.loads(settings_json),
             }
         )
+
+    @Slot(str, str, str)
+    def regenerateAnswer(
+        self, turn_uuid: str, effort: str, settings_json: str
+    ) -> None:
+        """Request another answer to the last question of the open chat.
+
+        Parameters
+        ----------
+        turn_uuid: str
+            Identity of the answer that is replaced.
+        effort: str
+            Effort chosen in the question box, as for ``askQuestion``.
+        settings_json: str
+            JSON-encoded answer settings, as for ``askQuestion``.
+
+        Raises
+        ------
+        json.JSONDecodeError
+            If the settings cannot be decoded.
+
+        """
+
+        self.commandRequested.emit(
+            {
+                "action": "regenerate",
+                "turn_uuid": turn_uuid,
+                "effort": effort,
+                "generation_settings": json.loads(settings_json),
+            }
+        )
+
+    @Slot(str)
+    def requestRegeneration(self, request_json: str) -> None:
+        """Ask the core whether the last answer can be regenerated.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project and chat identity, chosen effort and request
+            number.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "regeneration",
+            "request": json.loads(request_json),
+        })
+
+    @Slot(str)
+    def requestOutline(self, request_json: str) -> None:
+        """Ask the core for the outline of the open conversation.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project and chat identity, and request number.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "outline", "request": json.loads(request_json),
+        })
+
+    @Slot(str)
+    def requestOverview(self, request_json: str) -> None:
+        """Read the outlines of all chats of the project.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project identity, order of the chats, and request
+            number.
+
+        Notes
+        -----
+        The saved files are read here, on a worker, and not by the engine,
+        which can be busy with an answer. Emits ``project_overview`` for the
+        latest request.
+
+        """
+
+        request = json.loads(request_json)
+        identity = {key: request.get(key) for key in ("project",
+                                                      "request_id")}
+        self._overview_request = identity
+        self._overview_pool.clear()
+        if self.project_root is None or (
+                identity["project"] != str(self.project_root)):
+            self._deliver_overview({
+                "event": "project_overview", **identity,
+                "error": "The project is not open."})
+            return
+        self._overview_pool.start(_OverviewJob(
+            self.project_root, request.get("order") or [], identity,
+            self._overview_ready.emit,
+        ))
 
     @Slot()
     def useInstalledModels(self) -> None:
@@ -1046,7 +1245,8 @@ class ChatBridge(QObject):
         -----
         The engine is busy answering, so the conversation file is read here,
         without the engine. Emits ``conversation_viewed`` with its saved
-        turns, or with ``turns`` None when it cannot be read.
+        turns and their outline, or with ``turns`` None when it cannot be
+        read.
 
         """
 
@@ -1067,6 +1267,10 @@ class ChatBridge(QObject):
                     "event": "conversation_viewed",
                     "conversation_id": conversation_id,
                     "turns": turns,
+                    "outline": (
+                        None if self.project_root is None
+                        else saved_outline(self.project_root, turns)
+                    ),
                 }
             )
         )
@@ -1167,7 +1371,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 
@@ -1303,6 +1507,23 @@ class ChatBridge(QObject):
             "request": json.loads(request_json),
         })
 
+    @Slot(str)
+    def changeRemembered(self, request_json: str) -> None:
+        """Forward a change of what KíLín remembers, or about a chat.
+
+        Parameters
+        ----------
+        request_json: str
+            Serialized project, chat, operation, revision and request number.
+            For an entry also its message and its position there.
+
+        """
+
+        self.commandRequested.emit({
+            "action": "change_remembered",
+            "request": json.loads(request_json),
+        })
+
     @Slot(str, int)
     def requestMemoryMessages(self, project: str, offset: int) -> None:
         """Inspect project memory without loading embeddings.
@@ -1426,7 +1647,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         kind: str
-            Tool package folder or project_type JSON file.
+            ``tool`` for a package folder, ``project_type`` for a JSON file.
 
         Returns
         -------
@@ -1606,7 +1827,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         name: str
-            Filename or project name to use.
+            New name of the project and its folder.
 
         """
 
@@ -1696,7 +1917,7 @@ class ChatBridge(QObject):
         Parameters
         ----------
         directory: str
-            Directory in which to find or create the file.
+            Folder containing the project's profile.ini.
         conversation_id: str
             Identifier of the saved conversation.
 
@@ -1851,8 +2072,8 @@ def saved_conversation_turns(
 
     logs = root / "logs"
     traces = logs / "traces"
-    if any(folder.is_symlink() or folder.is_junction()
-           or not folder.is_dir() for folder in (logs, traces)):
+    if any(is_linked(folder) or not folder.is_dir()
+           for folder in (logs, traces)):
         return None
     for path in sorted(traces.glob("conversation_*.json")):
         if path.is_symlink() or not path.is_file():
@@ -1944,7 +2165,7 @@ class SourceDropView(QWebEngineView):
             if isinstance(item, dict)
         ]
 
-    def _target(self, event) -> str | None:
+    def _target(self, event: object) -> str | None:
         """Return the deepest editable drop target at the event position.
 
         Parameters
@@ -1968,7 +2189,7 @@ class SourceDropView(QWebEngineView):
                    if rect.contains(position)]
         return max(matches, key=lambda name: name.count("/"), default=None)
 
-    def _local_drag(self, event) -> bool:
+    def _local_drag(self, event: object) -> bool:
         """Check whether the drag contains only local file URLs.
 
         Parameters
@@ -2170,7 +2391,7 @@ class ChatWindow(QMainWindow):
         Parameters
         ----------
         mode: str
-            Appearance or operating mode selected by the page.
+            ``system``, ``light`` or ``dark``.
 
         """
 
@@ -2215,11 +2436,7 @@ class ChatWindow(QMainWindow):
             )
             return
         self._switching_folder = True
-        self._pending.clear()
-        if self.process.state() == QProcess.ProcessState.NotRunning:
-            self._process_finished()
-        else:
-            self.process.kill()
+        self._replace_engine()
 
     def _update_icon(self) -> None:
         """Show the light or dark logo in the window and Dock.
@@ -2379,13 +2596,22 @@ class ChatWindow(QMainWindow):
         self._stopping = True
         self._stopped_pid = int(self.process.processId())
         self._cancel_timer.stop()
+        self._replace_engine()
+
+    def _replace_engine(self) -> None:
+        """Discard the queued commands and stop the engine's process.
+
+        ``_process_finished`` then starts a new one and tells the page why.
+
+        """
+
         self._pending.clear()
         if self.process.state() == QProcess.ProcessState.NotRunning:
             self._process_finished()
         else:
             self.process.kill()
 
-    def _process_finished(self, *_args) -> None:
+    def _process_finished(self, *_args: object) -> None:
         """Restart after Stop, or report an unexpected backend exit.
 
         Parameters
@@ -2447,7 +2673,7 @@ class ChatWindow(QMainWindow):
             }
             self._start_engine()
 
-    def _process_error(self, _error) -> None:
+    def _process_error(self, _error: object) -> None:
         """Forward a child-process failure to the visible interface.
 
         Parameters

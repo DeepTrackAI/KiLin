@@ -117,6 +117,11 @@ def _validate_tool(path: Path, *, trusted: bool) -> ToolPluginInfo:
     ToolPluginInfo
         Validation outcome, not a change to the runtime catalog.
 
+    Raises
+    ------
+    TypeError
+        If ``trusted`` is not a boolean.
+
     """
 
     if type(trusted) is not bool:

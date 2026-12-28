@@ -1,9 +1,8 @@
-"""Unit tests for the shared reference-list extractor.
+"""Test finding a reference list by its heading, and its entries.
 
-Check that a paper's reference list is found by its heading and split into
-the entries it prints, for numbered lists and for two-column layouts that
-print the numbers apart from the entries, independently of any registered
-tool's configuration.
+Check numbered lists, two-column layouts that print the numbers apart from
+the entries, and lists in an author-year style, independently of any
+registered tool's configuration.
 
 """
 
@@ -14,45 +13,21 @@ tool's configuration.
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
-from pathlib import Path
 import unittest
 
 from kilin.tools._shared.references import (
+    _accents_joined,
     ReferenceList,
-    ReferenceLayout,
     joined_text,
     numbered_reference_entries,
-    pdf_text,
-    reference_body,
     reference_entries,
-    reference_list,
     reference_lists,
 )
+from tests.kilin.tools._shared._references_support import LAYOUT, NUMBERED
 from tests.kilin.tools._shared._support import chunk
 
-LAYOUT = ReferenceLayout(
-    max_characters=40000,
-    numbered_entries_min=5,
-    running_line_repeats=3,
-    running_line_words=12,
-    entry_min_words=5,
-)
 
-PAPER_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "pdfs"
-
-NUMBERED = """Introduction
-Some text cites earlier work [1].
-
-References
-1. Smith, J. A study of cells in culture. Nature 1, 2-3 (2019).
-2. Lee, K. & Kim, H. Another study of tissue. Science 4, 5-6 (2020).
-3. Wu, X. A third study about imaging methods. Cell 7, 8-9 (2021).
-[4] Rossi, M. A fourth study about microscopy. PNAS 10, 11-12 (2022).
-5) Garcia, L. A fifth study about dynamics. eLife 13, 14 (2023).
-Acknowledgements We thank the facility.
-6. Not a reference, this follows the list.
-"""
-
+ENTRY = "Smith, J. A study of cells in culture. Nature 1, 2-3 (2019)."
 TWO_COLUMN = """References
 1.
 2.
@@ -70,15 +45,15 @@ class TestReferenceList(unittest.TestCase):
 
     def test_no_heading_gives_empty_list(self) -> None:
         passages = (chunk("a", "Introduction\nNo list here.\n"),)
-        self.assertEqual(reference_list(passages, LAYOUT), "")
+        self.assertEqual(reference_lists(passages, LAYOUT), [])
         self.assertEqual(reference_entries(passages, LAYOUT), [])
 
     def test_last_heading_wins_across_passages(self) -> None:
         passages = (
-            chunk("a", "References\nCited in the intro.\n"),
-            chunk("b", "## Bibliography\nThe real list.\n", line=3),
+            chunk("a", "References\nCited in the intro, not a list.\n"),
+            chunk("b", f"## Bibliography\n{ENTRY}\n", line=3),
         )
-        self.assertEqual(reference_list(passages, LAYOUT), "The real list.")
+        self.assertEqual(reference_entries(passages, LAYOUT), [ENTRY])
 
     def test_heading_variants(self) -> None:
         for heading in (
@@ -89,29 +64,35 @@ class TestReferenceList(unittest.TestCase):
             "Bibliography",
         ):
             with self.subTest(heading=heading):
-                passages = (chunk("a", f"{heading}\nEntry text.\n"),)
+                passages = (chunk("a", f"{heading}\n{ENTRY}\n"),)
                 self.assertEqual(
-                    reference_list(passages, LAYOUT), "Entry text."
+                    reference_entries(passages, LAYOUT), [ENTRY]
                 )
 
     def test_max_characters_cuts_the_list(self) -> None:
-        passages = (chunk("a", "References\n" + "x" * 100),)
-        layout = replace(LAYOUT, max_characters=10)
-        # The limit counts from the end of the heading, its newline included.
-        cut = reference_list(passages, layout)
-        self.assertEqual(cut, "x" * 9)
+        passages = (chunk("a", f"References\n{ENTRY}\n{ENTRY}\n"),)
+        for limit, expected in ((1000, [ENTRY] * 2), (len(ENTRY) + 1, [ENTRY]),
+                                # The limit counts from the end of the
+                                # heading, its newline included.
+                                (len(ENTRY), [ENTRY[:-1]])):
+            with self.subTest(limit=limit):
+                layout = replace(LAYOUT, max_characters=limit)
+                self.assertEqual(
+                    reference_entries(passages, layout), expected
+                )
 
 
 class TestReferenceBody(unittest.TestCase):
-    """Return the text before the reference list."""
+    """Give the text that cites a list, without the list."""
 
     def test_cut_before_the_last_heading(self) -> None:
         passages = (
             chunk("a", "Introduction\nCells grow [1].\n"),
-            chunk("b", "Results hold [2].\nReferences\n1. Smith\n", line=3),
-            chunk("c", "2. Lee\n", line=6),
+            chunk("b", f"Results hold [2].\nReferences\n1. {ENTRY}\n",
+                  line=3),
+            chunk("c", f"2. {ENTRY}\n", line=6),
         )
-        body = reference_body(passages)
+        body = reference_lists(passages, LAYOUT)[-1].body
         self.assertEqual(len(body), 2)
         self.assertEqual(body[1].text, "Results hold [2].\n")
         self.assertEqual((body[1].start_line, body[1].end_line), (3, 4))
@@ -119,13 +100,11 @@ class TestReferenceBody(unittest.TestCase):
     def test_heading_at_passage_start_drops_it(self) -> None:
         passages = (
             chunk("a", "Text [1].\n"),
-            chunk("b", "References\n1. Smith\n", line=2),
+            chunk("b", f"References\n1. {ENTRY}\n", line=2),
         )
-        self.assertEqual(reference_body(passages), passages[:1])
-
-    def test_no_heading_keeps_everything(self) -> None:
-        passages = (chunk("a", "Text only.\n"),)
-        self.assertEqual(reference_body(passages), passages)
+        self.assertEqual(
+            reference_lists(passages, LAYOUT)[-1].body, passages[:1]
+        )
 
 
 class TestReferenceEntries(unittest.TestCase):
@@ -342,6 +321,25 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertTrue(entries[3].text.endswith("p. 87–90."))
         self.assertIn("Genome-wide atlas", entries[4].text)
 
+    def test_accents_printed_before_or_after_their_letter(self) -> None:
+        for printed, name in {
+            "Fu¨ rth": "Fürth", "Bostr¨om": "Boström",
+            "¨Osterberg": "Österberg", "J¨a¨askel¨ainen": "Jääskeläinen",
+            "Rı´o": "Río", "R´ıo": "Río", "Garc´ıa": "García",
+            "Fern´andez": "Fernández", "Investigaci´on": "Investigación",
+            "Milic´, V": "Milic´, V", "Juri´c": "Jurić", "Qu´ebec": "Québec",
+            "Woz´niak": "Woźniak", "´Ecole": "École", "Tama´s": "Tamás",
+            "Carle` re": "Carlère", "Carl`ere": "Carlère",
+            "Mun˜oz": "Muñoz", "Mu˜noz": "Muñoz", "Caama˜no": "Caamaño",
+            "Sa˜o": "São", "S˜ao": "São",
+            "Franc¸ois": "François", "Fran¸cois": "François",
+            # These are no accents.
+            "Alzheimer´s": "Alzheimer´s", "Pick`s": "Pick`s",
+            "5´UTR": "5´UTR", "`Omics": "`Omics",
+        }.items():
+            with self.subTest(printed=printed):
+                self.assertEqual(_accents_joined(printed), name)
+
     def test_dois_broken_over_lines(self) -> None:
         # A DOI broken over lines is joined without a space, and a line
         # ending in a DOI ("10.1101/447995") is not a "12 / 25" footer.
@@ -387,9 +385,9 @@ class TestReferenceEntries(unittest.TestCase):
             seen.append(entry)
             return entry.startswith("Nature 2020;")
 
-        extended = numbered_reference_entries(
+        extended = reference_lists(
             passages, LAYOUT, accept_short=accept_short
-        )
+        )[0].entries
         self.assertEqual(
             [entry.number for entry in extended], [1, 2]
         )
@@ -491,20 +489,17 @@ class TestReferenceEntries(unittest.TestCase):
         self.assertEqual(
             lists[1].label, "Supplementary References (5 entries, 1–5)"
         )
-        first = numbered_reference_entries(passages, LAYOUT, which=0)
-        self.assertTrue(first[0].text.startswith("Main1"))
+        self.assertTrue(lists[0].entries[0].text.startswith("Main1"))
         self.assertTrue(
             numbered_reference_entries(passages, LAYOUT)[0]
             .text.startswith("Extra1")
         )
         # Each list's citing text: the main text, or the supplement.
         self.assertEqual(
-            reference_body(passages, 0)[0].text.strip(),
+            lists[0].body[0].text.strip(),
             "Intro cites [1] and [6].",
         )
-        supplement = " ".join(
-            passage.text for passage in reference_body(passages, 1)
-        )
+        supplement = " ".join(passage.text for passage in lists[1].body)
         self.assertIn("The supplement cites [5].", supplement)
         self.assertNotIn("Main1", supplement)
         self.assertNotIn("Intro", supplement)
@@ -524,19 +519,13 @@ class TestReferenceEntries(unittest.TestCase):
             "(2020).\n"
         )
         passages = (chunk("a", text),)
-        self.assertEqual(
-            [len(ref.entries) for ref in reference_lists(passages, LAYOUT)],
-            [6, 1],
-        )
+        lists = reference_lists(passages, LAYOUT)
+        self.assertEqual([len(ref.entries) for ref in lists], [6, 1])
         self.assertTrue(all(
             "Supplementary" not in entry.text
-            for entry in numbered_reference_entries(
-                passages, LAYOUT, which=0
-            )
+            for entry in lists[0].entries
         ))
-        supplement = " ".join(
-            part.text for part in reference_body(passages, 1)
-        )
+        supplement = " ".join(part.text for part in lists[1].body)
         self.assertIn("Additional experiments cite [1].", supplement)
         self.assertNotIn("Main1", supplement)
 
@@ -570,47 +559,6 @@ class TestReferenceEntries(unittest.TestCase):
     def test_layout_is_immutable(self) -> None:
         with self.assertRaises(FrozenInstanceError):
             LAYOUT.entry_min_words = 1  # type: ignore[misc]
-
-
-class TestPdfText(unittest.TestCase):
-    """Read PDF pages in column order."""
-
-    def test_two_column_reference_list_in_order(self) -> None:
-        file = PAPER_FIXTURES / "mijalkov25computational.pdf"
-        text = pdf_text(file)
-        self.assertIn("\f", text)
-        # Extracted text interleaves references 1-4 and 23-28; read in
-        # column order, the 96 printed numbers come out 1, 2, ..., 96.
-        entries = numbered_reference_entries((), LAYOUT, file)
-        self.assertEqual([e.number for e in entries], list(range(1, 97)))
-        self.assertTrue(all(e.printed for e in entries))
-        self.assertTrue(entries[26].text.startswith("LeCun, Y."))
-
-    def test_other_committed_pdf_reference_lists(self) -> None:
-        papers = (
-            ("mijalkov17braph.pdf", 56, "Sporns O."),
-            ("tiunn26braph2.pdf", 25, "Seguin C"),
-        )
-        for name, count, first_author in papers:
-            with self.subTest(name=name):
-                entries = numbered_reference_entries(
-                    (), LAYOUT, PAPER_FIXTURES / name
-                )
-                self.assertEqual(
-                    [entry.number for entry in entries],
-                    list(range(1, count + 1)),
-                )
-                self.assertTrue(all(entry.printed for entry in entries))
-                self.assertTrue(entries[0].text.startswith(first_author))
-
-    def test_other_files_use_the_passages(self) -> None:
-        self.assertEqual(pdf_text(Path("notes.md")), "")
-        self.assertEqual(pdf_text(Path("missing.pdf")), "")
-        passages = (chunk("a", NUMBERED),)
-        self.assertEqual(
-            reference_list(passages, LAYOUT, Path("missing.pdf")),
-            reference_list(passages, LAYOUT),
-        )
 
 
 if __name__ == "__main__":

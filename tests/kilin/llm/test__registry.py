@@ -74,6 +74,12 @@ class TestLLMRegistry(unittest.TestCase):
             with self.subTest(implementation=implementation):
                 with self.assertRaises(ValueError):
                     registry.register(implementation)
+        with self.assertRaisesRegex(ValueError, "ModelSignature"):
+            registry.select("group/model")
+        with self.assertRaisesRegex(ValueError, "LLMRegistry or None"):
+            describe_llm("group/model", backend="torch", registry=[registry])
+        with self.assertRaisesRegex(ValueError, "Enter a Hugging Face"):
+            describe_llm(" ", backend="torch")
         registry.register(ExampleFamily)
         with self.assertRaises(ValueError):
             registry.register(ExampleFamily)
@@ -136,8 +142,18 @@ class TestLLMRegistry(unittest.TestCase):
         with patch("kilin.llm._registry.load_backend", return_value=runtime):
             with self.assertRaisesRegex(ValueError, "selected configuration"):
                 create_llm("group/model", backend="torch", registry=registry)
-        runtime.close.assert_called_once()
-        self.assertTrue(runtime.closed)
+            runtime.close.assert_called_once()
+            self.assertTrue(runtime.closed)
+            runtime = fake_llm()._runtime
+            runtime.model.config.model_type = "example_family"
+            runtime.close.side_effect = RuntimeError("busy")
+            with patch("kilin.llm._registry.load_backend",
+                       return_value=runtime):
+                with self.assertRaises(ValueError) as caught:
+                    create_llm("group/model", backend="torch",
+                               registry=registry)
+        self.assertEqual(caught.exception.__notes__,
+                         ["Model cleanup also failed: busy"])
 
     def test_factory_validates_generation_settings_before_model_loading(self):
         with patch("kilin.llm._registry.load_backend") as load:
@@ -196,6 +212,15 @@ class TestModelDescription(unittest.TestCase):
         )
         self.assertEqual(descriptor.signature.resolved_revision, commit)
         self.assertEqual(descriptor.signature.requested_revision, "v2")
+
+    def test_only_a_commit_is_a_resolved_revision(self):
+        with TemporaryDirectory() as temporary:
+            source = Path(temporary) / "snapshots" / "main"
+            source.mkdir(parents=True)
+            with patch("kilin.llm._registry.cached_model_snapshot",
+                       return_value=source):
+                descriptor = describe_llm("group/model", backend="torch")
+        self.assertIsNone(descriptor.signature.resolved_revision)
 
     def test_malformed_optional_metadata_does_not_invent_capabilities(self):
         with TemporaryDirectory() as temporary:

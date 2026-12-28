@@ -213,6 +213,16 @@ with _prepared() as (session, embedding, a, b):
             self.assertTrue(any("during indexing" in chunk.text
                                 for chunk in session.chunks))
 
+    def test_sources_stay_the_same_during_an_answer(self):
+        with _prepared() as (session, embedding, a, b):
+            old = session._index_generation()
+            a.write_text("# Changed\n")
+            with patch.object(session, "_frozen_source_state", {}), \
+                    self.assertRaisesRegex(SourceViewConflict,
+                                           "during an active answer"):
+                session.refresh_sources(session.project)
+            self.assertEqual(session._index_generation(), old)
+
     def test_reappearing_source_needs_explicit_role_resolution(self):
         with _prepared() as (session, embedding, a, b):
             old_content = a.read_text()

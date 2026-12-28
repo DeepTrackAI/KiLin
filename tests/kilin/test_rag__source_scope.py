@@ -1,4 +1,4 @@
-"""Enforce a live semantic view throughout the existing retrieval modes.
+"""Enforce a live semantic view in every retrieval mode.
 
 Use real workspaces and accepted metadata with deterministic in-memory
 physical indexes. Models are replaced, not ranking or source resolution.
@@ -19,11 +19,11 @@ from unittest.mock import Mock, patch
 
 import kilin
 from kilin import rag
+from kilin._document_resolution import DocumentResolution
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
 from kilin.repository import build_repository_manifest
 from kilin.retrievals import build_lexical_index
-from kilin.retrievals._scope import scoped_indexes
 from kilin.retrievals.code_graph import CodeEntity, CodeGraph, CodeRelation
 from kilin.retrievals.source_cards.index import (
     SourceCardVector, SourceCardVectorIndex,
@@ -33,6 +33,7 @@ from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
 from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
 from tests.kilin._rag_support import _intent, _session, _turn, _type_config
 from tests.kilin.retrievals._support import chunk
+from tests.kilin.tools._shared._support import tool_context
 
 
 class TestLiveSourceScope(unittest.TestCase):
@@ -82,6 +83,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ]
         self.session.indexes = SimpleNamespace(
             fingerprint="test-index",
+            embedding_model_identity=None,
             semantic=rag.SemanticIndex(tuple(self.session.chunks), (
                 (0.1, 0.9), (1.0, 0.0), (0.8, 0.2), (1.0, 0.0),
             )),
@@ -185,7 +187,7 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin.tools.suggest_reference import tool
 
         host = ToolSourceHost(self.session, None)
-        context = SimpleNamespace(
+        context = tool_context(
             source_view=host.bind, progress=Mock(), done=Mock(),
             trace=Mock(), trace_turn_id=None, confirm=None,
             ask_router=Mock(return_value="NONE"),
@@ -218,7 +220,8 @@ class TestLiveSourceScope(unittest.TestCase):
         from kilin._tool_sources import ToolSourceHost
 
         host = ToolSourceHost(self.session, None)
-        return SimpleNamespace(
+        return tool_context(
+            instruct=lambda system, **kwargs: system,
             source_view=host.bind, project_root=self.project.root,
             graph=self.session.indexes.code_graph, retrieval_count=4,
             progress=Mock(), done=Mock(), trace=Mock(), trace_turn_id=None,
@@ -252,6 +255,48 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertTrue(rows[1]["complete"])
         context.ask_model.assert_not_called()
         context.rank.assert_not_called()
+
+    def test_evidence_searches_include_attached_files(self):
+        """090 and 180: attached files were never searched.
+
+        calibration.txt is attached to draft.txt, methods.md to
+        observations.md.
+
+        """
+
+        self.edit(*(kilin.RelationEdit(path.as_posix(), self.a.as_posix(),
+                                       "attached_to")
+                    for path in (self.b, self.bib)))
+        self.refresh_state()
+        for name, intents in (
+            ("reviewing", ("question_answering", "compare_sources")),
+            ("literature", ("question_answering", "compare_sources",
+                            "report_generation")),
+            ("writing", ("grounded_writing", "research", "verification")),
+            ("code", ("code_explanation", "code_generation", "debugging")),
+            ("creative_brainstorming", (
+                "evidence_check", "research_context", "grounded_ideation")),
+            ("grounded_brainstorming", (
+                "evidence_check", "research_context", "grounded_ideation",
+                "cross_domain", "challenge_assumptions", "develop_idea")),
+        ):
+            for intent in intents:
+                config = kilin.project_type(name).intents[intent]
+                for question in (
+                    "What calibration checks did we discuss?",
+                    "What calibration checks does manuscript.md describe?",
+                ):
+                    with self.subTest(type=name, intent=intent,
+                                      question=question):
+                        view = self.session._ordinary_source_view(
+                            ToolRequest(question, question), config,
+                        )
+                        self.assertIn(self.b, view.evidence)
+                        self.assertEqual(
+                            self.si in view.evidence,
+                            name in ("reviewing", "literature", "writing"))
+                        self.assertNotIn(self.b, view.candidates)
+                        self.assertNotIn(self.bib, view.evidence)
 
     def test_group_reading_reports_missing_and_unindexed_members(self):
         from kilin.tools._shared.group_reading import choose_group
@@ -326,7 +371,7 @@ class TestLiveSourceScope(unittest.TestCase):
             target_roles=("primary",), related_evidence=("supplement_to",),
         ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
         self.assertEqual([e["path"] for e in result.evidence], [self.si])
-        self.assertIn("empty.md (anchor): 0/0", result.answer)
+        self.assertIn("empty.md: no searchable text", result.answer)
         self.assertFalse(result.summary["member_coverage"][0]["complete"])
 
     def test_group_batch_review_uses_one_reading_call_limit(self):
@@ -344,7 +389,109 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(result.summary["plan"]["batches"], 2)
         self.assertEqual(result.summary["plan"]["batches_to_run"], 1)
         self.assertFalse(result.summary["reading_complete"])
-        self.assertIn("supplement.md (related source): 0/1", result.answer)
+        self.assertIn("supplement.md (linked file): 0 of 1", result.answer)
+
+    def test_reviewing_instructions_reach_synthesis_not_notes(self):
+        """Apply the saved role boundary to the answer, not to the notes.
+
+        """
+
+        from kilin.project_behavior import (
+            project_behavior_settings, save_project_behavior,
+        )
+
+        from kilin.tool_settings import save_tool_settings
+
+        save_tool_settings(
+            self.project.root, "batch_review",
+            {"related_evidence": ["supplement_to"]},
+        )
+        session = self.session
+        intent_id = "document_reading"
+        config = session._behavior_config()
+        self.assertIn("ROLE BOUNDARY", config.system_prompt)
+        base_project = config.system_prompt
+        base_intent = config.intents[intent_id].system_prompt
+
+        for marker in ("FIRST", "SECOND"):
+            with self.subTest(marker=marker):
+                payload = project_behavior_settings(self.project.root)
+                values = dict(payload["global"]["values"])
+                values["system_prompt"] = base_project + " " + marker
+                save_project_behavior(
+                    self.project.root, "global", values,
+                    expected_revision=payload["revision"],
+                )
+                payload = project_behavior_settings(self.project.root)
+                selected = next(i for i in payload["intents"]
+                                if i["id"] == intent_id)
+                values = dict(selected["values"])
+                values["system_prompt"] = base_intent + " " + marker
+                save_project_behavior(
+                    self.project.root, "intent", values,
+                    intent_id=intent_id,
+                    expected_revision=payload["revision"],
+                )
+                chat = session.chat_session
+                chat.generate.reset_mock()
+                chat.generate.side_effect = [
+                    SimpleNamespace(
+                        text="- Experiment description [1]",
+                        finish_reason=None, repetition=(),
+                        prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
+                        text="- Robust response [2]", finish_reason=None,
+                        repetition=(), prompt_opens_thinking=False,
+                    ),
+                    SimpleNamespace(
+                        text="The documents describe measurements [1, 2].",
+                        finish_reason=None, repetition=(),
+                        prompt_opens_thinking=False,
+                    ),
+                ]
+                with (
+                    patch.object(session, "_route",
+                                 return_value=RouteDecision(intent_id, True)),
+                    patch.object(session, "_ask_router",
+                                 return_value='{"terms": []}'),
+                    patch.object(session, "_save_conversation",
+                                 side_effect=lambda pending_turn, **kw:
+                                 session.turns.append(pending_turn)),
+                ):
+                    answer = session.ask(
+                        "Read the whole manuscript.md", use_router=False,
+                    )
+                self.assertIn("describe measurements", answer)
+                self.assertEqual(chat.generate.call_count, 3)
+                systems = [c.args[0][0]["content"]
+                           for c in chat.generate.call_args_list]
+                *notes, synthesis = systems
+                for system in notes:
+                    self.assertTrue(system.startswith("You read one part"))
+                    self.assertNotIn("ROLE BOUNDARY", system)
+                    self.assertNotIn(marker, system)
+                self.assertIn(base_project + " " + marker, synthesis)
+                self.assertIn(base_intent + " " + marker, synthesis)
+                self.assertEqual(synthesis.count("ROLE BOUNDARY"), 1)
+                if marker == "SECOND":
+                    self.assertNotIn("FIRST", synthesis)
+                from kilin._instructions import CONDITIONAL_PROMPTS
+
+                for name, text in CONDITIONAL_PROMPTS.items():
+                    self.assertNotIn(text, systems[0])
+                    self.assertNotIn(text, systems[1])
+                    if name == "evidence_unavailable":
+                        self.assertNotIn(text, systems[2])
+                    else:
+                        self.assertEqual(systems[2].count(text), 1)
+                self.assertIn("take notes", systems[0])
+                self.assertIn("take notes", systems[1])
+                self.assertIn("cite passage numbers", systems[2])
+                self.assertEqual(
+                    [item.path for item in session.turns[-1].evidence],
+                    [self.a, self.si],
+                )
 
     def test_group_batch_review_cancel_and_explicit_physical_lookup(self):
         from kilin.tools.batch_review import tool
@@ -362,7 +509,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
     def test_group_report_saves_partial_only_and_anchor_metadata(self):
         from kilin.tools.generate_paper_summary import tool
-        from kilin.tools.generate_paper_summary._report_template import (
+        from kilin.tools._shared.report_templates import (
             ReportTemplate, TemplateSection,
         )
 
@@ -393,7 +540,7 @@ class TestLiveSourceScope(unittest.TestCase):
         pdf.assert_not_called()
         saved = self.project.root / result.summary["saved"]
         self.assertTrue(saved.name.endswith("_summary_partial.md"))
-        self.assertIn("supplement.md (related source): 0/1",
+        self.assertIn("supplement.md (linked file): 0 of 1",
                       saved.read_text(encoding="utf-8"))
 
     def project_report_context(self, template=None):
@@ -473,7 +620,7 @@ class TestLiveSourceScope(unittest.TestCase):
                          [self.b.as_posix()])
         self.assertEqual([e["path"] for e in result.evidence],
                          [self.a, self.si])
-        self.assertIn("1 of 2 eligible logical documents", result.answer)
+        self.assertIn("it covers only 1 of 2 documents", result.answer)
         self.assertFalse(result.summary["valid"])
         self.assertNotIn("private distractor",
                          context.ask_model.call_args.args[1])
@@ -491,7 +638,9 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual([row["status"] for row in rows],
                          ["read", "omitted"])
         self.assertEqual([e["path"] for e in result.evidence], [self.a])
-        self.assertIn("not all group members read", result.answer)
+        self.assertIn("not all of its files were read", result.answer)
+        self.assertIn("can still be in a part that was not read",
+                      result.answer)
         self.assertFalse(result.summary["valid"])
 
     def test_project_report_unindexed_related_member_is_disclosed(self):
@@ -567,7 +716,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 if repair:
                     self.assertIn("robust response [2].", result.answer)
                 else:
-                    self.assertIn("unresolved source attribution",
+                    self.assertIn("could not be traced to",
                                   result.answer)
                 self.assertNotIn("robust response [1].", result.answer)
 
@@ -597,6 +746,8 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertFalse(list((self.project.root / "outputs").glob("*.md")))
 
     def test_restrict_before_channels_and_source_limits(self):
+        from kilin.retrievals.source_cards import index
+
         for strategy in ("hybrid", "source_first"):
             with self.subTest(strategy=strategy):
                 view = self.view(self.a)
@@ -605,8 +756,7 @@ class TestLiveSourceScope(unittest.TestCase):
                                  wraps=rag.semantic_search) as semantic,
                     patch.object(rag, "lexical_search",
                                  wraps=rag.lexical_search) as lexical,
-                    patch.object(rag, "search_source_cards",
-                                 wraps=rag.search_source_cards) as cards,
+                    patch.object(index, "_cosine") as cosine,
                 ):
                     result = self.retrieve(view, strategy)
                 for search in (semantic, lexical):
@@ -621,7 +771,7 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertNotIn(self.bib, result.sources)
                 # All cached cards here are ineligible (a supplement,
                 # bibliography, unrelated paper, or unindexed anchor).
-                cards.assert_not_called()
+                cosine.assert_not_called()
         self.assertEqual(self.session.embedding_session.embed_query.call_count,
                          2)
 
@@ -767,7 +917,7 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertEqual(set(view.evidence), {self.a, self.si})
         view = self.session._ordinary_source_view(
             ToolRequest("Compare manuscript.md with others", "memory"),
-            intent, compare=True,
+            intent,
         )
         self.assertEqual(view.operation.scope.mode, "preferred")
         self.assertIn(self.b, view.candidates)
@@ -778,6 +928,23 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         self.assertEqual(view.operation.policy.purpose, "lookup")
         self.assertEqual(view.lookup, (self.si,))
+
+    def test_comparison_with_one_document_searches_the_project(self):
+        intent = replace(_intent(), retrieval_strategy="source_first")
+        for question, search, mode in (
+            ("Compare our draft with manuscript.md.", True, "preferred"),
+            ("Compare our draft with manuscript.md.", False, "restricted"),
+            ("Compare the parts of manuscript.md.", True, "restricted"),
+        ):
+            with self.subTest(question=question, search=search):
+                view = self.session._ordinary_source_view(
+                    ToolRequest(question, "memory"), intent,
+                    route_scope=search,
+                )
+                self.assertEqual(view.operation.scope.mode, mode)
+                self.assertEqual(view.operation.scope.paths, (self.a,))
+                self.assertEqual(self.b in view.candidates,
+                                 mode == "preferred")
 
     def test_explicit_linked_sources_in_ordinary_answers(self):
         """Rank only the named files, without creating paper candidates."""
@@ -791,7 +958,7 @@ class TestLiveSourceScope(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 view = self.session._ordinary_source_view(
-                    ToolRequest(question, "memory"), intent, compare=True,
+                    ToolRequest(question, "memory"), intent,
                     route_scope=True,
                 )
                 self.assertEqual(view.operation.policy.purpose, "lookup")
@@ -864,8 +1031,9 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         with patch.object(self.session, "_ask_router") as router:
             view = self.session._ordinary_source_view(
-                ToolRequest(question, question), intent,
-                compare=True, route_scope=True,
+                ToolRequest(question, question, earlier=(
+                    EarlierTurn(1, "Read unrelated.md", (self.b,)),
+                )), intent, route_scope=True,
             )
         router.assert_not_called()
         self.assertEqual(view.operation.scope.mode, "restricted")
@@ -881,6 +1049,198 @@ class TestLiveSourceScope(unittest.TestCase):
                     self.session._ordinary_source_view(
                         ToolRequest(unavailable, unavailable), intent,
                     )
+
+    def test_unresolved_answer_stops_before_retrieval_or_generation(self):
+        """The real answer state machine must save a clarification only."""
+        session = self.session
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        question = "Compare manuscript.md with unknown.pdf."
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+        ):
+            answer = session.ask(question, use_router=False)
+        self.assertIn("unknown.pdf", answer)
+        self.assertEqual(session.turns[-1].evidence, ())
+        record = session.turns[-1].parameters["source_resolution"]
+        self.assertEqual(record["status"], "unresolved")
+        self.assertIsNotNone(record["index_generation"])
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_not_called()
+
+    def test_multiple_named_documents_cannot_enter_single_document_read(self):
+        session = self.session
+        intent = _intent("document")
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+        ):
+            answer = session.ask("Read manuscript.md and unrelated.md",
+                                 use_router=False)
+        self.assertIn("needs one document", answer)
+        self.assertEqual(session.turns[-1].evidence, ())
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_not_called()
+
+    def test_comparison_follow_up_reaches_generation_with_both_sources(self):
+        """A saved comparison's operands, not incidental evidence, persist."""
+
+        session = self.session
+        prior = self.earlier_turn()
+        record = DocumentResolution("restricted", (self.a, self.b)).record()
+        session.turns = [replace(
+            prior, question="Compare manuscript.md and unrelated.md.",
+            parameters={**prior.parameters, "source_resolution": record},
+        )]
+        intent = replace(
+            _intent(related=True), retrieval_strategy="source_first",
+            max_sources=2, passages_per_source=2,
+        )
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        config.conditional_prompts = (
+            ("evidence_available", "Cite the selected sources."),
+            ("multiple_sources", "Compare physical sources."),
+        )
+        decision = RouteDecision(intent.intent_id, False,
+                                 related_turn_ids=(1,))
+        question = (
+            "Summarize that comparison as two differences and one shared "
+            "principle. Attribute each claim to its physical paper."
+        )
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=decision),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(session, "_ask_router") as scope_router,
+        ):
+            session.ask(question, use_router=False)
+        turn = session.turns[-1]
+        resolution = turn.parameters["source_resolution"]
+        self.assertEqual(resolution["status"], "restricted")
+        self.assertEqual(resolution["paths"], [self.a.as_posix(),
+                                               self.b.as_posix()])
+        self.assertEqual(resolution["antecedents"], [1])
+        self.assertEqual({item.path for item in turn.evidence},
+                         {self.a, self.b})
+        system = session.chat_session.restore_history.call_args.args[0]
+        self.assertIn("Cite the selected sources.", system[0]["content"])
+        self.assertIn("Compare physical sources.", system[0]["content"])
+        scope_router.assert_not_called()
+        session.embedding_session.embed_query.assert_called_once()
+        session.chat_session.reply.assert_called_once()
+
+    def test_standalone_topical_pronoun_does_not_inherit_document(self):
+        session = self.session
+        prior = replace(self.earlier_turn(), question="Read manuscript.md")
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        for question, status in (
+            ("What is optical trapping, and how does it work?", "project"),
+            ("Explain that paper.", "restricted"),
+        ):
+            with self.subTest(question=question):
+                session.turns = [prior]
+                with (
+                    patch.object(session, "_behavior_config",
+                                 return_value=config),
+                    patch.object(session, "_route",
+                                 return_value=RouteDecision(
+                                     intent.intent_id, True,
+                                 )),
+                    patch.object(session, "_save_conversation",
+                                 side_effect=lambda pending_turn, **options:
+                                 session.turns.append(pending_turn)),
+                ):
+                    session.ask(question, use_router=False)
+                record = session.turns[-1].parameters["source_resolution"]
+                self.assertEqual(record["status"], status)
+                self.assertEqual(record["paths"], ["manuscript.md"]
+                                 if status == "restricted" else [])
+
+    def test_revision_uses_history_without_new_documentary_evidence(self):
+        session = self.session
+        prior = self.earlier_turn()
+        session.turns = [prior]
+        intent = _intent()
+        config = _type_config(intent)
+        config.retrieval_instruction = "Retrieve evidence"
+        with (
+            patch.object(session, "_behavior_config", return_value=config),
+            patch.object(session, "_route", return_value=RouteDecision(
+                intent.intent_id, True,
+            )),
+            patch.object(session, "_save_conversation", side_effect=lambda
+                         pending_turn, **options: session.turns.append(
+                             pending_turn)),
+            patch.object(session, "sync_conversation_memory") as memory,
+        ):
+            session.ask("Make it shorter.", use_router=False)
+        turn = session.turns[-1]
+        self.assertEqual(turn.evidence, ())
+        self.assertEqual(turn.parameters["source_resolution"]["status"],
+                         "output_only")
+        self.assertIn(1, turn.parameters["history_turn_ids"])
+        memory.assert_not_called()
+        session.embedding_session.embed_query.assert_not_called()
+        session.chat_session.reply.assert_called_once()
+
+    def test_discovery_does_not_bind_excluded_passage_services(self):
+        """Real tool host must not bind chunks for a negative decision."""
+        from kilin._tool_sources import ToolSourceHost
+        from kilin.tools.find_fact import tool as fact
+        from kilin.tools.find_passages import tool as passages
+        from kilin.tools.scan_and_list import tool as scan
+        from kilin.tools.batch_review import tool as review
+        from kilin.tools.paper_overview import tool as overview
+        from kilin.tools.reference_check import tool as references
+        from kilin.tools.writing_check import tool as writing
+
+        cases = (
+            (fact, "Find a fact in missing.pdf"),
+            (passages, "Find sentences about memory in missing.pdf"),
+            (scan, 'List mentions of "memory" in missing.pdf'),
+            (review, "Read missing.pdf"),
+            (overview, "Summarize missing.pdf"),
+            (references, "Check the references of missing.pdf"),
+            (writing, "Check the grammar of missing.pdf"),
+        )
+        for tool, question in cases:
+            with self.subTest(tool=tool.__name__):
+                host = ToolSourceHost(self.session, None)
+                context = self.reading_context()
+                context.source_discovery = host.discover
+                context.record_source_resolution = host.record_resolution
+                context.source_view = Mock(side_effect=host.bind)
+                with patch.object(host, "_bind_view") as bind:
+                    result = tool.run(tool.parse_settings({}, "test"),
+                                      ToolRequest(question, question),
+                                      context)
+                self.assertEqual(result.evidence, ())
+                self.assertEqual(host.resolution["status"], "unresolved")
+                context.source_view.assert_not_called()
+                bind.assert_not_called()
+                context.ask_model.assert_not_called()
+                context.ask_router.assert_not_called()
+                context.write.assert_not_called()
+        self.session.embedding_session.embed_query.assert_not_called()
 
     def test_removed_known_target_never_becomes_project_search(self):
         (self.project.source / self.a).unlink()
@@ -930,6 +1290,22 @@ class TestLiveSourceScope(unittest.TestCase):
                                                text="incorrect"),))
         result, = self.session._current_evidence_turns((bad,), view)
         self.assertEqual(result.evidence, ())
+
+    def test_current_reuse_rejects_a_source_turned_link(self):
+        # Same bytes, so the same digest, but read through a link outside.
+        prior = self.earlier_turn()
+        view = self.view(self.a)
+        source = self.project.source / self.si
+        outside = self.project.root.parent / "supplement copy.md"
+        outside.write_bytes(source.read_bytes())
+        source.unlink()
+        try:
+            source.symlink_to(outside)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"cannot create links: {error}")
+        result, = self.session._current_evidence_turns((prior,), view)
+        self.assertEqual(tuple(item.path for item in result.evidence),
+                         (self.a,))
 
     def test_current_reuse_requires_complete_recorded_identity(self):
         # A heading is part of the original evidence identity; absence is
@@ -1139,19 +1515,27 @@ class TestLiveSourceScope(unittest.TestCase):
         self.assertLessEqual(result.coverage["estimated_evidence_tokens"], 60)
         session.embedding_session.embed_query.assert_called_once()
 
-    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+    def ask_grouped(self, question, **limits):
+        """Answer from one group of documents, after an earlier answer.
+
+        Other limits can allow more groups. Return the turn and the function
+        that writes the prompt.
+        """
         session = self.session
-        prior = self.earlier_turn()
-        session.turns = [prior]
-        intent = replace(
-            _intent(related=True), retrieval_strategy="source_first",
-            grouped=True, max_sources=1, passages_per_source=2,
-            max_passages=3, evidence_tokens=2000,
-            related_evidence=("supplement_to",),
-            related_lookup=("bibliography_for",),
-        )
+        session.turns = [self.earlier_turn()]
+        intent = replace(_intent(related=True), **{
+            "retrieval_strategy": "source_first", "grouped": True,
+            "max_sources": 1, "passages_per_source": 2, "max_passages": 3,
+            "evidence_tokens": 2000, "related_evidence": ("supplement_to",),
+            "related_lookup": ("bibliography_for",), **limits,
+        })
         config = _type_config(intent)
         config.retrieval_instruction = "Retrieve evidence"
+        config.conditional_prompts = (
+            ("evidence_available", "Cite the selected sources."),
+            ("multiple_sources", "Compare physical sources."),
+            ("incomplete_coverage", "Coverage marker."),
+        )
         decision = RouteDecision(
             intent.intent_id, False, related_turn_ids=(1,),
         )
@@ -1164,9 +1548,61 @@ class TestLiveSourceScope(unittest.TestCase):
             patch.object(rag, "_answer_prompt",
                          wraps=rag._answer_prompt) as prompt,
         ):
-            session.ask("Compare two papers: manuscript.md and unrelated.md",
-                        use_router=False)
-        turn = session.turns[-1]
+            session.ask(question, use_router=False)
+        return session.turns[-1], prompt
+
+    def test_grouped_answer_from_all_documents_counts_the_groups(self):
+        turn, _ = self.ask_grouped("Compare all papers.")
+        coverage = turn.parameters["coverage"]
+        self.assertEqual(coverage["mode"], "exhaustive")
+        self.assertEqual(coverage["requested_groups"], 3)
+        self.assertEqual(coverage["selected_groups"], 1)
+        self.assertFalse(coverage["complete"])
+        self.assertTrue(turn.answer.endswith(
+            "Not all documents were read: this answer uses 1 of 3. A passage "
+            "from a supplement does not mean that its paper was read. Some "
+            "linked files were left out or could not be read."), turn.answer)
+
+    def test_answer_tells_whether_documents_or_linked_files_are_missing(self):
+        documents, linked = "Not all documents were read", "Some linked files"
+        for question, missing in (
+            # All papers are read, but not the supplement.
+            ("Compare manuscript.md with unrelated.md.", (linked,)),
+            # A paper without readable text has no linked files.
+            ("Compare unrelated.md with empty.md.", (documents,)),
+        ):
+            with self.subTest(question=question):
+                turn, _ = self.ask_grouped(
+                    question, coverage="exhaustive", max_sources=2,
+                    passages_per_source=1, max_passages=2)
+                self.assertEqual(tuple(
+                    text for text in (documents, linked)
+                    if text in turn.answer), missing)
+
+    def test_answer_about_a_document_without_text_says_so(self):
+        for grouped in (True, False):
+            with self.subTest(grouped=grouped):
+                turn, prompt = self.ask_grouped(
+                    "What does empty.md report?", grouped=grouped)
+                self.assertEqual(
+                    turn.answer,
+                    "No usable text was found in the requested documents, so "
+                    "this question cannot be answered from them. For "
+                    "example, a file is a scan without text, or it has "
+                    "changed. Please ask for a new search of the files, or "
+                    "choose other documents.",
+                )
+                self.assertEqual(turn.evidence, ())
+                self.assertEqual(
+                    turn.parameters["source_resolution"]["reason"],
+                    "No current searchable evidence.",
+                )
+                prompt.assert_not_called()
+
+    def test_grouped_answer_limits_related_turns_and_counts_anchors(self):
+        session = self.session
+        turn, prompt = self.ask_grouped(
+            "Compare two papers: manuscript.md and unrelated.md")
         coverage = turn.parameters["coverage"]
         self.assertTrue(coverage["grouped"])
         self.assertEqual(coverage["requested_groups"], 2)
@@ -1179,8 +1615,14 @@ class TestLiveSourceScope(unittest.TestCase):
                                       **prompt.call_args.kwargs)
         self.assertIn("LOGICAL DOCUMENT GROUPS", rendered)
         self.assertIn("do not count a supplement as another paper", rendered)
-        self.assertIn("Coverage incomplete", turn.answer)
+        self.assertIn("this answer uses 1 of 2.", turn.answer)
         self.assertLessEqual(evidence_tokens(turn.evidence), 2000)
+        messages = session.chat_session.restore_history.call_args.args[0]
+        system = messages[0]["content"]
+        self.assertIn("Cite the selected sources.", system)
+        self.assertEqual("Compare physical sources." in system,
+                         len({item.path for item in turn.evidence}) > 1)
+        self.assertIn("Coverage marker.", system)
         session.embedding_session.embed_query.assert_called_once()
 
     def test_grouped_intent_explicit_lookup_remains_physical(self):
@@ -1224,28 +1666,6 @@ class TestLiveSourceScope(unittest.TestCase):
                         <= set(group.group.evidence))
         self.assertEqual(graph.relations, ())
         session.embedding_session.embed_query.assert_called_once()
-
-
-    def test_graph_projection_removes_disallowed_seeds_and_bridges(self):
-        paths = [Path("a.py"), Path("b.py"), Path("c.py")]
-        chunks = [chunk(str(i), "def target(): pass", path=str(path),
-                        symbol=f"{name}.target")
-                  for i, (name, path) in enumerate(zip("abc", paths))]
-        graph = CodeGraph(tuple(CodeEntity(
-            f"{name}.target", "python_function", path,
-        ) for name, path in zip("abc", paths)), (
-            CodeRelation("a.target", "calls", "b.target"),
-            CodeRelation("b.target", "calls", "c.target"),
-        ))
-        scoped = scoped_indexes(chunks, rag.SemanticIndex(
-            tuple(chunks), ((1.0, 0.0),) * 3,
-        ), build_lexical_index(chunks), graph,
-            frozenset((paths[0], paths[2])))
-        self.assertEqual({item.path for item in scoped.code_graph.entities},
-                         {paths[0], paths[2]})
-        self.assertEqual(scoped.code_graph.relations, ())
-        self.assertEqual({item.path for item in scoped.chunks},
-                         {paths[0], paths[2]})
 
 
 if __name__ == "__main__":

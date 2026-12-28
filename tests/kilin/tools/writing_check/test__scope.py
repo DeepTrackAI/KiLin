@@ -138,6 +138,8 @@ class TestChooseScope(unittest.TestCase):
              "There is no section called “discussion”."),
             ("check the tenth paragraph of the introduction",
              "Section 1 Introduction has 3 paragraphs."),
+            ("check the second paragraph of the results",
+             "Section 3 Results has 1 paragraph."),
         ):
             with self.subTest(question=question):
                 problem = choose_scope(question, self.document)

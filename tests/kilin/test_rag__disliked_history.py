@@ -12,7 +12,6 @@ The test confirms that rejecting an answer does not rewrite its checkpoint.
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -20,11 +19,11 @@ from unittest.mock import MagicMock, Mock, patch
 
 from kilin import rag
 from kilin.answering import RouteDecision
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversations import ConversationStore
 from kilin.project_type import project_type
 from kilin.tools import ToolResult, ToolUse
+from tests.kilin._conversation_support import save_turns
 from tests.kilin._rag_support import (
     _answer_patches,
     _evidence,
@@ -33,7 +32,6 @@ from tests.kilin._rag_support import (
     _turn,
 )
 
-from tests.kilin._conversation_support import resumable_state
 
 
 class TestRAGDislikedHistory(unittest.TestCase):
@@ -44,7 +42,6 @@ class TestRAGDislikedHistory(unittest.TestCase):
         self.store = ConversationStore(self.root)
         info = self.store.create()
         self.conversation_id = info.conversation_id
-        self.path = self.store.state_path(info)
         self.turns = [
             _turn("Good first question", "Reliable earlier answer",
                   (_evidence(start=10),)),
@@ -55,11 +52,7 @@ class TestRAGDislikedHistory(unittest.TestCase):
                   (_evidence(start=30),),
                   {"related_turn_ids": [2]}),
         ]
-        payload = json.loads(self.path.read_text(encoding="utf-8"))
-        conversation_state(payload).update(resumable_state([
-            rag._turn_to_data(turn) for turn in self.turns
-        ]))
-        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        self.path = save_turns(self.store, info, self.turns)
         self.session = _session(self.root)
         self.session.conversation_path = self.path
         self.session.turns = list(self.turns)
@@ -228,6 +221,13 @@ class TestRAGDislikedHistory(unittest.TestCase):
         self.assertNotIn("REJECTED QUESTION", contents)
         self.assertIn("Good final question", contents)
         self.assertEqual(messages[0]["content"], "instructions")
+        # A session without messages gets the instructions of its type.
+        with patch.object(self.session, "_system_prompt",
+                          return_value="instructions of the type"):
+            messages = self.session._history_without_excluded([])
+        self.assertEqual(messages[0], {
+            "role": "system", "content": "instructions of the type"})
+        self.assertNotIn("REJECTED", repr(messages))
 
     def test_bad_feedback_prevents_prompt_without_migration(self):
         self.feedback.path.write_text("{not valid json}", encoding="utf-8")

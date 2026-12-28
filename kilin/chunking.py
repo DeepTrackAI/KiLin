@@ -57,9 +57,6 @@ Module Structure
 
     Create token-bounded chunks while preserving natural units.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 Use a simple character counter to illustrate the API without loading a model:
@@ -81,10 +78,10 @@ For model use, pass that model's token counter instead of ``len``.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -211,12 +208,12 @@ def chunk_source_units(
         Token counter from the selected embedding model. Boundary selection
         assumes approximately monotonic token counts; see module notes.
     target_tokens: int, optional
-        Preferred split size from ``CHUNKING.TARGET_TOKENS`` (currently 500).
+        Preferred split size from ``CHUNKING.TARGET_TOKENS`` (500).
     max_tokens: int, optional
-        Largest chunk, from ``CHUNKING.MAX_TOKENS`` (currently 700).
+        Largest chunk, from ``CHUNKING.MAX_TOKENS`` (700).
     overlap_tokens: int, optional
         Maximum repeated tokens between adjacent chunks, from
-        ``CHUNKING.OVERLAP_TOKENS`` (currently 80).
+        ``CHUNKING.OVERLAP_TOKENS`` (80).
     progress_callback: Callable[[int, int], None] | None, optional
         Called after each top-level source unit with ``current`` and ``total``.
         Defaults to ``None``.
@@ -233,8 +230,9 @@ def chunk_source_units(
 
     Notes
     -----
-    Identifiers now use an unambiguous JSON-array encoding instead of the
-    previous colon-separated encoding. Existing indexes must be rebuilt.
+    The identifier of a chunk is made from its text, location and labels,
+    so any other way to divide the sources makes other identifiers, and the
+    index is built again.
 
     """
 
@@ -590,7 +588,7 @@ def _largest_suffix(
 
 
 def _largest_line_end(
-    lines: list[tuple[str, int]],
+    lines: list[str],
     start: int,
     limit: int,
     count: Callable[[str], int],
@@ -599,10 +597,10 @@ def _largest_line_end(
 
     Parameters
     ----------
-    lines: list[tuple[str, int]]
-        Text and one-based line number pairs.
+    lines: list[str]
+        Lines with their line ends.
     start: int
-        Zero-based starting item.
+        Position of the first line.
     limit: int
         Token limit.
     count: Callable[[str], int]
@@ -611,7 +609,7 @@ def _largest_line_end(
     Returns
     -------
     int
-        Exclusive ending item.
+        Position after the last line that fits.
 
     Notes
     -----
@@ -625,8 +623,7 @@ def _largest_line_end(
     fitting = start
     while low <= high:
         middle = (low + high) // 2
-        text = "".join(line for line, _ in lines[start:middle])
-        if count(text) <= limit:
+        if count("".join(lines[start:middle])) <= limit:
             fitting = middle
             low = middle + 1
         else:
@@ -636,7 +633,7 @@ def _largest_line_end(
 
 
 def _overlap_start(
-    lines: list[tuple[str, int]],
+    lines: list[str],
     start: int,
     end: int,
     limit: int,
@@ -646,12 +643,12 @@ def _overlap_start(
 
     Parameters
     ----------
-    lines: list[tuple[str, int]]
-        Text and line number pairs.
+    lines: list[str]
+        Lines with their line ends.
     start: int
-        Current zero-based starting item.
+        Position of the first line of the current chunk.
     end: int
-        Current exclusive ending item.
+        Position after its last line.
     limit: int
         Token limit.
     count: Callable[[str], int]
@@ -677,8 +674,7 @@ def _overlap_start(
     fitting = end
     while low <= high:
         middle = (low + high) // 2
-        text = "".join(line for line, _ in lines[middle:end])
-        if count(text) <= limit:
+        if count("".join(lines[middle:end])) <= limit:
             fitting = middle
             high = middle - 1
         else:
@@ -797,52 +793,27 @@ def _split_unit(
 
     """
 
-    source_lines = unit.text.splitlines(keepends=True)
-    if len(source_lines) == 1:
-        return _split_long_line(
-            unit,
-            count=count,
-            target_tokens=target_tokens,
-            max_tokens=max_tokens,
-            overlap_tokens=overlap_tokens,
-        )
-
-    lines = [
-        (line, unit.start_line + offset)
-        for offset, line in enumerate(source_lines)
-    ]
+    lines = unit.text.splitlines(keepends=True)
     chunks: list[Chunk] = []
     start = 0
     while start < len(lines):
-        remaining = "".join(line for line, _ in lines[start:])
+        first_line = unit.start_line + start
+        remaining = "".join(lines[start:])
         if count(remaining) <= max_tokens:
-            chunks.append(
-                _make_chunk(
-                    unit,
-                    remaining,
-                    lines[start][1],
-                    lines[-1][1],
-                )
-            )
+            last_line = unit.start_line + len(lines) - 1
+            chunks.append(_make_chunk(unit, remaining, first_line, last_line))
             break
 
         end = _largest_line_end(lines, start, target_tokens, count)
         if end == start:
-            line, line_number = lines[start]
-            line_unit = SourceUnit(
-                path=unit.path,
-                text=line,
-                start_line=line_number,
-                end_line=line_number,
-                kind=unit.kind,
-                symbol=unit.symbol,
-                section=unit.section,
-                cell=unit.cell,
-                pdf_extraction=unit.pdf_extraction,
-            )
             chunks.extend(
                 _split_long_line(
-                    line_unit,
+                    replace(
+                        unit,
+                        text=lines[start],
+                        start_line=first_line,
+                        end_line=first_line,
+                    ),
                     count=count,
                     target_tokens=target_tokens,
                     max_tokens=max_tokens,
@@ -852,24 +823,10 @@ def _split_unit(
             start += 1
             continue
 
-        text = "".join(line for line, _ in lines[start:end])
+        last_line = unit.start_line + end - 1
         chunks.append(
-            _make_chunk(
-                unit,
-                text,
-                lines[start][1],
-                lines[end - 1][1],
-            )
+            _make_chunk(unit, "".join(lines[start:end]), first_line, last_line)
         )
-        if end == len(lines):
-            break
-
-        start = _overlap_start(
-            lines,
-            start,
-            end,
-            overlap_tokens,
-            count,
-        )
+        start = _overlap_start(lines, start, end, overlap_tokens, count)
 
     return [chunk for chunk in chunks if chunk.text.strip()]

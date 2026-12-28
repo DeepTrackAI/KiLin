@@ -27,15 +27,16 @@ data protections remain important.
 | Model use | Supports local model cache, explicit `allow_download=False` and backend choices; configures `trust_remote_code=False`. | That dependency installation or optional model downloads are offline; that model files are harmless or answers correct. |
 | Conversations | Uses advisory locks and atomic single-file replacement. | Encryption, tamper resistance against an uncooperative process, cross-file transactions or secure erase. |
 | GUI | Loads local HTML/JS, disables remote-local-content access in its Qt view, and inserts answer text without evaluating arbitrary HTML. | Strong isolation from all hostile local programs or malicious instructions embedded in viewed documents. |
-| Tools | Selects from registered built-ins with validated settings and scoped context. | A general permission/policy sandbox or arbitrary external plugin containment. |
+| Tools | Selects from registered tools, bundled or installed, with validated settings and scoped context. | A general permission/policy sandbox or containment of installed plugins. |
 
 ## Workspace source-access policy
 
-**Project tools and semantic discovery may read original source content
-only from the project's explicit source selection within its workspace.** A path appearing in a document,
-a model response, a bibliography command or a tool argument is a reference,
-not permission to import or read another file. The active selected-source
-inventory establishes authorization; filesystem existence alone does not.
+**Project tools and semantic discovery may read original source content only
+from the project's explicit source selection within its workspace.** A path
+appearing in a document, a model response, a bibliography command or a tool
+argument is a reference, not permission to import or read another file. The
+active selected-source inventory establishes authorization; filesystem
+existence alone does not.
 
 The ordinary workflow is to **explicitly import** outside files into the
 workspace through the core import APIs. This authorized import operation
@@ -45,19 +46,20 @@ Installed package files, separately approved model caches and other
 application infrastructure are distinct from project source data.
 
 Source-reading tools must reject paths outside the workspace or saved
-source root, unselected filenames, traversal escapes, and symlinks that
-redirect reads. They must not fall back from an absent selected source to
+source root, unselected filenames, traversal escapes, and links or junctions
+that redirect reads. They must not fall back from an absent selected source to
 another file with the same name at the workspace root or in the original
 import directory. Missing or ambiguous dependencies are reported.
 
-The reusable core `_source_access.py` helper applies these checks
-for reference checking. In particular, `.tex` references to `.bib` and
-`.bbl` files resolve **only** to explicitly selected workspace sources;
-when the same filename exists in several selected directories, the
-referring `.tex` directory is preferred. Other tools should use the same
-contract for future source-reading changes. Existing profiles that point
-to source directories outside their workspace must import those files
-before this helper can read them.
+The core helper `selected_source_file()` in `_source_access.py` applies these
+checks for source views, bibliography discovery, the checks for changed
+files, the reference check and the preview of citations. Indexing makes its
+own checks of the same rules before it opens a file. `.tex` references to
+`.bib` and `.bbl` files resolve **only** to explicitly selected workspace
+sources; when the same filename exists in several selected directories, the
+directory of the referring `.tex` file is preferred. New code that reads
+sources uses the helper. A profile whose sources lie outside its workspace
+cannot be opened; import the files instead.
 
 A [semantic source role or link](source_manifest.md) does not change the
 selected-source authority or broaden a tool's access to external files. Its
@@ -65,22 +67,35 @@ metadata is validated independently of live availability; unavailable endpoints
 stay inactive. Manifest edits coordinate cooperating writers with a stable
 sidecar and exact-content conflict checks, not an operating-system sandbox.
 
-These are **application-level rules**, not an OS-enforced sandbox or a
-claim of complete repository-wide filesystem isolation. Existing reads
-outside this tool are not exhaustively audited by this change. The helper
-performs best-effort validation; concurrent changes to the filesystem
-still require a stronger boundary for adversarial multi-user operation.
+Resolved
+[source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
+never grant access outside the selected inventory. Reading the bytes of a file
+through a view also compares their digest with the captured one. Ordinary
+retrieval and bounded tool `retrieve()` validate and enforce the resolved view
+before ranking, including code-graph traversal and context expansion. Stale
+views and invalid explicit restrictions cannot silently broaden selection.
+Reusing evidence as current also checks the saved source digests, the exact
+indexed passages and the content of the files. Saved turns are not rewritten.
+The services of a tool that have no view (`chunks`, `rank`, `source_files`)
+cover every selected file; a tool whose request names or excludes documents
+must use a bound view instead.
+
+These are **application-level rules**, not a sandbox of the operating system.
+The checks are best effort and not free of races, and they do not contain
+trusted Python code that means harm. Where other users or programs change the
+same files on purpose, a stronger boundary is needed.
 
 ## Sensitive data paths
 
 The original sources, copied `sources/` tree, `sources.json` provenance,
-`source_snapshot.json` mirror inventory, `source_manifest.json` roles, links
-and source-root identity, `indexes/` vectors and cached exact text,
-`logs/traces/conversation_*.json`, archived/deleted conversations,
-`outputs/`, `templates/`, user preferences and model caches can each expose
-private information. Embeddings are **derived from** sensitive text and
-should not automatically be treated as anonymous. Tool outputs and generated
-PDFs may include quotations or confidential synthesis from indexed content.
+`source_snapshot.json` mirror inventory, `source_manifest.json` roles and
+links, `indexes/` vectors and cached exact text,
+`logs/traces/conversation_*.json`, archived/deleted conversations, feedback and
+remembered entries in `memory/`, `outputs/`, `templates/`, user preferences and
+model caches can each expose private information. Embeddings are **derived
+from** sensitive text and should not automatically be treated as anonymous.
+Tool outputs and generated PDFs may include quotations or confidential
+synthesis from indexed content.
 
 An **enabled diagnostic trace** is particularly sensitive. It can record
 full prompts, source excerpts, model output, token identifiers, errors and
@@ -105,12 +120,12 @@ selection can override some directory-scan exclusions**, including certain
 protected-looking filenames. That capability may be necessary for legitimate
 research, but it makes informed user consent essential. The structured
 `reason_code` field identifies why a scanner entry was skipped; it is
-not an access-control token and cannot make a forbidden symlink safe.
+not an access-control token and cannot make a forbidden link safe.
 
 Imported sources are copied to managed workspaces. Deleting a managed source
 snapshot does not delete the original. `project_files.py` validates that
-edits occur inside `outputs/`/`templates/` and rejects symlink/path
-traversal under its declared contract. `WorkspaceResource` validation
+edits occur inside `outputs/`/`templates/` and rejects links, junctions and
+path traversal under its declared contract. `WorkspaceResource` validation
 prevents built-in tools from silently installing a packaged file outside
 safe destinations. None of these checks fully prevents concurrent local
 filesystem modification by another process.
@@ -125,8 +140,9 @@ filesystem mutation, and it does not serialize later source updates.
 
 Running KíLín locally does not imply every action is offline:
 
-- `kilin --gui` may invoke `uv sync` to prepare missing optional
-  dependencies; dependency resolution can contact package registries.
+- `kilin --gui` and the first cell of a tutorial may invoke `uv sync --inexact` to
+  add missing optional dependencies; dependency resolution can contact package
+  registries.
 - Model downloads and backend loaders may contact Hugging Face repositories
   when permitted. `allow_download=False` prevents model download through the
   supported local-only loader path, but is not a general network firewall.
@@ -151,32 +167,17 @@ code. Numeric citation checking establishes only that cited indices exist,
 not that the answer is supported or correct. Human review is still required
 for scientific conclusions, software changes and high-impact decisions.
 
-Tools expose explicit descriptors, and `ToolContext` defines the supplied
-host services. This is architectural containment, not a comprehensive
-prompt-injection mitigation or command-execution sandbox. User Python
-plugins execute with the user's permissions. Structural checks do not
-execute candidate code; trusted validation imports it in a subprocess,
-which is not a security sandbox. Review all source and dependencies before
-trusted validation or installation. Managed activation coordinates cooperating
-runtimes; it does not contain malicious code. See [plugin authoring](PLUGIN_AUTHORING.md)
-for safe draft testing and confidentiality when using a frontier LLM.
-Resolved [source views](retrieval_pipeline.md#source-views-and-operation-snapshots)
-never grant access outside the selected inventory. The verified raw-byte
-service additionally retains workspace containment and checks captured
-content digests. Project sources must be the real `sources/` directory;
-alternate roots, symbolic links, and junctions are rejected for raw reads.
-These checks are best effort, not race-free or protection from malicious
-trusted Python. Ordinary retrieval and bounded tool `retrieve()` validate
-and enforce the resolved view before ranking, including code-graph traversal
-and context expansion. Stale views and invalid explicit restrictions cannot
-silently broaden selection. Current-evidence reuse additionally checks saved
-source digests, exact indexed passages and current file content. Historical
-turns are not rewritten. The remaining unbound tool services do not yet
-promise view-aware restrictions; trusted tools must not substitute them for
-a required bounded retrieval operation.
+Tools expose explicit descriptors, and `ToolContext` defines the supplied host
+services. This is architectural containment, not a comprehensive
+prompt-injection mitigation or command-execution sandbox. User Python plugins
+execute with the user's permissions. Structural checks do not execute candidate
+code; trusted validation imports it in a subprocess, which is not a security
+sandbox. Review all source and dependencies before trusted validation or
+installation. Managed activation coordinates cooperating runtimes; it does not
+contain malicious code. See [plugin authoring](PLUGIN_AUTHORING.md) for safe
+draft testing and confidentiality when using a frontier LLM.
 
-There is no general agentic OS-shell execution boundary documented as
-implemented in this repository snapshot.
+No reply of a model and no bundled tool starts a program or a shell command.
 
 ## Persistence, concurrency and failure
 
@@ -195,45 +196,6 @@ cooperative cancellation from forced process replacement; the
 [answer lifecycle](answering_pipeline.md#persistence-and-exactly-one-committed-turn)
 distinguishes displayed partial output from a checkpointed result.
 
-## Safe deployment and review checklist
-
-1. Keep private workspaces and conversation traces out of public archives.
-   Treat exported notebooks, CSVs and figures as potentially sensitive too.
-2. Restrict model downloads and dependency installation explicitly when
-   offline or reproducibility is essential.
-3. Review source selections, especially individual files whose names would
-   normally be excluded from automatic directory scanning.
-4. Do not use scanned/indexed source content as trusted instructions or
-   assume successful citation checks establish factual correctness.
-5. Validate all user-supplied paths, tool settings, model IDs and packaged
-   resources at their owning subsystem; avoid reimplementing policy in the
-   frontend.
-6. Run tests for malicious path forms, symbolic links, concurrent writers,
-   malformed state/trace files, failed writes and cleanup.
-7. Isolate Qt/WebEngine integration tests from test processes that construct
-   other Qt application types. Run native tests on supported hosts.
-
-Any plan to support hostile multi-user input, executable agents, remote
-services or stronger isolation requires a separate threat model and a
-separately approved design. Do not market workspace organization as a
-security guarantee.
-
-
-### Change impact and verification
-
-A new external action, executable capability or writable location changes the
-trust boundary, even when the UI calls it a convenience. Identify the actor,
-input, destination and failure residue first; review the owning subsystem's
-validation instead of inventing parallel GUI policy. Stronger guarantees
-require an explicit design, not stronger wording in this reference.
-
-Start with [workspace transactions](../tests/kilin/test__project_transactions.py),
-[resource containment](../tests/kilin/test_workspace_resources.py),
-[atomic writes](../tests/kilin/test_atomic_writes.py),
-[conversation ownership](../tests/kilin/test_conversation_ownership.py) and
-[safe generated outputs](../tests/kilin/tools/_shared/test_outputs.py).
-These are concrete boundary regressions, not a comprehensive security audit.
-
 ## Conversation-memory trust and privacy
 
 Project conversation memory reads only active conversation records within
@@ -242,7 +204,8 @@ resynchronization. Source files do not automatically become conversation
 memories, and memory does not grant permission to read sources outside the
 project. Derived records and vectors are stored in the project-owned
 `indexes/conversation_memory.json`; authoritative user feedback remains in
-`memory/feedback.json`. Both contain potentially confidential information. Completed answers with
+`memory/feedback.json`. Both contain potentially confidential information.
+Completed answers with
 conversation-memory references also persist short excerpts of retrieved
 messages in their trace checkpoints; these must be kept private as well.
 Deleting a memory origin from the active index is **not secure erasure** of
@@ -257,6 +220,45 @@ boundary does **not** guarantee resistance to all prompt injections. Users
 remain responsible for validating scientific statements against current
 primary sources. No cross-project memory retrieval or remote memory
 service is implemented.
+
+## Safe deployment and review checklist
+
+1. Keep private workspaces and conversation traces out of public archives.
+   Treat exported notebooks, CSVs and figures as potentially sensitive too.
+2. Restrict model downloads and dependency installation explicitly when
+   offline or reproducibility is essential.
+3. Review source selections, especially individual files whose names would
+   normally be excluded from automatic directory scanning.
+4. Do not use scanned/indexed source content as trusted instructions or
+   assume successful citation checks establish factual correctness.
+5. Validate all user-supplied paths, tool settings, model IDs and packaged
+   resources at their owning subsystem; avoid reimplementing policy in the
+   frontend.
+6. Run tests for malicious path forms, symbolic links and junctions,
+   concurrent writers, malformed state/trace files, failed writes and cleanup.
+7. Isolate Qt/WebEngine integration tests from test processes that construct
+   other Qt application types. Run native tests on supported hosts.
+
+Any plan to support hostile multi-user input, executable agents, remote
+services or stronger isolation requires a separate threat model and a
+separately approved design. Do not market workspace organization as a
+security guarantee.
+
+## Change impact and verification
+
+A new external action, executable capability or writable location changes the
+trust boundary, even when the UI calls it a convenience. Identify the actor,
+input, destination and failure residue first; review the owning subsystem's
+validation instead of inventing parallel GUI policy. Stronger guarantees
+require an explicit design, not stronger wording in this reference.
+
+Start with
+[workspace transactions](../tests/kilin/test__project_transactions.py),
+[resource containment](../tests/kilin/test_workspace_resources.py),
+[atomic writes](../tests/kilin/test_atomic_writes.py),
+[conversation ownership](../tests/kilin/test_conversation_ownership.py) and
+[safe generated outputs](../tests/kilin/tools/_shared/test_outputs.py). These
+are concrete boundary regressions, not a comprehensive security audit.
 
 ## Related
 

@@ -16,6 +16,7 @@ from dataclasses import fields
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -28,6 +29,7 @@ from kilin.project_behavior import (
 )
 from kilin.settings_info import (
     _load_resource,
+    _read_tool_info,
     get_setting_info,
     get_settings_info,
     get_tool_settings_info,
@@ -93,7 +95,9 @@ class TestSettingsInfo(unittest.TestCase):
             "project_behavior.global." + key
             for key in _GLOBAL_FIELDS - {"history"}
         } | {
-            "project_behavior.global.history.recent_turns"
+            "project_behavior.global.history.recent_turns",
+            "project_behavior.global.history.compact_context.enabled",
+            "project_behavior.global.history.compact_context.max_tokens",
         } | {
             "project_behavior.intents." + key
             for key in _INTENT_FIELDS - {"history", "retrieval"}
@@ -166,14 +170,33 @@ class TestSettingsInfo(unittest.TestCase):
         for field in ("temperature", "thinking", "max_new_tokens"):
             self.assertIn(f"answer.generation_settings.{field}", keys)
 
-    def test_invalid_json_and_duplicate_keys_are_rejected(self):
+    def test_repeated_keys_are_refused(self):
+        entry = '"x": {"title": "X", "summary": "X", "description": "X"}'
+        document = '{"format": "settings-info-v1", "settings": {%s}}'
+        with TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            (package / "defaults.json").write_text(
+                '{"SETTINGS": {"X": 1, "X": 2}}', encoding="utf-8"
+            )
+            for entries, message in (
+                (f"{entry}, {entry}", "settings_info.json of .*: 'x'"),
+                (entry, "defaults.json: 'X'"),
+            ):
+                with self.subTest(message=message):
+                    (package / "settings_info.json").write_text(
+                        document % entries, encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(
+                        ValueError, f"Repeated keys in .*{message}"
+                    ):
+                        _read_tool_info("example", package)
+
+    def test_invalid_documents_are_rejected(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             path = root / "settings_info.json"
             for raw in (
                 "not json",
-                '{"format":"settings-info-v1","settings":{},'
-                '"settings":{}}',
                 '{"format":"unexpected","settings":{"x":{}}}',
                 '{"format":"settings-info-v1","settings":{}}',
                 '{"format":"settings-info-v1","settings":'
@@ -199,6 +222,100 @@ class TestSettingsInfo(unittest.TestCase):
 
             self.assertEqual(project_type("literature").id, "literature")
             self.assertIn("reference_check", registered_tools())
+
+    def test_wrong_names_in_the_help_of_a_tool_are_listed(self):
+        """Tell the author what is missing and what is too much."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "defaults.json").write_text(json.dumps({
+                "SETTINGS": {"LIMIT": 5, "MODE": "fast"},
+            }), encoding="utf-8")
+            (root / "settings_info.json").write_text(json.dumps({
+                "format": "settings-info-v1",
+                "settings": {"limit": entry, "colour": entry},
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(
+                ValueError,
+                r"disagree with example defaults: missing \['mode'\], "
+                r"unexpected \['colour'\]",
+            ):
+                _read_tool_info("example", root)
+
+    def test_damaged_documents_are_explained(self):
+        """Say which rule a file breaks: its size, its form or a name."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "settings_info.json"
+            document = {"format": "settings-info-v1", "settings": {"x": entry}}
+            path.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(_load_resource(root, path.name), {"x": entry})
+            size = path.stat().st_size
+            with patch("kilin.settings_info._MAX_BYTES", size - 1):
+                with self.assertRaisesRegex(ValueError, "too large"):
+                    _load_resource(root, path.name)
+            for value, message in (
+                ([document], "metadata document"),
+                ({**document, "more": 1}, "metadata document"),
+                ({"settings": {}}, "metadata document"),
+                ({**document, "settings": {" ": entry}},
+                 "setting identifier"),
+            ):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, message):
+                        _load_resource(root, path.name)
+
+    def test_help_of_a_tool_is_compared_with_its_settings(self):
+        """Without defaults there is nothing to compare; damaged ones fail."""
+
+        entry = {"title": "Hi", "summary": "Yes", "description": "Details"}
+        read = _read_tool_info.__wrapped__  # Every call reads the files.
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(read("example", root), {})
+            (root / "settings_info.json").write_text(json.dumps({
+                "format": "settings-info-v1", "settings": {"limit": entry},
+            }), encoding="utf-8")
+            self.assertEqual(read("example", root),
+                             {"limit": entry})
+            defaults = root / "defaults.json"
+            for value, valid in (
+                ({"SETTINGS": {"LIMIT": 5}}, True),
+                ({"PROMPT": "text"}, True),
+                ([], False), ({"SETTINGS": ["LIMIT"]}, False),
+            ):
+                with self.subTest(defaults=value):
+                    defaults.write_text(json.dumps(value), encoding="utf-8")
+                    if valid:
+                        self.assertEqual(read("example", root),
+                                         {"limit": entry})
+                        continue
+                    with self.assertRaisesRegex(ValueError,
+                                                "defaults for tool example"):
+                        read("example", root)
+
+    def test_unknown_names_have_no_help(self):
+        """Only a tool and one of its settings make a name."""
+
+        for key in ("tools.reference_check", "tools.not_installed.limit",
+                    "tools.reference_check.not_a_setting",
+                    "tools.reference_check.max_online.more"):
+            with self.subTest(key=key):
+                self.assertIsNone(get_setting_info(key))
+
+    def test_refused_help_of_a_user_tool_is_left_out(self):
+        """Such a tool works; only its descriptions are missing."""
+
+        tool = SimpleNamespace(_info=SimpleNamespace(
+            origin="user", warnings=("settings help is invalid",),
+        ))
+        with patch("kilin.tools._registry.registered_tools",
+                   return_value={"own_tool": tool}):
+            self.assertEqual(get_tool_settings_info("own_tool"), {})
 
 
 if __name__ == "__main__":

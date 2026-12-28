@@ -131,9 +131,9 @@ class TestReadableLines(unittest.TestCase):
             ("Range $[0,1]$ here.", "Range (0,1) here."),
             ("Text 5\\% % \\cite{a} commented", "Text 5% "),
             ("Na\\\"{i}ve \\emph{bold} Fig.~\\ref{f}",
-             "Naive bold Fig. (ref)"),
+             "Naïve bold Fig. (ref)"),
             ("\\section{The \\emph{X} tool}\\label{s}", "The X tool."),
-            ("\\textbf{Bold} \\v{c}a \\bibitem", "Bold ca "),
+            ("\\textbf{Bold} \\v{c}a \\bibitem", "Bold ča "),
         ):
             with self.subTest(line=line):
                 self.assertEqual(_readable_line(line, numbers), readable)
@@ -186,6 +186,46 @@ class TestLatexReferences(unittest.TestCase):
         body = "".join(chunk.text for chunk in found.body)
         self.assertIn("these measures [1, 2].", body)
         self.assertNotIn("never cited", body)
+
+    def test_page_break_characters_do_not_shift_the_list(self) -> None:
+        # Python and the reader of source files count a form feed as the
+        # end of a line, so the numbers of the list have to do the same.
+        paper = PAPER.replace(
+            "\\begin{document}\n", "\\begin{document}\n\f\f\f"
+        ).replace("\\end{document}", BIBLIOGRAPHY + "\\end{document}")
+        lines = paper.splitlines(keepends=True)
+        passages = [Chunk(
+            str(start), Path("draft.tex"), "".join(lines[start:start + 9]),
+            start + 1, min(start + 9, len(lines)), "latex_section", None,
+            None,
+        ) for start in range(0, len(lines), 9)]
+        for file in (paper.encode(), None):
+            with self.subTest(file=file is not None):
+                found = latex_references(passages, file)
+                self.assertEqual(len(found.entries), 3)
+                body = "\n".join(chunk.text for chunk in found.body)
+                self.assertIn("these measures [1, 2].", body)
+                self.assertNotIn("never cited", body)
+                self.assertNotIn("Mijalkov", body)
+
+    def test_commands_and_letters_of_the_author(self) -> None:
+        paper = (
+            "\\newcommand{\\ours}{Our Toolbox}\n\\begin{document}\n"
+            "\\ours{} extends the work of J{\\o}rgensen \\cite{a}.\n"
+            "\\begin{thebibliography}{1}\n"
+            "\\bibitem{a} J{\\o}rgensen A, \\AA str\\\"om K. "
+            "\\ours{} in use.\n"
+            "\\end{thebibliography}\n\\end{document}\n"
+        )
+        passage = Chunk("c", Path("draft.tex"), paper, 1,
+                        len(paper.splitlines()), "latex_front", None, None)
+        found = latex_references([passage], paper.encode())
+        self.assertEqual(found.entries[0].text,
+                         "Jørgensen A, Åström K. Our Toolbox in use.")
+        self.assertEqual(
+            found.body[0].text.strip(),
+            "Our Toolbox extends the work of Jørgensen [1].",
+        )
 
     def test_bbl_file_beside_the_paper(self) -> None:
         with TemporaryDirectory() as folder:

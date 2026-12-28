@@ -94,6 +94,11 @@ def passages_answer(
         True for "yes", False for "no"; None when the call fails, the
         prompt is too long, or the reply starts with neither word.
 
+    Raises
+    ------
+    ValueError
+        If ``max_characters`` is not a positive whole number.
+
     """
 
     if type(max_characters) is not int or max_characters < 1:
@@ -118,8 +123,8 @@ Question: {question}
 Do these passages state what is needed to answer the question? Reply yes
 or no."""
     if len(system) + len(prompt) > max_characters:
-        # A partial selection could create a spurious "no" and widen
-        # retrieval unnecessarily. Preserve the evidence and answer.
+        # A shortened selection could give a wrong "no", and the search
+        # would go on although all passages together are enough.
         return None
     try:
         reply = ask(system, prompt, _CHECK_MAX_TOKENS)
@@ -166,6 +171,12 @@ def rank_until_answered(
     tuple[list[int], int]
         The picked indices, best-ranked first, and the number of searches
         again that were made.
+
+    Raises
+    ------
+    ValueError
+        If ``page`` is not a positive whole number, or ``rounds`` is
+        negative or no whole number.
 
     """
 

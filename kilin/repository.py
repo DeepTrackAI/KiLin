@@ -13,9 +13,10 @@ Comparing manifests detects changes in selected content, not changes in every
 file in the repository.
 
 These routines are not a security sandbox or an atomic filesystem snapshot.
-Manifest construction expects a trusted scan report and does not repeat all
-scan-time path checks. A scan's ``complete`` flag reports recoverable I/O
-failures; manifest construction rejects incomplete reports.
+Manifest construction checks each selected path of a report again (relative,
+normalized, without links, inside the report's source folder) before reading
+it. A scan's ``complete`` flag reports recoverable I/O failures; manifest
+construction rejects incomplete reports.
 Relative repository paths use ``PROJECT_ROOT`` (the package's parent), while
 relative saved-manifest paths use the process working directory.
 
@@ -51,10 +52,6 @@ Module Structure
 
     Compare two repository content manifests.
 
-- ``detect_repository_changes``
-
-    Detect added, removed, or modified selected repository files.
-
 - ``normalize_extensions``
 
     Validate and normalize literal file suffixes across the configuration
@@ -63,9 +60,6 @@ Module Structure
 - ``scan_repository``
 
     Preview files selected from a local repository without reading them.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Module settings
 ---------------
@@ -101,12 +95,12 @@ from __future__ import annotations
 from collections.abc import Callable
 import errno
 import os
-from hashlib import sha256
-import json
+from hashlib import file_digest
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
 
+from kilin._paths import is_linked, relative_posix_path
 from kilin.defaults import (
     load_defaults_section,
     require_default_strings,
@@ -130,12 +124,15 @@ from kilin.repository_reason_codes import (
 __all__ = [
     "build_repository_manifest",
     "compare_repository_manifests",
-    "detect_repository_changes",
     "normalize_extensions",
     "scan_repository",
 ]
 
 _MANIFEST_VERSION = 1
+# POSIX guarantees that (st_dev, st_ino) identifies a file. Windows does not
+# on every file system: some network drives give each opening a new file ID.
+_RELIABLE_FILE_IDS = os.name != "nt"
+_WINDOWS_PATHS = os.name == "nt"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Selection defaults are owned by this module; the JSON is loaded once.
@@ -316,8 +313,21 @@ def _skip_reason(
     if not in_scope and not leads_to_scope:
         return SELECTION_REASON_OUTSIDE_SCOPE, "outside your included paths"
 
+    # Preserve legitimate external POSIX names in lexical manifests, but
+    # never interpret nonportable components as native Windows paths.
+    unsupported_name = None
+    if not relative_posix_path(relative):
+        unsupported_name = (
+            SELECTION_REASON_UNSUPPORTED_ENTRY,
+            "name with a backslash or drive letter",
+        )
+    elif _WINDOWS_PATHS and not relative_posix_path(relative, portable=True):
+        unsupported_name = (
+            SELECTION_REASON_UNSUPPORTED_ENTRY,
+            "name not valid on Windows",
+        )
     if kind == "folder":
-        return None
+        return unsupported_name
 
     if kind != "file":
         return SELECTION_REASON_UNSUPPORTED_ENTRY, "not a regular file"
@@ -337,7 +347,7 @@ def _skip_reason(
             "larger than the file-size limit",
         )
 
-    return None
+    return unsupported_name
 
 
 def normalize_extensions(
@@ -501,8 +511,10 @@ def scan_repository(
     name/suffix rules still apply inside included paths. Link and containment
     checks are best-effort traversal checks, not race-free access control. A
     chosen root may resolve through a link before traversal; descendant links
-    and junctions are skipped. Check complete before treating the result as a
-    full inventory.
+    and junctions are skipped. Names a manifest cannot record, with a
+    backslash or a leading drive letter (possible on Linux and macOS), are
+    skipped too. Check complete before treating the result as a full
+    inventory.
 
     """
 
@@ -542,11 +554,8 @@ def scan_repository(
         folder = pending.pop()
         relative_folder = folder.relative_to(root).as_posix()
         try:
-            unsafe = (
-                folder.is_symlink()
-                or folder.is_junction()
-                or not folder.resolve().is_relative_to(root)
-            )
+            unsafe = (is_linked(folder)
+                      or not folder.resolve().is_relative_to(root))
             if unsafe:
                 rows.append(
                     _entry_row(
@@ -686,22 +695,37 @@ def build_repository_manifest(
     Raises
     ------
     ValueError
-        If the scan is incomplete or report fields have invalid types;
-        individual selected path strings are not fully validated.
+        If the scan is incomplete, report fields have invalid types, or a
+        selected path is not a normalized relative POSIX path inside the
+        source root, passes through a link, or is not a regular file.
     FileNotFoundError
         If the source root or selected regular file is missing.
     OSError
-        If a file cannot be opened, read, or inspected.
+        If a file cannot be opened, read, or inspected, or is replaced or
+        changed while it is read.
 
     Notes
     -----
     This function requires a complete scan and reads selected files in binary
-    blocks. It checks file metadata before and after hashing and rejects
-    detectable concurrent modifications. It does not reject parent/absolute
-    path strings or repeat scan-time link containment checks in strict
-    mode. Supply a trusted scan report. The internal project-index mode
-    checks containment and omits only files with local access failures.
-    Duplicate normalized path keys overwrite earlier records.
+    blocks. The selected paths of a report are not trusted (its source
+    folder is): each must be a normalized relative POSIX path (no empty,
+    ``.`` or ``..`` parts, backslashes, leading slash or drive), none of its
+    parts may be a symbolic link or junction, and it must resolve inside the
+    source folder, before the file is opened. The internal project-index
+    mode applies the same checks and omits only files with local access
+    failures.
+
+    Just before opening, the path itself (not a link target) must be a
+    regular file and, on POSIX systems, the file opened must be that same
+    file (device and inode), so a file replaced by a link or another file
+    after the checks is rejected. Windows file IDs are not reliable on every
+    file system (some network drives give each opening a new one), so there
+    the file opened is not compared. Metadata is checked before and after
+    hashing, rejecting detectable concurrent modifications. Races remain
+    between the checks and the opening: a folder on the path replaced by a
+    link is not detected, nor, on Windows, a file replaced by one, and a
+    file replaced by a named pipe can block the read. Scan only folders that
+    other processes do not change while KíLín reads them.
 
     """
 
@@ -719,22 +743,21 @@ def build_repository_manifest(
 
     root = Path(repository_value).expanduser().resolve(strict=True)
     files: dict[str, dict[str, object]] = {}
-    for relative_value in selected_value:
-        if not isinstance(relative_value, str):
+    for relative in selected_value:
+        # The report is not trusted: check every path before touching the
+        # file system, in both modes.
+        if not isinstance(relative, str) or not relative_posix_path(
+            relative, portable=_WINDOWS_PATHS
+        ):
             raise ValueError("Repository report contains an invalid path.")
-        relative = PurePosixPath(relative_value).as_posix()
         path = root / Path(relative)
-        if _on_unreadable is not None:
-            parts = PurePosixPath(relative)
-            if parts.is_absolute() or ".." in parts.parts:
-                raise ValueError("Selected source escaped its root.")
-            current = root
-            for part in parts.parts:
-                current = current / part
-                if current.is_symlink() or current.is_junction():
-                    raise ValueError(f"Linked selected source: {relative}")
-            if not path.resolve().is_relative_to(root):
-                raise ValueError("Selected source escaped its root.")
+        current = root
+        for part in PurePosixPath(relative).parts:
+            current = current / part
+            if is_linked(current):
+                raise ValueError(f"Linked selected source: {relative}")
+        if not path.resolve().is_relative_to(root):
+            raise ValueError("Selected source escaped its root.")
         try:
             if not path.is_file():
                 if _on_unreadable is not None and path.exists():
@@ -742,11 +765,20 @@ def build_repository_manifest(
                 raise FileNotFoundError(
                     f"Selected source file disappeared during scanning: {path}"
                 )
-            digest = sha256()
+            # The file opened must be the regular file just checked, not a
+            # link or other file put in its place since. Like a change while
+            # hashing, this is a change on disk, not an invalid report.
+            replaced = f"Selected source was replaced before reading: {path}"
+            checked = os.lstat(path)
+            if not stat.S_ISREG(checked.st_mode):
+                raise OSError(replaced)
             with path.open("rb") as stream:
                 before = os.fstat(stream.fileno())
-                for block in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(block)
+                if _RELIABLE_FILE_IDS and (before.st_dev, before.st_ino) != (
+                    checked.st_dev, checked.st_ino,
+                ):
+                    raise OSError(replaced)
+                digest = file_digest(stream, "sha256")
                 after = os.fstat(stream.fileno())
         except OSError as error:
             if _on_unreadable is None or not _source_access_error(error):
@@ -834,151 +866,6 @@ def compare_repository_manifests(
     }
 
 
-
-def _load_repository_manifest(
-    manifest: str | Path | dict[str, object] | None,
-) -> dict[str, object] | None:
-    """Load a repository manifest supplied as a path or mapping.
-
-    Parameters
-    ----------
-    manifest: str | pathlib.Path | dict[str, object] | None
-        Saved manifest mapping or JSON file. A missing path is treated as no
-        saved manifest, which means every currently selected file is new.
-
-    Returns
-    -------
-    dict[str, object] | None
-        Loaded manifest, or ``None`` when no saved manifest exists.
-
-    Raises
-    ------
-    ValueError
-        If the argument is neither a mapping nor a usable path, an existing
-        path is not a file, or decoded JSON is not an object.
-    json.JSONDecodeError
-        If an existing file contains invalid JSON.
-    OSError
-        If the manifest file cannot be opened or read.
-
-    Notes
-    -----
-    A dictionary is returned as supplied without copying or validating its
-    manifest records. Relative paths use the current working directory. A
-    nonexistent path and None both return None.
-
-    """
-
-    if manifest is None:
-        return None
-    if isinstance(manifest, dict):
-        return manifest
-    if not isinstance(manifest, (str, Path)) or not str(manifest).strip():
-        raise ValueError("manifest must be a manifest mapping or JSON path.")
-
-    path = Path(manifest).expanduser()
-    if not path.exists():
-        return None
-    if not path.is_file():
-        raise ValueError(f"Manifest path is not a file: {path}")
-
-    with path.open("r", encoding="utf-8") as stream:
-        loaded = json.load(stream)
-    if not isinstance(loaded, dict):
-        raise ValueError("Repository manifest JSON must contain an object.")
-    return loaded
-
-
-def detect_repository_changes(
-    repository: str | Path,
-    saved_manifest: str | Path | dict[str, object] | None,
-    *,
-    extensions: list[str] | tuple[str, ...] = DEFAULT_EXTENSIONS,
-    include_paths: list[str] | tuple[str, ...] = (),
-    exclude_paths: list[str] | tuple[str, ...] = (),
-    max_file_bytes: int = 1_048_576,
-    max_entries: int = 10_000,
-) -> dict[str, object]:
-    """Detect added, removed, or modified selected repository files.
-
-    This is the standalone convenience function for checking whether a
-    repository still matches a previously saved source manifest. It does not
-    modify the repository or the saved manifest.
-
-    Parameters
-    ----------
-    repository: str | pathlib.Path
-        Local source directory. Absolute paths are used directly; relative
-        paths are resolved against repository.PROJECT_ROOT, the parent of the
-        installed package directory.
-    saved_manifest: str | pathlib.Path | dict[str, object] | None
-        Previously saved manifest mapping or JSON file path, or None. A missing
-        path means no baseline, not an empty versioned manifest. Relative
-        manifest paths use the process working directory.
-    extensions: list[str] | tuple[str, ...], optional
-        Literal filename suffixes with optional leading periods. They are
-        normalized to lowercase and matched against lowercase names. An empty
-        sequence selects no files. Defaults to ``DEFAULT_EXTENSIONS``.
-    include_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths limiting the selection. An empty sequence
-        permits all otherwise eligible paths. No glob patterns are accepted.
-        Defaults to ``()``.
-    exclude_paths: list[str] | tuple[str, ...], optional
-        Relative repository paths excluded before inclusion checks. Excluded
-        directories are not traversed. Defaults to ``()``.
-    max_file_bytes: int, optional
-        Maximum selected-file size in bytes; an exact positive integer. Files
-        exactly at the limit are allowed. Defaults to ``1048576``.
-    max_entries: int, optional
-        Maximum encountered directory entries, including skipped files and
-        directories. Exceeding the bound aborts without returning a partial
-        report. Defaults to ``10000``.
-
-    Returns
-    -------
-    dict[str, object]
-        ``matches`` plus ``added``, ``removed``, and ``modified`` paths.
-
-    Raises
-    ------
-    ValueError
-        If scan settings or manifest records are invalid, or the entry limit is
-        exceeded.
-    OSError
-        If required roots, selected files, or manifest files cannot be
-        accessed.
-    json.JSONDecodeError
-        If the saved manifest file is not valid JSON.
-
-    Notes
-    -----
-    The wrapper scans and hashes all currently selected files. An incomplete
-    scan raises ValueError rather than reporting inaccessible files as removed.
-    Use the same selection settings as the saved baseline to compare the same
-    scope. None or a missing manifest always means matches=False.
-
-    Examples
-    --------
-    >>> import kilin
-    >>> changes = kilin.detect_repository_changes(
-    ...     "/path/to/repository", "/path/to/repository_manifest.json",
-    ... )
-
-    """
-
-    report = scan_repository(
-        repository,
-        extensions=extensions,
-        include_paths=include_paths,
-        exclude_paths=exclude_paths,
-        max_file_bytes=max_file_bytes,
-        max_entries=max_entries,
-    )
-    current = build_repository_manifest(report)
-    saved = _load_repository_manifest(saved_manifest)
-    return compare_repository_manifests(saved, current)
-
-
 def _manifest_files(
     manifest: dict[str, object],
 ) -> dict[str, dict[str, object]]:
@@ -1021,9 +908,7 @@ def _manifest_files(
     for path, record in files.items():
         if not isinstance(path, str) or not isinstance(record, dict):
             raise ValueError("Repository manifest contains invalid records.")
-        if (not path or "\\" in path or path.startswith("/")
-                or any(part in ("", ".", "..") for part in path.split("/"))
-                or PureWindowsPath(path).drive):
+        if not relative_posix_path(path):
             raise ValueError("Repository manifest contains invalid paths.")
         size = record.get("size_bytes")
         digest = record.get("sha256")

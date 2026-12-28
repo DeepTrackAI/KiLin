@@ -74,6 +74,19 @@ class TestEvidenceLimits(unittest.TestCase):
         self.assertEqual(result.omitted, 1)
         self.assertIn("passages", result.limits_hit)
 
+    def test_sources_without_a_ranking_count_in_the_order_of_passages(self):
+        items = (_item("b.pdf", 1), _item("b.pdf", 2), _item("a.pdf", 3))
+        result = allocate_evidence(items, EvidenceLimits(2, 1, 2, 5000))
+        self.assertEqual(result.items, (items[0], items[2]))
+        self.assertEqual(result.limits_hit, ("passages",))
+        result = allocate_evidence(items, EvidenceLimits(2, 1, 2, 5000),
+                                   priority_sources=[Path("a.pdf")])
+        self.assertEqual(result.items, (items[2], items[0]))
+        result = allocate_evidence(items, EvidenceLimits(2, 1, 3, 5000))
+        self.assertEqual(result.items, (items[0], items[2], items[1]))
+        self.assertEqual((result.omitted, result.limits_hit), (0, ()))
+        self.assertEqual(result.estimated_tokens, evidence_tokens(items))
+
     def test_oversized_evidence_is_skipped_without_truncation(self):
         items = (_item("a.pdf", 1, "a" * 10000),
                  _item("a.pdf", 2, "small"),
@@ -203,11 +216,27 @@ class TestGroupEvidenceLimits(unittest.TestCase):
         )
         self.assertEqual(result.items, (a, b, si, b2))
 
-    def test_selected_groups_cannot_exceed_source_limit(self):
+    def test_an_attachment_stands_for_a_document_without_passages(self):
+        b, b2 = _item(str(self.b), 1), _item(str(self.b), 2)
+        si, si2 = _item(str(self.si), 1), _item(str(self.si), 2)
+        groups = (SourceGroup(self.b, (self.b,), ()),
+                  SourceGroup(self.a, (self.a, self.si), ()))
+        for count, expected in ((2, (b, si)), (3, (b, si, b2)),
+                                (4, (b, si, b2, si2))):
+            with self.subTest(passages=count):
+                result = allocate_group_evidence(
+                    (b, b2, si, si2), EvidenceLimits(2, 2, count, 500),
+                    groups,
+                )
+                self.assertEqual(result.items, expected)
+
+    def test_selected_groups_are_different_and_within_the_limit(self):
         with self.assertRaisesRegex(ValueError, "logical source limit"):
             allocate_group_evidence((), EvidenceLimits(1, 1, 1, 50),
                                     self.groups)
-
+        with self.assertRaisesRegex(ValueError, "Duplicate group"):
+            allocate_group_evidence((), EvidenceLimits(3, 1, 1, 50),
+                                    (*self.groups, self.groups[0]))
 
 
 if __name__ == "__main__":

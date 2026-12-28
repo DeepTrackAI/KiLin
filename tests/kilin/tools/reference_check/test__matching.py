@@ -91,6 +91,10 @@ class TestFirstAuthor(unittest.TestCase):
             ("Lee, K. & Kim, H. Another study ...", "Lee"),
             ("Smith (2020). A title ...", "Smith"),
             ("Barabási AL. Network science. Cambridge ...", "Barabási"),
+            # Initials can have accents, also those of LaTeX files.
+            ("Dupont É, Lee K. A title ...", "Dupont"),
+            ("Åström KÅ. A title ...", "Åström"),
+            ("Jensen Ø, Lee K. A title ...", "Jensen"),
         ):
             with self.subTest(entry=entry):
                 self.assertEqual(first_author(entry), surname)

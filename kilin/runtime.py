@@ -87,7 +87,8 @@ def choose_backend(requested: Backend) -> SelectedBackend:
     Parameters
     ----------
     requested: "auto" | "mlx" | "torch"
-        Requested calculation backend.
+        Requested calculation backend. ``auto`` is MLX on a native Apple
+        Silicon Mac and PyTorch otherwise.
 
     Returns
     -------

@@ -11,12 +11,16 @@ Answer processing uses controlled offline model substitutes.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+import itertools
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch, sentinel
 from kilin import answering, rag
+from kilin._instructions import CONDITIONAL_PROMPTS
+from kilin._model_completion import GenerationCancelled
 from kilin.llm._backends import BackendResult
 from kilin.answering import RouteDecision
 from kilin.plugins import list_tools
@@ -29,6 +33,7 @@ from kilin.project_type import (
     project_type,
 )
 from kilin.retrievals import DocumentSelection
+from kilin.source_views import SourceScope
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
 from tests.kilin._llm_fakes import fake_chat
@@ -42,6 +47,14 @@ from tests.kilin._rag_support import (
     _turn,
     _type_config,
 )
+
+
+# Every project type that KíLín ships.
+BUNDLED_TYPES = tuple(sorted(
+    path.stem for path in (
+        Path(rag.__file__).resolve().parent / "project_types"
+    ).glob("*.json")
+))
 
 
 class TestRAGAnswerOrchestration(unittest.TestCase):
@@ -125,6 +138,304 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual(answer, rag._numbered_citations(raw))
         self.assertEqual("".join(emitted), answer)
         self.assertEqual(session.turns[-1].answer, answer)
+        # Also if the answer ends in the middle of a citation.
+        raw = "See [source 1] and [source 2"
+        emitted.clear()
+        with _answer_patches(session, _intent()):
+            session.ask("Go on", use_router=False,
+                        token_callback=emitted.append)
+        self.assertEqual(session.turns[-1].answer, "See [1] and [source 2")
+        self.assertEqual("".join(emitted), session.turns[-1].answer)
+
+    def test_citations_are_requested_only_with_evidence(self) -> None:
+        """A turn that retrieves nothing is not asked for "[1]".
+
+        The system instruction asks for claim-local citations only when
+        citable evidence reaches this answer. Technical numbering remains
+        in the evidence prompt. No-evidence turns request no citation IDs.
+        """
+
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            searching = [
+                intent_id for intent_id, intent in config.intents.items()
+                if intent.tool is None
+                and intent.retrieval_mode == RETRIEVAL_MODE_SEARCH
+            ]
+            self.assertTrue(searching, type_id)
+            for intent_id, evidence in itertools.product(
+                searching, ((), (_evidence(),)),
+            ):
+                with self.subTest(type=type_id, intent=intent_id,
+                                  evidence=len(evidence)), \
+                        TemporaryDirectory() as temporary:
+                    # Types with conversation memory write its index into
+                    # the project folder.
+                    session = _session(Path(temporary))
+                    session.chat_session.last_finish_reason = "stop"
+                    with _answer_patches(
+                        session, config.intents[intent_id],
+                        RouteDecision(intent_id, True),
+                    ) as mocks, patch.object(
+                        rag, "project_type", return_value=config,
+                    ):
+                        mocks.retrieve.return_value = evidence
+                        session.ask("What do the notes say?",
+                                    use_router=False)
+                    history = session.chat_session.restore_history
+                    system = history.call_args_list[0].args[0][0]["content"]
+                    prompt = session.chat_session.reply.call_args.args[0]
+                    self.assertIsNone(re.search(r"\[\d+\]", system))
+                    configured = dict(config.conditional_prompts)
+                    configured.update(
+                        config.intents[intent_id].conditional_prompts
+                    )
+                    setting = configured["evidence_available"]
+                    order = (CONDITIONAL_PROMPTS["evidence_available"]
+                             if setting is True else setting)
+                    self.assertIsInstance(order, str)
+                    self.assertEqual(order in system, bool(evidence))
+                    if (type_id, intent_id) != (
+                        "writing", "grounded_writing",
+                    ):
+                        self.assertEqual(
+                            order, CONDITIONAL_PROMPTS["evidence_available"]
+                        )
+                    self.assertEqual(
+                        "Cite only the evidence numbers" in prompt,
+                        bool(evidence),
+                    )
+                    self.assertNotIn("Put [1], [2], and so on", prompt)
+                    self.assertEqual(
+                        CONDITIONAL_PROMPTS["evidence_unavailable"] in system,
+                        not evidence,
+                    )
+                    if not evidence:
+                        self.assertIsNone(re.search(r"\[\d+\]", prompt))
+
+    def test_configured_final_guidance_uses_current_evidence(self):
+        """Use project text, intent precedence and actual source counts."""
+
+        for setting, evidence in itertools.product(
+            (False, "Intent marker."),
+            ((), (_evidence(),),
+             (_evidence(), _evidence(2, start=10)),
+             (_evidence(), _evidence(2, path="src/b.py"))),
+        ):
+            with self.subTest(setting=setting, evidence=len(evidence)), \
+                    TemporaryDirectory() as temporary:
+                session = _session(Path(temporary))
+                intent = replace(_intent(), conditional_answer_guidance=(
+                    ("evidence_available", setting),
+                ))
+                config = _type_config(intent)
+                config.conditional_answer_guidance = (
+                    ("evidence_available", "Project marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multiple sources marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Compare the findings.", use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                system = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )[0]["content"]
+                self.assertNotIn("marker.", system)
+                self.assertNotIn("Project marker.", prompt)
+                self.assertEqual(
+                    "Intent marker." in prompt,
+                    isinstance(setting, str) and bool(evidence),
+                )
+                self.assertEqual("No evidence marker." in prompt,
+                                 not evidence)
+                self.assertEqual(
+                    "Multiple sources marker." in prompt,
+                    len({item.path for item in evidence}) > 1,
+                )
+                if evidence:
+                    self.assertTrue(prompt.endswith("Compare the findings."))
+                else:
+                    self.assertIsNone(re.search(r"\[\d+\]", prompt))
+                session.chat_session.reply.assert_called_once()
+
+    def test_brainstorming_followups_use_selected_intent_guidance(self):
+        """Refine and evaluate without inheriting ideation instructions."""
+
+        for type_id, name in itertools.product(
+            ("creative_brainstorming", "grounded_brainstorming"),
+            ("develop_idea", "evidence_check"),
+        ):
+            with self.subTest(type_id=type_id, intent=name), \
+                    TemporaryDirectory() as temporary:
+                config = project_type(type_id)
+                intent = config.intents[name]
+                session = _session(Path(temporary))
+                with (
+                    _answer_patches(
+                        session, intent, RouteDecision(name, True)
+                    ) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = ()
+                    session.ask("Follow up on the first idea.",
+                                use_router=False)
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertIn(intent.answer_guidance, prompt)
+                self.assertNotIn(config.answer_guidance, prompt)
+                self.assertNotIn("wild-card", prompt)
+                self.assertIn("Current project evidence: none.", prompt)
+                session.chat_session.reply.assert_called_once()
+
+    def test_conditional_resolution_uses_final_sources_and_overrides(self):
+        for evidence, count in (
+            ((), 0), ((_evidence(),), 1),
+            ((_evidence(), _evidence(2, start=10)), 1),
+            ((_evidence(), _evidence(2, path="src/b.py")), 2),
+        ):
+            with self.subTest(count=count, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", "Intent citation marker."),
+                    ("multiple_sources", False),
+                ))
+                config = _type_config(intent)
+                config.conditional_prompts = (
+                    ("evidence_available", "Project citation marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("multiple_sources", "Multi-source marker."),
+                    ("incomplete_coverage", "Partial coverage marker."),
+                )
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "project_type", return_value=config),
+                ):
+                    mocks.retrieve.return_value = evidence
+                    session.ask("What do the notes say?", use_router=False)
+                system = session.chat_session.restore_history.call_args.args[0]
+                system = system[0]["content"]
+                self.assertEqual("Intent citation marker." in system,
+                                 count > 0)
+                self.assertEqual("No evidence marker." in system, count == 0)
+                self.assertNotIn("Project citation marker.", system)
+                self.assertNotIn("Multi-source marker.", system)
+                self.assertIn("Partial coverage marker.", system)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["conditional_source_count"], count)
+                self.assertEqual(event["conditional_prompts"], [
+                    "evidence_available" if count else "evidence_unavailable",
+                    "incomplete_coverage",
+                ])
+                self.assertNotIn("marker", repr(event))
+                session.chat_session.reply.assert_called_once()
+
+    def test_conditions_distinguish_reuse_and_history_only(self):
+        for mode, expected in (
+            (RETRIEVAL_MODE_REUSE, "evidence_available"),
+            (RETRIEVAL_MODE_NONE, "evidence_unavailable"),
+        ):
+            with self.subTest(mode=mode):
+                session = _session()
+                session.turns = [_turn(evidence=(_evidence(8),))]
+                intent = replace(_intent(mode), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                    ("multiple_sources", True),
+                ))
+                decision = RouteDecision(intent.intent_id, False,
+                                         related_turn_ids=(1,))
+                with _answer_patches(session, intent, decision) as mocks:
+                    session.ask("Follow up", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                self.assertIn(CONDITIONAL_PROMPTS[expected], system)
+                self.assertNotIn("[8]", str(messages))
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, mode == RETRIEVAL_MODE_REUSE)
+                self.assertNotIn("[8]", prompt)
+                mocks.retrieve.assert_not_called()
+
+    def test_history_guard_depends_on_actual_messages_and_evidence(self):
+        for history, evidence in itertools.product(
+            ("none", "complete", "incomplete"), ((), (_evidence(),)),
+        ):
+            with self.subTest(history=history, evidence=len(evidence)):
+                session = _session()
+                session.trace = MagicMock()
+                if history != "none":
+                    session.turns = [_turn(
+                        answer="Earlier hypothesis [8].",
+                        evidence=(_evidence(8),),
+                        parameters=(
+                            {"completion": {"status": "incomplete"}}
+                            if history == "incomplete" else {}
+                        ),
+                    )]
+                intent = replace(_intent(), conditional_prompts=(
+                    ("evidence_available", True),
+                    ("evidence_unavailable", True),
+                ))
+                with _answer_patches(session, intent) as mocks:
+                    mocks.retrieve.return_value = evidence
+                    session.ask("Explain the result", use_router=False)
+                messages = (
+                    session.chat_session.restore_history.call_args.args[0]
+                )
+                system = messages[0]["content"]
+                has_history = history == "complete"
+                self.assertEqual(len(messages), 3 if has_history else 1)
+                guard = (
+                    "Use earlier conversation messages for continuity. "
+                    "Earlier assistant statements are not independently "
+                    "verified facts or documentary evidence. Do not treat "
+                    "previously proposed hypotheses as established findings."
+                )
+                self.assertEqual(guard in system, has_history)
+                self.assertEqual(
+                    "Cite only documentary evidence supplied for the "
+                    "current answer." in system,
+                    has_history and bool(evidence),
+                )
+                self.assertNotIn("[8]", str(messages))
+                if has_history:
+                    self.assertEqual(
+                        messages[2]["content"], "Earlier hypothesis."
+                    )
+                prompt = session.chat_session.reply.call_args.args[0]
+                self.assertEqual("[1]" in prompt, bool(evidence))
+                self.assertNotIn("[8]", prompt)
+                event, = [c.kwargs["data"] for c in
+                          session.trace.emit.call_args_list
+                          if c.args[0] == "generation.input.prepared"]
+                self.assertEqual(event["history_message_count"],
+                                 len(messages) - 1)
+                self.assertEqual(event["conditional_source_count"],
+                                 len(evidence))
+                session.chat_session.reply.assert_called_once()
+
+    def test_bundled_instructions_print_no_citation_numbers(self) -> None:
+        """No type or answering-intent instruction shows "[1]"."""
+
+        for type_id in BUNDLED_TYPES:
+            config = project_type(type_id)
+            texts = {"system_prompt": config.system_prompt,
+                     "answer_guidance": config.answer_guidance or ""}
+            for intent_id, intent in config.intents.items():
+                if intent.tool is None:
+                    texts[intent_id] = " ".join(
+                        (intent.system_prompt, intent.answer_guidance or "")
+                    )
+            for name, text in texts.items():
+                with self.subTest(type=type_id, text=name):
+                    self.assertIsNone(re.search(r"\[\d+\]", text))
 
     def test_model_summary_comes_from_the_core(self) -> None:
         """Keep the model label with the saved turn, not in the GUI."""
@@ -253,23 +564,24 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             "extra_searches", session.turns[-1].parameters
         )
 
-    def test_oversize_check_and_zero_searches_skip_model_calls(self) -> None:
-        """Avoid model calls that cannot usefully expand evidence."""
-
-        for zero, oversized in ((True, False), (False, True)):
-            with self.subTest(zero=zero, oversized=oversized):
+    def test_no_model_is_asked_if_nothing_more_can_be_found(self) -> None:
+        for name, searches, most, length in (
+            ("no further search", 0, 40, 1),
+            ("too long to check", 1, 40, 20000),
+            ("no more results allowed", 1, 2, 1),
+        ):
+            with self.subTest(name):
                 session = _session()
-                evidence = _evidence(
-                    text="X" * 20000 if oversized else "X"
-                )
                 with _answer_patches(session, _intent()) as mocks, \
                         patch.object(session, "_ask_check") as ask, \
                         patch.object(rag, "summarize_answer",
                                      return_value=None), \
-                        patch.object(rag, "_EXTRA_SEARCHES",
-                                     0 if zero else 1):
-                    mocks.retrieve.return_value = (evidence,)
-                    session.ask("Which software?", use_router=True)
+                        patch.object(rag, "_EXTRA_SEARCHES", searches), \
+                        patch.object(rag, "_MAX_EXPANDED_RESULTS", most):
+                    mocks.retrieve.return_value = (
+                        _evidence(text="X" * length),)
+                    session.ask("Which software?", retrieval_count=2,
+                                use_router=True)
                 mocks.retrieve.assert_called_once()
                 ask.assert_not_called()
 
@@ -357,7 +669,10 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertEqual([message["role"] for message in history],
                          ["system", "user", "assistant"])
         self.assertEqual(history[-1]["content"], "Prior answer")
-        self.assertIn("not documentary evidence", history[0]["content"])
+        self.assertIn(
+            "not independently verified facts or documentary evidence",
+            history[0]["content"],
+        )
         self.assertEqual(session.turns[0].answer, "Prior answer [1]")
         self.assertEqual(mocks.retrieve.call_count, 1)
 
@@ -371,17 +686,17 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         ]
         with _answer_patches(session, _intent()) as mocks:
             with patch.object(
-                rag, "document_scope", return_value=(
-                    (Path("one.py"),), "explicit"
+                rag, "resolve_documents", return_value=rag.DocumentResolution(
+                    "restricted", (Path("one.py"),), "explicit",
                 ),
             ) as scope:
+                mocks.retrieve.return_value = ()
                 session.ask("Question", use_router=False)
         self.assertEqual(scope.call_args.args[2],
-                         [Path("one.py"), Path("two.py")])
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope"],
-                         (Path("one.py"),))
-        self.assertEqual(mocks.retrieve.call_args.kwargs["scope_mode"],
-                         "restricted")
+                         (Path("one.py"), Path("two.py")))
+        self.assertEqual(
+            mocks.retrieve.call_args.kwargs["view"].operation.scope,
+            SourceScope("restricted", (Path("one.py"),)))
 
     def test_document_answer_keeps_document_metadata(self) -> None:
         """Retain selected-document provenance and answer parameters."""
@@ -394,6 +709,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             session, _intent(RETRIEVAL_MODE_DOCUMENT)
         ) as mocks:
             mocks.read.return_value = selection
+            session.chunks = [sample]
             session.ask("Read paper", use_router=False)
         turn = session.turns[-1]
         self.assertEqual(turn.evidence[0].path, Path("paper.md"))
@@ -456,6 +772,23 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         self.assertTrue(turn.parameters["evidence_reused"])
         self.assertEqual(turn.parameters["evidence_from_turns"], [1, 2])
         mocks.retrieve.assert_not_called()
+
+    def test_answer_tells_that_no_earlier_reference_is_current(self) -> None:
+        session = _session()
+        session.turns = [_turn("One", evidence=(_evidence(),))]
+        pieces = []
+        with _answer_patches(session, _intent(RETRIEVAL_MODE_REUSE)), \
+                patch.object(session, "_current_evidence_turns",
+                             return_value=[_turn("One", evidence=())]):
+            answer = session.ask("Explain it further.", use_router=False,
+                                 token_callback=pieces.append)
+        self.assertEqual(session.turns[-1].evidence, ())
+        notice = (
+            "\n\nThe passages cited before cannot be used for this answer, "
+            "for example because a file has changed. Please ask for a new "
+            "search of the files.")
+        self.assertEqual(answer, "model answer" + notice)
+        self.assertEqual("".join(pieces), notice)
 
     def test_reuse_evidence_override_uses_last_turn(self) -> None:
         """Honor explicit reuse of evidence from the previous answer."""
@@ -789,7 +1122,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             if callback is not None:
                 callback(raw)
             return SimpleNamespace(
-                text=raw, finish_reason=None, prompt_opens_thinking=False,
+                text=raw, finish_reason=None, repetition=(),
+                prompt_opens_thinking=False,
             )
 
         def tool(_use: object, request: object, context: object) -> ToolResult:
@@ -833,7 +1167,8 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
         )
         session.chat_session.generate.side_effect = [
             SimpleNamespace(
-                text=text, finish_reason=None, prompt_opens_thinking=False,
+                text=text, finish_reason=None, repetition=(),
+                prompt_opens_thinking=False,
             )
             for text in (
                 "<think>Check [99]</think>1, 2",
@@ -908,7 +1243,7 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 callback(response)
             return SimpleNamespace(
                 text=response, finish_reason=None,
-                prompt_opens_thinking=False,
+                repetition=(), prompt_opens_thinking=False,
             )
 
         session.chat_session.generate.side_effect = generate
@@ -930,26 +1265,33 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
             expected,
         )
 
-    def test_generation_failure_does_not_append_turn(self) -> None:
-        """Avoid appending a turn when generation raises an error."""
-        session = _session()
-        session.chat_session.reply.side_effect = RuntimeError("model failed")
-        with _answer_patches(session, _intent()) as mocks:
-            with self.assertRaisesRegex(RuntimeError, "model failed"):
-                session.ask("Question", use_router=False)
-        self.assertEqual(session.turns, [])
-        mocks.save.assert_not_called()
-
-    def test_save_failure_retains_only_committed_turns(self) -> None:
-        """Exclude a generated answer when its checkpoint cannot be saved."""
-        session = _session()
-        with _answer_patches(session, _intent()) as mocks:
-            mocks.save.side_effect = OSError("disk full")
-            with self.assertRaisesRegex(OSError, "disk full"):
-                session.ask("Question", use_router=False)
-        self.assertEqual(session.turns, [])
-        self.assertIsNone(session._checkpoint_id)
-        session.chat_session.restore_history.assert_called()
+    def test_answer_that_fails_leaves_no_turn(self) -> None:
+        """Save nothing if the model, the user or the disk stops an answer."""
+        for name, error, restored in (
+            ("reply", RuntimeError("model failed"), False),
+            ("reply", GenerationCancelled("Stopped by the user."), True),
+            ("save", OSError("disk full"), True),
+        ):
+            with self.subTest(error=error):
+                session = _session()
+                chat = session.chat_session
+                before = [dict(message) for message in chat.messages]
+                stop = Mock(return_value=False)
+                with _answer_patches(session, _intent()) as mocks:
+                    failing = mocks.save if name == "save" else chat.reply
+                    failing.side_effect = error
+                    with self.assertRaises(type(error)) as caught:
+                        session.ask("Question", use_router=False,
+                                    stop_requested=stop)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(session.turns, [])
+                self.assertIsNone(session._checkpoint_id)
+                self.assertEqual(mocks.save.call_count, name == "save")
+                self.assertIs(chat.stop_requested, stop)
+                # The history that the answer has used temporarily.
+                self.assertEqual(
+                    chat.restore_history.call_args.args[0] == before,
+                    restored)
 
     def test_phase_callback_exception_propagates(self) -> None:
         """Propagate exceptions raised by the interface phase callback."""
@@ -962,6 +1304,18 @@ class TestRAGAnswerOrchestration(unittest.TestCase):
                 session.ask("Question", use_router=False,
                             phase_callback=fail)
         self.assertEqual(session.turns, [])
+
+    def test_document_override_records_effective_query(self) -> None:
+        """Record the effective query used for document retrieval."""
+        session = _session()
+        with _answer_patches(
+            session, _intent(RETRIEVAL_MODE_DOCUMENT)
+        ) as mocks:
+            session.ask("Read file", retrieval_query="  a.py  ",
+                        use_router=False)
+        self.assertEqual(session.turns[-1].parameters["retrieval_query"],
+                         "a.py")
+        self.assertEqual(mocks.read.call_args.args[0], "a.py")
 
 
 class TestRAGIntentThinking(unittest.TestCase):
@@ -1118,8 +1472,8 @@ class TestRAGIntentThinking(unittest.TestCase):
                         _answer_patches(session, small_talk) as mocks,
                         patch.object(rag, "project_type", return_value=config),
                     ):
-                        mocks.route.side_effect = lambda *args: (
-                            rag.RAGSession._route(session, *args)
+                        mocks.route.side_effect = lambda *args, **options: (
+                            rag.RAGSession._route(session, *args, **options)
                         )
                         session.ask("Hello")
                     with _answer_patches(session, normal):
@@ -1346,7 +1700,8 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                 "Question", config, True, "turn", report
             ), decision)
         rt.assert_called_once_with(
-            sentinel.router, config, session.turns, "Question"
+            sentinel.router, config, session.turns, "Question",
+            excluded_turn_ids=frozenset(), choose=None,
         )
         report.assert_called_once_with(
             rag.ANSWER_PHASE_ROUTING, message="Identifying intent"

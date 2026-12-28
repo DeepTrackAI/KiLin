@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Collection
 from datetime import datetime
 from hashlib import sha256
+from itertools import zip_longest
 import math
 import json
 import os
@@ -33,10 +34,11 @@ import re
 import unicodedata
 
 from kilin._model_completion import strip_thinking
+from kilin._paths import is_linked, workspace_child_path
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import file_identity, is_incidental_metadata
 from .timeline import TimelineOperation
-from .traces import TraceEvent, safe_path
+from .traces import TraceEvent
 
 __all__ = []
 
@@ -249,6 +251,11 @@ def passage_identity(record: dict) -> dict:
         of the exact text. Missing metadata is retained as None. Generated
         chunk identifiers and scores are excluded.
 
+    Raises
+    ------
+    ValueError
+        If the path, the lines, or the hash of the text is missing or invalid.
+
     """
     path = record["path"]
     if not isinstance(path, str) or not path:
@@ -270,7 +277,9 @@ def passage_identity(record: dict) -> dict:
 
 
 def _key(item: dict) -> tuple:
-    """Build the legacy passage identity used by existing rank metrics.
+    """Build the identity of a passage by which ranks are compared.
+
+    Page and kind do not count here.
 
     Parameters
     ----------
@@ -280,7 +289,7 @@ def _key(item: dict) -> tuple:
     Returns
     -------
     tuple
-        Stable ordered identity fields.
+        Path, lines, symbol, cell, section and hash of the text.
 
     """
     return tuple(item.get(key) for key in ("path", "start_line", "end_line",
@@ -306,7 +315,7 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
 
     Returns
     -------
-    float or None
+    float | None
         Set Jaccard similarity, unavailable for empty unions or source-only
         records. Missing structural fields are not inferred or wildcarded.
 
@@ -315,7 +324,7 @@ def _provenance_overlap(original: list[dict], replayed: list[dict],
            for item in (*original, *replayed)):
         return None
 
-    def identity(item):
+    def identity(item: dict) -> tuple:
         """Return the identity at the requested comparison level.
 
         Parameters
@@ -352,9 +361,9 @@ def overlap(original: list[dict], replayed: list[dict]) -> dict:
     Returns
     -------
     dict
-        Legacy overlap and rank displacement, plus structural, content,
-        and source-level Jaccard similarities. Empty unions and no common
-        ranks have no measured similarity or displacement.
+        Overlap and rank displacement, plus structural, content, and
+        source-level Jaccard similarities. Empty unions and no common ranks
+        have no measured similarity or displacement.
 
     """
     ranks = []
@@ -404,9 +413,14 @@ def _evidence(turn: dict) -> tuple[list[dict], list[dict], list[str]]:
 
     Returns
     -------
-    tuple
+    tuple[list[dict], list[dict], list[str]]
         Evidence identities, cited identities in first-use order, and
         unmatched citation numbers. This is syntactic, not a support check.
+
+    Raises
+    ------
+    ValueError
+        If the number of a saved citation is invalid or used twice.
 
     """
     passages = []
@@ -472,6 +486,11 @@ def _ranked(event: TraceEvent) -> list[dict]:
     list[dict]
         Exact passage identities in rank order.
 
+    Raises
+    ------
+    ValueError
+        If the event does not hold a complete ranking.
+
     """
     if event.event_type == "retrieval.sources.ranked":
         rows = event.details["sources"]
@@ -508,17 +527,17 @@ def ranking_metrics(original: TimelineOperation,
     """
     comparisons = []
     for kind in _RANKINGS:
-        old, new = original.matching(kind), replayed.matching(kind)
-        for i in range(max(len(old), len(new))):
-            row = {"event_type": kind, "occurrence": i + 1,
+        pairs = zip_longest(original.matching(kind), replayed.matching(kind))
+        for occurrence, events in enumerate(pairs, 1):
+            row = {"event_type": kind, "occurrence": occurrence,
                    "identity": ("source_path" if kind ==
                                 "retrieval.sources.ranked" else "passage")}
             errors = []
-            for side, events in (("original", old), ("replayed", new)):
+            for side, event in zip(("original", "replayed"), events):
                 row[side] = None
-                if i < len(events):
+                if event is not None:
                     try:
-                        row[side] = _ranked(events[i])
+                        row[side] = _ranked(event)
                     except (ValueError, TypeError, KeyError,
                             AttributeError) as error:
                         errors.append(f"{side}: {error}")
@@ -731,13 +750,6 @@ def inference_comparison(original: dict | None, replayed: dict | None,
             model = False
     a, b = _inference_settings(left), _inference_settings(right)
     settings = a == b if a is not None and b is not None else None
-    # F1 traces do not identify the actual inherited native filters or
-    # penalties. Do not infer equality from an absent record across schemas.
-    if settings is not None and (
-        isinstance(left.get("resolved_generation"), dict)
-        != isinstance(right.get("resolved_generation"), dict)
-    ):
-        settings = None
     prompt = (text.get("prompt") or {}).get("exact_equal")
     answer = (text.get("answer") or {}).get("exact_equal")
     finish = None
@@ -790,31 +802,47 @@ def inference_summary(operations: list[dict]) -> dict:
         Model calls outside matched commands are not included.
 
     """
-    rows = [row for op in operations for row in op.get("model_calls") or []]
-    sides = {side: sum(isinstance(row.get(side), dict) and
-                       row[side].get("input_sequence") is not None
-                       for row in rows) for side in ("original", "replayed")}
-    paired = [row for row in rows if all(
-        isinstance(row.get(side), dict) and
-        row[side].get("input_sequence") is not None
-        for side in ("original", "replayed"))]
+    def has_input(row: dict, side: str) -> bool:
+        """Tell whether the input of one side of a call was recorded.
+
+        Parameters
+        ----------
+        row: dict
+            Compared model call.
+        side: str
+            ``"original"`` or ``"replayed"``.
+
+        Returns
+        -------
+        bool
+            False also for a call that only the other side made.
+
+        """
+        return (row[side] is not None
+                and row[side]["input_sequence"] is not None)
+
+    rows = [row for op in operations for row in op["model_calls"] or []]
+    sides = {side: sum(has_input(row, side) for row in rows)
+             for side in ("original", "replayed")}
+    paired = [row for row in rows
+              if has_input(row, "original") and has_input(row, "replayed")]
     result = {"input_calls": sides, "paired_calls": len(paired),
               "unpaired_inputs": {s: n - len(paired)
                                   for s, n in sides.items()},
               "unavailable_operations": sum(
-                  op.get("model_calls") is None for op in operations),
+                  op["model_calls"] is None for op in operations),
               "agreement": {}, "conditional": {}}
-    diagnostics = [row.get("inference", {}) for row in paired]
+    diagnostics = [row["inference"] for row in paired]
     for key in _INFERENCE_FLAGS:
-        values = [d[key] for d in diagnostics if type(d.get(key)) is bool]
+        values = [d[key] for d in diagnostics if d[key] is not None]
         result["agreement"][key] = {"equal": sum(values),
                                      "available": len(values),
                                      "total": len(paired)}
     for key in _CONDITIONAL:
         eligible = [d for d in diagnostics
-                    if d.get("conditional_category") == key]
+                    if d["conditional_category"] == key]
         outputs = [d["output_equal"] for d in eligible
-                   if type(d.get("output_equal")) is bool]
+                   if d["output_equal"] is not None]
         result["conditional"][key] = {
             "identical_inputs": len(eligible),
             "available_outputs": len(outputs),
@@ -831,7 +859,7 @@ _TIMING_SPANS = {
         "retrieval.semantic", "retrieval.lexical", "retrieval.code",
         "embedding.calculate"),
     "model_inference": ("llm.call",),
-    "question_duration": ("gui.question.request",),
+    "question_duration": ("gui.question.request", "gui.answer.regenerate"),
 }
 
 
@@ -997,6 +1025,12 @@ def cosine(first: list[float], second: list[float]) -> float:
     float
         Cosine in [-1, 1], with only floating-point rounding clamped.
 
+    Raises
+    ------
+    ValueError
+        If the vectors are empty, of different length, or not finite, or if one
+        of them has no length.
+
     """
     if (not first or len(first) != len(second) or
             not all(type(value) in (int, float) and math.isfinite(value)
@@ -1104,8 +1138,8 @@ def inventory(root: Path, directory: str, *,
         Resolved stable workspace root.
     directory: str
         Workspace-relative inventory folder.
-    recorded: collection of str, optional
-        Expected workspace-relative source paths, if available.
+    recorded: Collection[str], optional
+        Expected workspace-relative source paths, if available. Defaults to ().
 
     Returns
     -------
@@ -1130,7 +1164,7 @@ def inventory(root: Path, directory: str, *,
         issues.append(str(error))
 
     try:
-        path = safe_path(root, directory)
+        path = workspace_child_path(root, directory)
         exists = path.exists()
         if exists and not path.is_dir():
             raise ValueError(f"Not a directory: {directory}")
@@ -1139,32 +1173,19 @@ def inventory(root: Path, directory: str, *,
                 dirs.sort()
                 for name in list(dirs):
                     child = Path(parent) / name
-                    if child.is_symlink():
+                    if is_linked(child):
                         dirs.remove(name)
                         issues.append(f"Linked directory: {child}")
                 for name in sorted(names):
                     child = Path(parent) / name
                     relative = child.relative_to(root).as_posix()
                     try:
-                        safe_path(root, relative)
+                        workspace_child_path(root, relative)
                         if not child.is_file():
                             raise ValueError(f"Nonregular file: {relative}")
                         if is_incidental_metadata(child, relative, recorded):
                             continue
-                        with child.open("rb") as stream:
-                            before = os.fstat(stream.fileno())
-                            digest = sha256()
-                            for block in iter(lambda: stream.read(1024 * 1024),
-                                              b""):
-                                digest.update(block)
-                            after = os.fstat(stream.fileno())
-                        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns",
-                                  "st_ctime_ns")
-                        if any(getattr(before, key) != getattr(after, key)
-                               for key in fields):
-                            raise ValueError(f"File changed: {relative}")
-                        files[relative] = {"size_bytes": after.st_size,
-                                           "sha256": digest.hexdigest()}
+                        files[relative] = file_identity(child, relative)
                     except (ValueError, OSError) as error:
                         issues.append(str(error))
     except (ValueError, OSError) as error:

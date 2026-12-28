@@ -13,6 +13,7 @@ import warnings
 
 from kilin import trace_logging
 from kilin.trace_logging import (
+    _project_trace_logger,
     TRACE_EVENT_ANSWER_ACTIVITY,
     TRACE_EVENT_PROGRESS_UPDATED,
     TraceConfig,
@@ -182,7 +183,7 @@ class TestProjectTraceLogger(unittest.TestCase):
         self.assertEqual(len(numbers), 8)
 
     def test_conversation_traces_are_still_written_per_event(self):
-        """Conversation traces are small and keep the previous rule."""
+        """Outside of a question, conversations have no interval."""
 
         logger = self._logger("conversation_a.json")
         with patch.object(
@@ -204,14 +205,14 @@ class TestProjectTraceLogger(unittest.TestCase):
                 logger = self._logger(name, scope=scope)
                 # A checkpoint: the project trace is written at once.
                 logger.emit("session.ready", component="tests")
-                before = logger.readable_path.read_bytes()
+                before = logger.output_path.read_bytes()
                 with patch.object(
                     logger, "_write_readable_trace",
                     wraps=logger._write_readable_trace,
                 ) as write:
                     logger.flush()
                     write.assert_not_called()
-                self.assertEqual(logger.readable_path.read_bytes(), before)
+                self.assertEqual(logger.output_path.read_bytes(), before)
 
     def test_flush_publishes_buffered_events_only_once(self):
         """Retain throttled diagnostics without a later redundant write."""
@@ -238,14 +239,14 @@ class TestProjectTraceLogger(unittest.TestCase):
                 self.assertEqual(self._numbers(name), before)
                 logger.flush()
                 self.assertEqual(len(self._numbers(name)), len(before) + 2)
-                after = logger.readable_path.read_bytes()
+                after = logger.output_path.read_bytes()
                 with patch.object(
                     logger, "_write_readable_trace",
                     wraps=logger._write_readable_trace,
                 ) as write:
                     logger.flush()
                     write.assert_not_called()
-                self.assertEqual(logger.readable_path.read_bytes(), after)
+                self.assertEqual(logger.output_path.read_bytes(), after)
 
     def test_checkpoint_publishes_pending_events(self):
         """A successful checkpoint leaves no additional flush work."""
@@ -261,14 +262,14 @@ class TestProjectTraceLogger(unittest.TestCase):
             )
         logger.update_conversation(conversation_metadata(name="Saved"))
         self.assertEqual(len(self._numbers("conversation_c.json")), 2)
-        before = logger.readable_path.read_bytes()
+        before = logger.output_path.read_bytes()
         with patch.object(
             logger, "_write_readable_trace",
             wraps=logger._write_readable_trace,
         ) as write:
             logger.flush()
             write.assert_not_called()
-        self.assertEqual(logger.readable_path.read_bytes(), before)
+        self.assertEqual(logger.output_path.read_bytes(), before)
 
     def test_archive_does_not_duplicate_project_numbers(self):
         """Keep original event ownership when resetting a trace."""
@@ -290,8 +291,6 @@ class TestProjectTraceLogger(unittest.TestCase):
 
         cases = (
             ("conversation.json", "conversation.json"),
-            ("custom.json", "new.json"),
-            ("conversation_old.JSON", "conversation_new.json"),
             ("archived/custom.JSON", "conversation_new.json"),
         )
         for number, (original, target) in enumerate(cases):
@@ -349,6 +348,45 @@ class TestProjectTraceLogger(unittest.TestCase):
                         self.assertEqual(path.read_bytes(), before)
                         if original != target:
                             self.assertFalse(output.exists())
+
+    def test_each_scope_has_its_own_file(self):
+        """Refuse a wrong scope, place or state before a file exists."""
+
+        for name, scope, message in (
+            ("project.json", "conversation", "requires project scope"),
+            ("other.json", "project", "logs/traces/project.json"),
+            ("other.json", "session", "conversation or project"),
+        ):
+            with self.subTest(name=name, scope=scope):
+                with self.assertRaisesRegex(ValueError, message):
+                    self._logger(name, scope)
+        with self.assertRaisesRegex(ValueError, "logs/traces/project.json"):
+            _project_trace_logger(TraceConfig(
+                enabled=True, output_path=self.directory / "other.json",
+            ), self.root)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_a_project_trace_has_no_conversation(self):
+        """Refuse turns there, and every state after the logger is closed."""
+
+        project = self._logger("project.json", "project")
+        with self.assertRaisesRegex(ValueError, "conversation state"):
+            project.update_conversation({"turns": []})
+        with self.assertRaisesRegex(ValueError, "reset conversations"):
+            project.reset_conversation_state()
+        project.close()
+        chat = self._logger("conversation_a.json")
+        for value in (None, [("turns", [])], "turns"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "mappings"):
+                    chat.update_conversation(value)
+        chat.close()
+        for call in (
+            chat.reset_conversation_state,
+            lambda: chat.update_conversation({"turns": []}),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                call()
 
 
 if __name__ == "__main__":

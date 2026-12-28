@@ -63,7 +63,7 @@ let workspacePaths = new Set();
 let skippedSourceFormats = new Set();
 let sourceReadFailures = [];
 // Local-resource status and diagnostics from the accepted index generation.
-let pdfOcrStatus = { available: false, selected_pdf_count: 0, diagnostics: [] };
+let pdfOcrStatus = { available: false, selected_pdf_count: 0, page_diagnostics: [] };
 // The user's last show/hide choice for the side panels; null before any.
 let sidePanelChoice = null;
 // The Settings tab shown when Settings open; kept while KíLín runs.
@@ -88,7 +88,7 @@ let answerSettingsEdited = false;
 // The last engine-confirmed answer settings; the UI may show newer edits.
 let savedAnswerNumbers = {
   temperature: 0, nonthinking_temperature: 0, thinking_temperature: 1,
-  max_new_tokens: null,
+  max_new_tokens: null, seed: "",
 };
 let savedAnswerThinking = false;
 let savedLLMOverrides = {};
@@ -167,6 +167,11 @@ let memorySummarySequence = 0;
 const memorySummaryPending = new Map();
 let askingConversation = null;
 let pendingTurn = null;
+// What each saved turn on screen shows: the turn, its position in the saved
+// chat, and the earlier answers that it replaced, oldest first.
+const shownTurns = new WeakMap();
+// The core's latest word on whether the last answer can be regenerated.
+const regeneration = { requestId: 0, timer: null, turnUuid: "", reason: null };
 // A stopped answer's partial text, shown again after the engine restarts.
 let stoppedTurn = null;
 // The question put back in the message box once a branch or new chat opens.
@@ -202,6 +207,8 @@ let attachedAsk = null;
 // The question being answered, put back in the message box if the answer
 // fails or is stopped.
 let unansweredQuestion = "";
+// The seed typed for it, which returns to its field with the question.
+let unansweredSeed = "";
 // Set while Qt restarts the engine to use another projects folder.
 let switchingProjectsFolder = false;
 let currentTurnCount = 0;
@@ -286,12 +293,16 @@ function updateChatSummary(count = currentTurnCount) {
 }
 
 /**
- * Keep the compact chat header visible after scrolling the conversation.
+ * Keep the name of the chat, or of the project over its overview, visible
+ * after scrolling.
  */
 function updateFloatingHeader() {
-  const scrolled = ready && conversationScroll.scrollTop > 96;
+  const overview = shell.classList.contains("overview-open");
+  const scrolled = ready && (overview
+    ? byId("overview").scrollTop > 48 : conversationScroll.scrollTop > 96);
   document.querySelector(".topbar").classList.toggle("floating", scrolled);
-  byId("topbar-chat").classList.toggle("hidden", !scrolled);
+  byId("topbar-chat").classList.toggle("hidden", !scrolled || overview);
+  byId("topbar-overview").classList.toggle("hidden", !scrolled || !overview);
 }
 
 /**
@@ -315,6 +326,21 @@ function showWorkspace(visible) {
   control.setAttribute("aria-label", visible ? "Hide side panels" : "Show side panels");
   control.title = control.getAttribute("aria-label");
   control.classList.toggle("panels-hidden", !visible);
+}
+
+/**
+ * Show the start screen in place of the project, which is no longer ready.
+ */
+function leaveProjectView() {
+  ready = false;
+  updateFloatingHeader();
+  chat.classList.add("hidden");
+  shell.classList.remove("chat-open");
+  byId("conversations-panel").classList.add("hidden");
+  byId("toggle-conversations").classList.add("hidden");
+  setup.classList.remove("hidden");
+  showWorkspace(false);
+  clearReferences();
 }
 
 /**
@@ -628,28 +654,27 @@ function renderSidebarProjects(projects, current) {
 }
 
 /**
- * Rename the open project in place: Enter or leaving the field saves,
- * Escape cancels.
+ * Edit a name in place of its button in the sidebar: Enter or leaving the
+ * field saves, Escape cancels.
  *
- * @param button The project's row button, replaced while editing.
- * @param project The open project.
+ * @param button The button, which comes back at the end.
+ * @param current The name before.
+ * @param save Called with another name that is not empty, unless KíLín is
+ *   busy.
  */
-function renameProjectInSidebar(button, project) {
+function editSidebarName(button, current, save) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "conversation-rename";
-  input.value = project.name;
-  input.setAttribute("aria-label", `Rename ${project.name}`);
+  input.value = current;
+  input.setAttribute("aria-label", `Rename ${current}`);
   let done = false;
-  const finish = (save) => {
+  const finish = (accepted) => {
     if (done) return;
     done = true;
     const name = input.value.trim();
     input.replaceWith(button);
-    if (save && name && name !== project.name && !busy && ready) {
-      setBusy(true, "Renaming project…");
-      bridge.renameProject(name);
-    }
+    if (accepted && name && name !== current && !busy) save(name);
   };
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); finish(true); }
@@ -659,6 +684,20 @@ function renameProjectInSidebar(button, project) {
   button.replaceWith(input);
   input.focus();
   input.select();
+}
+
+/**
+ * Rename the open project in place.
+ *
+ * @param button The project's row button, replaced while editing.
+ * @param project The open project.
+ */
+function renameProjectInSidebar(button, project) {
+  editSidebarName(button, project.name, (name) => {
+    if (!ready) return;
+    setBusy(true, "Renaming project…");
+    bridge.renameProject(name);
+  });
 }
 
 /**
@@ -741,6 +780,8 @@ function fileTypes() {
  * List the file types the new project copies: its type's own and the extra
  * types typed in Settings. The preview offers only these, so every file the
  * user can tick is one project creation accepts.
+ *
+ * @returns File name endings, each once.
  */
 function projectFileTypes() {
   return [...new Set([...profile.extensions, ...fileTypes()])];
@@ -761,6 +802,28 @@ function previewSources() {
 }
 
 /**
+ * Forget what the preview found in one of the chosen sources.
+ *
+ * @param path File or folder that is no longer chosen.
+ */
+function forgetPreview(path) {
+  previewRoots.delete(path);
+  previewSkipped.delete(path);
+  checkedFiles.delete(path);
+}
+
+/**
+ * Empty the list of sources chosen for a new project.
+ */
+function clearSelectedSources() {
+  selectedSources.length = 0;
+  previewRoots.clear();
+  previewSkipped.clear();
+  checkedFiles.clear();
+  renderPreview();
+}
+
+/**
  * Discard only failed or unvalidated roots after a source preview.
  *
  * @param failed Backend failure rows indexed by the requested selection.
@@ -772,9 +835,7 @@ function discardFailedPreview(failed, rejected = false) {
     const path = selectedSources[index];
     if (!indices.has(index) && (!rejected || previewRoots.has(path))) continue;
     selectedSources.splice(index, 1);
-    previewRoots.delete(path);
-    previewSkipped.delete(path);
-    checkedFiles.delete(path);
+    forgetPreview(path);
   }
 }
 
@@ -790,11 +851,7 @@ function receiveSourcePreview(data) {
     const original = selectedSources[index];
     const previous = checkedFiles.get(original) || checkedFiles.get(root.path);
     selectedSources[index] = root.path;
-    if (original !== root.path) {
-      previewRoots.delete(original);
-      previewSkipped.delete(original);
-      checkedFiles.delete(original);
-    }
+    if (original !== root.path) forgetPreview(original);
     previewRoots.set(root.path, root.files);
     previewSkipped.set(root.path, root.skipped || []);
     const offered = [
@@ -1007,9 +1064,7 @@ function renderPreview() {
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       selectedSources.splice(selectedSources.indexOf(rootPath), 1);
-      previewRoots.delete(rootPath);
-      previewSkipped.delete(rootPath);
-      checkedFiles.delete(rootPath);
+      forgetPreview(rootPath);
       renderPreview();
     });
     const reasons = Object.fromEntries(skipped.map((item) => [item.path, skippedReason(item)]));
@@ -1071,6 +1126,8 @@ function currentLevels() {
 
 /**
  * Return the saved search-depth steps (passages per step).
+ *
+ * @returns Five numbers of passages, or nothing before settings load.
  */
 function currentDepth() {
   return savedDepth || defaultDepth;
@@ -1078,6 +1135,8 @@ function currentDepth() {
 
 /**
  * Return the saved intent router model for the active backend.
+ *
+ * @returns Model ID, or empty before settings load.
  */
 function currentRouter() {
   return savedRouters[activeBackend] || defaultRouters[activeBackend] || "";
@@ -1115,6 +1174,7 @@ function roleModelIds(role, current) {
  * @param value Currently chosen model ID.
  * @param label Accessible label of the model selector.
  * @param markThinking Whether to add the template-switch probe label.
+ * @returns The ``select`` element.
  */
 function modelSelect(ids, value, label, markThinking = false) {
   const select = document.createElement("select");
@@ -1163,6 +1223,7 @@ function thinkingMark(id) {
  * Show a Download button under a row whose model is not cached.
  * @param id Model identifier shown by this row.
  * @param installed Whether the chosen backend is installed.
+ * @returns Note with a button, or null if nothing can be downloaded.
  */
 function downloadNotice(id, installed) {
   if (!id || cachedModels.has(id) || id.startsWith("/") || id.startsWith(".")) return null;
@@ -1186,6 +1247,7 @@ function downloadNotice(id, installed) {
  * Build a model group heading with its Restore defaults button.
  * @param role Model role whose defaults can be restored.
  * @param title Visible model-group heading.
+ * @returns The heading element.
  */
 function modelGroupHeader(role, title) {
   const header = document.createElement("div");
@@ -1410,6 +1472,8 @@ function refreshRestoreButtons() {
 
 /**
  * Return the built-in embedding model for the active backend.
+ *
+ * @returns Model ID.
  */
 function defaultEmbeddingModel() {
   // From defaults.json (sent by the engine); the catalog is a fallback.
@@ -1471,6 +1535,9 @@ function restoreDefaultModels(role) {
 
 /**
  * Return the selected answering model and available inspection identities.
+ *
+ * @returns The open project, backend, chosen model, all models by backend,
+ *   thinking mode and temperatures.
  */
 function modelGenerationContext() {
   const levels = currentLevels();
@@ -1966,6 +2033,44 @@ function behaviorGuidance(value) {
 }
 
 /**
+ * Edit named conditions without exposing runtime predicates in the GUI.
+ * @param values Sparse local conditional-prompt settings.
+ * @param scope Global or intent editor scope.
+ * @param answer Whether editing project-owned final-answer guidance.
+ * @returns Collapsed condition controls using the existing editor contract.
+ */
+function behaviorConditionalPrompts(values, scope, answer = false) {
+  const panel = document.createElement("details");
+  panel.className = "behavior-advanced";
+  const heading = document.createElement("summary");
+  heading.textContent = answer ? "Conditional answer guidance" : "Conditional instructions";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = answer
+    ? "Project-owned text placed near the final request in ordinary answers."
+    : "Applied only when the current answer has the relevant context. "
+      + "Ordinary answers and opted-in tool operations use these instructions.";
+  const prefix = answer ? "_conditional_answer" : "_conditional";
+  panel.append(heading, hint);
+  for (const [name, defaultText] of Object.entries(
+    projectBehaviorData?.conditional_prompt_defaults || {})) {
+    const value = values?.[name];
+    const mode = value === undefined ? "inherit" : value === false ? "off"
+      : value === true ? "default" : "custom";
+    const choices = [["inherit", scope === "global"
+      ? "Not configured" : "Inherit project setting"], ["off", "Disabled"]];
+    if (!answer) choices.push(["default", "Framework default"]);
+    choices.push(["custom", "Custom instruction"]);
+    panel.append(behaviorField(`${prefix}_mode.${name}`, settingLabel(name),
+      mode, "select", { choices }));
+    panel.append(behaviorField(`${prefix}_text.${name}`, "Instruction text",
+      typeof value === "string" ? value : answer ? "" : defaultText, "multiline",
+      { rows: 3, disabled: mode !== "custom" }));
+  }
+  return panel;
+}
+
+/**
  * Turn an editor's controls into a complete JSON-compatible settings object.
  * @param editor The editor containing dotted-path controls.
  * @returns Current full values, excluding inactive source-first limits.
@@ -1974,6 +2079,23 @@ function behaviorValues(editor) {
   const values = JSON.parse(editor.dataset.initial);
   for (const field of editor.querySelectorAll("[data-behavior-path]")) {
     const path = field.dataset.behaviorPath;
+    if (path.startsWith("_conditional_mode.")
+        || path.startsWith("_conditional_answer_mode.")) {
+      const [prefix, name] = path.split(".");
+      const key = prefix === "_conditional_answer_mode"
+        ? "conditional_answer_guidance" : "conditional_prompts";
+      const configured = values[key] ??= {};
+      if (field.value === "inherit") delete configured[name];
+      else if (field.value === "off") configured[name] = false;
+      else if (field.value === "default") configured[name] = true;
+      else {
+        const text = editor.querySelector(
+          `[data-behavior-path="${prefix.replace("_mode", "_text")}.${name}"]`).value.trim();
+        if (!text) throw new Error("Custom conditional instructions cannot be empty.");
+        configured[name] = text;
+      }
+      continue;
+    }
     if (path.startsWith("_")) continue;
     const kind = field.dataset.behaviorKind;
     if (kind === "number" && (!field.value.trim()
@@ -2010,6 +2132,13 @@ function behaviorValues(editor) {
  * @param editor An individual intent editor.
  */
 function refreshBehaviorEditor(editor) {
+  for (const mode of editor.querySelectorAll(
+    '[data-behavior-path^="_conditional_mode."], [data-behavior-path^="_conditional_answer_mode."]')) {
+    const path = mode.dataset.behaviorPath.replace("_mode", "_text");
+    const text = editor.querySelector(
+      `[data-behavior-path="${path}"]`);
+    if (text) text.disabled = mode.value !== "custom";
+  }
   if (editor.dataset.behaviorScope !== "intent") return;
   const mode = editor.querySelector('[data-behavior-path="retrieval.mode"]');
   const strategy = editor.querySelector('[data-behavior-path="retrieval.strategy"]');
@@ -2035,6 +2164,22 @@ function behaviorFieldDraft(editor) {
     path: field.dataset.behaviorPath,
     value: field.type === "checkbox" ? field.checked : field.value,
   }));
+}
+
+/**
+ * Put unsaved values back into an editor that has been drawn again.
+ *
+ * @param editor Editor of the same scope as before.
+ * @param fields Values from `behaviorFieldDraft`, if any were unsaved.
+ */
+function restoreBehaviorDraft(editor, fields = []) {
+  for (const field of fields) {
+    const control = [...editor.querySelectorAll("[data-behavior-path]")]
+      .find((item) => item.dataset.behaviorPath === field.path);
+    if (!control) continue;
+    if (control.type === "checkbox") control.checked = field.value;
+    else control.value = field.value;
+  }
 }
 
 /**
@@ -2101,6 +2246,20 @@ function memoryPolicyValues() {
 }
 
 /**
+ * Say that a part of Settings needs an open project, until one is open.
+ * Another message in the same line stays.
+ *
+ * @param id Status line of this part.
+ * @param message What the project is needed for.
+ * @param opened Whether a project is open and its values are there.
+ */
+function showNeedsProject(id, message, opened) {
+  const status = byId(id);
+  if (!opened) status.textContent = message;
+  else if (status.textContent === message) status.textContent = "";
+}
+
+/**
  * Present the saved memory policy without discarding unrelated draft edits.
  * @param draft Current unsaved settings, or null to render saved settings.
  */
@@ -2131,8 +2290,8 @@ function showMemoryPolicy(draft = null) {
     || JSON.stringify(data.values) === JSON.stringify(data.defaults);
   byId("sync-memory-index").disabled = !enabled || busy
     || !data.values.enabled || memorySyncPending;
-  if (!enabled) byId("memory-policy-status").textContent =
-    "Open a project to configure conversation memory.";
+  showNeedsProject("memory-policy-status",
+    "Open a project to configure conversation memory.", enabled);
 }
 
 /**
@@ -2170,7 +2329,7 @@ function createIntentMemoryEditor(item) {
   heading.textContent = "Conversation memory";
   const mode = behaviorField("indexing", "Index this intent", item.memory.values.indexing,
     "select", { choices: [["automatic", "Use project policy"],
-      ["explicit", "Only when saved or liked"], ["never", "Never"]] });
+      ["explicit", "Only when liked"], ["never", "Never"]] });
   const read = behaviorField("read", "Retrieve earlier memory for this intent",
     item.memory.values.read, "checkbox");
   const actions = document.createElement("div");
@@ -2253,6 +2412,8 @@ function createBehaviorEditor(scope, record, id = "") {
     values.system_prompt, "multiline", { rows: 6,
       disabled: Boolean(record.tool),
       disabledMessage: "A tool produces the answer for this intent." }));
+  editor.append(behaviorConditionalPrompts(values.conditional_prompts, scope),
+    behaviorConditionalPrompts(values.conditional_answer_guidance, scope, true));
   if (scope === "global") {
     editor.append(
       behaviorField("answer_guidance", "Default answer guidance",
@@ -2261,6 +2422,10 @@ function createBehaviorEditor(scope, record, id = "") {
         values.retrieval_instruction, "multiline", { rows: 3 }),
       behaviorField("history.recent_turns", "Recent conversation turns",
         values.history.recent_turns, "number", { min: 0, max: 100 }),
+      behaviorField("history.compact_context.enabled", "Compact chat context",
+        values.history.compact_context.enabled, "checkbox"),
+      behaviorField("history.compact_context.max_tokens", "Compact context token budget",
+        values.history.compact_context.max_tokens, "number", { min: 0, max: 4096 }),
       behaviorField("default_intent", "Default intent", values.default_intent,
         "select", { choices: projectBehaviorData.intents.map((item) =>
           [item.id, settingLabel(item.id)]) }),
@@ -2333,7 +2498,8 @@ function createBehaviorEditor(scope, record, id = "") {
     advancedHeading.textContent = "Advanced routing patterns";
     advanced.append(advancedHeading);
     for (const [field, title] of [["shortcuts", "Shortcuts"],
-      ["cues", "Cues"], ["requires", "Requirements"]]) {
+      ["cues", "Cues"], ["requires", "Requirements"],
+      ["needs_text", "Texts to work on"]]) {
       advanced.append(behaviorField(field, `${title} (one regex per line)`,
         values[field], "lines"));
     }
@@ -2385,7 +2551,9 @@ function createBehaviorEditor(scope, record, id = "") {
   editor.addEventListener("change", () => refreshBehaviorEditor(editor));
   for (const field of editor.querySelectorAll("[data-behavior-path]")) {
     const path = field.dataset.behaviorPath === "_guidance_mode"
-      ? "answer_guidance" : field.dataset.behaviorPath;
+      ? "answer_guidance" : field.dataset.behaviorPath.startsWith("_conditional_answer_")
+        ? "conditional_answer_guidance" : field.dataset.behaviorPath.startsWith("_conditional_")
+          ? "conditional_prompts" : field.dataset.behaviorPath;
     field.closest("label").dataset.settingsKey =
       `project_behavior.${scope === "global" ? "global" : "intents"}.${path}`;
   }
@@ -2457,9 +2625,7 @@ function renderProjectBehavior(data) {
   const previousIntentMemory = new Map();
   for (const editor of byId("intent-settings").querySelectorAll(
     ".intent-memory-editor")) {
-    const fields = [...editor.querySelectorAll("[data-behavior-path]")].map(
-      (field) => ({ path: field.dataset.behaviorPath,
-        value: field.type === "checkbox" ? field.checked : field.value }));
+    const fields = behaviorFieldDraft(editor);
     if (JSON.stringify(Object.fromEntries(fields.map((field) =>
       [field.path, field.value]))) !== editor.dataset.initial) {
       previousIntentMemory.set(editor.dataset.intentId, fields);
@@ -2517,26 +2683,14 @@ function renderProjectBehavior(data) {
   for (const editor of holder.querySelectorAll(".intent-memory-editor")) {
     if (data.saved && data.scope === "intent_memory"
         && data.intent_id === editor.dataset.intentId) continue;
-    for (const field of previousIntentMemory.get(editor.dataset.intentId) || []) {
-      const control = [...editor.querySelectorAll("[data-behavior-path]")]
-        .find((item) => item.dataset.behaviorPath === field.path);
-      if (!control) continue;
-      if (control.type === "checkbox") control.checked = field.value;
-      else control.value = field.value;
-    }
+    restoreBehaviorDraft(editor, previousIntentMemory.get(editor.dataset.intentId));
   }
   if (prior?.project === openProjectPath) {
     for (const editor of holder.querySelectorAll(".behavior-editor")) {
       const key = `${editor.dataset.behaviorScope}:${editor.dataset.intentId}`;
       if (data.saved && data.scope === editor.dataset.behaviorScope
           && (data.intent_id || "") === editor.dataset.intentId) continue;
-      for (const field of previous.get(key) || []) {
-        const control = [...editor.querySelectorAll("[data-behavior-path]")]
-          .find((item) => item.dataset.behaviorPath === field.path);
-        if (!control) continue;
-        if (control.type === "checkbox") control.checked = field.value;
-        else control.value = field.value;
-      }
+      restoreBehaviorDraft(editor, previous.get(key));
     }
   }
   for (const editor of holder.querySelectorAll(".behavior-editor")) {
@@ -2592,8 +2746,8 @@ function showIndexingCapabilities() {
   save.disabled = !available || busy;
   restore.disabled = !available || busy || JSON.stringify(data.values)
     === JSON.stringify(data.defaults);
-  if (!available) byId("index-capabilities-status").textContent =
-    "Open a project to edit indexing capabilities.";
+  showNeedsProject("index-capabilities-status",
+    "Open a project to edit indexing capabilities.", available);
 }
 
 /**
@@ -2702,7 +2856,6 @@ function currentModelSettings() {
     chat_model: draftLevels[DEFAULT_LEVEL]?.model || byId("chat-model").value.trim(),
     embedding_model: byId("embedding-model").value.trim(),
     query_format: byId("query-format").value,
-    backend: activeBackend,
     effort_levels: cloneLevels(draftLevels),
     search_depth: [...draftDepth],
     router_model: draftRouter,
@@ -2711,6 +2864,8 @@ function currentModelSettings() {
 
 /**
  * Report whether Settings hold edits that are not saved yet.
+ *
+ * @returns Whether the shown settings differ from the saved ones.
  */
 function modelEditsPending() {
   const settings = currentModelSettings();
@@ -2735,6 +2890,7 @@ function hideModels() {
  * Explain the first invalid effort level, or return an empty string.
  * @param levels Current draft effort-level settings.
  * @param depth Current draft retrieval-depth steps.
+ * @returns What is wrong, for the user, or empty.
  */
 function levelProblem(levels, depth) {
   for (const [index, level] of levels.entries()) {
@@ -2753,6 +2909,7 @@ function levelProblem(levels, depth) {
  *
  * @param closeAfter Whether to close Settings after applying the changes.
  * @param explicitDownload Model ID to download, or null for ordinary edits.
+ * @returns Whether the engine was asked to apply them.
  */
 async function applyModelEdits(closeAfter = false, explicitDownload = null) {
   if (busy || !bridge) return false;
@@ -3123,6 +3280,8 @@ function indexingEdits() {
 
 /**
  * Explain the first invalid indexing value, or return an empty string.
+ *
+ * @returns What is wrong, for the user, or empty.
  */
 function indexingProblem() {
   const [size, target, most, overlap] = ["max-file-bytes", "target-tokens", "max-tokens", "overlap-tokens"]
@@ -3167,57 +3326,6 @@ async function saveIndexingEdits(event) {
   setBusy(true, "Rebuilding the index…");
   byId("model-download-status").textContent = "Applying indexing settings and rebuilding the index…";
   bridge.applyIndexingSettings(JSON.stringify(edits));
-}
-
-/**
- * Hide both model suggestion menus and reset their accessibility state.
- */
-function closeModelMenus() {
-  for (const id of ["chat-model", "embedding-model"]) {
-    byId(`${id}-menu`).classList.add("hidden");
-    byId(`${id}-options`).setAttribute("aria-expanded", "false");
-  }
-}
-
-/**
- * Toggle cached choices for a model field without loading a model.
- *
- * @param id Model input identifier: chat-model or embedding-model.
- */
-function toggleModelMenu(id) {
-  const menu = byId(`${id}-menu`);
-  const shouldOpen = menu.classList.contains("hidden");
-  closeModelMenus();
-  if (!shouldOpen) return;
-
-  const role = id === "chat-model" ? "chat" : "embedding";
-  const modelIds = role === "chat"
-    ? [...cachedModels].sort((left, right) => left.localeCompare(right))
-    : compatibleChoices(role)
-      .filter((choice) => cachedModels.has(choice.model_id))
-      .map((choice) => choice.model_id)
-      .sort((left, right) => left.localeCompare(right));
-  const options = modelIds.map((modelId) => {
-    const option = document.createElement("button");
-    option.type = "button";
-    option.setAttribute("role", "option");
-    option.textContent = modelId;
-    option.addEventListener("click", () => {
-      byId(id).value = modelId;
-      byId(id).dispatchEvent(new Event("input"));
-      closeModelMenus();
-    });
-    return option;
-  });
-  if (!options.length) {
-    const message = document.createElement("small");
-    message.className = "hint";
-    message.textContent = "No suggested model cached. Open Models to download one.";
-    options.push(message);
-  }
-  menu.replaceChildren(...options);
-  menu.classList.remove("hidden");
-  byId(`${id}-options`).setAttribute("aria-expanded", "true");
 }
 
 /**
@@ -3300,7 +3408,6 @@ function showSettings(data) {
   modelChoices = data.model_choices || [];
   installedBackends = data.installed_backends || {};
   supportedExtensions = new Set(data.supported_extensions);
-  closeModelMenus();
   // Saved projects use their profile; new projects use the last
   // acknowledged user preference, independently of the automatic policy.
   confirmedBackendPreference = data.backend_preference || "auto";
@@ -3316,6 +3423,7 @@ function showSettings(data) {
       thinking_temperature: profile.thinking_temperature,
       thinking: profile.thinking,
       max_new_tokens: profile.max_new_tokens,
+      seed: profile.seed,
     });
   }
   showModelFields();
@@ -3342,6 +3450,16 @@ function pdfOcrApplies(extensions = null) {
 }
 
 /**
+ * Say what to do when the saved text of PDFs is missing.
+ * @param count Number of PDFs, at least one.
+ * @returns The warning, for the settings and for the workspace.
+ */
+function missingTextWarning(count) {
+  return count === 1 ? "The saved text of 1 PDF is missing. Open the project again to read it."
+    : `The saved text of ${count} PDFs is missing. Open the project again to read them.`;
+}
+
+/**
  * Show local PDF resources and page outcomes without initiating extraction.
  */
 function showPdfOcrFields() {
@@ -3355,14 +3473,14 @@ function showPdfOcrFields() {
     force: "Recognize every PDF page. This can be slower and less accurate than native text extraction.",
   }[mode] || "";
   const indexedOcr = ready && profile.ocr_mode !== "off";
-  const diagnostics = indexedOcr ? (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []) : [];
+  const diagnostics = indexedOcr ? pdfOcrStatus.page_diagnostics : [];
   const environment = indexedOcr ? (pdfOcrStatus.environment_diagnostics || []) : [];
   const missing = indexedOcr ? (pdfOcrStatus.missing_cache_count || 0) : 0;
   const attention = diagnostics.filter((page) => page.severity !== "info").length;
   const informational = diagnostics.length - attention;
   const affected = environment.reduce((count, issue) => count + issue.page_count, 0);
   byId("pdf-ocr-availability").textContent = environment.length
-    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín, then refresh sources."
+    ? "The OCR runtime failed during indexing. Native text was retained where available. Repair or update KíLín and open the project again."
     : pdfOcrStatus.available
       ? "Local OCR resources available · RapidOCR, CPU"
       : "Local OCR resources unavailable. Repair or update the KíLín installation to recognize scans.";
@@ -3371,7 +3489,7 @@ function showPdfOcrFields() {
       + (affected ? ` ${affected} pages could not be assessed or recognized because of runtime failures.` : "")
       + (attention ? ` ${attention} pages have extraction warnings or errors.` : "")
       + (informational ? ` ${informational} pages produced no recognized text; inspect them if text was expected.` : "")
-      + (missing ? ` Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "")
+      + (missing ? ` ${missingTextWarning(missing)}` : "")
     : "";
   const list = byId("pdf-ocr-diagnostics");
   list.replaceChildren();
@@ -3598,7 +3716,31 @@ function sameAnswerSettings(left, right) {
     && left.nonthinking_temperature === right.nonthinking_temperature
     && left.thinking_temperature === right.thinking_temperature
     && left.thinking === right.thinking
-    && left.max_new_tokens === right.max_new_tokens;
+    && left.max_new_tokens === right.max_new_tokens
+    && left.seed === right.seed;
+}
+
+/**
+ * Explain why a typed seed is refused.
+ *
+ * Seeds stay text in the page: JavaScript rounds numbers of this size.
+ *
+ * @param seed Trimmed content of a seed field.
+ * @returns The problem, or "" for a valid seed and for an empty field.
+ */
+function seedProblem(seed) {
+  return !seed || (/^[0-9]{1,19}$/.test(seed) && BigInt(seed) < 2n ** 63n) ? ""
+    : "Choose a whole number from 0 to 9223372036854775807 as the seed, or leave it blank.";
+}
+
+/**
+ * Put a seed into the question box's menu, for the next question only.
+ *
+ * @param seed Digits of the seed, or "" for an automatic one.
+ */
+function setQuestionSeed(seed) {
+  byId("effort-seed").value = seed || "";
+  renderEffortPicker();
 }
 
 /**
@@ -3609,8 +3751,27 @@ function displayAnswerSettings(settings) {
   byId("temperature").value = settings.temperature;
   byId("max-new-tokens").value = settings.max_new_tokens ?? "";
   if (byId("effort-max-new-tokens")) byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
+  byId("project-seed").value = settings.seed ?? "";
+  // A new project draws its own seed, so there is none to replace yet.
+  byId("new-project-seed").classList.toggle("hidden", !ready);
   byId("thinking").checked = settings.thinking;
   renderEffortPicker();
+}
+
+/**
+ * Keep the answer settings that the engine has read from the project.
+ *
+ * @param settings Complete settings, possibly with other fields.
+ */
+function confirmAnswerSettings(settings) {
+  savedAnswerNumbers = {
+    temperature: settings.temperature,
+    nonthinking_temperature: settings.nonthinking_temperature,
+    thinking_temperature: settings.thinking_temperature,
+    max_new_tokens: settings.max_new_tokens ?? null,
+    seed: settings.seed ?? "",
+  };
+  savedAnswerThinking = settings.thinking;
 }
 
 /**
@@ -3618,13 +3779,7 @@ function displayAnswerSettings(settings) {
  * @param settings Complete settings from the opened project.
  */
 function resetAnswerSettings(settings) {
-  savedAnswerNumbers = {
-    temperature: settings.temperature,
-    nonthinking_temperature: settings.nonthinking_temperature,
-    thinking_temperature: settings.thinking_temperature,
-    max_new_tokens: settings.max_new_tokens ?? null,
-  };
-  savedAnswerThinking = settings.thinking;
+  confirmAnswerSettings(settings);
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = false;
@@ -3688,13 +3843,7 @@ function matchesAnswerSettingsSave(data) {
  */
 function answerSettingsSaved(data) {
   if (!matchesAnswerSettingsSave(data)) return;
-  savedAnswerNumbers = {
-    temperature: data.temperature,
-    nonthinking_temperature: data.nonthinking_temperature,
-    thinking_temperature: data.thinking_temperature,
-    max_new_tokens: data.max_new_tokens ?? null,
-  };
-  savedAnswerThinking = data.thinking;
+  confirmAnswerSettings(data);
   const queued = answerSettingsSave.queued;
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
@@ -3721,15 +3870,7 @@ function answerSettingsFailed(data) {
   answerSettingsSave.pending = null;
   answerSettingsSave.queued = null;
   answerSettingsSave.uncertain = data.verified !== true;
-  if (!answerSettingsSave.uncertain) {
-    savedAnswerNumbers = {
-      temperature: data.temperature,
-      nonthinking_temperature: data.nonthinking_temperature,
-      thinking_temperature: data.thinking_temperature,
-      max_new_tokens: data.max_new_tokens ?? null,
-    };
-    savedAnswerThinking = data.thinking;
-  }
+  if (!answerSettingsSave.uncertain) confirmAnswerSettings(data);
   displayAnswerSettings(confirmedAnswerSettings());
   const message = answerSettingsSave.uncertain
     ? `${data.message} Reopen the project to verify its answer settings.`
@@ -3753,17 +3894,19 @@ function saveAnswerNumbers(event) {
   const temperature = Number(byId("temperature").value);
   const tokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = tokens ? Number(tokens) : null;
+  // An empty seed asks the engine for a new random one.
+  const seed = byId("project-seed").value.trim();
   const invalid = !byId("temperature").value.trim() || !Number.isFinite(temperature) || (temperature < 0 || temperature > 2)
     ? "Choose a temperature between zero and two."
     : tokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)
       ? "Choose a positive answer-token limit or leave it blank."
-      : "";
+      : seedProblem(seed);
   const last = answerSettingsSave.queued
     || answerSettingsSave.pending?.settings
     || confirmedAnswerSettings();
   const thinking = byId("thinking").checked;
   const snapshot = {
-    ...last, temperature, max_new_tokens: maxNewTokens, thinking,
+    ...last, temperature, max_new_tokens: maxNewTokens, thinking, seed,
     [thinking ? "thinking_temperature" : "nonthinking_temperature"]: temperature,
   };
   if (!ready) {
@@ -3781,6 +3924,7 @@ function saveAnswerNumbers(event) {
     byId("temperature").value = last.temperature;
     byId("effort-temperature").value = last.temperature;
     byId("max-new-tokens").value = last.max_new_tokens ?? "";
+    byId("project-seed").value = last.seed;
     return;
   }
   queueAnswerSettings({ ...snapshot });
@@ -3793,8 +3937,9 @@ function saveAnswerNumbers(event) {
  * with them; later changes are saved when a question is asked.
  *
  * @returns ``thinking``, plus ``temperature`` and ``max_new_tokens`` when
- *   valid ("none" for a blank token limit); invalid values are left out so
- *   the project keeps its defaults.
+ *   valid ("none" for a blank token limit), and a typed ``seed``; invalid
+ *   values are left out so the project keeps its defaults. Without a seed
+ *   the project draws one.
  */
 function newProjectAnswerSettings() {
   const settings = {
@@ -3810,6 +3955,8 @@ function newProjectAnswerSettings() {
   const tokens = byId("max-new-tokens").value.trim();
   if (!tokens) settings.max_new_tokens = "none";
   else if (Number.isInteger(Number(tokens)) && Number(tokens) > 0) settings.max_new_tokens = Number(tokens);
+  const seed = byId("project-seed").value.trim();
+  if (seed && !seedProblem(seed)) settings.seed = seed;
   return settings;
 }
 
@@ -3850,9 +3997,9 @@ function renderWorkspace(paths) {
     const unavailable = byId("source-read-warning");
     unavailable.classList.toggle("hidden", !failures.length);
     unavailable.textContent = failures.length
-      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Refresh sources after correcting the files.` : "";
+      ? `${failures.length} source${failures.length === 1 ? " could" : "s could"} not be indexed. Other sources remain available. Correct the files: KíLín reads them again before your next question.` : "";
   }
-  const diagnostics = (pdfOcrStatus.page_diagnostics ?? pdfOcrStatus.diagnostics ?? []).filter((page) => page.severity !== "info");
+  const diagnostics = pdfOcrStatus.page_diagnostics.filter((page) => page.severity !== "info");
   const environment = pdfOcrStatus.environment_diagnostics || [];
   const missing = pdfOcrStatus.missing_cache_count || 0;
   const counts = new Map();
@@ -3877,10 +4024,10 @@ function renderWorkspace(paths) {
   byId("pdf-ocr-open-details").classList.toggle("hidden", hidden);
   const affectedPages = environment.reduce((count, issue) => count + issue.page_count, 0);
   warning.textContent = (affectedPages
-    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín, then refresh sources. ` : "")
+    ? `OCR runtime failed during indexing: ${affectedPages} affected pages in ${affected.size} PDFs. Native text retained where available. Repair or update KíLín and open the project again. ` : "")
     + (diagnostics.length
       ? `PDF OCR: ${diagnostics.length} page${diagnostics.length === 1 ? " needs" : "s need"} attention in ${counts.size} PDF${counts.size === 1 ? "" : "s"}. ` : "")
-    + (missing ? `Extraction cache unavailable for ${missing} PDFs; refresh sources.` : "");
+    + (missing ? missingTextWarning(missing) : "");
   // Every folder comes from the core's actual workspace inventory.
   for (const [name, node] of [...root.directories].sort()) {
     const files = allFiles(node);
@@ -4018,6 +4165,7 @@ let lastSourceDropBounds = "";
 /**
  * The visible part of an element, clipped by scrolling parents, or null.
  * @param target DOM element whose visible rectangle is needed.
+ * @returns ``x``, ``y``, ``width`` and ``height`` in the window, or null.
  */
 function visibleRect(target) {
   const rect = target?.getBoundingClientRect();
@@ -4329,8 +4477,15 @@ async function openWorkspaceFile(path) {
  */
 function restoreUnansweredQuestion() {
   const question = unansweredQuestion;
+  const seed = unansweredSeed;
   unansweredQuestion = "";
-  if (question && !byId("question").value.trim()) setQuestionDraft(question);
+  unansweredSeed = "";
+  // A regenerated answer has no question to put back, only a typed seed.
+  if (!question && seed) setQuestionSeed(seed);
+  if (question && !byId("question").value.trim()) {
+    setQuestionDraft(question);
+    if (seed) setQuestionSeed(seed);
+  }
 }
 
 /**
@@ -4347,8 +4502,12 @@ function showError(message, tracePath = "") {
   stopPhaseAnimation();
   resetAnswerStages();
   if (pendingTurn) {
-    pendingTurn.answer.textContent = "Could not complete this answer.";
-    pendingTurn.item.classList.add("failed");
+    if (pendingTurn.replaced) {
+      restoreReplacedTurn(pendingTurn);
+    } else {
+      pendingTurn.answer.textContent = "Could not complete this answer.";
+      pendingTurn.item.classList.add("failed");
+    }
     pendingTurn = null;
     restoreUnansweredQuestion();
   }
@@ -4457,17 +4616,12 @@ function sourceSyncGroups(changes) {
 let sourceSyncChanges = null;
 
 /**
- * Build one file row: its name, folder and choices.
+ * Show the name of a file with its folder below it.
  *
- * @param group The file's change group.
- * @param path The copy's ``sources/`` path.
- * @param index A number that keeps each row's radio group separate.
- * @returns The list item.
+ * @param relative Folder and file name.
+ * @returns The element for a row of a source dialog.
  */
-function sourceSyncRow(group, path, index) {
-  const item = document.createElement("li");
-  item.className = `sync-row ${group}`;
-  const relative = path.replace(/^sources\//, "");
+function sourceName(relative) {
   const slash = relative.lastIndexOf("/");
   const name = document.createElement("span");
   name.className = "sync-name";
@@ -4479,7 +4633,22 @@ function sourceSyncRow(group, path, index) {
     folder.textContent = relative.slice(0, slash);
     name.append(folder);
   }
-  item.append(name);
+  return name;
+}
+
+/**
+ * Build one file row: its name, folder and choices.
+ *
+ * @param group The file's change group.
+ * @param path The copy's ``sources/`` path.
+ * @param index A number that keeps each row's radio group separate.
+ * @returns The list item.
+ */
+function sourceSyncRow(group, path, index) {
+  const item = document.createElement("li");
+  item.className = `sync-row ${group}`;
+  const relative = path.replace(/^sources\//, "");
+  item.append(sourceName(relative));
   const choices = sourceSyncChoices(group);
   if (!choices.length) {
     const note = document.createElement("span");
@@ -4644,21 +4813,10 @@ let sourceAddPaths = [];
 function sourceAddRow(group, relative, detail) {
   const item = document.createElement("li");
   item.className = `sync-row ${group}`;
-  const slash = relative.lastIndexOf("/");
-  const name = document.createElement("span");
-  name.className = "sync-name";
-  const file = document.createElement("strong");
-  file.textContent = relative.slice(slash + 1);
-  name.append(file);
-  if (slash > 0) {
-    const folder = document.createElement("small");
-    folder.textContent = relative.slice(0, slash);
-    name.append(folder);
-  }
   const side = document.createElement("span");
   side.className = "sync-kept";
   side.textContent = detail;
-  item.append(name, side);
+  item.append(sourceName(relative), side);
   return item;
 }
 
@@ -4790,12 +4948,10 @@ function setBusy(value, message = "") {
     byId("send").classList.remove("waiting");
     answeringConversationId = "";
   }
-  // A project can be prepared only once KíLín setup is done.
-  byId("open").disabled = value || !bridge || !kilinReady;
   const answering = value && ready && activity.classList.contains("answer-progress");
   byId("question-form").classList.toggle("composer-disabled", value && !answering);
   byId("question-form").setAttribute("aria-busy", String(value));
-  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens"]) {
+  for (const id of ["attach-button", "attach-files", "attach-folder", "effort-button", "effort-model-range", "effort-depth-range", "effort-temperature", "effort-max-new-tokens", "effort-seed"]) {
     byId(id).disabled = value || !ready
       || (id === "effort-temperature" && byId(id).dataset.nativeOverride === "true");
   }
@@ -4815,8 +4971,11 @@ function setBusy(value, message = "") {
   // While an answer runs, other chats can still be read, not changed.
   document.querySelectorAll(".conversation-item").forEach((item) => { item.disabled = (value && !answering) || !ready; });
   syncGeneratingConversations();
-  document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch").forEach((item) => { item.disabled = value || !ready; });
+  document.querySelectorAll(".conversation-delete, .project-item, .project-settings, .message-branch, .chat-answer-documents").forEach((item) => { item.disabled = value || !ready; });
   refreshFeedbackControls();
+  requestRegeneration();
+  globalThis.kilinOutlinePanel?.request();
+  globalThis.kilinOverviewPage?.request();
   showMemoryPolicy();
   byId("home-logo").disabled = value;
   byId("new-project").disabled = value;
@@ -4956,6 +5115,7 @@ function clearSourcePreview() {
 function clearReferences() {
   selectedTurn?.classList.remove("selected");
   selectedTurn = null;
+  globalThis.kilinOutlinePanel?.select(0);
   byId("references-for").textContent = "Select an answer to see its sources.";
   byId("references-list").replaceChildren();
   clearSourcePreview();
@@ -5033,6 +5193,7 @@ function selectTurn(item, turn, citation = null) {
   selectedTurn?.classList.remove("selected");
   selectedTurn = item;
   item.classList.add("selected");
+  globalThis.kilinOutlinePanel?.select(Number(item.dataset.turnIndex) + 1);
   clearSourcePreview();
   const evidence = turn.evidence || [];
   const { labels, cited } = labelsForTurn(turn);
@@ -5259,6 +5420,8 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
     return superscript;
   });
   answer.append(body);
+  globalThis.kilinChatAnswers?.show(answer, body, item, turn);
+  globalThis.kilinRemembered?.below(answer, turn);
   if (turn.parameters?.finish_reason === "length") {
     const notice = document.createElement("p");
     notice.className = "answer-limit-notice";
@@ -5269,15 +5432,20 @@ function renderAnswer(answer, turn, item, thinkingMs = null) {
 }
 
 /**
- * Highlight the destination saved turn after a referenced chat opens.
+ * Highlight or select the destination saved turn after a referenced chat opens.
  */
 function highlightMemoryOrigin() {
   if (!memoryNavigation) return;
   const shown = reading?.id || activeConversationId;
   if (shown !== memoryNavigation.conversationId) return;
-  const target = [...conversation.querySelectorAll(".turn:not(.pending)")]
-    [memoryNavigation.turnNumber - 1];
-  if (target) {
+  const place = `[data-turn-index="${memoryNavigation.turnNumber - 1}"]`;
+  const target = conversation.querySelector(
+    `.turn:not(.pending):not(.stopped)${place}, .earlier-answer${place}`);
+  if (target && memoryNavigation.select) {
+    selectTurn(target, shownTurns.get(target).turn);
+    target.scrollIntoView({ block: "start" });
+  } else if (target) {
+    if (target.matches(".earlier-answer")) target.open = true;
     conversation.querySelectorAll(".memory-origin-highlight").forEach(
       (item) => item.classList.remove("memory-origin-highlight"));
     target.classList.add("memory-origin-highlight");
@@ -5287,10 +5455,13 @@ function highlightMemoryOrigin() {
 }
 
 /**
- * Navigate to one currently active origin of a retrieved memory.
+ * Navigate to one currently active origin of a retrieved memory, or to an
+ * answer of an outline.
  * @param origin Saved conversation ID and one-based turn number.
+ * @param select Whether to select the answer and show it from its question
+ *   on, instead of highlighting it in the middle of the page.
  */
-function openMemoryOrigin(origin) {
+function openMemoryOrigin(origin, select = false) {
   if (!bridge || !origin || !Number.isSafeInteger(origin.turn_number)
       || origin.turn_number < 1) return;
   const candidate = lastConversationData?.conversations?.find((item) =>
@@ -5299,17 +5470,43 @@ function openMemoryOrigin(origin) {
   memoryNavigation = {
     conversationId: origin.conversation_id,
     turnNumber: origin.turn_number,
+    select,
   };
   if (origin.conversation_id === (reading?.id || activeConversationId)) {
+    globalThis.kilinOverviewPage?.hide();
     highlightMemoryOrigin();
   } else if (busy && answeringConversationId) {
     readConversation(candidate);
   } else if (!busy) {
-    setBusy(true, "Opening remembered conversation…");
+    setBusy(true, "Opening conversation…");
     bridge.selectConversation(origin.conversation_id);
   } else {
     memoryNavigation = null;
   }
+}
+
+/**
+ * Go to the earlier question behind a quote or a list item of an answer.
+ *
+ * A branch keeps the turns before it, with their identities. The page stays
+ * in the chat on screen if the question is also in this one.
+ *
+ * @param reference Saved chat, turn identity and position, from 1.
+ */
+function openChatReference(reference) {
+  const here = [...conversation.querySelectorAll(".turn")].find((item) =>
+    shownTurns.get(item)?.turn.conversation_turn_uuid === reference.turn_uuid);
+  const origin = here ? {
+    conversation_id: reading?.id || activeConversationId,
+    turn_number: shownTurns.get(here).index + 1,
+  } : { conversation_id: reference.conversation_id, turn_number: reference.number };
+  if (!lastConversationData?.conversations?.some((item) =>
+    item.conversation_id === origin.conversation_id)) {
+    error.textContent = "The chat with this question is no longer in the project.";
+    error.classList.remove("hidden");
+    return;
+  }
+  openMemoryOrigin(origin, true);
 }
 
 /**
@@ -5797,10 +5994,22 @@ function messageTime(timestamp, now = new Date()) {
   const date = new Date(timestamp || "");
   if (!timestamp || Number.isNaN(date.getTime())) return "";
   const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  if (date.toDateString() === now.toDateString()) return time;
+  return date.toDateString() === now.toDateString() ? time : `${messageDay(timestamp, now)} ${time}`;
+}
+
+/**
+ * Format the day of a saved time.
+ *
+ * @param timestamp ISO 8601 time.
+ * @param now Current time.
+ * @returns "28 Oct" this year, "28 Oct 2025" before, or "" if the time is
+ *   missing or invalid.
+ */
+function messageDay(timestamp, now = new Date()) {
+  const date = new Date(timestamp || "");
+  if (!timestamp || Number.isNaN(date.getTime())) return "";
   const day = `${date.getDate()} ${MESSAGE_MONTHS[date.getMonth()]}`;
-  return date.getFullYear() === now.getFullYear()
-    ? `${day} ${time}` : `${day} ${date.getFullYear()} ${time}`;
+  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`;
 }
 
 /**
@@ -5930,8 +6139,7 @@ function refreshFeedbackControls() {
   for (const button of conversation.querySelectorAll(".message-feedback")) {
     const { turnUuid, feedbackRole: role, feedbackAction: action } = button.dataset;
     const state = messageFeedback(turnUuid, role);
-    const active = action === "save" ? state.saved
-      : state.reaction === action;
+    const active = state.reaction === action;
     const loaded = feedbackData.project === openProjectPath
       && Boolean(feedbackData.revision);
     button.disabled = !ready || busy || !loaded || Boolean(feedbackSave.pending)
@@ -5941,16 +6149,16 @@ function refreshFeedbackControls() {
     button.setAttribute("aria-pressed", String(active));
     const forbidden = memoryIntentNever(button.closest(".turn")?.dataset.intentId);
     button.title = forbidden && action !== "disliked"
-      ? "This intent cannot be indexed, even when saved or liked."
-      : action === "save" ? (active ? "Remove from memory" : "Save to memory")
-        : action === "liked" ? "Like this message"
-          : role === "assistant"
-            ? "Dislike this answer (exclude from memory and, when enabled, context)"
-            : "Dislike this question (exclude from memory indexing)";
+      ? "This intent cannot be indexed, even when liked."
+      : action === "liked" ? "Like this message"
+        : role === "assistant"
+          ? "Dislike this answer (exclude from memory and, when enabled, context)"
+          : "Dislike this question (exclude from memory indexing)";
   }
+  globalThis.kilinRemembered?.refresh();
   for (const row of conversation.querySelectorAll(".message-actions")) {
     row.classList.toggle("feedback-selected", Boolean(row.querySelector(
-      ".message-feedback.feedback-active")));
+      ".message-action.feedback-active")));
   }
 }
 
@@ -6007,6 +6215,8 @@ function receiveFeedbackSave(data) {
       project: data.project, revision: data.revision, entries: data.entries,
     };
     if (status) status.textContent = "Saved.";
+    // A disliked answer leaves the outline.
+    globalThis.kilinOutlinePanel?.request();
   }
   refreshFeedbackControls();
 }
@@ -6191,6 +6401,7 @@ function receiveMemoryExclusion(data) {
       entries: data.entries,
     };
     refreshFeedbackControls();
+    globalThis.kilinOutlinePanel?.request();
   }
   requestMemoryMessages(memoryMessagesRequestedOffset);
 }
@@ -6205,10 +6416,9 @@ function setMessageFeedback(button) {
   const { turnUuid, feedbackRole: role, feedbackAction: action } = button.dataset;
   const conversationId = button.closest(".turn")?.dataset.conversationId;
   if (!turnUuid || !conversationId || !feedbackData.revision) return;
-  const previous = messageFeedback(turnUuid, role);
-  const next = { ...previous };
-  if (action === "save") next.saved = !next.saved;
-  else next.reaction = next.reaction === action ? "neutral" : action;
+  // An earlier version could save a message; this stays as it is.
+  const next = { ...messageFeedback(turnUuid, role) };
+  next.reaction = next.reaction === action ? "neutral" : action;
   const requestId = ++feedbackSave.nextId;
   feedbackSave.pending = {
     requestId, project: openProjectPath, turnUuid, role,
@@ -6225,15 +6435,15 @@ function setMessageFeedback(button) {
 }
 
 /**
- * Attach Save, Like, and Dislike to one committed message.
+ * Attach Remember this, Like, and Dislike to one committed message.
  * @param row Existing Copy and Branch action row.
  * @param turn Saved turn including a durable UUID.
  * @param role User question or assistant answer.
  */
 function appendFeedbackActions(row, turn, role) {
   if (!/^[0-9a-f]{32}$/.test(turn.conversation_turn_uuid || "")) return;
+  row.append(...[globalThis.kilinRemembered?.icon(turn, role)].filter(Boolean));
   for (const [action, label, icon] of [
-    ["save", "Save", '<path d="M5 4h14v17l-7-5-7 5z"/>'],
     ["liked", "Like", '<path d="M7 10v11H4V10h3zm3 11h8l3-10-2-2h-5l1-6-2-1-5 9v10z"/>'],
     ["disliked", "Dislike", '<path d="M7 14V3H4v11h3zm3-11h8l3 10-2 2h-5l1 6-2 1-5-9V3z"/>'],
   ]) {
@@ -6266,8 +6476,9 @@ function appendFeedbackActions(row, turn, role) {
  * @param turn Saved question and answer.
  */
 function addMessageActions(item, turn) {
-  const question = item.querySelector(".user-message");
-  const answer = item.querySelector(".answer-message");
+  // Not the answers of earlier ones that are folded in between.
+  const question = item.querySelector(":scope > .user-message");
+  const answer = item.querySelector(":scope > .answer-message");
   const asked = splitAttached(turn.question).question;
   if (question) {
     const row = messageActions(asked, turn.timestamp, "question", () => branchFromMessage(item, false, asked));
@@ -6293,7 +6504,7 @@ function addMessageActions(item, turn) {
 function openEmptyChat(draft) {
   if (busy) return;
   if (!conversation.querySelector(".turn")) {
-    if (draft) setQuestionDraft(draft);
+    globalThis.kilinOverviewPage?.hide();
     byId("question").focus();
     return;
   }
@@ -6314,18 +6525,214 @@ function openEmptyChat(draft) {
 function branchFromMessage(item, withAnswer, draft) {
   // A chat being read is not the one the engine has open.
   if (busy || reading) return;
-  // Count saved turns only: a stopped answer on screen was never saved.
-  const saved = [...conversation.querySelectorAll(".turn:not(.pending):not(.stopped)")];
-  const index = saved.indexOf(item);
-  if (index < 0) return;
-  if (index === 0 && !withAnswer) {
+  const shown = shownTurns.get(item);
+  // A stopped answer on screen was never saved.
+  if (!shown) return;
+  // A branch from the question leaves out every answer that it has had.
+  const kept = withAnswer ? shown.index + 1 : shown.index - shown.earlier.length;
+  if (kept === 0) {
     // Nothing to keep before the first question: an empty chat will do.
     openEmptyChat(draft);
     return;
   }
   branchDraft = draft;
   setBusy(true, "Branching this conversation…");
-  bridge.branchConversation(withAnswer ? index + 1 : index);
+  bridge.branchConversation(kept);
+}
+
+/**
+ * Count the saved turns on screen, with the replaced ones. The next turn is
+ * saved at this position.
+ *
+ * @returns Number of saved turns.
+ */
+function savedTurnCount() {
+  return conversation.querySelectorAll(
+    ".turn:not(.pending):not(.stopped), .earlier-answer").length;
+}
+
+/**
+ * Find the last answer that is saved and in use.
+ *
+ * @returns Its conversation article, or undefined in an empty chat.
+ */
+function lastSavedTurn() {
+  return [...conversation.querySelectorAll(
+    ".turn:not(.pending):not(.stopped)")].at(-1);
+}
+
+/**
+ * List a turn and the answers it replaced, for the turn that replaces it.
+ *
+ * @param item Conversation article of a saved turn.
+ * @returns Turns with their saved positions, oldest first.
+ */
+function turnWithEarlier(item) {
+  const { turn, index, earlier } = shownTurns.get(item);
+  return [...earlier, { turn, index }];
+}
+
+/**
+ * Show an answer that was replaced by a newer one as one folded line.
+ *
+ * It can be opened, copied and branched from. It has no Remember this, Like
+ * or Dislike, because no later answer uses it.
+ *
+ * @param turn Saved turn that was replaced.
+ * @param index Its position in the saved chat.
+ * @returns New element for the article of the answer in use.
+ */
+function earlierAnswer(turn, index) {
+  const item = document.createElement("details");
+  item.className = "earlier-answer";
+  item.dataset.turnIndex = String(index);
+  item.dataset.conversationId = reading?.id || activeConversationId;
+  shownTurns.set(item, { turn, index, earlier: [] });
+  const line = document.createElement("summary");
+  line.textContent = ["Earlier answer", messageTime(turn.timestamp)].filter(Boolean).join(" · ");
+  line.title = "Replaced by a newer answer. Later answers do not use it.";
+  const answer = document.createElement("div");
+  answer.className = "answer-message";
+  bindAnswerSelection(answer, item, turn);
+  renderAnswer(answer, turn, item);
+  const row = messageActions(answerCopyText(turn), turn.timestamp, "earlier answer",
+    () => branchFromMessage(item, true, ""));
+  appendMemoryProvenance(row, turn);
+  item.append(...[line, renderTimeline(turn.timeline || null, turn), answer, row].filter(Boolean));
+  return item;
+}
+
+/**
+ * Put the answer that was to be replaced back in place of a pending one.
+ *
+ * @param pending The pending turn that was stopped or failed.
+ */
+function restoreReplacedTurn(pending) {
+  const swap = (node) => (node === pending.item ? pending.replaced : node);
+  if (reading?.live) reading.live = reading.live.map(swap);
+  else pending.item.replaceWith(pending.replaced);
+}
+
+/**
+ * Put Regenerate under the last answer only, and show whether it can be
+ * used now. The core decides; the page shows its answer. While another
+ * answer is generated there is none.
+ */
+function refreshRegenerate() {
+  const last = reading || pendingTurn ? null : lastSavedTurn();
+  for (const button of conversation.querySelectorAll(".message-regenerate")) {
+    if (!last?.contains(button)) button.remove();
+  }
+  if (!last) return;
+  let button = last.querySelector(".message-regenerate");
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.className = "message-action message-regenerate";
+    button.setAttribute("aria-label", "Regenerate this answer");
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.3L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4.3l2.7-2.8M21 20v-5.5h-5.5"/></svg>';
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      regenerateAnswer(last);
+    });
+    [...last.children].find((row) => row.matches(".message-actions:not(.user-actions)"))
+      .querySelector(".message-branch").after(button);
+  }
+  const known = regeneration.turnUuid === shownTurns.get(last).turn.conversation_turn_uuid;
+  const usable = known && !regeneration.reason && ready && !busy;
+  // Unlike a disabled button, this one can still be focused and explained.
+  button.setAttribute("aria-disabled", String(!usable));
+  button.title = usable
+    ? `Regenerate with the current settings: ${byId("effort-button").textContent}`
+    : known && regeneration.reason === "same_answer"
+      ? shownTurns.get(last).turn.parameters?.about_chat
+        ? "The answer would be the same: it comes from the chat itself."
+        : shownTurns.get(last).turn.parameters?.intent === "remembering"
+          ? "The answer would be the same: it confirms your own words."
+          : "The answer would be the same. Change a setting below to get another one."
+      : "Regenerate";
+}
+
+/**
+ * Ask the core whether the last answer can be regenerated with the settings
+ * of the question box. Several changes in a row are asked about once.
+ */
+function requestRegeneration() {
+  clearTimeout(regeneration.timer);
+  refreshRegenerate();
+  if (!bridge || !ready || busy || reading || !lastSavedTurn()) return;
+  regeneration.timer = setTimeout(() => {
+    if (!ready || busy) return;
+    bridge.requestRegeneration(JSON.stringify({
+      project: openProjectPath, conversation_id: activeConversationId,
+      effort: { model: selectedModelLevel, search_depth: selectedDepthStep },
+      request_id: ++regeneration.requestId,
+    }));
+  }, 100);
+}
+
+/**
+ * Accept the core's answer to the latest request for the open chat.
+ *
+ * @param data The ``regeneration`` event.
+ */
+function receiveRegeneration(data) {
+  if (data.request_id !== regeneration.requestId || data.project !== openProjectPath
+      || data.conversation_id !== activeConversationId) return;
+  regeneration.turnUuid = data.turn_uuid || "";
+  regeneration.reason = data.reason ?? null;
+  refreshRegenerate();
+}
+
+/**
+ * Answer the last question again, with the settings of the question box, and
+ * fold the answer that it replaces.
+ *
+ * @param item Conversation article of the last answer.
+ */
+function regenerateAnswer(item) {
+  const { turn } = shownTurns.get(item);
+  const button = item.querySelector(".message-regenerate");
+  if (!bridge || button.getAttribute("aria-disabled") === "true") return;
+  const chosen = questionSettings();
+  if (!chosen) return;
+  unansweredQuestion = "";
+  unansweredSeed = chosen.seed;
+  answeringConversationId = activeConversationId;
+  // What an earlier attempt wrote before its Stop goes with the next one.
+  for (const left of conversation.querySelectorAll(".turn.stopped")) {
+    if (!left.querySelector(".user-message")) left.remove();
+  }
+  addPendingTurn(turn.question, item);
+  setQuestionSeed("");
+  setBusy(true, "Answering again…");
+  bridge.regenerateAnswer(turn.conversation_turn_uuid, chosen.effort, JSON.stringify({
+    ...chosen.settings, _title_question: turn.question,
+    ...(chosen.seed ? { _seed: chosen.seed } : {}),
+  }));
+}
+
+/**
+ * Ask the question of a turn once more, as an ordinary one: the answer comes
+ * from the documents and not from the chat. The earlier answer stays.
+ *
+ * @param item Conversation article of the answer from the chat.
+ */
+function askTheDocuments(item) {
+  const { turn } = shownTurns.get(item);
+  const chosen = questionSettings();
+  if (!bridge || !chosen) return;
+  // The question box may hold the next question already.
+  unansweredQuestion = "";
+  unansweredSeed = chosen.seed;
+  answeringConversationId = activeConversationId;
+  addPendingTurn(turn.question);
+  setQuestionSeed("");
+  setBusy(true, "Finding evidence and answering…");
+  bridge.askQuestion(turn.question, chosen.effort, JSON.stringify({
+    ...chosen.settings, _title_question: splitAttached(turn.question).question,
+    _from_documents: true, ...(chosen.seed ? { _seed: chosen.seed } : {}),
+  }));
 }
 
 // The list KíLín adds under a question with managed source attachments.
@@ -6409,14 +6816,40 @@ function revealWorkspacePath(path) {
 }
 
 /**
+ * Show the turns of a saved chat, each replaced answer folded above the one
+ * that is in use.
+ *
+ * @param turns All saved turns, in their order.
+ * @returns Number of answers in use.
+ */
+function addTurns(turns) {
+  const replaced = new Set(turns.map((turn) => turn.parameters?.replaces_turn_uuid).filter(Boolean));
+  let earlier = [];
+  let used = 0;
+  turns.forEach((turn, index) => {
+    if (replaced.has(turn.conversation_turn_uuid)) {
+      earlier.push({ turn, index });
+      return;
+    }
+    addTurn(turn, index, earlier);
+    earlier = [];
+    used += 1;
+  });
+  return used;
+}
+
+/**
  * Append a completed turn and enable its answer/reference interactions.
  *
  * @param turn Saved question, answer, and evidence data.
+ * @param index Its position in the saved chat.
+ * @param earlier Turns that it replaced, with their positions.
  */
-function addTurn(turn) {
+function addTurn(turn, index = savedTurnCount(), earlier = []) {
   const item = document.createElement("article");
   item.className = "turn";
-  item.dataset.turnIndex = String(conversation.children.length);
+  item.dataset.turnIndex = String(index);
+  shownTurns.set(item, { turn, index, earlier });
   item.dataset.conversationId = reading?.id || activeConversationId;
   item.dataset.intentId = turn.parameters?.intent || "";
   const question = document.createElement("div");
@@ -6428,7 +6861,8 @@ function addTurn(turn) {
   renderAnswer(answer, turn, item);
   // A saved answer shows the timing and tokens it showed when it arrived.
   const timeline = renderTimeline(turn.timeline || null, turn);
-  item.append(...[question, timeline, answer].filter(Boolean));
+  const folded = earlier.map((entry) => earlierAnswer(entry.turn, entry.index));
+  item.append(...[question, ...folded, timeline, answer].filter(Boolean));
   addMessageActions(item, turn);
   conversation.append(item);
   refreshFeedbackControls();
@@ -6496,6 +6930,7 @@ function renderConversations(data) {
     button.textContent = name;
     let opening = null;
     button.addEventListener("click", () => {
+      if (item.conversation_id === shown) globalThis.kilinOverviewPage?.hide();
       if (readConversation(item)) return;
       if (busy || item.conversation_id === activeConversationId) return;
       // Wait briefly so a double-click renames instead of opening.
@@ -6509,14 +6944,14 @@ function renderConversations(data) {
     button.addEventListener("dblclick", (event) => {
       event.preventDefault();
       clearTimeout(opening);
-      if (!busy && !provisional) renameInSidebar(row, button, item);
+      if (!busy && !provisional) renameInSidebar(button, item);
     });
     button.title = `${name}\nDouble-click or right-click to rename`;
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       if (provisional) return;
       showWorkspaceMenu(event.clientX, event.clientY, [
-        ["Rename", () => renameInSidebar(row, button, item)],
+        ["Rename", () => renameInSidebar(button, item)],
         ["Delete…", () => remove.click()],
       ]);
     });
@@ -6551,6 +6986,8 @@ function renderConversations(data) {
   byId("conversation-name").textContent = heading;
   byId("conversation-name").classList.toggle("hidden", !heading);
   updateChatSummary();
+  // It lists the chats in the same order.
+  globalThis.kilinOverviewPage?.request();
 }
 
 /**
@@ -6583,8 +7020,9 @@ function readConversation(item) {
  *
  * @param turns Saved turns from ``conversation_viewed``, or null when the
  *   chat could not be read.
+ * @param outline Their outline, or null.
  */
-function showReadConversation(turns) {
+function showReadConversation(turns, outline = null) {
   if (!reading.live) {
     reading.live = [...conversation.childNodes];
     reading.scroll = conversationScroll.scrollTop;
@@ -6592,8 +7030,11 @@ function showReadConversation(turns) {
   }
   conversation.replaceChildren();
   clearReferences();
+  globalThis.kilinOutlinePanel?.show(outline);
+  globalThis.kilinOverviewPage?.hide();
+  let used = 0;
   if (turns) {
-    turns.forEach(addTurn);
+    used = addTurns(turns);
   } else {
     const note = document.createElement("p");
     note.className = "reading-failed";
@@ -6602,7 +7043,7 @@ function showReadConversation(turns) {
   }
   renderConversations(lastConversationData);
   highlightMemoryOrigin();
-  updateChatSummary(turns?.length || 0);
+  updateChatSummary(used);
   updateSendButton();
 }
 
@@ -6619,9 +7060,13 @@ function returnToAnswer() {
     conversationScroll.scrollTop = scroll;
     updateChatSummary(count);
   }
+  globalThis.kilinOverviewPage?.hide();
   unreadConversations.delete(activeConversationId);
   renderConversations(lastConversationData);
+  highlightMemoryOrigin();
   updateSendButton();
+  requestRegeneration();
+  globalThis.kilinOutlinePanel?.returned();
 }
 
 /**
@@ -6658,14 +7103,21 @@ function askKilin(title, message, action, other = "") {
 /**
  * Keep the text an answer had generated when the user pressed Stop.
  *
- * A stopped answer is never saved; it stays on screen, marked as stopped,
- * until the user opens another chat.
+ * A stopped answer is never saved; it stays on screen, in gray and marked as
+ * interrupted, until the user opens another chat.
  *
  * @param current The pending turn that was stopped.
  */
 function keepStoppedTurn(current) {
   stoppedTurn = null;
   if (!current) return;
+  if (current.replaced) {
+    // The earlier answer counts again; what was written stays below it.
+    restoreReplacedTurn(current);
+    current.replaced.after(current.item);
+    current.item.querySelectorAll(".user-message, .earlier-answer").forEach(
+      (part) => part.remove());
+  }
   if (!current.streaming || !current.body?.textContent.trim()) {
     current.item.remove();
     return;
@@ -6674,6 +7126,11 @@ function keepStoppedTurn(current) {
   current.item.classList.remove("pending");
   current.item.classList.add("stopped");
   current.answer.classList.remove("answer-phase", "streaming");
+  // The text looks like an answer and can end anywhere: say what it is there.
+  const note = document.createElement("p");
+  note.className = "stopped-note";
+  note.textContent = "Interrupted, not saved";
+  current.answer.after(note);
   // Keep the steps it went through, ending with the Stop, like "Took …".
   const record = {
     elapsed_ms: elapsed,
@@ -6717,38 +7174,16 @@ function restoreStoppedTurn() {
 }
 
 /**
- * Rename a conversation in place in the sidebar: Enter or clicking away
- * saves, Escape cancels.
+ * Rename a conversation in place in the sidebar. The backend's list of
+ * conversations then redraws it.
  *
- * @param row The conversation's sidebar row.
  * @param button The row's conversation button, replaced while editing.
  * @param item The conversation record from the backend.
  */
-function renameInSidebar(row, button, item) {
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "conversation-rename";
-  input.value = item.name;
-  input.setAttribute("aria-label", `Rename ${item.name}`);
-  let done = false;
-  const finish = (save) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    if (save && name && name !== item.name && !busy) {
-      bridge.renameConversation(item.conversation_id, name);
-    }
-    // The backend's conversation list redraws the sidebar after a rename.
-    input.replaceWith(button);
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); finish(true); }
-    if (event.key === "Escape") { event.preventDefault(); finish(false); }
+function renameInSidebar(button, item) {
+  editSidebarName(button, item.name, (name) => {
+    bridge.renameConversation(item.conversation_id, name);
   });
-  input.addEventListener("blur", () => finish(true));
-  button.replaceWith(input);
-  input.focus();
-  input.select();
 }
 
 /**
@@ -6964,10 +7399,13 @@ function renderEffortPicker() {
       point.classList.toggle("selected", pointIndex === index);
     });
   }
+  const seed = byId("effort-seed").value.trim();
   byId("effort-button").textContent =
-    `${levels[selectedModelLevel].name} · ${depth[selectedDepthStep]}`;
+    `${levels[selectedModelLevel].name} · ${depth[selectedDepthStep]}${seed ? " · seed" : ""}`;
   byId("effort-button").title =
-    `${levels[selectedModelLevel].name}: ${levels[selectedModelLevel].model.split("/").pop()} · search depth ${depth[selectedDepthStep]} passages`;
+    `${levels[selectedModelLevel].name}: ${levels[selectedModelLevel].model.split("/").pop()} · search depth ${depth[selectedDepthStep]} passages${seed ? ` · seed ${seed} for the next question` : ""}`;
+  // Another setting can make another answer possible.
+  requestRegeneration();
 }
 
 /**
@@ -7133,7 +7571,7 @@ function renderTimeline(record, turn) {
   const tokens = usageSum(usage);
   const applied = turn.parameters?.generation_applied;
   const hasApplied = applied && typeof applied === "object" && !Array.isArray(applied);
-  if (!record && !tokens && !hasApplied) return null;
+  if (!record && !tokens && !hasApplied && !turn.seed) return null;
   const details = document.createElement("details");
   details.className = "answer-duration";
   const summary = document.createElement("summary");
@@ -7190,6 +7628,16 @@ function renderTimeline(record, turn) {
       list.append(modelRow);
     }
   }
+  // Only a seed that had an effect is sent to the page.
+  if (turn.seed) {
+    const row = document.createElement("li");
+    row.className = "timeline-seed";
+    const label = document.createElement("span");
+    label.textContent = `Seed: ${turn.seed}`;
+    label.title = "The same question with this seed gives the same answer, as long as the chat before it, the files, the settings and the conversation memory are the same.";
+    row.append(label);
+    list.append(row);
+  }
   if (hasApplied) {
     const row = document.createElement("li");
     row.className = "timeline-model";
@@ -7237,6 +7685,7 @@ function renderTimeline(record, turn) {
  */
 function completeAfterAnswerStages(turn) {
   unansweredQuestion = "";
+  unansweredSeed = "";
   // Freeze the display timer; final timing comes from the saved turn.
   if (pendingTurn && pendingTurn.elapsedMs === null) {
     pendingTurn.elapsedMs = performance.now() - pendingTurn.started;
@@ -7279,6 +7728,7 @@ function formatTokens(count) {
 /**
  * Total tokens of a usage record (read plus written).
  * @param usage Input and output token-count record.
+ * @returns Number of tokens. Missing counts are zero.
  */
 function usageSum(usage) {
   return (Number(usage?.input_tokens) || 0) + (Number(usage?.output_tokens) || 0);
@@ -7351,14 +7801,17 @@ function paintPendingTurn() {
  * Append a pending question and begin its retrieval-phase indicator.
  *
  * @param question Validated question text submitted by the user.
+ * @param replaced Article of the answer that is regenerated. It leaves the
+ *   page until the new answer is saved, and comes back if there is none.
  */
-function addPendingTurn(question) {
+function addPendingTurn(question, replaced = null) {
   resetAnswerStages();
   activity.classList.add("answer-progress");
   if (conversation.querySelector(".conversation-empty")) conversation.replaceChildren();
   const item = document.createElement("article");
   item.className = "turn pending";
-  item.dataset.turnIndex = String(conversation.children.length);
+  item.dataset.turnIndex = String(savedTurnCount());
+  const earlier = replaced ? turnWithEarlier(replaced) : [];
   const questionNode = document.createElement("div");
   questionNode.className = "user-message";
   fillQuestion(questionNode, question);
@@ -7380,12 +7833,14 @@ function addPendingTurn(question) {
   const steps = document.createElement("ol");
   steps.className = "answer-timeline";
   durationLine.append(timer, steps);
-  item.append(questionNode, durationLine, answer);
-  conversation.append(item);
+  const folded = earlier.map((entry) => earlierAnswer(entry.turn, entry.index));
+  item.append(questionNode, ...folded, durationLine, answer);
+  if (replaced) replaced.replaceWith(item);
+  else conversation.append(item);
   pendingTurn = {
     item, answer, label: phaseLabel, timer, steps, durationLine, detail: phaseDetail,
     phase: "Generating", started: performance.now(), elapsedMs: null,
-    timeline: [],
+    timeline: [], replaced, earlier,
   };
   // One ticker drives both the cycling dots and the elapsed time.
   stopPhaseAnimation();
@@ -7568,14 +8023,15 @@ function bindAnswerSelection(answer, item, turn) {
 function completePendingTurn(turn) {
   stopPhaseAnimation();
   resetAnswerStages();
+  const current = pendingTurn;
+  const added = current?.replaced ? 0 : 1;
   if (reading?.live) {
     // Finished while another chat is read: mark the answering chat unread.
-    reading.count += 1;
+    reading.count += added;
     unreadConversations.add(activeConversationId);
   } else {
-    updateChatSummary(currentTurnCount + 1);
+    updateChatSummary(currentTurnCount + added);
   }
-  const current = pendingTurn;
   if (!current) {
     addTurn(turn);
     setBusy(false);
@@ -7583,6 +8039,9 @@ function completePendingTurn(turn) {
   }
   pendingTurn = null;
   current.item.classList.remove("pending");
+  shownTurns.set(current.item, {
+    turn, index: Number(current.item.dataset.turnIndex), earlier: current.earlier,
+  });
   current.item.dataset.conversationId = activeConversationId;
   current.item.dataset.intentId = turn.parameters?.intent || "";
   // A completed answer uses only the timeline committed by the core.
@@ -7660,6 +8119,7 @@ function splitThinking(raw) {
  * @param text Thinking text.
  * @param label Summary line, such as "Thought for 12s".
  * @param open Whether the box starts expanded.
+ * @returns The ``details`` element.
  */
 function thoughtsBlock(text, label, open = false) {
   const details = document.createElement("details");
@@ -8040,21 +8500,17 @@ function onEvent(raw) {
     byId("activity-detail").textContent = progress.text;
   } else if (data.event === "models_applied") {
     applyingModels = false;
-    cachedModels = new Set(data.cached_models || [...cachedModels]);
-    modelRoles = data.model_roles || modelRoles;
-    thinkingSwitches = data.thinking_switches || thinkingSwitches;
-    // Without an open project, keep the levels for project creation.
-    if (data.effort_levels) savedLevels = data.effort_levels;
-    else savedLevels = { ...savedLevels, [activeBackend]: cloneLevels(draftLevels) };
-    if (data.router_models) savedRouters = data.router_models;
-    else savedRouters = { ...savedRouters, [activeBackend]: draftRouter };
-    savedDepth = data.search_depth || [...draftDepth];
-    if (data.profile) { profile = data.profile; byId("query-format").value = profile.query_format; showModelFields(); }
-    else saveModelFields();
+    cachedModels = new Set(data.cached_models);
+    modelRoles = data.model_roles;
+    thinkingSwitches = data.thinking_switches;
+    savedLevels = data.effort_levels;
+    savedRouters = data.router_models;
+    savedDepth = data.search_depth;
+    profile = data.profile;
+    byId("query-format").value = profile.query_format;
+    showModelFields();
     modelsBaseline = currentModelSettings();
-    byId("model-download-status").textContent = ready
-      ? "Saved in profile.ini. The next answer uses it."
-      : "Saved in preferences.json for new projects.";
+    byId("model-download-status").textContent = "Saved in profile.ini. The next answer uses it.";
     setBusy(false);
     renderModelsPanel();
     if (closeAfterModelsApply) hideModels();
@@ -8155,11 +8611,7 @@ function onEvent(raw) {
     requestProjectBehavior();
     messageAttachments = [];
     renderAttachments();
-    selectedSources.length = 0;
-    previewRoots.clear();
-    previewSkipped.clear();
-    checkedFiles.clear();
-    renderPreview();
+    clearSelectedSources();
     setup.classList.add("hidden");
     chat.classList.remove("hidden");
     shell.classList.add("chat-open");
@@ -8167,8 +8619,10 @@ function onEvent(raw) {
     showConversations(true);
     conversation.replaceChildren();
     clearReferences();
+    globalThis.kilinOutlinePanel?.opened(data.turns.length);
+    globalThis.kilinOverviewPage?.hide();
     renderConversations(data);
-    data.turns.forEach(addTurn);
+    const used = addTurns(data.turns);
     restoreStoppedTurn();
     // A stopped first answer stays on screen instead of the welcome.
     if (!conversation.children.length) renderConversationEmpty();
@@ -8186,7 +8640,7 @@ function onEvent(raw) {
     if (!keepPendingAnswers) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
-    updateChatSummary(data.turns.length);
+    updateChatSummary(used);
     updateFloatingHeader();
     setBusy(false);
     requestMemoryState();
@@ -8223,16 +8677,18 @@ function onEvent(raw) {
     renderAttachments();
     conversation.replaceChildren();
     clearReferences();
+    globalThis.kilinOutlinePanel?.opened(data.turns.length);
+    globalThis.kilinOverviewPage?.hide();
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    data.turns.forEach(addTurn);
+    const used = addTurns(data.turns);
     restoreStoppedTurn();
     // A stopped first answer stays on screen instead of the welcome.
     if (!conversation.children.length) renderConversationEmpty();
     if (!answerSettingsSave.pending) resetAnswerSettings(data);
     // The open project now owns its Answers settings.
     answerSettingsEdited = false;
-    updateChatSummary(data.turns.length);
+    updateChatSummary(used);
     updateFloatingHeader();
     setBusy(false);
     highlightMemoryOrigin();
@@ -8246,7 +8702,8 @@ function onEvent(raw) {
   } else if (data.event === "conversations") {
     renderConversations(data);
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    setBusy(false);
+    // The title of a new chat can arrive after the next question was sent.
+    if (!pendingTurn) setBusy(false);
     bridge?.requestMemoryStatus(openProjectPath);
   } else if (data.event === "reference_preview") {
     renderSourcePreview(data);
@@ -8280,10 +8737,22 @@ function onEvent(raw) {
     }
     if (data.source_read_failures) sourceReadFailures = data.source_read_failures;
     if (data.usage) usageTotals = data.usage;
+    if (!reading && data.revision) globalThis.kilinRemembered?.show(data);
     completeAfterAnswerStages(data.turn);
     renderUsage();
     if (data.workspace_files) renderWorkspace(data.workspace_files);
-    bridge?.requestMemoryStatus(openProjectPath);
+    // The core copied the marks of a question that was answered again.
+    if (data.turn.parameters?.replaces_turn_uuid) requestMemoryState();
+    else bridge?.requestMemoryStatus(openProjectPath);
+  } else if (data.event === "outline") {
+    globalThis.kilinOutlinePanel?.receive(data);
+  } else if (data.event === "project_overview") {
+    globalThis.kilinOverviewPage?.receive(data);
+  } else if (data.event === "remembered") {
+    globalThis.kilinOverviewPage?.changed(data);
+    globalThis.kilinRemembered?.changed(data);
+  } else if (data.event === "regeneration") {
+    receiveRegeneration(data);
   } else if (data.event === "project_behavior") {
     renderProjectBehavior(data);
   } else if (data.event === "conversation_feedback") {
@@ -8325,7 +8794,7 @@ function onEvent(raw) {
   } else if (data.event === "tool_settings") {
     renderToolSettings(data);
   } else if (data.event === "conversation_viewed") {
-    if (reading?.id === data.conversation_id) showReadConversation(data.turns);
+    if (reading?.id === data.conversation_id) showReadConversation(data.turns, data.outline);
   } else if (data.event === "answer_cancelled") {
     // Stopped cleanly: nothing was saved, and the project stays open.
     resumeAfterStop = false;
@@ -8367,22 +8836,9 @@ function onEvent(raw) {
       bridge.resumeProjectConversation(openProjectPath, activeConversationId);
       return;
     }
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     // Stop preserves any committed or nonempty project directory.
     const preservedProjects = data.preserved_projects || [];
-    byId("connection").textContent = preservedProjects.length
-      ? "Stopped · project files preserved"
-      : data.removed_projects?.length
-        ? "Stopped · empty preparation folder removed"
-        : "Stopped · reopen your project";
     if (preservedProjects.length) {
       const locations = preservedProjects.join(", ");
       error.textContent = `Project files were kept at: ${locations}. `
@@ -8400,15 +8856,7 @@ function onEvent(raw) {
     answerSettingsSave.pending = null;
     answerSettingsSave.queued = null;
     answerSettingsSave.uncertain = true;
-    ready = false;
-    updateFloatingHeader();
-    chat.classList.add("hidden");
-    shell.classList.remove("chat-open");
-    byId("conversations-panel").classList.add("hidden");
-    byId("toggle-conversations").classList.add("hidden");
-    setup.classList.remove("hidden");
-    showWorkspace(false);
-    clearReferences();
+    leaveProjectView();
     showError(data.message, data.trace_path || activeTracePath);
   } else if (data.event === "backend_restarted") {
     globalThis.kilinModelGenerationPanel?.interrupted();
@@ -8425,7 +8873,6 @@ function onEvent(raw) {
     byId("cancel-model-download").classList.add("hidden");
     ready = false;
     setBusy(false);
-    byId("connection").textContent = "Ready";
     bridge.requestSettings(byId("type-id").value, "");
     bridge.requestReadiness();
     if (reopenProject) {
@@ -8491,6 +8938,7 @@ function onEvent(raw) {
     if (attachedAsk) {
       // Adding the attached files failed: give the question back.
       setQuestionDraft(attachedAsk.question);
+      setQuestionSeed(attachedAsk.seed);
       messageAttachments = attachedAsk.attachments;
       attachedAsk = null;
       renderAttachments();
@@ -8740,27 +9188,40 @@ byId("project-form").addEventListener("submit", (event) => {
     JSON.stringify(selected), JSON.stringify(collectSettings()),
   );
 });
-byId("question-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const question = byId("question").value.trim();
-  if (!question || busy || !ready) return;
+/**
+ * Check the settings of the question box before they are used for an answer.
+ *
+ * Settings that are not saved yet are saved first, and nothing is asked.
+ *
+ * @returns The project's confirmed answer settings (``settings``), the chosen
+ *   level and search depth (``effort``) and the typed ``seed``; or null after
+ *   explaining what is missing.
+ */
+function questionSettings() {
   if (answerSettingsSave.pending || answerSettingsSave.uncertain) {
     error.textContent = answerSettingsSave.uncertain
       ? "Reopen the project to verify its answer settings before asking."
-      : "Answer settings are still saving. Send after they are confirmed.";
+      : "Answer settings are still saving. Try again after they are confirmed.";
     error.classList.remove("hidden");
-    return;
+    return null;
   }
   error.classList.add("hidden");
   const temperature = Number(byId("temperature").value);
   if (!byId("temperature").value.trim() || !Number.isFinite(temperature)
       || temperature < 0 || temperature > 2) {
-    return showError("Choose a temperature between zero and two.");
+    showError("Choose a temperature between zero and two.");
+    return null;
   }
   const answerTokens = byId("max-new-tokens").value.trim();
   const maxNewTokens = answerTokens ? Number(answerTokens) : null;
   if (answerTokens && (!Number.isInteger(maxNewTokens) || maxNewTokens < 1)) {
-    return showError("Choose a positive answer-token limit or leave it blank.");
+    showError("Choose a positive answer-token limit or leave it blank.");
+    return null;
+  }
+  const seed = byId("effort-seed").value.trim();
+  if (seedProblem(seed)) {
+    showError(seedProblem(seed));
+    return null;
   }
   const thinking = byId("thinking").checked;
   const answerSettings = {
@@ -8771,17 +9232,31 @@ byId("question-form").addEventListener("submit", (event) => {
   // Never let ask() persist that draft as a side effect of answering.
   if (!sameAnswerSettings(answerSettings, confirmedAnswerSettings())) {
     queueAnswerSettings(answerSettings);
-    error.textContent = "Saving answer settings. Send after confirmation.";
+    error.textContent = "Saving answer settings. Try again after confirmation.";
     error.classList.remove("hidden");
-    return;
+    return null;
   }
+  const settings = confirmedAnswerSettings();
+  // The project's seed is no setting of the question.
+  delete settings.seed;
+  return {
+    settings, seed,
+    effort: JSON.stringify({ model: selectedModelLevel, search_depth: selectedDepthStep }),
+  };
+}
+
+byId("question-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = byId("question").value.trim();
+  if (!question || busy || !ready) return;
+  const chosen = questionSettings();
+  if (!chosen) return;
   setQuestionDraft("");
+  setQuestionSeed("");
   // A question goes to the chat the engine has open.
   returnToAnswer();
   const ask = {
-    question, attachments: messageAttachments, files: [], leftOut: [],
-    effort: JSON.stringify({ model: selectedModelLevel, search_depth: selectedDepthStep }),
-    settings: confirmedAnswerSettings(),
+    question, attachments: messageAttachments, files: [], leftOut: [], ...chosen,
   };
   messageAttachments = [];
   renderAttachments();
@@ -8846,6 +9321,7 @@ function showProjectSettings() {
  * Return a project's name: the last part of its folder path.
  *
  * @param path The project folder.
+ * @returns Name, or empty for an empty path.
  */
 function projectName(path) {
   return path.split(/[\\/]/).filter(Boolean).pop() || "";
@@ -8938,11 +9414,13 @@ function finishProjectsFolderSwitch(message = "") {
  * Ask a question; attached files, already in sources, are listed under it.
  *
  * @param ask Question, its attached ``sources/`` paths (``files``), names
- *   that could not be added (``leftOut``), and the answer settings.
+ *   that could not be added (``leftOut``), the answer settings, and the
+ *   ``seed`` typed for this question, if any.
  */
 function sendQuestion(ask) {
   if (answerSettingsSave.pending || answerSettingsSave.uncertain) {
     setQuestionDraft(ask.question);
+    setQuestionSeed(ask.seed);
     messageAttachments = ask.attachments;
     renderAttachments();
     error.textContent = "Confirm answer settings before sending the question.";
@@ -8950,6 +9428,7 @@ function sendQuestion(ask) {
     return;
   }
   unansweredQuestion = ask.question;
+  unansweredSeed = ask.seed || "";
   answeringConversationId = activeConversationId;
   const listed = ask.files.map((path) => `- ${path}`).join("\n");
   const text = listed ? `${ask.question}\n\nAttached files:\n${listed}` : ask.question;
@@ -8961,8 +9440,10 @@ function sendQuestion(ask) {
     // The copies are already saved. Preserve their exact paths in the
     // draft rather than silently asking before their roles are reviewed.
     unansweredQuestion = "";
+    unansweredSeed = "";
     answeringConversationId = "";
     setQuestionDraft(text);
+    setQuestionSeed(ask.seed);
     error.textContent = (pendingAttachments.length ? "Some attached files need source roles." : "Newly imported files need source roles.")
       + " Review their organization, then send the draft when ready."
       + (ask.leftOut.length ? ` Not added: ${ask.leftOut.join(", ")}.` : "");
@@ -8973,7 +9454,9 @@ function sendQuestion(ask) {
   addPendingTurn(text);
   showAskingConversation(ask.question);
   setBusy(true, "Finding evidence and answering…");
-  bridge.askQuestion(text, ask.effort, JSON.stringify({ ...ask.settings, _title_question: ask.question }));
+  bridge.askQuestion(text, ask.effort, JSON.stringify({
+    ...ask.settings, _title_question: ask.question, ...(ask.seed ? { _seed: ask.seed } : {}),
+  }));
   if (ask.leftOut.length) {
     error.textContent = `KíLín could not add ${ask.leftOut.join(", ")}, so the answer does not use ${ask.leftOut.length === 1 ? "it" : "them"}.`;
     error.classList.remove("hidden");
@@ -9019,8 +9502,10 @@ questionInput.addEventListener("keydown", (event) => {
   }
 });
 conversationScroll.addEventListener("scroll", updateFloatingHeader, { passive: true });
+byId("overview").addEventListener("scroll", updateFloatingHeader, { passive: true });
 byId("conversation-name").addEventListener("input", () => updateChatSummary());
 byId("new-chat").addEventListener("click", () => openEmptyChat(""));
+byId("open-overview").addEventListener("click", () => globalThis.kilinOverviewPage?.toggle());
 /**
  * Send a valid edited conversation title to the backend.
  */
@@ -9062,20 +9547,8 @@ function returnToLaunch() {
   memoryNavigation = null;
   displayedMemoryProject = "";
   displayedMemoryRevision = "";
-  ready = false;
-  updateFloatingHeader();
-  chat.classList.add("hidden");
-  shell.classList.remove("chat-open");
-  byId("conversations-panel").classList.add("hidden");
-  byId("toggle-conversations").classList.add("hidden");
-  setup.classList.remove("hidden");
-  selectedSources.length = 0;
-  previewRoots.clear();
-  previewSkipped.clear();
-  checkedFiles.clear();
-  renderPreview();
-  showWorkspace(false);
-  clearReferences();
+  leaveProjectView();
+  clearSelectedSources();
   byId("project-title").value = "";
   showProjectSettings();
   bridge.requestSettings(byId("type-id").value, "");
@@ -9176,6 +9649,12 @@ byId("effort-max-new-tokens").addEventListener("change", () => {
   byId("max-new-tokens").dispatchEvent(new Event("change"));
   byId("effort-max-new-tokens").value = byId("max-new-tokens").value;
 });
+// Show on the closed menu that the next question has a seed of its own.
+byId("effort-seed").addEventListener("input", renderEffortPicker);
+byId("new-project-seed").addEventListener("click", () => {
+  byId("project-seed").value = "";
+  saveAnswerNumbers();
+});
 byId("effort-model-settings").addEventListener("click", () => {
   byId("effort-menu").classList.add("hidden");
   byId("effort-button").setAttribute("aria-expanded", "false");
@@ -9221,10 +9700,10 @@ byId("attach-folder").addEventListener("click", () => {
   bridge?.chooseAttachmentFolder();
 });
 byId("appearance").addEventListener("change", (event) => applyAppearance(event.target.value));
-for (const id of ["thinking", "temperature", "max-new-tokens"]) {
+for (const id of ["thinking", "temperature", "max-new-tokens", "project-seed"]) {
   byId(id).addEventListener("change", () => { if (!ready) answerSettingsEdited = true; });
 }
-for (const id of ["temperature", "max-new-tokens"]) {
+for (const id of ["temperature", "max-new-tokens", "project-seed"]) {
   rememberValue(byId(id));
   byId(id).addEventListener("change", saveAnswerNumbers);
 }
@@ -9237,27 +9716,13 @@ byId("backend").addEventListener("change", () => {
   saveModelFields();
   showModelFields();
 });
-byId("query-format").addEventListener("change", () => {
-  refreshModelStatus();
-  if (!byId("models-panel").classList.contains("hidden")) renderModelsPanel();
-});
-for (const id of ["chat-model", "embedding-model"]) {
-  byId(`${id}-options`).addEventListener("click", () => toggleModelMenu(id));
-  byId(id).addEventListener("input", () => {
-    refreshModelStatus();
-  });
-}
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".model-picker")) closeModelMenus();
   if (!event.target.closest(".effort-picker")) byId("effort-menu").classList.add("hidden");
   if (!event.target.closest(".usage-picker")) byId("usage-menu").classList.add("hidden");
   if (!event.target.closest(".attach-picker")) byId("attach-menu").classList.add("hidden");
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    closeModelMenus();
-    if (!byId("models-panel").classList.contains("hidden")) closeModels();
-  }
+  if (event.key === "Escape" && !byId("models-panel").classList.contains("hidden")) closeModels();
 });
 for (const id of ["extensions", "max-file-bytes"]) byId(id).addEventListener("change", previewSources);
 
@@ -9296,6 +9761,71 @@ new QWebChannel(qt.webChannelTransport, (channel) => {
     );
     bridge.applicationVersion?.((version) => {
       globalThis.kilinVersionPanel.applicationVersion(version);
+    });
+  }
+  if (globalThis.RememberedEntries) {
+    globalThis.kilinRemembered = new globalThis.RememberedEntries(bridge, {
+      chat: () => ({ project: openProjectPath, conversation_id: activeConversationId }),
+      idle: () => ready && !busy && !reading,
+      turns: () => [...conversation.querySelectorAll(".turn")].filter(
+        (element) => shownTurns.has(element)).map((element) => {
+        const { turn, earlier } = shownTurns.get(element);
+        return { element, turn, earlier: earlier.map((item) => item.turn) };
+      }),
+      ask: askTheDocuments,
+      changed: (data) => {
+        clearError();
+        if (data.error) {
+          error.textContent = data.error;
+          error.classList.remove("hidden");
+        }
+        globalThis.kilinOutlinePanel?.changed(data);
+        globalThis.kilinOverviewPage?.request(0);
+        requestRegeneration();
+      },
+    });
+  }
+  if (globalThis.OutlinePanel) {
+    globalThis.kilinOutlinePanel = new globalThis.OutlinePanel(bridge, {
+      remembered: globalThis.kilinRemembered,
+      chat: () => ({ project: openProjectPath, conversation_id: activeConversationId }),
+      idle: () => ready && !busy && !reading && Boolean(activeConversationId),
+      name: () => byId("topbar-chat-name").textContent,
+      question: (text) => splitAttached(text).question,
+      open: (entry) => openMemoryOrigin({
+        conversation_id: reading?.id || activeConversationId, turn_number: entry.number,
+      }, true),
+      copy: copyToClipboard,
+    });
+  }
+  if (globalThis.OverviewPage) {
+    globalThis.kilinOverviewPage = new globalThis.OverviewPage(bridge, {
+      remembered: globalThis.kilinRemembered,
+      project: () => openProjectPath,
+      order: () => [...document.querySelectorAll(".conversation-item")].map(
+        (item) => item.dataset.conversationId),
+      current: () => reading?.id || activeConversationId,
+      idle: () => ready && !busy,
+      visible: (open) => {
+        shell.classList.toggle("overview-open", open);
+        byId("open-overview").setAttribute("aria-pressed", String(open));
+        updateFloatingHeader();
+      },
+      question: (text) => splitAttached(text).question,
+      day: messageDay,
+      open: (id, number) => openMemoryOrigin({ conversation_id: id, turn_number: number }, true),
+      copy: copyToClipboard,
+    });
+  }
+  if (globalThis.ChatAnswers) {
+    globalThis.kilinChatAnswers = new globalThis.ChatAnswers({
+      open: openChatReference,
+      day: messageDay,
+      ask: askTheDocuments,
+      idle: () => ready && !busy && !reading,
+      turns: () => [...conversation.querySelectorAll(".turn")].filter(
+        (element) => shownTurns.has(element)).map(
+        (element) => ({ element, turn: shownTurns.get(element).turn })),
     });
   }
   if (globalThis.SourceOrganizationPanel) {
@@ -9476,6 +10006,24 @@ function setWorkspaceShare(share) {
   panels.style.setProperty("--workspace-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
 }
 
+const OUTLINE_SHARE_LIMITS = [20, 80];
+
+/**
+ * Apply a remembered or dragged Outline height, within its limits.
+ *
+ * @param share Requested percentage of the part below Workspace, which the
+ *   outline shares with References; null restores the default split.
+ */
+function setOutlineShare(share) {
+  const panels = byId("side-lower");
+  if (share === null) {
+    panels.style.removeProperty("--outline-share");
+    return;
+  }
+  const [min, max] = OUTLINE_SHARE_LIMITS;
+  panels.style.setProperty("--outline-share", `${Math.round(Math.min(max, Math.max(min, share)))}%`);
+}
+
 const PROJECTS_SHARE_LIMITS = [15, 85];
 
 /**
@@ -9562,5 +10110,7 @@ function bindRowDivider(divider, panels, property, storageKey, setShare, onFinis
 bindRowDivider(sideDivider, document.querySelector(".side-panels"),
   "--workspace-share", "kilin-workspace-share", setWorkspaceShare,
   syncSourceDropTarget);
+bindRowDivider(byId("outline-divider"), byId("side-lower"),
+  "--outline-share", "kilin-outline-share", setOutlineShare);
 bindRowDivider(byId("sidebar-divider"), byId("sidebar-lists"),
   "--projects-share", "kilin-projects-share", setProjectsShare);

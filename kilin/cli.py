@@ -34,9 +34,6 @@ Module Structure
 
     Launch the selected KíLín interface.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin.cli
@@ -60,7 +57,6 @@ import importlib
 from importlib.util import find_spec
 import json
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import sys
@@ -71,7 +67,7 @@ from kilin.runtime import (
     BACKEND_MLX,
     BACKEND_TORCH,
     Backend,
-    SelectedBackend,
+    choose_backend,
 )
 
 __all__ = [
@@ -79,37 +75,12 @@ __all__ = [
 ]
 
 
-def _selected_backend(backend: Backend) -> SelectedBackend:
-    """Resolve Automatic to the backend used by the local platform.
-
-    Parameters
-    ----------
-    backend: str
-        Requested backend name: auto, mlx, or torch. Auto selects the platform
-        default for dependency preparation.
-
-    Returns
-    -------
-    str
-        Requested explicit name, or mlx on Darwin/arm64 (ignoring machine-name
-        capitalization) and torch otherwise. This helper does not validate
-        package availability.
-
-    """
-
-    if backend != BACKEND_AUTO:
-        return backend
-    if sys.platform == "darwin" and platform.machine().lower() == "arm64":
-        return BACKEND_MLX
-    return BACKEND_TORCH
-
-
 def _ensure_gui_environment(backend: Backend) -> None:
     """Install missing Qt and backend layers into the project environment.
 
     Parameters
     ----------
-    backend: str
+    backend: Backend
         Requested backend name: auto, mlx, or torch. Auto selects the platform
         default for dependency preparation.
 
@@ -124,7 +95,8 @@ def _ensure_gui_environment(backend: Backend) -> None:
     Notes
     -----
     Discoverability checks do not import or validate the dependencies.
-    Successful synchronization can install packages and access the network.
+    Successful synchronization can install packages and access the network. It
+    does not remove any, such as those of the notebooks or another backend.
 
     """
 
@@ -132,7 +104,7 @@ def _ensure_gui_environment(backend: Backend) -> None:
         BACKEND_MLX: ("PySide6", "mlx_embeddings", "mlx_lm"),
         BACKEND_TORCH: ("PySide6", "torch", "transformers"),
     }
-    selected = _selected_backend(backend)
+    selected = choose_backend(backend) if backend == BACKEND_AUTO else backend
     if all(find_spec(module) is not None for module in modules[selected]):
         return
 
@@ -148,7 +120,7 @@ def _ensure_gui_environment(backend: Backend) -> None:
 
     print(f"Preparing the KíLín GUI ({selected.upper()})…")
     subprocess.run(
-        [uv, "sync", "--extra", "gui", "--extra", selected],
+        [uv, "sync", "--inexact", "--extra", "gui", "--extra", selected],
         cwd=project,
         check=True,
     )

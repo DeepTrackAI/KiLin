@@ -1,9 +1,10 @@
 """Keep project conversation memory distinct from research sources.
 
-Saved conversations and the independent feedback store are authoritative.
-A rebuildable memory index gives previous questions and selected answers a
-separate, bounded retrieval channel. Neither stored memories nor their
-provenance identifiers are valid primary-source evidence or citations.
+Saved conversations, the user's feedback on messages and the sentences that
+KíLín was asked to remember are authoritative. A rebuildable memory index
+gives previous questions and selected answers a separate, bounded retrieval
+channel. Neither stored memories nor their provenance identifiers are valid
+primary-source evidence or citations.
 
 Key Features
 ------------
@@ -11,6 +12,10 @@ Key Features
 - **Stable feedback identity**
 
     Completed UUID4 turns retain per-message reactions across branches.
+
+- **Remembered entries**
+
+    Keep sentences word for word, for one chat or for the whole project.
 
 - **Project-local indexing**
 
@@ -25,7 +30,12 @@ Module Structure
 
 - ``models`` and ``feedback``
 
-    Stable message identity and durable Save/Like/Dislike state.
+    Stable message identity and durable Save/Like/Dislike/Exclude state.
+
+- ``remembered``
+
+    What the user asked KíLín to remember, and the chats that the project
+    overview leaves out.
 
 - ``index`` and ``persistence``
 
@@ -34,6 +44,14 @@ Module Structure
 - ``retrieval``
 
     Independent semantic/lexical ranking, budgets, and provenance rendering.
+
+- ``recall``
+
+    Recognition of questions about an earlier discussion.
+
+- ``inspection``
+
+    Read-only list of the messages for the settings, and their summaries.
 
 Examples
 --------

@@ -297,3 +297,85 @@ class TestProjectTypeCatalog(unittest.TestCase):
         self.assertEqual([item["type_id"] for item in
                           events[-1]["project_types"]], ["good"])
         self.assertIn("removed", events[-1]["project_type_error"])
+
+    def test_user_types_come_after_the_packaged_ones(self):
+        """List them all, but let nobody replace a packaged type."""
+
+        self._write("alpha", _type_data())
+        plugins = self.root / "plugins"
+        folder = plugins / "project_types"
+        folder.mkdir(parents=True)
+        for name in ("alpha", "own"):
+            (folder / f"{name}.json").write_text(
+                json.dumps({**_type_data(), "display_name": "Mine"}),
+                encoding="utf-8",
+            )
+        with patch.object(_types, "_ensure_runtime", return_value=plugins):
+            catalog = kilin.project_type_catalog()
+        self.assertEqual(list(catalog), ["alpha", "own"])
+        self.assertEqual([info.origin for info in catalog.values()],
+                         ["distribution", "user"])
+        self.assertEqual(kilin.project_type("alpha").display_name,
+                         "Experimental type")
+        self.assertEqual(kilin.project_type("own").display_name, "Mine")
+        [rejected] = _types._rejected_types
+        self.assertEqual((rejected.type_id, rejected.origin),
+                         ("alpha", "user"))
+        self.assertFalse(rejected.available)
+        self.assertIn("already registered", rejected.error)
+
+    def test_an_unusable_user_folder_does_not_hide_packaged_types(self):
+        """Start without the user's types, and keep the reason."""
+
+        self._write("alpha", _type_data())
+        plugins = self.root / "plugins"
+        plugins.mkdir()
+        place = plugins / "project_types"
+
+        def link():
+            place.unlink()
+            try:
+                place.symlink_to(self.types, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"No links on this system: {error}")
+
+        for prepare, message in (
+            (lambda: place.write_text("not a folder"),
+             "Expected a directory"),
+            (link, "Linked project types directory"),
+        ):
+            with self.subTest(message=message):
+                prepare()
+                _types.load_project_types.cache_clear()
+                with (
+                    patch.object(_types, "_catalog", None),
+                    patch.object(_types, "_ensure_runtime",
+                                 return_value=plugins),
+                ):
+                    self.assertEqual(kilin.project_type_ids(), ("alpha",))
+                    [rejected] = _types._rejected_types
+                    self.assertIn(message, rejected.error)
+                    self.assertEqual(rejected.path, place)
+
+    def test_a_tool_cannot_ask_for_the_types_while_they_are_read(self):
+        """Explain the circle instead of returning an incomplete list."""
+
+        self._write("alpha", _type_data())
+
+        def circle():
+            kilin.project_type_catalog()
+
+        with patch.object(_types, "_ensure_runtime", side_effect=circle):
+            with self.assertRaisesRegex(RuntimeError, "Recursive"):
+                kilin.project_type_catalog()
+        # The next call is not affected.
+        self.assertEqual(kilin.project_type_ids(), ("alpha",))
+
+    def test_only_json_files_are_types(self):
+        """Check the name also when one file is examined by itself."""
+
+        path = self.types / "alpha.txt"
+        path.write_text(json.dumps(_type_data()), encoding="utf-8")
+        record = _types._type_record(path, "user")
+        self.assertIn("Expected a .json", record.info.error)
+        self.assertIsNone(record.definition)

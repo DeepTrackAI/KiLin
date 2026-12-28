@@ -21,7 +21,6 @@ list) and maps each to reference numbers. These styles are supported:
    ten are rejected.
 3. **Written out** in any style: ``Ref. 50``, ``refs. 12,13``, ``refs 8,19``.
    These need no confirmation.
-
 4. **Author-year** (``(Smith et al., 2020; Lee 2019a)``, ``Smith and Lee
    (2020)``), for a list that prints no numbers: each cited work is
    resolved to the entry with its first author and year
@@ -66,9 +65,10 @@ Module Structure
 
     The caller's thresholds and vocabulary.
 
-- ``Superscripts`` and ``superscript_runs``
+- ``Superscripts``, ``LINE_START`` and ``superscript_runs``
 
-    The digits a PDF prints as superscripts, with the text before them.
+    The digits a PDF prints as superscripts, with the text before them or,
+    at the start of a line, the text after them.
 
 - ``cited_numbers``
 
@@ -77,6 +77,11 @@ Module Structure
 - ``Citation``, ``CitationScan`` and ``find_citations``
 
     Find every citation in a paper's body.
+
+- ``STYLE_BRACKETS``, ``STYLE_PARENTHESES``, ``STYLE_SUPERSCRIPT``,
+  ``STYLE_WRITTEN``, ``STYLE_AUTHOR_YEAR`` and ``STYLE_NONE``
+
+    How a paper cites.
 
 Examples
 --------
@@ -92,14 +97,15 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from io import BytesIO
 import re
 import statistics
 from typing import Final
 
 from kilin.chunking import Chunk
+from kilin.sources._extraction import _readable_signs
 from kilin.tools._shared.author_year import entry_keys, find_markers, resolve
 from kilin.tools._shared.sentences import Sentence, split_sentences
+from .languages import DOCUMENTS as _PAPER
 
 __all__ = [
     "LINE_START",
@@ -173,11 +179,9 @@ _WORD_END: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]{3,}[.,;:]?\s*$")
 # or Nature's "refs 8,19,20" without a full stop. Unambiguous in any style,
 # so it needs no confirmation from the PDF.
 _REF_WORD: Final[re.Pattern[str]] = re.compile(
-    rf"\b[Rr]efs?(?:\.\s?|\s)(?!0)(?P<n>{_NUMBERS})\b"
+    rf"\b{_PAPER.REFERENCE}(?:\.\s?|\s)(?!0)(?P<n>{_NUMBERS})\b"
     r"(?![-–/]?[A-Za-z0-9])"
 )
-# Glyphs a PDF cannot map to text ("(cid:12)"), which extracted text drops.
-_UNMAPPED: Final[re.Pattern[str]] = re.compile(r"\(cid:\d+\)")
 # A single Latin letter: a variable ("t2", "H1"), or a stamp ("v 2").
 _LATIN_LETTER: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]")
 # The word before a superscript inside an open parenthesis ("log(σ2)"), or
@@ -192,12 +196,6 @@ _MATH_WORD: Final[re.Pattern[str]] = re.compile(
 # digits are an exponent; "exponent α64" is a citation.
 _GREEK_VARIABLE: Final[re.Pattern[str]] = re.compile(
     r"[−+=(,×·/ð]\s*[\u0370-\u03ff\u00b5]$"
-)
-# Words before a parenthesized number that make it an equation or a step,
-# not a citation: "Equation (1)", "Eqs. (1) and (2)", "step (3)".
-_NOT_CITED: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:equations?|eqs?\.|steps?)\s*(?:\(\d+\)\s*(?:,|and|or)\s*)*$",
-    flags=re.I,
 )
 # Glyphs of equations, including those some PDFs use for "(", ")" and "="
 # (ð, Þ, ¼).
@@ -419,18 +417,10 @@ def superscript_runs(
     """
 
     try:
-        from pdfminer.high_level import extract_pages
-        from pdfminer.layout import (
-            LAParams,
-            LTChar,
-            LTTextContainer,
-            LTTextLine,
-        )
+        from pdfminer.layout import LTChar, LTTextContainer, LTTextLine
+        from kilin.sources.extensions._pdf_layout import read_pages
 
-        pages = list(extract_pages(
-            BytesIO(file) if isinstance(file, bytes) else str(file),
-            laparams=LAParams(),
-        ))
+        pages = list(read_pages(file))
     except Exception:  # Unreadable PDF: no superscripts are confirmed.
         return {}
 
@@ -499,7 +489,8 @@ def find_citations(
     Parameters
     ----------
     passages: Sequence[Chunk]
-        The paper's body, in order (``reference_body``).
+        The paper's body, in order: the passages without the reference
+        list, whose own numbers are no citations.
     entry_count: int
         Number of entries in the paper's reference list.
     superscripts: Superscripts | None
@@ -732,7 +723,10 @@ def _superscripts(
     previous = ""
     for sentence in sentences:
         written = list(_REF_WORD.finditer(sentence.text))
-        if _byline(sentence.text, rules) or _equation(sentence.text):
+        # A row of a table is made of names and numbers.
+        if sentence.header is None and (
+            _byline(sentence.text, rules) or _equation(sentence.text)
+        ):
             found.extend((sentence, match) for match in written)
             previous = sentence.text
             continue
@@ -954,7 +948,7 @@ def _parenthesized(text: str, match: re.Match[str]) -> bool:
         re.match(r"\s+[^\W\d_]", text[match.end():])
     )
     return not (
-        _EQUATION.search(before) or _NOT_CITED.search(before) or listed
+        _EQUATION.search(before) or _PAPER.NOT_CITED.search(before) or listed
     )
 
 
@@ -1021,10 +1015,11 @@ def _flat(text: str) -> str:
     Returns
     -------
     str
-        Lowercase, without whitespace and unmapped glyphs, so the PDF's
-        glyph text and the extracted text compare; symbols are kept
-        ("H = α/2" gives "h=α/2"), so a short line start still has context.
+        Lowercase, without whitespace, signs that nobody knows and the "|"
+        between the cells of a table, so the PDF's glyph text and the
+        extracted text compare; symbols are kept ("H = α/2" gives "h=α/2"),
+        so a short line start still has context.
 
     """
 
-    return re.sub(r"\s+", "", _UNMAPPED.sub("", text.casefold()))
+    return re.sub(r"\s+|[□|]", "", _readable_signs(text).casefold())

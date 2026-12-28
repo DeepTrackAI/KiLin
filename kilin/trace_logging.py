@@ -16,8 +16,9 @@ separately stored artifact files.
 Event writes are serialized within one logger. Conversation traces retain
 an exclusive companion-file lock. Project traces and the shared numbering
 counter take short write leases instead. Project diagnostics accumulate
-without dropping events between publication checkpoints. These locks are
-not a multi-file transaction or protection against nonparticipating programs.
+without dropping events between publication checkpoints, and conversation
+events do while a question is answered. These locks are not a multi-file
+transaction or protection against nonparticipating programs.
 I/O failure handling applies to event writes according to the configuration.
 Direct conversation-state updates propagate write failures and restore their
 previous in-memory state, preventing later events from committing an aborted
@@ -25,12 +26,12 @@ checkpoint.
 
 Reopening an exact output path preserves previously saved readable turns and
 conversation-level operations. New records start above the highest saved
-number, including gaps in the existing numbering. Numbering is fixed for the
+number, also if the saved numbers have gaps. Numbering is fixed for the
 lifetime of each logger, so rewriting its accumulated events does not append
 duplicate records. Turn identifiers group events within a logger run; reusing
 an identifier in a later run creates a separate readable turn rather than
-modifying a saved one. Event sequence numbers are shared across managed
-project traces and remain local to a run for standalone loggers.
+modifying a saved one. Event sequence numbers are shared across managed project
+traces and remain local to a run for standalone loggers.
 
 Key Features
 ------------
@@ -74,6 +75,10 @@ Module Structure
 
     Canonical event identifiers interpreted across KíLín components.
 
+- ``TRACE_FORMAT_VERSION``
+
+    Generation of the trace format, declared in ``kilin._trace_project``.
+
 - ``NullTraceLogger``
 
     No-op trace used when structured tracing is disabled.
@@ -101,9 +106,6 @@ Module Structure
 - ``trace_text_preview``
 
     Return three opening and three closing words for trace inspection.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
 
 Examples
 --------
@@ -144,7 +146,7 @@ from uuid import uuid4
 import warnings
 
 from kilin.atomic_writes import atomic_write_text
-from kilin._trace_json import trace_json_dumps
+from kilin._trace_json import JSONText, trace_json_dumps
 from kilin._trace_configuration import CONFIGURATION_EVENT
 from kilin._trace_snapshots import (
     SEMANTIC_SNAPSHOT_WRITERS, SOURCE_SNAPSHOT_FIELDS,
@@ -211,12 +213,25 @@ TRACE_EVENT_LLM_CALL_OUTPUT: Final[str] = "llm.call.output"
 TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS: Final[str] = "llm.call.output.tokens"
 TRACE_EVENT_PROGRESS_UPDATED: Final[str] = "progress.updated"
 
-# Seconds between rewrites of progress and answer-activity events.
+# Seconds between rewrites of progress and answer-activity events, outside of
+# a question.
 _READABLE_INTERVAL: Final[float] = 0.5
-# Rewriting the shared project trace is proportional to its full history
-# (issue 223). Ordinary events trigger publication only when the interval
-# since the last successful publication has elapsed. Checkpoints, failures,
-# GUI events and explicit flushes bypass this interval; there is no timer.
+# Rewriting a conversation takes longer the longer it is, and a question
+# records about fifty events. While one is answered, ordinary events therefore
+# wait up to this many seconds. Its first event, these checkpoints, failures,
+# and saved state are written at once: if the process ends in a model, the file
+# has the question and what the model was given.
+_QUESTION_REWRITE_INTERVAL: Final[float] = 2.0
+_QUESTION_CHECKPOINTS: Final[frozenset[str]] = frozenset({
+    "llm.call.started",
+    "model.chat.load.started",
+    "model.embedding.load.started",
+    "trace.closed",
+})
+# Rewriting the shared project trace takes longer as its history grows.
+# Ordinary events trigger publication only when the interval since the last
+# successful publication has elapsed. Checkpoints, failures, GUI events and
+# explicit flushes bypass this interval; there is no timer.
 _PROJECT_REWRITE_INTERVAL: Final[float] = 2.0
 _PROJECT_CHECKPOINTS: Final[frozenset[str]] = frozenset({
     "trace.started",
@@ -267,36 +282,21 @@ _EXACT_CONTENT_SECTIONS = {
 class TraceConfig:
     """Settings for one KíLín execution trace.
 
-    Parameters
-    ----------
-    enabled: bool, optional
-        Whether events should be written. Defaults to ``False``.
-    output_path: str | pathlib.Path | None, optional
-        Exact conversation ``.json`` file or folder for the trace. ``None``
-        uses the caller's project-specific default folder.
-    include_embedding_vectors: bool, optional
-        Whether callers are allowed to attach complete embedding vectors.
-        Defaults to ``False``.
-    failure_policy: FailurePolicy, optional
-        Event-write I/O handling: warn disables later event writes and emits a
-        warning, while raise converts the failure to RuntimeError. Direct
-        conversation-state writes do not use this policy. Defaults to
-        ``'warn'``.
-
     Attributes
     ----------
     enabled: bool
-        Whether events should be written.
+        Whether events should be written. Defaults to ``False``.
     output_path: str | pathlib.Path | None
-        Exact conversation ``.json`` file or folder for the trace. ``None``
-        uses the caller's project-specific default folder.
+        Exact conversation ``.json`` file or folder for the trace. ``None``,
+        the default, uses the caller's project-specific folder.
     include_embedding_vectors: bool
-        Whether callers are allowed to attach complete embedding vectors.
-        This is the only optional diagnostic payload category.
+        Whether callers are allowed to attach complete embedding vectors, the
+        only optional part of a trace. Defaults to ``False``.
     failure_policy: FailurePolicy
         Event-write I/O handling: warn disables later event writes and emits a
         warning, while raise converts the failure to RuntimeError. Direct
-        conversation-state writes do not use this policy.
+        conversation-state writes do not use this policy. Defaults to
+        ``"warn"``.
 
     Raises
     ------
@@ -371,8 +371,6 @@ class TraceLogger:
     output_path: pathlib.Path
         Resolved JSON output path, potentially an explicitly reused
         conversation file.
-    readable_path: pathlib.Path
-        Alias of output_path; there is no separate readable-output file.
     trace_id: str
         Random correlation identifier for the current logger instance.
     scope: str
@@ -403,11 +401,13 @@ class TraceLogger:
         Record only settings whose effective values changed.
     span(...)
         Record operation start, completion, failure, and duration.
+    question()
+        Rewrite the conversation less often while a question is answered.
     artifact(name, value, *, text=False)
         Keep an exact payload inline so the conversation stays portable.
     update_conversation(data)
         Merge resumable conversation state into this same JSON document.
-    reset_conversation_state()
+    reset_conversation_state(*, archived=False)
         Clear retained conversation state and readable conversation records.
     flush()
         Publish pending diagnostic events without rewriting a clean trace.
@@ -462,6 +462,7 @@ class TraceLogger:
             exact JSON file.
         project_directory: str | pathlib.Path | None, optional
             Explicit project root; otherwise infer it from the trace path.
+            Defaults to ``None``.
         scope: {"conversation", "project"}, optional
             Conversation checkpoint or shared project diagnostic trace.
             Defaults to "conversation".
@@ -504,9 +505,15 @@ class TraceLogger:
         self._events: list[dict[str, object]] = []
         self._conversation: dict[str, object] = {}
         self._previous_sessions: dict[str, object] = {}
+        # What does not change is formatted once, however often the file is
+        # written: finished operations, by the number of their first event,
+        # and the saved conversation state, with the state of the text.
+        self._operation_texts: dict[int, JSONText] = {}
+        self._state_text: tuple[object, JSONText | None] = (None, None)
         self._previous_incomplete = False
         self._last_readable_write = 0.0
         self._pending_events = False
+        self._open_questions = 0
         self._active_span_id: ContextVar[str | None] = ContextVar(
             f"kilin_active_span_{id(self)}",
             default=None,
@@ -542,7 +549,6 @@ class TraceLogger:
             exist_ok=True,
             mode=0o700,
         )
-        self.readable_path = self.output_path
         self._file_lock = ConversationFileLock(self.output_path)
         if scope == "conversation":
             self._file_lock.acquire()
@@ -566,10 +572,7 @@ class TraceLogger:
                         or (
                             self.sequence_scope == "project"
                             and "event_count" in existing
-                            and (
-                                existing.get("sequence_scope") != "project"
-                                or "trace_format_version" not in existing
-                            )
+                            and existing.get("sequence_scope") != "project"
                         )
                     )
                 except (
@@ -578,21 +581,21 @@ class TraceLogger:
                     raise ValueError(
                         f"The conversation trace is invalid: {error}"
                     ) from error
-            # Keep prior trace state immutable during current writes.
-            self._conversation = deepcopy(self._conversation)
             previous_conversation = self._previous_sessions.get(
-                CONVERSATION_SESSION_KEY
+                CONVERSATION_SESSION_KEY, {}
             )
-            if not isinstance(previous_conversation, Mapping):
-                previous_conversation = {}
+            # Each write puts the current state here. The earlier runs keep
+            # only its place, so that no write copies the old state.
+            previous_conversation[CONVERSATION_RESUME_STATE_KEY] = None
             self._turn_offset = _numbered_record_offset(
-                previous_conversation.get("turns"),
+                previous_conversation.get("turns", {}),
                 r"turn_([0-9]+)",
             )
             self._conversation_operation_offset = _numbered_record_offset(
-                previous_conversation.get("operations"),
+                previous_conversation.get("operations", {}),
                 r"([0-9]+)_.+",
             )
+            _format_saved_records(self._previous_sessions)
             if scope == "conversation":
                 _restrict_permissions(self.output_path, 0o600)
             self.emit(
@@ -747,7 +750,8 @@ class TraceLogger:
         Closed or failed loggers return before validation. Enabled tracing
         retains all supplied event types, including token diagnostics. Event
         sequencing is serialized within this logger. Conversation progress
-        and activity updates may defer publication. Ordinary project events
+        and activity updates may defer publication, and so may the other
+        events of a question, see ``question``. Ordinary project events
         accumulate until a publication checkpoint, an eligible later event,
         or an explicit flush. Effective project configuration and source
         observations may reference unchanged persisted snapshot fields and
@@ -772,7 +776,7 @@ class TraceLogger:
             # Snapshot references must follow publication order as well as
             # project-wide allocation order.
             publication = (
-                project_trace_publication(self.readable_path)
+                project_trace_publication(self.output_path)
                 if self.scope == "project"
                 and (normalized_event_type == CONFIGURATION_EVENT
                      or normalized_event_type in SOURCE_SNAPSHOT_FIELDS
@@ -812,26 +816,23 @@ class TraceLogger:
                     if duration_ms is not None:
                         event["duration_ms"] = round(float(duration_ms), 3)
                     event["data"] = _json_value(dict(data or {}))
-                    if publish is not None:
-                        if status == "completed":
-                            if normalized_event_type == CONFIGURATION_EVENT:
-                                event["data"] = compact_project_configuration(
-                                    previous, event["data"], self._sequence
-                                )
-                            elif started_elapsed_ms is None:
-                                compact = (
-                                    compact_project_semantic_snapshot
-                                    if normalized_event_type in
-                                    SEMANTIC_SNAPSHOT_WRITERS else
-                                    compact_project_source_snapshot
-                                )
-                                event["data"] = compact(
-                                    previous, normalized_event_type,
-                                    event["data"], self._sequence,
-                                )
-                        self._write_event(event, publish_project=publish)
-                    else:
-                        self._write_event(event)
+                    if publish is not None and status == "completed":
+                        if normalized_event_type == CONFIGURATION_EVENT:
+                            event["data"] = compact_project_configuration(
+                                previous, event["data"], self._sequence
+                            )
+                        elif started_elapsed_ms is None:
+                            compact = (
+                                compact_project_semantic_snapshot
+                                if normalized_event_type in
+                                SEMANTIC_SNAPSHOT_WRITERS else
+                                compact_project_source_snapshot
+                            )
+                            event["data"] = compact(
+                                previous, normalized_event_type,
+                                event["data"], self._sequence,
+                            )
+                    self._write_event(event, publish_project=publish)
             except OSError as error:
                 # Release the publication lease before marking the recording
                 # incomplete or propagating the configured write failure.
@@ -1068,6 +1069,72 @@ class TraceLogger:
         finally:
             self._active_span_id.reset(token)
 
+    @contextmanager
+    def question(self) -> Iterator[None]:
+        """Rewrite the conversation less often while a question is answered.
+
+        Every event is recorded as always; only the time of its writing
+        changes. The file is written with the first event, before each call
+        of a language model, before a model is loaded, at a failure, with
+        saved conversation state, and otherwise at most every two seconds.
+        What is still waiting is written when the question ends, also if it
+        failed or was stopped.
+
+        Yields
+        ------
+        None
+            Control while the question is answered.
+
+        Raises
+        ------
+        RuntimeError
+            If the events that still wait cannot be written and
+            failure_policy is raise.
+
+        Notes
+        -----
+        Questions can be nested: the outermost one decides, so that the app
+        can include its own events. A project trace has its own rule and is
+        not affected. If the question itself fails, an error of this last
+        write becomes a note of that failure and does not replace it. If the
+        process ends during a question, but not in a model, its last events
+        are missing, at most those of two seconds.
+
+        """
+
+        if self.scope != "conversation":
+            yield
+            return
+        with self._lock:
+            if not self._open_questions:
+                # The first event is due, however recent the last write is.
+                self._last_readable_write = float("-inf")
+            self._open_questions += 1
+        try:
+            yield
+        except BaseException as error:
+            try:
+                self._end_question()
+            except BaseException as trace_error:
+                error.add_note(f"Trace write failed: {trace_error!r}")
+            raise
+        self._end_question()
+
+    def _end_question(self) -> None:
+        """Leave a question, and write what still waits after the outermost.
+
+        Raises
+        ------
+        RuntimeError
+            If the write fails and failure_policy is raise.
+
+        """
+
+        with self._lock:
+            self._open_questions -= 1
+            if not self._open_questions:
+                self.flush()
+
     def artifact(
         self,
         name: str,
@@ -1126,15 +1193,18 @@ class TraceLogger:
         Parameters
         ----------
         data: Mapping[str, object]
-            Partial current conversation-state mapping. Omitted fields are
+            Fields of the conversation state to change. Omitted fields are
             retained; the complete merged state must satisfy its schema.
 
         Raises
         ------
         ValueError
-            If the merged state violates the current persisted schema.
+            If the merged state violates its schema, or this is a project
+            trace.
         OSError
             If the direct state rewrite fails.
+        RuntimeError
+            If the logger is closed.
 
         Notes
         -----
@@ -1162,6 +1232,7 @@ class TraceLogger:
             self._conversation = candidate
             try:
                 self._write_readable_trace()
+                self._last_readable_write = perf_counter()
             except BaseException:
                 self._conversation = previous
                 raise
@@ -1179,6 +1250,8 @@ class TraceLogger:
         ------
         RuntimeError
             If the trace logger has already been closed.
+        ValueError
+            If this is a project trace.
 
         Notes
         -----
@@ -1217,6 +1290,7 @@ class TraceLogger:
                     for event in self._events
                     if not _is_conversation_event(event)
                 ]
+            self._operation_texts = {}
             self._turn_offset = 0
             self._conversation_operation_offset = 0
 
@@ -1279,16 +1353,19 @@ class TraceLogger:
         event: dict[str, object]
             Structured event dictionary used for storage or readable
             projection.
-        publish_project: ProjectTracePublisher or None, optional
-            Publisher for a snapshot observation under an already held
-            project lease. Otherwise the ordinary write path is used.
+        publish_project: ProjectTracePublisher | None, optional
+            Publisher for a snapshot observation under an already held project
+            lease. Defaults to ``None``, the ordinary write path.
 
         Notes
         -----
-        Conversation progress and answer-activity events share a rewrite
-        interval; other conversation events rewrite immediately. Ordinary
-        project events publish when an event arrives at least
-        ``_PROJECT_REWRITE_INTERVAL`` seconds after the last successful
+        Outside of a question, conversation progress and answer-activity
+        events share a rewrite interval; other conversation events rewrite
+        immediately. While a question is answered, its first event,
+        ``_QUESTION_CHECKPOINTS`` and failures rewrite immediately, and any
+        other event at least ``_QUESTION_REWRITE_INTERVAL`` seconds after the
+        last write. Ordinary project events publish when an event arrives at
+        least ``_PROJECT_REWRITE_INTERVAL`` seconds after the last successful
         publication. Checkpoints, ``gui.*`` events, failures, explicit
         flushes, and snapshot publications bypass this interval. Every
         publication includes the complete accumulated history of this run.
@@ -1300,19 +1377,27 @@ class TraceLogger:
 
         self._events.append(event)
         self._pending_events = True
-        now = perf_counter()
         event_type = str(event["event_type"])
-        elapsed = now - self._last_readable_write
-        if self.scope == "project" and publish_project is None:
+        failed = (event.get("status") == "failed"
+                  or event_type.endswith((".failed", ".error")))
+        elapsed = perf_counter() - self._last_readable_write
+        if publish_project is not None:
+            due = True
+        elif self.scope == "project":
             due = (
                 event_type in _PROJECT_CHECKPOINTS
                 or event_type.startswith("gui.")
-                or event.get("status") == "failed"
-                or event_type.endswith((".failed", ".error"))
+                or failed
                 or elapsed >= _PROJECT_REWRITE_INTERVAL
             )
+        elif self._open_questions:
+            due = (
+                event_type in _QUESTION_CHECKPOINTS
+                or failed
+                or elapsed >= _QUESTION_REWRITE_INTERVAL
+            )
         else:
-            due = publish_project is not None or (
+            due = (
                 event_type not in (
                     TRACE_EVENT_PROGRESS_UPDATED,
                     TRACE_EVENT_ANSWER_ACTIVITY,
@@ -1324,11 +1409,8 @@ class TraceLogger:
                 self._write_readable_trace()
             else:
                 self._write_readable_trace(publish_project=publish_project)
-            # Expensive project serialization must not consume the next
-            # batching interval. Preserve conversation scheduling.
-            self._last_readable_write = (
-                perf_counter() if self.scope == "project" else now
-            )
+            # A slow write must not use up the next interval.
+            self._last_readable_write = perf_counter()
 
     def _write_readable_trace(
         self, *, publish_project: ProjectTracePublisher | None = None,
@@ -1337,9 +1419,10 @@ class TraceLogger:
 
         Parameters
         ----------
-        publish_project: ProjectTracePublisher or None, optional
-            Publisher for a snapshot observation whose project lease is
-            already held. Ordinary project writes acquire their own lease.
+        publish_project: ProjectTracePublisher | None, optional
+            Publisher for a snapshot observation whose project lease is already
+            held. Defaults to ``None``: ordinary project writes acquire their
+            own lease.
 
         Notes
         -----
@@ -1347,7 +1430,9 @@ class TraceLogger:
         when the file was opened. Merging into a deep copy preserves the loaded
         baseline and prevents nested turn, operation, or resume-state mappings
         from being changed by a write. Repeated writes replace this run's
-        projection without duplicating it or overwriting earlier runs.
+        projection without duplicating it or overwriting earlier runs. In a
+        conversation, only what changed since the last write is formatted:
+        finished operations, earlier runs and the saved state keep their text.
 
         A uniquely created temporary JSON file replaces the target while
         the exclusive companion-file lock is held. This is not an
@@ -1359,7 +1444,7 @@ class TraceLogger:
         progress_checkpoints: list[dict[str, object]] = []
         execution_trace: list[dict[str, object]] = []
         for event in self._events:
-            if event.get("event_type") == TRACE_EVENT_PROGRESS_UPDATED:
+            if event["event_type"] == TRACE_EVENT_PROGRESS_UPDATED:
                 progress_checkpoints.append(_progress_checkpoint(event))
             else:
                 execution_trace.append(self._readable_event(event))
@@ -1383,28 +1468,19 @@ class TraceLogger:
         if self.scope == "project":
             if publish_project is None:
                 write_project_trace(
-                    self.readable_path, self.trace_id, current_sessions,
+                    self.output_path, self.trace_id, current_sessions,
                     metadata,
                 )
             else:
                 publish_project(self.trace_id, current_sessions, metadata)
             self._pending_events = False
             return
+        self._format_operations(current_sessions)
         sessions = deepcopy(self._previous_sessions)
         for key, value in current_sessions.items():
-            if (
-                key == CONVERSATION_SESSION_KEY
-                and isinstance(sessions.get(key), dict)
-                and isinstance(value, dict)
-            ):
-                existing = sessions[key]
+            if key == CONVERSATION_SESSION_KEY and key in sessions:
                 for field in ("turns", "operations"):
-                    current_items = value.get(field)
-                    saved_items = existing.setdefault(field, {})
-                    if isinstance(current_items, dict) and isinstance(
-                        saved_items, dict
-                    ):
-                        saved_items.update(current_items)
+                    sessions[key][field].update(value.get(field, {}))
                 continue
             candidate = key
             number = 2
@@ -1420,8 +1496,12 @@ class TraceLogger:
         # operations. Persist both groups so every saved record is canonical.
         conversation_session.setdefault("turns", {})
         conversation_session.setdefault("operations", {})
+        if self._state_text[0] is not self._conversation:
+            self._state_text = (
+                self._conversation, JSONText(self._conversation, 3)
+            )
         conversation_session[CONVERSATION_RESUME_STATE_KEY] = (
-            self._conversation
+            self._state_text[1]
         )
         sessions = dict(
             sorted(
@@ -1441,8 +1521,40 @@ class TraceLogger:
         )
         payload = {**metadata, "sessions": sessions}
         content = trace_json_dumps(payload) + "\n"
-        atomic_write_text(self.readable_path, content)
+        atomic_write_text(self.output_path, content)
         self._pending_events = False
+
+    def _format_operations(self, sessions: dict[str, object]) -> None:
+        """Put the text of each finished operation in its place.
+
+        Parameters
+        ----------
+        sessions: dict[str, object]
+            Sessions of this run, as from ``_readable_sessions``. Their
+            operations are replaced.
+
+        Notes
+        -----
+        An operation that still runs changes with its last event, so it is
+        formatted with every write until then.
+
+        """
+
+        for session in sessions.values():
+            groups = [(session.get("operations", {}), 4)]
+            for turn in session.get("turns", {}).values():
+                groups.extend((stage["operations"], 8)
+                              for stage in turn["stages"].values())
+            for operations, depth in groups:
+                for key, operation in operations.items():
+                    event = operation["event"]
+                    if event["status"] == "running":
+                        continue
+                    text = self._operation_texts.get(event["sequence"])
+                    if text is None:
+                        text = JSONText(operation, depth)
+                        self._operation_texts[event["sequence"]] = text
+                    operations[key] = text
 
     def _readable_event(
         self,
@@ -1464,9 +1576,7 @@ class TraceLogger:
         """
 
         readable = dict(event)
-        data = event.get("data")
-        if not isinstance(data, Mapping):
-            return readable
+        data = event["data"]
         artifact_fields = {
             "retrieval.context.expanded": ("chunks_artifact",),
             TRACE_EVENT_LLM_CALL_INPUT: (
@@ -1480,19 +1590,22 @@ class TraceLogger:
             TRACE_EVENT_LLM_CALL_OUTPUT_TOKENS: (
                 "output_token_ids_artifact",
             ),
-        }.get(str(event.get("event_type")), ())
+        }.get(event["event_type"], ())
         readable_data = dict(data)
         resolved: dict[str, object] = {}
         for field in artifact_fields:
-            content = self._artifact_content(data.get(field))
+            reference = data.get(field)
+            content = (
+                reference.get("inline_content")
+                if isinstance(reference, Mapping) else None
+            )
             if content is not None:
                 key, title = _EXACT_CONTENT_SECTIONS[field]
                 section: dict[str, object] = {
                     "title": title,
                     "value": content,
                 }
-                if field in ("input_token_ids_artifact",
-                             "output_token_ids_artifact") and isinstance(
+                if field.endswith("_token_ids_artifact") and isinstance(
                     content, list
                 ):
                     section["token_count"] = len(content)
@@ -1503,38 +1616,13 @@ class TraceLogger:
             readable["artifact_content"] = resolved
         return readable
 
-    def _artifact_content(self, reference: object) -> object:
-        """Return exact inline content without reading artifact files.
-
-        Parameters
-        ----------
-        reference: object
-            Inline artifact payload produced by ``artifact()``.
-
-        Returns
-        -------
-        object
-            Inline content, or None when no inline content is available.
-
-        Notes
-        -----
-        Path-only payloads are not exact artifacts in the current format.
-        Never consult the filesystem to reconstruct historical content.
-
-        """
-
-        if not isinstance(reference, Mapping):
-            return None
-        return reference.get("inline_content")
-
     def _handle_io_failure(self, error: OSError) -> None:
         """Apply the configured policy after trace storage fails.
 
         Parameters
         ----------
         error: OSError
-            Exception whose type, message, and formatted traceback are recorded
-            or handled.
+            Write failure.
 
         Raises
         ------
@@ -1583,6 +1671,8 @@ class NullTraceLogger:
         Accept a settings comparison without writing it.
     span(*args, **kwargs)
         Preserve the span interface without writing events.
+    question()
+        Accept a question without changing anything.
     artifact(*args, **kwargs)
         Return no artifact while tracing is disabled.
     update_conversation(data)
@@ -1608,7 +1698,6 @@ class NullTraceLogger:
     include_token_ids = False
     include_embedding_vectors = False
     output_path = None
-    readable_path = None
     trace_id = "trace_disabled"
 
     def new_id(self, prefix: str) -> str:
@@ -1706,6 +1795,19 @@ class NullTraceLogger:
 
         yield self.new_id("span")
 
+    @contextmanager
+    def question(self) -> Iterator[None]:
+        """Accept a question without changing anything.
+
+        Yields
+        ------
+        None
+            Control while the question is answered.
+
+        """
+
+        yield
+
     def artifact(
         self, *args: object, **kwargs: object
     ) -> dict[str, object] | None:
@@ -1765,7 +1867,7 @@ class TraceTextStream:
 
     Parameters
     ----------
-    trace: TraceSink | Callable
+    trace: TraceSink | Callable[[], TraceSink]
         Fixed sink or zero-argument callable returning the currently active
         sink.
     stream_name: str
@@ -1801,7 +1903,7 @@ class TraceTextStream:
 
         Parameters
         ----------
-        trace: TraceSink | Callable
+        trace: TraceSink | Callable[[], TraceSink]
             Fixed sink or zero-argument callable returning the currently active
             sink.
         stream_name: str
@@ -1820,7 +1922,7 @@ class TraceTextStream:
         Parameters
         ----------
         text: str
-            Text to buffer, preview, or package as specified by the operation.
+            Output of the backend, which may end within a line.
 
         Returns
         -------
@@ -1939,6 +2041,11 @@ def _project_trace_logger(
     TraceLogger | NullTraceLogger
         Caller-owned sink; disabled configurations perform no I/O.
 
+    Raises
+    ------
+    ValueError
+        If the configuration names another output path.
+
     """
 
     if not config.enabled:
@@ -2004,7 +2111,7 @@ def _safe_name(value: str) -> str:
     Parameters
     ----------
     value: str
-        Python value to convert or package as trace content.
+        Name to sanitize.
 
     Returns
     -------
@@ -2063,7 +2170,7 @@ def trace_text_preview(text: str) -> str:
     Parameters
     ----------
     text: str
-        Text to buffer, preview, or package as specified by the operation.
+        Text to shorten.
 
     Returns
     -------
@@ -2100,9 +2207,7 @@ def _progress_checkpoint(event: Mapping[str, object]) -> dict[str, object]:
 
     """
 
-    data = event.get("data")
-    details = dict(data) if isinstance(data, Mapping) else {}
-    return {**details, **_event_metadata(event)}
+    return {**event["data"], **_event_metadata(event)}
 
 
 _SESSION_TITLES = {
@@ -2132,14 +2237,15 @@ _TURN_STAGE_TITLES = {
 }
 
 
-def _numbered_record_offset(records: object, pattern: str) -> int:
+def _numbered_record_offset(
+    records: Mapping[str, object], pattern: str
+) -> int:
     """Find the highest saved number in a readable record mapping.
 
     Parameters
     ----------
-    records: object
-        Decoded turn or operation mapping. A missing or non-mapping value
-        contributes no reserved numbers.
+    records: Mapping[str, object]
+        Saved turns or operations of a conversation.
     pattern: str
         Internal regular expression matching an entire record key. Its first
         capture group must contain the decimal number, for example
@@ -2149,8 +2255,7 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
     -------
     int
         Highest matching number, or ``0`` when no numbered keys are present.
-        Non-string and non-matching keys are ignored but remain in the saved
-        mapping; this helper does not modify or validate their contents.
+        Other keys are ignored.
 
     Notes
     -----
@@ -2161,15 +2266,32 @@ def _numbered_record_offset(records: object, pattern: str) -> int:
 
     """
 
-    if not isinstance(records, Mapping):
-        return 0
     numbers = (
-        int(match.group(1))
-        for key in records
-        if isinstance(key, str)
+        int(match.group(1)) for key in records
         if (match := re.fullmatch(pattern, key)) is not None
     )
     return max(numbers, default=0)
+
+
+def _format_saved_records(sessions: dict[str, object]) -> None:
+    """Replace the records of earlier runs by their text.
+
+    Parameters
+    ----------
+    sessions: dict[str, object]
+        Saved sessions of a conversation. Their turns, operations and
+        progress checkpoints never change, whatever they contain.
+
+    """
+
+    for session in sessions.values():
+        if not isinstance(session, dict):
+            continue
+        for name in ("turns", "operations", "progress_checkpoints"):
+            records = session.get(name)
+            if isinstance(records, dict):
+                for key, record in records.items():
+                    records[key] = JSONText(record, 4)
 
 
 def _is_conversation_event(event: Mapping[str, object]) -> bool:
@@ -2196,7 +2318,7 @@ def _is_conversation_event(event: Mapping[str, object]) -> bool:
 
     if isinstance(event.get("turn_id"), str):
         return True
-    return _event_session(str(event.get("event_type", ""))) == (
+    return _event_session(event["event_type"]) == (
         CONVERSATION_SESSION_CATEGORY
     )
 
@@ -2247,13 +2369,11 @@ def _readable_sessions(
     turn_count = turn_offset
     for event in events:
         operation_offset = 0
-        event_type = str(event.get("event_type", "event"))
+        event_type = event["event_type"]
         turn_id = event.get("turn_id")
         if isinstance(turn_id, str):
             session = _session_bucket(sessions, CONVERSATION_SESSION_CATEGORY)
             turns = session.setdefault("turns", {})
-            if not isinstance(turns, dict):
-                continue
             if turn_id not in turn_numbers:
                 turn_count += 1
                 turn_numbers[turn_id] = turn_count
@@ -2269,15 +2389,12 @@ def _readable_sessions(
             )
             if event_type == "turn.started":
                 turn["title"] = _turn_title(event, turn_number)
-            stages = turn["stages"]
-            if not isinstance(stages, dict):
-                continue
             stage_name = _turn_stage(event_type)
             stage_key = _numbered_key(
                 list(_TURN_STAGE_TITLES).index(stage_name) + 1,
                 stage_name,
             )
-            stage = stages.setdefault(
+            stage = turn["stages"].setdefault(
                 stage_key,
                 {
                     "title": _TURN_STAGE_TITLES[stage_name],
@@ -2291,31 +2408,18 @@ def _readable_sessions(
             operations = session.setdefault("operations", {})
             if category == CONVERSATION_SESSION_CATEGORY:
                 operation_offset = conversation_operation_offset
-        if isinstance(operations, dict):
-            _append_readable_operation(
-                operations,
-                event,
-                span_nodes,
-                offset=operation_offset,
-            )
+        _append_readable_operation(
+            operations, event, span_nodes, offset=operation_offset,
+        )
 
     for session in sessions.values():
-        turns = session.get("turns")
-        if not isinstance(turns, dict):
-            continue
-        for turn in turns.values():
-            if not isinstance(turn, dict):
-                continue
-            stages = turn.get("stages")
-            if isinstance(stages, dict):
-                turn["stages"] = dict(sorted(stages.items()))
+        for turn in session.get("turns", {}).values():
+            turn["stages"] = dict(sorted(turn["stages"].items()))
 
     for checkpoint in progress:
         category = _progress_session(str(checkpoint.get("stage", "")))
         session = _session_bucket(sessions, category)
         checkpoints = session.setdefault("progress_checkpoints", {})
-        if not isinstance(checkpoints, dict):
-            continue
         number = len(checkpoints) + 1
         percent = checkpoint.get("percent")
         label = (
@@ -2398,7 +2502,7 @@ def _append_readable_operation(
 
     """
 
-    event_type = str(event.get("event_type", "event"))
+    event_type = event["event_type"]
     span_id = event.get("span_id")
     lifecycle = event_type.rsplit(".", 1)[-1]
     if (
@@ -2417,23 +2521,21 @@ def _append_readable_operation(
             summary["started_status"] = summary["status"]
             summary["status"] = "running"
             return
-        summary = node.get("event") if isinstance(node, dict) else None
         if (
             lifecycle != "started"
-            and isinstance(summary, dict)
-            and summary.get("event_type") == f"{base}.started"
+            and node is not None
+            and node["event"]["event_type"] == f"{base}.started"
             and "completion" not in node
         ):
-            summary["finished_at_utc"] = event.get("timestamp_utc")
+            summary = node["event"]
+            summary["finished_at_utc"] = event["timestamp_utc"]
             summary["status"] = lifecycle
             node["completion"] = _event_metadata(event)
             if "duration_ms" in event:
                 timing = node.setdefault("timing", {})
-                if isinstance(timing, dict):
-                    timing["operation_duration_ms"] = event["duration_ms"]
-            data = event.get("data")
-            if isinstance(data, Mapping) and data:
-                node["result"] = data
+                timing["operation_duration_ms"] = event["duration_ms"]
+            if event["data"]:
+                node["result"] = event["data"]
             return
 
     key = _unique_operation_key(operations, event_type, offset=offset)
@@ -2445,7 +2547,7 @@ def _event_metadata(event: Mapping[str, object]) -> dict[str, object]:
 
     Parameters
     ----------
-    event: mapping of str to object
+    event: Mapping[str, object]
         Structured trace event.
 
     Returns
@@ -2480,30 +2582,21 @@ def _compact_event(event: Mapping[str, object]) -> dict[str, object]:
     """
 
     compact: dict[str, object] = {"event": _event_metadata(event)}
-    timing: dict[str, object] = {}
-    if "duration_ms" in event:
-        timing["operation_duration_ms"] = event["duration_ms"]
-    if timing:
-        compact["timing"] = timing
-    data = event.get("data")
-    if isinstance(data, Mapping) and data:
-        clean_data = dict(data)
-        operation_duration = event.get("duration_ms")
-        if isinstance(operation_duration, (int, float)):
-            for field, value in tuple(clean_data.items()):
-                if (
-                    field.endswith("_duration_ms")
-                    and isinstance(value, (int, float))
-                    and round(float(value), 3)
-                    == round(float(operation_duration), 3)
-                ):
-                    clean_data.pop(field)
-        artifact_content = event.get("artifact_content")
-        if isinstance(artifact_content, Mapping):
-            for name in artifact_content:
-                clean_data.pop(f"{name}_artifact", None)
-        if clean_data:
-            compact["details"] = clean_data
+    duration = event.get("duration_ms")
+    if duration is not None:
+        compact["timing"] = {"operation_duration_ms": duration}
+    details = {
+        field: value for field, value in event["data"].items()
+        # The duration of the operation itself is under "timing" already.
+        if not (
+            duration is not None
+            and field.endswith("_duration_ms")
+            and isinstance(value, (int, float))
+            and round(float(value), 3) == duration
+        )
+    }
+    if details:
+        compact["details"] = details
     if "artifact_content" in event:
         compact["exact_content"] = event["artifact_content"]
     return compact
@@ -2581,8 +2674,7 @@ def _turn_title(event: Mapping[str, object], number: int) -> str:
 
     """
 
-    data = event.get("data")
-    question = data.get("question") if isinstance(data, Mapping) else None
+    question = event["data"].get("question")
     if isinstance(question, str) and question.strip():
         clean = " ".join(question.split())
         return f"Turn {number}: {clean[:100]}"

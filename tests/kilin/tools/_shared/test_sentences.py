@@ -214,7 +214,7 @@ class TestSplitSentences(unittest.TestCase):
             texts,
         )
     def test_caption_between_the_halves_of_a_sentence(self) -> None:
-        # Reproduced in issue 213 (tiunn26braph2.pdf, pages 3 and 4).
+        # As on pages 3 and 4 of a published paper.
         head = "I.-u. Tiunn et al.\n\nSoftwareX 35 (2026) 102791\n\n"
         pages = [
             chunk("p2", f"{head}Second page text here.\n\n"),

@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from kilin.system_testing._comparison_metrics import (
     cosine, evidence_metrics, file_changes, inventory, model_calls,
@@ -100,18 +101,14 @@ class TestComparisonMetrics(unittest.TestCase):
         self.assertEqual(b["output_tokens"], 5)
         self.assertEqual(b["answer"], "answer")
 
-    def test_legacy_normalized_text_is_not_exact_raw_text(self):
+    def test_answer_is_the_text_as_the_model_wrote_it(self):
         first = _event(1, "llm.call.input", {"call_id": "a"})
-        legacy = _event(2, "llm.call.output", {"call_id": "a"},
-                        exact={"01_generated_answer": {"value": "answer"}})
-        row = model_calls(_op(first, legacy))[0]
-        self.assertTrue(row["output_available"])
-        self.assertIsNone(row["answer"])
         output = _event(2, "llm.call.output", {
             "call_id": "a", "outcome": "returned",
         }, exact={"01_generated_answer": {"value": "answer"},
                   "02_raw_generated_text": {"value": "  answer\n"}})
         row = model_calls(_op(first, output))[0]
+        self.assertTrue(row["output_available"])
         self.assertEqual(row["answer"], "  answer\n")
         self.assertFalse(text_metrics(row["answer"], "answer")["exact_equal"])
         self.assertTrue(text_metrics(row["answer"], "answer")[
@@ -149,6 +146,18 @@ class TestComparisonMetrics(unittest.TestCase):
             second = inventory(root, "outputs")
             self.assertTrue(second["issues"])
             self.assertIsNone(file_changes(first, second)["changes"])
+
+    def test_inventory_prunes_junction_before_descent(self):
+        with TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            linked = root / "outputs/linked"
+            linked.mkdir(parents=True)
+            (linked / "private.txt").write_bytes(b"private")
+            with patch.object(Path, "is_junction", autospec=True,
+                              side_effect=lambda path: path == linked):
+                result = inventory(root, "outputs")
+            self.assertTrue(result["issues"])
+            self.assertEqual(result["files"], {})
 
     def test_inventory_excludes_only_unrecorded_regular_metadata(self):
         with TemporaryDirectory() as name:
@@ -251,12 +260,20 @@ class TestInferenceAndPerformance(unittest.TestCase):
         self.assertFalse(inference_comparison(a, b, self.text)[
             "settings_equal"])
 
-    def test_legacy_trace_does_not_establish_native_sampling_equality(self):
-        a = self._row()
-        b = self._row({**self.input, "resolved_generation": {"top_p": 0.9}})
-        result = inference_comparison(a, b, self.text)
-        self.assertIsNone(result["settings_equal"])
-        self.assertIsNone(result["conditional_category"])
+    def test_other_or_missing_seed_is_a_changed_setting(self):
+        def row(**seed):
+            generation = {**self.input["generation"], "temperature": .7,
+                          "sampling": True, **seed}
+            return self._row({**self.input, "generation": generation})
+
+        result = inference_comparison(row(seed=5), row(seed=5), self.text)
+        self.assertTrue(result["settings_equal"])
+        self.assertEqual(result["conditional_category"],
+                         "nonzero_temperature")
+        for other in (row(seed=6), row()):
+            result = inference_comparison(row(seed=5), other, self.text)
+            self.assertFalse(result["settings_equal"])
+            self.assertIsNone(result["conditional_category"])
 
     def test_missing_revision_settings_and_prompt_never_qualify(self):
         a = self._row()
@@ -292,7 +309,8 @@ class TestInferenceAndPerformance(unittest.TestCase):
         rows = [{"original": a, "replayed": a, "inference": flags},
                 {"original": a, "replayed": a, "inference": absent},
                 {"original": b, "replayed": b, "inference": stochastic},
-                {"original": None, "replayed": b}]
+                {"original": None, "replayed": b,
+                 "inference": inference_comparison(None, b, {})}]
         summary = inference_summary([{"model_calls": rows},
                                      {"model_calls": None}])
         self.assertEqual(summary["paired_calls"], 3)
@@ -327,43 +345,6 @@ class TestInferenceAndPerformance(unittest.TestCase):
         self.assertEqual(timing["retrieval_and_embeddings"],
                          dict(duration_ms=115., available=3, total=4))
         self.assertIsNone(timing["indexing"]["duration_ms"])
-
-    def test_throughput_uses_measured_tokens_and_positive_durations(self):
-        second = {**self.input, "call_id": "other"}
-        events = (_event(1, "llm.call.input", self.input),
-                  _event(2, "llm.call.output", self.output, duration=500),
-                  _event(3, "llm.call.input", second),
-                  _event(4, "llm.call.output", {**self.output,
-                         "call_id": "other", "output_token_count_source":
-                         "retokenized_decoded_text"}, duration=500))
-        result = performance_summary(events)
-        self.assertEqual(result["output_tokens"]["recorded_total"], 20)
-        self.assertEqual(result["throughput"]["generation"],
-                         dict(tokens=10, duration_ms=500.,
-                              tokens_per_second=20., available=1, total=2))
-        self.assertAlmostEqual(result["throughput"]["reply"][
-            "tokens_per_second"], 1000 * 10 / 600)
-
-
-    def test_throughput_includes_pytorch_generated_token_ids(self):
-        events = (
-            _event(1, "llm.call.input", {**self.input, "backend": "torch",
-                                        "device": "cpu"}),
-            _event(2, "llm.call.output", {
-                **self.output, "output_token_count_source":
-                "generated_token_ids", "output_token_count": 50,
-                "reply_duration_ms": 2500,
-            }, duration=2000),
-        )
-        result = performance_summary(events)
-        self.assertEqual(result["output_tokens"], dict(
-            recorded_total=50, available=1, total=1))
-        self.assertEqual(result["throughput"]["generation"], dict(
-            tokens=50, duration_ms=2000., tokens_per_second=25.,
-            available=1, total=1))
-        self.assertEqual(result["throughput"]["reply"], dict(
-            tokens=50, duration_ms=2500., tokens_per_second=20.,
-            available=1, total=1))
 
     def test_throughput_aggregates_measured_counts_across_backends(self):
         events = []

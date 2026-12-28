@@ -33,6 +33,9 @@ import re
 import sys
 from types import CodeType, ModuleType
 
+from kilin._json import unique_keys
+from kilin._paths import is_linked
+
 __all__ = ["ToolPluginInfo"]
 
 _PREFIX = "kilin.plugins._user_"
@@ -78,12 +81,27 @@ class ToolPluginInfo:
 
     @property
     def available(self) -> bool:
-        """Report whether the candidate has no validation error."""
+        """Tell whether the candidate has passed the runtime check.
+
+        Returns
+        -------
+        bool
+            False if there is an error, or if only the structure of the
+            candidate was checked.
+
+        """
 
         return self.error is None and self.runtime_checked
 
     def identity(self) -> dict[str, object]:
-        """Return portable execution identity without absolute user paths."""
+        """Return portable execution identity without absolute user paths.
+
+        Returns
+        -------
+        dict[str, object]
+            Name, origin, both versions and digest.
+
+        """
 
         return {
             "name": self.name, "origin": self.origin,
@@ -130,8 +148,7 @@ def _package_digest(directory: Path) -> str:
         root = Path(folder)
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for name in dirs:
-            if ((root / name).is_symlink()
-                    or (root / name).is_junction()):
+            if is_linked(root / name):
                 raise ValueError(f"Linked plugin directory: {root / name}")
         for name in names:
             path = root / name
@@ -167,41 +184,23 @@ def _check_package(directory: Path) -> Path:
     pathlib.Path
         Resolved directory with a regular package initializer.
 
+    Raises
+    ------
+    ValueError
+        If the name is not an ID, or the folder or its ``__init__.py`` is
+        missing or a link.
+
     """
 
     if not re.fullmatch(r"[a-z][a-z0-9_]*", directory.name):
         raise ValueError(f"Invalid tool package ID: {directory.name!r}.")
-    if (directory.is_symlink() or directory.is_junction()
-            or not directory.is_dir()):
+    if is_linked(directory) or not directory.is_dir():
         raise ValueError(f"Expected a regular plugin directory: {directory}")
     directory = directory.resolve()
     initial = directory / "__init__.py"
     if initial.is_symlink() or not initial.is_file():
         raise ValueError(f"Missing regular package initializer: {initial}")
     return directory
-
-
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate keys in user-owned execution defaults.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        JSON object members before conversion to a dictionary.
-
-    Returns
-    -------
-    dict[str, object]
-        Object without duplicate keys.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate plugin default key: {key!r}.")
-        result[key] = value
-    return result
 
 
 def _check_defaults(directory: Path) -> None:
@@ -212,12 +211,17 @@ def _check_defaults(directory: Path) -> None:
     directory: pathlib.Path
         Validated candidate package root.
 
+    Raises
+    ------
+    ValueError
+        If ``defaults.json`` is not one strict JSON object.
+
     """
 
     path = directory / "defaults.json"
     if path.exists():
         value = json.loads(path.read_text(encoding="utf-8"),
-                           object_pairs_hook=_unique_pairs)
+                           object_pairs_hook=unique_keys(path))
         if not isinstance(value, dict):
             raise ValueError(f"{path} must contain a JSON object.")
         # JSON's nonstandard NaN and infinity extensions are not accepted.
@@ -311,6 +315,12 @@ def _load_user_package(directory: Path) -> ModuleType:
     -------
     ModuleType
         Imported package with its package-local relative imports enabled.
+
+    Raises
+    ------
+    ValueError
+        If a package of this name is loaded already. Errors of the package's
+        own code propagate, and nothing of it stays imported.
 
     """
 

@@ -1,354 +1,248 @@
 # `generate_paper_summary`
 
-This tool converts one paper into a structured Markdown report using a
-project-owned template. It reads a paper in parts, collects notes, writes
-sections, checks their structure and length, and saves the report to the
-project's `outputs/` directory. The model can still make factual errors:
-validation checks structure, not scientific correctness.
+Writes a report on one paper from a template and saves it in the project's
+`outputs/` folder: "Write a research briefing for patil25", "Write a popular
+science summary of smith20", "Use the minutes template for smith20". It reads
+the whole paper in parts, takes notes, writes one section after the other, and
+checks each. The checks cover structure, length, citations and numbers. The
+model can still get facts wrong.
 
-Bibliography containers (`.bib` and `.bbl`) are excluded from paper
-selection. Explicit saved-output operands retain their existing behavior.
+## How it works
 
-## Selecting the source paper or a saved output
+1. **Template.** The question names it, or the intent has one; see
+   [Choosing the template](#choosing-the-template).
+2. **Paper.** The question names it or points back to it; see
+   [Choosing the paper or a saved file](#choosing-the-paper-or-a-saved-file).
+3. **Plan.** It shows the number of parts and the expected time. See
+   [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
+   The quick version reads only the first part, so its report is a partial one.
+4. **Notes.** The paper is read in order, and then its
+   [linked files](../../../docs/tool_packages.md#roles-and-linked-files), if
+   the settings permit them. For each part, the model writes notes for the
+   sections of the template, which cite the numbers of its passages. A note
+   that cites
+   [a page](../../../docs/answering_pipeline.md#pdf-pages-cited-in-reading-notes)
+   or
+   [the passage next to the right one](../../../docs/answering_pipeline.md#notes-that-cite-the-passage-next-to-the-right-one)
+   is corrected. A part whose notes reach the output limit is read again
+   [in halves](../../../docs/answering_pipeline.md#reading-a-document-part-again-in-halves).
+5. **Report.** The model writes the headline and each section in a call of its
+   own, from the notes and the beginnings of the earlier sections. The headings
+   come from the template, the [citation](#the-citation-of-the-paper) and the
+   [references](#the-references) from the paper.
+6. **Checks.** What breaks a limit or has a number that the paper does not
+   contain is sent back with exactly this problem, at most `REPAIR_ATTEMPTS`
+   times. See [What is checked](#what-is-checked).
+7. **File.** The report is saved as Markdown and, in the app, as a PDF. See
+   [The saved report](#the-saved-report).
 
-An explicitly named file in `outputs/` can be used as input to a new report.
-The tool matches a **complete filename**, ignoring letter case, or a path
-relative to `outputs/` (for example, `outputs/reports/notes.md` or
-`reports/notes.md`). A shorter stem, an author name, or a filename embedded
-inside another name does not select a saved report. If files in separate
-subfolders have the same basename, specify their relative path. A request
-naming multiple output files asks for one file rather than guessing.
+The headline, the sections and their repairs follow the
+[instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools).
+The notes and the choice of references do not: the template decides what is
+noted.
 
-Otherwise the shared indexed-source selector identifies the paper from its
-filename, earlier conversation or retrieval evidence, asking when unclear.
-This prevents `smith20_reference_check.md` in `outputs/` from being
-mistaken for the indexed `smith20.pdf` just because the author/year matches.
+## Choosing the template
 
-There are two limited shortcuts for saved files:
+The templates are Markdown files in `templates/generate_paper_summary/` of the
+project. A new file is a new report format. How to write one is explained in
+the [guide](templates/README.md) that is installed with them.
 
-- **"My paper"** (similar first-person wording, or a request mentioning
-  **"outputs"**) can use a sole readable output when no indexed source or
-  other file is explicitly named.
-- **"This PDF"** can use a sole PDF in `outputs/` if the workspace contains
-  no indexed sources and the request does not name another file. It does not
-  treat a Markdown report as a PDF. If there are multiple saved PDFs, the
-  user must name one.
+- A template is named by its title, its file name (with or without `.md`), or
+  its complete path. Spaces, underscores and hyphens count as the same, and a
+  shorter name inside a longer one is no second match.
+- A named template counts before the one of the intent. If it cannot be used,
+  the answer says what is wrong; no other template is taken in its place. If
+  the question names two templates, KíLín asks for one file name.
+- Without a name, the template of the setting `TEMPLATE` is used. With
+  `choose`, it is the only usable template of the project, or the user chooses.
+  Cancelling stops the report. Where nobody can be asked, the answer lists the
+  templates and says how to name one.
+- The tool `project_summary` has templates too. If both have the same name, use
+  the path in backticks or quotes, such as
+  `templates/generate_paper_summary/lab notes.md`. A path without quotes ends
+  at its first `.md`, and needs this ending if words follow.
 
-"This paper" normally refers to the indexed paper under discussion; it does
-not automatically select a generated report. Files in `outputs/` are never
-indexed and are read only when explicitly selected by a tool.
+"Which templates do I have?" lists the templates with their descriptions, and
+what is wrong with those that cannot be used. "Check my journal_club template"
+tells whether one can be used, with its sections and limits, or what to
+correct. Neither reads a document.
 
-## Bibliographic citations for Word and PDF papers
+**How a question reaches the tool.** The Literature project type has an intent
+for each of the four shipped templates, and it and the Writing Assistant have
+`templated_report` for all others (`TEMPLATE` is `choose`). Before a question
+is routed, `routing()` reads the project's templates and adds them to this
+intent. A title or file name of at least two words is recognized after a word
+that asks for writing ("write a journal club handout of smith20") and before
+"of", "for", "on", "from" or "about" ("journal club for smith20"); any name is
+recognized with the word "template". Templates that another intent has are left
+to it.
 
-The report citation is assembled deterministically, without a model call.
-A PDF provides its title and author through PDF metadata; `.docx` and
-Word 97–2003 `.doc` use their stored document properties. The first
-passages may provide a DOI or publication year. If there is no plausible
-metadata title, the citation names the file and explicitly notes the
-missing title rather than inventing bibliographic details. Reading Word
-metadata does not require the other Word reader to be installed.
+## Choosing the paper or a saved file
 
-The tool is a self-contained package:
+The paper is the source that the question names or points back to. When that is
+unclear, the user chooses. A bibliography file is never taken for a paper.
 
-- `tool.py`: settings validation, resource declarations, and execution.
-- `_configuration.py`: validates all packaged defaults at import time.
-- `_report_template.py`: reads templates and checks generated reports with
-  this tool's limits; the format, parser and checks are shared with the
-  other report tools in `kilin/tools/_shared/report_templates.py`.
-- `defaults.json`: default settings and private algorithm parameters.
-- `templates/`: Markdown templates available for selective installation.
+A file in `outputs/` can be read as well, for example to turn notes into a
+report. It is never indexed, and only read when the request means it:
 
-## Configuration and precedence
+- The question has its complete file name, in any case, or its path, such as
+  `outputs/reports/notes.md` or `reports/notes.md`. A part of the name or an
+  author is not enough: `smith20_reference_check.md` is not taken for
+  `smith20.pdf`. If two folders have a file of this name, give the path. If the
+  question names several files, the answer asks for one.
+- "My paper", or a request with the word "outputs", means the only readable
+  file in `outputs/`, if the question names no source and no other file.
+- "This PDF" means the only PDF in `outputs/`, if the project has no sources
+  and the question names no other file.
 
-The `SETTINGS` section supplies defaults for the tool's
-`SummarySettings`. The selected project-type intent's `tool` entry can
-override the documented settings, and saved project-specific overrides take
-precedence for exposed settings. Omitted keys retain the preceding layer's
-value. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources).
-Tool defaults are independent of `kilin_defaults.json`. The remaining
-sections are tool-internal configuration, not per-intent or saved project
-overrides.
+"This paper" means the source that the conversation is about, and not a report
+that was written about it.
 
-All packaged values are validated before the tool is usable. Values are
-read once per Python process; edits require restarting KíLín. No tool
-uses the global README to define its settings.
+## The citation of the paper
 
-## `SETTINGS` — project-type-overridable values
+It is put together by code, never by the model: title and author from the
+metadata of a PDF or a Word file (`.docx`, `.doc`), and a DOI or a year from
+the first passages. Without a plausible title, the citation has the file name
+and says that the title is missing.
 
-| Key | Default | Meaning and validation |
+## The references
+
+The model only chooses numbers of the paper's own reference list; the entries
+are copied. How such a list is found and divided into entries is explained in
+[`reference_check`](../reference_check/README.md#reading-the-reference-list);
+the limits below are those of this tool. If no list is found, the section says
+so. That does not mean that the paper has none.
+
+## What is checked
+
+- **Section names.** If a reply repeats the name of its section, as a heading,
+  as a line or as a label ("Controls and Quality Checks: Negative controls
+  included ..."), the repetition is removed. A sentence that begins with the
+  name is kept. Lines of the request at the beginning of a reply ("What it
+  contains: ...", "Length: about 110 words (90-130)") are removed too.
+- **Length of a section.** A section outside its limit is written again. If it
+  is too short, the model gets the notes again. A new version that is too long
+  is not sent back: it loses its last sentences until it fits.
+- **Length of the report.** If all sections together exceed `max_words` of the
+  template, those with the most words to spare lose their last sentences, as
+  long as they stay within their own limits.
+- **Headline.** It is checked after each call. A repair names the number of
+  characters and aims below the limit. When no attempts are left, the shortest
+  one is kept and not cut. An empty headline is asked for again; without any,
+  the headline counts as missing.
+- **Citations.** A section that cites a passage that does not exist or was not
+  read counts as missing.
+
+### Numbers that the document does not contain
+
+A template asks for findings, also of a study plan that has none, and a model
+then tends to invent measured values. So every number of the headline and of
+the sections written from notes is looked up in the passages of the document
+(`kilin/tools/_shared/report_numbers.py`, no model). A section with other
+numbers is sent back with the reading notes.
+
+A number counts as known if the document has it as a word, rounded to at least
+two digits, as a share or a percentage, or in a unit 1,000 times larger or
+smaller. Whole numbers up to ten, passage citations, list numbers and exponents
+are not checked.
+
+What this does not do: a correct value that the model calculated itself, such
+as a difference, is named as well, and an invented statement without a number
+is not found.
+
+## The saved report
+
+| What happened | File in `outputs/` | PDF |
 | --- | --- | --- |
-| `TEMPLATE` | `research_briefing` | Default template ID when no format is named; a safe filename stem, without `.md` or directory separators, or `choose` for automatic selection of the only valid template or an explicit choice. |
-| `PART_TOKENS` | 6000 | Approximate paper tokens read per model call; integer, 1000–16000. |
-| `REPAIR_ATTEMPTS` | 1 | Allowed targeted revisions per nonconforming headline or section; integer, 0–4. |
-| `MAX_MODEL_CALLS` | 20 | Limit on paper-reading parts; integer, 1–200. |
-| `CONFIRMATION` | `when_large` | Confirmation policy: `always`, `when_large`, or `never`. |
-| `LARGE_BATCHES` | 3 | Reading parts above which `when_large` requests confirmation; integer, 0–100. |
+| Everything was read and written, and no check failed. | `<paper>_summary.md` | yes |
+| Everything was read and written, but a length is wrong, a number is not in the paper, or the references could not be read, and the user chose **Save report anyway**. | `<paper>_summary_with_warnings.md` | yes |
+| A part of the paper was not read, or the headline or a section is missing, but at least one section is complete. | `<paper>_summary_partial.md` | no |
+| Anything else, or the user did not choose to save it. | none | no |
 
-## `PAPER` — initial paper analysis
+- The question whether to save a report with warnings lists every problem. It
+  does not depend on `CONFIRMATION`. Only the explicit choice saves the report,
+  without another model call. Where nobody can be asked, it is not saved. If
+  only the references are missing, at least one section must have been written
+  from the notes.
+- A report with warnings has them below its headline, and a partial one says at
+  the top that it is incomplete. Missing sections are marked, and numbers that
+  are not in the paper are named. A missing section or list of references is
+  never given to the model for a later section.
+- The result has `status: partial` and `valid: false` in both cases; for a
+  report that was saved with warnings also `validation_override: true`. See
+  [Independent work and partial results](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
+- Without any usable note, no report is written.
+- If linked files were read, a list at the end tells which passage numbers
+  belong to which file. The citation and the references are always those of the
+  paper.
+- An existing file is
+  [never overwritten](../../../docs/tool_packages.md#generated-output-safety).
 
-| Key | Default | Meaning and validation |
-| --- | --- | --- |
-| `BEGINNING_PASSAGES` | 3 | First passages searched for title, authors and publication metadata; positive integer. |
-| `BEGINNING_CHARACTERS` | 1500 | Maximum characters inspected near the paper beginning; positive integer. |
-| `ORGANISATION_WORDS` | 10 words | Lowercase terms distinguishing an authoring organization from a person (e.g. `consortium`, `laboratory`); nonempty list of distinct words. |
+The PDF is made by the caller, through `write_pdf` of the
+[context](../../../docs/PLUGIN_API.md#execution-context-and-data-records). The
+app has one (`kilin/gui/_report_pdf.py`), which makes the text smaller until it
+fits on an A4 page. In a notebook there is none, and only the Markdown file is
+saved. If the PDF fails or has more than one page, the answer says so, and the
+Markdown file stays. The tool itself needs no Qt: `_report_format.py` turns the
+Markdown of a report into safe HTML for the PDF. Whether a PDF is made cannot
+be set in a project type.
 
-## `REFERENCES` — reference extraction
+## Templates in a project
 
-The reference list is split into entries by the shared, model-free
-extractor in `kilin/tools/_shared/references.py`. This tool owns the
-thresholds: the first five keys below are passed to it as
-`REFERENCE_LAYOUT`, so other tools using the extractor keep their own
-values. The tool passes the paper's file, so a PDF's reference list is
-read again in column order (two-column lists are otherwise interleaved)
-and the lines that indexed passages overlap on are read once. `DEFAULT_REFERENCE_ITEMS` and `COMMON_WORDS` are used only by this
-tool, when choosing entries for a report.
+A new project gets the shipped template that each of its intents names, and
+with `choose` all of them and the guide. A template that is not shipped is not
+installed: write the file yourself. Opening a project never replaces, restores
+or deletes its templates, and a missing one is reported, not read from the
+package. Links and Windows junctions are not accepted. See
+[Tool resource contract](../../../docs/project_workspaces.md#tool-resource-contract).
 
-| Key | Default | Meaning and validation |
-| --- | --- | --- |
-| `REFERENCE_CHARACTERS` | 40000 | Maximum characters considered after the references heading; positive integer. |
-| `NUMBERED_ENTRIES_MIN` | 5 | Minimum numbered reference lines for a number-based split; positive integer. |
-| `RUNNING_LINE_REPEATS` | 3 | Repetitions needed to classify a short line as running page furniture; positive integer. |
-| `RUNNING_LINE_WORDS` | 12 | Maximum words in a candidate running line; positive integer. |
-| `ENTRY_MIN_WORDS` | 5 | Minimum words in a candidate reference entry; positive integer. |
-| `DEFAULT_REFERENCE_ITEMS` | `[1, 3]` | Lower and upper item limits if a references section has no explicit limit; two positive ascending integers. |
-| `COMMON_WORDS` | 6 words | Lowercase words ignored when matching reference text (e.g. `this`, `paper`); nonempty list of distinct words. |
+## Settings
 
-## `WRITING` — report-writing prompts
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
+See also
+[Settings that several tools have](../../../docs/tool_packages.md#settings-that-several-tools-have).
 
-| Key | Default | Meaning and validation |
-| --- | --- | --- |
-| `EARLIER_SECTION_WORDS` | 30 | Words retained from previously written sections to discourage repetition; positive integer. |
-| `HEADLINE_TOKENS` | 128 | Nonthinking cap for a headline; ignored when thinking is on. Positive integer. |
-| `REFERENCES_TOKENS` | 128 | Nonthinking cap for reference identifiers; ignored when thinking is on. Positive integer. |
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `TEMPLATE` | `research_briefing` | a name, `choose` | File name of the template without `.md`, for a question that names none. `choose` takes the only one or asks. |
+| `PART_TOKENS` | 6000 | 1000–16000 | Estimated tokens of a part. |
+| `REPAIR_ATTEMPTS` | 1 | 0–4 | Most repairs of the headline and of each section. |
+| `MAX_MODEL_CALLS` | 20 | 1–200 | Most parts, of the paper and its linked files together. Later parts are reported as not read. |
+| `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
+| `LARGE_BATCHES` | 3 | 0–100 | With `when_large`, plans with more parts than this ask first. |
+| `TARGET_ROLES` | none | roles | Roles that the paper may have; an empty list permits all. |
+| `EVIDENCE_ROLES` | none | roles | Roles that files linked to it may have; an empty list permits all. |
+| `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too; an empty list reads only the paper. |
 
-## `ESTIMATES` — model-time planning assumptions
+## Internal values
 
-- `NOTE_REPLY_TOKENS` (default `256`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
-- `SECTION_REPLY_TOKENS` (default `512`): expected reply tokens for
-  duration estimates only; never a generation cap. Range: 1-131072.
+Only the tool uses these values; a project cannot change them.
 
-These values are **planning estimates**, not model-specific measurements.
-They preserve the original assumptions for a small local model on Apple
-silicon. Model-speed calibration is a separate concern.
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `PAPER.BEGINNING_PASSAGES` | 3 | 1–100 | First passages that are searched for title, authors, DOI and year. |
+| `PAPER.BEGINNING_CHARACTERS` | 1500 | 1–1000000 | Most characters of them. |
+| `PAPER.ORGANISATION_WORDS` | 10 words | lowercase words | Words that show that an author is an organization ("consortium", "laboratory"). |
+| `REFERENCES.REFERENCE_CHARACTERS` | 40000 | 1–1000000 | Most characters of the reference list, from its beginning. |
+| `REFERENCES.NUMBERED_ENTRIES_MIN` | 5 | 1–1000 | Fewest numbered lines for dividing a list with a heading at its numbers. |
+| `REFERENCES.RUNNING_LINE_REPEATS` | 3 | 1–1000 | Repetitions that make a short line a running head or foot. |
+| `REFERENCES.RUNNING_LINE_WORDS` | 12 | 1–1000 | Most words of such a line. |
+| `REFERENCES.ENTRY_MIN_WORDS` | 5 | 1–1000 | Fewest words of an entry. |
+| `REFERENCES.DEFAULT_REFERENCE_ITEMS` | 1, 3 | two rising numbers | Fewest and most references, if the template gives no limit. |
+| `REFERENCES.COMMON_WORDS` | 6 words | lowercase words | Words that do not count when a reply is compared with the entries ("this", "paper"). |
+| `WRITING.EARLIER_SECTION_WORDS` | 30 | 1–100000 | Words of each earlier section that the model sees, so that it does not repeat them. |
+| `WRITING.HEADLINE_TOKENS` | 128 | 1–100000 | Longest reply for the headline. A real limit, which applies only without thinking. |
+| `WRITING.REFERENCES_TOKENS` | 128 | 1–100000 | Longest reply for the numbers of references. A real limit, which applies only without thinking. |
+| `TEMPLATE_VALIDATION.LIMIT_TOLERANCE` | 0.1 | 0–1 | Share by which a limit on words may be missed. Limits on items are exact. |
+| `TEMPLATE_VALIDATION.MIN_TOTAL_WORDS` | 50 | 1–1000000 | Smallest `max_words` that a template may have. |
+| `ESTIMATES.PART_PROMPT_TOKENS` | 300 | 0–1000000 | Expected tokens of the instructions for a part. |
+| `ESTIMATES.NOTE_REPLY_TOKENS` | 256 | 1–131072 | Expected tokens of the notes on a part. |
+| `ESTIMATES.SECTION_PROMPT_TOKENS` | 400 | 0–1000000 | Expected tokens of the instructions for a section. |
+| `ESTIMATES.SECTION_REPLY_TOKENS` | 512 | 1–131072 | Expected tokens of a section. |
+| `ESTIMATES.REPLY_SHARE` | 0.6 | 0–1 | Share of these tokens that a reply uses on average. |
+| `ESTIMATES.REFERENCES_REPLY_TOKENS` | 20 | 0–1000000 | Expected tokens of the reply that chooses references. |
+| `MODEL_CALLS.THINKING` | `off` | `inherit`, `on`, `off` | Whether the model may [think](../../../docs/tool_packages.md#internal-thinking-policy). It applies to all calls of this tool, also to those that write the report. |
 
-| Key | Default | Meaning and validation |
-| --- | --- | --- |
-| `PROMPT_TOKENS_PER_SECOND` | 700.0 | Estimated model prompt-processing throughput; positive finite number. |
-| `REPLY_TOKENS_PER_SECOND` | 25.0 | Estimated generation throughput; positive finite number. |
-| `CALL_SECONDS` | 1.0 | Estimated fixed latency per model call; nonnegative finite number. |
-| `PART_PROMPT_TOKENS` | 300 | Estimated instruction tokens in each reading-part call; nonnegative integer. |
-| `SECTION_PROMPT_TOKENS` | 400 | Estimated instruction tokens in a writing call; nonnegative integer. |
-| `REPLY_SHARE` | 0.6 | Expected average proportion of the allowed output-token budget consumed; finite fraction from 0 to 1. |
-| `REFERENCES_REPLY_TOKENS` | 20 | Estimated response tokens for choosing reference numbers; nonnegative integer. |
-
-## `TEMPLATE_VALIDATION` — report checks
-
-| Key | Default | Meaning and validation |
-| --- | --- | --- |
-| `LIMIT_TOLERANCE` | 0.1 | Permitted fractional deviation from word-count limits, but not item limits; finite fraction from 0 to 1. |
-| `MIN_TOTAL_WORDS` | 50 | Smallest allowed template `max_words` front-matter value; positive integer. |
-
-## Report formatting and PDF output
-
-This tool writes a validated or explicitly approved warning report to the
-project's `outputs/` folder. Its private `_report_format.py` converts the supported
-report Markdown to escaped, styled HTML and extracts the report title. It
-has no GUI or PySide6 dependency. Formatting options are arguments of the
-formatter, not tool defaults.
-
-PDF generation is **optional**: the caller can supply the `ToolContext`
-`write_pdf` callback to render the Markdown. The desktop GUI supplies the
-private `kilin/gui/_report_pdf.py` adapter, which uses Qt's `QPdfWriter`
-and tries to fit the report on an A4 page by reducing its font size.
-When no callback is available (for example, from the CLI or a notebook),
-the Markdown report is still saved and no PDF is attempted. PDF errors
-or multi-page output are reported without discarding the Markdown file.
-
-The tool provides the PDF renderer with a private staging path in `outputs/`.
-Once a nonempty PDF is produced, it publishes the file under a numbered,
-non-overwriting name. The renderer must write to the staging path it is
-given, not select its own destination. Failed renders leave no partial
-public PDF and do not remove the saved Markdown report.
-
-PDF generation is not a project-type output-format setting. The caller
-controls whether a PDF renderer is available through `ToolContext`.
-
-## Using any template of the project
-
-An intent whose `template` setting is `"choose"` (`templated_report`, in the
-Literature and Writing Assistant project types) uses any template in the
-project's `templates/generate_paper_summary/` folder, so anyone can add a
-report format by adding
-a Markdown file there, without editing a project type:
-
-- **Routing.** Before each question is routed, `routing(settings,
-  project_root, others)` reads the project's templates and returns cues and
-  a router description (`ToolRouting`, added by `with_project_routing`). A
-  template whose title or file name has at least two words is cued after
-  a word asking to write ("write a journal club handout of smith20") or
-  before "of", "for", "on", "from" or "about" ("journal club for smith20");
-  the intent's own cues add "... template" forms ("use the minutes template
-  for smith20"). Templates that another intent of the project type names
-  (the four fixed Literature intents) are left to that intent.
-- **Choosing.** A complete template ID, filename (with or without `.md`),
-  or title names the format. Use the qualified workspace path to resolve
-  ambiguous names across report tools. For example, use the complete path
-  in backticks: `templates/generate_paper_summary/lab notes.md`.
-  Single or double quotes also delimit a path. Unquoted qualified paths
-  end at the first complete `.md` suffix; quote paths with punctuation or
-  an embedded `.md` that could be mistaken for the end of the filename.
-  Include `.md` in an unquoted path followed by other words. In unqualified
-  names, spaces, underscores, and hyphens are interchangeable; a shorter
-  name within a longer one is not a second
-  match. If two distinct templates are named, KíLín asks for exactly one
-  filename instead of silently picking the first. A uniquely named template
-  takes precedence over the configured default; an invalid named template
-  is rejected. When none is named, a fixed configured template is loaded
-  and validated. With `choose`, the project's only valid template is used,
-  or the user chooses among several (`ToolContext.choose`). No valid
-  template produces a diagnostic. The desktop GUI receives the choices
-  through the shared, traced `ask_choice` protocol before waiting for a
-  selection; cancellation or an invalid response stops the report. Without
-  an interactive callback, the answer lists the templates and how to name
-  one.
-- **Listing and checking.** "Which templates do I have?" lists each
-  template with its description, and those that break a rule with the
-  problem (`templates_answer`). "Check my journal_club template" says
-  whether it can be used, with its sections and limits, or what to fix.
-  Neither reads a document.
-- **The format guide.** `templates/generate_paper_summary/README.md` (shipped in
-  `templates/` here and installed with the templates) explains the format
-  for people writing a template by hand, with a complete example that the
-  tests check is valid. `template_names` skips it.
-
-## Workspace resources
-
-The core always creates `templates/` and `outputs/` for every project.
-On **new** project creation, the tool's `workspace_resources(settings)`
-returns the one bundled template selected by each configured intent, and
-for an intent using any template (`"choose"`) every bundled template and
-`README.md`.
-The core deduplicates repeated declarations and copies only required files.
-An unbundled custom template name results in no packaged resource:
-users can create the Markdown file manually in
-`templates/generate_paper_summary/`.
-
-Opening an existing project never replaces, recreates, or deletes its
-project-owned templates. Edited and custom files take precedence over the
-bundled resources; a missing file is reported instead of silently read
-from the package. Both `load_template` and `template_names` require an
-explicit directory to avoid accidentally reading global shipped assets.
-Symbolic links are not accepted as project templates. See
-`docs/project_workspaces.md` for the workspace resource contract.
-
-## Tests
-
-`tests/kilin/tools/generate_paper_summary/test_tool.py` tests the settings,
-registry integration, resource selection, parsing, and model-free error
-paths. `tests/kilin/tools/test__defaults.py` tests the shared private
-defaults reader. Further model orchestration tests can exercise the
-`ToolContext` callbacks with fakes instead of requiring an LLM.
-
-## Model completion
-
-Model calls must finish with usable final text. A token-limit stop, unfinished
-thinking block or missing final answer makes the operation incomplete; it is
-not a zero-match result. The shared adapter may retry unfinished exhausted
-thinking once without thinking; failed items remain explicitly incomplete.
-Internal parsers never receive thinking or truncated output.
-
-A report with no usable cited notes is not written. Independent useful
-sections may survive an item failure as an explicitly marked partial draft,
-subject to the partial-completion rules below. An otherwise complete
-report with character, word or item-count violations or explicitly marked
-unavailable references may instead be saved with explicit user approval;
-see **Validation warnings** below. Structural errors, model-completion
-failures, invalid citations and incomplete reading cannot be overridden
-by that approval. No invalid result is promoted to a validated report.
-Existing files remain untouched.
-
-## Validation warnings
-
-The headline is checked immediately after each model call. The same
-`REPAIR_ATTEMPTS` budget used for sections governs headline rewrites. A
-repair names the measured character count and aims below the exact limit.
-If the budget is exhausted, the shortest nonempty headline is retained,
-not cut mechanically. An empty normalized headline is also retried; if
-none is usable it remains an incomplete item.
-
-When reading coverage and generation are complete, the tool uses the
-existing choice callback to list residual template length violations and
-unavailable reference sections and offer **Save report anyway**. Each
-validation problem appears on its own bulleted line in the dialog. An
-unavailable reference list is replaced by an explicit notice, not an
-invented reference or a counted list item. Such a notice is not passed to
-later synthesis calls or counted as a completed section. Approval of a
-reference omission requires at least one usable section written from the
-paper's notes; a report containing only an unavailable bibliography (or
-only bibliographic metadata) is not sufficient. The decision is independent
-of the pre-reading confirmation policy. Only explicit selection saves the
-existing draft, without more model calls. Cancellation, an invalid choice
-or no callback (for example a headless script) leaves no new report file.
-
-Approved reports use `*_summary_with_warnings.md` and, when a PDF writer
-is available, a correspondingly named PDF. Both include the warnings below
-the headline. The result remains `status: partial`, `valid: false`,
-`reason: report_validation` and records `validation_override: true` and
-the original validation problems. Existing outputs are never overwritten.
-
-
-## Generation settings
-
-Output allowances come from the active session, including per-question GUI
-or API settings. They are ceilings for each model call, not target lengths
-or a total budget for a multi-call tool. Prose length is controlled by the
-prompt or report template; input passage budgets remain separate.
-
-`MODEL_CALLS` contains one key: `THINKING` (packaged value `"off"`).
-It accepts `inherit`, `on`, or `off` for internal `context.ask_model` calls.
-It never infers thinking from a token count. `context.write` always inherits
-main-session thinking. Router calls remain nonthinking and separately bounded.
-
-Thinking requests use the user's full allowance. Only nonthinking requests
-may use an explicit smaller cap, never exceeding the user's maximum.
-Changing `THINKING` to `inherit` resets this tool to the main setting; `on`
-forces thinking and bypasses local short-response caps. Restart after editing
-cached defaults. See the [shared policy](../../../docs/configuration.md#internal-tool-thinking)
-for precedence, output-limit exceptions, and configuration validation.
-
-## Partial completion
-
-Internal calls share the coordinator's one nonthinking recovery attempt when
-thinking exhausts the allowance before closing. Reading parts and report
-sections that still fail are explicitly recorded; independent work continues.
-Failed notes and section placeholders are never supplied as evidence to later
-sections. If useful checked sections remain, the tool saves a labelled
-`*_summary_partial.md` with `status: partial`, `valid: false`, omissions and no
-PDF. Existing complete outputs remain intact. With no usable notes/sections,
-no report is published. The separate approval path for length warnings and
-unavailable references does not bypass these partial-completion safeguards.
-
-### Source organization settings
-
-- `TARGET_ROLES` (`target_roles`, default `[]`): eligible anchor roles.
-- `EVIDENCE_ROLES` (`evidence_roles`, default `[]`): eligible related roles.
-- `RELATED_EVIDENCE` (`related_evidence`, default `[]`): accepted relation
-  identifiers to expand. Empty disables expansion. Empty role lists impose
-  no extra role restriction. Project overrides retain their precedence.
-
-Only original indexed passages of the chosen target and explicitly permitted
-related evidence are used. Bibliography links are not scientific evidence.
-Coverage identifies each physical member; unindexed or omitted material is
-not negative evidence.
-
-Reading parts never mix physical members. The anchor is read first, then
-related members in relative-path order, each in indexed passage order.
-`max_model_calls` limits planned reading-part calls across the group; final
-synthesis/section calls and existing bounded recovery are separate.
-
-Reports with incomplete reading coverage use the partial Markdown filename
-and produce no PDF. Bibliographic metadata and reference entries come only
-from the anchor. Group reports include a physical passage-number source map
-in addition to the template-controlled body. The explicit output operand
-remains a separate single-file read and is never imported or indexed.
+The [speeds of the model](../../../docs/tool_packages.md#asking-before-a-run)
+are the same in all tools.

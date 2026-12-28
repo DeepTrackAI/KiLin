@@ -1,8 +1,7 @@
-"""Expose trusted, opt-in kinds of provenance-linked source cards.
+"""Hold the kinds of source cards.
 
-The initial built-in kind summarizes scientific papers. Future kinds may
-represent patents, proposals, manuals, policy documents or other sources,
-with different generation instructions and schemas but the same core index.
+KíLín has one kind, for scientific papers. A kind owns its instructions and
+its schema; the index is the same for every kind.
 
 Key Features
 ------------
@@ -18,34 +17,16 @@ Key Features
 Module Structure
 ----------------
 
-- ``ScientificPaperKind``
+- ``scientific_paper``
 
-    First registered source-card kind, with paper-specific validation.
-
-- ``generate_card``
-
-    Single-call scientific-paper eligibility and summary generation.
+    Whether a source is a scientific paper, and its card, in one model call.
 
 Examples
 --------
->>> from kilin.retrievals.source_cards.kinds import ScientificPaperKind
+>>> from kilin.retrievals.source_cards import ScientificPaperKind
 >>> ScientificPaperKind.identifier
 'scientific_paper'
 
 """
 
-from .scientific_paper import (
-    ScientificPaperKind,
-    card_passages,
-    card_prompt,
-    generate_card,
-    parse_card,
-)
-
-__all__ = [
-    "ScientificPaperKind",
-    "card_passages",
-    "card_prompt",
-    "generate_card",
-    "parse_card",
-]
+__all__: list[str] = []

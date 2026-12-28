@@ -1,8 +1,10 @@
 [project]
 name = "kilin"
-version = "0.1.0b3"
+version = "0.1.0b4"
 authors = [
     {name = "Io̍k-uí Tiunn"},
+    {name = "Anoop C. Patil"},
+    {name = "Sreekanth K. Manikandan"},
     {name = "Joana B. Pereira"},
     {name = "Carlo Manzo"},
     {name = "Giovanni Volpe"},
@@ -147,9 +149,14 @@ include = ["kilin*"]
 # Test and development tools are not runtime dependencies.
 [dependency-groups]
 dev = [
-    "black==26.5.1",
     "ipykernel==7.3.0",
+    # Progress bars in notebooks, and the form for comments on transcripts.
+    "ipywidgets==8.1.9",
     "jupyterlab==4.6.3",
+    {include-group = "lint"},
+]
+# Alone, for the check on GitHub.
+lint = [
     "ruff==0.16.6",
 ]
 test = [
@@ -158,13 +165,14 @@ test = [
     "nbformat",
 ]
 
-[tool.black]
-line-length = 79
-target-version = ["py312"]
-
 [tool.ruff]
 line-length = 79
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F"]
+
+# The package first finds its version; a notebook cell imports what it needs.
+[tool.ruff.lint.per-file-ignores]
+"kilin/__init__.py" = ["E402"]
+"*.ipynb" = ["E402"]

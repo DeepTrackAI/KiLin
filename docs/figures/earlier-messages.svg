@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="846" viewBox="0 0 1280 846" role="img" aria-labelledby="figure-title figure-description">
+<title id="figure-title">Earlier messages in a new answer</title>
+<desc id="figure-description">Three saved files carry what was said into a direct answer. The chats give the chat history, and through a separate index the conversation memory. The feedback removes disliked answers from the history, and disliked or excluded messages from the memory. The remembered entries that hold in the chat are all given, without a search. None of these three parts of the prompt is evidence. The documents take their own way, through the document search, and only their numbered passages can be cited.</desc>
+<defs>
+  <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-green" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/></marker>
+  <marker id="arrow-gray" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#64748B" stroke-width="1.4" stroke-linecap="round"/></marker>
+</defs>
+<style>
+  text { font-family: Inter, 'Avenir Next', 'Segoe UI', Arial, sans-serif; }
+  .heading { font-size: 16px; font-weight: 700; fill: #475569; }
+  .band { font-size: 15px; font-weight: 700; }
+  .name { font-size: 20px; font-weight: 700; fill: #0F172A; }
+  .detail { font-size: 17px; fill: #475569; }
+  .file { font-size: 15px; fill: #475569; font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .label { font-size: 15px; font-weight: 700; }
+</style>
+<rect width="1280" height="846" fill="#FFFFFF"/>
+<rect width="1280" height="9" fill="#4F46E5"/>
+<text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">Earlier messages in a new answer</text>
+<text x="46" y="76" font-size="18" fill="#64748B">What was said and what the documents say reach the model separately</text>
+<line x1="43" y1="93" x2="1237" y2="93" stroke="#E2E8F0" stroke-width="1.5"/>
+<text class="heading" x="60" y="124">Saved in the project</text>
+<text class="heading" x="480" y="124">Chosen for the question</text>
+<text class="heading" x="920" y="124">In the prompt of the answer</text>
+<g id="what-was-said">
+  <rect x="30" y="140" width="1220" height="440" rx="16" fill="#E0F2FE" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="167" fill="#075985">WHAT WAS SAID</text>
+</g>
+<g id="what-the-documents-say">
+  <rect x="30" y="598" width="1220" height="168" rx="16" fill="#DCF7E8" stroke="#D6DEE9"/>
+  <text class="band" x="60" y="625" fill="#065F46">WHAT THE DOCUMENTS SAY</text>
+</g>
+<polyline id="chats-to-history" points="380,212 478,212" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="chats-to-memory" points="380,268 415,268 415,344 478,344" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#arrow-green)"/>
+<polyline id="feedback-to-history" points="380,370 445,370 445,252 478,252" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
+<polyline id="feedback-to-memory" points="380,398 478,398" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
+<polyline id="entries-to-list" points="380,506 478,506" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="documents-to-search" points="380,692 478,692" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<polyline id="history-to-prompt" points="820,234 918,234" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="memory-to-prompt" points="820,370 918,370" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#arrow-indigo)"/>
+<polyline id="list-to-prompt" points="820,506 918,506" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="passages-to-prompt" points="820,692 918,692" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<g id="chats">
+  <rect x="60" y="178" width="320" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="178" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="211">Chats</text>
+  <text class="file" x="82" y="240">logs/traces/</text>
+  <text class="detail" x="82" y="266">Every question and answer</text>
+</g>
+<g id="feedback">
+  <rect x="60" y="314" width="320" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="314" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="347">Feedback</text>
+  <text class="file" x="82" y="376">memory/feedback.json</text>
+  <text class="detail" x="82" y="402">Like, Dislike and Exclude</text>
+</g>
+<g id="remembered-entries">
+  <rect x="60" y="450" width="320" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="450" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="483">Remembered entries</text>
+  <text class="file" x="82" y="512">memory/remembered.json</text>
+  <text class="detail" x="82" y="538">“From now on, …”, word for word</text>
+</g>
+<g id="documents">
+  <rect x="60" y="636" width="320" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="636" width="6" height="112" rx="3" fill="#059669"/>
+  <text class="name" x="82" y="669">Documents</text>
+  <text class="file" x="82" y="698">sources/</text>
+  <text class="detail" x="82" y="724">The files of the project</text>
+</g>
+<g id="chat-history">
+  <rect x="480" y="178" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="178" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="211">Chat history</text>
+  <text class="detail" x="502" y="240">Recent and related turns of this chat</text>
+  <text class="detail" x="502" y="266">Without disliked answers</text>
+</g>
+<g id="conversation-memory">
+  <rect x="480" y="314" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="314" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="347">Conversation memory</text>
+  <text class="detail" x="502" y="376">Searches all chats of the project</text>
+  <text class="detail" x="502" y="402">If the project and the intent allow it</text>
+</g>
+<g id="entries-that-hold">
+  <rect x="480" y="450" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="450" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="483">Entries that hold in this chat</text>
+  <text class="detail" x="502" y="512">Its own and those for the project</text>
+  <text class="detail" x="502" y="538">All of them, without a search</text>
+</g>
+<g id="document-search">
+  <rect x="480" y="636" width="340" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="480" y="636" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="502" y="669">Document search</text>
+  <text class="detail" x="502" y="698">Passages that fit the question</text>
+  <text class="detail" x="502" y="724">In the indexes of the documents</text>
+</g>
+<g id="earlier-turns">
+  <rect x="920" y="178" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="178" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="942" y="211">Earlier turns</text>
+  <text class="detail" x="942" y="240">Without their old citations</text>
+  <text class="label" x="942" y="266" fill="#BE123C">Not evidence</text>
+</g>
+<g id="memory-quotes">
+  <rect x="920" y="314" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="314" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="942" y="347">Memory M1, M2, …</text>
+  <text class="detail" x="942" y="376">Quoted messages of other turns</text>
+  <text class="label" x="942" y="402" fill="#BE123C">Not evidence</text>
+</g>
+<g id="entry-list">
+  <rect x="920" y="450" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="450" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="942" y="483">List of these entries</text>
+  <text class="detail" x="942" y="512">In the user’s words</text>
+  <text class="label" x="942" y="538" fill="#BE123C">Not evidence</text>
+</g>
+<g id="passages">
+  <rect x="920" y="636" width="300" height="112" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="920" y="636" width="6" height="112" rx="3" fill="#4F46E5"/>
+  <text class="name" x="942" y="669">Passages [1], [2], …</text>
+  <text class="detail" x="942" y="698">With file and place</text>
+  <text class="label" x="942" y="724" fill="#047857">Evidence, can be cited</text>
+</g>
+<rect y="792" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="792" x2="1236" y2="792" stroke="#E2E8F0"/>
+<text x="45" y="825" font-size="16" fill="#475569">Direct answers · dashed: optional · gray: the user’s ratings · a tool gets no conversation memory</text>
+<text x="1235" y="825" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+</svg>

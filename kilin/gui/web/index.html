@@ -11,6 +11,10 @@
     <script src="version_panel.js" defer></script>
     <script src="source_organization_panel.js" defer></script>
     <script src="model_generation_panel.js" defer></script>
+    <script src="remembered_entries.js" defer></script>
+    <script src="outline_panel.js" defer></script>
+    <script src="overview_page.js" defer></script>
+    <script src="chat_answers.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -30,6 +34,7 @@
           <section class="sidebar-section" data-section="conversations">
             <div class="sidebar-section-head">
               <button type="button" class="sidebar-section-toggle" aria-expanded="true" aria-controls="conversation-list">Conversations<svg class="sidebar-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+              <button id="open-overview" type="button" class="sidebar-section-action" aria-label="Overview of all chats" title="Overview of all chats" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/></svg></button>
               <button id="sort-conversations" type="button" class="sidebar-section-action" aria-label="Sort conversations" title="Sort conversations"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
               <button id="new-chat" type="button" class="sidebar-section-action" aria-label="New chat" title="New chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
             </div>
@@ -44,6 +49,7 @@
           <strong id="topbar-chat-name"></strong>
           <span id="topbar-turn-count">0 turns</span>
         </div>
+        <div id="topbar-overview" class="topbar-project hidden"><strong id="topbar-overview-name"></strong><span>Overview</span></div>
         <button id="open-models" class="sidebar-toggle" type="button">Settings</button>
         <span id="connection" class="top-status">Init</span>
         <button id="toggle-workspace" class="panel-toggle hidden" type="button" aria-label="Hide side panels" title="Hide side panels"><span></span></button>
@@ -107,6 +113,7 @@
                     <div class="effort-heading effort-temperature-row"><label for="effort-temperature"><span>Temperature</span></label><input id="effort-temperature" type="number" min="0" max="2" step="0.1" form="effort-settings" aria-label="Answer temperature"></div>
                     <small id="effort-native-temperature-note"></small>
                     <div class="effort-heading effort-temperature-row"><label for="effort-max-new-tokens">Max answer tokens</label><input id="effort-max-new-tokens" type="number" min="1" step="1" placeholder="Auto" form="effort-settings" aria-label="Maximum answer tokens"></div>
+                    <div class="effort-heading effort-temperature-row"><label for="effort-seed" title="Used for the next question only. The details of an answer show the seed it was made with.">Seed, next question</label><input id="effort-seed" type="text" inputmode="numeric" autocomplete="off" placeholder="Auto" form="effort-settings" aria-label="Seed for the next question"></div>
                     <button id="effort-model-settings" type="button" class="secondary effort-model-settings">Model settings…</button>
                   </div>
                   <div class="effort-section">
@@ -151,6 +158,24 @@
         </form>
       </section>
 
+      <section id="overview" class="overview" aria-labelledby="overview-name">
+        <div class="overview-heading">
+          <div><h1 id="overview-name"></h1><p id="overview-count" class="hint"></p></div>
+          <button id="overview-copy" class="secondary" type="button">Copy overview</button>
+        </div>
+        <p id="overview-error" class="error hidden" role="alert"></p>
+        <section id="overview-remembered" class="hidden" aria-labelledby="overview-remembered-title">
+          <h2 id="overview-remembered-title">Always remembered</h2>
+          <div id="overview-remembered-list"></div>
+        </section>
+        <div id="overview-chats"></div>
+        <div id="overview-missing" class="outline-missing"></div>
+        <details id="overview-kept-out" class="hidden">
+          <summary>Not in the overview <span id="overview-kept-out-count"></span></summary>
+          <div id="overview-kept-out-list"></div>
+        </details>
+      </section>
+
       <div id="activity" class="activity hidden" role="status">
         <div class="activity-heading">
           <strong id="activity-percent">Starting…</strong>
@@ -176,13 +201,28 @@
         </details>
       </aside>
       <div id="side-divider" class="side-divider" role="separator" aria-orientation="horizontal" title="Drag to resize; double-click to reset"></div>
-      <aside class="references-panel" aria-label="References for the selected answer">
-        <details id="references-section" open>
-          <summary>References</summary>
-          <p id="references-for" class="hint">Select an answer to see its sources.</p>
-          <div id="references-list"></div>
-        </details>
-      </aside>
+      <div id="side-lower" class="side-lower">
+        <aside id="outline-panel" class="outline-panel hidden" aria-label="Outline of this chat">
+          <details id="outline-section" open>
+            <summary id="outline-title">Outline</summary>
+            <details id="outline-remembered" class="hidden" open>
+              <summary>Always remembered <span id="outline-remembered-count"></span></summary>
+              <div id="outline-remembered-list"></div>
+            </details>
+            <div class="outline-heading"><p id="outline-count" class="hint"></p><button id="outline-copy" type="button">Copy outline</button></div>
+            <div id="outline-list"></div>
+            <div id="outline-missing" class="outline-missing"></div>
+          </details>
+        </aside>
+        <div id="outline-divider" class="side-divider" role="separator" aria-orientation="horizontal" title="Drag to resize; double-click to reset"></div>
+        <aside class="references-panel" aria-label="References for the selected answer">
+          <details id="references-section" open>
+            <summary>References</summary>
+            <p id="references-for" class="hint">Select an answer to see its sources.</p>
+            <div id="references-list"></div>
+          </details>
+        </aside>
+      </div>
     </div></div>
     <section id="models-panel" class="models-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="models-title">
       <div class="models-card">
@@ -273,9 +313,9 @@
               <!-- Kept hidden: the rows below edit these values. -->
               <div class="hidden" aria-hidden="true">
                 <label for="chat-model" data-settings-key="project.profile.chat_mlx">Default language model</label>
-                <div class="model-picker"><input id="chat-model" type="text" autocomplete="off"><button id="chat-model-options" type="button" class="secondary" aria-label="Show all cached language models" aria-controls="chat-model-menu" aria-expanded="false"></button><div id="chat-model-menu" class="model-menu hidden" role="listbox"></div></div>
+                <input id="chat-model" type="text" autocomplete="off">
                 <label for="embedding-model" data-settings-key="model_settings.embedding_models">Embedding model</label>
-                <div class="model-picker"><input id="embedding-model" type="text" autocomplete="off"><button id="embedding-model-options" type="button" class="secondary" aria-label="Show all cached embedding models" aria-controls="embedding-model-menu" aria-expanded="false"></button><div id="embedding-model-menu" class="model-menu hidden" role="listbox"></div></div>
+                <input id="embedding-model" type="text" autocomplete="off">
                 <label for="query-format" data-settings-key="model_settings.query_format">Embedding query format</label>
                 <select id="query-format"><option value="qwen3">Qwen3</option><option value="plain">Plain text</option></select>
               </div>
@@ -329,6 +369,10 @@
               <label class="chat-setting" for="temperature" data-settings-key="project.profile.temperature">Temperature <input id="temperature" type="number" min="0" max="2" step="0.1"></label>
               <small id="native-temperature-note"></small>
               <label class="chat-setting" for="max-new-tokens" data-settings-key="project.profile.max_new_tokens">Maximum answer tokens <input id="max-new-tokens" type="number" min="1" placeholder="Automatic (remaining context)"></label>
+              <div class="chat-setting">
+                <label for="project-seed" data-settings-key="project.profile.seed">Random seed</label>
+                <div class="folder-row"><input id="project-seed" type="text" inputmode="numeric" autocomplete="off" placeholder="Drawn at random"><button id="new-project-seed" type="button" class="secondary hidden">New random seed</button></div>
+              </div>
             </div>
             <!-- Filled with the Models tab's drafts, so it applies with them. -->
             <div id="search-depth"></div>
@@ -406,7 +450,7 @@
                   <select id="memory-questions"><option value="all">All eligible questions</option><option value="none">None</option></select>
                 </label>
                 <label for="memory-answers" data-settings-key="project_behavior.memory.answers">Index answers
-                  <select id="memory-answers"><option value="none">None</option><option value="selected">Saved or liked only</option><option value="all">All eligible answers</option></select>
+                  <select id="memory-answers"><option value="none">None</option><option value="selected">Liked only</option><option value="all">All eligible answers</option></select>
                 </label>
                 <label for="memory-max-hits" data-settings-key="project_behavior.memory.max_hits">Maximum memory turns
                   <input id="memory-max-hits" type="number" min="1" step="1">
@@ -425,8 +469,8 @@
               <p id="memory-index-status" class="hint" role="status">No memory index status available.</p>
               <button id="sync-memory-index" class="secondary" type="button" disabled>Update conversation memory</button>
               <div class="memory-management" aria-labelledby="memory-management-title">
-                <h4 id="memory-management-title">Manage remembered messages</h4>
-                <p class="hint">Inspect saved project discussions. Exclude removes a message from future memory retrieval without deleting the conversation or changing Save, Like, or Dislike. Restoring still follows project and intent policies.</p>
+                <h4 id="memory-management-title">Manage saved messages</h4>
+                <p class="hint">Inspect saved project discussions. Exclude removes a message from future memory retrieval without deleting the conversation or changing Like or Dislike. Restoring still follows project and intent policies.</p>
                 <p id="memory-messages-status" class="hint" role="status">Open a project to inspect messages.</p>
                 <div id="memory-messages-list" class="memory-messages-list" aria-label="Saved conversation messages"></div>
                 <div class="source-card-actions memory-messages-pages">

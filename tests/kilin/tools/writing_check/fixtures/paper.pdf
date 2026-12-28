@@ -1,0 +1,86 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 2068 >>
+stream
+BT /F2 13 Tf 72 720 Td (Activity patterns in synthetic cell networks) Tj ET
+BT /F1 10.5 Tf 72 706 Td (A. Example and B. Placeholder) Tj ET
+BT /F1 10.5 Tf 72 692 Td (Synthetic Institute of Fixtures \(this document is a test fixture\)) Tj ET
+BT /F2 13 Tf 72 664 Td (Abstract) Tj ET
+BT /F1 10.5 Tf 72 636 Td (We describe a short pipeline that groups the activity of synthetic cell) Tj ET
+BT /F1 10.5 Tf 72 622 Td (networks into a few patterns. Each recording is normalized, split into) Tj ET
+BT /F1 10.5 Tf 72 608 Td (windows of one second and analyzed with a matrix factorization and a) Tj ET
+BT /F1 10.5 Tf 72 594 Td (small neural network. The patterns are stable across recordings, and) Tj ET
+BT /F1 10.5 Tf 72 580 Td (our analyses show that the pipeline needs only a few minutes of data.) Tj ET
+BT /F1 10.5 Tf 72 566 Td (All data and names in this document are fictional.) Tj ET
+BT /F2 13 Tf 72 538 Td (1. Introduction) Tj ET
+BT /F1 10.5 Tf 72 510 Td (Activity patterns in cell networks are often found with non-negative) Tj ET
+BT /F1 10.5 Tf 72 496 Td (matrix factorization \(NMF\) [1] or with a multilayer perceptron \(MLP\)) Tj ET
+BT /F1 10.5 Tf 72 482 Td (trained on labeled windows [2]. Both methods need long recordings. Here) Tj ET
+BT /F1 10.5 Tf 72 468 Td (we combine them: NMF finds the patterns, and the MLP assigns each) Tj ET
+BT /F1 10.5 Tf 72 454 Td (window to one of them.) Tj ET
+BT /F2 13 Tf 72 426 Td (2. Methods) Tj ET
+BT /F1 10.5 Tf 72 398 Td (Each recording was normalized to unit variance and split into windows) Tj ET
+BT /F1 10.5 Tf 72 384 Td (of one second. The color of each trace in Fig. 1 marks its pattern.) Tj ET
+BT /F2 13 Tf 72 356 Td (2.1. Data analysis) Tj ET
+BT /F1 10.5 Tf 72 328 Td (We analyzed 40 synthetic recordings. The analyses used NMF with four) Tj ET
+BT /F1 10.5 Tf 72 314 Td (components and an MLP with one hidden layer of 16 units. The code is) Tj ET
+BT /F1 10.5 Tf 72 300 Td (available at https://example.org/loadData, and its main script,) Tj ET
+BT /F1 10.5 Tf 72 286 Td (load_data.m, can load data from any folder.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 1144 >>
+stream
+BT /F2 13 Tf 72 720 Td (3. Results) Tj ET
+BT /F1 10.5 Tf 72 692 Td (NMF found four patterns in every recording \(Fig. 1\). The MLP assigned) Tj ET
+BT /F1 10.5 Tf 72 678 Td (92% of the windows to the same pattern as NMF, and its behavior did) Tj ET
+BT /F1 10.5 Tf 72 664 Td (not depend on the length of the recording.) Tj ET
+BT /F1 10.5 Tf 72 636 Td (Fig. 1. Patterns found in the synthetic recordings. a Mean activity of) Tj ET
+BT /F1 10.5 Tf 72 622 Td (the four patterns found by NMF in one recording, with a shaded band) Tj ET
+BT /F1 10.5 Tf 72 608 Td (showing one standard deviation across windows; b the same patterns in) Tj ET
+BT /F1 10.5 Tf 72 594 Td (a second recording, ordered by their peak time and normalized to their) Tj ET
+BT /F1 10.5 Tf 72 580 Td (largest value; c the fraction of windows that the MLP assigned to each) Tj ET
+BT /F1 10.5 Tf 72 566 Td (pattern, for recordings of one, two and five minutes.) Tj ET
+BT /F2 13 Tf 72 538 Td (4. Discussion) Tj ET
+BT /F1 10.5 Tf 72 510 Td (The pipeline is fast and simple. It could be tested next on recordings) Tj ET
+BT /F1 10.5 Tf 72 496 Td (with more cells and longer windows.) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Title (Synthetic paper for the grammar check) /Author (KiLinSystemTests fixture) >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000220 00000 n 
+0000000322 00000 n 
+0000002442 00000 n 
+0000002578 00000 n 
+0000003774 00000 n 
+0000003910 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /Info 9 0 R >>
+startxref
+4013
+%%EOF

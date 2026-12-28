@@ -9,8 +9,14 @@ Key Features
 
 Module Structure
 ----------------
+- ``SOURCE_SNAPSHOT_FIELDS`` names the shared fields of each source event,
+  and ``SOURCE_SNAPSHOT_REFERENCE`` the field that replaces them.
+- ``SEMANTIC_SNAPSHOT_EVENTS`` and ``SEMANTIC_SNAPSHOT_WRITERS`` name the
+  events with a manifest and those that can refer to one, with
+  ``SEMANTIC_SNAPSHOT_REFERENCE``.
 - ``snapshot_bytes`` and ``snapshot_reference`` encode snapshots and their
   direct references.
+- ``is_snapshot_reference`` checks the form of a reference.
 - ``source_snapshot`` extracts the supported source observation fields.
 - ``resolve_source_reference`` verifies and expands a compact observation.
 - ``semantic_snapshot`` and ``resolve_semantic_reference`` share the exact
@@ -35,6 +41,7 @@ __all__ = [
     "SOURCE_SNAPSHOT_FIELDS",
     "snapshot_bytes",
     "snapshot_reference",
+    "is_snapshot_reference",
     "source_snapshot",
     "resolve_source_reference",
     "SEMANTIC_SNAPSHOT_REFERENCE",
@@ -61,8 +68,9 @@ SEMANTIC_SNAPSHOT_WRITERS: Final[frozenset[str]] = frozenset({
     "source_organization.reconciled",
     "gui.source_organization.apply.completed",
 })
-# Opening observations retain their existing whole-group compaction. They
-# may supply a full manifest, but never acquire an indirect group reference.
+# An opening observation is compacted as a whole group. It can supply the full
+# manifest for the others, but has no reference to a manifest itself: a
+# reference to its group would then be indirect.
 SEMANTIC_SNAPSHOT_EVENTS: Final[frozenset[str]] = (
     SEMANTIC_SNAPSHOT_WRITERS | {"gui.source_organization.observed"}
 )
@@ -73,7 +81,7 @@ def snapshot_bytes(snapshot: Mapping[str, object]) -> bytes:
 
     Parameters
     ----------
-    snapshot: mapping of str to object
+    snapshot: Mapping[str, object]
         Complete snapshot data, with JSON-compatible values.
 
     Returns
@@ -112,6 +120,33 @@ def snapshot_reference(key: str, sequence: int, encoded: bytes) -> dict:
     return {key: {"sequence": sequence, "sha256": sha256(encoded).hexdigest()}}
 
 
+def is_snapshot_reference(reference: object, sequence: int) -> bool:
+    """Tell whether a value has the form of a reference to an earlier record.
+
+    Parameters
+    ----------
+    reference: object
+        Value under the key of the reference.
+    sequence: int
+        Number of the record that contains it.
+
+    Returns
+    -------
+    bool
+        True for a smaller number together with a checksum. Whether this
+        record exists and has this checksum is not checked here.
+
+    """
+
+    return (
+        isinstance(reference, dict)
+        and set(reference) == {"sequence", "sha256"}
+        and type(reference["sequence"]) is int
+        and 0 < reference["sequence"] < sequence
+        and isinstance(reference["sha256"], str)
+    )
+
+
 def source_snapshot(event_type: str, details: Mapping[str, object]) -> dict:
     """Extract only complete, supported source snapshot fields.
 
@@ -119,7 +154,7 @@ def source_snapshot(event_type: str, details: Mapping[str, object]) -> dict:
     ----------
     event_type: str
         Physical scan, index check, or semantic observation event type.
-    details: mapping of str to object
+    details: Mapping[str, object]
         Full observation payload. Operation-specific fields are not extracted.
 
     Returns
@@ -174,7 +209,7 @@ def resolve_source_reference(
         Compact observation, including its independent inline fields.
     sequence: int
         Sequence number of the current observation.
-    latest: tuple of int and dict or None
+    latest: tuple[int, dict] | None
         Latest preceding complete observation of this type, not a reference.
 
     Returns
@@ -194,11 +229,7 @@ def resolve_source_reference(
     reference = details.get(key)
     fields = SOURCE_SNAPSHOT_FIELDS.get(event_type)
     if (fields is None or any(field in details for field in fields)
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid source snapshot reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError("Source reference does not identify latest snapshot.")
@@ -223,7 +254,7 @@ def semantic_snapshot(
     ----------
     event_type: str
         Semantic commit, reconciliation, application or opening observation.
-    details: mapping of str to object
+    details: Mapping[str, object]
         Original payload. Revisions, command inputs, inspection results and
         operation outcomes remain separate from the shared manifest.
 
@@ -265,7 +296,7 @@ def resolve_semantic_reference(
         Compact payload with all independent operation details still inline.
     sequence: int
         Sequence number of the current event.
-    latest: tuple of int, str and dict or None
+    latest: tuple[int, str, dict] | None
         Number, type and full details of the most recent eligible semantic
         observation. A compact event never becomes a reference target.
 
@@ -287,11 +318,7 @@ def resolve_semantic_reference(
     if (event_type not in SEMANTIC_SNAPSHOT_WRITERS
             or "source_organization" in details
             or SOURCE_SNAPSHOT_REFERENCE in details
-            or not isinstance(reference, dict)
-            or set(reference) != {"sequence", "sha256"}
-            or type(reference["sequence"]) is not int
-            or not 0 < reference["sequence"] < sequence
-            or not isinstance(reference["sha256"], str)):
+            or not is_snapshot_reference(reference, sequence)):
         raise ValueError("Invalid semantic snapshot reference.")
     if latest is None or latest[0] != reference["sequence"]:
         raise ValueError("Semantic reference does not identify latest state.")

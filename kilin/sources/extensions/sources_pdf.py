@@ -2,21 +2,19 @@
 
 The specialized reader extracts page text with ``pdfminer.six`` layout
 analysis, which builds words from glyph boxes and real font metrics, so word
-spacing follows the printed page (``pypdf``'s plain mode split some
-letter-spaced words, such as acronyms, in two). ``pypdf`` still checks
-encryption and
+spacing follows the printed page (``pypdf``'s plain mode splits some
+letter-spaced words, such as acronyms, in two). ``pypdf`` checks encryption,
 counts pages, and supplies the text when ``pdfminer.six`` cannot parse a
 file. The reader cleans problematic characters and joins pages with
-form-feed separators. Extraction
-turns nonblank pages into units labeled ``Page N``. Line numbers refer to the
-extracted text within a page, not to a stable visual layout in the PDF.
+form-feed separators. Extraction turns nonblank pages into units labeled
+``Page N``. Line numbers refer to the extracted text within a page, not to a
+stable visual layout in the PDF.
 
-The native-only reader does not perform optical character recognition.
-Project indexing can use the explicit local OCR entry point instead.
-Encrypted files are rejected; automatic project ingestion can retain
-empty page records when text is unavailable.
-Image-only content, equations, columns, and reading order are limited by
-the underlying text extractor.
+``read_source_file`` takes only the text that a PDF contains.
+``read_pdf_with_ocr``, which project indexing uses, also recognizes scanned
+pages and can keep a PDF without text as empty pages. Encrypted files are
+rejected. Tables with a caption are written row by row; equations, all other
+tables and the reading order are limited by the underlying text extractor.
 
 Key Features
 ------------
@@ -29,6 +27,11 @@ Key Features
 - **Page provenance**
 
     Preserve original page numbers even when blank pages yield no unit.
+
+- **Tables with their header**
+
+    Keep each table in a passage of its own, and repeat the header in each
+    part of a long one.
 
 - **Explicit limitations**
 
@@ -44,14 +47,11 @@ Module Structure
 
 - ``read_pdf_with_ocr``
 
-    Explicitly extract pages with the optional local OCR adapter.
+    Extract pages, recognizing scanned ones on this computer.
 
 - ``extract_source_units``
 
-    Return one natural unit for each non-empty PDF page.
-
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
+    Return one natural unit for each non-empty PDF page, divided at its tables.
 
 Examples
 --------
@@ -59,28 +59,33 @@ Examples
 >>> report = kilin.scan_repository("/path/to/repository", extensions=[".pdf"])
 >>> units = kilin.extract_source_units(kilin.read_repository_files(report))
 
-The installed OCR runtime is loaded only when candidate pages need it.
+The packages for recognition are loaded only when a page needs them.
 
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 import re
 from typing import Final
 
-from pdfminer.high_level import extract_text as _pdfminer_text
-from pdfminer.layout import LAParams
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from kilin.sources.extensions import _pdf_ocr
-from kilin.repository import _source_access_error
+from kilin.sources.extensions._pdf_layout import read_pages
+from kilin.sources.extensions._pdf_tables import text_with_tables
+from kilin.sources._extraction import (
+    OCR_MODES, _readable_signs, _validate_page_records,
+)
+from kilin.sources._tables import with_table_parts
+from kilin.sources.pdf_signs import FINGERPRINT
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
     SourceUnit,
+    _read_failure,
     _source_unit,
 )
 
@@ -92,10 +97,11 @@ __all__ = [
 
 PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
-# projects that read PDFs, because their extracted text changes.
-PDF_TEXT_EXTRACTOR: Final[str] = "pdfminer.six layout v1"
-# Glyphs without a Unicode mapping, such as some bullets and math symbols.
-_UNMAPPED_GLYPH = re.compile(r"\(cid:\d+\)")
+# projects that read PDFs, because their extracted text changes. A new sign in
+# the table changes it by itself.
+PDF_TEXT_EXTRACTOR: Final[str] = (
+    f"pdfminer.six layout v4, signs {FINGERPRINT}"
+)
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 
 
@@ -133,8 +139,8 @@ def read_pdf_with_ocr(
     allow_empty: bool = False,
     progress_callback: Callable[[int, int], None] | None = None,
     _runtime: _pdf_ocr._OcrRuntime | None = None,
-) -> _pdf_ocr.PdfExtraction:
-    """Explicitly extract PDF text with optional local page recognition.
+) -> SourceFile:
+    """Extract PDF text and recognize the pages that need it.
 
     Parameters
     ----------
@@ -157,8 +163,8 @@ def read_pdf_with_ocr(
 
     Returns
     -------
-    PdfExtraction
-        Source text and separate metadata for every physical page.
+    SourceFile
+        Source text, with metadata for every physical page.
 
     Raises
     ------
@@ -168,8 +174,7 @@ def read_pdf_with_ocr(
 
     Notes
     -----
-    Project indexing retains the metadata for each extracted page.
-    Callers must retain its page metadata when using recognized text.
+    Callers must retain the page metadata when using recognized text.
     Automatic mode preserves native text on OCR failures and records the
     diagnostic. The original PDF is never modified.
 
@@ -179,7 +184,7 @@ def read_pdf_with_ocr(
         raise ValueError("progress_callback must be callable or None.")
     if type(allow_empty) is not bool:
         raise ValueError("allow_empty must be a boolean.")
-    if mode not in _pdf_ocr.OCR_MODES:
+    if mode not in OCR_MODES:
         raise ValueError(f"Invalid PDF OCR mode: {mode!r}")
     if mode == "force":
         # Force mode uses the native parser only to validate the document
@@ -188,35 +193,26 @@ def read_pdf_with_ocr(
         raw = clean = [""] * len(reader.pages)
     else:
         raw, clean = _read_native_pages(target, relative_path)
-        # Keep literal parser form feeds distinct from physical boundaries
-        # in this explicit API without changing legacy repository text.
-        clean = [page.replace(PAGE_BREAK, "\n") for page in clean]
-    pages, metadata = _pdf_ocr._recognize_pages(
+    pages, records = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,
         runtime=_runtime,
     )
     if mode == "off":
-        return _pdf_ocr.PdfExtraction(
-            _source_file_from_pages(relative_path, pages), metadata
+        return replace(
+            _source_file_from_pages(relative_path, pages), pdf_pages=records,
         )
     if not any(page.strip() for page in pages) and not (
         mode == "auto" and allow_empty
     ):
         diagnostic = next(
-            (record.diagnostic for record in metadata if record.diagnostic),
+            (record.diagnostic for record in records if record.diagnostic),
             None,
         )
         message = f"PDF has no extractable text: {relative_path.as_posix()}"
         if diagnostic:
             message += f"; {diagnostic}"
         raise _SourceContentError(message)
-    if mode == "auto" and allow_empty:
-        return _pdf_ocr.PdfExtraction(
-            SourceFile(relative_path, PAGE_BREAK.join(pages)), metadata
-        )
-    return _pdf_ocr.PdfExtraction(
-        _source_file_from_pages(relative_path, pages), metadata
-    )
+    return SourceFile(relative_path, PAGE_BREAK.join(pages), records)
 
 
 def _read_native_pages(
@@ -249,15 +245,15 @@ def _read_native_pages(
         if pages is None:
             pages = [page.extract_text() or "" for page in reader.pages]
         clean = [_clean_extracted_text(page) for page in pages]
-    except (KeyError, PdfReadError) as error:
-        raise _SourceContentError(
-            f"Cannot extract PDF text: {relative_path.as_posix()}"
+    except Exception as error:  # Damage gives errors of many kinds.
+        raise _read_failure(
+            error, f"Cannot extract PDF text: {relative_path.as_posix()}",
         ) from error
     return pages, clean
 
 
 def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
-    """Validate the native PDF reader before accessing its physical pages.
+    """Open a PDF and find its pages.
 
     Parameters
     ----------
@@ -269,7 +265,7 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
     Returns
     -------
     PdfReader
-        Open, unencrypted PDF document.
+        Open, unencrypted PDF document, whose pages can be counted.
 
     Raises
     ------
@@ -280,16 +276,15 @@ def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
 
     try:
         reader = PdfReader(target)
-    except (OSError, PdfReadError) as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and not _source_access_error(error) else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read PDF: {relative_path.as_posix()}"
+        encrypted = reader.is_encrypted
+        if not encrypted:
+            len(reader.pages)
+    except Exception as error:  # Damage gives errors of many kinds.
+        raise _read_failure(
+            error, f"Cannot read PDF: {relative_path.as_posix()}",
         ) from error
 
-    if reader.is_encrypted:
+    if encrypted:
         raise _SourceContentError(
             f"Encrypted PDF is not supported: {relative_path.as_posix()}"
         )
@@ -350,16 +345,10 @@ def _layout_pages(target: Path, page_count: int) -> list[str] | None:
     """
 
     try:
-        text = _pdfminer_text(str(target), laparams=LAParams())
+        pages = [text_with_tables(page) for page in read_pages(target)]
     except Exception:  # Any parser failure falls back to pypdf.
         return None
-    pages = text.split(PAGE_BREAK)
-    # pdfminer ends every page, including the last, with a form feed.
-    if pages and not pages[-1].strip():
-        pages = pages[:-1]
-    if len(pages) != page_count:
-        return None
-    return pages
+    return pages if len(pages) == page_count else None
 
 
 def _clean_extracted_text(text: str) -> str:
@@ -368,6 +357,8 @@ def _clean_extracted_text(text: str) -> str:
     PDF font maps can produce isolated UTF-16 surrogate characters. They are
     not valid Unicode text and cannot be passed to a model tokenizer. This
     round trip combines valid surrogate pairs and replaces only isolated ones.
+    A form feed inside a page would look like the end of the page, so it
+    becomes the end of a line.
 
     Parameters
     ----------
@@ -384,7 +375,8 @@ def _clean_extracted_text(text: str) -> str:
     """
 
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-    text = _UNMAPPED_GLYPH.sub("", text)
+    text = text.replace(PAGE_BREAK, "\n")
+    text = _readable_signs(text)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return _BLANK_LINES.sub("\n\n", text)
 
@@ -400,7 +392,8 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     Returns
     -------
     list[SourceUnit]
-        Non-empty page units in document order.
+        Non-empty page units in document order. The tables of a page are its
+        ``children``, with the text between them.
 
     """
 
@@ -408,12 +401,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     pages = source_file.text.split(PAGE_BREAK)
     metadata = source_file.pdf_pages
     if metadata:
-        _pdf_ocr._validate_page_records(source_file.text, metadata)
+        _validate_page_records(source_file.text, metadata)
     for page_number, page in enumerate(pages, start=1):
         lines = page.splitlines(keepends=True)
-        if page and not lines:
-            lines = [page]
-
         unit = _source_unit(
             source_file.path,
             lines,
@@ -424,6 +414,6 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
             pdf_extraction=metadata[page_number - 1] if metadata else None,
         )
         if unit is not None:
-            units.append(unit)
+            units.append(with_table_parts(unit))
 
     return units

@@ -36,17 +36,22 @@ Module Structure
 
     Embeddings bound to one card and one search-text projection.
 
-- ``prepare_source_card_index`` and ``plan_source_card_updates``
+- ``prepare_source_card_index`` and ``prepare_source_card_vectors``
 
-    Admit validated results and plan incremental content updates.
+    Admit validated results and vectors.
 
-- ``prepare_source_card_vectors`` and ``plan_source_card_vectors``
+- ``plan_source_card_updates`` with ``SourceCardUpdatePlan``, and
+  ``plan_source_card_vectors`` with ``SourceCardVectorPlan``
 
-    Validate vectors and plan independent embedding reuse.
+    Say which cards and vectors stay and which are made again.
 
-- ``search_source_cards``
+- ``card_digest`` and ``search_text_digest``
 
-    Rank source/card-kind pairs using existing query embeddings.
+    Identify the card and the texts that a vector belongs to.
+
+- ``search_source_cards`` with ``SourceCardMatch``
+
+    Rank source/card-kind pairs with the vector of a question.
 
 Examples
 --------
@@ -75,10 +80,13 @@ from kilin.retrievals.source_cards.models import (
     SourceCard,
     SourceCardResult,
     SourceDescriptor,
-    _SHA256,
+    _check_card,
     _check_descriptor,
+    _check_hash,
     _check_identifier,
+    _check_optional_text,
     _check_path,
+    _check_versions,
 )
 from kilin.retrievals.source_cards.registry import SourceCardRegistry
 
@@ -300,16 +308,15 @@ class SourceCardVectorIndex:
         if type(self.records) is not tuple:
             raise ValueError("Vector records must be an immutable tuple.")
         seen: set[CardKey] = set()
-        dimension: int | None = None
+        dimensions: set[int] = set()
         for record in self.records:
-            current = _check_vector(record)
+            dimensions.add(_check_vector(record))
             if record.key in seen:
                 raise ValueError("Duplicate source-card vector identity.")
-            if dimension is not None and dimension != current:
+            if len(dimensions) > 1:
                 raise ValueError(
-                "All source-card vector dimensions must match."
-            )
-            dimension = current
+                    "All source-card vector dimensions must match."
+                )
             seen.add(record.key)
 
 
@@ -389,9 +396,7 @@ def prepare_source_card_index(
     """
 
     index = SourceCardIndex(tuple(records))
-    by_path: dict[Path, list[Chunk]] = {}
-    for chunk in chunks:
-        by_path.setdefault(chunk.path, []).append(chunk)
+    by_path = _chunks_by_path(chunks)
     for record in index.records:
         source = sources.get(record.result.path)
         if source is None:
@@ -460,6 +465,12 @@ def plan_source_card_updates(
     SourceCardUpdatePlan
         Reusable attempts and pending source/card-kind keys.
 
+    Raises
+    ------
+    ValueError
+        If a selected path has no description or no hash of its file, the kind
+        is not registered, or a setting is malformed.
+
     Notes
     -----
     Changes to generation models do not invalidate valid cards. Failed
@@ -472,9 +483,7 @@ def plan_source_card_updates(
         raise ValueError("retry_failed must be a boolean.")
     _check_optional_text(generation_model_id)
     _check_optional_text(generation_settings)
-    by_path: dict[Path, list[Chunk]] = {}
-    for chunk in chunks:
-        by_path.setdefault(chunk.path, []).append(chunk)
+    by_path = _chunks_by_path(chunks)
     existing = {record.key: record for record in previous.records}
     reused: list[IndexedSourceCard] = []
     pending: list[CardKey] = []
@@ -530,29 +539,16 @@ def card_digest(card: SourceCard) -> str:
     str
         Hex SHA-256 digest of the canonical card record.
 
+    Raises
+    ------
+    ValueError
+        If the argument is not a ``SourceCard``.
+
     """
 
     if not isinstance(card, SourceCard):
         raise ValueError("Expected a SourceCard.")
-    payload = {
-        "path": card.path.as_posix(),
-        "kind": card.kind,
-        "schema_version": card.schema_version,
-        "validation_version": card.validation_version,
-        "source_sha256": card.source_sha256,
-        "metadata": list(map(list, card.metadata)),
-        "statements": [
-            {
-                "field": stmt.field,
-                "text": stmt.text,
-                "chunk_ids": list(stmt.chunk_ids),
-            }
-            for stmt in card.statements
-        ],
-        "model_id": card.model_id,
-        "generation_settings": card.generation_settings,
-    }
-    return _digest(payload)
+    return _digest(_card_to_data(card))
 
 
 def search_text_digest(texts: Sequence[str]) -> str:
@@ -653,6 +649,12 @@ def plan_source_card_vectors(
     SourceCardVectorPlan
         Reusable vectors and valid cards needing new embeddings.
 
+    Raises
+    ------
+    ValueError
+        If the identity of the embedding model is empty, or the texts do not
+        belong to exactly the valid cards.
+
     Notes
     -----
     A card added, changed, or removed does not force recomputation of the
@@ -732,7 +734,7 @@ def search_source_cards(
 
     if type(count) is not int or count < 1:
         raise ValueError("count must be a positive whole number.")
-    norm = _norm(query_vector)
+    length = _checked_length(query_vector, "Query vector")
     if vectors.records and len(query_vector) != len(
         vectors.records[0].embeddings[0]
     ):
@@ -745,7 +747,7 @@ def search_source_cards(
                 and not document_candidate(record.path)):
             continue
         score = max(
-            _cosine(query_vector, norm, vector)
+            _cosine(query_vector, length, vector)
             for vector in record.embeddings
         )
         results.append(SourceCardMatch(score, record.path, record.kind))
@@ -756,7 +758,7 @@ def search_source_cards(
 
 
 def _cosine(
-    query: Sequence[float], query_norm: float, vector: Sequence[float]
+    query: Sequence[float], query_length: float, vector: Sequence[float]
 ) -> float:
     """Compute cosine similarity without overflowing raw dot products.
 
@@ -764,8 +766,8 @@ def _cosine(
     ----------
     query: Sequence[float]
         Validated query embedding.
-    query_norm: float
-        Its positive Euclidean norm.
+    query_length: float
+        Its positive Euclidean length.
     vector: Sequence[float]
         One validated card embedding of the same dimension.
 
@@ -776,9 +778,9 @@ def _cosine(
 
     """
 
-    vector_norm = _norm(vector)
+    length = _length(vector)
     return sum(
-        (a / query_norm) * (b / vector_norm)
+        (a / query_length) * (b / length)
         for a, b in zip(query, vector)
     )
 
@@ -802,14 +804,10 @@ def _check_record(record: IndexedSourceCard) -> None:
         raise ValueError("Expected an IndexedSourceCard.")
     if not isinstance(record.result, SourceCardResult):
         raise ValueError("Cached result must be a SourceCardResult.")
-    _check_path(record.result.path)
-    _check_identifier(record.result.kind, "card kind")
     _check_hash(record.source_sha256, "Source SHA-256")
     if record.extraction_sha256 is not None:
         _check_hash(record.extraction_sha256, "Extraction SHA-256")
-    for value in (record.schema_version, record.validation_version):
-        if type(value) is not int or value < 1:
-            raise ValueError("Cache versions must be positive integers.")
+    _check_versions(record)
     _check_optional_text(record.generation_model_id)
     _check_optional_text(record.generation_settings)
     if record.result.status != CARD_STATUS_VALID:
@@ -823,48 +821,7 @@ def _check_record(record: IndexedSourceCard) -> None:
         or card.generation_settings != record.generation_settings
     ):
         raise ValueError("Card content and cache metadata disagree.")
-    _check_card_shape(card)
-
-
-def _check_card_shape(card: SourceCard) -> None:
-    """Check saved card fields without requiring the original chunks.
-
-    Parameters
-    ----------
-    card: SourceCard
-        Card reconstructed from persistent storage.
-
-    Raises
-    ------
-    ValueError
-        If its immutable metadata or statement records are malformed.
-
-    """
-
-    if not isinstance(card, SourceCard):
-        raise ValueError("Expected a SourceCard.")
-    if type(card.metadata) is not tuple or (
-        len({key for key, _ in card.metadata}) != len(card.metadata)
-    ):
-        raise ValueError("Malformed or duplicate source-card metadata.")
-    for key, value in card.metadata:
-        _check_identifier(key, "metadata key")
-        if not isinstance(value, str):
-            raise ValueError("Source-card metadata values must be text.")
-    if type(card.statements) is not tuple or not card.statements:
-        raise ValueError("Source cards must have substantive statements.")
-    for statement in card.statements:
-        _check_identifier(statement.field, "statement field")
-        if not isinstance(statement.text, str) or not statement.text.strip():
-            raise ValueError("Invalid source-card statement text.")
-        if (
-            type(statement.chunk_ids) is not tuple
-            or not statement.chunk_ids
-            or any(not isinstance(cid, str) or not cid.strip()
-                   for cid in statement.chunk_ids)
-            or len(set(statement.chunk_ids)) != len(statement.chunk_ids)
-        ):
-            raise ValueError("Invalid source-card statement provenance.")
+    _check_card(card)
 
 
 def _check_vector(record: SourceCardVector) -> int:
@@ -895,62 +852,15 @@ def _check_vector(record: SourceCardVector) -> int:
     _check_hash(record.text_sha256, "Search-text SHA-256")
     if type(record.embeddings) is not tuple or not record.embeddings:
         raise ValueError("Source-card embeddings must be nonempty.")
-    dimension = None
+    dimensions: set[int] = set()
     for vector in record.embeddings:
-        if type(vector) is not tuple or not vector:
-            raise ValueError("Vectors must be nonempty immutable tuples.")
-        if any(
-            not _finite_number(value)
-            for value in vector
-        ):
-            raise ValueError("Source-card vectors must be finite numbers.")
-        _norm(vector)
-        if dimension is not None and len(vector) != dimension:
-            raise ValueError("Source-card vectors have mismatched dimensions.")
-        dimension = len(vector)
-    return dimension
-
-
-def _check_hash(value: object, label: str) -> None:
-    """Validate a canonical SHA-256 hexadecimal digest.
-
-    Parameters
-    ----------
-    value: object
-        Candidate hexadecimal digest.
-    label: str
-        Name used for diagnostics.
-
-    Raises
-    ------
-    ValueError
-        If the digest is not a lowercase, 64-character SHA-256 string.
-
-    """
-
-    if not isinstance(value, str) or not _SHA256.fullmatch(value):
-        raise ValueError(f"{label} must be lowercase SHA-256 hex.")
-
-
-def _check_optional_text(value: object) -> None:
-    """Reject invalid optional generation metadata.
-
-    Parameters
-    ----------
-    value: object
-        Optional model identity or generation settings fingerprint.
-
-    Raises
-    ------
-    ValueError
-        If a supplied value is not nonempty text.
-
-    """
-
-    if value is not None and (
-        not isinstance(value, str) or not value.strip()
-    ):
-        raise ValueError("Optional generation metadata must be text.")
+        if type(vector) is not tuple:
+            raise ValueError("Vectors must be immutable tuples.")
+        _checked_length(vector, "Source-card vector")
+        dimensions.add(len(vector))
+    if len(dimensions) != 1:
+        raise ValueError("Source-card vectors have mismatched dimensions.")
+    return dimensions.pop()
 
 
 def _finite_number(value: object) -> bool:
@@ -976,23 +886,26 @@ def _finite_number(value: object) -> bool:
         return False
 
 
-def _norm(values: Sequence[float]) -> float:
-    """Validate a query/vector and return its Euclidean norm.
+def _checked_length(values: Sequence[float], label: str) -> float:
+    """Check a vector and return its Euclidean length.
 
     Parameters
     ----------
     values: Sequence[float]
-        Precomputed vector whose numerical validity is required.
+        Vector from an embedding model or a saved index.
+    label: str
+        Name of the vector in the message.
 
     Returns
     -------
     float
-        Positive Euclidean norm.
+        Positive length.
 
     Raises
     ------
     ValueError
-        If values are empty, nonfinite, or have zero norm.
+        If the vector is empty, has a component that is no finite number, or
+        has no positive finite length.
 
     """
 
@@ -1000,23 +913,93 @@ def _norm(values: Sequence[float]) -> float:
         not isinstance(values, Sequence)
         or isinstance(values, (str, bytes))
         or not values
-        or any(
-            not _finite_number(value)
-            for value in values
-        )
+        or not all(_finite_number(value) for value in values)
     ):
-        raise ValueError("Query vector must contain finite numbers.")
+        raise ValueError(f"{label} must contain finite numbers.")
+    length = _length(values) if any(values) else 0.0
+    if not isfinite(length) or length <= 0:
+        raise ValueError(f"{label} must have nonzero finite norm.")
+    return length
+
+
+def _length(values: Sequence[float]) -> float:
+    """Return the Euclidean length of a vector that is not zero.
+
+    Parameters
+    ----------
+    values: Sequence[float]
+        Finite components, of which one at least is not zero.
+
+    Returns
+    -------
+    float
+        Length. The components are divided by the largest one, so that no
+        square is too large or too small for a floating-point number.
+
+    """
+
     scale = max(abs(value) for value in values)
-    norm = scale * sqrt(sum((value / scale) ** 2 for value in values)) if (
-        scale
-    ) else 0.0
-    if not isfinite(norm) or norm <= 0:
-        raise ValueError("Query vector must have nonzero finite norm.")
-    return norm
+    return scale * sqrt(sum((value / scale) ** 2 for value in values))
+
+
+def _chunks_by_path(chunks: Sequence[Chunk]) -> dict[Path, list[Chunk]]:
+    """Return the chunks of every source, in their order.
+
+    Parameters
+    ----------
+    chunks: Sequence[Chunk]
+        Chunks of any number of sources.
+
+    Returns
+    -------
+    dict[pathlib.Path, list[Chunk]]
+        Chunks by source path.
+
+    """
+
+    by_path: dict[Path, list[Chunk]] = {}
+    for chunk in chunks:
+        by_path.setdefault(chunk.path, []).append(chunk)
+    return by_path
+
+
+def _card_to_data(card: SourceCard) -> dict[str, object]:
+    """Return a card in the form that is saved and hashed.
+
+    Parameters
+    ----------
+    card: SourceCard
+        Validated card.
+
+    Returns
+    -------
+    dict[str, object]
+        All fields of the card and its statements, ready for JSON.
+
+    """
+
+    return {
+        "path": card.path.as_posix(),
+        "kind": card.kind,
+        "schema_version": card.schema_version,
+        "validation_version": card.validation_version,
+        "source_sha256": card.source_sha256,
+        "metadata": [list(pair) for pair in card.metadata],
+        "statements": [
+            {
+                "field": stmt.field,
+                "text": stmt.text,
+                "chunk_ids": list(stmt.chunk_ids),
+            }
+            for stmt in card.statements
+        ],
+        "model_id": card.model_id,
+        "generation_settings": card.generation_settings,
+    }
 
 
 def _digest(value: object) -> str:
-    """Hash a canonical JSON value without depending on storage location.
+    """Hash a JSON value in one fixed spelling.
 
     Parameters
     ----------

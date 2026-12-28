@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Eleven editable SVG schematics illustrate implemented KíLín components,
+Editable SVG schematics illustrate implemented KíLín components,
 execution paths and ownership boundaries. Each figure belongs to one
 technical reference. The diagrams complement the documented contracts;
 they do not describe unimplemented capabilities.
@@ -31,18 +31,19 @@ necessarily a normal part of an offline RAG operation.
 | [workspace-ownership.svg](figures/workspace-ownership.svg) | [Project workspaces](project_workspaces.md) | What is packaged, user-wide, or per-project? |
 | [source-ingestion.svg](figures/source-ingestion.svg) | [Source pipeline](source_pipeline.md) | How do selection, imports and chunks differ? |
 | [retrieval-indexes.svg](figures/retrieval-indexes.svg) | [Retrieval](retrieval_pipeline.md) | How does three-channel hybrid passage retrieval work? |
+| [source-first-retrieval.svg](figures/source-first-retrieval.svg) | [Retrieval](retrieval_pipeline.md) | How are documents chosen before passages, and within which limits? |
+| [message-ways.svg](figures/message-ways.svg) | [Answering](answering_pipeline.md) | Which messages need no model, and what answers the others? |
 | [answer-sequence.svg](figures/answer-sequence.svg) | [Answering](answering_pipeline.md) | Which stages precede a committed answer? |
+| [citation-checks.svg](figures/citation-checks.svg) | [Answering](answering_pipeline.md) | What happens to the citations of an answer? |
 | [model-lifetimes.svg](figures/model-lifetimes.svg) | [Model management](model_management.md) | What is loaded, reused, or released? |
 | [gui-processes.svg](figures/gui-processes.svg) | [GUI architecture](gui_architecture.md) | What crosses Qt and subprocess boundaries? |
 | [configuration-precedence.svg](figures/configuration-precedence.svg) | [Configuration](configuration.md) | How do creation defaults differ from saved settings? |
-| [tool-contract.svg](figures/tool-contract.svg) | [Extension interfaces](extension_interfaces.md) | How does an intent invoke a registered tool? |
+| [tool-contract.svg](figures/tool-contract.svg) | [Extension interfaces](extension_interfaces.md) | How does an intent run a tool? |
+| [tool-reading.svg](figures/tool-reading.svg) | [Extension interfaces](extension_interfaces.md) | How much of the documents does a tool read? |
 | [conversation-ownership.svg](figures/conversation-ownership.svg) | [Conversation ownership](conversation_ownership.md) | How do locks and atomic checkpoints interact? |
+| [earlier-messages.svg](figures/earlier-messages.svg) | [Conversation memory](conversation_memory.md) | How does what was said reach a later answer? |
+| [system-test-run.svg](figures/system-test-run.svg) | [System testing](system_testing.md) | How does a change of the answers become visible? |
 | [trust-boundaries.svg](figures/trust-boundaries.svg) | [Security](security.md) | What remains untrusted or potentially external? |
-
-The retrieval-indexes figure depicts the three-channel `hybrid` path.
-Four-channel `source_first` retrieval additionally ranks persisted source
-cards at the source level, then selects original passages; see the
-[retrieval reference](retrieval_pipeline.md#four-channel-source-first-retrieval-and-evidence-budgets).
 
 The illustrations intentionally omit some implementation detail to remain
 legible. In particular, the answering sequence summarizes optional paths
@@ -50,6 +51,14 @@ rather than claiming every intent executes them; the configuration diagram
 does not imply that application-wide appearance settings overwrite saved
 project profiles; and the source pipeline distinguishes policy checks from
 the two managed source-import APIs.
+
+## Text sketches
+
+A small sketch in plain text stands directly in its Markdown page, where a
+few lines show an order, a tree or a layout faster than a sentence. It is a
+`text` code block of at most 79 characters per line, and the text next to it
+says the same. Use an SVG when colors, ownership or more than about ten
+parts matter. Docstrings have no sketches; they link to the page.
 
 ## Maintaining the figures
 

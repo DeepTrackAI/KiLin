@@ -14,8 +14,7 @@ Key Features
 Module Structure
 ----------------
 
-This module is an entry point or namespace marker and does not define a
-separate exported API. The related implementation modules are described above.
+The module only calls ``kilin.gui.app.main`` and exports nothing.
 
 Examples
 --------

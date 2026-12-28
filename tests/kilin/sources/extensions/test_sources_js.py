@@ -74,6 +74,12 @@ class TestJavaScriptExtraction(unittest.TestCase):
         add = next(unit for unit in _units() if unit.symbol == "add")
         self.assertTrue(add.text.startswith("/**"))
         self.assertEqual((add.start_line, add.end_line), (3, 8))
+        # The last line of the comment may hold text.
+        text = "start();\n/* A note.\n * Its end. */\nfunction add() {}\n"
+        self.assertEqual(
+            [(unit.symbol, unit.start_line) for unit in _units(text)],
+            [(None, 1), ("add", 2)],
+        )
 
     def test_class_methods_are_children(self) -> None:
         store = next(unit for unit in _units() if unit.symbol == "Store")
@@ -110,6 +116,41 @@ class TestJavaScriptExtraction(unittest.TestCase):
             ],
         )
         self.assertEqual("".join(unit.text for unit in units), text)
+
+    def test_awkward_syntax_does_not_move_the_next_function(self) -> None:
+        for first in (
+            r'const a = "say \"{\" twice";',
+            "const a = 'never closed {",
+            r"const a = /[/{]\/{/gi.test(x);",
+            "const a = b[1] / 2 / c;",
+            "const a = `${b} {`;",
+            "end of a comment */",
+        ):
+            with self.subTest(first=first):
+                units = _units(f"{first}\nfunction next() {{ return 1; }}\n")
+                self.assertEqual(
+                    [(unit.symbol, unit.start_line) for unit in units],
+                    [(None, 1), ("next", 2)],
+                )
+
+    def test_default_values_in_brackets_belong_to_the_function(self) -> None:
+        units = _units(
+            "const pick = ([a, b] = [1, 2], c = {d: 1}) => {\n"
+            "  return a;\n"
+            "};\n"
+            "pick();\n"
+        )
+        self.assertEqual(
+            [(unit.symbol, unit.start_line, unit.end_line) for unit in units],
+            [("pick", 1, 3), (None, 4, 4)],
+        )
+
+    def test_an_unfinished_function_reaches_to_the_end(self) -> None:
+        for text in ("function first() {\n  return 1;\n",
+                     "const first = (a,\n  b\n"):
+            with self.subTest(text=text):
+                (unit,) = _units(text)
+                self.assertEqual((unit.symbol, unit.text), ("first", text))
 
     def test_nested_braces_do_not_close_a_function_early(self) -> None:
         text = (

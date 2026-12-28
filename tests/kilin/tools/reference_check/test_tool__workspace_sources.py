@@ -91,7 +91,7 @@ class TestSelectedBibliographies(unittest.TestCase):
         )
         with patch(
             "kilin.tools.reference_check.tool.choose_document",
-            return_value=(Path(paper), "named", False),
+            return_value=(Path(paper), "named"),
         ):
             return tool.run(
                 tool.ReferenceCheckSettings(

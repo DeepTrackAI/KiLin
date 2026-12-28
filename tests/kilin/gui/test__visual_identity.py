@@ -199,6 +199,16 @@ class TestVisualIdentity(unittest.TestCase):
         self.assertIn('var(--wordmark-image)', css)
         self.assertIn('var(--mosaic-image)', css)
 
+    def test_every_color_that_is_used_has_a_value(self):
+        """An undefined variable would be the same on every page."""
+
+        styles, page = ((_WEB / name).read_text(encoding="utf-8")
+                        for name in ("styles.css", "app.js"))
+        used = set(re.findall(r"var\((--[\w-]+)", styles + page))
+        self.assertTrue(used)
+        self.assertEqual(used - set(re.findall(r"(--[\w-]+)\s*:", styles))
+                         - set(re.findall(r'"(--[\w-]+)"', page)), set())
+
     def test_primary_button_contrast_is_readable(self):
         """Brand orange uses dark text instead of low-contrast white."""
         css = (_WEB / "styles.css").read_text(encoding="utf-8")

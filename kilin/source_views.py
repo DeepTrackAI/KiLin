@@ -20,6 +20,7 @@ Module Structure
 - ``capture_source_inventory`` and ``resolve_source_view``: pure services.
 - ``validate_source_view`` and ``read_source_bytes``: consistency checks.
 - ``validate_source_policy``: accepted-vocabulary validation.
+- ``SourceViewConflict``: the sources are not those of the view any more.
 
 Examples
 --------
@@ -44,11 +45,11 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from kilin._source_access import selected_source_file
 from kilin._source_manifest import (
-    SourceRoot, active_relations, active_roles, canonical_path, check_aliases,
-    root_binding,
+    active_relations, active_roles, canonical_path, check_aliases,
 )
 from kilin.source_eligibility import document_candidate
 from kilin.source_organization import SourceOrganization, _identifier
+from kilin.workspace_resources import PROJECT_SOURCES_DIRECTORY
 
 if TYPE_CHECKING:
     from kilin.source_manifest import SourceManifestInspection
@@ -79,6 +80,11 @@ def _paths(values: tuple[Path, ...], where: str) -> None:
     where: str
         Diagnostic location.
 
+    Raises
+    ------
+    ValueError
+        If the value is no tuple of canonical paths, or a path is repeated.
+
     """
     if type(values) is not tuple or any(
         not isinstance(path, Path) for path in values
@@ -100,6 +106,11 @@ def _ids(values: tuple[str, ...], where: str) -> None:
     where: str
         Diagnostic location.
 
+    Raises
+    ------
+    ValueError
+        If the value is no tuple of identifiers, or one is repeated.
+
     """
     if type(values) is not tuple:
         raise ValueError(f"{where} requires a tuple of identifiers.")
@@ -118,6 +129,11 @@ def _digest(value: str, where: str) -> None:
         Candidate hexadecimal digest.
     where: str
         Diagnostic location.
+
+    Raises
+    ------
+    ValueError
+        If the value is no lowercase SHA-256.
 
     """
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -294,8 +310,6 @@ class SourceOperation:
         Accepted semantic revision.
     manifest_sha256: str
         Exact saved semantic-manifest digest.
-    source_root: SourceRoot
-        Accepted portable or external source binding.
     inventory: SourceInventory
         Physical identities captured independently of semantic state.
     policy: SourcePolicy
@@ -309,7 +323,6 @@ class SourceOperation:
 
     revision: int
     manifest_sha256: str
-    source_root: SourceRoot
     inventory: SourceInventory
     policy: SourcePolicy
     scope: SourceScope
@@ -320,13 +333,10 @@ class SourceOperation:
         if type(self.revision) is not int or self.revision < 0:
             raise ValueError("Invalid semantic revision.")
         _digest(self.manifest_sha256, "Semantic manifest")
-        if (type(self.source_root) is not SourceRoot
-                or type(self.inventory) is not SourceInventory
+        if (type(self.inventory) is not SourceInventory
                 or type(self.policy) is not SourcePolicy
                 or type(self.scope) is not SourceScope):
             raise ValueError("Invalid source-operation declaration.")
-        root_binding({"base": self.source_root.base,
-                      "path": self.source_root.path})
         _paths(self.retained_versions, "Retained versions")
         selected = {path.as_posix() for path in self.inventory.selected}
         if not {p.as_posix() for p in self.retained_versions} <= selected:
@@ -484,7 +494,7 @@ def capture_source_inventory(
     indexed: Collection[Path],
     index_generation: str,
 ) -> SourceInventory:
-    """Capture physical identities from the existing index-state inventory.
+    """Capture physical identities from the saved state of the index.
 
     Parameters
     ----------
@@ -503,6 +513,13 @@ def capture_source_inventory(
     SourceInventory
         Immutable physical snapshot; new selected files without index
         identities remain visible but unavailable for verified reads.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the index has files that are not selected.
+    ValueError
+        If the saved index state or a path is invalid.
 
     """
     files = index_state.get("files")
@@ -532,7 +549,6 @@ def capture_source_inventory(
     ) for path in selected), index_generation)
 
 
-
 def validate_source_policy(
     policy: SourcePolicy, organization: SourceOrganization,
 ) -> None:
@@ -551,20 +567,20 @@ def validate_source_policy(
         If a role or relation is not declared by the organization.
 
     """
-    declaration = organization
     for name in ("target_roles", "candidate_roles", "evidence_roles",
                  "lookup_roles"):
         values = getattr(policy, name)
-        unknown = set(values or ()) - set(declaration.roles)
+        unknown = set(values or ()) - set(organization.roles)
         if unknown:
             raise ValueError(f"Policy {name} has unaccepted roles: "
                              f"{sorted(unknown)}. Adopt or revise settings.")
     unknown = set((*policy.related_evidence, *policy.related_lookup)) - set(
-        declaration.relation_ids
+        organization.relation_ids
     )
     if unknown:
         raise ValueError(f"Policy has unaccepted relations: {sorted(unknown)}."
                          " Adopt or revise settings.")
+
 
 def _operation(
     inspection: SourceManifestInspection, inventory: SourceInventory,
@@ -588,11 +604,15 @@ def _operation(
     SourceOperation
         Consistent frozen generation, or an actionable conflict.
 
+    Raises
+    ------
+    SourceViewConflict
+        If the selection has changed.
+    ValueError
+        If an argument is invalid, or the scope names files that are not
+        selected.
+
     """
-    if not inspection.binding_matches:
-        raise SourceViewConflict(
-            "Source root does not match the project sources directory."
-        )
     if type(inventory) is not SourceInventory or type(policy) is not (
         SourcePolicy
     ) or type(scope) is not SourceScope:
@@ -613,8 +633,7 @@ def _operation(
     retained = tuple(Path(canonical_path(name))
                      for name in inspection.retained_versions)
     return SourceOperation(manifest.revision, inspection.snapshot.sha256,
-                           manifest.source_root, inventory, policy, scope,
-                           retained)
+                           inventory, policy, scope, retained)
 
 
 def _matches(role: str | None, roles: tuple[str, ...] | None) -> bool:
@@ -657,6 +676,14 @@ def resolve_source_view(
     -------
     SourceView
         Immutable targets, independent candidates and physical memberships.
+
+    Raises
+    ------
+    SourceViewConflict
+        If the root or the selection has changed.
+    ValueError
+        If the policy uses an undeclared role or relation, or a named file
+        cannot be a target under it.
 
     Notes
     -----
@@ -849,11 +876,9 @@ def read_source_bytes(
     members = {p.as_posix() for p in (*view.evidence, *view.lookup)}
     if path.as_posix() not in members:
         raise SourceViewConflict("Source is outside the operation view.")
-    binding = operation.source_root
-    if binding.base != "project":
-        raise SourceViewConflict("Raw reads require a workspace source root.")
     try:
-        expected = (project_root / binding.path).resolve(strict=True)
+        expected = (project_root / PROJECT_SOURCES_DIRECTORY).resolve(
+            strict=True)
         if source_root.resolve(strict=True) != expected:
             raise SourceViewConflict("Source root changed; restart operation.")
         candidate = selected_source_file(

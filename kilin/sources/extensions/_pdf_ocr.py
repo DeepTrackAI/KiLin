@@ -24,8 +24,6 @@ Key Features
 Module Structure
 ----------------
 
-- ``PdfPageExtraction``: extraction metadata for a physical page.
-- ``PdfExtraction``: extracted source and ordered page metadata.
 - ``_OcrRuntime``: lazy, batch-scoped renderer and recognition resources.
 - ``_recognize_pages``: apply the explicit OCR policy to native pages.
 
@@ -36,10 +34,10 @@ Examples
 --------
 >>> from pathlib import Path
 >>> from kilin.sources.extensions import sources_pdf
->>> result = sources_pdf.read_pdf_with_ocr(
+>>> source = sources_pdf.read_pdf_with_ocr(
 ...     Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
 ... )
->>> for page in result.pages:
+>>> for page in source.pdf_pages:
 ...     print(page.page, page.method)
 
 """
@@ -48,22 +46,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
 from hashlib import file_digest
 from importlib.metadata import PackageNotFoundError, distribution
 import math
 from pathlib import Path
-import re
 from threading import Lock
 from types import ModuleType
 from typing import TYPE_CHECKING
 
 from kilin.sources._extraction import (
-    OCR_MODES, OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX,
-    _page_from_data,
-    _validate_page_records,
+    OcrMode, PdfPageExtraction, _OCR_UNAVAILABLE_PREFIX, _UNMAPPED_GLYPH,
 )
-from kilin.sources.sources import SourceFile
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -79,7 +72,6 @@ _MAX_PIXELS = 16_000_000
 _MAX_SIDE = 4096
 _MIN_NATIVE_ALNUM = 32
 _IMAGE_COVERAGE = 0.6
-_UNMAPPED = re.compile(r"\(cid:\d+\)")
 _PDFIUM_LOCK = Lock()
 
 # Upstream v3.10.0 model registry: the three bundled ONNX artifacts.
@@ -93,23 +85,6 @@ _MODEL_FILES = (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class PdfExtraction:
-    """Hold extracted text and its physical-page metadata together.
-
-    Parameters
-    ----------
-    source_file: SourceFile
-        Text with the normal form-feed page separators.
-    pages: tuple[PdfPageExtraction, ...]
-        One metadata record per physical page in original order.
-
-    """
-
-    source_file: SourceFile
-    pages: tuple[PdfPageExtraction, ...]
-
-
 class _OcrUnavailable(ValueError):
     """Signal failure to initialize shared local recognition resources."""
 
@@ -119,7 +94,7 @@ class _OcrRuntime:
 
     Both initialization failures and successful resources are retained for
     this batch only. The next batch may try again. All methods are called
-    under the existing PDFium lock; no runtime is shared between batches.
+    under the PDFium lock; no runtime is shared between batches.
 
     """
 
@@ -206,7 +181,7 @@ def _severely_corrupted(raw: str, clean: str) -> bool:
 
     """
 
-    bad = len(_UNMAPPED.findall(raw)) + clean.count("\ufffd")
+    bad = len(_UNMAPPED_GLYPH.findall(raw)) + clean.count("\ufffd")
     good = sum(char.isalnum() for char in clean)
     return bad >= 3 and bad >= good / 2
 
@@ -446,6 +421,31 @@ def _ocr_available() -> bool:
     ))
 
 
+def _ocr_starts() -> bool:
+    """Try whether pages can be recognized now.
+
+    ``_ocr_available`` looks at the versions and the models only. They are
+    the same after the repair of anything else that a package needs, such as
+    a library of the system.
+
+    Returns
+    -------
+    bool
+        True if the renderer and the recognition engine start. Both are
+        released again.
+
+    """
+
+    runtime = _OcrRuntime()
+    with _PDFIUM_LOCK:
+        try:
+            runtime.renderer()
+            runtime.recognizer()
+        except _OcrUnavailable:
+            return False
+    return True
+
+
 def _make_engine() -> RapidOCR:
     """Construct the pinned CPU engine without automatic model downloads.
 
@@ -453,6 +453,12 @@ def _make_engine() -> RapidOCR:
     -------
     rapidocr.RapidOCR
         Engine initialized with explicit, verified model paths.
+
+    Raises
+    ------
+    ValueError
+        If the package, a model or the character dictionary is missing or not
+        the expected one.
 
     Notes
     -----
@@ -515,6 +521,11 @@ def _recognize_image(
     tuple[str, float | None]
         Recognized lines in engine order and mean line confidence, if valid.
 
+    Raises
+    ------
+    ValueError
+        If the engine returns anything but text.
+
     """
 
     result = engine(image)
@@ -564,7 +575,7 @@ def _recognize_pages(
     mode: {"off", "auto", "force"}
         Explicit extraction policy.
     clean_text: Callable[[str], str]
-        Existing native text normalizer, also used for OCR output.
+        Cleaner of native text, also used for recognized text.
     progress_callback: Callable[[int, int], None] | None, optional
         Report the physical page number and total immediately before an
         OCR attempt. Defaults to None. Callback errors propagate.

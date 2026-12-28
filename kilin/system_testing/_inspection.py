@@ -9,6 +9,8 @@ Module Structure
 ----------------
 - ``inspection_suffix`` validates a closed tail of view-only commands.
 - ``note_inspection`` annotates a strictly divergent comparison.
+- ``relocation_event_differences`` names event counts that differ only
+  because a replay does not rename its folder.
 
 Examples
 --------
@@ -32,6 +34,12 @@ def inspection_suffix(report: ValidationReport,
         Closed recording to inspect.
     count: int
         Number of commands in the matched or published prefix.
+
+    Returns
+    -------
+    list[dict] | None
+        Kind and sequence numbers of each command after the prefix. None if one
+        of them does more than look, or if there is none.
 
     Notes
     -----
@@ -86,6 +94,12 @@ def note_inspection(data: dict, report: ValidationReport) -> dict | None:
     report: ValidationReport
         Validation of the same closed original snapshot.
 
+    Returns
+    -------
+    dict | None
+        ``status``, the additional ``operations`` and a ``message``. None if
+        the histories differ in more than such a tail.
+
     Notes
     -----
     Require independently valid recordings and exact prefix alignment. Keep
@@ -131,6 +145,11 @@ def relocation_event_differences(data: dict, before: ValidationReport,
         Validated original recording.
     after: ValidationReport
         Validated replay recording.
+
+    Returns
+    -------
+    list[str]
+        Types of the events whose counts differ only for this reason.
 
     Notes
     -----

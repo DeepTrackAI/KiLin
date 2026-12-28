@@ -10,8 +10,8 @@ is about one statement and the project's papers. The tool:
    I cite for BRAPH2?", ``named_subject``, or a name the router model
    reports) becomes the statement that the paper introduces it.
 2. Ranks project passages and keeps the papers with the best-ranked
-   passages (``candidate_files``). Only a document explicitly identified
-   as a draft is excluded; verbatim similarity does not prove identity.
+   passages (``candidate_files``). A paper that contains the statement
+   word for word is kept: it need not be the user's own draft.
 3. Judges each paper with the answering model (``_shared.claims``): its
    passages most related to the statement, a verdict, the passage sentence
    it rests on (checked to be in the passages), and a critical comment.
@@ -44,9 +44,9 @@ Key Features
     introduces TrackMate, not for support of a claim, and is judged
     that way.
 
-- **No false draft identification**
+- **No paper left out for its words**
 
-    A paper containing the exact statement can still be verified.
+    A paper that contains the exact statement is judged like any other.
 
 Module Structure
 ----------------
@@ -54,6 +54,10 @@ Module Structure
 - ``SuggestReferenceSettings`` and ``parse_settings``
 
     Settings of ``suggest_reference`` in a project type.
+
+- ``source_policies``
+
+    Declare which files the tool may read.
 
 - ``request_of``
 
@@ -72,10 +76,6 @@ Module Structure
 - ``chat_answer``
 
     The answer, with rated suggestions first.
-
-- ``_rating.citation_suitability``
-
-    Deterministic suitability score, with no extra model calls.
 
 - ``run``
 
@@ -107,23 +107,36 @@ from pathlib import Path
 import re
 from typing import Final
 
-from kilin.tools import partial_result
-from kilin.source_eligibility import document_candidate
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
+from kilin.languages import counted
 from kilin.retrievals.evidence_budget import EvidenceLimits
 from kilin.retrievals.requests import RetrievalRequest
+from kilin.source_eligibility import document_candidate
 from kilin.tools import (
+    CONFIRMATION_CHOICES,
+    PLAN_CHOICE_CANCEL,
+    PLAN_CHOICE_QUICK,
+    ConfirmationPolicy,
     SourcePolicy,
     SourceScope,
-    check_source_ids,
-    require_source_services,
     ToolContext,
+    ToolPlan,
     ToolRequest,
     ToolResult,
     check_choice,
     check_int,
+    confirm_plan,
+    partial_result,
     reject_unknown,
+    require_source_services,
+)
+from kilin.tools._shared._rating import (
+    SuitabilityRating,
+    citation_suitability,
+    quote_check,
+    suitability_stars,
+    unconfirmed,
 )
 from kilin.tools._shared.claims import (
     VERDICT_BACKGROUND,
@@ -142,19 +155,12 @@ from kilin.tools._shared.claims import (
     quote_line_range,
     verdict_label,
 )
-from kilin.tools import (
-    CONFIRMATION_CHOICES,
-    PLAN_CHOICE_CANCEL,
-    PLAN_CHOICE_QUICK,
-    ConfirmationPolicy,
-    ToolPlan,
-    confirm_plan,
+from kilin.tools._shared.group_reading import (
+    group_passages, reading_policy, role_fields,
 )
+from kilin.tools._shared.planning import number_of
 from . import _configuration as _config
-from kilin.tools._shared._rating import (
-    citation_suitability,
-    suitability_stars,
-)
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "SuggestReferenceSettings",
@@ -168,16 +174,18 @@ __all__ = [
     "run",
 ]
 
-# The verdicts that make a paper a suggestion, best first.
+# The verdicts that make a paper a suggestion, best first. Background
+# papers are suggested as context, apart from the papers to cite.
 _SUGGESTED: Final[tuple[str, ...]] = (
     VERDICT_SUPPORTED, VERDICT_PARTLY, VERDICT_BACKGROUND,
 )
+# The verdicts that make a paper one to cite for the statement.
+_CITABLE: Final[tuple[str, ...]] = (VERDICT_SUPPORTED, VERDICT_PARTLY)
 # Order of the papers in the answer.
 _ORDER: Final[dict[str, int]] = {
     verdict: index
     for index, verdict in enumerate((
-        *_SUGGESTED, VERDICT_BACKGROUND, VERDICT_CONTRADICTED,
-        VERDICT_NOT_SUPPORTED,
+        *_SUGGESTED, VERDICT_CONTRADICTED, VERDICT_NOT_SUPPORTED,
         VERDICT_NOT_FOUND, VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
     ))
 }
@@ -185,32 +193,8 @@ _ORDER: Final[dict[str, int]] = {
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r"[\"“«]([^\"”»]+)[\"”»]"
 )
-# A request for the paper that introduces a named software, method or
-# dataset: "which paper should I cite for BRAPH2?", "the reference for
-# TrackMate in my paper", "the article that introduced U-Net".
-_NAME_REQUEST: Final[re.Pattern[str]] = re.compile(
-    r"(?:\b(?:cite|citation|reference|source)s?\s+(?:for|of)\s+"
-    r"|\bcite\s+"
-    r"|\b(?:paper|article|publication|work|study)\s+(?:that\s+|which\s+)?"
-    r"(?:introduce[sd]?|present(?:s|ed)?|propose[sd]?)\s+)"
-    r"(?P<name>[^:\"“”«»?!]+?)"
-    r"(?:\s+(?:in|for)\s+(?:my|our|the|a|this)\s+\w+)?\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
 # Most words of a name ("the BRAPH 2 software").
 _NAME_WORDS: Final[int] = 4
-# Words a name may contain besides its own: what kind of thing it is.
-_NAME_KINDS: Final[frozenset[str]] = frozenset({
-    "software", "toolbox", "toolkit", "package", "library", "framework",
-    "tool", "method", "model", "algorithm", "dataset", "database",
-    "atlas", "pipeline", "platform", "program", "plugin", "plug-in",
-    "version", "network", "architecture",
-})
-# Words that point back at text rather than name something ("cite this").
-_NOT_NAMES: Final[frozenset[str]] = frozenset({
-    "this", "that", "these", "those", "it", "them", "my", "our", "its",
-    "i", "me",
-})
 # A word, for comparing the statement with texts.
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+")
 # A bracketed number, which the chat would read as a link to evidence.
@@ -235,23 +219,22 @@ class SuggestReferenceSettings:
         Papers judged by the quick version (1-20).
     confirmation: ConfirmationPolicy
         When to ask before judging: always, when_large, or never.
-    discovery_strategy: "hybrid" | "source_first"
-        Candidate discovery strategy; hybrid preserves prior behavior.
-    discovery_tokens: int
-        Maximum estimated tokens in source-first discovery evidence.
     large_batches: int
         With ``when_large``, plans with more papers than this ask first
         (0-1000).
-
+    discovery_strategy: "hybrid" | "source_first"
+        How the papers are found: by their best-ranked passage, or by a
+        ranking of the papers that also uses their source cards.
+    discovery_tokens: int
+        Most estimated tokens of the passages that ``source_first``
+        compares (300-16000).
     candidate_roles: tuple[str, ...]
-        Eligible roles of independent publications.
-        Empty means unrestricted roles.
+        Roles that a suggested paper may have; empty permits all.
     evidence_roles: tuple[str, ...]
-        Eligible roles of related supporting sources.
-        Empty means unrestricted roles.
+        Roles that files linked to it may have; empty permits all.
     related_evidence: tuple[str, ...]
-        Relation types permitted for scientific support.
-        Empty means no related expansion.
+        Relations of the linked files whose passages can support the
+        statement too; empty uses only the paper.
 
     """
 
@@ -334,14 +317,9 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
             where, data, "discovery_tokens",
             defaults.discovery_tokens, 300, 16000,
         ),
-        candidate_roles=check_source_ids(
-            where, data, "candidate_roles", defaults.candidate_roles
-        ),
-        evidence_roles=check_source_ids(
-            where, data, "evidence_roles", defaults.evidence_roles
-        ),
-        related_evidence=check_source_ids(
-            where, data, "related_evidence", defaults.related_evidence
+        **role_fields(
+            data, where, defaults,
+            "candidate_roles", "evidence_roles", "related_evidence",
         ),
     )
 
@@ -349,24 +327,24 @@ def parse_settings(data: dict, where: str) -> SuggestReferenceSettings:
 def source_policies(
     settings: SuggestReferenceSettings,
 ) -> tuple[SourcePolicy, ...]:
-    """Declare the effective source policies of this tool.
+    """Declare which files the tool may read with these settings.
+
+    KíLín checks the roles and relations against those of the project.
 
     Parameters
     ----------
     settings: SuggestReferenceSettings
-        Validated tool settings, including project overrides.
+        The validated settings.
 
     Returns
     -------
     tuple[SourcePolicy, ...]
-        Policies requiring validation against the accepted vocabulary.
+        One policy, for a paper with its linked files.
 
     """
-    return (SourcePolicy(
-        target_roles=settings.candidate_roles or None,
-        evidence_roles=settings.evidence_roles or None,
-        related_evidence=settings.related_evidence,
-    ),)
+
+    return (reading_policy(settings.candidate_roles, settings.evidence_roles,
+                           settings.related_evidence),)
 
 
 def request_of(
@@ -477,18 +455,18 @@ def _router_name(reply: str, question: str) -> str:
     """
 
     name = reply.strip(" \t\n\"“”'`‘’.,;?!")
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return ""
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return ""
     # "BRAPH 2" is in "cite braph2": spaces and punctuation are ignored.
     if "".join(_words(name)) not in "".join(_words(question)):
         return ""
     if not any(
         _looks_named(word) or "-" in word for word in words
-    ) and not _NAME_KINDS.intersection(_words(question)):
+    ) and not _WORDS.NAME_KINDS.intersection(_words(question)):
         return ""
     return name
 
@@ -520,19 +498,19 @@ def named_subject(question: str) -> str | None:
 
     """
 
-    match = _NAME_REQUEST.search(question.strip())
+    match = _WORDS.NAME_REQUEST.search(question.strip())
     if match is None:
         return None
     name = match["name"].strip().strip("'`‘’").strip()
-    name = re.sub(r"^(?:the|a|an)\s+", "", name, flags=re.IGNORECASE)
+    name = _WORDS.ARTICLE.sub("", name)
     words = name.split()
     if not 1 <= len(words) <= _NAME_WORDS:
         return None
-    if any(word.casefold() in _NOT_NAMES for word in words):
+    if any(word.casefold() in _WORDS.NOT_NAMES for word in words):
         return None
     named = [_looks_named(word) for word in words]
     if not any(named) or not all(
-        is_name or word.casefold() in _NAME_KINDS
+        is_name or word.casefold() in _WORDS.NAME_KINDS
         for word, is_name in zip(words, named)
     ):
         return None
@@ -588,8 +566,7 @@ def candidate_files(
     by_file: dict[Path, list[Chunk]],
     rank: Callable[[str], list],
     count: int,
-    excluded: Sequence[Path] = (),
-) -> tuple[list[Path], list[Path]]:
+) -> list[Path]:
     """Return the papers most related to a statement.
 
     Parameters
@@ -603,27 +580,24 @@ def candidate_files(
         ``chunk``.
     count: int
         Most papers.
-    excluded: Sequence[pathlib.Path], optional
-        Explicitly identified draft paths to leave out. A verbatim
-        sentence match is not a reliable draft-identity check.
 
     Returns
     -------
-    tuple[list[pathlib.Path], list[pathlib.Path]]
-        Ranked papers and explicitly excluded document paths.
+    list[pathlib.Path]
+        The papers, best first. A paper that contains the statement word
+        for word is one of them: it need not be the user's draft.
 
     """
 
-    holding = [path for path in excluded if path in by_file]
     picked: list[Path] = []
     for result in rank(statement):
         path = result.chunk.path
         if (document_candidate(path) and path in by_file
-                and path not in holding and path not in picked):
+                and path not in picked):
             picked.append(path)
             if len(picked) == count:
                 break
-    return picked, holding
+    return picked
 
 
 def chat_answer(
@@ -662,76 +636,54 @@ def chat_answer(
             -(ratings[s.cited].score if ratings[s.cited] else 0),
         ),
     )
-    suggested = [s for s in ordered if s.verdict in _SUGGESTED]
-    background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
-    others = [
-        s for s in ordered
-        if s.verdict not in _SUGGESTED and s.verdict != VERDICT_BACKGROUND
+    # Support without a found quotation rests on the model alone: it is
+    # listed after the confirmed papers, as to check, and not counted.
+    # Background papers are listed once, as context, not as papers to cite.
+    confirmed = [
+        s for s in ordered if s.verdict in _CITABLE and not unconfirmed(s)
     ]
+    to_check = [s for s in ordered if unconfirmed(s)]
+    suggested = confirmed + to_check
+    background = [s for s in ordered if s.verdict == VERDICT_BACKGROUND]
+    others = [s for s in ordered if s.verdict not in _SUGGESTED]
     lines = [
-        f"**Looking for:** the paper that introduces {_escape(name)}"
-        if name else f"**Statement:** “{_escape(statement)}”",
+        _WORDS.LOOKING_FOR.format(name=_escape(name)) if name
+        else _WORDS.STATEMENT.format(statement=_escape(statement)),
         "",
     ]
     evidence: list[Chunk] = []
 
     if suggested:
-        lines.append(
-            f"**{len(suggested)} of the {len(ordered)} papers checked could "
-            "be cited for it:**"
-        )
+        lines.append(_suggestion_heading(
+            len(confirmed), len(to_check), len(ordered)
+        ))
         for index, support in enumerate(suggested, start=1):
+            if to_check and support is to_check[0]:
+                why = _WORDS.WITHOUT_QUOTE
+                lines += [
+                    "", _WORDS.TO_CHECK.format(why=why) if confirmed
+                    else f"*{why.capitalize()}*",
+                ]
             label = verdict_label(support.verdict).capitalize()
-            rating = ratings[support.cited]
-            assert rating is not None  # Each suggested verdict is rated.
-            stars = suitability_stars(rating)
-            lines += [
-                "", f"{index}. **{label}** · "
-                f"`{support.cited.as_posix()}` · {stars}"
-            ]
-            if support.quote and support.quote_chunk is not None:
-                evidence.append(support.quote_chunk)
-                label = "It says"
-                if support.quote_chunk.path != support.cited:
-                    label = ("Related source `"
-                             f"{support.quote_chunk.path.as_posix()}`")
-                lines.append(
-                    f"   *{label}:* “{_escape(support.quote)}” "
-                    f"[{len(evidence)}]"
-                )
-            if support.evidence_status in ("missing", "rejected"):
-                lines.append(
-                    "   *Provisional: no independently verified quotation "
-                    f"(evidence {support.evidence_status}).*"
-                )
-            elif support.evidence_status == "approximate":
-                lines.append("   *Evidence: approximate quotation match.*")
-            if support.comment:
-                lines.append(f"   {_escape(support.comment)}")
-        lines += [
-            "",
-            "*Stars and scores in parentheses (out of 100) indicate "
-            "heuristic citation suitability, based on the support "
-            "verdict, confirmed evidence, and textual overlap; "
-            "they are not probabilities or paper-quality ratings.*",
-        ]
+            lines += ["", *_paper_lines(
+                f"{index}. **{label}** · ", support, ratings[support.cited],
+                evidence, "   ",
+            )]
     else:
-        lines.append(
-            "No direct or partial support was established among the "
-            f"{len(ordered)} papers checked. This does not establish "
-            "that none supports the statement. Only the project's files "
-            "are searched: add the paper you have in mind to the folder "
-            "to check it."
-        )
+        lines.append(counted(len(ordered), _WORDS.NONE))
 
     if background:
-        listed = ", ".join(
-            f"`{s.cited.as_posix()}` ({suitability_stars(ratings[s.cited])})"
-            for s in background
-        )
         lines += [
-            "", "**Contextual or methodological references, not direct "
-            f"claim support:** {listed}.",
+            "", _WORDS.CONTEXT,
+        ]
+        for support in background:
+            lines += ["", *_paper_lines(
+                "- ", support, ratings[support.cited], evidence, "  ",
+            )]
+    if suggested or background:
+        lines += [
+            "",
+            _WORDS.ABOUT_STARS,
         ]
     inconclusive = sum(
         s.verdict in (VERDICT_UNCLEAR, VERDICT_FAILED, VERDICT_NO_TEXT,
@@ -739,20 +691,95 @@ def chat_answer(
         for s in ordered
     )
     if inconclusive:
-        label = "assessment was" if inconclusive == 1 else "assessments were"
-        lines += [
-            "", f"*{inconclusive} {label} inconclusive "
-            "(unclear, failed, no text, or no matching passage).*",
-        ]
+        lines += ["", counted(inconclusive, _WORDS.INCONCLUSIVE)]
     if others:
         listed = ", ".join(
             f"`{s.cited.as_posix()}` ({verdict_label(s.verdict)})"
             for s in others
         )
-        lines += ["", f"Also checked: {listed}."]
+        lines += ["", _WORDS.OTHERS.format(papers=listed)]
     if note:
         lines += ["", f"*{note}*"]
     return "\n".join(lines), tuple(evidence)
+
+
+def _paper_lines(
+    head: str,
+    support: Support,
+    rating: SuitabilityRating | None,
+    evidence: list[Chunk],
+    indent: str,
+) -> list[str]:
+    """Return one paper of the answer: its line, quote and comment.
+
+    Parameters
+    ----------
+    head: str
+        Start of the first line: the list marker, and the verdict.
+    support: Support
+        The paper's judgement.
+    rating: SuitabilityRating | None
+        Its suitability rating; None when unrated.
+    evidence: list[Chunk]
+        Passages cited so far; a confirmed quote's passage is appended.
+    indent: str
+        Indentation of the lines under the first, inside the list item.
+
+    Returns
+    -------
+    list[str]
+        The file, quote check and stars, then the quote with its
+        evidence number, then the comment.
+
+    """
+
+    check = quote_check(support)
+    lines = [
+        f"{head}`{support.cited.as_posix()}` · "
+        + (f"{check} · " if check else "") + suitability_stars(rating)
+    ]
+    if support.quote and support.quote_chunk is not None:
+        evidence.append(support.quote_chunk)
+        label = _WORDS.IT_SAYS
+        if support.quote_chunk.path != support.cited:
+            label = _WORDS.RELATED_SOURCE.format(
+                path=support.quote_chunk.path.as_posix())
+        lines.append(
+            f"{indent}*{label}:* “{_escape(support.quote)}” "
+            f"[{len(evidence)}]"
+        )
+    if support.comment:
+        lines.append(f"{indent}{_escape(support.comment)}")
+    return lines
+
+
+def _suggestion_heading(confirmed: int, to_check: int, checked: int) -> str:
+    """Return the heading of the papers that could be cited.
+
+    Parameters
+    ----------
+    confirmed: int
+        Papers whose support a found quotation confirms.
+    to_check: int
+        Papers judged to support the statement without a found quotation.
+    checked: int
+        All papers checked.
+
+    Returns
+    -------
+    str
+        Bold Markdown counting the two groups separately.
+
+    """
+
+    if not to_check:
+        return counted(checked, _WORDS.CONFIRMED, confirmed=confirmed)
+    if checked == 1:
+        return _WORDS.ONE_TO_CHECK
+    if not confirmed:
+        return counted(to_check, _WORDS.NONE_CONFIRMED, checked=checked)
+    return counted(to_check, _WORDS.SOME_CONFIRMED, confirmed=confirmed,
+                   checked=checked)
 
 
 def run(
@@ -784,30 +811,27 @@ def run(
     candidates = require_source_services(context, replace(
         policy, related_evidence=(), evidence_roles=None,
     ))
+    papers = frozenset(candidates.view.candidates)
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
     for chunk in candidates.chunks:
-        if chunk.path in candidates.view.candidates:
+        if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     if not by_file:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
-            "The project has no eligible indexed paper to check.",
+            _WORDS.NO_PAPERS,
             (), summary,
         )
     # "Which paper should I cite for BRAPH2?" asks for the paper that
     # introduces BRAPH2, judged as a statement that it does.
-    statement, name = request_of(
-        request.question, getattr(context, "ask_router", None)
-    )
+    statement, name = request_of(request.question, context.ask_router)
     if name:
-        summary["name"] = name
+        summary["subject"] = name
     summary["statement"] = statement
     if len(_words(statement)) < _config.MIN_WORDS:
         context.done("No statement", evidence_count=0)
         return ToolResult(
-            "Which sentence needs a reference? Write it after a colon, "
-            "for example: suggest a reference for: anomalous diffusion is "
-            "common in living cells.",
+            _WORDS.NO_STATEMENT,
             (), summary,
         )
 
@@ -833,20 +857,16 @@ def run(
         files = [
             path for path in discovery.sources if path in by_file
         ][:settings.files]
-        holding: list[Path] = []
         summary["discovery_coverage"] = discovery.coverage
         # Verification ranks the supporting view using the same query cache.
         summary["discovery_passages"] = len(discovery.passages)
     else:
-        files, holding = candidate_files(
-            statement, by_file, rank, settings.files
-        )
+        files = candidate_files(statement, by_file, rank, settings.files)
     summary["discovery_strategy"] = settings.discovery_strategy
-    summary["left_out"] = [path.as_posix() for path in holding]
     if not files:
         context.done("No paper to check", evidence_count=0)
         return ToolResult(
-            "The project has no other paper to check the statement against.",
+            _WORDS.NO_OTHER_PAPERS,
             (), summary,
         )
 
@@ -854,17 +874,17 @@ def run(
     plan = ToolPlan(
         tool="suggest_reference",
         summary=(
-            f"Check whether the {len(files)} papers most related to the "
-            "statement support it, one model call each."
+            f"Check {number_of(len(files), 'paper')} for support of the "
+            "statement, the most related first, one model call each."
         ),
-        scope=f"{settings.passages} passages of each paper.",
+        scope=f"{number_of(settings.passages, 'passage')} of each paper.",
         items=len(files),
         batches=len(files),
         batches_to_run=len(files),
         estimated_seconds=len(files) * _paper_seconds(settings),
         quick_items=quick,
         quick_seconds=quick * _paper_seconds(settings),
-        quick_label=f"The {quick} most related papers",
+        quick_label=f"The {number_of(quick, 'most related paper')}",
     )
     choice, _asked = confirm_plan(
         plan, settings.confirmation, settings.large_batches, context
@@ -873,8 +893,7 @@ def run(
         context.done("Cancelled", evidence_count=0)
         listed = ", ".join(f"`{path.as_posix()}`" for path in files)
         return ToolResult(
-            f"Not checked (cancelled). The papers most related to the "
-            f"statement are {listed}.",
+            _WORDS.CANCELLED.format(papers=listed),
             (), summary,
         )
 
@@ -882,11 +901,7 @@ def run(
     support_sources = require_source_services(
         context, policy, SourceScope("restricted", tuple(to_check)),
     )
-    supporting = {
-        group.anchor: [chunk for chunk in support_sources.chunks
-                       if chunk.path in group.evidence]
-        for group in support_sources.view.groups
-    }
+    supporting = group_passages(support_sources)
     support_rank = cache(support_sources.rank)
     supports: list[Support] = []
     for index, path in enumerate(to_check, start=1):
@@ -908,6 +923,7 @@ def run(
                 "verdict": support.verdict,
                 "quote_found": support.quote_chunk is not None,
                 "evidence_status": support.evidence_status,
+                "unconfirmed": unconfirmed(support),
                 "quote_passage_id": (
                     support.quote_chunk.identifier
                     if support.quote_chunk is not None else None
@@ -925,13 +941,7 @@ def run(
     notes = []
     if len(to_check) < len(files):
         notes.append(
-            f"Only the {len(to_check)} most related of {len(files)} papers "
-            "were checked (the quick version)."
-        )
-    if holding:
-        left_out = ", ".join(f"`{path.as_posix()}`" for path in holding)
-        notes.append(
-            f"Explicitly excluded draft document(s): {left_out}."
+            counted(len(to_check), _WORDS.QUICK, total=len(files))
         )
     failures = [
         {"item": support.cited.as_posix(), "message": support.comment,
@@ -951,7 +961,13 @@ def run(
             "evidence_statuses": dict(Counter(
                 support.evidence_status for support in supports
             )),
-            "suggested": sum(verdicts[v] for v in _SUGGESTED),
+            # Support without a found quotation is counted apart.
+            # Papers to cite: background ones are counted apart.
+            "suggested": sum(
+                support.verdict in _CITABLE and not unconfirmed(support)
+                for support in supports
+            ),
+            "unconfirmed": sum(map(unconfirmed, supports)),
             "verdicts": {v: verdicts[v] for v in VERDICTS if verdicts[v]},
             "suitability": {
                 support.cited.as_posix(): {
@@ -964,7 +980,8 @@ def run(
         }
     )
     context.done(
-        f"Checked {len(supports)} papers", evidence_count=len(quoted)
+        f"Checked {number_of(len(supports), 'paper')}",
+        evidence_count=len(quoted),
     )
     evidence = tuple(
         _chunk_evidence(chunk, number)
@@ -994,11 +1011,7 @@ def _paper_seconds(settings: SuggestReferenceSettings) -> float:
     prompt = _config.PROMPT_OVERHEAD_TOKENS + settings.passage_tokens
     # Expected output is a planning estimate, never a generation cap.
     reply = _config.JUDGE_REPLY_TOKENS * _config.REPLY_SHARE
-    return (
-        _config.CALL_SECONDS
-        + prompt / _config.PROMPT_TOKENS_PER_SECOND
-        + reply / _config.REPLY_TOKENS_PER_SECOND
-    )
+    return _config.SPEED.seconds(prompt, reply)
 
 
 def _words(text: str) -> list[str]:

@@ -25,17 +25,21 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import zip_longest
 import json
 import math
 from pathlib import Path
 from typing import Final, TYPE_CHECKING
 
+from kilin._paths import is_linked
+from kilin.chat import USER_ROLE
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 
 from ._comparison_alignment import align, interaction_records
 from ._comparison_diagnostics import (
-    context_comparison, independent_questions, structured_prompt,
-    tool_comparison,
+    context_comparison, independent_questions, reference_names,
+    structured_prompt, tool_comparison,
 )
 from ._comparison_metrics import (
     EmbeddingEvaluator, evidence_metrics, file_changes, inventory,
@@ -43,6 +47,7 @@ from ._comparison_metrics import (
     performance_summary, ranking_metrics, stage_metrics, text_metrics, usage,
 )
 from ._comparison_report import markdown_report, save_reports
+from ._experiment_files import ExperimentFiles
 from ._first_divergence import first_divergence, operation_divergence
 from ._inspection import note_inspection, relocation_event_differences
 from ._plugin_provenance import compare_plugins, plugin_observations
@@ -52,7 +57,7 @@ from .reference import inspect_receipt
 from .replay_management import (
     execution_provenance, reference_execution_match,
 )
-from .timeline import TimelineOperation, one
+from .timeline import QUESTION_KINDS, TimelineOperation, one
 from .traces import Recording, read_recording
 from .validation import ValidationReport, validate_recording
 
@@ -90,7 +95,14 @@ class Comparison:
         return self.data["alignment"]["status"] == "complete"
 
     def markdown(self) -> str:
-        """Return a human-readable report; JSON retains the detailed data."""
+        """Return a human-readable report; JSON retains the detailed data.
+
+        Returns
+        -------
+        str
+            The report of ``save``, as text.
+
+        """
         return markdown_report(self.data)
 
     def display(self) -> None:
@@ -141,14 +153,20 @@ def _replay_path(root: Path, destination: str | Path | None) -> Path:
     pathlib.Path
         Replay directory; no directories are created.
 
+    Raises
+    ------
+    ValueError
+        If the destination is empty, a link, a file, or no sibling of the
+        reference.
+
     """
     if destination is None:
-        path = root.with_name(root.name.removesuffix("_original") + "_replay")
+        path = ExperimentFiles.beside(root).replay
     else:
         if not str(destination).strip():
             raise ValueError("Choose a replay workspace.")
         path = Path(destination).expanduser()
-    if path.is_symlink():
+    if is_linked(path):
         raise ValueError("Replay comparison does not follow workspace links.")
     path = path.resolve()
     if path == root or path.parent != root.parent:
@@ -246,7 +264,9 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
         "validation_issues": [asdict(issue) for issue in report.issues],
         "validation_warnings": [asdict(w) for w in report.warnings],
         "operations": [{"kind": op.kind, "sequence": op.start_sequence,
-                        "end_sequence": op.end_sequence, "status": op.status}
+                        "end_sequence": op.end_sequence, "status": op.status,
+                        **({"operation": op.request.get("operation")}
+                           if op.kind == "remembered" else {})}
                        for op in report.operations],
         "operation_counts": dict(sorted(Counter(
             op.kind for op in report.operations).items())),
@@ -282,8 +302,13 @@ def _workspace(recording: Recording, report: ValidationReport) -> dict:
                     names[uid] = ("explicit" if event.event_type ==
                                   "gui.conversation.renamed" else "generated")
         catalog = _catalog(recording)
+        remembered = RememberedStore(recording.root).load()
         for item in catalog:
             item["name_origin"] = names.get(item["id"], "unclassified")
+            item["kept_out"] = item["id"] in remembered.kept_out
+            item["remembered"] = [
+                asdict(entry) for entry in remembered.for_chat(
+                    item["turn_uuids"])]
         feedback = FeedbackStore(recording.root).load()
         counts = [usage(turn) for turn in turns.values()]
         result.update(conversations=catalog, turn_count=len(turns),
@@ -385,12 +410,9 @@ def _call_comparison(original: TimelineOperation,
         artifacts exist, and text hashes instead of duplicated prompts.
 
     """
-    conversations, turns = maps
-    namespaces = (({k: k for k in turns}, {k: k for k in conversations}),
-                  ({v: k for k, v in turns.items()},
-                   {v: k for k, v in conversations.items()}))
     groups = []
-    for op, namespace in zip((original, replayed), namespaces, strict=True):
+    for op, namespace in zip((original, replayed), reference_names(*maps),
+                             strict=True):
         values = {}
         inputs = {e.sequence: e for e in op.matching("llm.call.input")}
         for row in _call_rows(op):
@@ -401,10 +423,8 @@ def _call_comparison(original: TimelineOperation,
     first, second = groups
     rows = []
     for stage in sorted(first.keys() | second.keys()):
-        a, b = first.get(stage, []), second.get(stage, [])
-        for i in range(max(len(a), len(b))):
-            old = a[i] if i < len(a) else None
-            new = b[i] if i < len(b) else None
+        pairs = zip_longest(first.get(stage, []), second.get(stage, []))
+        for occurrence, (old, new) in enumerate(pairs, 1):
             metrics = {}
             structures = [row.pop("structured_prompt", None) if row else None
                           for row in (old, new)]
@@ -430,7 +450,7 @@ def _call_comparison(original: TimelineOperation,
                         row[key + "_sha256"] = (sha256(text.encode("utf-8")
                                                        ).hexdigest()
                                                  if text is not None else None)
-            rows.append({"stage": stage, "occurrence": i + 1,
+            rows.append({"stage": stage, "occurrence": occurrence,
                          "original": old, "replayed": new,
                          "text": metrics,
                          "inference": inference_comparison(old, new, metrics)})
@@ -545,10 +565,48 @@ def _question(original: TimelineOperation, replayed: TimelineOperation,
                        "replayed": right.get("completion")},
         "finish_reason": {"original": left.get("finish_reason"),
                           "replayed": right.get("finish_reason")},
+        "seed": {"original": left.get("seed"),
+                 "replayed": right.get("seed")},
+        "remembered": _remembered(left, right),
         "usage": {"original": usage(a), "replayed": usage(b)},
         "interactions": {"original": interaction_records(original),
                          "replayed": interaction_records(replayed)},
     }
+
+
+def _regeneration(original: TimelineOperation,
+                  replayed: TimelineOperation) -> dict:
+    """Compare why an answer could be regenerated, and what was kept.
+
+    Parameters
+    ----------
+    original: TimelineOperation
+        Original regenerate command.
+    replayed: TimelineOperation
+        Matched replay command.
+
+    Returns
+    -------
+    dict
+        For each side, whether chance or the user had a part in the replaced
+        answer, the settings that differed, and the copied marks of the
+        question; and whether both agree. Identities of the index and of the
+        project's instructions name a content, so only their change counts.
+
+    """
+    sides = {}
+    for side, op in (("original", original), ("replayed", replayed)):
+        started = one(op.events, "turn.regeneration.started").details
+        completed = one(op.events, "turn.regeneration.completed").details
+        sides[side] = {
+            "random": started["random"], "asked_user": started["asked_user"],
+            "changed_settings": [
+                {"setting": change["setting"]} if change["setting"] in (
+                    "project_behavior_revision", "source_index_generation",
+                ) else change for change in started["changed_settings"]],
+            "question_marks": completed["question_marks"],
+        }
+    return {**sides, "equal": sides["original"] == sides["replayed"]}
 
 
 def _operation(original: TimelineOperation, replayed: TimelineOperation,
@@ -586,7 +644,7 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
                         "replayed": operation_duration(replayed)},
            "settings_differences": [asdict(d) for d in
                                     _configuration_differences(
-                                        (original,), (replayed,))],
+                                        original, replayed)],
            "plugin_provenance": compare_plugins(original, replayed),
            "source_organization": compare_semantics(original, replayed),
            "source_manifests": {"original": _source_manifest(original),
@@ -618,7 +676,9 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
             side: op.request["settings"] for side, op in (
                 ("original", original), ("replayed", replayed))
         }
-    if original.kind == "ask":
+    if original.kind == "regenerate":
+        row["regeneration"] = _regeneration(original, replayed)
+    if original.kind in QUESTION_KINDS:
         row["settings_provenance"] = {
             side: {k: op.request[k] for k in (
                 "generation_settings", "generation_provenance",
@@ -637,6 +697,54 @@ def _operation(original: TimelineOperation, replayed: TimelineOperation,
             finish_reasons=question["finish_reason"])
     row["divergence"] = operation_divergence(row, original, replayed)
     return row
+
+
+def _entry(item: dict, turns: dict[str, str] | None = None) -> tuple:
+    """Describe something remembered, for a comparison.
+
+    Parameters
+    ----------
+    item: dict
+        Entry of a final state.
+    turns: dict[str, str] | None, optional
+        Original-to-replay turn map, for an entry of the original. Defaults
+        to None.
+
+    Returns
+    -------
+    tuple
+        Turn, role, position, whether it holds everywhere, and the words. A
+        sentence of an answer may differ like the answer, so it counts
+        without its words.
+
+    """
+    uuid = item["turn_uuid"]
+    return (uuid if turns is None else turns.get(uuid), item["role"],
+            item["number"], item["project"],
+            item["text"] if item["role"] == USER_ROLE else None)
+
+
+def _remembered(left: dict, right: dict) -> dict:
+    """Compare what two answers knew of what the user asked to remember.
+
+    Parameters
+    ----------
+    left: dict
+        Parameters of the original turn.
+    right: dict
+        Parameters of the replayed turn.
+
+    Returns
+    -------
+    dict
+        Both records, and whether the same entries were made and given. What
+        is shown below an answer follows from its text.
+
+    """
+    sides = [item.get("remembered") or {} for item in (left, right)]
+    return {"original": sides[0] or None, "replayed": sides[1] or None,
+            "equal": all(sides[0].get(key) == sides[1].get(key)
+                         for key in ("made", "given"))}
 
 
 def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
@@ -682,6 +790,10 @@ def _state_pairs(left: dict, right: dict, conversations: dict[str, str],
                               conversations.get(first["parent_id"]) ==
                               second["parent_id"]),
             "turn_prefix_equal": mapped == second["turn_uuids"],
+            "kept_out_equal": first["kept_out"] == second["kept_out"],
+            "remembered_equal": [
+                _entry(item, turns) for item in first["remembered"]
+            ] == [_entry(item) for item in second["remembered"]],
         })
     for old, new in turns.items():
         first = left["feedback"].get(old, {})
@@ -807,6 +919,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
     Comparison
         Portable report snapshot. Both workspaces remain unchanged.
 
+    Raises
+    ------
+    ValueError
+        If an argument for the evaluation is wrong, or if the replay is no
+        sibling of the reference.
+
     Notes
     -----
     Both complete recordings must validate before any matching. For valid
@@ -851,7 +969,7 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
                      if diagnostic else [])
     sequences = frozenset(item["sequence"] for item in interventions)
     if not sequences <= {op.start_sequence for op in before.operations
-                         if op.kind == "ask"}:
+                         if op.kind in QUESTION_KINDS}:
         diagnostic = False
         execution = {"status": "error", "recorded": recorded,
                      "message": "Invalid diagnostic question sequence."}
@@ -876,7 +994,12 @@ def compare(experiment: Experiment, destination: str | Path | None = None,
         conversations, turns = matched.conversations, matched.turns
     else:
         status = "invalid_recording"
-        reason = "Both closed workspace recordings must validate."
+        reason = " ".join(
+            f"The {side} {path.name} "
+            + ("is not valid." if path.is_dir() else "does not exist.")
+            for side, path, report in (("original", root, before),
+                                       ("replay", target, after))
+            if not report.valid)
         conversations, turns = {}, {}
     left, right = _workspace(old, before), _workspace(new, after)
     data = {

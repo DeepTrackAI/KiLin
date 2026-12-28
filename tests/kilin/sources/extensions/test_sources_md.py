@@ -59,26 +59,18 @@ class TestMarkdownExtraction(unittest.TestCase):
         self.assertEqual((units[0].start_line, units[0].end_line), (1, 2))
 
     def test_no_heading_is_one_preamble(self) -> None:
-        """Retain heading-free Markdown as a preamble unit."""
+        """A heading needs one to six hashes and a space after them."""
 
-        text = "An introduction.\nAnother line.\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(len(units), 1)
-        self.assertEqual(units[0].kind, "markdown_preamble")
-        self.assertEqual(units[0].text, text)
-
-    def test_hashes_without_whitespace_are_not_headings(self) -> None:
-        """Require whitespace after one to six leading hash marks."""
-
-        text = "#No space\n####### Too many hashes\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(len(units), 1)
-        self.assertEqual(units[0].kind, "markdown_preamble")
-        self.assertEqual(units[0].text, text)
+        for text in ("An introduction.\nAnother line.\n",
+                     "#No space\n####### Too many hashes\n"):
+            with self.subTest(text=text):
+                units = sources_md.extract_source_units(
+                    SourceFile(Path("notes.md"), text)
+                )
+                self.assertEqual(
+                    [(unit.kind, unit.text) for unit in units],
+                    [("markdown_preamble", text)],
+                )
 
     def test_heading_levels_do_not_create_nested_units(self) -> None:
         """Keep the documented flat section model for nested headings."""
@@ -94,14 +86,20 @@ class TestMarkdownExtraction(unittest.TestCase):
         self.assertTrue(all(not unit.children for unit in units))
 
     def test_heading_title_strips_closing_hashes(self) -> None:
-        """Normalize heading labels without rewriting source text."""
+        """Hashes after a space close a heading, others belong to a name."""
 
-        text = "## Heading ###\nContent\n"
-        units = sources_md.extract_source_units(
-            SourceFile(Path("notes.md"), text)
-        )
-        self.assertEqual(units[0].section, "Heading")
-        self.assertEqual(units[0].text, text)
+        for heading, title in (
+            ("## Heading ###", "Heading"),
+            ("# C#", "C#"),
+            ("## F# and C# ##  ", "F# and C#"),
+        ):
+            with self.subTest(heading=heading):
+                text = heading + "\nContent\n"
+                units = sources_md.extract_source_units(
+                    SourceFile(Path("notes.md"), text)
+                )
+                self.assertEqual(units[0].section, title)
+                self.assertEqual(units[0].text, text)
 
     def test_headings_inside_backtick_fences_are_not_sections(self) -> None:
         """Keep fenced Python comments inside the surrounding section."""
@@ -133,6 +131,15 @@ class TestMarkdownExtraction(unittest.TestCase):
         self.assertEqual([unit.section for unit in units],
                          ["Start", "End"])
         self.assertEqual("".join(unit.text for unit in units), text)
+
+    def test_code_inside_a_line_does_not_open_a_fence(self) -> None:
+        for line, sections in (("```code``` in a line", [None, "Real"]),
+                               ("~~~ a`b", [None])):
+            with self.subTest(line=line):
+                units = sources_md.extract_source_units(SourceFile(
+                    Path("notes.md"), f"{line}\n# Real\nText\n",
+                ))
+                self.assertEqual([unit.section for unit in units], sections)
 
     def test_unclosed_fence_hides_all_later_headings(self) -> None:
         """Do not end an open backtick fence at a shorter delimiter."""

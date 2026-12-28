@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 from kilin.system_testing.analysis import discover_reports
 from kilin.system_testing.comparison import COMPARISON_FORMAT_VERSION
+from tests.kilin.system_testing._analysis_support import report
 
 
 class TestDiscoverReports(unittest.TestCase):
@@ -29,19 +30,7 @@ class TestDiscoverReports(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        side = {"event_count": 2, "event_counts": {"ask": 2}}
-        self.report = {
-            "format_version": COMPARISON_FORMAT_VERSION,
-            "alignment": {"status": "complete"},
-            "summary": {"questions": 1},
-            "original": deepcopy(side),
-            "replayed": deepcopy(side),
-            "files": {},
-            "final_state": {},
-            "embedding_evaluation": {},
-            "operations": [],
-            "report_issues": [],
-        }
+        self.report = report()
 
     def _write(self, stem: str, data: dict) -> Path:
         """Save a comparison snapshot under its native report filename."""
@@ -71,12 +60,20 @@ class TestDiscoverReports(unittest.TestCase):
         incomplete = deepcopy(self.report)
         incomplete["original"]["event_count"] = 3
         self._write("incomplete", incomplete)
+        for section in ("performance", "expected_event_differences"):
+            self._write(section, {key: value for key, value
+                                  in self.report.items() if key != section})
         reports, errors = discover_reports(self.root)
         self.assertEqual(reports, {"valid": self.report})
-        self.assertEqual(list(errors), ["broken", "incomplete", "unsupported"])
+        self.assertEqual(list(errors), [
+            "broken", "expected_event_differences", "incomplete",
+            "performance", "unsupported"])
         self.assertTrue(errors["broken"])
         self.assertIn("event counts", errors["incomplete"])
         self.assertIn("format version", errors["unsupported"])
+        for section in ("performance", "expected_event_differences"):
+            self.assertEqual(errors[section],
+                             f"Invalid report section: {section}")
 
     def test_unreadable_report_is_isolated(self) -> None:
         self._write("valid", self.report)
@@ -95,26 +92,18 @@ class TestDiscoverReports(unittest.TestCase):
         self.assertEqual(reports, {"valid": self.report})
         self.assertEqual(errors, {"blocked": "Report unreadable"})
 
-    def test_unrelated_files_are_ignored(self) -> None:
-        self._write("valid", self.report)
-        for name in ("unrelated.json", "comparison.json", "notes.md",
-                     "backup_comparison.json.bak"):
-            (self.root / name).write_text("not a report", encoding="utf-8")
-        self.assertEqual(discover_reports(self.root),
-                         ({"valid": self.report}, {}))
-
-    def test_nested_reports_are_not_discovered(self) -> None:
+    def test_only_reports_of_the_folder_itself_are_read(self) -> None:
         nested = self.root / "nested"
         nested.mkdir()
         (nested / "hidden_comparison.json").write_text(
-            json.dumps(self.report), encoding="utf-8",
-        )
+            json.dumps(self.report), encoding="utf-8")
+        for name in ("unrelated.json", "comparison.json", "notes.md",
+                     "backup_comparison.json.bak"):
+            (self.root / name).write_text("not a report", encoding="utf-8")
         self.assertEqual(discover_reports(self.root), ({}, {}))
-        self.assertEqual(discover_reports(nested),
-                         ({"hidden": self.report}, {}))
-
-    def test_empty_directory_returns_empty_mappings(self) -> None:
-        self.assertEqual(discover_reports(self.root), ({}, {}))
+        self._write("valid", self.report)
+        self.assertEqual(discover_reports(self.root),
+                         ({"valid": self.report}, {}))
 
     def test_invalid_directory_is_rejected(self) -> None:
         file = self._write("valid", self.report)

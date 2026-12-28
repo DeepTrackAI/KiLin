@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+from itertools import zip_longest
 import re
 
 from kilin.plugins._versioning import _is_semver
@@ -186,10 +187,7 @@ def compare_plugins(
     result = []
     for scope, kind, name in sorted(left.keys() | right.keys()):
         key = scope, kind, name
-        before, after = left[key], right[key]
-        for index in range(max(len(before), len(after))):
-            a = before[index] if index < len(before) else None
-            b = after[index] if index < len(after) else None
+        for a, b in zip_longest(left[key], right[key]):
             if a is None or b is None:
                 status = "one_sided"
             elif "invalid" in (a["status"], b["status"]):

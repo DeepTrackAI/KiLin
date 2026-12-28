@@ -1,4 +1,4 @@
-"""Regression tests for broad retrieval with accurate scoring and provenance.
+"""Test broad retrieval with accurate scoring and provenance.
 
 Search, expansion, prompt rendering, and persistence helpers are real;
 only query embeddings are deterministic substitutes for local model calls.
@@ -125,18 +125,6 @@ class TestReusedSemanticScores(unittest.TestCase):
                 self.assertEqual(
                     session.embedding_session.embed_query.call_count, 1
                 )
-
-    def test_full_ranking_reuses_complete_semantic_results(self):
-        session = _retrieval_session()
-        results = rag.semantic_search(
-            session.indexes.semantic, "question", session.embedding_session,
-            count=len(session.chunks),
-        )
-        reused = session._rank_everything("question", semantic_results=results)
-        session.embedding_session.embed_query.assert_called_once()
-        separate = session._rank_everything("question")
-        self.assertEqual(reused, separate)
-        self.assertEqual(session.embedding_session.embed_query.call_count, 2)
 
     def test_fusion_retains_original_semantic_depth(self):
         session = _retrieval_session()

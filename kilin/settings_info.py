@@ -7,10 +7,10 @@ implementation detail. Shared descriptions live in
 ``settings_info.json`` beside its ``defaults.json`` file.
 
 Only titles and explanatory text are stored here: defaults, accepted types,
-precedence, and runtime validation remain with their existing owners.
-Loading the metadata never initializes a project or model, and failures do
-not affect answering or tool execution unless a caller explicitly requests
-settings information.
+precedence, and runtime validation belong to the modules that use the settings.
+Loading the metadata never initializes a project or model, and failures do not
+affect answering or tool execution unless a caller explicitly requests settings
+information.
 
 Key Features
 ------------
@@ -59,6 +59,8 @@ from importlib.resources import files
 import json
 from pathlib import Path
 
+from kilin._json import unique_keys
+
 __all__ = [
     "get_setting_info",
     "get_settings_info",
@@ -68,34 +70,6 @@ __all__ = [
 _FORMAT = "settings-info-v1"
 _FIELDS = frozenset(("title", "summary", "description"))
 _MAX_BYTES = 262_144
-
-
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate keys in a packaged metadata document.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Keys and values supplied by the JSON parser.
-
-    Returns
-    -------
-    dict[str, object]
-        The parsed mapping with each key occurring exactly once.
-
-    Raises
-    ------
-    ValueError
-        If a JSON object repeats a key.
-
-    """
-
-    parsed: dict[str, object] = {}
-    for key, value in pairs:
-        if key in parsed:
-            raise ValueError(f"Duplicate settings metadata key: {key}.")
-        parsed[key] = value
-    return parsed
 
 
 def _load_resource(package: str | Path, filename: str) -> dict[str, object]:
@@ -128,8 +102,10 @@ def _load_resource(package: str | Path, filename: str) -> dict[str, object]:
     if len(raw) > _MAX_BYTES:
         raise ValueError(f"Settings metadata in {package} is too large.")
     try:
-        data = json.loads(raw.decode("utf-8"),
-                          object_pairs_hook=_unique_pairs)
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_keys(f"{filename} of {package}"),
+        )
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Invalid settings metadata in {package}.") \
             from error
@@ -183,6 +159,12 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     dict[str, object]
         Validated descriptions, or an empty mapping when absent.
 
+    Raises
+    ------
+    ValueError
+        If the file is invalid, or its keys are not those of the tool's
+        ``SETTINGS``.
+
     """
 
     if not (package / "settings_info.json").exists():
@@ -192,7 +174,7 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     if not path.exists():
         return settings
     defaults = json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs
+        path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys(path)
     )
     if not isinstance(defaults, dict):
         raise ValueError(f"Invalid defaults for tool {name}.")
@@ -204,11 +186,10 @@ def _read_tool_info(name: str, package: Path) -> dict[str, object]:
     if set(settings) != expected:
         raise ValueError(
             f"Tool metadata keys disagree with {name} defaults: "
-            f"missing {sorted(expected - settings)}, "
+            f"missing {sorted(expected - set(settings))}, "
             f"unexpected {sorted(set(settings) - expected)}."
         )
     return settings
-
 
 
 @lru_cache(maxsize=None)
@@ -224,6 +205,11 @@ def _tool_info(name: str) -> dict[str, object]:
     -------
     dict[str, object]
         Descriptions, empty for absent or rejected optional user help.
+
+    Raises
+    ------
+    ValueError
+        If the tool is unknown or its file is invalid.
 
     """
 
@@ -318,6 +304,11 @@ def get_setting_info(key: str) -> dict[str, str] | None:
     -------
     dict[str, str] | None
         Independent descriptive record, or None for an unknown identifier.
+
+    Raises
+    ------
+    TypeError
+        If the identifier is not text.
 
     """
 

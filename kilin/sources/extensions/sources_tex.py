@@ -19,8 +19,9 @@ Key Features
 
 - **Readable section names**
 
-    A section's name is its title with simple formatting commands
-    removed (``\\emph{BRAPH}`` becomes ``BRAPH``).
+    A section's name is its title as it is printed: without formatting
+    commands (``\\emph{BRAPH}`` becomes ``BRAPH``), and with signs and
+    accents (``\\&`` becomes ``&``).
 
 Module Structure
 ----------------
@@ -38,9 +39,6 @@ Module Structure
     The document's text lines and its sectioning commands, with their
     level and number.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -51,16 +49,13 @@ Examples
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 import re
 from typing import Final
+from unicodedata import normalize
 
-from kilin.sources.sources import (
-    SourceFile,
-    SourceUnit,
-    _source_unit,
-)
+from kilin.sources.sources import SourceFile, SourceUnit, _marked_units
 
 __all__ = [
     "LatexHeading",
@@ -69,10 +64,19 @@ __all__ = [
     "latex_title",
 ]
 
+# Sectioning commands by level; a part sits above chapters.
+_LEVELS: Final[dict[str, int]] = {
+    "part": -1, "chapter": 0, "section": 1, "subsection": 2,
+    "subsubsection": 3,
+}
 # A sectioning command at the start of a line, up to its title's brace.
 _HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^\s*\\(?:part|chapter|section|subsection|subsubsection)\*?"
-    r"\s*(?:\[[^\]]*\])?\s*\{"
+    rf"^\s*\\({'|'.join(_LEVELS)})(\*?)\s*(?:\[[^\]]*\])?\s*\{{"
+)
+_APPENDIX: Final[re.Pattern[str]] = re.compile(r"^\s*\\appendix\b")
+_SET_COUNTER: Final[re.Pattern[str]] = re.compile(
+    r"^\s*\\setcounter\s*\{"
+    r"(chapter|section|subsection|subsubsection)\}\s*\{(-?\d+)\}"
 )
 # The title command, up to its brace.
 _TITLE: Final[re.Pattern[str]] = re.compile(r"\\title\s*(?:\[[^\]]*\])?\s*\{")
@@ -87,6 +91,32 @@ _END_DOCUMENT: Final[re.Pattern[str]] = re.compile(
 _VERBATIM: Final[re.Pattern[str]] = re.compile(
     r"\\begin\s*\{(verbatim\*?|lstlisting|minted|comment|Verbatim)\}"
 )
+# A character after a backslash, or a brace that groups.
+_BRACE: Final[re.Pattern[str]] = re.compile(r"\\.|[{}]", re.DOTALL)
+_LINE_BREAK: Final[re.Pattern[str]] = re.compile(
+    r"\\\\\*?(?:\s*\[[^\]]*\])?"
+)
+# Accents by their command, before a letter: "\"o", "\'{e}", "\c c", "\'\i".
+_ACCENTS: Final[dict[str, str]] = {
+    "`": "\u0300", "'": "\u0301", "^": "\u0302", "~": "\u0303",
+    "=": "\u0304", "u": "\u0306", ".": "\u0307", '"': "\u0308",
+    "r": "\u030a", "H": "\u030b", "v": "\u030c", "d": "\u0323",
+    "c": "\u0327", "k": "\u0328", "b": "\u0331",
+}
+_ACCENT: Final[re.Pattern[str]] = re.compile(
+    r"\\([`'^~=.\"]|[urHvdckb](?![A-Za-z]))\s*"
+    r"(?:\\([ij])(?![A-Za-z])|([A-Za-z])|\{\s*\\?([A-Za-z])\s*\})"
+)
+_LETTERS: Final[dict[str, str]] = {
+    "ss": "ß", "o": "ø", "O": "Ø", "aa": "å", "AA": "Å", "ae": "æ",
+    "AE": "Æ", "oe": "œ", "OE": "Œ", "l": "ł", "L": "Ł", "i": "ı",
+}
+_LETTER: Final[re.Pattern[str]] = re.compile(
+    rf"\\({'|'.join(sorted(_LETTERS, key=len, reverse=True))})(?![A-Za-z])\s*"
+)
+# Signs that need a backslash ("\&"), and small spaces ("\,").
+_SIGN: Final[re.Pattern[str]] = re.compile(r"\\([&%$#_{} ])")
+_SMALL_SPACE: Final[re.Pattern[str]] = re.compile(r"\\[,;:]")
 # A formatting command around a word ("\emph{word}"): the word is kept.
 _WRAPPED: Final[re.Pattern[str]] = re.compile(
     r"\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{([^{}]*)\}"
@@ -119,16 +149,13 @@ def _braced(text: str, start: int) -> str | None:
     """
 
     depth = 1
-    for position in range(start, len(text)):
-        character = text[position]
-        if character == "\\":
-            continue
-        if character == "{" and text[position - 1] != "\\":
+    for match in _BRACE.finditer(text, start):
+        if match[0] == "{":
             depth += 1
-        elif character == "}" and text[position - 1] != "\\":
+        elif match[0] == "}":
             depth -= 1
             if depth == 0:
-                return text[start:position]
+                return text[start:match.start()]
     return None
 
 
@@ -144,17 +171,22 @@ def _plain(title: str) -> str:
     -------
     str
         The title without labels, citations or formatting commands, with
-        ``~`` as a space and whitespace collapsed ("The BRAPH tool").
+        accents and signs as they are printed, ``~`` as a space and
+        whitespace collapsed ("The BRAPH tool").
 
     """
 
-    text = _DROPPED.sub("", title)
+    text = _DROPPED.sub("", _LINE_BREAK.sub(" ", title))
+    text = _ACCENT.sub(
+        lambda match: match[match.lastindex] + _ACCENTS[match[1]], text
+    )
+    text = _LETTER.sub(lambda match: _LETTERS[match[1]], text)
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
-    text = _COMMAND.sub("", text).replace("~", " ")
-    text = text.replace("{", "").replace("}", "").replace("\\\\", " ")
-    return " ".join(text.split())
+    text = _SMALL_SPACE.sub(" ", _COMMAND.sub("", text)).replace("~", " ")
+    text = _SIGN.sub(r"\1", re.sub(r"(?<!\\)[{}]", "", text))
+    return normalize("NFC", " ".join(text.split()))
 
 
 def _document_lines(lines: list[str]) -> tuple[int, int]:
@@ -203,9 +235,50 @@ def _is_comment(line: str) -> bool:
     return line.lstrip().startswith("%")
 
 
+def _text_lines(
+    lines: list[str], first: int, last: int
+) -> Iterator[tuple[int, str]]:
+    """Yield the lines in which commands count.
+
+    Parameters
+    ----------
+    lines: list[str]
+        Source lines.
+    first: int
+        First line of the document text, one-based.
+    last: int
+        Last line of the document text, one-based.
+
+    Yields
+    ------
+    tuple[int, str]
+        One-based line number, and the line. Comment lines are left out, and
+        so are verbatim environments, from the line where they begin to the
+        line where they end.
+
+    """
+
+    end: re.Pattern[str] | None = None
+    for number in range(first, last + 1):
+        line = lines[number - 1]
+        if end is not None:
+            if end.search(line):
+                end = None
+            continue
+        if _is_comment(line):
+            continue
+        verbatim = _VERBATIM.search(line)
+        if verbatim is None:
+            yield number, line
+            continue
+        end = re.compile(rf"\\end\s*\{{{re.escape(verbatim.group(1))}\}}")
+        if end.search(line, verbatim.end()):
+            end = None
+
+
 def _headings(
     lines: list[str], first: int, last: int
-) -> list[tuple[int, str]]:
+) -> list[tuple[int, int, bool, str]]:
     """Find sectioning commands in the document text.
 
     Parameters
@@ -219,30 +292,15 @@ def _headings(
 
     Returns
     -------
-    list[tuple[int, str]]
-        One-based line numbers and plain titles, outside comment lines and
-        verbatim environments. A title whose braces do not close on its
+    list[tuple[int, int, bool, str]]
+        One-based line number, level, whether it is numbered, and plain
+        title of each command. A title whose braces do not close on its
         line or the next two is read from those lines as far as it goes.
 
     """
 
-    headings: list[tuple[int, str]] = []
-    verbatim: str | None = None
-    for number in range(first, last + 1):
-        line = lines[number - 1]
-        if verbatim is not None:
-            if re.search(rf"\\end\s*\{{{re.escape(verbatim)}\}}", line):
-                verbatim = None
-            continue
-        if _is_comment(line):
-            continue
-        opening = _VERBATIM.search(line)
-        if opening is not None:
-            rest = line[opening.end():]
-            name = opening.group(1)
-            if not re.search(rf"\\end\s*\{{{re.escape(name)}\}}", rest):
-                verbatim = name
-            continue
+    headings = []
+    for number, line in _text_lines(lines, first, last):
         match = _HEADING.match(line)
         if match is None:
             continue
@@ -251,23 +309,11 @@ def _headings(
         title = _braced(text, start)
         if title is None:
             title = text[start:].split("\n", 1)[0]
-        headings.append((number, _plain(title)))
+        headings.append((
+            number, _LEVELS[match.group(1)], not match.group(2),
+            _plain(title),
+        ))
     return headings
-
-
-# Sectioning commands by level; a part sits above chapters.
-_LEVELS: Final[dict[str, int]] = {
-    "part": -1, "chapter": 0, "section": 1, "subsection": 2,
-    "subsubsection": 3,
-}
-_COMMAND_NAME: Final[re.Pattern[str]] = re.compile(
-    r"^\s*\\(part|chapter|section|subsection|subsubsection)(\*?)"
-)
-_APPENDIX: Final[re.Pattern[str]] = re.compile(r"^\s*\\appendix\b")
-_SET_COUNTER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*\\setcounter\s*\{"
-    r"(chapter|section|subsection|subsubsection)\}\s*\{(-?\d+)\}"
-)
 
 
 def _appendix_number(number: int) -> str:
@@ -292,6 +338,23 @@ def _appendix_number(number: int) -> str:
     return "".join(reversed(parts))
 
 
+def _set_counter(counters: dict[int, int], level: int, value: int) -> None:
+    """Set the counter of a level, and begin again below it.
+
+    Parameters
+    ----------
+    counters: dict[int, int]
+        Counter of each level so far.
+    level: int
+        Level of the sectioning command.
+    value: int
+        New value.
+
+    """
+
+    for deeper in [key for key in counters if key > level]:
+        del counters[deeper]
+    counters[level] = value
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,60 +406,32 @@ def latex_headings(text: str) -> tuple[int, int, list[LatexHeading]]:
     """
 
     lines = text.splitlines(keepends=True)
-    if not lines:
-        return 1, 0, []
     first, last = _document_lines(lines)
-    found = []
-    for number, title in _headings(lines, first, last):
-        match = _COMMAND_NAME.match(lines[number - 1])
-        if match is not None:
-            found.append(
-                (number, _LEVELS[match.group(1)], title, not match.group(2))
-            )
+    found = {
+        number: heading
+        for number, *heading in _headings(lines, first, last)
+    }
     top = min(
-        (level for _, level, _, _ in found if level >= 0), default=1
+        (level for level, _, _ in found.values() if level >= 0), default=1
     )
     counters: dict[int, int] = {}
     headings = []
-    by_line = {line: (level, title, numbered)
-               for line, level, title, numbered in found}
     appendix = False
-    verbatim: str | None = None
-    for line_number in range(first, last + 1):
-        source = lines[line_number - 1]
-        if verbatim is not None:
-            if re.search(rf"\\end\s*\{{{re.escape(verbatim)}\}}", source):
-                verbatim = None
-            continue
-        if _is_comment(source):
-            continue
-        opening = _VERBATIM.search(source)
-        if opening is not None:
-            name = opening.group(1)
-            if not re.search(
-                rf"\\end\s*\{{{re.escape(name)}\}}",
-                source[opening.end():],
-            ):
-                verbatim = name
-            continue
-        if _APPENDIX.match(source):
+    for number, line in _text_lines(lines, first, last):
+        if _APPENDIX.match(line):
             appendix = True
             counters.clear()
-        reset = _SET_COUNTER.match(source)
+        reset = _SET_COUNTER.match(line)
         if reset is not None:
-            level = _LEVELS[reset.group(1)]
-            counters[level] = int(reset.group(2))
-            for deeper in [key for key in counters if key > level]:
-                del counters[deeper]
-        heading = by_line.get(line_number)
-        if heading is None:
+            _set_counter(
+                counters, _LEVELS[reset.group(1)], int(reset.group(2)),
+            )
+        if number not in found:
             continue
-        level, title, numbered = heading
+        level, numbered, title = found[number]
         label = ""
         if numbered and level >= 0:
-            counters[level] = counters.get(level, 0) + 1
-            for deeper in [key for key in counters if key > level]:
-                del counters[deeper]
+            _set_counter(counters, level, counters.get(level, 0) + 1)
             parts = [
                 _appendix_number(counters.get(step, 0))
                 if appendix and step == top
@@ -404,7 +439,7 @@ def latex_headings(text: str) -> tuple[int, int, list[LatexHeading]]:
                 for step in range(top, level + 1)
             ]
             label = ".".join(parts)
-        headings.append(LatexHeading(line_number, level, title, label))
+        headings.append(LatexHeading(number, level, title, label))
     return first, last, headings
 
 
@@ -437,55 +472,6 @@ def latex_title(text: str) -> str | None:
     return _plain(title) or None
 
 
-def _latex_units(path: Path, lines: list[str]) -> list[SourceUnit]:
-    """Identify the front matter and the sections of a LaTeX document.
-
-    Parameters
-    ----------
-    path: pathlib.Path
-        Relative source path.
-    lines: list[str]
-        Source lines with their endings.
-
-    Returns
-    -------
-    list[SourceUnit]
-        ``latex_front`` (text before the first section) and
-        ``latex_section`` units, in source order.
-
-    """
-
-    first, last = _document_lines(lines)
-    headings = _headings(lines, first, last)
-
-    units: list[SourceUnit] = []
-    first_heading = headings[0][0] if headings else last + 1
-    front = _source_unit(
-        path, lines, first, first_heading - 1, kind="latex_front"
-    )
-    if front is not None:
-        units.append(front)
-
-    for index, (start_line, title) in enumerate(headings):
-        end_line = (
-            headings[index + 1][0] - 1
-            if index + 1 < len(headings)
-            else last
-        )
-        section = _source_unit(
-            path,
-            lines,
-            start_line,
-            end_line,
-            kind="latex_section",
-            section=title or None,
-        )
-        if section is not None:
-            units.append(section)
-
-    return units
-
-
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """Return natural units from one LaTeX source file.
 
@@ -504,7 +490,8 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     """
 
     lines = source_file.text.splitlines(keepends=True)
-    if not lines:
-        return []
-
-    return _latex_units(source_file.path, lines)
+    first, last = _document_lines(lines)
+    return _marked_units(source_file.path, lines, [
+        (line, {"kind": "latex_section", "section": title or None})
+        for line, _, _, title in _headings(lines, first, last)
+    ], {"kind": "latex_front"}, first=first, last=last)

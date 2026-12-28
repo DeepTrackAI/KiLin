@@ -26,21 +26,28 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kilin._paths import is_linked
 from kilin.conversation_memory.feedback import FeedbackStore
+from kilin.conversation_memory.remembered import RememberedStore
 from kilin.llm import read_llm_overrides, write_llm_overrides
 from kilin.llm._preferences import override_revision
 
+from ._experiment_files import ExperimentFiles
 from ._plugin_provenance import compare_plugins, preflight_plugins
+from ._remembered import entry_marks
 from ._replay_interactions import (
     InteractionReplay, validate_interaction_policy,
 )
 from ._replay_sources import SourceReplay
 from ._semantic_replay import compare_semantics
-from .timeline import TimelineOperation, build_timeline, one
-from .traces import read_recording
+from .timeline import (
+    QUESTION_KINDS, TimelineOperation, build_timeline, one,
+)
+from .traces import _require, read_recording
 from .validation import ValidationReport
 
 if TYPE_CHECKING:
@@ -156,21 +163,6 @@ class ReplayError(RuntimeError):
         super().__init__(f"Replay failed{where}: {message}")
 
 
-def _require(condition: bool, message: str) -> None:
-    """Enforce a replay outcome instead of silently changing its history.
-
-    Parameters
-    ----------
-    condition: bool
-        Required replay invariant.
-    message: str
-        Explanation on divergence.
-
-    """
-    if not condition:
-        raise ValueError(message)
-
-
 def _destination(reference: Path, destination: str | Path | None) -> Path:
     """Choose an absent sibling workspace without overwriting any path.
 
@@ -186,20 +178,26 @@ def _destination(reference: Path, destination: str | Path | None) -> Path:
     pathlib.Path
         New sibling path. The ordinary importer reserves it exclusively.
 
+    Raises
+    ------
+    ValueError
+        If the destination is empty, a link, or no sibling of the reference.
+    FileExistsError
+        If something is there already.
+
     """
     if destination is None:
-        name = reference.name.removesuffix("_original") + "_replay"
-        path = reference.with_name(name)
+        path = ExperimentFiles.beside(reference).replay
     else:
         if not str(destination).strip():
             raise ValueError("Choose a replay destination.")
         path = Path(destination).expanduser()
-    if path.is_symlink():
+    if is_linked(path):
         raise ValueError("Replay destination must not be a symbolic link.")
     path = path.resolve()
     if path == reference or path.parent != reference.parent:
         raise ValueError("Replay must be a separate sibling workspace.")
-    if path.exists() or path.is_symlink():
+    if path.exists() or is_linked(path):
         raise FileExistsError(f"Replay destination already exists: {path}")
     if not path.parent.is_dir():
         raise ValueError("Replay destination parent does not exist.")
@@ -223,6 +221,11 @@ def _current_request(defaults: dict, requested: dict,
     -------
     dict
         Current values for the submitted fields and recorded overrides.
+
+    Raises
+    ------
+    ValueError
+        If KíLín has no such setting any more.
 
     Notes
     -----
@@ -285,123 +288,136 @@ def _differences(sequence: int, field: str, original: object,
 
 
 def _configuration_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
-    """Compare actual effective settings at matching command boundaries.
+    """Compare the effective settings of a command and its replay.
 
     Parameters
     ----------
-    original: tuple[TimelineOperation, ...]
-        Reference operations.
-    reproduced: tuple[TimelineOperation, ...]
-        Complete or partial replay operations in command order.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
     list[ReplayDifference]
-        Observed setting changes for the unambiguous common prefix.
+        Observed setting changes.
 
     """
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for event_type, field in (
-            ("gui.project.configuration.effective", "configuration"),
-            ("gui.question.settings.resolved", "question.resolved"),
-            ("turn.settings.snapshot", "question.effective"),
-        ):
-            old, new = before.matching(event_type), after.matching(event_type)
-            if len(old) != 1 or len(new) != 1:
-                continue
-            first, second = deepcopy(old[0].details), deepcopy(new[0].details)
-            # The workspace is intentionally relocated. Its absolute source
-            # path and the behavior editor's project ID are not settings.
-            if event_type == "gui.project.configuration.effective":
-                for values in (first, second):
-                    values.pop("plugins", None)
-                    if isinstance(values.get("behavior"), dict):
-                        values["behavior"].pop("project", None)
-            elif event_type == "turn.settings.snapshot":
-                for values in (first, second):
-                    values.pop("source", None)
-                    values.pop("project_type_plugin", None)
-            changes.extend(_differences(before.start_sequence, field,
-                                        first, second))
+    for event_type, field in (
+        ("gui.project.configuration.effective", "configuration"),
+        ("gui.question.settings.resolved", "question.resolved"),
+        ("turn.settings.snapshot", "question.effective"),
+    ):
+        old, new = before.matching(event_type), after.matching(event_type)
+        if len(old) != 1 or len(new) != 1:
+            continue
+        first, second = deepcopy(old[0].details), deepcopy(new[0].details)
+        # The workspace is intentionally relocated. Its absolute source
+        # path and the behavior editor's project ID are not settings.
+        if event_type == "gui.project.configuration.effective":
+            for values in (first, second):
+                values.pop("plugins", None)
+                if isinstance(values.get("behavior"), dict):
+                    values["behavior"].pop("project", None)
+        elif event_type == "turn.settings.snapshot":
+            for values in (first, second):
+                values.pop("source", None)
+                values.pop("project_type_plugin", None)
+        changes.extend(_differences(before.start_sequence, field,
+                                    first, second))
     return changes
 
 
 def _plugin_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
     """Report observed identity changes separately from setting changes.
 
     Parameters
     ----------
-    original: tuple[TimelineOperation, ...]
-        Reference operations.
-    reproduced: tuple[TimelineOperation, ...]
-        Complete or partial replay operations in command order.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
     list[ReplayDifference]
-        Known differences in the common command prefix. Unavailable
-        identities are not inferred differences; comparison reports retain
-        their explicit unknown status.
+        Known differences. Unavailable identities are not inferred
+        differences; comparison reports retain their explicit unknown status.
 
     """
 
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for pair in compare_plugins(before, after):
-            if pair["status"] == "changed":
-                field = ".".join(("plugins", pair["scope"], pair["kind"],
-                                  pair["name"]))
-                changes.extend(_differences(
-                    before.start_sequence, field,
-                    pair["original"]["identity"],
-                    pair["replayed"]["identity"],
-                ))
+    for pair in compare_plugins(before, after):
+        if pair["status"] == "changed":
+            field = ".".join(("plugins", pair["scope"], pair["kind"],
+                              pair["name"]))
+            changes.extend(_differences(
+                before.start_sequence, field, pair["original"]["identity"],
+                pair["replayed"]["identity"],
+            ))
     return changes
 
 
 def _semantic_differences(
-    original: tuple[TimelineOperation, ...],
-    reproduced: tuple[TimelineOperation, ...],
+    before: TimelineOperation, after: TimelineOperation,
 ) -> list[ReplayDifference]:
     """Report independently recorded source-organization observations.
 
     Parameters
     ----------
-    original: tuple of TimelineOperation
-        Reference operations.
-    reproduced: tuple of TimelineOperation
-        Complete or partial replay history.
+    before: TimelineOperation
+        Command of the reference.
+    after: TimelineOperation
+        The same command in the replay.
 
     Returns
     -------
-    list of ReplayDifference
-        Comparable differences in the common chronological prefix.
+    list[ReplayDifference]
+        Differences that both sides recorded.
 
     """
     changes = []
-    for before, after in zip(original, reproduced):
-        if before.kind != after.kind:
-            break
-        for pair in compare_semantics(before, after):
-            if pair["equal"] is False:
-                field = (f"source_organization.{pair['event_type']}."
-                         f"{pair['occurrence']}")
-                changes.extend(_differences(
-                    before.start_sequence, field,
-                    pair["original"]["value"], pair["replayed"]["value"],
-                ))
+    for pair in compare_semantics(before, after):
+        if pair["equal"] is False:
+            field = (f"source_organization.{pair['event_type']}."
+                     f"{pair['occurrence']}")
+            changes.extend(_differences(
+                before.start_sequence, field, pair["original"]["value"],
+                pair["replayed"]["value"],
+            ))
     return changes
+
+
+def _history_differences(
+    original: tuple[TimelineOperation, ...],
+    reproduced: tuple[TimelineOperation, ...],
+) -> list[ReplayDifference]:
+    """Compare what the commands observed, up to the first other command.
+
+    Parameters
+    ----------
+    original: tuple[TimelineOperation, ...]
+        Commands of the reference.
+    reproduced: tuple[TimelineOperation, ...]
+        Commands of the complete or partial replay.
+
+    Returns
+    -------
+    list[ReplayDifference]
+        Differences of the settings, then of the plugins, then of the source
+        organization; each in the order of the commands.
+
+    """
+    pairs = list(takewhile(lambda pair: pair[0].kind == pair[1].kind,
+                           zip(original, reproduced)))
+    return [change for compare in (_configuration_differences,
+                                   _plugin_differences, _semantic_differences)
+            for pair in pairs for change in compare(*pair)]
 
 
 class _Runner:
@@ -409,7 +425,7 @@ class _Runner:
 
     def __init__(self, workspace: Path,
                  operations: tuple[TimelineOperation, ...],
-                 sources: SourceReplay,
+                 sources: SourceReplay | None,
                  interaction_policy: str = "strict") -> None:
         """Create an idle headless command coordinator.
 
@@ -419,10 +435,12 @@ class _Runner:
             New sibling replay destination.
         operations: tuple[TimelineOperation, ...]
             Validated operation history.
-        sources: SourceReplay
-            Preflighted additive source input plans.
+        sources: SourceReplay | None
+            Preflighted additive source input plans. None if the workspace
+            exists already and only one question is repeated.
         interaction_policy: str, optional
             Strict or explicitly enabled diagnostic interaction handling.
+            Defaults to ``"strict"``.
 
         """
         # Import the engine only for execution, not reference inspection.
@@ -462,7 +480,7 @@ class _Runner:
         if self.error is None and (
             kind in ("error", "workspace_conflict", "backend_failed",
                      "answer_cancelled", "memory_sync_failed")
-            or kind in ("message_feedback", "memory_exclusion",
+            or kind in ("message_feedback", "memory_exclusion", "remembered",
                         "memory_status") and event.get("error")
             or kind in ("source_organization",
                         "source_organization_lifecycle") and any(
@@ -488,6 +506,12 @@ class _Runner:
         **kwargs: object
             Keyword command arguments.
 
+        Raises
+        ------
+        ValueError
+            If the engine reported an error, or if the expected event is
+            missing.
+
         """
         self.events.clear()
         self.error = None
@@ -498,21 +522,52 @@ class _Runner:
                  f"Missing success acknowledgement: {expected}")
 
     def _active(self) -> str:
-        """Return the live replay conversation identity."""
+        """Return the live replay conversation identity.
+
+        Returns
+        -------
+        str
+            Identity of the active conversation of the replay.
+
+        Raises
+        ------
+        ValueError
+            If no conversation is open.
+
+        """
         item = self.engine.active_conversation
         _require(item is not None and self.engine.session is not None,
                  "Replay has no active conversation.")
         return item.conversation_id
 
     def _catalog(self) -> dict:
-        """Read the active replay store, including unused empty chats."""
+        """Read the active replay store, including unused empty chats.
+
+        Returns
+        -------
+        dict
+            Saved conversations of the replay by identity.
+
+        Raises
+        ------
+        ValueError
+            If no project is open.
+
+        """
         _require(self.engine.conversation_store is not None,
                  "Replay has no conversation store.")
         return {item.conversation_id: item for item in
                 self.engine.conversation_store.conversations()}
 
     def _ids(self) -> list[str]:
-        """Return the currently loaded committed turn identities."""
+        """Return the currently loaded committed turn identities.
+
+        Returns
+        -------
+        list[str]
+            Identities of the turns of the active conversation, in their order.
+
+        """
         self._active()
         return [turn.conversation_turn_uuid for turn in
                 self.engine.session.turns]
@@ -527,6 +582,11 @@ class _Runner:
         actual: str
             Independently allocated replay conversation ID.
 
+        Raises
+        ------
+        ValueError
+            If one of the two identities is mapped already.
+
         """
         _require(original not in self.conversations and
                  actual not in self.conversations.values(),
@@ -540,6 +600,11 @@ class _Runner:
         ----------
         original: str
             Original active conversation ID.
+
+        Raises
+        ------
+        ValueError
+            If another conversation is active.
 
         """
         _require(self._active() == self.conversations[original],
@@ -575,6 +640,7 @@ class _Runner:
             settings["_gui_full_snapshot"] = True
         else:
             settings = deepcopy(explicit)
+        settings["_recorded_seed"] = provenance["project_seed"]
         source = self.sources.commands[op.start_sequence]
         self._call(self.engine.open_project, source.sources, type_id,
                    str(self.workspace), selected_files=source.selections,
@@ -617,6 +683,11 @@ class _Runner:
         Incomplete generations are committed observations, not command
         failures. Their outcomes may differ between runs; comparison reports
         those changes without requiring the same stochastic termination.
+        The question gets the seed that was saved with the original answer,
+        whatever chose it then.
+        A regenerated answer replaces the mapped one, also if a changed KíLín
+        finds that it could not differ: the replay repeats what was done.
+        "Answer from the documents instead" is an option of the question.
 
         Parameters
         ----------
@@ -627,6 +698,8 @@ class _Runner:
         request = op.request
         self._check_active(request["conversation_id"])
         before = self._ids()
+        expected = one(op.events, "gui.question.saved").details
+        seed = expected["seed"]
         explicit = request["explicit_generation_settings"]
         if request["generation_provenance"] == "profile_difference":
             from kilin.gui.engine import _answer_settings_payload
@@ -647,12 +720,20 @@ class _Runner:
             settings["_title_question"] = request["title_question"]
         else:
             settings = deepcopy(explicit)
+        command = (self.engine.ask, request["question"])
+        extra = ({"from_documents": True}
+                 if request.get("from_documents") else {})
+        if op.kind == "regenerate":
+            command = (self.engine.regenerate,
+                       self.turns[request["replaces_turn_uuid"]])
+            extra = {"check": False}
         self.interactions.begin(op)
         try:
-            self._call(self.engine.ask, request["question"],
+            self._call(*command, **extra,
                        retrieval_count=request["retrieval_count"],
                        generation_settings=settings,
-                       effort=deepcopy(request["effort"]), expected="answered")
+                       effort=deepcopy(request["effort"]), seed=seed,
+                       expected="answered")
             self.interactions.finish()
         finally:
             self.differences.extend(ReplayDifference(
@@ -662,7 +743,8 @@ class _Runner:
         after = self._ids()
         _require(len(after) == len(before) + 1 and after[:-1] == before,
                  "Question did not commit exactly one new turn.")
-        expected = one(op.events, "gui.question.saved").details
+        _require(self.engine.session.turns[-1].parameters["seed"] == seed,
+                 "Question did not use the recorded seed.")
         original = expected["conversation_turn_uuid"]
         _require(len(after) == expected["turn_count"] and
                  original not in self.turns and
@@ -699,41 +781,35 @@ class _Runner:
         )) == after, "Saved replay LLM settings differ from recording.")
 
     def _create_conversation(self, op: TimelineOperation) -> None:
-        """Reproduce a new chat, empty-chat reuse, branch or reset.
+        """Reproduce a new chat, empty-chat reuse or branch.
 
         Parameters
         ----------
         op: TimelineOperation
-            Recorded conversation creation or reset operation.
+            Recorded creation of a conversation.
 
         """
         request = op.request
         self._check_active(request["previous_conversation_id"])
         previous = self._active()
         before = set(self._catalog())
-        inherited = []
-        if op.kind == "reset_conversation":
-            result = one(op.events, "gui.conversation.reset.result").details
-            self._call(self.engine.reset, expected="reset")
-        else:
-            result = one(op.events, "gui.conversation.create.result").details
-            if request["branch"]:
-                inherited = self._ids()[:request["turn_count"]]
-            self._call(self.engine.create_conversation,
-                       branch=request["branch"],
-                       turn_count=request["turn_count"],
-                       expected="conversation_opened")
+        result = one(op.events, "gui.conversation.create.result").details
+        inherited = (self._ids()[:request["turn_count"]]
+                     if request["branch"] else [])
+        self._call(self.engine.create_conversation,
+                   branch=request["branch"], turn_count=request["turn_count"],
+                   expected="conversation_opened")
         active = self._active()
         after = self._catalog()
         original = result["conversation_id"]
-        if result.get("reused"):
+        if result["reused"]:
             self._check_active(original)
             _require(set(after) == before, "Empty-chat reuse created a chat.")
         else:
             _require(set(after) == before | {active} and active not in before,
                      "Conversation creation did not allocate one new chat.")
             self._register(original, active)
-        parent = previous if request.get("branch") else None
+        parent = previous if request["branch"] else None
         _require(after[active].parent_conversation_id == parent and
                  self._ids() == inherited,
                  "Conversation did not inherit the recorded turn prefix.")
@@ -796,6 +872,41 @@ class _Runner:
         _require(asdict(rating) == recorded,
                  "Feedback mutation differs from the recorded result.")
 
+    def _remembered(self, op: TimelineOperation) -> None:
+        """Repeat a click on what KíLín remembers, or on a chat.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Command with its message or chat, and its saved result.
+
+        """
+        request = op.request
+        store = RememberedStore(self.workspace)
+        message = {
+            "turn_uuid": self.turns[request["turn_uuid"]],
+            "role": request["role"], "number": request["number"],
+        } if "turn_uuid" in request else {}
+        self._call(self.engine.change_remembered, {
+            "project": str(self.workspace),
+            "conversation_id": self.conversations[
+                request["conversation_id"]],
+            "operation": request["operation"], **message,
+            "revision": store.load().revision,
+            "request_id": op.start_sequence,
+        }, expected="remembered")
+        recorded = one(op.events, "gui.conversation.remembered.saved").details
+        saved = store.load()
+        _require(saved.kept_out == {
+            self.conversations[item] for item in recorded["kept_out"]},
+            "The decision about the chat differs from the recorded one.")
+        # The words of an answer can differ, but not what is remembered.
+        _require(not message or recorded["entries"] == [
+            mark.result() for mark in entry_marks(saved.entries)
+            if (mark.turn_uuid, mark.role) == (
+                message["turn_uuid"], message["role"])],
+            "What KíLín remembers differs from the recorded result.")
+
     def _semantic_command(self, op: TimelineOperation) -> None:
         """Reissue explicit semantic decisions using live engine identities.
 
@@ -851,6 +962,12 @@ class _Runner:
         op: TimelineOperation
             Next chronological reference command.
 
+        Raises
+        ------
+        ValueError
+            If the command is not supported, or if its outcome differs from the
+            recorded one.
+
         """
         kind, request = op.kind, op.request
         if kind in ("create_project", "open_project", "close_project",
@@ -866,7 +983,7 @@ class _Runner:
             self._check_active(request["conversation_id"])
             self._call(self.engine.close)
             _require(self.engine.session is None, "Project did not close.")
-        elif kind == "ask":
+        elif kind in QUESTION_KINDS:
             self._ask(op)
         elif kind == "save_llm_settings":
             self._save_llm_settings(op)
@@ -880,7 +997,7 @@ class _Runner:
             else:
                 self._call(self.engine.sync_sources, command.decisions,
                            expected="opened")
-        elif kind in ("create_conversation", "reset_conversation"):
+        elif kind == "create_conversation":
             self._create_conversation(op)
         elif kind == "select_conversation":
             self._call(self.engine.select_conversation,
@@ -898,6 +1015,8 @@ class _Runner:
             self._delete(op)
         elif kind in ("feedback", "memory_exclusion"):
             self._feedback(op)
+        elif kind == "remembered":
+            self._remembered(op)
         elif kind == "sync_memory":
             self._call(self.engine.sync_memory_index, str(self.workspace),
                        expected="memory_synced")
@@ -920,6 +1039,47 @@ class _Runner:
             _require(self._ids() == expected,
                      "Restored replay history differs from mapped turns.")
 
+    def repeat(self, op: TimelineOperation) -> str:
+        """Repeat one question in a workspace that was prepared for it.
+
+        Parameters
+        ----------
+        op: TimelineOperation
+            Original question. The workspace holds its conversation, with
+            the original identities and the turns before the question.
+
+        Returns
+        -------
+        str
+            Identity of the new turn.
+
+        Raises
+        ------
+        ValueError
+            If the question fails, or is not saved as one new turn.
+
+        """
+        chat = op.request["conversation_id"]
+        self.conversations[chat] = chat
+        if op.kind == "regenerate":
+            replaced = op.request["replaces_turn_uuid"]
+            self.turns[replaced] = replaced
+        try:
+            self._call(self.engine.resume_project, str(self.workspace), chat,
+                       expected="opened")
+            session = self.engine.session
+            model = one(op.events, "gui.question.settings.resolved").details[
+                "chat_model"]
+            if (op.request["effort"] is None
+                    and model != session.chat_session.model_id):
+                # Without a level, a question uses the model that is loaded.
+                session.use_chat_model(model)
+            self._ask(op)
+        finally:
+            self.engine.close()
+        return self.turns[one(op.events, "gui.question.saved").details[
+            "conversation_turn_uuid"]]
+
     def run(self, progress: ProgressCallback | None) -> None:
         """Execute the chronological operations, stopping at first failure.
 
@@ -928,6 +1088,11 @@ class _Runner:
         progress: ProgressCallback | None
             Optional callback before each command (one-based index, total,
             original operation). No callback when None.
+
+        Raises
+        ------
+        BaseException
+            The error of the first command that fails. The engine is closed.
 
         """
         total = len(self.operations)
@@ -967,8 +1132,10 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
         and original TimelineOperation. Defaults to None.
     interaction_policy: str, optional
         Strict by default. Diagnostic mode records synthetic Continue
-        responses to unmatched local model plans and unused decisions.
-        Unmatched option prompts and network plans still stop replay.
+        responses to unmatched local model plans and unused decisions, and
+        selects an option whose label changed only in its trailing
+        annotation by its name. Other unmatched option prompts and network
+        plans still stop replay.
 
     Returns
     -------
@@ -1015,15 +1182,8 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
         if target.is_dir():
             try:
                 partial = build_timeline(read_recording(target))
-                runner.differences.extend(_configuration_differences(
-                    operations, partial
-                ))
-                runner.differences.extend(_plugin_differences(
-                    operations, partial
-                ))
-                runner.differences.extend(_semantic_differences(
-                    operations, partial
-                ))
+                runner.differences.extend(
+                    _history_differences(operations, partial))
             except Exception as inspection:
                 error.add_note(f"Partial inspection failed: {inspection!r}")
         raise ReplayError(target, runner.sequence, runner.completed,
@@ -1031,15 +1191,8 @@ def replay(experiment: Experiment, destination: str | Path | None = None,
     from .experiment import Experiment
 
     validation = Experiment(target).validate()
-    runner.differences.extend(_configuration_differences(
-        operations, validation.operations
-    ))
-    runner.differences.extend(_plugin_differences(
-        operations, validation.operations
-    ))
-    runner.differences.extend(_semantic_differences(
-        operations, validation.operations
-    ))
+    runner.differences.extend(
+        _history_differences(operations, validation.operations))
     if (not validation.valid or [op.kind for op in validation.operations] !=
             [op.kind for op in operations]):
         message = (validation.issues[0].message if validation.issues else

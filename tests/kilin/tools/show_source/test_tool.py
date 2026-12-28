@@ -1,7 +1,4 @@
-"""Test the show_source tool package without live model backends.
-
-Check configuration ownership, public registry entries, settings validation,
-and deterministic execution behavior.
+"""Test the settings and the prompt of the explanation of a source.
 
 """
 
@@ -11,37 +8,18 @@ and deterministic execution behavior.
 
 from __future__ import annotations
 
-from pathlib import Path
 import unittest
 
 from kilin.tools import show_source as tool
+from kilin.tools._shared.sentences import split_sentences
+from kilin.tools.show_source.tool import _join
+from tests.kilin.tools._shared._support import chunk
 
-from tests.kilin.tools._contract_support import (
-    assert_packaged_defaults,
-    assert_registry_entry,
-)
+HEADER = "Variable | Control | Treated"
 
 
 class TestShowSource(unittest.TestCase):
     """Verify independent configuration and offline functionality."""
-
-    def test_registry_uses_package_entry_points(self) -> None:
-        """Resolve parser and runner to the packaged implementation.
-
-        """
-
-        assert_registry_entry(
-            self, "show_source", tool
-        )
-
-    def test_packaged_defaults_and_project_type_overrides(self) -> None:
-        """Use the tool-local JSON when settings are not supplied.
-
-        """
-
-        assert_packaged_defaults(
-            self, tool, tool.SourceSettings,
-        )
 
     def test_invalid_project_type_settings(self) -> None:
         """Reject out-of-range, mistyped and unknown overrides.
@@ -58,24 +36,6 @@ class TestShowSource(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tool.parse_settings(values, "example")
 
-    def test_choose_linked_evidence(self) -> None:
-        """Prefer linked evidence over unlinked recent evidence.
-
-        """
-
-        from pathlib import Path
-        from kilin.tools._contract import EarlierTurn
-        recent = EarlierTurn(
-            3, "recent", paths=(Path("a.md"),),
-            texts=("a",), linked=False,
-        )
-        linked = EarlierTurn(
-            2, "linked", paths=(Path("b.md"),),
-            texts=("b",), linked=True,
-        )
-        self.assertEqual(tool.newest_listed([recent, linked]), linked)
-        self.assertIsNone(tool.newest_listed([]))
-
     def test_explanation_prompt_includes_exact_text(self) -> None:
         """Preserve the cited passage and its source label.
 
@@ -87,6 +47,37 @@ class TestShowSource(unittest.TestCase):
         self.assertIn("Use only the text shown", system)
         self.assertIn("paper.md", prompt)
         self.assertIn(">>Important<<", prompt)
+
+    def test_wishes_stand_after_the_question(self) -> None:
+        passage = [(1, "paper.md", ">>Important<<")]
+        system, prompt = tool.explain_prompt("Explain this", passage)
+        self.assertTrue(prompt.endswith("Question: Explain this"))
+        self.assertEqual(
+            tool.explain_prompt("Explain this", passage, "In German."),
+            (system, prompt + "\n\nIn German."))
+
+    def test_rows_have_lines_of_their_own_below_their_header(self) -> None:
+        sentences = split_sentences([chunk(
+            "a", "All mice were quite old. All of them were weighed.\n\n"
+            f"{HEADER}\nWomen |  |\nAge | 45.2 | 47.1\nWeight | 60 | 61\n"
+            "Men |  |\nAge | 50.2 | 51.1\n\nAll of them were healthy.",
+        )])
+        text = "All mice were quite old. All of them were weighed."
+        for first, focus, shown in (
+            (0, 3, [text, HEADER, "Women", "**Age | 45.2 | 47.1**",
+                    "Weight | 60 | 61", f"{HEADER} / Men",
+                    "Age | 50.2 | 51.1", "All of them were healthy."]),
+            # The first line that is shown is a row.
+            (4, 0, [f"{HEADER} / Women", "**Weight | 60 | 61**",
+                    f"{HEADER} / Men", "Age | 50.2 | 51.1",
+                    "All of them were healthy."]),
+            (6, None, ["All of them were healthy."]),
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(
+                    _join(sentences[first:], focus, "**", "**", "\n> "),
+                    "\n> ".join(shown),
+                )
 
 
 if __name__ == "__main__":

@@ -7,139 +7,46 @@ indexed line instead, and Python, not a model, counts and lists the results.
 The router model only names the terms and the document to search, and both
 are accepted only when they occur in the user's words.
 
-Indexed chunks overlap, so counting inside chunks would count mentions in
-the overlaps twice. Every chunk consists of whole source lines with their
-line numbers, and line numbers are unique within one natural unit: a file's
-section, a PDF page (numbering restarts on each page), or a notebook cell.
-The tool therefore reassembles each unit's lines from its chunks once
-and scans the reassembled text, so a phrase broken across lines is found and
-nothing is counted twice.
-
 Only indexed text is scanned: files without searchable text (for example
-scanned PDFs) cannot be read, and a scan of every file names them in the
-answer. Matching is literal apart from letter case, spacing, hyphens, and
-underscores; synonyms and other wordings are not found.
+scanned PDFs) cannot be read, and the answer names them. Matching is literal
+apart from letter case, spacing, hyphens, and underscores, so "XYZ2" also
+finds "XYZ 2" and "xyz-2"; synonyms and other wordings are not found.
+
+The terms come from ``kilin.tools._shared.terms`` and the mentions from
+``kilin.tools._shared.mentions``, as for ``batch_classify``.
 
 Key Features
 ------------
 
-- **Terms in the user's words**
-
-    ``quoted_terms`` takes quoted phrases from the question, and
-    ``validated_terms`` accepts a model's suggestions only when they occur
-    in the question.
-
-- **Exact scan**
-
-    ``scan_mentions`` matches case-insensitively by default, as whole words,
-    with any whitespace (including line breaks) between a phrase's words;
-    ``term_pattern`` also accepts spelling variants such as "XYZ2", "XYZ 2",
-    and "xyz-2".
-
 - **Scope**
 
-    ``collect_mentions`` scans the files the question names, the document
-    it describes, or every indexed file.
+    The files that the question names, the document that it describes, or
+    every indexed file.
 
 - **Report**
 
-    ``mention_report`` writes counts per file, source-linked matches, and
-    coverage; ``mention_evidence`` gives each listed match's exact lines.
-    A long list can be saved as a Markdown file instead of shown in chat.
+    Counts per file and per term, each listed mention with its exact lines
+    as evidence, and what was scanned.
+
+- **Long lists**
+
+    A long list can be saved as a Markdown file instead of shown in the
+    chat; the counts always include every mention.
 
 Module Structure
 ----------------
 
-- ``MAX_TERMS``
-
-    Most terms one question may scan for.
-
-- ``SCAN_SETTING_NAMES``
-
-    Names of the settings shared by tools that collect mentions.
-
-- ``ScanSettings``
+- ``ScanSettings`` and ``parse_settings``
 
     Settings of ``scan_and_list`` in a project type.
-
-- ``parse_settings``
-
-    Validate ``scan_and_list`` settings from a project type.
-
-- ``scan_fields``
-
-    Validate the settings every mention-collecting tool shares.
-
-- ``Mention``
-
-    One occurrence of a term.
-
-- ``MentionScan``
-
-    All mentions found, and what was scanned.
-
-- ``MentionCollection``
-
-    Every mention a question asks about, and how they were found.
 
 - ``run``
 
     List and count every exact mention the question asks about.
 
-- ``collect_mentions``
-
-    Find the terms and scope in the question, then every mention.
-
-- ``quoted_terms``
-
-    Return phrases the user put in double quotes or backticks.
-
-- ``terms_prompt``
-
-    Return the system and user prompts that ask a model for terms.
-
-- ``validated_terms``
-
-    Accept a model's suggested terms only when the user wrote them.
-
-- ``validated_document``
-
-    Accept a model's document phrase only when the user wrote it.
-
-- ``document_phrase``
-
-    Find words naming one document, such as "the Smith paper".
-
-- ``term_pattern``
-
-    Match a term flexibly: "XYZ2", "XYZ 2", "xyz-2" are one term.
-
-- ``scan_mentions``
-
-    Find every occurrence of the terms in the indexed text.
-
-- ``mention_evidence``
-
-    Return evidence fields for the first mentions.
-
 - ``mention_report``
 
     Write the answer: counts, listed mentions, and coverage.
-
-- ``mention_location``
-
-    Describe where a mention is: file, page or cell, lines, symbol.
-
-- ``mention_snippet``
-
-    Show the occurrence in bold with some text on each side, one line.
-
-- ``short_names``
-
-    Name each file by the shortest path ending that is unique.
-
-Private helpers reassemble units from chunks and read model replies; they
-are not part of the public API.
 
 Examples
 --------
@@ -156,21 +63,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
 
-from . import _configuration as _config
-from kilin.tools._shared.scan_settings import (
-    SCAN_SETTING_NAMES,
-    scan_fields as _shared_scan_fields,
-)
-from kilin.tools._shared.mentions import (
-    MentionScan,
-    collect_mentions,
-    mention_evidence,
-    mention_location,
-    mention_snippet,
-)
-from kilin.tools._shared.paths import short_names
+from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -182,19 +76,29 @@ from kilin.tools._shared.long_lists import (
     file_name,
     offer_export,
 )
+from kilin.tools._shared.mentions import (
+    MentionScan,
+    collect_mentions,
+    mention_evidence,
+    mention_location,
+    mention_snippet,
+)
+from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import number_of
+from kilin.tools._shared.scan_settings import (
+    SCAN_SETTING_NAMES, scan_fields,
+)
+from kilin.tools._shared.terms import either
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "ScanSettings",
     "mention_report",
     "parse_settings",
     "run",
-    "scan_fields",
 ]
 
-# Settings shared by tools that collect mentions.
-
-# Files without searchable text named in the coverage line.
-_UNSEARCHABLE_EXAMPLES: Final[int] = _config.UNSEARCHABLE_EXAMPLES
 
 @dataclass(frozen=True, slots=True)
 class ScanSettings:
@@ -242,38 +146,7 @@ def parse_settings(data: dict, where: str) -> ScanSettings:
     """
 
     reject_unknown(where, data, SCAN_SETTING_NAMES)
-    return ScanSettings(**scan_fields(data, where))
-
-
-def scan_fields(data: dict, where: str) -> dict[str, object]:
-    """Validate shared scanning fields using this tool's defaults.
-
-    Parameters
-    ----------
-    data: dict
-        Tool-specific settings to validate.
-    where: str
-        Location for errors.
-
-    Returns
-    -------
-    dict[str, object]
-        Validated shared scanning fields.
-
-    Raises
-    ------
-    ValueError
-        If a field has the wrong type or an invalid value.
-
-    """
-
-    return _shared_scan_fields(data, where, ScanSettings())
-
-
-
-
-
-
+    return ScanSettings(**scan_fields(data, where, ScanSettings()))
 
 
 def run(
@@ -310,13 +183,13 @@ def run(
         return found
 
     scan, summary = found.scan, found.summary
-    terms = " or ".join(f"“{term}”" for term in scan.terms)
+    terms = either(scan.terms)
     saved = offer_export(
         context,
         count=len(scan.mentions),
         what=f"mentions of {terms}",
         name=file_name("mentions", " ".join(scan.terms)),
-        validate=found.services.validate if found.services else None,
+        validate=found.services.validate,
         markdown=mention_report(
             scan,
             limit=len(scan.mentions),
@@ -340,13 +213,11 @@ def run(
     )
     if saved:
         summary["saved"] = saved.as_posix()
-        answer += (
-            f"\n\nThe full list of {len(scan.mentions)} mentions is saved "
-            f"as `{saved.as_posix()}`."
-        )
+        text = _WORDS.SAVED.format(
+            number=len(scan.mentions), path=saved.as_posix())
+        answer += f"\n\n{text}"
 
-    if found.services is not None:
-        found.services.validate()
+    found.services.validate()
     summary["listed"] = len(evidence)
     context.trace.emit(
         "tool.scan_and_list.result",
@@ -354,18 +225,12 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    noun = "mention" if len(scan.mentions) == 1 else "mentions"
     context.done(
-        f"Found {len(scan.mentions)} {noun} in {len(scan.counts())} files",
+        f"Found {number_of(len(scan.mentions), 'mention')} in "
+        f"{number_of(len(scan.counts()), 'file')}",
         evidence_count=len(evidence),
     )
     return ToolResult(answer, evidence, summary)
-
-
-
-
-
-
 
 
 def mention_report(
@@ -382,8 +247,8 @@ def mention_report(
     scan: MentionScan
         Scan result.
     limit: int
-        How many mentions are listed with citations; counts always cover
-        every mention.
+        How many mentions are listed with citations. With 0, the answer
+        keeps the counts only: the list is in a file.
     unsearchable: Sequence[pathlib.Path], optional
         Source files with no indexed text, which could not be scanned.
         Defaults to ``()``.
@@ -398,24 +263,26 @@ def mention_report(
 
     """
 
-    quoted = " or ".join(f"“{term}”" for term in scan.terms)
+    quoted = either(scan.terms)
     total = len(scan.mentions)
     counts = scan.counts()
     files = len(scan.files_scanned)
     rules = ", ".join(
         [
-            "case-sensitive" if scan.case_sensitive else "ignoring case",
-            "whole words" if scan.whole_words else "also inside words",
+            _WORDS.CASE_SENSITIVE if scan.case_sensitive
+            else _WORDS.IGNORING_CASE,
+            _WORDS.WHOLE_WORDS if scan.whole_words else _WORDS.INSIDE_WORDS,
         ]
     )
     names = short_names(scan.files_scanned)
-    noun = "mention" if total == 1 else "mentions"
     where = (
-        f"**{names[scan.files_scanned[0]]}**"
+        names[scan.files_scanned[0]]
         if files == 1
-        else f"**{len(counts)} of {files} files**"
+        else _WORDS.SOME_FILES.format(found=len(counts), files=files)
     )
-    lines = [f"Found **{total} {noun}** of {quoted} in {where} ({rules})."]
+    lines = [_WORDS.FOUND.format(
+        mentions=counted(total, _WORDS.MENTIONS), terms=quoted, where=where,
+        rules=rules)]
     if scope_note:
         lines += ["", scope_note]
     if len(scan.terms) > 1:
@@ -428,7 +295,7 @@ def mention_report(
         ]
 
     if counts:
-        lines += ["", "**Mentions per file**", ""]
+        lines += ["", _WORDS.PER_FILE, ""]
         lines += [
             f"- {names[path]}: {count}"
             for path, count in sorted(
@@ -438,7 +305,7 @@ def mention_report(
     # A limit of zero keeps only the counts (the list is in a file).
     if counts and limit > 0:
         listed = scan.mentions[:limit]
-        lines += ["", "**Where**", ""]
+        lines += ["", _WORDS.WHERE, ""]
         for number, mention in enumerate(listed, start=1):
             snippet = mention_snippet(mention)
             lines.append(
@@ -448,41 +315,25 @@ def mention_report(
         if len(listed) < total:
             lines += [
                 "",
-                f"Listed the first {len(listed)} of {total} mentions; the "
-                "counts above include all of them.",
+                _WORDS.LISTED.format(listed=len(listed), total=total),
             ]
 
     coverage = (
-        f"Scanned all indexed text in {names[scan.files_scanned[0]]}."
+        _WORDS.SCANNED_ONE.format(name=names[scan.files_scanned[0]])
         if files == 1
-        else f"Scanned all indexed text in {files} files."
+        else _WORDS.SCANNED_ALL.format(files=files)
     )
     if unsearchable:
         examples = ", ".join(
-            path.name for path in unsearchable[:_UNSEARCHABLE_EXAMPLES]
+            path.name for path in unsearchable[:_config.UNSEARCHABLE_EXAMPLES]
         )
-        more = len(unsearchable) - _UNSEARCHABLE_EXAMPLES
-        coverage += (
-            f" {len(unsearchable)} source files have no searchable text "
-            f"(for example scanned PDFs) and were not scanned: {examples}"
-            + (f", and {more} more." if more > 0 else ".")
+        more = len(unsearchable) - _config.UNSEARCHABLE_EXAMPLES
+        if more > 0:
+            examples = _WORDS.AND_MORE.format(names=examples, number=more)
+        text = counted(
+            len(unsearchable), _WORDS.NOT_SCANNED, names=examples
         )
+        coverage += f" {text}"
 
     lines += ["", coverage]
     return "\n".join(lines)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -3,13 +3,18 @@
 The specialized reader opens the document with ``python-docx`` and walks the
 body in reading order. Headings become Markdown ``#`` lines, list items
 become ``-`` lines, and each table row becomes one line with its cells
-separated by `` | ``. Blocks are separated by blank lines. Because the text
-is Markdown-style, extraction reuses the Markdown heading sections, so a
-Word passage is cited by its line range and its heading like a Markdown
-passage. Line numbers refer to the extracted text, not to Word pages.
+separated by `` | ``. Empty cells stay, and a merged cell counts for each of
+its columns and rows, so that each value stands below its header. Blocks are
+separated by blank lines. Because the text is Markdown-style, extraction
+reuses the Markdown heading sections, so a Word passage is cited by its line
+range and its heading like a Markdown passage. Line numbers refer to the
+extracted text, not to Word pages.
 
-Headers, footers, footnotes, comments, text boxes, images, and equations
-are not read. Macros and embedded objects are never executed.
+Tracked changes count as accepted: inserted text is read, deleted text is
+not. Footnotes and endnotes stand below the paragraph or table that has their
+mark. Headers, footers, comments, text boxes, images, equations, and the table
+of contents that Word inserts are not read. Macros and embedded objects are
+never executed.
 
 A file is recognized by its first bytes, not by its name: a ``.docx`` file
 that is really an old ``.doc`` file is read by the ``.doc`` reader.
@@ -42,9 +47,6 @@ Module Structure
 
     Return Markdown-style heading sections of the extracted text.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -57,18 +59,22 @@ The Word hook requires the ``python-docx`` package when imported.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
+from io import BytesIO
 from pathlib import Path
 import re
 from typing import Final
-from zipfile import BadZipFile
 
 try:
     from docx import Document as _open_document
-    from docx.opc.exceptions import PackageNotFoundError
+    from docx.document import Document
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import nsmap, qn
     from docx.table import Table, _Cell
     from docx.text.paragraph import Paragraph
-    from lxml.etree import XMLSyntaxError
+    from lxml.etree import XPath, _Element
 except ModuleNotFoundError as error:
     raise ModuleNotFoundError(
         "Reading Word (.docx) files needs the python-docx package. "
@@ -76,39 +82,74 @@ except ModuleNotFoundError as error:
         name=error.name,
     ) from error
 
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import table_text, with_table_parts
+from kilin.sources._word_metadata import OLE_SIGNATURE
 from kilin.sources.extensions import sources_md
-from kilin.repository import _source_access_error
-from kilin.sources.sources import (
-    _SourceContentError,
-    SourceFile,
-    SourceUnit,
-)
+from kilin.sources.extensions.sources_md import _BLOCK_SEPARATOR, _plain_line
+from kilin.sources.sources import SourceFile, SourceUnit, _read_failure
 
 __all__ = [
     "read_source_file",
     "extract_source_units",
 ]
 
+_WORDS: Final = DOCUMENTS.papers
+
 # Word style names such as "Heading 1"; Markdown has six heading levels.
 _HEADING_STYLE: Final[re.Pattern[str]] = re.compile(r"^Heading ([1-9])$")
 _TITLE_STYLE: Final[str] = "Title"
 _MAX_HEADING_LEVEL: Final[int] = 6
-# Body lines that Markdown would read as a heading or a code fence.
-_MARKDOWN_MARKUP: Final[re.Pattern[str]] = re.compile(r"^(?:#|```|~~~)")
-_CELL_SEPARATOR: Final[str] = " | "
-_OLE_SIGNATURE: Final[bytes] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _BUILTIN_LIST_STYLE: Final[re.Pattern[str]] = re.compile(
     r"^List (?:Bullet|Number)(?: ([2-9]))?$"
 )
-_BLOCK_SEPARATOR: Final[str] = "\n\n"
-# Errors raised by python-docx and its zip and XML layers for bad files.
-_READ_ERRORS: Final[tuple[type[Exception], ...]] = (
-    BadZipFile,
-    KeyError,
-    OSError,
-    PackageNotFoundError,
-    ValueError,
-    XMLSyntaxError,
+# Elements that only stand around text, rows or cells: content controls (such
+# as the citations of Word and Mendeley), tracked insertions, simple fields,
+# tags, and marks of the writing direction.
+_CONTENT_CONTROL: Final[str] = qn("w:sdt")
+_WRAPPERS: Final[tuple[str, ...]] = (_CONTENT_CONTROL, *map(qn, (
+    "w:ins", "w:moveTo", "w:fldSimple", "w:smartTag", "w:customXml",
+    "w:dir", "w:bdo",
+)))
+# Text that was deleted, or moved to another place where it stands again.
+_REMOVED: Final[tuple[str, ...]] = (qn("w:del"), qn("w:moveFrom"))
+# Content controls without text of the author: a prompt such as "Click here to
+# enter text", and the table of contents, which repeats the headings.
+_NO_CONTENT: Final[XPath] = XPath(
+    "w:sdtPr/w:showingPlcHdr | w:sdtPr/w:docPartObj/w:docPartGallery"
+    "[@w:val = 'Table of Contents']", namespaces=nsmap,
+)
+# The font "Symbol" has signs of its own at the codes of other characters.
+# Word writes such a code as 0xF000 plus the number in the font.
+_SYMBOL_FONT: Final[str] = "Symbol"
+_SYMBOL_SIGNS: Final[dict[int, str]] = {
+    0xF000 + first + number: sign
+    for first, signs in (
+        (0x20, " !∀#∃%&∋()∗+,−./0123456789:;<=>?"),
+        (0x40, "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_"),
+        (0x61, "αβχδεφγηιϕκλµνοπθρστυϖωξψζ{|}∼"),
+        (0xA1, "ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…"),
+        (0xBF, "↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"),
+        (0xE0, "◊⟨®©™∑"),
+        (0xF1, "⟩∫"),
+    )
+    for number, sign in enumerate(signs)
+}
+_SYMBOL_TEXTS: Final[XPath] = XPath(
+    ".//w:r[w:rPr/w:rFonts[@w:ascii = $font or @w:hAnsi = $font]]/w:t",
+    namespaces=nsmap,
+)
+# The two kinds of notes: the mark in the text, the part of the file with the
+# notes, and the word in front of a note.
+_NOTES: Final[tuple[tuple[str, str, str], ...]] = (
+    (qn("w:footnoteReference"), RELATIONSHIP_TYPE.FOOTNOTES, "Footnote"),
+    (qn("w:endnoteReference"), RELATIONSHIP_TYPE.ENDNOTES, "Endnote"),
+)
+_OFF: Final[tuple[str, ...]] = ("0", "false", "off")
+# Settings with which notes are not simply counted from 1 on.
+_OTHER_COUNT: Final[XPath] = XPath(
+    "//w:numStart[@w:val != '1'] | //w:numRestart[@w:val != 'continuous']",
+    namespaces=nsmap,
 )
 
 
@@ -137,29 +178,164 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
     """
 
     with target.open("rb") as handle:
-        start = handle.read(len(_OLE_SIGNATURE))
-    if start == _OLE_SIGNATURE:
-        # Only an actual OLE file needs the legacy reader and olefile.
+        start = handle.read(len(OLE_SIGNATURE))
+    if start == OLE_SIGNATURE:
+        # Only an OLE file needs the ``.doc`` reader and olefile.
         from kilin.sources.extensions import sources_doc
 
         return sources_doc.read_source_file(target, relative_path)
 
     try:
-        document = _open_document(str(target))
+        # Read from memory: there, a wrong position in a damaged file gives
+        # no ``OSError`` with a number, the sign of trouble with the computer.
+        document = _open_document(BytesIO(target.read_bytes()))
+        _unwrap_content(document.element.body)
+        _write_symbols(document.element.body)
+        _insert_notes(document)
         blocks = _block_texts(document.iter_inner_content())
-    except _READ_ERRORS as error:
-        failure = (
-            ValueError if isinstance(error, OSError)
-            and error.errno is not None and not _source_access_error(error)
-            else _SourceContentError
-        )
-        raise failure(
-            f"Cannot read Word file; it may be damaged or "
-            f"password-protected: {relative_path.as_posix()}"
+    except Exception as error:  # Damage gives errors of many kinds.
+        raise _read_failure(
+            error, "Cannot read Word file; it may be damaged or "
+            f"password-protected: {relative_path.as_posix()}",
         ) from error
 
     text = _BLOCK_SEPARATOR.join(blocks)
     return SourceFile(relative_path, f"{text}\n" if text else "")
+
+
+def _unwrap_content(body: _Element) -> None:
+    """Leave only what the document shows, without elements around it.
+
+    Parameters
+    ----------
+    body: lxml.etree._Element
+        Body of the opened document, changed in memory only.
+
+    Notes
+    -----
+    ``python-docx`` reads paragraphs, tables, rows, cells and runs only where
+    nothing stands around them; it leaves out other text without a message.
+
+    """
+
+    for element in list(body.iter(*_REMOVED)):
+        element.getparent().remove(element)
+    for element in list(body.iter(*_WRAPPERS)):
+        content = list(element)
+        if element.tag == _CONTENT_CONTROL:
+            content = [] if _NO_CONTENT(element) else element.findall(
+                f"{qn('w:sdtContent')}/*"
+            )
+        parent = element.getparent()
+        position = parent.index(element)
+        parent[position:position + 1] = content
+
+
+def _write_symbols(body: _Element) -> None:
+    """Write inserted symbols, such as µ and ≤, as ordinary characters.
+
+    Parameters
+    ----------
+    body: lxml.etree._Element
+        Body or notes of the opened document, changed in memory only.
+
+    Notes
+    -----
+    Word saves an inserted symbol as a font and a code, or as text in that
+    font. ``python-docx`` leaves out the first and gives the bare code of the
+    second. Pictures of other such fonts, such as "Wingdings", are left out.
+
+    """
+
+    for symbol in list(body.iter(qn("w:sym"))):
+        try:
+            code = int(symbol.get(qn("w:char"), ""), 16)
+        except ValueError:
+            continue
+        if symbol.get(qn("w:font")) == _SYMBOL_FONT:
+            sign = _SYMBOL_SIGNS.get(code | 0xF000, "")
+        else:
+            # Below are control characters, above the codes of pictures.
+            sign = chr(code) if 0x20 <= code < 0xD800 else ""
+        text = OxmlElement("w:t")
+        text.text = sign
+        symbol.getparent().replace(symbol, text)
+    for text in _SYMBOL_TEXTS(body, font=_SYMBOL_FONT):
+        text.text = (text.text or "").translate(_SYMBOL_SIGNS)
+
+
+def _insert_notes(document: Document) -> None:
+    """Put each note below the paragraph or table that has its mark.
+
+    Parameters
+    ----------
+    document: docx.document.Document
+        Opened document, changed in memory only.
+
+    Notes
+    -----
+    A note becomes one paragraph, such as "Footnote 2: Smith (2020), p. 5."
+    The file does not save the numbers, so they are counted here as Word
+    counts them. A note whose mark the author chose ("*") has no number, and
+    none has one if the count begins again on each page or in each section.
+
+    """
+
+    texts = _note_texts(document)
+    kinds = {mark: kind for mark, _, kind in _NOTES}
+    counted = not (_OTHER_COUNT(document.element)
+                   or _OTHER_COUNT(document.settings.element))
+    numbers: Counter[str] = Counter()
+    lines = []
+    for mark in document.element.body.iter(*kinds):
+        label = kinds[mark.tag]
+        if counted and mark.get(qn("w:customMarkFollows"), "0") in _OFF:
+            numbers[label] += 1
+            label += f" {numbers[label]}"
+        text = texts.get((mark.tag, mark.get(qn("w:id"))))
+        if text:
+            lines.append((mark, f"{label}: {text}"))
+
+    # From the last mark to the first: notes of one block keep their order.
+    for block, line in reversed(lines):
+        while block.getparent() is not document.element.body:
+            block = block.getparent()
+        paragraph = OxmlElement("w:p")
+        paragraph.add_r().text = line
+        block.addnext(paragraph)
+
+
+def _note_texts(document: Document) -> dict[tuple[str, str], str]:
+    """Return the text of each footnote and endnote on one line.
+
+    Parameters
+    ----------
+    document: docx.document.Document
+        Opened document.
+
+    Returns
+    -------
+    dict[tuple[str, str], str]
+        Texts by the kind of mark in the body and the identifier of the note.
+        The lines that separate notes from the body have an empty text.
+
+    """
+
+    texts = {}
+    for mark, relationship, _ in _NOTES:
+        try:
+            part = document.part.part_related_by(relationship)
+        except KeyError:
+            continue
+        notes = parse_xml(part.blob)
+        _unwrap_content(notes)
+        _write_symbols(notes)
+        for note in notes:
+            paragraphs = (item.text for item in note.iter(qn("w:p")))
+            texts[mark, note.get(qn("w:id"))] = " ".join(
+                " ".join(paragraphs).split()
+            )
+    return texts
 
 
 def _block_texts(blocks: Iterable[Paragraph | Table]) -> list[str]:
@@ -181,7 +357,12 @@ def _block_texts(blocks: Iterable[Paragraph | Table]) -> list[str]:
     texts: list[str] = []
     for block in blocks:
         if isinstance(block, Table):
-            text = "\n".join(_plain_line(row) for row in _table_rows(block))
+            above = texts[-1] if texts else ""
+            title = above if _WORDS.TABLE_CAPTION.match(above) else ""
+            text = "\n".join(map(
+                _plain_line,
+                table_text(_table_rows(block), title).splitlines(),
+            ))
         else:
             text = _paragraph_text(block)
         if text:
@@ -317,8 +498,8 @@ def _list_depth(paragraph: Paragraph) -> int | None:
     return 0
 
 
-def _table_rows(table: Table) -> list[str]:
-    """Return each nonblank table row as one line of cell texts.
+def _table_rows(table: Table) -> list[list[str]]:
+    """Return the cells of each table row.
 
     Parameters
     ----------
@@ -327,26 +508,29 @@ def _table_rows(table: Table) -> list[str]:
 
     Returns
     -------
-    list[str]
-        Row lines with cells separated by ``" | "``.
+    list[list[str]]
+        The text of each cell.
 
     Notes
     -----
-    A merged cell appears once per row, not once per grid column it spans.
+    A merged cell counts for each column and row over which it goes. If a row
+    has only one, such as the heading of a group, its text stands in the first
+    column.
 
     """
 
-    rows: list[str] = []
+    rows: list[list[str]] = []
     for row in table.rows:
-        cells: list[str] = []
-        seen: set[int] = set()
-        for cell in row.cells:
-            if id(cell._tc) in seen:
-                continue
-            seen.add(id(cell._tc))
-            cells.append(_cell_text(cell))
-        if any(cells):
-            rows.append(_CELL_SEPARATOR.join(cells))
+        cells = row.cells
+        # The same merged cell is there once for each column.
+        texts = {cell._tc: _cell_text(cell) for cell in cells}
+        if len(texts) == 1:
+            rows.append(list(texts.values()))
+        else:
+            rows.append([
+                *[""] * row.grid_cols_before,
+                *(texts[cell._tc] for cell in cells),
+            ])
     return rows
 
 
@@ -368,31 +552,10 @@ def _cell_text(cell: _Cell) -> str:
     parts: list[str] = []
     for block in cell.iter_inner_content():
         if isinstance(block, Table):
-            parts.extend(_table_rows(block))
+            parts.append(table_text(_table_rows(block)))
         else:
             parts.append(block.text)
     return " ".join(" ".join(parts).split())
-
-
-def _plain_line(line: str) -> str:
-    """Escape a body line that Markdown would read as markup.
-
-    Parameters
-    ----------
-    line: str
-        One line of paragraph or table text.
-
-    Returns
-    -------
-    str
-        The line, with a backslash before a leading ``#`` or code fence so
-        it cannot start a false section.
-
-    """
-
-    if _MARKDOWN_MARKUP.match(line):
-        return f"\\{line}"
-    return line
 
 
 def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
@@ -411,4 +574,6 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
 
     """
 
-    return sources_md.extract_source_units(source_file)
+    return list(map(
+        with_table_parts, sources_md.extract_source_units(source_file)
+    ))

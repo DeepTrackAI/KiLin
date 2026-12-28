@@ -26,7 +26,7 @@ from kilin.project_behavior import (
 )
 from kilin.gui.model_catalog import MODEL_CHOICES
 from kilin.workspace import prepare_sources_workspace
-from tests.kilin._conversation_support import saved_turn
+from tests.kilin._conversation_support import save_turns, saved_turn
 
 
 @dataclass
@@ -119,8 +119,8 @@ class TestEngineWorkflow(unittest.TestCase):
 
     @patch("kilin.gui.engine.RAGSession")
     @patch("kilin.gui.engine.prepare_sources_workspace")
-    def test_open_ask_and_reset(self, prepare, rag_session) -> None:
-        """Delegate project creation, answering, and reset to the core."""
+    def test_open_ask_and_new_chat(self, prepare, rag_session) -> None:
+        """Delegate project creation, answering and the switch to the core."""
         session = self.model_session()
         prepare.return_value = session.project
         session.turns = [_SavedTurn("Old question", "Old answer")]
@@ -132,7 +132,7 @@ class TestEngineWorkflow(unittest.TestCase):
         old_conversation = engine.active_conversation
         session.turns.append(_SavedTurn("New question", "New answer"))
         engine.ask("New question")
-        engine.reset()
+        engine.create_conversation()
         engine.close()
 
         prepare.assert_called_once_with(
@@ -152,7 +152,7 @@ class TestEngineWorkflow(unittest.TestCase):
             event for event in events if event["event"] == "answered"
         )
         self.assertEqual(answered["turn"]["answer"], "New answer")
-        self.assertEqual(events[-1]["event"], "reset")
+        self.assertEqual(events[-1]["event"], "conversation_opened")
         activity = {
             "index": 0, "phase": "routing",
             "label": "Identifying intent", "started_ms": 0,
@@ -322,6 +322,54 @@ class TestEngineWorkflow(unittest.TestCase):
             (session.project.root / "project_behavior.json").read_bytes(),
             saved_bytes,
         )
+
+    def test_compact_context_editor_saves_reopens_and_restores(self):
+        """Use the ordinary behavior bridge without model or index work."""
+
+        events = []
+        engine = ChatEngine(self.root, events.append)
+        session = self.model_session()
+        engine.session = session
+        root = str(session.project.root)
+        engine.behavior_settings()
+        initial = events[-1]["behavior"]
+        values = dict(initial["global"]["values"])
+        values["history"] = {
+            **values["history"],
+            "compact_context": {"enabled": False, "max_tokens": 0},
+        }
+        engine.save_behavior_settings(
+            root,
+            "global",
+            None,
+            values,
+            initial["revision"],
+            41,
+        )
+        self.assertTrue(events[-1]["saved"])
+        engine.behavior_settings()
+        reopened = events[-1]["behavior"]
+        self.assertEqual(
+            reopened["global"]["values"]["history"]["compact_context"],
+            {"enabled": False, "max_tokens": 0},
+        )
+        engine.save_behavior_settings(
+            root,
+            "global",
+            None,
+            initial["global"]["defaults"],
+            reopened["revision"],
+            42,
+        )
+        self.assertTrue(events[-1]["saved"])
+        self.assertEqual(
+            events[-1]["behavior"]["global"]["values"]["history"][
+                "compact_context"
+            ],
+            {"enabled": True, "max_tokens": 512},
+        )
+        session.refresh_sources.assert_not_called()
+        session.ask.assert_not_called()
 
     def test_indexing_capabilities_rebuild_and_rollback(self):
         """Commit capability settings only after index preparation succeeds."""
@@ -646,11 +694,7 @@ class TestEngineWorkflow(unittest.TestCase):
         engine.resume_project(str(session.project.root))
         store = engine.conversation_store
         first = engine.active_conversation
-        path = store.state_path(first)
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = [saved_turn("Asked")]
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        path = save_turns(store, first, [saved_turn("Asked")])
 
         engine.create_conversation()
         empty = engine.active_conversation
@@ -674,14 +718,10 @@ class TestEngineWorkflow(unittest.TestCase):
         self.addCleanup(engine.close)
         engine.resume_project(str(session.project.root))
         parent = engine.active_conversation
-        path = engine.conversation_store.state_path(parent)
-        payload = json.loads(path.read_text(encoding="utf-8"))
         turns = [
             saved_turn("First"), saved_turn("Second"),
         ]
-        conversation_state(payload)["system_prompt"] = "Use project sources."
-        conversation_state(payload)["turns"] = turns
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        save_turns(engine.conversation_store, parent, turns)
 
         engine.create_conversation(branch=True, turn_count=1)
 

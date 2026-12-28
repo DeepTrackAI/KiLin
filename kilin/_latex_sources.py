@@ -30,7 +30,11 @@ import posixpath
 import re
 from typing import Final
 
+from kilin.languages import MESSAGES
+
 __all__ = []
+
+_TEXTS: Final = MESSAGES.incomplete_answers
 
 _BIB_FILES: Final[re.Pattern[str]] = re.compile(
     r"(?<!\\)\\(?:bibliography|addbibresource)\s*"
@@ -154,7 +158,7 @@ def resolve_companion(
         or ":" in raw or "\\" in raw or posix.is_absolute()
         or windows.is_absolute() or windows.drive
     ):
-        return None, f"{name} (invalid path)"
+        return None, _TEXTS.INVALID_PATH.format(name=name)
     suffix = posix.suffix.lower()
     if suffix not in {".bib", ".bbl"}:
         posix = posix.with_name(posix.name + ".bib")
@@ -162,7 +166,7 @@ def resolve_companion(
         (PurePosixPath(paper.parent.as_posix()) / posix).as_posix()
     ))
     if ".." in relative.parts or relative.is_absolute():
-        return None, f"{name} (outside sources)"
+        return None, _TEXTS.OUTSIDE_SOURCES.format(name=name)
     local = Path(relative.as_posix())
     if local in available:
         return local, ""
@@ -175,5 +179,5 @@ def resolve_companion(
     if len(matches) == 1:
         return matches[0], ""
     if len(matches) > 1:
-        return None, f"{name} (ambiguous)"
+        return None, _TEXTS.AMBIGUOUS_NAME.format(name=name)
     return None, name

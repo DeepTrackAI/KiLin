@@ -21,6 +21,8 @@ class SourceOrganizationPanel {
     this.request = null;
     this.preview = null;
     this.edits = [];
+    this.selectedPaths = new Set();
+    this.resolutionPaths = new Set();
     this.notice = "";
     this.lifecycleNotice = "";
     this.lastLifecycle = null;
@@ -95,21 +97,16 @@ class SourceOrganizationPanel {
   /** A malformed or missing manifest is never treated as an empty manifest. */
   usable() { return Boolean(this.manifest()); }
 
-  /** Only accept workspace-tree paths whose root identity is exact. */
+  /** Return the name of a selected file of the workspace tree, or null. */
   workspaceSource(path) {
-    const root = this.inspection?.source_root;
-    if (!this.inspection?.binding_matches || root?.base !== "project"
-        || root.path !== "sources" || !path.startsWith("sources/")) return null;
+    if (!path.startsWith("sources/")) return null;
     const relative = path.slice("sources/".length);
     return this.selectedPaths.has(relative) ? relative : null;
   }
 
   /** Find pending attached paths (folders include descendants). */
   pendingAttachments(paths) {
-    const root = this.inspection?.source_root;
-    if (!this.inspection?.binding_matches || root?.base !== "project"
-        || root.path !== "sources") return [];
-    return (this.inspection.pending_roles || []).filter((name) => paths.some((path) => {
+    return (this.inspection?.pending_roles || []).filter((name) => paths.some((path) => {
       if (!path.startsWith("sources/")) return false;
       const relative = path.slice("sources/".length);
       return name === relative || (relative.endsWith("/") && name.startsWith(relative));
@@ -524,14 +521,13 @@ class SourceOrganizationPanel {
 
   /** A resolution must precede any subsequent edit of an unresolved identity. */
   canResolve(path) {
-    if (!this.inspection?.binding_matches || !this.selectedPaths.has(path)) return false;
-    return this.resolutionPaths.has(path) && !this.edits.some((edit) => edit.kind === "resolve" && edit.path === path);
+    return this.selectedPaths.has(path) && this.resolutionPaths.has(path)
+      && !this.edits.some((edit) => edit.kind === "resolve" && edit.path === path);
   }
 
-  /** Offer roles only for selected, bound paths; core checks all semantics. */
+  /** Offer roles only for selected paths; core checks all semantics. */
   canEditRole(path) {
-    return Boolean(this.inspection?.binding_matches && this.selectedPaths.has(path)
-      && !this.canResolve(path));
+    return this.selectedPaths.has(path) && !this.canResolve(path);
   }
 
   /** Create text-only options to preserve unusual and nested path spellings. */
@@ -650,7 +646,6 @@ class SourceOrganizationPanel {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary source-org-edit-action";
-    button.dataset.requiresBinding = "true";
     button.textContent = label;
     button.addEventListener("click", () => this.stage([{kind: "relation", source: edge.source,
       target: edge.target, relation: edge.type, action}]));
@@ -702,7 +697,6 @@ class SourceOrganizationPanel {
     compare("Unresolved", before.unresolved.map((item) => [item.path, item.reason]),
       after.unresolved.map((item) => [item.path, item.reason]));
     compare("Settings", Object.entries(before.organization), Object.entries(after.organization));
-    compare("Binding", Object.entries(before.source_root), Object.entries(after.source_root));
     return lines;
   }
 
@@ -742,8 +736,7 @@ class SourceOrganizationPanel {
     this.element("body").classList.toggle("hidden", !manifest);
     if (manifest && this.dialog.open) {
       const org = manifest.organization;
-      const root = this.inspection.source_root;
-      this.element("identity").textContent = `Revision ${this.inspection.revision}; source root ${root.base}: ${root.path}. ${this.inspection.binding_matches ? "Binding matches." : "Source root is invalid; inspect the project sources directory."}`;
+      this.element("identity").textContent = `Revision ${this.inspection.revision}.`;
       this.element("provenance").textContent = `Accepted default: ${org.default_role}. Type provenance: ${org.derived_from.project_type} ${org.derived_from.project_type_version}. Detector versions: ${JSON.stringify(org.detector_versions)}.`;
       this.options("role", [["", "Choose role…"], ...org.roles.map((role) => [role, role])]);
       this.options("relation", Object.entries(org.relation_types).map(([id, spec]) => [id, `${id} (${spec.behavior})`]));
@@ -868,12 +861,10 @@ class SourceOrganizationPanel {
     const openProject = Boolean(this.project && this.project === this.currentProject());
     const usable = this.usable();
     const editable = available && usable;
-    const binding = this.inspection?.binding_matches;
     const pending = this.inspection?.pending_roles?.length || 0;
     const summary = !openProject ? "Open a project to edit source organization."
       : !usable ? "Source organization unavailable; inspect before editing."
-        : !binding ? "Source root is invalid; inspect the project sources directory."
-          : `${this.inspection.selected.length} selected files · ${pending} pending roles`;
+        : `${this.inspection.selected.length} selected files · ${pending} pending roles`;
     this.element("workspace").classList.toggle("hidden", !openProject);
     this.element("workspace-status").textContent = [summary, this.lifecycleNotice,
       !usable && this.notice].filter(Boolean).join(" ");
@@ -911,14 +902,14 @@ class SourceOrganizationPanel {
     this.element("reset-file").disabled = !resolve;
     this.element("direction").disabled = !editable ||
       this.manifest()?.organization.relation_types[this.element("relation").value]?.behavior !== "dependency";
-    this.element("stage-link").disabled = !editable || !binding || paths.length !== 1
+    this.element("stage-link").disabled = !editable || paths.length !== 1
       || !this.canEditRole(paths[0]) || !this.element("relation").value
       || !this.canEditRole(this.element("target").value);
-    this.element("preview").disabled = !editable || !binding
+    this.element("preview").disabled = !editable
       || !Number.isSafeInteger(this.inspection?.revision);
     this.element("apply").disabled = !editable || !this.preview?.changed || !this.preview.preview_id;
     for (const button of this.dialog.querySelectorAll(".source-org-edit-action")) {
-      button.disabled = !editable || (!binding && button.dataset.requiresBinding === "true");
+      button.disabled = !editable;
     }
   }
 }

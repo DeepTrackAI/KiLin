@@ -1,9 +1,9 @@
-"""Own extracted-source cache policy and its persisted representation.
+"""Keep the extracted text of the sources and decide when it is still valid.
 
 Source bytes, extracted text and retrieval vectors have distinct identities.
-This module owns the existing text-cache format and PDF extraction policy;
-retrieval coordinates reuse, while GUI and tools consume accepted metadata.
-No cached source read or status query initiates recognition.
+This module owns the format of the text cache and the identity of extracted
+PDF text; retrieval coordinates reuse, while GUI and tools consume accepted
+metadata. No cached source read or status query initiates recognition.
 
 Key Features
 ------------
@@ -48,11 +48,11 @@ from typing import Final, TYPE_CHECKING
 
 from kilin.atomic_writes import atomic_write_text
 from kilin.sources._extraction import (
-    OcrMode, OCR_MODES, _classify_page_diagnostic, _page_from_data,
+    OcrMode, _classify_page_diagnostic, _page_from_data,
     _validate_page_records,
 )
 from kilin.sources.extensions._pdf_ocr import (
-    _ocr_available, _ocr_environment_identity,
+    _ocr_available, _ocr_environment_identity, _ocr_starts,
 )
 from kilin.sources.extensions.sources_pdf import PDF_TEXT_EXTRACTOR
 from kilin.sources.sources import SourceFile
@@ -63,6 +63,14 @@ if TYPE_CHECKING:
 __all__ = []
 
 _TEXT_CACHE: Final[str] = "source_text.json"
+# Raise the version of a format when its reader gives another text, other
+# passages or other names in the code graph for the same file: its files are
+# then read again once. A format that is not here has version 1. PDFs have
+# PDF_TEXT_EXTRACTOR.
+_READER_VERSIONS: Final[dict[str, int]] = {
+    ".doc": 3, ".docx": 3, ".html": 3, ".ipynb": 2, ".js": 2, ".m": 2,
+    ".md": 2, ".py": 2, ".r": 2, ".tex": 2,
+}
 _PDF_SETTINGS: Final[frozenset[str]] = frozenset((
     "pdf_text_extractor", "pdf_ocr_mode", "pdf_ocr_identity",
 ))
@@ -85,6 +93,11 @@ def _pdf_text_cache_identity(
     str
         Stable JSON identity including local OCR resources when enabled.
 
+    Raises
+    ------
+    ValueError
+        If the mode is unknown.
+
     """
 
     if mode not in ("off", "auto", "force"):
@@ -98,14 +111,14 @@ def _pdf_text_cache_identity(
 def _source_text_cache_entry(
     source: SourceFile, digest: str, pdf_identity: str | None,
 ) -> dict[str, object]:
-    """Encode extracted text and its provenance in the existing cache.
+    """Encode extracted text and its provenance as an entry of the cache.
 
     Parameters
     ----------
     source: SourceFile
         Text and optional physical PDF page metadata.
     digest: str
-        Existing file content cache key.
+        SHA-256 of the file, for HTML read as code with a marker.
     pdf_identity: str | None
         Extraction identity for PDFs only, otherwise None.
 
@@ -117,6 +130,9 @@ def _source_text_cache_entry(
     """
 
     entry = {"sha256": digest, "text": source.text}
+    version = _READER_VERSIONS.get(source.path.suffix.lower())
+    if version is not None:
+        entry["reader"] = version
     if pdf_identity is not None:
         entry["pdf_identity"] = pdf_identity
     if source.pdf_pages:
@@ -150,8 +166,6 @@ def _source_from_text_cache(
     """
 
     text = entry["text"]
-    if not isinstance(text, str):
-        raise ValueError("Invalid cached source text.")
     if "pdf_pages" not in entry:
         return SourceFile(path, text)
     records = entry["pdf_pages"]
@@ -175,7 +189,8 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, object]]:
     -------
     dict[str, dict[str, object]]
         Cached entries containing ``sha256``, ``text`` and optional PDF
-        provenance, keyed by source path. Invalid records are omitted.
+        provenance, keyed by source path. Invalid records are omitted, and
+        those of an earlier version of their reader.
 
     """
 
@@ -187,7 +202,9 @@ def _read_text_cache(indexes: Path) -> dict[str, dict[str, object]]:
     for name, entry in (data.items() if isinstance(data, dict) else ()):
         if not (isinstance(entry, dict)
                 and isinstance(entry.get("sha256"), str)
-                and isinstance(entry.get("text"), str)):
+                and isinstance(entry.get("text"), str)
+                and entry.get("reader")
+                == _READER_VERSIONS.get(Path(name).suffix.lower())):
             continue
         try:
             if "pdf_pages" in entry:
@@ -260,6 +277,12 @@ def _pdf_index_metadata(
     dict[str, object]
         Format-specific index metadata; empty when PDFs are not eligible.
 
+    Raises
+    ------
+    ValueError
+        If all pages must be recognized, but the packages or models for it are
+        missing.
+
     """
 
     if ".pdf" not in extensions and not _pdf_source_names(selected):
@@ -287,7 +310,7 @@ def _extraction_settings(settings: Mapping[str, object]) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        The existing PDF policy, extractor and resource identity fields.
+        Recognition mode, text extractor and identity of the resources.
 
     """
 
@@ -305,12 +328,12 @@ def _extraction_only_change(
     previous: Mapping[str, object] | None
         Saved index settings, or None without a saved index.
     current: Mapping[str, object]
-        Expected settings of the new index.
+        Settings that the index would be built with now.
 
     Returns
     -------
     bool
-        True when unchanged non-PDF source vectors remain reusable.
+        True when the vectors of unchanged files other than PDFs stay valid.
 
     """
 
@@ -330,7 +353,7 @@ def _cache_entry_matches(
     entry: Mapping[str, object]
         Validated cache entry or empty mapping for a missing entry.
     digest: object
-        Expected file digest (including the existing HTML mode marker).
+        Expected file digest, with the marker of HTML read as code.
     pdf_identity: str | None, optional
         Expected PDF extraction identity, or None for ordinary byte reuse.
     require_pages: bool, optional
@@ -365,6 +388,11 @@ def _manifest_files(manifest: Mapping[str, object]) -> Mapping:
     Mapping
         Accepted source-relative paths and their content identities.
 
+    Raises
+    ------
+    ValueError
+        If the manifest has no mapping of files.
+
     """
 
     files = manifest.get("files", {})
@@ -373,10 +401,34 @@ def _manifest_files(manifest: Mapping[str, object]) -> Mapping:
     return files
 
 
+def _recognition_did_not_start(entry: Mapping[str, object]) -> bool:
+    """Tell whether the recognition did not start for pages of a PDF.
+
+    Parameters
+    ----------
+    entry: Mapping[str, object]
+        Validated cache entry or empty mapping for a missing entry.
+
+    Returns
+    -------
+    bool
+        True if a package or a model was missing or did not start. Other
+        failures belong to their page, and are the same the next time.
+
+    """
+
+    return any(
+        page["diagnostic"] and _classify_page_diagnostic(
+            page["diagnostic"], document_has_text=True,
+        )[0] == "environment"
+        for page in entry.get("pdf_pages", ())
+    )
+
+
 def _pdf_cache_current(
     indexes: Path, manifest: Mapping[str, object], identity: str | None,
 ) -> bool:
-    """Check whether accepted PDFs still have compatible extracted text.
+    """Check whether files whose bytes are the same can be read otherwise now.
 
     Parameters
     ----------
@@ -390,21 +442,38 @@ def _pdf_cache_current(
     Returns
     -------
     bool
-        True when all required extracted text is reusable.
+        False when a PDF has no compatible text, or a file of a format in
+        ``_READER_VERSIONS`` no text from the current version of its reader.
+        Also False when pages can be recognized now for which the recognition
+        did not start before.
+
+    Notes
+    -----
+    In the last case the text of these PDFs is taken out of the cache, so
+    that they are read again. As long as the recognition does not start, they
+    keep their text, and are not read each time.
 
     """
 
-    if identity is None:
-        return True
     files = _manifest_files(manifest)
-    selected = _pdf_source_names(files)
-    if not selected:
+    pdfs = _pdf_source_names(files) if identity is not None else set()
+    versioned = {name for name in files
+                 if Path(name).suffix.lower() in _READER_VERSIONS}
+    if not pdfs and not versioned:
         return True
     entries = _read_text_cache(indexes)
-    return all(_cache_entry_matches(
+    failed = {name for name in pdfs
+              if _recognition_did_not_start(entries.get(name, {}))}
+    if failed and _ocr_starts():
+        _write_text_cache(indexes, {
+            name: entry for name, entry in entries.items()
+            if name not in failed
+        })
+        return False
+    return versioned <= entries.keys() and all(_cache_entry_matches(
         entries.get(name, {}), files[name].get("sha256"),
         pdf_identity=identity, require_pages=True,
-    ) for name in selected)
+    ) for name in pdfs)
 
 
 def _source_extraction_report(
@@ -567,13 +636,13 @@ def _extraction_hashes(
     paths: Iterable[pathlib.Path]
         Accepted physical source paths, even when no chunks are available.
     by_path: Mapping[pathlib.Path, Sequence[Chunk]]
-        Indexed chunks in their existing physical order.
+        Indexed chunks of each file, in their order.
 
     Returns
     -------
     dict[pathlib.Path, str]
-        Existing representation digest for each accepted PDF, including an
-        empty chunk sequence so failed recognition can be retried later.
+        Digest of the chunk identifiers of each accepted PDF. A PDF without
+        chunks has one too, so that a later reading with text differs.
 
     """
 

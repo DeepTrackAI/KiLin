@@ -1,36 +1,45 @@
 """Expose the registered ``batch_classify`` tool.
 
-Its implementation and configuration are local to this package.
-Common algorithms are provided by private ``kilin.tools._shared``
-modules, not by other registered tools.
+The tool finds every exact mention of a term and sorts the mentions into
+groups.
 
 Key Features
 ------------
 
-- **Tool execution**
+- **Exact counts**
 
-    Parse validated settings and execute the named tool.
-
-- **Independent defaults**
-
-    Read this package's ``defaults.json`` configuration.
+    Code finds and counts the mentions. The answering model only sorts them.
 
 Module Structure
 ----------------
 
 - ``PLUGIN``
 
-    Versioned descriptor discovered by the tool registry.
+    What KíLín reads to find the tool: its name, versions and functions.
 
-- ``parse_settings`` and ``run``
+- ``ClassifySettings`` and ``parse_settings``
 
-    The registry entry points for this tool.
+    The settings, and their check.
+
+- ``run``
+
+    Answer one question.
+
+- ``Label`` and ``UNCLEAR``
+
+    The group of a mention with the reason, and the group of unclear ones.
+
+- ``validated_categories`` and ``parse_labels``
+
+    The groups that the router model proposes, and the labels that the
+    answering model gives, as far as they can be used.
 
 Examples
 --------
->>> from kilin.tools.batch_classify import parse_settings
->>> callable(parse_settings)
-True
+>>> from kilin.tools.batch_classify import parse_labels
+>>> reply = '[{"id": 1, "category": "own code", "reason": "we wrote"}]'
+>>> parse_labels(reply, [1], ["own code", "citation"])[1].category
+'own code'
 
 """
 
@@ -39,17 +48,10 @@ from kilin.tools import Tool
 from .tool import (
     UNCLEAR,
     ClassifySettings,
+    Label,
     parse_settings,
     run,
-    Label,
-    classification_evidence,
-    classification_report,
-    classify_prompt,
-    estimate_seconds,
-    item_text,
     parse_labels,
-    plan_batches,
-    quick_sample,
     validated_categories,
 )
 
@@ -57,17 +59,10 @@ __all__ = [
     "PLUGIN",
     "UNCLEAR",
     "ClassifySettings",
+    "Label",
     "parse_settings",
     "run",
-    "Label",
-    "classification_evidence",
-    "classification_report",
-    "classify_prompt",
-    "estimate_seconds",
-    "item_text",
     "parse_labels",
-    "plan_batches",
-    "quick_sample",
     "validated_categories",
 ]
 
@@ -78,6 +73,6 @@ PLUGIN = Tool(
     "model, and count each category.",
     parse_settings=parse_settings,
     run=run,
-    version="0.2.0",
+    version="0.2.1",
     api_version=1,
 )

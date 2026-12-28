@@ -18,56 +18,39 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestToolSettingsInThePage(PageFixture):
+
+    def test_changes_are_saved_and_defaults_come_back(self) -> None:
+        self.page(r"""
+const { tools } = E.tool_settings, { name, type_settings } = tools[0];
+const saved = () => asked("saveToolSettings")
+  .map(([tool, values]) => [tool, JSON.parse(values)]);
+const restore = () => at(`[data-tool="${name}"] .restore-defaults`);
+send("opened", E.opened);
+click("open-models");
+assert.deepEqual(asked("requestToolSettings"), []);
+click('.settings-tab[data-tab="tools"]');
+assert.equal(asked("requestToolSettings").length, 1);
+send("tool_settings", E.tool_settings);
+assert.ok(restore().disabled);
+// A change is saved without a button.
+enter(`[data-tool="${name}"] [data-key="max_model_calls"]`, "7");
+const settings = { ...type_settings, max_model_calls: 7 };
+assert.deepEqual(saved(), [[name, settings]]);
+send("tool_settings", { ...E.tool_settings, tool: name, saved: true,
+  tools: [{ ...tools[0], settings }, ...tools.slice(1)] });
+click(restore());
+assert.deepEqual(saved(), [[name, type_settings]]);
+""")
+
+
 class TestToolSettingsFrontend(unittest.TestCase):
     """List the project's tools; edit their settings by value type."""
-
-    def test_tools_tab_asks_for_the_open_projects_tools(self):
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn('data-tab="tools">Tools</button>', page)
-        self.assertIn('data-settings-tab="tools"', page)
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn(
-            'if (name === "tools") requestToolSettings();',
-            _function(source, "showSettingsTab"),
-        )
-        self.assertIn(
-            "bridge.requestToolSettings();",
-            _function(source, "requestToolSettings"),
-        )
-        self.assertIn(
-            'data.event === "tool_settings"', source
-        )
-
-    def test_changes_save_at_once_and_defaults_can_be_restored(self):
-        """No Save button: a change saves; Restore defaults resets."""
-
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        render = _function(source, "renderToolSettings")
-        change = render.index('fields.addEventListener("change", () => {')
-        self.assertLess(
-            change,
-            render.index(
-                "bridge.saveToolSettings(tool.name, "
-                "JSON.stringify(toolSettingValues(fields)));"
-            ),
-        )
-        self.assertNotIn('save.textContent = "Save";', render)
-        self.assertIn('restore.textContent = "Restore defaults";', render)
-        self.assertIn(
-            "bridge.saveToolSettings(tool.name, "
-            "JSON.stringify(tool.type_settings));",
-            render,
-        )
-        # Only enabled when something differs from the defaults.
-        self.assertIn(
-            "restore.disabled = JSON.stringify(tool.settings) === "
-            "JSON.stringify(tool.type_settings);",
-            render,
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_fields_follow_each_values_type_and_read_back(self):

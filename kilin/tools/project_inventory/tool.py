@@ -9,18 +9,20 @@ text, and in how many parts), and Python writes the answer. No model is
 called.
 
 The question can narrow the listing: file types it names ("PDFs",
-"markdown", "notebooks", ".py") and folders it names ("in papers"). Counts
-are of files; the answer says so, because a folder of PDFs may hold
-tutorials as well as papers. Type and folder words are matched literally;
-the tool does not understand other descriptions of files ("the long
-ones", "last year's").
+"markdown", "notebooks", ".py") and folders it names ("in papers"), which can
+be a folder that the user added or any folder in it. Counts are of files; the
+answer says so, because a folder of PDFs may hold tutorials as well as
+papers. Type and folder words are matched literally; the tool does not
+understand other descriptions of files ("the long ones", "last year's").
 
 Key Features
 ------------
 
 - **Counts**
 
-    Files by type and by top-level folder, with sizes.
+    Files by type and by folder. A file counts for the first folder inside
+    the one that the user added, or for the added folder itself. Files that
+    were added one by one are at the "(top level)".
 
 - **Coverage**
 
@@ -50,9 +52,6 @@ Module Structure
 
     Answer a question about the project's files from exact counts.
 
-Private helpers write the answer's sections and name types, folders, and
-sizes; they are not part of the public API.
-
 Examples
 --------
 >>> from kilin.tools.project_inventory import file_types_in
@@ -64,13 +63,12 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Final
 
-from . import _configuration as _config
+from kilin.languages import counted
 from kilin.tools import (
     ToolContext,
     ToolRequest,
@@ -79,6 +77,9 @@ from kilin.tools import (
     reject_unknown,
 )
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import number_of
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "InventorySettings",
@@ -86,64 +87,6 @@ __all__ = [
     "parse_settings",
     "run",
 ]
-
-# Words that name file types, mapped to suffixes.
-_TYPE_WORDS: Final[dict[str, tuple[str, ...]]] = {
-    "pdf": (".pdf",),
-    "pdfs": (".pdf",),
-    "markdown": (".md",),
-    "readme": (".md",),
-    "readmes": (".md",),
-    "txt": (".txt",),
-    "doc": (".doc",),
-    "docx": (".docx",),
-    "latex": (".tex",),
-    "tex": (".tex",),
-    "bib": (".bib",),
-    "bibtex": (".bib",),
-    "bbl": (".bbl",),
-    "bibliographies": (".bib", ".bbl"),
-    "notebook": (".ipynb",),
-    "notebooks": (".ipynb",),
-    "python": (".py",),
-    "matlab": (".m",),
-    "script": (".py", ".m", ".js", ".r"),
-    "scripts": (".py", ".m", ".js", ".r"),
-    "javascript": (".js",),
-    "js": (".js",),
-    "json": (".json",),
-    "html": (".html",),
-    "webpage": (".html",),
-    "webpages": (".html",),
-}
-# How the answer names each suffix.
-_TYPE_NAMES: Final[dict[str, str]] = {
-    ".pdf": "PDF",
-    ".md": "Markdown",
-    ".txt": "text",
-    ".doc": "Word",
-    ".docx": "Word",
-    ".tex": "LaTeX",
-    ".bib": "BibTeX",
-    ".bbl": "LaTeX bibliography",
-    ".ipynb": "notebook",
-    ".py": "Python",
-    ".m": "MATLAB",
-    ".js": "JavaScript",
-    ".json": "JSON",
-    ".html": "HTML",
-    ".r": "R",
-}
-# Questions about files that could not be read list only those files.
-_UNREADABLE_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(no (searchable )?text|not (been )?indexed|unindexed|failed|"
-    r"could ?n[o']t be read|unreadable|missing text|empty)\b",
-    flags=re.I,
-)
-# Questions with these words get a file list even when not narrowed.
-_LIST_WORDS: Final[re.Pattern[str]] = re.compile(
-    r"\b(list|which|what files|show|name|names|enumerate)\b", flags=re.I
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,20 +160,17 @@ def file_types_in(question: str) -> tuple[str, ...]:
     found: list[str] = []
     text = question.casefold()
 
-    # "text" alone is too common ("searchable text"); "text files" counts.
-    if re.search(r"\btext files?\b", text):
+    if _WORDS.TEXT_FILES.search(text):
         found.append(".txt")
-    # "word" alone is too common ("the word MRI"); "Word files" counts.
-    if re.search(r"\bword (?:files?|documents?|docs?)\b", text):
+    if _WORDS.WORD_FILES.search(text):
         found.extend((".doc", ".docx"))
-    # "r" alone is too common; "R files" and "R scripts" count.
-    if re.search(r"\br (?:files?|scripts?|code)\b", text):
+    if _WORDS.R_FILES.search(text):
         found.append(".r")
 
     for word in re.findall(r"\.?[a-z]+", text):
-        if word.startswith(".") and word in _TYPE_NAMES:
+        if word.startswith(".") and word in _WORDS.TYPE_NAMES:
             found.append(word)
-        for suffix in _TYPE_WORDS.get(word.lstrip("."), ()):
+        for suffix in _WORDS.TYPE_WORDS.get(word.lstrip("."), ()):
             found.append(suffix)
 
     return tuple(dict.fromkeys(found))
@@ -263,13 +203,20 @@ def run(
     sizes = context.source_files()
     parts = Counter(chunk.path for chunk in context.chunks)
     files = sorted(set(sizes) | set(parts), key=str)
+    names = short_names(files)
     unsearchable = [path for path in files if not parts.get(path)]
     type_counts = Counter(path.suffix.lower() for path in files)
     folder_counts = Counter(_folder(path) for path in files)
 
+    folder_names = short_names(sorted(
+        {folder for path in files for folder in path.parents} - {Path()}
+    ))
+
     types = file_types_in(request.question)
-    named_folders = _named_folders(request.question, _folders(files))
-    unreadable_question = bool(_UNREADABLE_WORDS.search(request.question))
+    named = _named_folders(request.question, folder_names)
+    named_folders = [folder_names[folder] for folder in sorted(named)]
+    unreadable_question = bool(
+        _WORDS.UNREADABLE_WORDS.search(request.question))
     if unreadable_question:
         # The "No searchable text" section already lists them.
         selected = unsearchable
@@ -278,43 +225,44 @@ def run(
             path
             for path in files
             if (not types or path.suffix.lower() in types)
-            and (not named_folders or _folder(path) in named_folders)
+            and (not named or not named.isdisjoint(path.parents))
         ]
 
     lines = [_headline(files, unsearchable)]
-    lines += ["", "**By type**", ""]
+    lines += ["", _WORDS.BY_TYPE, ""]
     lines += [
         f"- {_type_name(suffix)}: {count}"
         for suffix, count in type_counts.most_common()
     ]
     if len(folder_counts) > 1:
-        lines += _folder_lines(files, folder_counts, settings.max_folders)
+        lines += _folder_lines(
+            files, folder_counts, folder_names, settings.max_folders
+        )
     if unsearchable:
-        names = short_names(files)
-        lines += ["", "**No searchable text**", ""]
+        lines += ["", _WORDS.WITHOUT_TEXT, ""]
         lines += [f"- {names[path]}" for path in unsearchable]
 
     narrowed = bool(types or named_folders)
     if not unreadable_question and (
-        narrowed or _LIST_WORDS.search(request.question)
+        narrowed or _WORDS.LIST_WORDS.search(request.question)
     ):
-        names = short_names(files)
-        title = _selection_title(types, named_folders)
-        lines += ["", f"**{len(selected)} {title}**", ""]
+        title = _selection_title(len(selected), types, named_folders)
+        lines += ["", f"**{title}**", ""]
         for path in selected[: settings.max_listed]:
             size = _size(sizes.get(path))
             count = parts.get(path, 0)
-            note = f"{count} parts" if count else "no searchable text"
+            note = (counted(count, _WORDS.PARTS) if count
+                    else _WORDS.NOT_SEARCHABLE)
             lines.append(f"- {names[path]} ({note}{size})")
         if len(selected) > settings.max_listed:
             lines.append(
-                f"- and {len(selected) - settings.max_listed} more"
+                _WORDS.MORE_FILES.format(
+                    number=len(selected) - settings.max_listed)
             )
 
     lines += [
         "",
-        "Counts are of files KíLín selected for this project; a folder of "
-        "PDFs can hold tutorials as well as papers.",
+        _WORDS.NOTE,
     ]
 
     summary: dict[str, object] = {
@@ -323,7 +271,8 @@ def run(
         "searchable_files": len(files) - len(unsearchable),
         "unsearchable_files": [path.as_posix() for path in unsearchable],
         "types": dict(type_counts),
-        "folders": dict(folder_counts),
+        "folders": {folder_names.get(folder, ""): count
+                    for folder, count in folder_counts.items()},
         "filter_types": list(types),
         "filter_folders": named_folders,
         "selected": len(selected),
@@ -335,8 +284,11 @@ def run(
         data={key: value for key, value in summary.items() if key != "name"},
         turn_id=context.trace_turn_id,
     )
-    context.done(f"Counted {len(files)} files", evidence_count=0)
-    return ToolResult("\n".join(lines), (), summary)
+    context.done(
+        f"Counted {number_of(len(files), 'file')}", evidence_count=0
+    )
+    answer = "\n".join(lines) if files else _WORDS.NO_FILES
+    return ToolResult(answer, (), summary)
 
 
 def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
@@ -345,31 +297,29 @@ def _headline(files: Sequence[Path], unsearchable: Sequence[Path]) -> str:
     Parameters
     ----------
     files: Sequence[Path]
-        Files to inspect or summarize.
+        All files.
     unsearchable: Sequence[Path]
-        Source files with no searchable text.
+        Those without searchable text.
 
     Returns
     -------
     str
-        Opening inventory sentence with file and searchability counts.
+        The sentence.
 
     """
 
-    total = len(files)
-    noun = "file" if total == 1 else "files"
-    line = f"This project has **{total} source {noun}**"
     if unsearchable:
-        return (
-            f"{line}; {total - len(unsearchable)} have searchable text and "
-            f"{len(unsearchable)} do not."
+        return counted(
+            len(files), _WORDS.SOME_SEARCHABLE, others=len(unsearchable),
+            searchable=len(files) - len(unsearchable),
         )
 
-    return f"{line}, all with searchable text."
+    return counted(len(files), _WORDS.ALL_SEARCHABLE)
 
 
 def _folder_lines(
-    files: Sequence[Path], folder_counts: Counter[str], max_folders: int
+    files: Sequence[Path], folder_counts: Counter[Path],
+    names: Mapping[Path, str], max_folders: int,
 ) -> list[str]:
     """Write the "By folder" section: the largest folders and their types.
 
@@ -377,8 +327,10 @@ def _folder_lines(
     ----------
     files: Sequence[pathlib.Path]
         Every project file.
-    folder_counts: Counter[str]
-        Files per top-level folder ("" for files at the top level).
+    folder_counts: Counter[pathlib.Path]
+        Files per folder (see ``_folder``).
+    names: Mapping[pathlib.Path, str]
+        How to name each folder.
     max_folders: int
         Folders shown; the rest are counted in one closing line.
 
@@ -389,7 +341,7 @@ def _folder_lines(
 
     """
 
-    lines = ["", "**By folder**", ""]
+    lines = ["", _WORDS.BY_FOLDER, ""]
     for folder, count in folder_counts.most_common(max_folders):
         kinds = Counter(
             _type_name(path.suffix.lower())
@@ -397,104 +349,114 @@ def _folder_lines(
             if _folder(path) == folder
         )
         detail = ", ".join(f"{n} {kind}" for kind, n in kinds.items())
-        lines.append(f"- {folder or '(top level)'}: {count} ({detail})")
+        name = names.get(folder, _WORDS.TOP_LEVEL)
+        lines.append(f"- {name}: {count} ({detail})")
 
     if len(folder_counts) > max_folders:
         lines.append(
-            f"- and {len(folder_counts) - max_folders} more folders"
+            counted(len(folder_counts) - max_folders, _WORDS.MORE_FOLDERS)
         )
 
     return lines
 
 
 def _selection_title(
-    types: Sequence[str], named_folders: Sequence[str]
+    number: int, types: Sequence[str], named_folders: Sequence[str]
 ) -> str:
-    """Name the listed files, such as "PDF files in papers".
+    """Name the listed files, such as "3 PDF files in papers".
 
     Parameters
     ----------
+    number: int
+        How many there are.
     types: Sequence[str]
-        Types used to describe the selected items.
+        Suffixes that the question names.
     named_folders: Sequence[str]
-        Folder names explicitly mentioned in the question.
+        Folders that the question names.
 
     Returns
     -------
     str
-        Human-readable file selection title.
+        The title.
 
     """
 
-    words = [", ".join(_type_name(suffix) for suffix in types), "files"]
+    names = ", ".join(_type_name(suffix) for suffix in types)
+    title = (counted(number, _WORDS.FILES_OF_TYPE, types=names) if names
+             else counted(number, _WORDS.FILES))
     if named_folders:
-        words.append("in " + ", ".join(named_folders))
+        title = _WORDS.IN_FOLDERS.format(
+            files=title, folders=", ".join(named_folders))
 
-    return " ".join(word for word in words if word)
+    return title
 
 
-def _named_folders(question: str, folders: Sequence[str]) -> list[str]:
-    """Return the folders whose names the question uses as whole words.
+def _named_folders(
+    question: str, folders: Collection[Path]
+) -> set[Path]:
+    """Return the folders that a question names.
 
     Parameters
     ----------
     question: str
-        Question or request to analyze.
-    folders: Sequence[str]
-        Available top-level folder names.
+        The question.
+    folders: Collection[pathlib.Path]
+        All folders of the project.
 
     Returns
     -------
-    list[str]
-        the folders whose names the question uses as whole words.
+    set[pathlib.Path]
+        The folders whose name or end of the path ("Data/raw") is in the
+        question, ignoring case, without those inside another one of them.
+        A name must stand there as that of a folder ("in Data", "the Data
+        folder"). Only for the first folders inside an added one, it can
+        stand anywhere ("list the tutorials"), unless it also means a type
+        of file or the project.
 
     """
 
     text = question.casefold()
-    return [
-        folder
-        for folder in folders
-        if re.search(
-            rf"(?<![\w/]){re.escape(folder.casefold())}(?![\w])", text
+    named: set[Path] = set()
+    for folder in sorted(folders):
+        parts = folder.as_posix().casefold().split("/")
+        anywhere = len(parts) == 2 and not (
+            parts[-1] in _WORDS.NO_FOLDERS or parts[-1] in _WORDS.TYPE_WORDS
         )
-    ]
+        for size in range(1, len(parts) + 1):
+            name = "/".join(parts[-size:])
+            if name not in text:
+                break
+            name = re.escape(name)
+            pattern = (rf"(?<![\w/]){name}(?!\w|/\w)"
+                       if anywhere or size > 1
+                       else _WORDS.AS_FOLDER.format(name=name))
+            if re.search(pattern, text):
+                if named.isdisjoint(folder.parents):
+                    named.add(folder)
+                break
+
+    return named
 
 
-def _folder(path: Path) -> str:
-    """Top-level folder below the source root, or "" for its files.
+def _folder(path: Path) -> Path:
+    """Return the folder that counts for a file.
 
     Parameters
     ----------
     path: Path
-        Path to the target file or directory.
+        Path of the file in the project's sources. Its first part is the
+        file or folder that the user added.
 
     Returns
     -------
-    str
-        Top-level source folder name, or an empty string.
+    Path
+        First folder inside the added folder, or the added folder for a file
+        that is directly in it; ``Path()`` for a file that was added on its
+        own.
 
     """
 
-    parts = path.parts
-    return parts[1] if len(parts) > 2 else ""
-
-
-def _folders(files: Sequence[Path]) -> list[str]:
-    """Return the sorted top-level folders that hold any of the files.
-
-    Parameters
-    ----------
-    files: Sequence[Path]
-        Files to inspect or summarize.
-
-    Returns
-    -------
-    list[str]
-        the sorted top-level folders that hold any of the files.
-
-    """
-
-    return sorted({_folder(path) for path in files} - {""})
+    return Path(*path.parts[:-1][:2])
 
 
 def _type_name(suffix: str) -> str:
@@ -503,16 +465,16 @@ def _type_name(suffix: str) -> str:
     Parameters
     ----------
     suffix: str
-        File extension including its leading dot.
+        Suffix with its dot, in lower case; ``""`` for a file without one.
 
     Returns
     -------
     str
-        Friendly name for the supplied file suffix.
+        The name, or the suffix when it has none.
 
     """
 
-    return _TYPE_NAMES.get(suffix, suffix or "no extension")
+    return _WORDS.TYPE_NAMES.get(suffix, suffix or _WORDS.NO_ENDING)
 
 
 def _size(size: int | None) -> str:
@@ -521,12 +483,12 @@ def _size(size: int | None) -> str:
     Parameters
     ----------
     size: int | None
-        File size in bytes, or None if unknown.
+        Bytes; None when unknown.
 
     Returns
     -------
     str
-        Display suffix for a known positive file size.
+        The size with a comma in front, to stand behind other text.
 
     """
 

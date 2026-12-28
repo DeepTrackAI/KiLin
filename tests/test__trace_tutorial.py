@@ -62,7 +62,9 @@ class TestTraceTutorial(unittest.TestCase):
             )
             sampling = Mock()
             sampling.make_logits_processors.return_value = []
-            modules = {"mlx_lm": native, "mlx_lm.sample_utils": sampling}
+            # The answer is sampled, so its seed is set in MLX first.
+            modules = {"mlx_lm": native, "mlx_lm.sample_utils": sampling,
+                       "mlx.core": Mock()}
 
             def load_embedding(session, source):
                 """Supply a tokenizer without touching the model cache."""

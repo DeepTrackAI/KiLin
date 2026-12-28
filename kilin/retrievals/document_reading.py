@@ -27,9 +27,9 @@ Key Features
 
 - **Token budget**
 
-    Token counts are estimated using the configured characters-per-token
-    heuristic (initially four for English text with Qwen3 tokenizers), so
-    no tokenizer is loaded.
+    Token counts are estimated with the configured number of characters per
+    token (four, for English text with Qwen3 tokenizers), so no tokenizer
+    is loaded.
 
 - **Source order**
 
@@ -43,10 +43,6 @@ Module Structure
   ``DOCUMENT_REASON_SEARCH``
 
     Canonical string values for why a document was chosen.
-
-- ``DOCUMENT_REASON_CHOICES``
-
-    Ordered collection of the document reasons.
 
 - ``DocumentReason``
 
@@ -93,6 +89,7 @@ import re
 from typing import Final, Literal, TypeAlias
 import unicodedata
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import bibliography_lookup, document_candidate
 from kilin.chunking import Chunk
 from kilin.defaults import load_defaults_section, require_default_int
@@ -103,10 +100,10 @@ from kilin.retrievals.context_expansion import (
     expand_retrieval_context,
     plan_context_expansion,
 )
+from kilin.retrievals.source_descriptions import _author_names
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 
 __all__ = [
-    "DOCUMENT_REASON_CHOICES",
     "DOCUMENT_REASON_NAMED_FILE",
     "DOCUMENT_REASON_NAMED_FUNCTION",
     "DOCUMENT_REASON_SEARCH",
@@ -118,6 +115,8 @@ __all__ = [
     "read_document",
 ]
 
+_WORDS: Final = MESSAGES.document_names
+
 # Why a document was chosen for reading.
 DocumentReason: TypeAlias = Literal[
     "named_function", "named_file", "search"
@@ -125,11 +124,6 @@ DocumentReason: TypeAlias = Literal[
 DOCUMENT_REASON_NAMED_FUNCTION: Final[DocumentReason] = "named_function"
 DOCUMENT_REASON_NAMED_FILE: Final[DocumentReason] = "named_file"
 DOCUMENT_REASON_SEARCH: Final[DocumentReason] = "search"
-DOCUMENT_REASON_CHOICES: Final[tuple[DocumentReason, ...]] = (
-    DOCUMENT_REASON_NAMED_FUNCTION,
-    DOCUMENT_REASON_NAMED_FILE,
-    DOCUMENT_REASON_SEARCH,
-)
 
 # Token estimation and filename heuristics; the estimate was originally
 # calibrated on a paper with Qwen3 (107,912 chars and 26,986 tokens).
@@ -141,11 +135,6 @@ _CHARACTERS_PER_TOKEN: Final[int] = require_default_int(
 _MIN_STEM_LENGTH: Final[int] = require_default_int(
     _RETRIEVAL_DEFAULTS, "MIN_DOCUMENT_STEM_LENGTH", "RETRIEVAL"
 )
-# Nouns that mark the word before them as an author ("smith paper").
-_DOCUMENT_NOUNS: Final[str] = (
-    r"(?:paper|article|study|review|preprint|book|thesis|report|chapter|"
-    r"manuscript|work)s?(?![a-z])"
-)
 # Nouns that mark a plain-word stem as the name of a file, by the kind of
 # file: "the hinton paper" names ``hinton.pdf`` and "the chat module" names
 # ``chat.py``, but "the configuration file" names neither, because "file"
@@ -154,11 +143,14 @@ _DOCUMENT_SUFFIXES: Final[frozenset[str]] = frozenset(
     {".pdf", ".md", ".txt", ".tex", ".rst", ".docx", ".doc", ".odt",
      ".html", ".htm", ".epub"}
 )
-_DOCUMENT_MARKERS: Final[str] = (
-    rf"(?:{_DOCUMENT_NOUNS}|documents?(?![a-z]))"
+# Words that can be the name of an author, possibly with a year ("lee25"), but
+# not parts of an identifier ("model" in ``download_model``,
+# ``model2024-extra.pdf`` or ``package.model``). The digits are in the end
+# boundary too, so that no shorter number is found. Behind a dot, a word
+# character makes a qualified name, not a new sentence.
+_AUTHOR: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w./-])[^\W\d_]{2,}\d*(?![\w/-]|\.+[\w/-])"
 )
-_NOTEBOOK_MARKERS: Final[str] = r"notebooks?(?![a-z])"
-_CODE_MARKERS: Final[str] = r"(?:module|script)s?(?![a-z])"
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,15 +354,13 @@ def named_paths(
         of that kind of file, see ``_names_stem``); otherwise,
         with ``authors``, by a name that starts an author-year file stem
         ("smith", "Smith's paper", or "smith20" for ``smith2020.pdf``;
-        "lee25" for ``lee25networks.pdf``). Author names match only
+        "lee25" for ``lee25networks.pdf``). The question has to use the
+        word as a name: see ``_names_author``. Author names match only
         documents (``.pdf``, ``.md``, ``.docx``, ...), never code or
         notebooks: "a tool's output" does not select ``tool_runner.py``.
         Author candidates must be complete words, not identifier parts
-        ("model" in ``download_model`` or ``package.model``).
-        A stem without digits (``smith_review.pdf``) is matched by an
-        author name only when the question uses the word as one: see
-        ``_cites_author``. Matching ignores case and needs a boundary on
-        both sides.
+        ("model" in ``download_model`` or ``package.model``). Matching
+        ignores case and needs a boundary on both sides.
 
     Notes
     -----
@@ -396,35 +386,9 @@ def named_paths(
     if stems or not authors:
         return stems
 
-    # Candidate author names: words of three or more letters, optionally
-    # followed by digits ("lee25"), that are not part of an identifier
-    # ("model" in download_model or model2024-extra.pdf). Include digits
-    # in the end boundary so backtracking cannot extract a shorter
-    # numeric identifier prefix.
-    # A dot followed by a word character is qualification, not punctuation.
-    words = set(
-        re.findall(
-            r"(?<![\w./-])[a-z]{3,}\d*(?![\w/-]|\.+[\w/-])",
-            text,
-        )
-    )
-    # A stem without a year ("source_pipeline") is matched only by a word
-    # used as an author name, so ordinary words ("the source folder") do
-    # not select a file.
-    cited = {
-        word for word in words if _cites_author(text, word, question)
-    }
-    # Code files are named after what they do, not who wrote them, so a
-    # word of the question ("tool's", "model") never names one (#222).
-    return [
-        path
-        for path in paths
-        if path.suffix.casefold() in _DOCUMENT_SUFFIXES
-        and _starts_stem(
-            path.stem,
-            words if any(c.isdigit() for c in path.stem) else cited,
-        )
-    ]
+    words = set(_AUTHOR.findall(text))
+    return [path for path in paths if any(
+        _names_author(path, word, text, question) for word in words)]
 
 
 def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
@@ -455,6 +419,31 @@ def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
 
     """
 
+    selected = {
+        path for _, _, candidates in _explicit_mentions(text, paths)
+        for path in candidates
+    }
+    return [path for path in paths if path in selected]
+
+
+def _explicit_mentions(
+    text: str, paths: Sequence[Path],
+) -> list[tuple[int, int, tuple[Path, ...]]]:
+    """Keep distinct filename spans and their equally specific candidates.
+
+    Parameters
+    ----------
+    text: str
+        Normalized case-folded question, with POSIX separators.
+    paths: Sequence[pathlib.Path]
+        Known paths, including unavailable names.
+
+    Returns
+    -------
+    list of tuple
+        Start, end and ordered candidates for each accepted mention.
+
+    """
     text = unicodedata.normalize("NFC", text)
     full_names: dict[str, set[Path]] = {}
     base_names: dict[str, set[Path]] = {}
@@ -480,15 +469,17 @@ def _explicit_paths(text: str, paths: Sequence[Path]) -> list[Path]:
     # cannot distinguish "John Doe.pdf" from "Doe.pdf". Select the
     # longest overlapping span without discarding independent mentions.
     accepted: list[tuple[int, int]] = []
-    selected: set[Path] = set()
     for start, end in sorted(mentions, key=lambda span: (
         span[0] - span[1], span[0],
     )):
         if any(start < right and left < end for left, right in accepted):
             continue
         accepted.append((start, end))
-        selected.update(mentions[start, end])
-    return [path for path in paths if path in selected]
+    return [
+        (start, end, tuple(path for path in paths
+                           if path in mentions[start, end]))
+        for start, end in sorted(accepted)
+    ]
 
 
 def _names_stem(text: str, path: Path) -> bool:
@@ -532,62 +523,115 @@ def _names_stem(text: str, path: Path) -> bool:
         return True
     suffix = path.suffix.casefold()
     if suffix in _DOCUMENT_SUFFIXES:
-        markers = _DOCUMENT_MARKERS
+        markers = _WORDS.DOCUMENT_MARKERS
     elif suffix == ".ipynb":
-        markers = _NOTEBOOK_MARKERS
+        markers = _WORDS.NOTEBOOK_MARKERS
     else:
-        markers = _CODE_MARKERS
-    name = rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])"
-    return bool(re.search(rf"{name}\s+{markers}", text))
+        markers = _WORDS.CODE_MARKERS
+    return _marked_by_noun(
+        text, rf"(?<![\w./-]){re.escape(stem)}(?![\w/-])", markers)
 
 
-def _cites_author(text: str, word: str, question: str = "") -> bool:
-    """Whether a word is used as an author name in a question.
+def _marked_by_noun(text: str, name: str, nouns: str) -> bool:
+    """Whether the noun behind a word makes it the name of a file.
 
     Parameters
     ----------
     text: str
         Case-folded question.
-    word: str
-        Candidate author word, possibly with year digits ("lee25").
-    question: str, optional
-        The question as typed, to see capitals. Defaults to ``""``.
+    name: str
+        Regular expression of the word.
+    nouns: str
+        Regular expression of the nouns.
 
     Returns
     -------
     bool
-        True when the word has digits; is a capitalized possessive
-        ("Smith's", "SMITH's", "McDonald's"); or is followed, possibly
-        after "'s" or "et al", by a document noun such as "paper",
-        "article", or "study" ("smith paper", "smith's review",
-        "lee et al. review"). A lowercase possessive alone
-        ("a tool's output") is an ordinary word.
+        True for "the review article", but not for "a review article", which
+        can be one that is still to be written.
 
     """
 
-    if any(character.isdigit() for character in word):
-        return True
-    possessive = r"(?:'s|\u2019s)"
-    name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
-    # Inspect the original token instead of constructing a particular
-    # spelling of the author name (for example, McDonald or SMITH).
-    if any(
-        match.group(0)[0].isupper()
-        for match in re.finditer(
-            rf"{name}{possessive}(?!\w|\.\w)", question, re.IGNORECASE
-        )
-    ):
-        return True
-    return bool(
-        re.search(
-            rf"{name}(?:{possessive}|\s+et\s+al\.?)?\s+"
-            rf"{_DOCUMENT_NOUNS}(?!\w|\.\w)",
-            text,
-        )
+    return any(
+        not _WORDS.INDEFINITE.search(text[:match.start()])
+        for match in re.finditer(rf"{name}\s+{nouns}", text)
     )
 
 
-def _starts_stem(stem: str, words: set[str]) -> bool:
+def _names_author(
+    path: Path, word: str, text: str, question: str, authors: str = "",
+) -> bool:
+    """Whether a word of a question names a document by its author.
+
+    The file name has to begin with the word (see ``_starts_stem``). An
+    ordinary word can begin a file name too, so the question also has to use
+    the word as a name: "How does memory decay?" does not name
+    ``memory_2019.pdf``.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        The file. Code and notebooks are named after what they do, not after
+        who wrote them, so none of them is ever named by an author.
+    word: str
+        A word that ``_AUTHOR`` finds in ``text``.
+    text: str
+        Case-folded question.
+    question: str
+        The question as typed, to see capitals.
+    authors: str, optional
+        Authors of the document, if they are known. Defaults to ``""``.
+
+    Returns
+    -------
+    bool
+        True when the word has digits ("lee25"); is a capitalized possessive
+        ("Smith's", "SMITH's", "McDonald's"); or is followed, possibly
+        after "'s" or "et al", by a document noun such as "paper",
+        "article", or "study" ("smith paper", "smith's review",
+        "lee et al. review"). If the file name has a number, as for a year,
+        also when the word is one of the authors, or is written as a name
+        ("What does Smith say?"). In small letters, an author counts only if
+        the question has no capital letter at all. Document nouns are never
+        authors: "What does the paper report?" does not name
+        ``paper_a.pdf``. Neither are determiners and other small words, such
+        as "our" in "our paper".
+
+    """
+
+    if (path.suffix.casefold() not in _DOCUMENT_SUFFIXES
+            or not _starts_stem(path.stem, word)
+            or re.fullmatch(_WORDS.DOCUMENT_MARKERS, word)):
+        return False
+    if any(character.isdigit() for character in word):
+        return True
+    question = unicodedata.normalize("NFC", question)
+    name = rf"(?<![\w./-]){re.escape(word)}(?![\w/-]|\.+[\w/-])"
+    # Inspect the original tokens instead of constructing a particular
+    # spelling of the author name (for example, McDonald or SMITH).
+    typed = [
+        (match[0][0].isupper(), match["of"]) for match in re.finditer(
+            rf"{name}(?P<of>{_WORDS.POSSESSIVE}(?!\w|\.\w))?", question,
+            re.IGNORECASE)
+    ]
+    written = any(
+        match["name"].casefold() == word and match["name"][0].isupper()
+        for match in _WORDS.NAME.finditer(question)
+    )
+    if word in _WORDS.NO_NAMES and not written:
+        return False
+    if any(upper and of for upper, of in typed) or _marked_by_noun(
+        text, rf"{name}(?:{_WORDS.POSSESSIVE}|{_WORDS.AND_OTHERS})?",
+        rf"{_WORDS.DOCUMENT_NOUNS}(?!\w|\.\w)",
+    ):
+        return True
+    return any(character.isdigit() for character in path.stem) and (
+        written or word in _author_names(authors)
+        and (question.islower() or any(upper for upper, _ in typed))
+    )
+
+
+def _starts_stem(stem: str, word: str) -> bool:
     """Whether a word starts an author-year stem.
 
     A name ends where the year starts ("smith" in smith2020) or at ``_``
@@ -597,31 +641,22 @@ def _starts_stem(stem: str, words: set[str]) -> bool:
     Parameters
     ----------
     stem: str
-        Normalized filename stem to compare.
-    words: set[str]
-        Normalized words to compare.
+        Filename stem to compare.
+    word: str
+        Case-folded word to compare.
 
     Returns
     -------
     bool
-        True when a word starts an author-year stem.
+        True when the word starts an author-year stem.
 
     """
 
-    stem = stem.casefold()
-    for word in words:
-        if not stem.startswith(word):
-            continue
-        rest = stem[len(word) :]
-        if (
-            word[-1].isdigit()
-            or not rest
-            or rest[0].isdigit()
-            or rest[0] in "_-"
-        ):
-            return True
-
-    return False
+    stem = unicodedata.normalize("NFC", stem.casefold())
+    rest = stem[len(word):]
+    return stem.startswith(word) and (
+        word[-1].isdigit() or not rest or rest[0].isdigit()
+        or rest[0] in "_-")
 
 
 def _mentions(text: str, name: str) -> bool:

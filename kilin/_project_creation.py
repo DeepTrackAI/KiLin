@@ -1,7 +1,7 @@
 """Reserve empty destinations for exclusive project creation.
 
-Creation never adopts a nonempty folder, follows a workspace-root symlink,
-or reuses a saved project. An exclusive marker coordinates cooperating
+Creation never adopts a nonempty folder, follows a linked workspace root, or
+reuses a saved project. An exclusive marker coordinates cooperating
 creators, including independent processes. A crashed attempt leaves its
 marker and partial files protected rather than being silently recovered.
 
@@ -49,6 +49,8 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 from typing import Iterator
+
+from kilin._paths import is_linked
 
 __all__ = ["ProjectAlreadyExistsError", "WorkspaceOccupiedError"]
 
@@ -126,7 +128,7 @@ def destination_path(
         Requested explicit workspace or preferred default path.
     allow_occupied_link: bool, optional
         Preserve a final linked name as an occupied allocation candidate,
-        never following it. Defaults to False for explicit destinations.
+        never following it. Defaults to False.
 
     Returns
     -------
@@ -138,14 +140,16 @@ def destination_path(
     ValueError
         If the path is blank, a home directory, or a filesystem root.
     WorkspaceOccupiedError
-        If the final path is a symbolic link or lies inside a project.
+        If the final path is a link or a junction, or lies inside a project.
+    ProjectAlreadyExistsError
+        If a folder above the destination is a project.
 
     """
 
     if not isinstance(directory, (str, Path)) or not str(directory).strip():
         raise ValueError("Choose a workspace folder.")
     requested = Path(directory).expanduser()
-    if requested.is_symlink() and not allow_occupied_link:
+    if is_linked(requested) and not allow_occupied_link:
         raise WorkspaceOccupiedError(requested, "Workspace must not be a link")
     root = requested.parent.resolve() / requested.name
     root = Path(os.path.abspath(root))
@@ -171,7 +175,7 @@ def check_available(root: Path) -> None:
     Raises
     ------
     WorkspaceOccupiedError
-        If the destination is nonempty or a symbolic link.
+        If the destination is nonempty, a link or a junction.
     ProjectAlreadyExistsError
         If a profile entry already exists, even if malformed.
     NotADirectoryError
@@ -184,7 +188,7 @@ def check_available(root: Path) -> None:
 
     """
 
-    if root.is_symlink():
+    if is_linked(root):
         raise WorkspaceOccupiedError(root, "Workspace must not be a link")
     profile = root / "profile.ini"
     if profile.exists() or profile.is_symlink():
@@ -214,8 +218,8 @@ def cleanup_stopped_creation(
     Only a directory containing its creation marker and nothing else may be
     removed, using ``rmdir`` rather than recursive deletion. The marker must
     also record that the engine created the directory, rather than claiming
-    an existing empty folder. Older markers without this distinction remain
-    untouched. Populated directories require deliberate recovery.
+    an existing empty folder. Populated directories require deliberate
+    recovery.
 
     Parameters
     ----------
@@ -247,34 +251,33 @@ def cleanup_stopped_creation(
     protected = None
     if reported_workspace is not None:
         workspace = Path(reported_workspace)
-        if not workspace.is_symlink() and workspace.is_dir():
+        if not is_linked(workspace) and workspace.is_dir():
             protected = workspace.resolve()
             preserved.append(str(protected))
     if engine_pid <= 0 or not parent.is_dir():
         return [], preserved
 
     removed: list[str] = []
-    owner = f"pid={engine_pid}\ncreated=1\n"
-    old_owner = f"pid={engine_pid}\n"
-    existing_owner = f"{old_owner}created=0\n"
+    created_folder = f"pid={engine_pid}\ncreated=1\n"
+    existing_folder = f"pid={engine_pid}\ncreated=0\n"
     for folder in parent.iterdir():
-        if folder.is_symlink() or not folder.is_dir():
+        if is_linked(folder) or not folder.is_dir():
             continue
         root = folder.resolve()
         if root.parent != parent:
             continue
         marker = folder / _MARKER
-        if marker.is_symlink():
+        if is_linked(marker):
             continue
         try:
             claim = marker.read_text(encoding="ascii")
         except (OSError, UnicodeError):
             continue
-        if claim in {old_owner, existing_owner}:
+        if claim == existing_folder:
             if root != protected:
                 preserved.append(str(root))
             continue
-        if claim != owner or root == protected:
+        if claim != created_folder or root == protected:
             continue
         try:
             entries = list(folder.iterdir())
@@ -322,6 +325,8 @@ def claim_workspace(
         If an explicit destination is occupied or another creator owns it.
     OSError
         If reservation fails for a reason other than a name collision.
+    ProjectAlreadyExistsError
+        If an explicit destination is, or is inside, a project.
 
     Notes
     -----

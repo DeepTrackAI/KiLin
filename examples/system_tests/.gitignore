@@ -1,0 +1,21 @@
+# Unfinished recordings, replays and what was made from them.
+_recordings/
+_replay_archive/
+_run_bundles/
+workspaces/*_replay/
+workspaces/*_comparison.*
+workspaces/*_analysis.md
+workspaces/*.ipynb
+!workspaces/*_generator.ipynb
+workspaces/_batch_summary.*
+workspaces/_suite_summary.*
+
+# What KíLín can make again from a reference.
+workspaces/*_original/indexes/
+workspaces/*_original/**/.*.lock
+comments/.review-*.tmp
+
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
+.venv

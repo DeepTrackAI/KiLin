@@ -40,9 +40,9 @@ Each row has `path`, `status`, a human-readable `reason`, and a stable
 `reason_code`. The codes are defined in
 [`repository_reason_codes.json`](../kilin/repository_reason_codes.json),
 validated once by `repository_reason_codes.py`, and transmitted to the
-frontend in its settings event. The only special GUI opt-in is a file skipped
-for `file_too_large`; protected or linked files do not become selectable
-merely because a display message changes. See [GUI protocol](gui_protocol.md).
+frontend in its settings event. The code decides what the app offers, not the
+wording of the reason: only a file skipped for `file_too_large` can still be
+ticked, which raises the limit. See [GUI protocol](gui_protocol.md).
 
 Scanning **does not establish an access-control boundary**. Between a
 filesystem check and subsequent opening another process may change a path.
@@ -58,8 +58,13 @@ text fallback is checked in bounded blocks, without extracting documents or
 importing reader dependencies. Unsupported formats are excluded with reason
 code `unsupported_source_format`; existing copies and ownership records are
 preserved. Supported-format extraction errors and filesystem errors still
-propagate. Do not add a security prohibition to the GUI by reinterpreting a
-scanner explanation.
+propagate.
+
+External POSIX repository records can retain valid local names that are
+not portable across platforms. Native Windows scans and manifest reads
+reject nonportable path components before interpreting them as filesystem
+paths. Managed workspace imports and operations use the stricter portable
+rule on every platform (see the [workspace contract](project_workspaces.md)).
 
 Packaged `REPOSITORY` exclusions and default suffixes are documented in
 [Package defaults](package_defaults.md). A project type and saved profile
@@ -86,9 +91,8 @@ as a populated project; no example corpus is invented. Creation eligibility
 and later import APIs are documented with
 [workspace creation](project_workspaces.md#creation-opening-and-explicit-updates).
 Opening a saved profile requires the canonical real `sources/` directory.
-Alternative roots and source-root rebinding are rejected without changing
-user files. Outputs/templates are separately managed user files and remain
-outside source indexing.
+Another folder is rejected without changing user files. Outputs/templates are
+separately managed user files and remain outside source indexing.
 
 After explicit source changes, the GUI asks the core to refresh indexes.
 Imports and indexing are not a single multi-file transaction: successful
@@ -98,20 +102,22 @@ that a valid managed import inventory proves a completed retrieval rebuild.
 ### Recoverable source failures
 
 A project refresh isolates expected file-local access failures and known
-invalid document content, including encrypted PDFs. Other valid sources
-remain available. Failed managed files stay in the workspace and in the
-semantic source selection, but their text, chunks, content identities and
-source cards are excluded from the accepted index generation. A subsequent
-refresh retries these files, including those repaired without reimporting.
-The workspace shows their paths and reasons; the index trace retains the
-underlying failures. This policy is distinct from page-level OCR outcomes,
-which retain their existing handling and diagnostics.
+invalid document content, including encrypted PDFs. Damage to a Word file or a
+PDF gives errors of many kinds, so every error while it is read counts as
+invalid content; only trouble of the computer, such as too many open files,
+does not. Other valid sources remain available. Failed managed files stay in
+the workspace and in the semantic source selection, but their text, chunks,
+content identities and source cards are excluded from the accepted index
+generation. A subsequent refresh retries these files, including those repaired
+without reimporting. The workspace shows their paths and reasons; the index
+trace retains the underlying failures. Pages that cannot be recognized are a
+matter of their own; see [PDF OCR](#pdf-ocr).
 
 Standalone manifest construction, repository reading and extraction remain
-strict by default. Unsafe paths, invalid ownership, incomplete directory
-scans, unexpected reader errors and indexing infrastructure failures are
-not converted into successful partial indexes. A copy failure can still
-interrupt a multi-file import; earlier completed copies are preserved.
+strict by default. Unsafe paths, invalid ownership, incomplete directory scans,
+unexpected errors of other readers and indexing infrastructure failures are not
+converted into successful partial indexes. A copy failure can still interrupt a
+multi-file import; earlier completed copies are preserved.
 
 The optional source-card channel runs *after* ordinary chunk, semantic,
 lexical and graph indexing. It selects eligible documents, reuses cached
@@ -127,24 +133,31 @@ reader if one exists. Other inputs are decoded as UTF-8. Binary content is
 not automatically made readable by giving it a textual suffix. The PDF
 reader uses two required package dependencies: `pypdf` opens the PDF,
 checks encryption, counts pages and supplies fallback text; `pdfminer-six`
-provides the primary layout-aware extraction. Invalid and encrypted PDFs
-are rejected. The native-only reader rejects entirely textless PDFs; project
-indexing can recognize scanned pages automatically. Ordinary repository
-reading remains native-only by default; see [PDF OCR](#pdf-ocr).
+provides the primary layout-aware extraction. The same PDF always gives the
+same text: text boxes at equal distances, as in tables, keep the order in
+which they are found. Some PDFs lose signs such as "−" and "≤", or give another
+one; a [table](pdf_signs.md) that everybody can extend tells what the page shows.
+Tables with a caption are written row by row; see [Tables](#tables).
+Invalid and encrypted PDFs are rejected. By default
+the reader takes the text that a PDF contains and rejects a PDF without any;
+project indexing also recognizes scanned pages. See [PDF OCR](#pdf-ocr).
+
 A Word `.docx` file is read with `python-docx` into Markdown-style text:
 headings become `#` lines, numbered or bulleted items become indented `-`
-lines, and each table row becomes one line of cells separated by ` | `.
-Indented paragraphs without numbering are not turned into list items. A
-binary Word `.doc` file is read with `olefile`: the body text, paragraphs and
-table rows are kept the same way, but headings are not recognized. Word
-files are recognized by their first bytes, so a `.doc` renamed to `.docx`
-(or the reverse) is still read by the right reader.
+lines, and each table row becomes one line of cells separated by ` | `; see
+[Tables](#tables).
+Indented paragraphs without numbering are not turned into list items. Signs of
+the font "Symbol", such as µ and ≤, become ordinary characters. A binary Word
+`.doc` file is read with `olefile`: paragraphs, table rows and notes are kept
+the same way, but headings are not recognized. Word files are recognized by
+their first bytes, so a `.doc` renamed to `.docx` (or the reverse) is still
+read by the right reader.
 
 The reader can consume selected files from an incomplete scan report, subject
 to the same path and content checks. `build_repository_manifest()` instead
-requires a complete, trusted scan report. A partial selection can yield
-readable files but cannot establish authoritative repository state for source
-removal or index validation.
+requires a complete scan report, and checks each selected path again before
+reading it. A partial selection can yield readable files but cannot establish
+authoritative repository state for source removal or index validation.
 
 `SourceFile` contains a relative path and extracted text; `SourceUnit`
 contains a path, text, inclusive line range, kind, optional symbol/section,
@@ -159,16 +172,35 @@ It does **not execute source files or notebook cells**.
 | `sources_md.py` | ATX Markdown headings and sections |
 | `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
 | `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates |
-| `sources_docx.py` | Word body text in reading order; Markdown heading sections |
-| `sources_doc.py` | Old Word 97-2003 body text in reading order; no headings |
+| `sources_docx.py` | Word text with its notes in reading order; Markdown heading sections |
+| `sources_doc.py` | Old Word 97-2003 text with its notes in reading order; no headings |
 | `sources_html.py` | HTML page text with heading sections; as code, source markup split at main HTML elements |
 | `sources_js.py` | JavaScript line-leading functions, classes, and direct methods; lexical masking and balanced braces prevent spurious declarations and scope crossings |
 | `sources_r.py` | R top-level functions, classes, and S4 methods, with attached comment blocks and class-method children |
 | `sources_json.py` | JSON preserved as written; top-level object keys become child units for large files |
-| `sources_tex.py` | LaTeX front matter and sections at `\part` to `\subsubsection`; setup before `\begin{document}` left out |
+| `sources_tex.py` | LaTeX front matter and sections at `\part` to `\subsubsection`; the setup before `\begin{document}` and everything after `\end{document}` left out |
 | `sources_bib.py` | BibTeX entries and macros as independently indexed units with citation keys |
 | `sources_bbl.py` | Compiled LaTeX `\bibitem` references with original line and key provenance |
 | `sources_txt.py` | Nonblank paragraph text units |
+
+Web pages may leave out end tags. In the page text, a paragraph, list item,
+cell or row ends where the next one begins, and headings, preformatted text
+and tables inside a cell stand on their own lines between the parts of the
+row. Such a table only arranges the page; see [Tables](#tables).
+
+Footnotes and endnotes of Word files stand below the paragraph or table that
+has their mark, with the number that Word shows: `Footnote 2: Smith (2020),
+p. 5.` There is no number if the author chose the mark, or if the count begins
+again on each page or in each section.
+
+A `.docx` file is read as if all tracked changes were accepted: inserted text
+is there, deleted text is not. In an old `.doc` file, deleted text is read
+too.
+
+Some content is never read: the outputs and raw cells of notebooks;
+headers, footers, comments, text boxes, pictures, equations and the automatic
+table of contents of Word files; comments and other annotations of PDFs. A
+question about such content finds nothing, although the file is indexed.
 
 JavaScript extraction uses lexical masking within `sources_js.py` to keep
 comments, strings, template literals, and likely regex literals out of
@@ -240,8 +272,7 @@ original paths and coordinates. Paper-oriented discovery, scientific-paper
 cards, reference suggestions, and project reports exclude these containers
 before applying selection limits. Eligibility of another suffix does not
 establish that its contents are a publication. These deterministic rules do
-not authorize additional reads or infer semantic relationships. Regression
-coverage is in [bibliography eligibility tests](../tests/kilin/test__bibliography_eligibility.py).
+not authorize additional reads or infer semantic relationships.
 
 The implementation uses the actual suffix-to-reader dispatch in
 `sources/sources.py` and its `extensions/` directory. An unsupported suffix
@@ -257,12 +288,183 @@ line numbers refer to the extracted Markdown-style text, not to Word
 pages. Citations and source previews must preserve these distinctions.
 `Evidence` retains the source-unit `kind`, `section`, symbol, cell and
 physical PDF page where available. `kind` distinguishes raw HTML units
-from extracted Markdown-style units; unknown historical modes are not
-inferred from current project settings. Raw-document tools can record
-`raw_text` or `extracted_text` for their actual file-wide coordinate system.
-These are evidence metadata, not changes to index formats or chunk identity.
-Altering a reader's coordinate convention is a compatibility-sensitive
-change; update tests and evidence consumers.
+from extracted Markdown-style units; when saved evidence does not say which
+of them it is, that stays unknown and is not guessed from the settings of the
+project. Tools that read whole files can record `raw_text` or
+`extracted_text`, because their lines count through the file. Altering a
+reader's coordinate convention is a compatibility-sensitive change; update
+tests and evidence consumers.
+
+### Tables
+
+A passage with a value from a table is only useful if it shows to which row and
+column the value belongs. So a table is one paragraph in the text of a source,
+with a line for each row:
+
+```text
+Table 1. Age and weight of the patients.
+
+Variable | Control | Treated
+Women |  |
+Age (years) | 45.2 | 47.1
+Weight (kg) | 61.0 |
+Men |  |
+Age (years) | 50.2 | 51.1
+```
+
+- **Each value stands below its header.** Empty cells stay. A cell that goes
+  over several columns counts for each of them. If a row has only one cell,
+  such as the heading of a group, its text stands in the first column.
+- **Long tables have parts.** A part has at most about 600 tokens, so that it
+  fits into one passage. Each further part begins with the start of the caption
+  and "…", the header, and the heading of the group to which its rows belong.
+- **A table is a passage of its own**, with its caption and a short note below
+  it, if the page or section around it is too long for one passage.
+
+[`_tables.py`](../kilin/sources/_tables.py) writes tables in this form and
+finds them again in the text; nothing is saved beside it. The tools take each
+row as a sentence of its own and add the header of its columns. The writing
+check leaves the rows out. Markdown and LaTeX files keep the tables that their
+authors wrote; in Markdown, the tools find the rows as well.
+
+**PDFs.** A PDF does not say what a table is. It only has letters and lines
+with their places, and `pdfminer.six` gives the cells in any order, often
+column by column. The reader looks for a caption, such as "Table 1", "TABLE IV"
+or "Extended Data Table 2", and for the printed lines or shaded areas beside
+it. Printed lines, or strips without words, divide the columns. Printed lines,
+the distance of the lines and empty cells show where a row begins. The table
+then stands right behind its caption. No word of the page is lost, and all
+other text stays as it is.
+
+If something is in doubt, the text of the table stays as `pdfminer.six` gives
+it. This is so for a table without a caption, also if it is the rest of one
+from the page before; for one whose columns or rows are not clear; for one that
+is printed sideways; and for one in a picture, or on a page whose text KíLín
+has to [recognize](#pdf-ocr). In a scan that came with its text, the printed
+lines are only a picture, so the places of the words alone show the table.
+
+**Web pages and Word files.** A cell over several rows counts for each of them.
+Many web pages use tables only to arrange their parts. If a cell has a heading,
+code, another table or more than 1,000 characters, each row is a paragraph of
+its own, without empty cells. In an old `.doc` file, the end of a row looks
+like an empty cell; if the rows have different numbers of cells, each of them
+is a paragraph of its own.
+
+### PDF OCR
+
+Project indexing recognizes the text of scanned PDF pages on this computer.
+PDFium draws the pages, and RapidOCR 3.10.0 recognizes them with ONNX Runtime
+on the processor. These packages and headless OpenCV belong to the core
+installation, also with the desktop installers and in a checkout, whose
+launch brings them up to date. They are loaded when the first page needs them;
+reading sources never installs or downloads anything. No text or picture of a
+PDF is sent to a service.
+
+RapidOCR brings its models along: the PP-OCRv6 detector and recognizer and the
+PP-OCRv4 orientation classifier. They are checked against the SHA-256
+checksums of the
+[RapidOCR 3.10.0 registry](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/rapidocr/default_models.yaml),
+and the recognizer must contain its character dictionary. Missing or damaged
+models are reported.
+
+OpenCV is pinned to 4.14.0.94, which has a wheel for macOS 14 on Apple
+Silicon. There the MLX backend also requires `opencv-python`, which installs
+into the same `cv2` package folder. The `mlx` and `app` extras therefore pin
+it to the same OpenCV build, so that either installation order leaves one
+consistent version. The two distributions still own the same files:
+uninstalling one of them in place can damage the other, so prefer a clean
+versioned runtime.
+
+```python
+from pathlib import Path
+from kilin.sources.extensions.sources_pdf import read_pdf_with_ocr
+
+source = read_pdf_with_ocr(
+    Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
+)
+print(source.text)
+for page in source.pdf_pages:
+    print(page.page, page.method, page.diagnostic)
+```
+
+| Mode | Which pages are recognized | When a page fails |
+| --- | --- | --- |
+| `off` | None. Only the text that the PDF contains is read. | |
+| `auto` | Pages with little or badly damaged text, if they show something. | The page keeps its own text, and its record says why. |
+| `force` | All pages. The text that the PDF contains is not used. | The reader raises an error. |
+
+`auto` looks closer at a page with fewer than 32 letters and digits, or with
+many missing glyphs. It recognizes the page if glyphs are missing, if a page
+without text shows anything, or if pictures cover about 60% of a page with
+little text. Only pictures at the top level of the page count, so nested or
+inline pictures, tiled scans and watermarks can mislead this rule; `force` is
+the way around it. Pages are drawn at 300 DPI, with at most 4096 pixels on a
+side and 16 million pixels in all; larger pages get a lower resolution. These
+values are not settings. Lines stay in the order in which the model returns
+them: check columns, equations and exact quotations against the page.
+
+Pages keep their physical position. If the engine finds no text on a page,
+the record of the page says so; the page keeps the text it had, or is empty
+with `force`. If no page of a PDF can be read, the reader raises an error,
+while project indexing keeps the empty file with its page records and
+continues with the other sources.
+
+**Page records.** Each page has a record with its number, the method
+(`native`, `ocr` or `empty`) and a diagnostic; a recognized page also has the
+version of the engine, the model, the resolution and the mean confidence, if
+the model gives one for every line. The records live in
+`sources/_extraction.py`, independent of the engine.
+`read_repository_files()` reads with `pdf_ocr_mode="off"` by default; with
+`"auto"` or `"force"` it returns the records in `SourceFile.pdf_pages`.
+Source units and chunks carry the record of their page as `pdf_extraction`.
+It is never part of the text or of what is embedded. The tool registry turns
+this one record into a JSON dictionary and refuses every other object, and
+the answering core turns it back for saved evidence.
+
+**In a project.** The setting is `[pdf] ocr_mode`; a profile without it uses
+`auto`. An update or repair of the packages or models changes the identity of
+the extraction, so the next synchronization reads the PDFs again and embeds
+their passages, but not those of other files. No tool and no question starts a
+recognition. The reference check combines recognized pages with the
+column-ordered text of the PDF, but does not look for superscripts in a
+document with recognized passages, because that search does not know pages. The
+writing check uses the cached text, keeps paragraphs within their pages, and
+numbers its review lines through the document while its evidence keeps the
+page. Saved citations keep their record when a PDF is read again.
+
+**Failures.** Every batch of files starts PDFium and the engine at most once
+and uses them for all its PDFs. If one of them cannot start, the batch does not
+try again, and the next batch does. A PDF that cannot be opened or drawn
+concerns only that file. The page diagnostics of a project are grouped: a
+runtime that is missing is one error with all its pages; other outcomes are an
+information, a warning or an error of their page. A page where nothing was
+recognized is only an information if the document has other text and no missing
+glyphs; it can still show text, so look at it if you expected some.
+
+After repairing an installation, open the project again. If pages were not
+recognized because a package or a model did not start, KíLín tries to start it
+each time a project is opened or its sources have changed. As soon as it
+starts, these PDFs are read again. Until then they keep the text that they
+contain, and are not read each time.
+
+### Cache of the extracted text
+
+`kilin.sources._text_cache` owns `indexes/source_text.json`: its format, the
+identity of an extraction, the checks before reuse, and the page diagnostics.
+For a PDF the entry holds the mode, the extractor and the OCR packages and
+models beside the hash of the file, and an entry that does not match or is
+damaged is not used. A new sign in the [table for PDFs](pdf_signs.md) changes the
+extractor. Entries of other formats depend on the hash of the file,
+and those of HTML files also on whether they were read as code. Some formats
+also have a version of their reader (`_READER_VERSIONS`). It is raised when a
+reader gives another text, other passages or other names for the same file. The
+next refresh then reads all files of this format again and embeds the passages
+that changed.
+
+The coordinator of the retrieval asks this module and decides about vectors and
+indexes; it reads no page records and loads no OCR package. The summary in the
+app counts the files of the accepted index state. Entries that are missing or
+stale are counted separately and add nothing to the recognized pages.
 
 ## 4. Chunk boundaries and identifiers
 
@@ -273,6 +475,36 @@ units where possible, subdivides oversized units, and can overlap adjacent
 chunks according to the validated parameters. `max_tokens >= target_tokens`
 and `0 <= overlap_tokens < target_tokens` are required. A callback reporting
 a negative or non-integer count raises a validation error.
+
+```text
+File                Units                 Chunks
+------------------  --------------------  -------------------------------------
+notes.md
+   1 # Storage      Storage  lines 1-4    lines 1-4    the whole unit
+   5 # Results      Results  lines 5-36   lines 5-16   the unit is too long, so
+  36 (last line)                          lines 15-25  it is divided; two lines
+                                          lines 24-36  overlap
+tracks.py
+   1 import os      module   lines 1-5    lines 1-5
+   6 def first      first    lines 6-7    lines 6-7
+   9 class Tracker  Tracker  lines 9-16   lines 9-16   a whole class; if it is
+                      add    lines 12-13               too long, a chunk for
+                      total  lines 15-16               each of its parts
+paper.pdf
+     two pages      Page 1   lines 1-40   page 1, lines 1-40
+                    Page 2   lines 1-38   page 2, lines 1-38
+tracks.ipynb
+     two cells      cell 1   lines 1-2    cell 1, lines 1-2
+                    cell 2   lines 1-9    cell 2, lines 1-9
+```
+
+A unit that fits `max_tokens` stays whole. A longer one is divided into its
+child units if they cover it, otherwise at line ends near `target_tokens`,
+and neighbors share whole lines up to `overlap_tokens`. The child units of a
+page or section with [tables](#tables) are each table with its caption, each
+further part of a long one, and the text between them. Only a single line
+that is too long is divided inside. Lines count through the file, but in a PDF
+through the page and in a notebook through the cell.
 
 A `Chunk` preserves `identifier`, relative `path`, exact fragment `text`,
 start/end line, `kind`, `symbol`, `section`, and `cell`. The identifier is
@@ -307,171 +539,7 @@ indexes are rebuilt. Index source state equality is not index-payload integrity;
 `retrievals.persistence` validates that separate boundary. A refresh should
 not silently reuse vectors merely because a path or model ID looks familiar.
 
-## Errors, boundaries and validation
-
-- Failures to list or read a selected root, inconsistent scan reports,
-  relative path traversal, or invalid source records propagate as explicit
-  errors; callers must not treat a partial scan as a complete deletion list.
-- File selection is a usability and privacy precaution, not a robust
-  race-free isolation boundary or a comprehensive secret scanner.
-- Explicit user import does not make an unreadable format extractable.
-- Workspace deletion must be confined to managed source snapshots. Source
-  originals should never be deleted by cleanup or reindexing operations.
-- Changing extraction or chunk identity affects cache reuse, evidence
-  coordinates and citation reproducibility; test these together.
-
-## Change impact and verification
-
-Selection, decoding and structural extraction are separate so a policy change
-does not silently become a content transformation. When adding a reader,
-follow the [extension checklist](extension_interfaces.md#source-readerextractor-contract)
-and preserve exact text, stable ordering and the declared coordinate system.
-Changes to unit boundaries or chunk IDs require review of cache reuse,
-code graphs and citation previews together.
-
-Run [scanner tests](../tests/kilin/test_repository__scan.py),
-[source reader tests](../tests/kilin/sources/),
-[chunking](../tests/kilin/test_chunking.py),
-[index provenance](../tests/kilin/test_rag__index_provenance.py) and
-[reference previews](../tests/kilin/gui/test__reference_preview.py).
-The [source-selection suite](../tests/kilin/gui/test__source_selection.py)
-checks reason-code independence from human-readable wording. Real malformed
-PDFs and optional readers may require additional format-specific fixtures;
-no reader should execute notebook or source code to obtain text.
-
-## PDF OCR
-
-The PDF extension provides local recognition during project indexing, as
-well as a standalone explicit extraction entry point. PDFium, RapidOCR,
-ONNX Runtime and headless OpenCV are installed with the core package, also
-when using the desktop installers or the normal checkout setup. A normal
-checkout launch synchronizes these requirements after an update. OCR is
-optional to use, not a separately installed extra; recognition is initialized
-lazily and never installs dependencies while reading sources.
-
-The adapter renders candidate pages with PDFium and uses RapidOCR 3.10.0
-with ONNX Runtime CPU inference. OpenCV is pinned to 4.14.0.94 to retain a
-macOS 14-compatible Apple Silicon wheel and satisfy the existing NumPy
-requirement. This preserves the installer support target; wheel availability
-alone does not establish runtime compatibility. On Apple Silicon the MLX
-backend also requires `opencv-python`, which installs into the same `cv2`
-package folder. The `mlx` and `app` extras therefore pin it to the same
-OpenCV build, so that either installation order leaves one consistent
-version, and no OpenCV source build is attempted on macOS 14.
-The two distributions still own overlapping files; uninstalling either
-in place can damage the other. Prefer a clean versioned runtime and verify
-OCR and MLX on the supported macOS 14 target.
-The pinned bundled PP-OCRv6 detector and recognizer and PP-OCRv4 orientation
-classifier are validated against their published SHA-256 checksums. Missing
-or corrupt models are reported, not downloaded. The recognition model must
-contain its character dictionary. No PDF text or images are sent to a service.
-The model hashes are taken from the
-[RapidOCR 3.10.0 registry](https://github.com/RapidAI/RapidOCR/blob/v3.10.0/python/rapidocr/default_models.yaml).
-
-```python
-from pathlib import Path
-from kilin.sources.extensions.sources_pdf import read_pdf_with_ocr
-
-result = read_pdf_with_ocr(
-    Path("/path/to/document.pdf"), Path("document.pdf"), mode="auto"
-)
-print(result.source_file.text)
-for page in result.pages:
-    print(page.page, page.method, page.diagnostic)
-```
-
-The available policies are `off` (native text only), `auto` (assess sparse
-or severely corrupted native text and recognize candidate pages), and
-`force` (recognize all pages, without extracting native glyph text or falling
-back to native text). Auto
-mode keeps usable native text, preserves blank pages and records recognition
-failures without discarding existing native text. The standalone reader
-rejects a wholly unreadable PDF; automatic project ingestion retains an
-empty representation and page diagnostics so other sources can be indexed.
-Force mode raises on recognition errors; pages with no
-recognized text remain empty. Page records remain aligned with the physical
-page separators. OCR-derived text carries the engine version, model identity,
-effective rendering resolution and available line-recognition confidence.
-
-The initial auto policy uses a conservative threshold of 32 alphanumeric
-characters, a missing-glyph count, and approximately 60% raster-image coverage
-for sparse nonempty text. It uses top-level image bounds; unusual nested or
-inline images, tiled scans, watermarks and layout errors can defeat the
-heuristic. Force mode is the explicit override. Rendering targets 300 DPI
-with a 4096-pixel side limit and 16-million-pixel area limit; large pages are
-rendered at reduced resolution. These are implementation defaults, not user
-settings. The model's recognition order is used as returned; scientific
-columns, equations and exact quotations require independent verification.
-
-This entry point returns metadata separately from `SourceFile`. The explicit
-repository reader also accepts `pdf_ocr_mode="auto"` or `"force"`, and stores
-physical page records in `SourceFile.pdf_pages`. These records are propagated
-to source units and chunks as `pdf_extraction`; they are not inserted into
-source text or embedding input. The default repository reader remains `off`.
-The immutable record and its source-coordinate validation live in
-`sources/_extraction.py`, independently of the recognition backend. At the
-shared tool registry boundary, only this known source record is encoded
-as a JSON dictionary. The strict JSON validator still rejects arbitrary
-objects; the answering core restores typed metadata for saved evidence.
-The existing extraction fields and cache formats remain unchanged.
-
-The extraction-aware source-text cache records the PDF policy, extractor and
-local OCR resource identity separately from the original file hash. Explicit
-OCR preparation reuses compatible cached text and page metadata, and rejects
-stale or malformed PDF cache records. Other source types keep their existing
-cache identity.
-
-Project indexing applies `[pdf] ocr_mode`, defaulting to `auto` even for
-existing profiles without this optional setting. Installing, upgrading or
-repairing the local OCR runtime changes the extraction identity when its
-recorded resources differ. The next synchronization reads affected PDFs
-again and updates derived indexes without re-embedding unrelated
-files. Unchanged PDFs reuse their cached recognition. No tool or question
-initiates recognition. Reference checking combines indexed recognized pages
-with native column-ordered text when available; superscript glyph geometry
-is disabled for documents containing OCR passages because the matcher is
-not page-local. Writing checking uses verified cached PDF text, keeps
-paragraphs within physical pages, and records page-local evidence while
-using unique continuous review-line numbers for its reports and follow-ups.
-Saved OCR citations remain annotated even if the current extraction changes.
-
-Each source-reading batch lazily initializes PDFium and the recognition
-engine only when required. It reuses the successful runtime across PDFs
-and remembers initialization failures for that batch. A failed runtime
-is not repeatedly initialized for subsequent pages or documents. The next
-source-reading batch can try again. A failure opening or rendering a
-particular PDF is still reported as a document/page problem, not an
-installation-wide failure. Forced recognition continues to fail explicitly.
-
-Page records retain the original diagnostic strings and coordinates. The
-source layer groups shared runtime failures across accepted PDFs and
-classifies other outcomes as informational, warning or error. No-text
-results are informational when the document retains text, unless native
-glyph corruption was detected. Wholly unreadable documents remain warnings.
-A no-text result does not prove a visual page contains no meaningful text;
-inspect it if text was expected. Known missing-package messages in earlier
-caches are also grouped, without rereading their PDFs. This reporting change
-does not change the cache schema, extraction identity or saved evidence.
-After repairing an installation, refresh sources. If versions and model
-checksums have not changed, a failed extraction can remain cached; the
-normal identity-based refresh is not an explicit retry of all recognition
-failures. No-text-only information is not a reason to rebuild a usable
-index automatically.
-
-### Source-owned extraction cache
-
-The private `kilin.sources._text_cache` module owns the persisted text-cache
-codec, extraction identities, reuse checks, and page diagnostics. The
-retrieval coordinator requests these services and manages retrieval-vector
-reuse and index publication; it does not interpret page records or load OCR
-resources itself. Recognition is still performed only by source ingestion.
-The GUI summary uses the `files` mapping of the accepted repository manifest
-rather than the scanner's temporary `selected_files` list. Missing or stale
-entries are counted separately and cannot contribute recognition statistics.
-The existing cache, index settings, and source-card representation digests
-remain unchanged, so this correction alone does not require OCR to rerun.
-
-## Automatic synchronization of managed sources
+### Automatic synchronization of managed sources
 
 Opening a RAG session reconciles the selected inventory against the saved
 source organization. Before each new answer, `RAGSession.ensure_sources_current()`
@@ -499,11 +567,11 @@ notification when automatic synchronization and indexing have completed.
 Outside an answer, each check hashes the accepted selection again.
 These checks detect same-size, same-timestamp changes present at a content
 verification boundary, but do not lock files against concurrent edits.
-These identities are session-local; the portable index source manifest
-remains unchanged.
+Only the session keeps these identities. The saved index state holds sizes and
+SHA-256 hashes, so a project can move to another computer.
 
-Manual additions, removals and changed bytes use the existing incremental
-indexing and saved default role/rule policy. A rename is a removal and an
+Manual additions, removals and changed bytes go through the incremental
+indexing and the saved default roles and rules. A rename is a removal and an
 addition, not a transfer of an accepted role. Removed semantic records and
 historical references are retained; reappearing files still require explicit
 role resolution. No original import location is synchronized automatically.
@@ -520,11 +588,10 @@ but blocks its use until a successful refresh. Already committed semantic
 changes are not rolled back.
 
 Operations freeze one physical and semantic generation. Evidence files are
-verified by SHA-256 before use, including bound tool chunks and legacy tool
-inputs. The built-in source-display and saved-list-filtering tools may also
-explicitly return historical excerpts; those are matched to the actual
-recorded turn, not verified against newer bytes at the same path. They
-are not granted current source provenance.
+verified by SHA-256 before use, including the passages that a tool gets. The
+built-in source-display and saved-list-filtering tools may also
+return excerpts saved with an earlier answer; those are compared with that
+answer, not with newer bytes at the same path, and do not count as current.
 Metadata is rechecked before accepting results and saving answers.
 Changes cause an explicit error and require a new question, not an automatic
 model retry. A report published while the generation was valid remains on
@@ -537,6 +604,40 @@ or a transaction coordinating independent processes. Do not edit source
 files concurrently with preparation or generation when reproducibility
 matters. Incompatible index/model settings require the normal explicit
 refresh or reopen workflow.
+
+## Errors, boundaries and validation
+
+- Failures to list or read a selected root, inconsistent scan reports,
+  relative path traversal, or invalid source records propagate as explicit
+  errors; callers must not treat a partial scan as a complete deletion list.
+- File selection is a usability and privacy precaution, not a robust
+  race-free isolation boundary or a comprehensive secret scanner.
+- Explicit user import does not make an unreadable format extractable.
+- Workspace deletion must be confined to managed source snapshots. Source
+  originals should never be deleted by cleanup or reindexing operations.
+- Changing extraction or chunk identity affects cache reuse, evidence
+  coordinates and citation reproducibility; test these together.
+
+## Change impact and verification
+
+Selection, decoding and structural extraction are separate so a policy change
+does not silently become a content transformation. When adding a reader,
+follow the [extension checklist](extension_interfaces.md#source-readerextractor-contract)
+and preserve exact text, stable ordering and the declared coordinate system.
+Changes to unit boundaries or chunk IDs require review of cache reuse,
+code graphs and citation previews together.
+
+Run [scanner tests](../tests/kilin/test_repository__scan.py),
+[source reader tests](../tests/kilin/sources/),
+[chunking](../tests/kilin/test_chunking.py),
+[eligible documents](../tests/kilin/test_source_eligibility.py),
+[bibliographies in all tools](../tests/kilin/test__bibliography_eligibility.py),
+[index provenance](../tests/kilin/test_rag__index_provenance.py) and
+[reference previews](../tests/kilin/gui/test__reference_preview.py).
+The [source-selection suite](../tests/kilin/gui/test__source_selection_frontend.py)
+checks reason-code independence from human-readable wording. Real malformed
+PDFs and optional readers may require additional format-specific fixtures;
+no reader should execute notebook or source code to obtain text.
 
 ## Related
 

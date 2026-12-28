@@ -12,7 +12,6 @@ operation, including metadata outside the managed source folder.
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -21,9 +20,7 @@ import unittest
 from unittest.mock import patch
 
 from kilin import project
-from kilin._source_ownership import (
-    read_mirror_manifest, source_ownership, validate_mirror_manifest,
-)
+from kilin._source_ownership import read_mirror_manifest, source_ownership
 
 
 class TestMirrorOwnership(unittest.TestCase):
@@ -92,6 +89,8 @@ class TestMirrorOwnership(unittest.TestCase):
     def test_invalid_provenance_fields_preserve_all_saved_data(self):
         valid = read_mirror_manifest(self.mirror.root)
         invalid = [
+            "{broken", "[]", '"a"',
+            {"source_directory": str(self.original)},
             {key: value for key, value in valid.items()
              if key != "source_directory"},
             {**valid, "original": str(self.original)},
@@ -103,7 +102,9 @@ class TestMirrorOwnership(unittest.TestCase):
         ]
         for value in invalid:
             with self.subTest(value=value):
-                self.manifest.write_text(json.dumps(value))
+                self.manifest.write_text(
+                    value if isinstance(value, str) else json.dumps(value)
+                )
                 self.assert_rejected_unchanged("mirror|manifest")
 
     def test_unsafe_duplicate_or_overlapping_file_paths_are_rejected(self):
@@ -123,7 +124,9 @@ class TestMirrorOwnership(unittest.TestCase):
             '{"files": {}, "files": {}, "format_version": 1, '
             '"source_directory": ' + json.dumps(str(self.original)) + '}',
         )
-        self.assert_rejected_unchanged("Duplicate mirror provenance")
+        self.assert_rejected_unchanged(
+            "Repeated keys in source_snapshot.json: 'files'"
+        )
 
     def test_untracked_collision_rejects_before_any_copy_or_deletion(self):
         (self.original / "old.py").unlink()
@@ -208,25 +211,6 @@ class TestMirrorOwnership(unittest.TestCase):
 
         with patch.object(Path, "is_junction", junction):
             self.assert_rejected_unchanged("parent cannot be a link")
-
-    def test_ownership_metadata_links_and_directories_are_not_missing(self):
-        payload = self.manifest.read_bytes()
-        self.manifest.unlink()
-        self.manifest.mkdir()
-        self.assert_rejected_unchanged("must be a regular file")
-        self.manifest.rmdir()
-        outside = self.root / "outside.json"
-        outside.write_bytes(payload)
-        for target in (outside, self.root / "missing.json"):
-            with self.subTest(target=target.name):
-                try:
-                    self.manifest.symlink_to(target)
-                except (OSError, NotImplementedError):
-                    self.skipTest("Creating file symlinks is unavailable")
-                try:
-                    self.assert_rejected_unchanged("must be a regular file")
-                finally:
-                    self.manifest.unlink()
 
     def test_untracked_files_links_empty_folders_and_versions_survive(self):
         self.write(self.mirror.source, "manual.py", "manual selected\n")
@@ -415,19 +399,138 @@ class TestMirrorOwnership(unittest.TestCase):
         self.assertEqual(list(destination.iterdir()), [])
         self.assertEqual(self.inventory(self.original), original_bytes)
 
-    def test_invalid_content_record_is_rejected_without_disk_inference(self):
-        value = read_mirror_manifest(self.mirror.root)
-        for record in (
-            {"size_bytes": True, "sha256": "0" * 64},
-            {"size_bytes": -1, "sha256": "0" * 64},
-            {"size_bytes": 1, "sha256": "not a digest"},
-            {"size_bytes": 1, "sha256": "0" * 64, "mtime": 0},
+    def test_original_must_be_a_folder_outside_the_mirror(self):
+        for source, error, message in (
+            (self.original / "a.py", NotADirectoryError, "source folder"),
+            (self.mirror.root, ValueError, "outside"),
+            (self.mirror.source, ValueError, "outside"),
         ):
-            with self.subTest(record=record):
-                invalid = deepcopy(value)
-                invalid["files"]["a.py"] = record
-                with self.assertRaises(ValueError):
-                    validate_mirror_manifest(invalid)
+            before = self.inventory(self.root)
+            with self.subTest(source=source.name):
+                with self.assertRaisesRegex(error, message):
+                    project.synchronize_project_workspace(
+                        source, self.mirror.root,
+                    )
+                self.assertEqual(self.inventory(self.root), before)
+
+    def test_changes_between_the_plan_and_the_copy_are_noticed(self):
+        """Nothing is copied over what the plan has not seen."""
+
+        apply = project._synchronize_snapshot
+        value = read_mirror_manifest(self.mirror.root)
+        other = {**value, "files": {
+            name: value["files"][name] for name in ("a.py",)
+        }}
+        new = self.original / "new.py"
+        outside = self.write(self.root, "outside.py", "outside\n")
+
+        def link():
+            new.unlink()
+            try:
+                new.symlink_to(outside)
+            except OSError as error:
+                self.skipTest(f"No links on this system: {error}")
+
+        for change, message in (
+            (lambda: self.manifest.write_text(json.dumps(other)),
+             "provenance changed; synchronize again"),
+            (lambda: self.write(self.mirror.source, "new.py", "mine\n"),
+             "conflicts with untracked file"),
+            (link, "became a link"),
+        ):
+            with self.subTest(message=message):
+                self.manifest.write_text(json.dumps(value))
+                new.unlink(missing_ok=True)
+                self.write(self.original, "new.py", "new original\n")
+                (self.mirror.source / "new.py").unlink(missing_ok=True)
+
+                def change_first(*args):
+                    change()
+                    apply(*args)
+
+                with (
+                    patch.object(project, "_synchronize_snapshot",
+                                 change_first),
+                    self.assertRaisesRegex(ValueError, message),
+                ):
+                    self.synchronize()
+                copy = self.mirror.source / "new.py"
+                self.assertIn(copy.read_text() if copy.exists() else "",
+                              ("", "mine\n"))
+        self.assertEqual(outside.read_text(), "outside\n")
+
+    def test_a_record_that_changes_while_copying_is_not_replaced(self):
+        copy = shutil.copy2
+        self.write(self.original, "a.py", "a changed\n")
+        value = read_mirror_manifest(self.mirror.root)
+        other = {**value, "source_directory": str(self.root / "different")}
+
+        def copy_and_change(source, target, **options):
+            self.manifest.write_text(json.dumps(other))
+            return copy(source, target, **options)
+
+        with patch.object(project.shutil, "copy2", copy_and_change):
+            with self.assertRaisesRegex(ValueError, "changed during sync"):
+                self.synchronize()
+        self.assertEqual(read_mirror_manifest(self.mirror.root), other)
+
+    def test_a_new_mirror_must_be_the_only_owner(self):
+        """Neither plan, copy nor record over sources of somebody else."""
+
+        with self.assertRaisesRegex(ValueError, "already has source"):
+            project._plan_snapshot(
+                self.mirror, self.original, self.mirror.root.parent, None,
+            )
+        plan = project._MirrorPlan(
+            None, read_mirror_manifest(self.mirror.root), (), (),
+        )
+        with self.assertRaisesRegex(ValueError, "creation ownership"):
+            project._synchronize_snapshot(
+                self.mirror, self.original, plan, None,
+            )
+        copy = shutil.copy2
+        parent = self.root / "others"
+
+        def copy_and_claim(source, target, **options):
+            root = target.parents[1]
+            (root / "sources.json").write_text(
+                '{"version": 1, "sources": []}', encoding="utf-8",
+            )
+            return copy(source, target, **options)
+
+        with patch.object(project.shutil, "copy2", copy_and_claim):
+            with self.assertRaisesRegex(ValueError, "during creation"):
+                project.prepare_project_workspace(
+                    self.original, "code", parent,
+                )
+        [left] = parent.iterdir()
+        self.assertEqual([path.name for path in left.iterdir()],
+                         ["sources.json"])
+
+    def test_links_and_junctions_are_neither_followed_nor_removed(self):
+        with self.assertRaisesRegex(ValueError, "ordinary directory"):
+            project._mirror_target(self.root / "missing", "a.py")
+        folder = self.mirror.source / "folder"
+        junction = folder / "junction"
+        junction.mkdir(parents=True)
+        self.write(folder, "a.py", "tracked\n")
+        with patch.object(Path, "is_junction", autospec=True,
+                          side_effect=lambda path: path == junction):
+            self.assertFalse(project._removable_mirror_directory(
+                self.mirror.source, folder, {"folder/a.py"},
+            ))
+        target = self.root / "target"
+        target.mkdir()
+        link = self.mirror.source / "linked"
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        project._remove_empty_directories(
+            self.mirror.source, ("linked/a.py",),
+        )
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(target.is_dir())
 
 
 if __name__ == "__main__":

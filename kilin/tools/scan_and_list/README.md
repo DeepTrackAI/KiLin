@@ -1,31 +1,55 @@
-# scan_and_list
+# `scan_and_list`
 
-This package owns the `scan_and_list` registered tool. Its `defaults.json` is independent of `kilin_defaults.json`. Project-type intent settings override packaged `SETTINGS` values; saved project-specific overrides take precedence for exposed settings. See the [configuration policy](../../../docs/configuration.md#tool-configuration-and-resources). Other sections are internal execution parameters. Packaged values are validated on import.
+Lists and counts every place where a word, name or phrase stands: "List all
+mentions of transfer learning", "How many times does the Smith paper say MRI?"
+A search shows only the best passages. This tool reads every indexed line, and
+counts without a model.
 
-Literal scans count occurrences in selected physical files, including
-dependents, retained versions and bibliographies. Paper-oriented wording
-limits the scan to independent current document anchors without automatic
-relationship expansion. Exact named restrictions do not widen when a file
-has no indexed text. Unsearchable members are reported separately. Exports
-validate the accepted view after confirmation.
+## How it works
 
-## Defaults
+1. The router model names the terms, and the document if the question has one.
+   Both are accepted only if they stand in the user's own words. Terms in
+   quotes are taken as they are. A question without a term ("list every mention
+   of it") gets it from the earlier questions. If there is none either, the
+   answer asks to put the words in quotes.
+2. The files are chosen:
+   [which files a search reads](../../../docs/tool_packages.md#which-files-a-search-reads).
+3. The text is searched. Apart from upper and lower case, only spaces, hyphens
+   and underscores may differ: "XYZ2" also finds "XYZ 2" and "xyz-2". A place
+   in two overlapping passages counts once.
+4. The answer has the number of mentions for each file and each term, lists the
+   mentions with the words around them, and says what was read. Each mention
+   cites its exact lines.
 
-### `SETTINGS`
+A list of more than 20 mentions can be saved as a Markdown file in `outputs/`;
+the chat then keeps the counts. The saved file has no citation numbers, because
+they mean something only in the chat. If the user does not save it, the chat
+shows at most 20 mentions. Where nobody can be asked, as in a notebook, it
+shows up to `MAX_LISTED`.
 
-- `CASE_SENSITIVE` (default `false`): Whether letter case must match.
-- `WHOLE_WORDS` (default `true`): Whether a term must not continue into adjacent letters or digits.
-- `CONTEXT_LINES` (default `1`): Lines of context kept around each mention (0-5). Allowed range: 0–5.
-- `MAX_LISTED` (default `100`): Mentions listed with citations (1-1000); counts include all. Allowed range: 1–1000.
+## Limits
 
-### `HEURISTICS`
+Synonyms and other wordings are not found; for these, see
+[`find_passages`](../find_passages/README.md). Selected files without
+searchable text, such as a scanned PDF without text recognition, are named in
+the answer.
 
-- `UNSEARCHABLE_EXAMPLES` (default `5`): Maximum examples of files without indexed searchable text. Allowed range: 0–100.
+## Settings
 
+A project type or a project can change these values
+([which one counts](../../../docs/tool_packages.md#configuration-precedence)).
 
-## Generation settings
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `CASE_SENSITIVE` | `false` | `true`, `false` | Whether upper and lower case must match. |
+| `WHOLE_WORDS` | `true` | `true`, `false` | Whether a term has to be a whole word. Otherwise "cell" is also found in "cells" and "excellent". |
+| `CONTEXT_LINES` | 1 | 0–5 | Lines before and after a mention that its citation shows too. |
+| `MAX_LISTED` | 100 | 1–1000 | Most mentions listed with a citation. The counts include all. |
 
-The tool collects and reports mentions deterministically. Request
-interpretation can use the router with its own bounded nonthinking
-settings. The tool does not call the answering model, so it declares no
-internal model-call policy.
+## Internal values
+
+Only the tool uses these values; a project cannot change them.
+
+| Value | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `HEURISTICS.UNSEARCHABLE_EXAMPLES` | 5 | 0–100 | Most files without searchable text that the answer names; the others are counted. |

@@ -10,18 +10,16 @@ The core owns all file and revision validation; the GUI only sends requests.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock
 
-from kilin import rag
-from kilin.conversation_format import conversation_state
 from kilin.conversation_memory.feedback import FeedbackStore
 from kilin.conversations import ConversationStore
 from kilin.gui.engine import ChatEngine
 from kilin.workspace import prepare_sources_workspace
+from tests.kilin._conversation_support import save_turns
 from tests.kilin._rag_support import _turn
 
 
@@ -42,11 +40,7 @@ class TestEngineMemoryManagement(unittest.TestCase):
             "Did we discuss foldon experiments?", "No decision yet.",
             parameters={"intent": "writing"},
         )
-        path = self.store.state_path(self.conversation)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        conversation_state(data)["system_prompt"] = "Use project sources."
-        conversation_state(data)["turns"] = [rag._turn_to_data(self.turn)]
-        path.write_text(json.dumps(data), encoding="utf-8")
+        path = save_turns(self.store, self.conversation, [self.turn])
         self.checkpoint = path.read_bytes()
         self.events = []
         self.engine = ChatEngine(self.root, self.events.append)

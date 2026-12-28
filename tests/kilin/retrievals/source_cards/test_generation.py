@@ -14,11 +14,13 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
+from kilin.llm._backends import BackendResult
 from kilin.model_settings import default_source_card_generation_settings
 from kilin.retrievals.source_cards.generation import SourceCardGenerator
+from tests.kilin._llm_fakes import fake_llm
 
 
 class FakeLLM:
@@ -62,10 +64,10 @@ class TestSourceCardGenerator(unittest.TestCase):
         FakeLLM.finish = "stop"
         self.settings = default_source_card_generation_settings("torch")
 
-    def new_generator(self, **changes):
+    def new_generator(self, *, seed=None, **changes):
         return SourceCardGenerator(
             replace(self.settings, **changes), backend="torch",
-            allow_download=False, llm_factory=FakeLLM,
+            allow_download=False, llm_factory=FakeLLM, seed=seed,
         )
 
     def test_lazy_generation_reuses_session_and_closes_on_exit(self):
@@ -117,6 +119,43 @@ class TestSourceCardGenerator(unittest.TestCase):
             )
             self.assertTrue(session.prompts[0][1]["language_context"] == ())
             self.assertFalse(session.prompts[0][1]["inherit_sampling"])
+
+    def test_sampled_cards_use_the_seed_of_the_project(self):
+        """The same source gives the same card, whatever came before it."""
+
+        for temperature, seed, settings in (
+            (0.4, 42, {"seed": 42}), (0.4, 0, {"seed": 0}),
+            (0.4, None, None), (0.0, 42, None),
+        ):
+            with self.subTest(temperature=temperature, seed=seed):
+                FakeLLM.instances.clear()
+                with self.new_generator(
+                    temperature=temperature, seed=seed,
+                ) as generator:
+                    generator.generate("System", "First")
+                    generator.generate("System", "Second")
+                self.assertEqual(
+                    [options["settings"] for _, options, _ in
+                     FakeLLM.instances[0].prompts], [settings] * 2,
+                )
+
+    def test_seed_reaches_the_model_with_the_other_settings(self):
+        """Only the seed is added to the settings of the cards."""
+
+        llm = fake_llm(backend="mlx", temperature=0.4, max_new_tokens=512)
+        generator = SourceCardGenerator(
+            replace(self.settings, temperature=0.4, max_new_tokens=512),
+            backend="mlx", allow_download=False,
+            llm_factory=lambda *args, **options: llm, seed=42,
+        )
+        with patch.object(llm._runtime, "generate", return_value=(
+            BackendResult("{}", "stop")
+        )) as run:
+            generator.generate("System", "Text")
+        settings = run.call_args.args[1]
+        self.assertEqual(settings.temperature, 0.4)
+        self.assertEqual(settings.max_new_tokens, 512)
+        self.assertEqual(dict(settings.sampling)["seed"], 42)
 
     def test_generation_strips_prompt_boundaries(self):
         """Preserve the former chat adapter's normalization of card input."""

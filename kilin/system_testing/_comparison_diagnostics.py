@@ -25,10 +25,11 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+from itertools import zip_longest
 import json
 import re
 
-from .timeline import TimelineOperation
+from .timeline import QUESTION_KINDS, TimelineOperation
 from .traces import Recording, TraceEvent
 from .validation import ValidationReport
 
@@ -55,6 +56,11 @@ def _key(value: object) -> str:
     value: object
         JSON-compatible recorded observation.
 
+    Returns
+    -------
+    str
+        JSON text with sorted keys.
+
     """
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -68,6 +74,16 @@ def _mapped(value: str, identities: dict[str, str]) -> str:
         Recorded identity.
     identities: dict[str, str]
         Known identities mapped into the reference namespace.
+
+    Returns
+    -------
+    str
+        Corresponding identity.
+
+    Raises
+    ------
+    ValueError
+        If the identity is not in the map.
 
     """
     if value not in identities:
@@ -87,6 +103,11 @@ def _memory_record(record: dict, turns: dict[str, str],
         Turn identity map into the reference namespace.
     conversations: dict[str, str]
         Conversation identity map into the reference namespace.
+
+    Returns
+    -------
+    dict
+        Mapped turn, role, and origins in a stable order.
 
     """
     origins = [{"conversation_id": _mapped(o["conversation_id"],
@@ -114,6 +135,18 @@ def _context_payload(event: TraceEvent, op: TimelineOperation,
         Map into the reference turn namespace.
     conversations: dict[str, str]
         Map into the reference conversation namespace.
+
+    Returns
+    -------
+    dict
+        Mapped ``identity`` of what was selected, and what the event tells
+        besides: scores, fingerprints, priorities or the kind of lookup.
+
+    Raises
+    ------
+    ValueError
+        If the history cannot be bounded to its question, if a selection is
+        outside of it, or if an inventory or an identity is missing.
 
     """
     data = event.details
@@ -158,6 +191,30 @@ def _context_payload(event: TraceEvent, op: TimelineOperation,
             "enabled": data.get("enabled")}
 
 
+def reference_names(conversations: dict[str, str],
+                    turns: dict[str, str]) -> tuple:
+    """Name the turns and chats of both sides as the original does.
+
+    Parameters
+    ----------
+    conversations: dict[str, str]
+        Original-to-replay conversation map.
+    turns: dict[str, str]
+        Original-to-replay turn map.
+
+    Returns
+    -------
+    tuple[tuple[dict, dict], tuple[dict, dict]]
+        For the original and for the replay, the map of its turns and that of
+        its conversations to the names in the original.
+
+    """
+    return (({name: name for name in turns},
+             {name: name for name in conversations}),
+            ({new: old for old, new in turns.items()},
+             {new: old for old, new in conversations.items()}))
+
+
 def context_comparison(original: TimelineOperation,
                        replayed: TimelineOperation, catalogs: tuple,
                        maps: tuple) -> list[dict]:
@@ -182,23 +239,20 @@ def context_comparison(original: TimelineOperation,
         selections are distinct from unavailable observations.
 
     """
-    conversations, turns = maps
-    namespaces = (({k: k for k in turns}, {k: k for k in conversations}),
-                  ({v: k for k, v in turns.items()},
-                   {v: k for k, v in conversations.items()}))
+    namespaces = reference_names(*maps)
     rows = []
     for kind in _CONTEXT:
-        events = (original.matching(kind), replayed.matching(kind))
-        for i in range(max(map(len, events))):
-            row = {"event_type": kind, "occurrence": i + 1, "issues": []}
-            for side, group, op, catalog, namespace in zip(
+        pairs = zip_longest(original.matching(kind), replayed.matching(kind))
+        for occurrence, events in enumerate(pairs, 1):
+            row = {"event_type": kind, "occurrence": occurrence, "issues": []}
+            for side, event, op, catalog, namespace in zip(
                     ("original", "replayed"), events, (original, replayed),
                     catalogs, namespaces, strict=True):
                 row[side] = None
-                if i < len(group):
+                if event is not None:
                     try:
                         row[side] = _context_payload(
-                            group[i], op, catalog, *namespace)
+                            event, op, catalog, *namespace)
                     except (KeyError, TypeError, ValueError,
                             AttributeError) as error:
                         row["issues"].append(f"{side}: {error}")
@@ -240,6 +294,16 @@ def _header(record: dict, line: str, turns: dict[str, str],
     local_turn: str
         Expected prompt-local label for the selected turn UUID.
 
+    Returns
+    -------
+    str
+        Label and mapped identity of the message, in place of the line.
+
+    Raises
+    ------
+    ValueError
+        If the line is no memory header, or names another message.
+
     """
     match = _HEADER.fullmatch(line)
     if not match:
@@ -260,7 +324,7 @@ def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
 
     Parameters
     ----------
-    event: TraceEvent or None
+    event: TraceEvent | None
         LLM input event, or unavailable.
     op: TimelineOperation
         Enclosing operation with selected memory observations.
@@ -271,7 +335,7 @@ def structured_prompt(event: TraceEvent | None, op: TimelineOperation,
 
     Returns
     -------
-    dict or None
+    dict | None
         Exact and normalized JSON strings, plus changed header count. Only
         the final user message's explicitly recorded memory block is eligible.
         Unknown or ambiguous blocks yield unavailable normalization.
@@ -332,6 +396,12 @@ def _functional_tool(value: object) -> tuple[object, dict]:
     value: object
         Raw saved tool summary or absent value.
 
+    Returns
+    -------
+    tuple[object, dict]
+        The summary without its times, and the times by name. A value that is
+        no summary comes back as it is.
+
     """
     if not isinstance(value, dict):
         return value, {}
@@ -359,8 +429,15 @@ def _completion(tool: object, completion: object, *,
         Saved completion metadata, if recorded.
     execution_count: int | None, optional
         Number of recorded tool starts. None means execution is unknown.
+        Defaults to None.
     finish_reason: object, optional
-        Saved final model termination reason, if recorded.
+        Saved final model termination reason, if recorded. Defaults to None.
+
+    Returns
+    -------
+    dict
+        ``status`` (``complete``, ``incomplete``, ``unknown`` or
+        ``not_applicable``) and the recorded fields that it follows from.
 
     """
     a = tool if isinstance(tool, dict) else {}
@@ -404,9 +481,15 @@ def tool_comparison(tool: dict, completion: dict, *,
     completion: dict
         Original and replayed saved completion metadata.
     executions: dict | None, optional
-        Recorded tool-start counts by side.
+        Recorded tool-start counts by side. Defaults to None.
     finish_reasons: dict | None, optional
-        Saved termination reasons by side.
+        Saved termination reasons by side. Defaults to None.
+
+    Returns
+    -------
+    dict
+        Results without times (``functional``) and whether they are equal, the
+        times, the outcome of each side, and the ``transition`` between them.
 
     """
     functional, timings, outcomes = {}, {}, {}
@@ -464,7 +547,7 @@ def independent_questions(recording: Recording,
                      if isinstance(e.details.get("conversation_turn_uuid"),
                                    str))
     operations = {event.sequence: op for op in report.operations
-                  if op.kind == "ask" for event in op.matching(
+                  if op.kind in QUESTION_KINDS for event in op.matching(
                       "gui.question.saved")}
     rows = []
     for event in events:

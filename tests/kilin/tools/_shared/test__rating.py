@@ -1,7 +1,7 @@
 """Test deterministic suitability ratings without models or network.
 
-Verify that verdicts dominate lexical overlap, confirmed evidence
-changes ratings, and invalid or unsupported judgements get no stars.
+Check the bands of the verdicts, the effect of quotes and passages, and
+the stars that are printed.
 
 """
 
@@ -14,49 +14,94 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
-from kilin.tools._shared.claims import Claim, Support, Verdict
-from kilin.tools._shared.sentences import Sentence
 from kilin.tools._shared._rating import (
     SuitabilityRating,
     citation_suitability,
+    quote_check,
     suitability_stars,
+    unconfirmed,
 )
-from kilin.tools.suggest_reference.tool import chat_answer
+from kilin.tools._shared.claims import Claim, Verdict
+from kilin.tools._shared.sentences import Sentence
+from tests.kilin.tools._shared._rating_support import (
+    PASSAGE,
+    QUOTE,
+    RatingFixture,
+)
 from tests.kilin.tools._shared._support import chunk
 
-STATEMENT = "Anomalous diffusion occurs frequently in living cells."
-QUOTE = "Anomalous diffusion is frequently observed in living cells."
-PASSAGE = chunk("a", QUOTE, path="cited.md")
 
-
-class TestSuitabilityRating(unittest.TestCase):
+class TestSuitabilityRating(RatingFixture):
     """Verdict-first, quote-aware and ordinal star scoring."""
-
-    def _support(
-        self, verdict: str, *, quote: bool = True,
-        passages: bool = True, statement: str = STATEMENT,
-    ) -> Support:
-        return Support(
-            statement=statement,
-            cited=Path("cited.md"),
-            verdict=verdict,
-            quote=QUOTE if quote else "",
-            quote_chunk=PASSAGE if quote else None,
-            comment="",
-            passages=(PASSAGE,) if passages else (),
-        )
 
     def test_supported_and_confirmed_earns_five_stars(self) -> None:
         result = citation_suitability(self._support("supported"))
         self.assertEqual(result.stars, 5)
         self.assertGreaterEqual(result.score, 85)
 
-    def test_unconfirmed_support_is_capped_below_five(self) -> None:
+    def test_unchecked_quote_is_capped_below_five(self) -> None:
+        # A result built without a quotation check is rated from passage
+        # overlap, below the band's top. A checked quote that was not found
+        # gives no rating at all (tested below).
         result = citation_suitability(
             self._support("supported", quote=False)
         )
         self.assertEqual(result.stars, 4.5)
         self.assertLess(result.score, 85)
+
+    def test_support_without_a_found_quote_is_unrated(self) -> None:
+        # The verdict rests on the model alone.
+        for verdict in ("supported", "partly supported", "background"):
+            for status in ("missing", "rejected"):
+                with self.subTest(verdict=verdict, status=status):
+                    self.assertIsNone(citation_suitability(self._support(
+                        verdict, quote=False, evidence_status=status,
+                    )))
+
+    def test_found_and_close_quotes_are_rated_alike(self) -> None:
+        for verdict, stars in (
+            ("supported", 5), ("partly supported", 3.5), ("background", 2),
+        ):
+            for status in ("exact", "approximate"):
+                with self.subTest(verdict=verdict, status=status):
+                    rating = citation_suitability(self._support(
+                        verdict, evidence_status=status,
+                    ))
+                    self.assertEqual(rating.stars, stars)
+
+    def test_only_support_without_a_found_quote_is_to_check(self) -> None:
+        for verdict, status, expected in (
+            ("supported", "rejected", True),
+            ("supported", "missing", True),
+            ("supported", "short", True),
+            ("partly supported", "rejected", True),
+            ("partly supported", "missing", True),
+            # Background may rest on a described method, without a quote.
+            ("background", "missing", False),
+            ("background", "rejected", False),
+            ("supported", "exact", False),
+            ("supported", "approximate", False),
+            ("supported", "not checked", False),
+            ("not supported", "not required", False),
+            # A failed generation stays failed, not support to check.
+            ("failed", "missing", False),
+            ("unclear", "not required", False),
+        ):
+            with self.subTest(verdict=verdict, status=status):
+                self.assertIs(unconfirmed(self._support(
+                    verdict, quote=False, evidence_status=status,
+                )), expected)
+
+    def test_quote_check_words(self) -> None:
+        for status, words in (
+            ("exact", "quote found"), ("approximate", "quote close"),
+            ("rejected", "quote not found"), ("short", "quote too short"),
+            ("missing", "no quote"), ("not required", ""), ("not checked", ""),
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(quote_check(self._support(
+                    "supported", evidence_status=status,
+                )), words)
 
     def test_partial_and_background_have_separate_bands(self) -> None:
         partial = citation_suitability(self._support("partly supported"))
@@ -113,23 +158,6 @@ class TestSuitabilityRating(unittest.TestCase):
             "supported", statement="Mitochondrial fission causes epilepsy."
         ))
         self.assertEqual(result.stars, 4.5)
-
-    def test_tied_verdicts_are_ordered_by_suitability(self) -> None:
-        weaker = self._support(
-            "supported", statement="Mitochondrial fission causes epilepsy."
-        )
-        stronger = self._support("supported")
-        weaker = Support(
-            statement=weaker.statement, cited=Path("weak.md"),
-            verdict=weaker.verdict, quote=weaker.quote,
-            quote_chunk=weaker.quote_chunk, comment="",
-            passages=weaker.passages,
-        )
-        answer, evidence = chat_answer(
-            STATEMENT, [weaker, stronger]
-        )
-        self.assertLess(answer.index("cited.md"), answer.index("weak.md"))
-        self.assertEqual(len(evidence), 2)
 
     def test_formatter_prints_raw_score_not_star_fraction(self) -> None:
         for score, stars, expected in (

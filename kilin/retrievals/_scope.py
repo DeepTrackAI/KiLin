@@ -15,6 +15,7 @@ Module Structure
 ----------------
 - ``rank_members``: interpret the resolved operation's ranking membership.
 - ``scoped_indexes``: project physical chunks, vectors and code graph.
+- ``scoped_graph``: project the code graph alone.
 
 Examples
 --------
@@ -45,7 +46,20 @@ __all__ = ["rank_members", "scoped_graph", "scoped_indexes"]
 
 @dataclass(frozen=True, slots=True)
 class _ScopedIndexes:
-    """Borrow the original physical index components for one operation."""
+    """Borrow the original physical index components for one operation.
+
+    Attributes
+    ----------
+    chunks: Sequence[Chunk]
+        Authorized chunks in the order of the index.
+    semantic: SemanticIndex
+        These chunks with their vectors.
+    lexical: LexicalIndex
+        These chunks with their term weights and the weights of the corpus.
+    code_graph: CodeGraph
+        Entities of authorized files and the relations between them.
+
+    """
 
     chunks: Sequence[Chunk]
     semantic: SemanticIndex

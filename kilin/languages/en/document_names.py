@@ -1,0 +1,181 @@
+"""Recognize in English how a message names a document.
+
+Key Features
+------------
+- Descriptions: "the 2017 paper", "the earlier framework".
+- Names of authors with a noun: "Smith's paper".
+- Names of linked files, such as a supplement.
+
+Module Structure
+----------------
+The comment above a constant tells what it is for. The code uses the names in
+``__all__``. Names with an underscore are parts of the patterns below them.
+
+Examples
+--------
+>>> from kilin.languages.en.document_names import DESCRIPTION
+>>> DESCRIPTION.search("What does the 2017 paper show?")["words"]
+'2017 '
+
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = [
+    "AFTER_NAME", "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
+    "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
+    "IGNORED", "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
+    "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
+    "NO_NAMES", "OLDEST", "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
+]
+
+# Nouns that end a description of one document.
+_NOUN: Final[str] = (
+    r"(?:paper|article|study|work|publication|preprint|manuscript|version"
+    r"|framework|software|toolbox|toolkit)"
+)
+# An article, preposition or verb after "this" or "that" makes it a
+# pronoun ("identify this as a synthetic study", "is that a study?"),
+# not a determiner.
+_NOT_NOMINAL: Final[str] = (
+    r"(?:a|an|the|as|is|was|are|were|be|to|for|with|from|by|into|than"
+    r"|like)"
+)
+# Another phrase begins with one of these: "the abstract of the paper" holds
+# no description, and "the methods of the Smith paper" that of "the Smith
+# paper".
+_NEXT_PHRASE: Final[str] = (
+    r"(?:a|an|the|this|that|these|those|my|our|your|his|her|its|their)"
+)
+# "the 2017 paper", "the earlier BRAPH framework", "this deep learning
+# article", "the Smith et al. paper": a determiner, up to four words, and a
+# document noun.
+DESCRIPTION: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:the|that|this)\s+(?!{_NOT_NOMINAL}(?![\w-]))"
+    rf"(?P<words>(?:(?!{_NEXT_PHRASE}\s)(?:[\w-]+|al\.|&)\s+){{1,4}}?)"
+    rf"{_NOUN}\b",
+    re.IGNORECASE,
+)
+# What stands in front of one of these does not name the paper: "the Results
+# of paper 2".
+JOINING: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:about|as|at|between|by|for|from|in|into|of|on|to|with)\s",
+    re.IGNORECASE,
+)
+# "the paper from 2017", "that study published in 2019"; not "which
+# paper from 2024", a search among the papers.
+YEAR_AFTER: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:the|that|this)\s+{_NOUN}\s+(?:from|of|in|published\s+in)\s+"
+    r"(?P<year>(?:19|20)\d\d)\b",
+    re.IGNORECASE,
+)
+# Words that order sources by year instead of describing one.
+OLDEST: Final[frozenset[str]] = frozenset(
+    {"earlier", "original", "first", "previous", "older", "old"}
+)
+# The same for the newest one.
+NEWEST: Final[frozenset[str]] = frozenset(
+    {"later", "newer", "latest", "new", "recent", "updated"}
+)
+# Words that describe no particular source.
+IGNORED: Final[frozenset[str]] = frozenset(
+    {"a", "an", "the", "of", "on", "in", "about", "for", "and", "same",
+     "other", "whole", "main", "entire", "one", "two", "both", "each",
+     "et", "al"}
+)
+
+# Words in front of a document noun that name nobody: "our paper", "in paper
+# 3". Written as a name, some of them are one: "the He paper".
+NO_NAMES: Final[frozenset[str]] = frozenset(
+    "a about all an and any as at be both by do each every for from he her "
+    "his if in into is it its me my no of on one or other our same she so "
+    "some than that the their these they this those to two up us was we were "
+    "what which with you your".split()
+)
+# In front of a document that need not exist: "write a short review article",
+# but not "a summary of review.docx".
+INDEFINITE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:an?|another|any|some)\s+"
+    r"(?:(?!(?:about|as|at|between|by|for|from|in|into|of|on|the|to|with)\b)"
+    r"[\w-]+\s+){0,2}$"
+)
+
+# Nouns that mark the word before them as an author ("smith paper").
+DOCUMENT_NOUNS: Final[str] = (
+    r"(?:paper|article|study|review|preprint|book|thesis|report|chapter|"
+    r"manuscript|work)s?(?![a-z])"
+)
+# Between the name and the noun: "Smith's paper", "the Smith et al. paper".
+POSSESSIVE: Final[str] = r"(?:'s|\u2019s)"
+# Behind the name of the first author.
+AND_OTHERS: Final[str] = r"\s+et\s+al\.?"
+# What else belongs to the name: "Smith (2020)", "Smith et al.'s paper".
+AFTER_NAME: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{AND_OTHERS})?(?:{POSSESSIVE})?(?:\s+\(?(?:19|20)\d\d\)?)?"
+    rf"(?:\s+{DOCUMENT_NOUNS})?"
+)
+# A space inside a sentence. A sentence also begins in a new line and behind
+# the mark of a list ("- ", "2) ").
+_INSIDE: Final[str] = (
+    r"(?<=[^\s.?!:#>*\u2022])(?<!^[-\u2013])(?<!\s\s[-\u2013])(?<!\d\))"
+    r"(?<!\b[A-Za-z]\))[^\S\n]+"
+)
+# The name of an author, if it begins with a capital letter: any such word
+# inside a sentence ("What does Smith say?") that is no label ("Figure 3",
+# "Study A") and no abbreviation ("DNA"), and one with others or a year
+# ("Smith et al.", "Smith (2020)").
+NAME: Final[re.Pattern[str]] = re.compile(
+    rf"(?:{_INSIDE}[\"'\u201c\u2018(]*"
+    r"(?![^\W\d_]+\s+(?:\d|[A-Z]\b)|[A-Z]+\b)"
+    r"|(?<![\w./-])(?=[^\W\d_]+(?:\s+et\s+al\b|,?\s+\(?(?:19|20)\d\d\b)))"
+    r"(?P<name>[^\W\d_]+)(?![\w/-]|\.+[\w/-])",
+    re.MULTILINE,
+)
+# Behind the name of a file: "the hinton paper" is ``hinton.pdf``.
+DOCUMENT_MARKERS: Final[str] = (
+    rf"(?:{DOCUMENT_NOUNS}|documents?(?![a-z]))"
+)
+# The same for a notebook.
+NOTEBOOK_MARKERS: Final[str] = r"notebooks?(?![a-z])"
+# The same for code: "the chat module" is ``chat.py``.
+CODE_MARKERS: Final[str] = r"(?:module|script)s?(?![a-z])"
+
+# Words that refer to the documents themselves, not to their content.
+DOCUMENT_WORDS: Final[frozenset[str]] = frozenset(
+    "the a an this that these those paper papers study studies document "
+    "documents file files article articles project source sources".split()
+)
+# Words that make a phrase the name of a linked file: "linked supplementary
+# evidence", "supporting information".
+LINKED_FILE_WORDS: Final[frozenset[str]] = frozenset(
+    "linked attached supplement supplements supplementary supplemental "
+    "supporting appendix appendices".split()
+)
+# What such a file has.
+LINKED_CONTENT_WORDS: Final[frozenset[str]] = frozenset(
+    "currently its their evidence information material materials data text "
+    "note notes".split()
+)
+
+# "the Smith paper", "the 2020 review", "smith20deep.pdf" style references
+# to one document, used when the model names none.
+DOCUMENT_PHRASE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:in|from|of|within|inside)\s+(the\s+(?:[\w.-]+\s+){1,4}?"
+    r"(?:paper|article|document|report|review|manuscript|thesis|book|"
+    r"chapter|tutorial|guide|file|readme|notebook|script))\b",
+    flags=re.I,
+)
+
+# In front of what is searched, which can look like a file name: "mentions of
+# notes.txt".
+MENTIONS_OF: Final[str] = (
+    r"\b(?:mentions?|occurrences?|instances?)\s+of\s+")
+
+# Words used in plain prose that introduce a code name ("the reply method").
+CODE_NOUNS: Final[tuple[str, ...]] = ("function", "method", "class")
+# The question is about tests, which are left out otherwise.
+TEST_WORDS: Final[frozenset[str]] = frozenset((
+    "test", "tests", "tested", "testing"))

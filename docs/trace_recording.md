@@ -158,8 +158,7 @@ exactly (including whitespace); `01_generated_answer` is the normalized
 reply with surrounding whitespace removed. Raw text means the available
 **decoded** output, not undecoded bytes or special tokens excluded by the
 native decoder. An empty decoded string is recorded as such, whereas absent
-decoded text produces no text artifact. Older traces containing only the
-normalized section do not establish the exact raw string.
+decoded text produces no text artifact.
 
 Both native adapters emit `llm.call.output.tokens` when a generated-token
 count is available. `01_output_token_ids` in its exact content preserves
@@ -178,7 +177,7 @@ If native generation raises after an existing stopping criterion exposed a
 sequence, the last available prefix is recorded with source
 `stopping_criteria_token_ids` and incomplete count coverage. No additional
 stopping criterion, inference, or tokenization is required to reconstruct
-missing observations. The existing `retokenized_decoded_text` fallback for
+missing observations. The `retokenized_decoded_text` fallback for
 returned custom-backend results is an estimate, not a native count.
 
 These guarantees apply to ordinary Python execution, including cooperative
@@ -198,14 +197,13 @@ requested template policy, not proof that a particular model complied.
 returned text (null when no result was prepared): recognized thinking content is nonempty (including
 unfinished template-opened thinking), or is absent. This is not a test of
 internal reasoning. Direct model turns record that observation when
-available; tool-written turns do not claim a single observation, and
-legacy turns may lack it. An intent override is recorded within these
-existing events and the turn's checkpoint.
+available; tool-written turns do not claim a single observation. An intent
+override is recorded within these events and the turn's checkpoint.
 
 Native sampling observations distinguish `requested_generation` (core values
 and sparse advanced overrides), `resolved_generation` (including model and
 backend defaults and the actual numeric token allowance), and `generation`
-(active managed controls and the existing language-suppression fields).
+(active managed controls and the language-suppression fields).
 `generation_provenance.sources` identifies the origin of each resolved value;
 `inherit_sampling` records the independent-call policy and
 `sampling_diagnostics` describes ignored or unavailable recommendations.
@@ -220,6 +218,48 @@ The `generation.settings.overrides.changed` event distinguishes newly explicit
 values or conversation origins even when the effective value has not changed.
 These observations describe KíLín's managed native controls, not every internal
 backend option or numerical operation.
+
+`turn.seed.resolved` records the
+[seed of the turn](model_management.md#seeds-of-projects-and-turns) once, after
+routing: `seed`, `source` (`set`, `model`, `calculated` or `random`),
+`chat_number` (0 for a chat without one) and `turn_number`. The saved turn
+repeats it in its parameters as `seed`, together with `sampled_calls` and, for
+an answer written by a tool, `random_choices`. In a
+sampled call, `generation.seed` is the seed of that call and the source of
+`seed` in `generation_provenance.sources` is `turn`, or `project_override` if
+the turn started from the seed that is set for the model. `gui.question.saved`
+contains the seed as well, so that a replay can hand it over.
+
+A question [about the chat](answering_pipeline.md#questions-about-the-chat) adds
+`turn.about_chat.recognized` before the routing: `kind`, `where` and `formatted` tell what
+was recognized, `topic` what it is about, `answered` whether the saved turns could answer
+it, and `references` how many of them the answer shows. If they answer it,
+`intent.classification.decided` has the intent `about_the_chat` and a `shortcut` such as
+`about_chat:topic`, and there is no routing, retrieval or generation. `turn.started` has
+`from_documents` if the documents were asked for instead.
+
+A message with something [to remember](answering_pipeline.md#what-is-remembered) adds
+`turn.to_remember.recognized` before the routing: how many `entries` it has, how many of
+them for the `project`, whether it also `asks` for something, and whether they were
+`refused` because the chat has too many. If it asks for nothing else,
+`intent.classification.decided` has the intent `remembering` and the `shortcut`
+`to_remember`, and there is no routing, retrieval or generation. After the turn was saved,
+`turn.to_remember.saved` has the `remembered_revision`, or `turn.to_remember.failed` the
+error.
+
+A [regenerated answer](answering_pipeline.md#regenerating-the-last-answer) adds:
+
+| Event | When and what |
+| --- | --- |
+| `turn.regeneration.refused` | Nothing was asked: `reason` is `no_answer`, `not_last` or `same_answer` |
+| `turn.regeneration.started` | After routing: `replaced_turn_uuid` and `replaced_turn_number`, both seeds (`replaced_seed`, `seed`), whether chance or the user had a part in the earlier answer (`random`, `asked_user`), and `changed_settings` with the value before and after |
+| `turn.regeneration.completed` | After the new turn was saved: both turn identities, the `question_marks` that were copied, and the `feedback_revision` after that |
+| `turn.regeneration.marks_failed` | The answer was saved, but the marks of the question could not be copied |
+
+`turn.started` has `replaces_turn_uuid`, which is null for an ordinary question.
+A stopped or failed attempt ends with `turn.failed`, as for any question, and
+without `turn.regeneration.completed`. The saved parameters of every turn tell
+with `asked_user` whether a plan or a choice was shown to the user.
 
 Completed-turn parameters also include a core-formatted `model_summary`
 with the active chat model ID, recorded temperature, thinking request
@@ -237,13 +277,80 @@ whether it completed or failed. Saving tool
 settings records `project.tool_settings.saved` with the tool and its changed
 values.
 
+Tools that explicitly compose behavioral instructions record
+`tool.instructions.prepared`, with boolean `project` and `intent`
+inclusion flags and `added_characters` (the extra system-prompt length,
+including separators and the task boundary). The event describes prompt
+preparation, not necessarily a completed call: a tool-owned size limit can
+reject the prompt afterwards, or an existing retry can reuse it. Operational
+calls do not emit this event. Both this event and direct-answer
+`generation.input.prepared` include `conditional_prompts` (active names
+in registry order), `conditional_source_count` (distinct citable physical
+sources, or null for a tool call without conditional opt-in), and
+`conditional_incomplete_coverage`. These fields contain no instruction
+text or source content.
+`generation.input.prepared.history_message_count` counts the actual
+restored user and assistant messages, excluding the system prompt and
+skipped incomplete turns. Its history instruction is present when
+full history or compact excerpts are supplied. `llm.call.input` has the
+actual token counts and the complete composed messages.
+Direct generation also records
+`conditional_answer_guidance` (active names only, in registry order).
+The editable wording is available from the project-type configuration and
+is not duplicated in this event.
+
+### Missing citations
+
+`answer.citations.added` lists the
+[citations added](answering_pipeline.md#missing-citations) to an answer that
+had none: for each one the `citation` number and the `match`, the share of the
+statement's distinctive words found in the passage. The event is not written
+if nothing was added; the turn parameter `added_citations` is then `0`, or
+absent if the answer was not compared.
+
+### Compact context
+
+The `generation.input.prepared` event of a direct answer contains a
+`compact_context` object. It describes the final prepared
+input, not an earlier candidate or proof that generation completed:
+
+| Field | Meaning |
+| --- | --- |
+| `enabled`, `max_tokens` | Effective configured flag and additional-token ceiling. |
+| `effective`, `turn_ids` | Whether the section was admitted and its original one-based turn positions (empty when absent). |
+| `reason` | Admission or omission reason. |
+| `estimated_tokens` | Estimate including incremental framing, zero when absent. |
+| `omitted_count` | Considered positions not rendered, including exclusions, duplicates and over-budget pairs; zero if selection was bypassed. |
+| `baseline_template_tokens`, `candidate_template_tokens` | Measured complete-template counts, or null when unavailable/not attempted. |
+| `actual_added_tokens` | Measured candidate minus baseline when admitted; zero when omitted. |
+
+The reasons are `accepted`, `disabled`, `zero_budget`, `history_none`,
+`output_only`, `historical_lookup`, `no_candidates`, `no_eligible_turns`,
+`budget_exhausted`, `preflight_unavailable`, `actual_budget_exceeded`,
+`baseline_output_no_room`, `context_no_room`, and
+`auto_output_allowance`. The latter means extra input would shorten the
+longest possible answer under Auto. For example, with `enabled: true`,
+`max_tokens: 512`, baseline 900 and candidate 1040 template tokens,
+`accepted` records 140 actual added tokens and the selected turn positions.
+If Auto instead rejects the candidate, the measured counts may be the same,
+but `effective` is false, `turn_ids` empty and `actual_added_tokens` zero.
+
+Compare the prepared event with the corresponding direct answer's
+`llm.call.input` event: inspect `details.input_token_count` and the
+structured messages in `exact_content`. An accepted candidate's token
+count should match this input; an omitted candidate submits the baseline
+instead. No tool or operational call receives this
+compact-context metadata, and it contains no excerpt text, UUIDs or summary
+provenance. The excerpts themselves are in the model input of the same trace,
+which is private project data and must not be shared without review.
+
 ### Project-type metadata
 
 The [identifier schema](configuration.md#canonical-identifiers-and-schemas)
 distinguishes profile `type_id` from qualified `project_type_id` in turn and
 intent metadata. An empty source collection reports
 `index.empty` and index status `empty` without fabricating passages or
-saving a retrieval bundle. Source-entity `kind` metadata is unchanged.
+saving a retrieval bundle.
 
 ## Persistence and write failures
 
@@ -269,14 +376,41 @@ change from an obsolete snapshot. These are single-file guarantees, not
 transactions across metadata, model state, or multiple files; no power-loss
 durability is claimed.
 
+## When a conversation trace is written
+
+The file of a conversation is always written as a whole. Outside of a question, each
+event writes it at once; only progress and answer activities wait half a second. A
+question records about fifty events, and the file of a long chat has many megabytes.
+While a question is answered, the file is therefore written only:
+
+| When | So that |
+| --- | --- |
+| With the first event | The question is in the file from the start |
+| Before each call of a language model (`llm.call.started`) | The complete prompt is in the file if the process ends in the model |
+| Before a model is loaded (`model.chat.load.started`, `model.embedding.load.started`) | The file names the model if the computer has no room for it |
+| With saved conversation state | A saved answer never waits |
+| At a failure (status `failed`, or a name that ends with `.failed` or `.error`) | The error is in the file |
+| With the next event, two seconds after the last write | The file follows a long answer |
+| When the question ends, also if it failed or was stopped | No event is missing afterwards |
+
+Every event is recorded, in the same order and with its own time; only the time of
+writing changes. If the process ends during a question, but not in a model, its last
+events are missing, at most those of two seconds. The saved conversation is not
+affected.
+
+`TraceLogger.question()` marks a question. `RAGSession.ask()` opens one, and the app
+opens another around it, so that the events of its request are included: the outermost
+one decides. If the last write fails, the `failure_policy` applies. If the question
+failed too, its own error stays and gets a note about the write.
+
 ## Project trace publication
 
 The shared project trace (`project.json`) retains every recorded event and
 its original sequence, identity, timing, payload, and span relationships.
-Each rewrite reads and writes the full workspace history (issue 223).
-The logger accumulates events in memory and publishes its complete current
-run at checkpoints, preserving the sessions of other writers. The write
-policy changes publication frequency, not the trace format or event coverage.
+Each rewrite reads and writes the full workspace history. The logger
+therefore accumulates events in memory and publishes its complete current
+run at checkpoints, preserving the sessions of other writers. Every event is
+recorded; only the time of its publication depends on this policy.
 
 The project logger publishes immediately at lifecycle checkpoints
 (`trace.started`, `session.ready`, `indexing.completed`, `session.closed`,
@@ -284,7 +418,7 @@ The project logger publishes immediately at lifecycle checkpoints
 (`workspace.prepare.completed`, `workspace.sync.completed`),
 `project.source_cards.regenerate.completed`, `project.llm_settings.changed`,
 project-scoped `gui.*` events, and failed events. Configuration and source
-snapshot references still publish immediately under the project lease.
+snapshots publish immediately as well, under the project lease.
 Explicit flushes also publish pending events: after the core saves project
 configuration (including unchanged settings), after the final initialization
 progress event, and at core and engine question boundaries. Normal close
@@ -415,7 +549,6 @@ python -m pytest -q \
 The project targets Python 3.12; run these tests under that interpreter and
 verify the OS-specific file-lock behavior on supported platforms.
 
-
 ### Project renaming
 
 A successful GUI project rename records `gui.project.rename.requested` in
@@ -455,11 +588,15 @@ visibility guarantees.
 
 The model output event may carry a `repetition` record with detector policy,
 phase, availability, generated-token observations, window counts and density.
+The policy gives the evidence of both phases: `patterns` and `density` while
+thinking, `answer_patterns` and `answer_density` elsewhere.
 A finish reason of `repetition` denotes an incomplete generation. Saved
 ordinary answers retain the corresponding `generation_repetition` metadata;
 individual tool-call observations remain in the full execution trace.
 Resolved detection flags are distinct from native sampling penalties. The
 observations refer to the recorded call, not the current model preferences.
+In a tool's own call, where answer detection is off by default, the input
+event gives `side_call_policy` as the origin of that setting.
 
 ## Related
 

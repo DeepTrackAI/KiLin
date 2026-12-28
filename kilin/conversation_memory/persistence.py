@@ -19,6 +19,10 @@ Key Features
 Module Structure
 ----------------
 
+- ``memory_index_path``
+
+    Location of the index in a workspace.
+
 - ``read_memory_index``
 
     Read a validated index payload, or return None if absent or corrupt.
@@ -43,6 +47,7 @@ from pathlib import Path
 from typing import Final
 
 from kilin.atomic_writes import atomic_write_text
+from kilin._paths import is_linked, linked_folder_message
 from kilin.conversation_ownership import conversation_write_ownership
 
 __all__ = [
@@ -91,9 +96,9 @@ def _checked_path(path: Path) -> None:
     """
 
     directory = path.parent
-    if directory.is_symlink() or (
-        directory.exists() and not directory.is_dir()
-    ):
+    if is_linked(directory):
+        raise ValueError(linked_folder_message(directory))
+    if directory.exists() and not directory.is_dir():
         raise ValueError("The project indexes directory is invalid.")
     if path.is_symlink():
         raise ValueError("The conversation memory index cannot be a link.")
@@ -138,7 +143,10 @@ def read_memory_index(path: Path) -> dict[str, object] | None:
     Raises
     ------
     ValueError
-        If the filesystem path violates ownership constraints.
+        If the index or its folder is a link, or the folder is not a
+        directory.
+    OSError
+        If the file cannot be read.
 
     """
 
@@ -148,10 +156,7 @@ def read_memory_index(path: Path) -> dict[str, object] | None:
     if not path.is_file() or path.stat().st_size > _MAX_BYTES:
         return None
     try:
-        content = path.read_bytes()
-        if len(content) > _MAX_BYTES:
-            return None
-        loaded = json.loads(content)
+        loaded = json.loads(path.read_bytes())
         if not isinstance(loaded, dict):
             return None
         expected = loaded.pop("checksum", None)
@@ -184,6 +189,8 @@ def write_memory_index(path: Path, data: dict[str, object]) -> None:
     ------
     ValueError
         If the target is a link, the payload is invalid, or too large.
+    ConversationLockedError
+        If another writer owns the index file.
     OSError
         If directory creation or atomic persistence fails.
 

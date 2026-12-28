@@ -49,7 +49,7 @@ class TestLocalTraceInspection(unittest.TestCase):
                                                        text=True),
         })
         logger.close()
-        relative = logger.readable_path.relative_to(self.root).as_posix()
+        relative = logger.output_path.relative_to(self.root).as_posix()
         event = next(event for event in read_recording(self.root).events
                      if event.path == relative
                      and event.event_type == "llm.call.input")
@@ -178,7 +178,7 @@ class TestLocalTraceInspection(unittest.TestCase):
             "raw_text_artifact": logger.artifact("raw", raw, text=True),
         })
         logger.close()
-        relative = logger.readable_path.relative_to(self.root).as_posix()
+        relative = logger.output_path.relative_to(self.root).as_posix()
         event = next(event for event in read_recording(self.root).events
                      if event.path == relative
                      and event.event_type == "llm.call.output")

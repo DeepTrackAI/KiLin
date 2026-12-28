@@ -1,21 +1,37 @@
 """Split indexed text into distinct sentences with source positions.
 
-Algorithms shared by registered tools belong here rather than in
-another executable tool. The module has no GUI dependency.
+Indexed passages overlap, and those of a PDF stop at the end of its pages, so
+the text of a sentence can stand in two passages or be cut by a page number, a
+running head or a figure caption. This module puts such sentences together
+and gives each one the passage and the line where it starts.
 
 Key Features
 ------------
 
-- **Source-aware sentence splitting**
+- **Each sentence once**
 
-    Deterministic operations reusable by multiple tool packages.
+    A sentence that two passages share is taken from the first of them.
+
+- **Joined only on evidence**
+
+    Passages of a PDF are joined when their pages and lines follow each
+    other; a caption or footer in between is not part of the sentence.
+
+- **Rows of tables**
+
+    Each row of a table is a sentence of its own, with the header of its
+    columns. No sentence goes on across a table.
 
 Module Structure
 ----------------
 
-- ``Sentence and split_sentences``
+- ``Sentence``
 
-    Public operations shared within the tools package.
+    A sentence with its passage and line.
+
+- ``split_sentences``
+
+    Split passages into sentences.
 
 Examples
 --------
@@ -34,19 +50,17 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
+from kilin.languages import DOCUMENTS
+from kilin.sources._tables import TextTable, find_tables
 
-# Abbreviations that end with a period but not a sentence ("see Ref. 50",
-# "in Fig. 3", "Eq. 2", "Smith et al. (2020)", "p. 4"): no split after
-# them.
-_ABBREVIATIONS: Final[tuple[str, ...]] = (
-    "Ref", "ref", "Refs", "refs", "Fig", "fig", "Figs", "figs", "Eq", "eq",
-    "Eqs", "eqs", "Sec", "Secs", "No", "Nos", "Tab", "Vol", "ca", "cf",
-    "vs", "approx", "al", "p", "pp", r"e\.g", r"i\.e",
-)
+_COMMON: Final = DOCUMENTS.common_words
+_WORDS: Final = DOCUMENTS.papers
+
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?<=[.!?])"
-    + "".join(rf"(?<!\b{word}\.)" for word in _ABBREVIATIONS)
+    + "".join(rf"(?<!\b{word}\.)" for word in _COMMON.ABBREVIATIONS)
     + r"\s+(?=[A-Z0-9\"'(\[])|\n\s*\n"
 )
 _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")
@@ -55,11 +69,6 @@ _FRAGMENT: Final[re.Pattern[str]] = re.compile(r"^\s*[a-z]")
 # ("45,46 in cells", "61 in plants").
 _CONTINUES: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\s+)?[a-z]"
-)
-# A page number printed alone between the halves of a sentence that runs
-# onto the next page ("13", "Page 13").
-_PAGE_NUMBER: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:page\s*)?\d{1,4}\s*$", re.I
 )
 # Recognizable footer lines, not arbitrary URLs, DOI links or table
 # cells. Running headers and repeated footers are handled separately.
@@ -77,23 +86,19 @@ _STANDALONE_LINK: Final[re.Pattern[str]] = re.compile(
 _RUNNING_REPEATS: Final[int] = 3
 # Most words of a running head or footer.
 _RUNNING_WORDS: Final[int] = 15
-# A figure or table caption printed at the top of a page, between the
-# halves of a sentence that runs onto it ("Fig. 2. Standard ...",
-# "Figure 3:", "Table 1.", "Supplementary Fig. S2 |").
-_CAPTION: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Table|Scheme|Box)\.?\s*"
-    r"[A-Z]?\d+[a-z]?\s*[.:|]"
-)
 # A paragraph of a passage: text up to a blank line.
 _PARAGRAPH: Final[re.Pattern[str]] = re.compile(
     r"\S.*?(?=\n\s*\n|\Z)", re.S
 )
-# PDF extraction uses one-based page labels and page-local line ranges.
-_PDF_PAGE: Final[re.Pattern[str]] = re.compile(r"Page ([1-9]\d*)")
 _NONSPACE: Final[re.Pattern[str]] = re.compile(r"\S")
 # A passage that ends a sentence: its last piece ends with ".", "!" or "?",
 # possibly followed by closing quotes or brackets.
 _ENDED: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'”’)\]]*\s*$")
+# What stands for a table while its passage is divided: a paragraph that ends
+# like a sentence, so that nothing before the table goes on behind it.
+_TABLE: Final[str] = "\n\n\0.\n\n"
+# A row that only has its first cell, such as the heading of a group.
+_ONE_CELL: Final[re.Pattern[str]] = re.compile(r"[^|]+[|\s]*")
 
 __all__ = [
     "Sentence",
@@ -112,7 +117,8 @@ class Sentence:
     line: int
         Its first line in the file.
     text: str
-        The sentence, with whitespace joined.
+        The sentence, with whitespace joined. For a row of a table, its cells
+        with " | " between them.
     chunk: Chunk
         The original passage where the sentence starts, for citations.
     source_offset: int | None, optional
@@ -122,6 +128,9 @@ class Sentence:
         Original passages contributing text after the starting passage.
         Defaults to an empty tuple. Positional metadata does not change
         sentence identity (including citation-scan dictionary keys).
+    header: str | None, optional
+        For a row of a table, the header of its columns; empty for the header
+        itself. Defaults to None, for a sentence of ordinary text.
 
     """
 
@@ -133,6 +142,7 @@ class Sentence:
     continuation_chunks: tuple[Chunk, ...] = field(
         default=(), compare=False, repr=False,
     )
+    header: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +174,6 @@ def split_sentences(
         Passages in physical file, page and line order when joining is
         enabled. Ranked or independently selected passages must disable
         joining.
-
     min_words: int, optional
         Minimum number of words. Defaults to ``4``.
     join_across_chunks: bool, optional
@@ -188,6 +197,9 @@ def split_sentences(
         page provenance and a recognizable continuation; retain the
         caption separately, even when it occupies one or more chunks.
         Missing or inconsistent PDF coordinates do not authorize a join.
+        Each row of a table is a sentence, also a short one, except the
+        heading of a group with fewer than ``min_words`` words. A row that
+        two passages repeat with the same header is kept once.
 
     """
 
@@ -242,6 +254,7 @@ def split_sentences(
             # Keep its physical position for checking the next passage.
             last_chunk = chunk
             continue
+        text, tables = _without_tables(text)
         pieces = _pieces(text, lines)
         if adjacent and unfinished is not None:
             while pieces and _furniture(pieces[0][1], lines, blank=True):
@@ -298,12 +311,18 @@ def split_sentences(
         last_body_chunk = chunk
         unfinished = carried
 
+        ends_with_table = False
         for index, (offset, piece) in enumerate(pieces):
+            if offset in tables:
+                _add_rows(sentences, seen, chunk, tables[offset], min_words)
+                ends_with_table = True
+                continue
             value = " ".join(piece.split())
             last = index == len(pieces) - 1
             open_end = last and bool(value) and not _ENDED.search(piece)
             if not value:
                 continue
+            ends_with_table = False
             sentence = _located_sentence(chunk, text, offset, value)
             if len(value.split()) < min_words:
                 if open_end:
@@ -331,9 +350,74 @@ def split_sentences(
             if open_end:
                 unfinished = _Unfinished(sentence, len(sentences))
             sentences.append(sentence)
+        if ends_with_table:
+            # The next passage does not begin inside of a sentence.
+            last_chunk = None
 
     publish_captions()
     return sentences
+
+
+def _without_tables(text: str) -> tuple[str, dict[int, TextTable]]:
+    """Put one mark in the place of each table of a passage.
+
+    Parameters
+    ----------
+    text: str
+        The passage's text.
+
+    Returns
+    -------
+    tuple[str, dict[int, TextTable]]
+        The text, as long as before, and the tables by the offset of their
+        mark.
+
+    """
+
+    tables = {}
+    for table in find_tables(text):
+        mark = _TABLE.ljust(table.end - table.start)
+        text = f"{text[:table.start]}{mark}{text[table.end:]}"
+        tables[table.start + mark.index("\0")] = table
+    return text, tables
+
+
+def _add_rows(
+    sentences: list[Sentence], seen: set[tuple[Path, str]], chunk: Chunk,
+    table: TextTable, min_words: int,
+) -> None:
+    """Add the rows of a table that are not there yet.
+
+    Parameters
+    ----------
+    sentences: list[Sentence]
+        Sentences so far; the rows are added at the end.
+    seen: set[tuple[pathlib.Path, str]]
+        Sentences already taken, by file and case-folded text. A row counts
+        with its header.
+    chunk: Chunk
+        The passage with the table.
+    table: TextTable
+        The table, or the part of it in this passage.
+    min_words: int
+        Minimum number of words in a row with only one cell.
+
+    """
+
+    for row in table.rows:
+        text = " ".join(row.text.split())
+        words = text.replace("|", " ").split()
+        key = (chunk.path, f"{row.header}\n{text}".casefold())
+        if key in seen or (
+            len(words) < min_words and _ONE_CELL.fullmatch(text)
+        ):
+            continue
+        seen.add(key)
+        line = chunk.start_line + chunk.text.count("\n", 0, row.start)
+        sentences.append(Sentence(
+            chunk.path, line, text, chunk, source_offset=row.start,
+            header=" ".join(row.header.split()),
+        ))
 
 
 def _pieces(text: str, running: set[str]) -> list[tuple[int, str]]:
@@ -423,10 +507,9 @@ def _pdf_page(chunk: Chunk | None) -> int | None:
 
     """
 
-    if chunk is None or chunk.kind != "pdf_page" or not chunk.section:
+    if chunk is None or chunk.kind != "pdf_page":
         return None
-    match = _PDF_PAGE.fullmatch(chunk.section)
-    return int(match.group(1)) if match else None
+    return _page_number(chunk)
 
 
 def _next_pdf_page(left: Chunk | None, right: Chunk) -> bool:
@@ -509,8 +592,8 @@ def _adjacent(left: Chunk | None, right: Chunk) -> bool:
     -------
     bool
         Same file, and for PDF passages, verified consecutive pages or
-        forward, contiguous/overlapping ranges on the same page. Other
-        source formats retain their existing same-file behavior.
+        forward, contiguous/overlapping ranges on the same page. In other
+        source formats, passages of one file always follow each other.
 
     """
 
@@ -526,8 +609,8 @@ def _adjacent(left: Chunk | None, right: Chunk) -> bool:
     if _line_overlap(left, right) is not None:
         return True
     # The chunker may split one very long line by character count, with
-    # no character offsets in Chunk. Require an exact shared word range
-    # before allowing the legacy overlap reconstruction in that case.
+    # no character offsets in Chunk. Only an exact shared word range then
+    # shows that the second passage follows the first.
     if left.start_line == left.end_line == right.start_line == right.end_line:
         before, after = left.text.split(), right.text.split()
         return any(
@@ -584,7 +667,7 @@ def _caption_prefix(
         previous = chunk
 
     top = _page_top(text, running)
-    if top is None:
+    if top is None or find_tables(text[slice(*top)]):
         return None
     start, rest = top
     masks = {
@@ -655,7 +738,8 @@ def _page_top(text: str, running: set[str]) -> tuple[int, int] | None:
     ):
         index += 1
     first = index
-    while index < len(paragraphs) and _CAPTION.match(paragraphs[index][1]):
+    while (index < len(paragraphs)
+           and _WORDS.CAPTION.match(paragraphs[index][1])):
         index += 1
         while (
             index < len(paragraphs)
@@ -775,7 +859,7 @@ def _furniture(text: str, running: set[str], *, blank: bool = False) -> bool:
     if not lines:
         return blank
     return all(
-        _PAGE_NUMBER.fullmatch(line)
+        _WORDS.PAGE_NUMBER.fullmatch(line)
         or _FURNITURE.search(line)
         or _line_key(line) in running
         for line in lines

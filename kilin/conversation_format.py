@@ -18,7 +18,7 @@ Key Features
 
 - **Strict persisted structure**
 
-    Reject obsolete fields, conflicting sessions, and malformed state without
+    Reject unknown fields, conflicting sessions, and malformed state without
     modifying the input document.
 
 - **Explicit creation**
@@ -47,8 +47,8 @@ Module Structure
 
 - ``decode_conversation_json`` and ``read_conversation_json``
 
-    Reject duplicate keys before interpreting records. Diagnostic numbers
-    retain their existing representation; resumable values must be finite.
+    Reject duplicate keys before interpreting records. Diagnostics may contain
+    nonfinite numbers; resumable values must be finite.
 
 The names are internal to persistence and are not exported by ``kilin``.
 
@@ -70,6 +70,7 @@ import math
 import re
 from typing import Final
 
+from kilin._json import unique_keys
 from kilin._trace_project import TRACE_FORMAT_VERSION
 from kilin.answer_timeline import _timeline_from_data
 from kilin.sources._extraction import _passage_extraction
@@ -77,6 +78,7 @@ from kilin.conversation_memory.models import (
     require_saved_turn_ids,
     require_turn_uuid,
 )
+from kilin.regeneration import check_replacements
 
 __all__ = [
     "CONVERSATION_SESSION_KEY",
@@ -104,13 +106,16 @@ _METADATA_FIELDS: Final[frozenset[str]] = frozenset((
     "origin_checkpoint_id", "origin_turn_count", "created_at_utc",
     "updated_at_utc",
 ))
+# A chat that was saved before chats were numbered has no number.
+_NUMBER_FIELD: Final[str] = "number"
 _RESUME_FIELDS: Final[frozenset[str]] = frozenset(("system_prompt", "turns"))
 _CHECKPOINT_FIELDS: Final[frozenset[str]] = frozenset((
     "checkpoint_id", "parent_checkpoint_id", "conversation_sha256",
     "index_fingerprint", "turn_count",
 ))
 _STATE_FIELDS: Final[frozenset[str]] = (
-    _METADATA_FIELDS | _RESUME_FIELDS | {"checkpoint_id", "checkpoint"}
+    _METADATA_FIELDS | _RESUME_FIELDS
+    | {_NUMBER_FIELD, "checkpoint_id", "checkpoint"}
 )
 _TURN_FIELDS: Final[frozenset[str]] = frozenset((
     "conversation_turn_uuid", "timestamp", "question", "answer", "evidence",
@@ -179,22 +184,21 @@ def conversation_state(
     ------
     ValueError
         If the payload is malformed, declares an unsupported trace version,
-        contains obsolete conversation fields, reserves the session key for
-        another purpose, or has an ambiguous conversation category. Reading
-        never modifies the supplied payload.
+        reserves the session key for another purpose, or has an ambiguous
+        conversation category. Reading never modifies the supplied payload.
 
     Notes
     -----
-    Creation does not migrate obsolete records. Both modes reject invalid
-    envelopes before making any change. Unrelated trace sessions and top-level
-    metadata are retained. This construction helper does not validate complete
-    resumable state; persisted readers use ``validate_conversation_payload``
-    or ``read_conversation_json`` before interpreting it.
+    Both modes reject invalid envelopes before making any change. Unrelated
+    trace sessions and top-level metadata are retained. This construction
+    helper does not validate complete resumable state; persisted readers use
+    ``validate_conversation_payload`` or ``read_conversation_json`` before
+    interpreting it.
 
     """
 
     invalid = "The saved conversation is invalid."
-    if not isinstance(payload, dict) or "conversation" in payload:
+    if not isinstance(payload, dict):
         raise ValueError(invalid)
     # State-only conversation files may not yet have a trace header. A
     # declared trace version must be understood before any reader or writer
@@ -204,15 +208,8 @@ def conversation_state(
         or payload["trace_format_version"] != TRACE_FORMAT_VERSION
     ):
         raise ValueError(f"{invalid} Unsupported trace format version.")
-    trace = payload.get("trace")
-    if isinstance(trace, dict) and "sessions" in trace:
-        raise ValueError(invalid)
 
-    sessions = payload.get("sessions")
-    if sessions is None and "sessions" not in payload:
-        if not create:
-            raise ValueError(invalid)
-        sessions = {}
+    sessions = payload.get("sessions", {} if create else None)
     if not isinstance(sessions, dict):
         raise ValueError(invalid)
 
@@ -232,14 +229,9 @@ def conversation_state(
         if not create:
             raise ValueError(invalid)
         session = new_conversation_session()
-        state = session.get(CONVERSATION_RESUME_STATE_KEY)
-        if not isinstance(state, dict):
-            raise ValueError(invalid)
-        # Do not mutate the payload until construction has succeeded.
-        if "sessions" not in payload:
-            payload["sessions"] = sessions
         sessions[CONVERSATION_SESSION_KEY] = session
-        return state
+        payload["sessions"] = sessions
+        return session[CONVERSATION_RESUME_STATE_KEY]
 
     session = sessions[CONVERSATION_SESSION_KEY]
     if (
@@ -248,7 +240,6 @@ def conversation_state(
         or not isinstance(session.get("title"), str)
         or not isinstance(session.get("turns"), dict)
         or not isinstance(session.get("operations"), dict)
-        or "conversation" in session
     ):
         raise ValueError(
             f"{invalid} Invalid reserved session "
@@ -256,7 +247,7 @@ def conversation_state(
         )
 
     state = session.get(CONVERSATION_RESUME_STATE_KEY)
-    if not isinstance(state, dict) or "chat_messages" in state:
+    if not isinstance(state, dict):
         raise ValueError(invalid)
     return state
 
@@ -334,13 +325,14 @@ def _parse_utc_timestamp(value: object) -> datetime:
 def validate_conversation_metadata(
     state: dict[str, object],
 ) -> dict[str, object]:
-    """Require the complete current registration metadata group.
+    """Require the complete group of registration metadata.
 
     Parameters
     ----------
     state: dict[str, object]
-        Resumable state containing all seven registration fields. Additional
-        resumable fields are validated by ``validate_conversation_state``.
+        Resumable state containing the registration fields. All but
+        ``number`` are required. Additional resumable fields are validated by
+        ``validate_conversation_state``.
 
     Returns
     -------
@@ -357,6 +349,8 @@ def validate_conversation_metadata(
     The whole registration group may be absent from a core-only record.
     Calling this helper explicitly requires it, as the named store does.
     Opaque safe identifiers and both UTC timestamp spellings remain valid.
+    ``number`` is absent or null in a conversation from before conversations
+    were numbered.
 
     """
 
@@ -380,6 +374,10 @@ def validate_conversation_metadata(
     count = metadata["origin_turn_count"]
     if count is not None and (type(count) is not int or count < 0):
         raise ValueError("The saved conversation branch point is invalid.")
+    if _NUMBER_FIELD in state:
+        number = metadata[_NUMBER_FIELD] = state[_NUMBER_FIELD]
+        if number is not None and (type(number) is not int or number < 1):
+            raise ValueError("The saved conversation number is invalid.")
     for field in ("created_at_utc", "updated_at_utc"):
         _parse_utc_timestamp(metadata[field])
     return metadata
@@ -430,8 +428,9 @@ def _validate_evidence(value: object) -> None:
     Parameters
     ----------
     value: object
-        Candidate evidence mapping with the required fields and optional
-        page, source-unit kind and section. Earlier records remain valid.
+        Candidate evidence mapping with the required fields. The page with its
+        extraction record, the kind of the source unit and the section are
+        optional.
 
     Raises
     ------
@@ -440,7 +439,7 @@ def _validate_evidence(value: object) -> None:
 
     Notes
     -----
-    Historical source paths are descriptive references, not permission to
+    A source path only describes where the passage was; it is no permission to
     access the filesystem. Validation does not require sources to still exist.
 
     """
@@ -498,7 +497,7 @@ def validate_conversation_turn(value: object) -> dict[str, object]:
     Parameters
     ----------
     value: object
-        Candidate turn mapping containing the seven required current fields.
+        Candidate turn mapping with the seven required fields.
 
     Returns
     -------
@@ -561,8 +560,8 @@ def _validate_checkpoint(state: dict[str, object]) -> None:
     Notes
     -----
     The checkpoint identifier also depends on original runtime data that is
-    not persisted here. Only the saved conversation content hash can be
-    recomputed, using precisely the existing writer's serialization.
+    not persisted here. Only the hash of the saved conversation can be
+    recomputed, with the same serialization as when it was written.
 
     """
 
@@ -598,7 +597,7 @@ def _validate_checkpoint(state: dict[str, object]) -> None:
 
 
 def validate_conversation_state(value: object) -> dict[str, object]:
-    """Require one complete current lifecycle state without altering it.
+    """Require one complete lifecycle state without altering it.
 
     Parameters
     ----------
@@ -622,13 +621,15 @@ def validate_conversation_state(value: object) -> dict[str, object]:
     Empty, metadata-only, and core-only states are valid. A state with saved
     history may omit checkpoint fields, as a truncated branch does. Present
     checkpoint fields must form a complete consistent pair. Diagnostics are
-    independent and cannot supply missing persisted fields.
+    independent and cannot supply missing persisted fields. A turn that
+    replaces another one names the turn before it, which has the same
+    question.
 
     """
 
     if not isinstance(value, dict) or not value.keys() <= _STATE_FIELDS:
         raise ValueError("The saved conversation state fields are invalid.")
-    if value.keys() & _METADATA_FIELDS:
+    if value.keys() & (_METADATA_FIELDS | {_NUMBER_FIELD}):
         validate_conversation_metadata(value)
     has_resume = bool(value.keys() & _RESUME_FIELDS)
     if has_resume:
@@ -643,6 +644,7 @@ def validate_conversation_state(value: object) -> dict[str, object]:
         require_saved_turn_ids(value["turns"])
         for turn in value["turns"]:
             validate_conversation_turn(turn)
+        check_replacements(value["turns"])
     checkpoints = {"checkpoint", "checkpoint_id"} & value.keys()
     if checkpoints:
         if not has_resume or len(checkpoints) != 2:
@@ -676,34 +678,6 @@ def validate_conversation_payload(
     return validate_conversation_state(conversation_state(payload))
 
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject repeated JSON object keys before a parser can discard values.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered pairs supplied by the JSON decoder.
-
-    Returns
-    -------
-    dict[str, object]
-        Mapping with every supplied key represented once.
-
-    Raises
-    ------
-    ValueError
-        If any key occurs more than once.
-
-    """
-
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("The saved conversation has duplicate JSON keys.")
-        result[key] = value
-    return result
-
-
 def decode_conversation_json(text: str) -> dict[str, object]:
     """Decode a JSON object without discarding duplicate key values.
 
@@ -716,7 +690,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
     -------
     dict[str, object]
         Parsed document. Its lifecycle schema is not interpreted here.
-        Diagnostic nonfinite numbers retain the current trace representation.
+        Diagnostics may contain nonfinite numbers.
 
     Raises
     ------
@@ -727,7 +701,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
 
     try:
         payload = json.loads(
-            text, object_pairs_hook=_unique_json_object,
+            text, object_pairs_hook=unique_keys("the saved conversation"),
         )
     except json.JSONDecodeError as error:
         raise ValueError("The saved conversation JSON is invalid.") from error
@@ -737,7 +711,7 @@ def decode_conversation_json(text: str) -> dict[str, object]:
 
 
 def read_conversation_json(text: str) -> dict[str, object]:
-    """Decode and validate a complete current conversation document.
+    """Decode and validate a complete conversation document.
 
     Parameters
     ----------

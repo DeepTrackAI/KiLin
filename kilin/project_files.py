@@ -2,8 +2,8 @@
 
 Only files beneath a project's ``outputs/`` and ``templates/`` folders may
 be added, replaced, or removed. Every operation checks the requested paths
-and refuses symbolic-link traversal. The project file inventory includes
-empty managed directories for any frontend or Python API consumer.
+and refuses symbolic-link or junction traversal. The project file inventory
+includes empty managed directories for any frontend or Python API consumer.
 
 Key Features
 ------------
@@ -45,11 +45,15 @@ True
 
 from __future__ import annotations
 
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 import shutil
 from tempfile import NamedTemporaryFile
-from typing import Sequence
 
+from kilin._paths import (
+    is_linked, portable_path_identity, relative_posix_path,
+    workspace_child_path,
+)
 from kilin.project import QAProject, _read_project
 from kilin.project_layout import (
     CORE_PROJECT_FOLDERS, validate_project_sources,
@@ -110,7 +114,7 @@ def _managed_directory(root: Path, folder: str) -> Path:
     Returns
     -------
     pathlib.Path
-        The folder, without following symbolic links at any level.
+        The folder, without following links or junctions at any level.
 
     Raises
     ------
@@ -122,11 +126,9 @@ def _managed_directory(root: Path, folder: str) -> Path:
     relative = _relative_path(folder)
     if relative.parts[0] not in _EDITABLE_FOLDERS:
         raise ValueError("Only outputs/ and templates/ can be edited.")
-    directory = root
-    for part in relative.parts:
-        directory = directory / part
-        if directory.is_symlink() or not directory.is_dir():
-            raise ValueError(f"Invalid project folder: {directory}")
+    directory = workspace_child_path(root, folder)
+    if not directory.is_dir():
+        raise ValueError(f"Invalid project folder: {directory}")
     return directory
 
 
@@ -152,18 +154,9 @@ def _relative_path(value: str) -> PurePosixPath:
 
     if not isinstance(value, str) or not value:
         raise ValueError("Choose a workspace-relative path.")
-    path = PurePosixPath(value)
-    if (
-        path.is_absolute()
-        or PureWindowsPath(value).drive
-        or "\\" in value
-        or ":" in value
-        or "\x00" in value
-        or any(part.endswith((".", " ")) for part in value.split("/"))
-        or any(part in ("", ".", "..") for part in value.split("/"))
-    ):
+    if not relative_posix_path(value, portable=True):
         raise ValueError(f"Invalid workspace path: {value}")
-    return path
+    return PurePosixPath(value)
 
 
 def _target(root: Path, value: str) -> Path:
@@ -184,8 +177,8 @@ def _target(root: Path, value: str) -> Path:
     Raises
     ------
     ValueError
-        If the path is outside the editable folders or traverses a
-        symbolic link or invalid parent directory.
+        If the path is outside the editable folders, or leads through a
+        link, a junction or something that is no folder.
 
     """
 
@@ -193,10 +186,40 @@ def _target(root: Path, value: str) -> Path:
     if len(relative.parts) < 2:
         raise ValueError("Select an item inside outputs/ or templates/.")
     directory = _managed_directory(root, relative.parent.as_posix())
-    destination = directory / relative.name
-    if destination.is_symlink():
-        raise ValueError(f"Do not follow a project link: {destination}")
-    return destination
+    return workspace_child_path(directory, relative.name)
+
+
+def _selection(paths: object, message: str) -> list[object]:
+    """Return a nonempty selection of paths as a list.
+
+    Parameters
+    ----------
+    paths: object
+        Selection supplied by the caller.
+    message: str
+        Error message for a selection that is not a sequence of paths.
+
+    Returns
+    -------
+    list[object]
+        Elements of the selection, in their original order.
+
+    Raises
+    ------
+    ValueError
+        If the selection is empty, is not a sequence, or is a single string
+        or byte string, which would otherwise be read character by
+        character.
+
+    """
+
+    if (
+        not isinstance(paths, Sequence)
+        or isinstance(paths, (str, bytes, bytearray, memoryview))
+        or not paths
+    ):
+        raise ValueError(message)
+    return list(paths)
 
 
 def _inputs(paths: Sequence[str | Path]) -> list[Path]:
@@ -215,28 +238,67 @@ def _inputs(paths: Sequence[str | Path]) -> list[Path]:
     Raises
     ------
     ValueError
-        If the selection is empty, invalid, or contains symlinks.
+        If the selection is empty, invalid, or contains a link or junction.
     OSError
         If a requested source cannot be found or inspected.
 
     """
 
-    if not isinstance(paths, (list, tuple)) or not paths:
-        raise ValueError("Choose files or folders.")
     result = []
-    for value in paths:
+    for value in _selection(paths, "Choose files or folders."):
         if not isinstance(value, (str, Path)) or not str(value):
             raise ValueError("Choose files or folders.")
         path = Path(value).expanduser()
-        if path.is_symlink():
-            raise ValueError(f"Do not copy a symbolic link: {path}")
+        if is_linked(path):
+            raise ValueError(f"Do not copy a link or junction: {path}")
         path = path.resolve(strict=True)
         if not (path.is_file() or path.is_dir()):
             raise ValueError(f"Choose a regular file or folder: {path}")
-        if path.is_dir() and any(p.is_symlink() for p in path.rglob("*")):
-            raise ValueError(f"Do not copy a folder containing links: {path}")
+        if path.is_dir():
+            _validate_copy_tree(path)
         result.append(path)
     return result
+
+
+def _validate_copy_tree(root: Path) -> None:
+    """Preflight an imported directory without descending through links.
+
+    Parameters
+    ----------
+    root: pathlib.Path
+        Ordinary selected source directory, already resolved.
+
+    Raises
+    ------
+    ValueError
+        If a descendant has a nonportable name, is linked or nonregular.
+    OSError
+        If directory enumeration fails.
+
+    """
+
+    def on_error(error: OSError) -> None:
+        """Propagate an incomplete tree inspection.
+
+        Parameters
+        ----------
+        error: OSError
+            Error raised during directory enumeration.
+
+        """
+        raise error
+
+    for directory, folders, files in root.walk(on_error=on_error):
+        for name in folders + files:
+            if not relative_posix_path(name, portable=True):
+                raise ValueError(f"Invalid workspace filename: {name}")
+            child = directory / name
+            if is_linked(child):
+                raise ValueError(
+                    f"Do not copy a folder containing links: {child}"
+                )
+            if not (child.is_file() or child.is_dir()):
+                raise ValueError(f"Choose a regular file or folder: {child}")
 
 
 def _free_path(directory: Path, name: str) -> Path:
@@ -259,7 +321,7 @@ def _free_path(directory: Path, name: str) -> Path:
     candidate = directory / name
     stem, suffix = candidate.stem, candidate.suffix
     number = 2
-    while candidate.exists() or candidate.is_symlink():
+    while candidate.exists() or is_linked(candidate):
         candidate = directory / f"{stem}-{number}{suffix}"
         number += 1
     return candidate
@@ -323,15 +385,14 @@ def add_project_files(
         If ``project`` is not a QAProject instance.
     ValueError
         If the folder, source, or destination violates the managed
-        file, path, or symlink restrictions.
+        file, path, or link restrictions.
     OSError
         If reading, copying, replacing, or removing a file fails.
 
     Notes
     -----
     No indexing takes place. An existing destination is never followed
-    through a symlink. Directory replacement removes its prior contents,
-    matching the desktop interface's existing behavior.
+    through a link. Replacing a directory removes its prior contents.
 
     """
 
@@ -340,23 +401,27 @@ def add_project_files(
     if type(replace) is not bool:
         raise ValueError("replace must be true or false.")
     sources = _inputs(paths)
+    resolved_directory = directory.resolve(strict=True)
     for source in sources:
-        if source == directory or source.is_relative_to(directory):
+        if (source == resolved_directory
+                or source.is_relative_to(resolved_directory)):
             raise ValueError(f"{source.name} is already in {folder}/.")
         # An ancestor directory would recursively copy the destination
         # into itself, even when the destination is a nested folder.
-        if source.is_dir() and directory.is_relative_to(source):
+        if source.is_dir() and resolved_directory.is_relative_to(source):
             raise ValueError(f"Cannot copy {source} into its own subtree.")
+        # Check all requested basenames and existing destinations before
+        # any copy or replacement begins.
+        workspace_child_path(directory, source.name)
     changed = []
     for source in sources:
-        destination = directory / source.name
-        if destination.is_symlink():
-            raise ValueError(f"Do not overwrite a link: {destination}")
+        destination = workspace_child_path(directory, source.name)
         if destination.exists():
             if replace:
                 _delete_path(destination)
             else:
-                destination = _free_path(directory, source.name)
+                candidate = _free_path(directory, source.name)
+                destination = workspace_child_path(directory, candidate.name)
         if source.is_dir():
             shutil.copytree(source, destination, symlinks=False)
         else:
@@ -403,8 +468,8 @@ def create_project_folder(
     relative = _relative_path(name)
     if len(relative.parts) != 1:
         raise ValueError("Choose a single directory name.")
-    destination = directory / relative.name
-    if destination.exists() or destination.is_symlink():
+    destination = workspace_child_path(directory, relative.name)
+    if destination.exists():
         raise ValueError(f"Project entry already exists: {destination}")
     destination.mkdir()
     return destination.relative_to(root).as_posix()
@@ -454,13 +519,38 @@ def replace_project_file(
     return destination.relative_to(root).as_posix()
 
 
+def _require_separate(paths: Sequence[Path]) -> None:
+    """Refuse a selection for deletion that names something twice.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        Existing files and folders without links, as resolved paths.
+
+    Raises
+    ------
+    ValueError
+        If two paths are the same, or differ only in capital letters or in
+        the form of accented letters, or if one lies inside another.
+
+    """
+
+    identities = {portable_path_identity(path) for path in paths}
+    if len(identities) != len(paths):
+        raise ValueError("Duplicate paths in removal request.")
+    if any(
+        parent in identities for path in identities for parent in path.parents
+    ):
+        raise ValueError("Cannot remove a folder and its child together.")
+
+
 def _delete_path(path: Path) -> None:
     """Remove one validated ordinary project file or directory.
 
     Parameters
     ----------
     path: pathlib.Path
-        Checked destination without symbolic links.
+        Checked destination without links or junctions.
 
     """
 
@@ -493,31 +583,23 @@ def remove_project_files(
         If ``project`` is not a QAProject instance.
     ValueError
         If the removal selection or destination violates the managed
-        file, path, or symlink restrictions.
+        file, path, or link restrictions.
     OSError
         If removing a file fails.
 
     Notes
     -----
     All paths are validated before deletion. The project folders themselves
-    cannot be removed, and symlinks are rejected.
+    cannot be removed, and links and junctions are rejected.
 
     """
 
-    if not isinstance(paths, (list, tuple)) or not paths:
-        raise ValueError("Choose files or folders to delete.")
+    paths = _selection(paths, "Choose files or folders to delete.")
     root = _project_root(project)
     targets = [_target(root, item) for item in paths]
     if any(not target.exists() for target in targets):
         raise ValueError("A selected project file does not exist.")
-    if len(set(targets)) != len(targets):
-        raise ValueError("Duplicate paths in removal request.")
-    for index, target in enumerate(targets):
-        if any(
-            target.is_relative_to(other) for j, other in enumerate(targets)
-            if index != j
-        ):
-            raise ValueError("Cannot remove a folder and its child together.")
+    _require_separate([target.resolve(strict=True) for target in targets])
     for target in targets:
         _delete_path(target)
     return [target.relative_to(root).as_posix() for target in targets]
@@ -560,21 +642,18 @@ def list_project_files(project: QAProject) -> list[str]:
     found = ["profile.ini"]
     for name in sorted(names):
         directory = root / name
-        if (not directory.is_dir() or directory.is_symlink()
-                or directory.is_junction()):
+        if not directory.is_dir() or is_linked(directory):
             continue
         found.append(f"{name}/")
         for current, folders, files in directory.walk(top_down=True):
             # Prune before descent: filtering a yielded junction alone does
             # not stop recursive globbing from enumerating its target.
             folders[:] = sorted(
-                name for name in folders
-                if not (current / name).is_symlink()
-                and not (current / name).is_junction()
+                name for name in folders if not is_linked(current / name)
             )
             for name in (*folders, *sorted(files)):
                 entry = current / name
-                if entry.is_symlink() or entry.is_junction():
+                if is_linked(entry):
                     continue
                 if entry.is_dir():
                     found.append(entry.relative_to(root).as_posix() + "/")

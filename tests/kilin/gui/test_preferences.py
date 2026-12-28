@@ -53,7 +53,7 @@ class TestGUIPreferences(unittest.TestCase):
     def test_missing_preferences_preserve_packaged_defaults(self) -> None:
         """Do not create preferences merely by reading defaults."""
 
-        self.assertEqual(preferences.preferences_file(), self.path)
+        self.assertEqual(preferences.preferences_path(), self.path)
         self.assertEqual(
             preferences.app_defaults(), preferences.built_in_defaults()
         )
@@ -61,9 +61,6 @@ class TestGUIPreferences(unittest.TestCase):
             preferences.default_search_depth(), [5, 8, 10, 15, 20]
         )
         self.assertFalse(self.path.exists())
-        self.assertEqual(
-            preferences.defaults_file(), preferences.DEFAULTS_FILE
-        )
 
     def test_instant_default_changes_without_overwriting_user_levels(
         self,
@@ -194,20 +191,68 @@ class TestGUIPreferences(unittest.TestCase):
                     })
                 self.assertEqual(self.path.read_bytes(), original)
 
+    def test_wrong_changes_say_which_setting_and_why(self) -> None:
+        """Name the setting for each kind of wrong value."""
+
+        levels = preferences.default_effort_levels("torch")
+        long_name = {**levels[0], "name": "x" * 100}
+        for changes, reason in (
+            ({"unknown": 1}, "Unknown default setting 'unknown'"),
+            ({"router_models": "a/b"},
+             "router_models must map backends to values"),
+            ({"effort_levels": {"torch": levels[:2]}},
+             "effort_levels 'torch': Expected 5 effort levels"),
+            ({"effort_levels": {"torch": [long_name, *levels[1:]]}},
+             "effort_levels 'torch': Effort level names can have at most"),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, reason):
+                    preferences.write_defaults(changes)
+        self.assertFalse(self.path.exists())
+
+    def test_damaged_packaged_defaults_say_what_is_wrong(self) -> None:
+        """Name the file and the setting instead of starting without them."""
+
+        packaged = json.loads(self.packaged_bytes)
+        damaged = self.root / "defaults.json"
+        incomplete = {**packaged}
+        del incomplete["search_depth"]
+        for contents, reason in (
+            ("{", "is not valid JSON"),
+            ("[]", "must contain a JSON object"),
+            (json.dumps(incomplete), "needs the setting 'search_depth'"),
+            (json.dumps({**packaged, "search_depth": [0]}),
+             "setting 'search_depth'"),
+            (json.dumps({**packaged, "embedding_models": {"mlx": "a/b"}}),
+             "setting 'embedding_models': give exactly one value"),
+        ):
+            damaged.write_text(contents, encoding="utf-8")
+            with (
+                self.subTest(reason=reason),
+                patch.object(preferences, "DEFAULTS_FILE", damaged),
+                self.assertRaisesRegex(ValueError, reason) as caught,
+            ):
+                preferences.built_in_defaults()
+            self.assertIn(str(damaged), str(caught.exception))
+
     def test_packaged_file_and_alias_cannot_be_write_targets(self) -> None:
         """Prevent direct and symbolic-link writes to shipped resources."""
 
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            preferences.write_defaults(
-                {"appearance": "dark"}, preferences.DEFAULTS_FILE
-            )
+        def write(path: Path) -> None:
+            with (
+                patch.dict("os.environ", {"KILIN_PREFERENCES_FILE":
+                                          str(path)}),
+                self.assertRaisesRegex(ValueError, "read-only"),
+            ):
+                preferences.write_defaults({"appearance": "dark"})
+
+        write(preferences.DEFAULTS_FILE)
         link = self.root / "packaged.json"
         try:
             link.symlink_to(preferences.DEFAULTS_FILE)
         except (NotImplementedError, OSError):
             self.skipTest("Symlinks unavailable")
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            preferences.write_defaults({"appearance": "dark"}, link)
+        write(link)
 
     def test_write_failure_preserves_previous_preferences(self) -> None:
         """Use the existing atomic writer and propagate I/O failures."""
@@ -301,6 +346,18 @@ class TestGUIPreferences(unittest.TestCase):
             preferences.copyright_notice(),
             f"Copyright © {preferences.COPYRIGHT_YEAR} {expected}",
         )
+
+    def test_copyright_without_an_installed_package(self) -> None:
+        """Read the authors from the project file, or leave the line out."""
+
+        missing = preferences.metadata.PackageNotFoundError("kilin")
+        with patch.object(preferences.metadata, "metadata",
+                          side_effect=missing):
+            from_file = preferences.copyright_notice()
+            with patch.object(Path, "open", side_effect=OSError("missing")):
+                without = preferences.copyright_notice()
+        self.assertEqual(from_file, preferences.copyright_notice())
+        self.assertEqual(without, "")
 
     def test_terms_are_agreed_to_once_per_version(self) -> None:
         """Only the current version counts; older ones ask again."""

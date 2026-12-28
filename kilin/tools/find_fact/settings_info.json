@@ -3,33 +3,38 @@
   "settings": {
     "part_tokens": {
       "title": "Part token budget",
-      "summary": "Sets the token budget for one part of a multi-part operation.",
-      "description": "Constrains the context provided for each model call when work is split into parts."
+      "summary": "Sets how much text one model call reads.",
+      "description": "An estimate, in tokens. Each document is read in parts of about this size. A single passage that is longer is a part of its own, and a part never mixes files."
     },
     "max_model_calls": {
       "title": "Maximum model calls",
-      "summary": "Caps model calls permitted for one tool operation.",
-      "description": "Limits computational cost and processing time. Work may stop early before every candidate is examined."
+      "summary": "Caps how many parts of the documents one answer reads.",
+      "description": "Later parts are not read, and the answer says so. The final answer, and reading a part again in halves, do not count."
     },
     "confirmation": {
       "title": "Confirmation policy",
-      "summary": "Controls when user confirmation is required before a tool runs.",
-      "description": "Depending on the selected policy, the tool may ask before processing large or otherwise costly workloads."
+      "summary": "Controls when the tool shows its plan and asks before it runs.",
+      "description": "always asks each time, never does not ask, and when_large asks for plans above the large workload threshold. The question gives the expected time and offers the full run, a quick version or cancelling. Here the question is how to answer: thoroughly, from all documents, or quickly, from the best-ranked passages."
     },
     "large_batches": {
       "title": "Large workload threshold",
-      "summary": "Sets the batch threshold used by the confirmation policy.",
-      "description": "Used to decide whether a planned multi-batch operation is large enough to request confirmation."
+      "summary": "Sets how many parts may be read without asking first.",
+      "description": "Used with the confirmation policy when_large: a plan with more parts is shown before it runs."
     },
     "extra_searches": {
       "title": "Extra searches",
-      "summary": "Sets how many times a quick answer reads further down the search results.",
+      "summary": "Sets how often a quick answer looks further down the search results.",
       "description": "Before a quick answer from the best-ranked passages, the answering model checks whether they answer the question. If not, the next-ranked passages are added, up to this many times. Zero turns the check off."
     },
     "max_check_characters": {
       "title": "Maximum check characters",
-      "summary": "Caps evidence-check prompt length for quick answers.",
-      "description": "An oversized evidence-check prompt is skipped; the selected passages are not truncated."
+      "summary": "Limits the prompt of the check before a quick answer.",
+      "description": "With a longer prompt, the check is skipped; the passages are not shortened."
+    },
+    "related_evidence": {
+      "title": "Linked files",
+      "summary": "Selects the linked files that are read with a document.",
+      "description": "Relation identifiers of the project, such as supplement_to: a question about a paper then also reads its supplements. Empty reads only the documents in scope."
     }
   }
 }

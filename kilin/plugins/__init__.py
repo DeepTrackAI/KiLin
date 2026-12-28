@@ -117,6 +117,12 @@ def validate_tool(path: Path, *, trusted: bool = False) -> ToolPluginInfo:
         Structural or runtime validation result. The runtime_checked flag
         distinguishes an inspected folder from a verified descriptor.
 
+    Raises
+    ------
+    TypeError
+        If ``trusted`` is not a boolean. An invalid candidate raises nothing;
+        its ``error`` says why.
+
     Notes
     -----
     A successful check is not installation, security auditing, or proof
@@ -149,6 +155,11 @@ def validate_project_type(
         Captured implementation version, schema, required tools and any
         error. The bound flag distinguishes structural checks from fully
         bound types.
+
+    Raises
+    ------
+    TypeError
+        If ``bind_tools`` is not a boolean.
 
     """
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 
 from kilin._citation_text import (
+    cited_numbers,
     count_citation_placeholders,
     remove_history_citations,
 )
@@ -27,6 +28,9 @@ class TestCitationText(unittest.TestCase):
             ("Value [source]. More [ SRC : ].", "Value. More."),
             ("Value [source][2].", "Value."),
             ("Value[1]continues.", "Value continues."),
+            ("Value ([1]new).", "Value (new)."),
+            ("Value [1]", "Value"),
+            ("Value [Sources: 1-3] and [2 & 4].", "Value and [2 & 4]."),
             ("A [1].\nB [2].", "A.\nB."),
             ("", ""),
         )
@@ -34,6 +38,18 @@ class TestCitationText(unittest.TestCase):
             with self.subTest(original=original):
                 self.assertEqual(remove_history_citations(original), expected)
                 self.assertEqual(remove_history_citations(expected), expected)
+
+    def test_numbers_that_an_answer_cites(self) -> None:
+        for text, numbers in (
+            ("Both hold [2]. One does not [1, 3][2].", (2, 1, 3)),
+            ("Spaces [ 1 ] and [4 ,\n5], zeros [007].", (4, 5, 7)),
+            ("No numbers [source], [a1], (3), 4 or [1-3].", ()),
+            ("", ()),
+            # Too long to be converted, and no passage has such a number.
+            (f"Value [{'1' * 5000}].", ("1" * 5000,)),
+        ):
+            with self.subTest(text=text[:60]):
+                self.assertEqual(cited_numbers(text), numbers)
 
     def test_keep_non_citation_brackets_and_links(self) -> None:
         text = (
@@ -45,6 +61,34 @@ class TestCitationText(unittest.TestCase):
         )
         self.assertEqual(remove_history_citations(text), text)
         self.assertEqual(count_citation_placeholders(text), 0)
+
+    def test_keep_parts_of_links(self) -> None:
+        # A definition is found whatever the case and spacing, but not in
+        # code. "[1][2]" is a link only if "[2]" is defined.
+        definition = "\n[source 3]: https://example.com"
+        for original, expected in (
+            ("[guide][2] and [1][guide].", "[guide][2] and [1][guide]."),
+            ("![1][2] and [1][2].", "![1][2] and."),
+            (f"See [Source  3].{definition}",
+             f"See [Source  3].{definition}"),
+            (f"See [1][Source  3].{definition}",
+             f"See [1][Source  3].{definition}"),
+            (f"See [Source 3].\n```{definition}\n```",
+             f"See.\n```{definition}\n```"),
+        ):
+            with self.subTest(original=original):
+                self.assertEqual(remove_history_citations(original), expected)
+
+    def test_what_does_not_close_a_fence(self) -> None:
+        for opening, inside, closing in (
+            ("```", "~~~", "```"), ("````", "```", "````"),
+            ("```", "``` more", "```"), ("~~~ text", "~~", "~~~~  "),
+        ):
+            code = f"{opening}\n{inside}\nitem [1]\n{closing}\n"
+            with self.subTest(opening=opening, inside=inside):
+                self.assertEqual(
+                    remove_history_citations(f"{code}Value [2]."),
+                    f"{code}Value.")
 
     def test_keep_fenced_code_and_unclosed_fence(self) -> None:
         text = (

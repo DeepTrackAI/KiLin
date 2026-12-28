@@ -16,9 +16,21 @@ Key Features
 
     Keep only notes citing passages included in their reading part.
 
+- **Pages cited as passages**
+
+    Credit a note that cites a PDF page to the passages on that page.
+
+- **Neighbouring passages**
+
+    Credit a note to the passage that has its words and numbers.
+
 - **Reusable model orchestration**
 
     Report progress and trace notes using the caller's context.
+
+- **Bounded rereading**
+
+    Read a part again in halves when its notes reach the output limit.
 
 Module Structure
 ----------------
@@ -30,6 +42,14 @@ Module Structure
 - ``plan_parts``, ``notes_prompt`` and ``clean_notes``
 
     Group passages, construct prompts, and validate notes.
+
+- ``page_citations``
+
+    Replace the PDF pages that notes cite by the passages on them.
+
+- ``place_notes``
+
+    Correct notes that cite a passage without their facts.
 
 - ``quote_citations``
 
@@ -49,35 +69,50 @@ Examples
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 import re
+import sys
 from time import perf_counter
 from typing import Final
 
-from kilin._model_completion import IncompleteModelResponse
+from kilin._citation_matching import matching_passages
 from kilin._evidence_provenance import (
-    _has_structural_location, _located_text, _source_location,
+    _has_structural_location, _located_text, _page_number,
+    _source_location,
 )
+from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
+from kilin.languages import MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.citations import inspect_citations
+from kilin.tools._shared.planning import pack
 
 __all__ = [
     "NOTHING",
     "clean_notes",
     "notes_prompt",
+    "page_citations",
+    "place_notes",
     "plan_parts",
     "quote_citations",
     "take_notes",
 ]
 
+_WORDS: Final = MESSAGES.citations
+_TEXTS: Final = MESSAGES.incomplete_answers
+
 NOTHING: Final[str] = "NOTHING"
 # A citation group such as [3], [3, 5], or [3-5].
 _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
     r"\[\s*(\d[^\[\]\r\n]*)\]"
+)
+# A group of numbers, of pages, or of both: [3], [2, 5-7], [Page 3], [p. 3],
+# [Pages 3, 4], or [2, Page 3].
+_NUMBERS_OR_PAGES: Final[re.Pattern[str]] = re.compile(
+    rf"\[ *(\d[\d ,–-]*)?(?:(?:{_WORDS.PAGES}) *(\d[\d ,–-]*))?\]",
+    re.IGNORECASE,
 )
 # A phrase in straight or curly double quotes.
 _QUOTE: Final[re.Pattern[str]] = re.compile(r'["“]([^"“”]+)["”]')
@@ -85,6 +120,9 @@ _QUOTE: Final[re.Pattern[str]] = re.compile(r'["“]([^"“”]+)["”]')
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+|\n+")
 # Fewer words than this are too common to place a quote ("BRAPH").
 _QUOTE_MIN_WORDS: Final[int] = 3
+# A part at the output limit is read in halves, and each half that reaches
+# it once more in halves: at most six calls beyond the planned one.
+_MAX_HALVINGS: Final[int] = 2
 
 
 def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
@@ -104,17 +142,11 @@ def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
 
     """
 
-    parts: list[list[int]] = []
-    used = 0
-    for index, chunk in enumerate(chunks):
-        size = estimate_tokens(_located_text(chunk))
-        if parts and used + size <= part_tokens:
-            parts[-1].append(index)
-            used += size
-        else:
-            parts.append([index])
-            used = size
-    return parts
+    return pack(
+        range(len(chunks)),
+        lambda index: estimate_tokens(_located_text(chunks[index])),
+        part_tokens,
+    )
 
 
 def notes_prompt(
@@ -199,6 +231,124 @@ def clean_notes(reply: str, numbers: Sequence[int]) -> list[str]:
     return kept
 
 
+def page_citations(
+    reply: str, pages: Mapping[int, int | None]
+) -> tuple[str, int]:
+    """Replace the PDF pages that notes cite by the passages on them.
+
+    A PDF passage is shown as ``[2] Source: scan.pdf | Page 3 | ...``, and a
+    model can cite the page, ``[3]``, instead of the passage, ``[2]``. Such a
+    note would be rejected, or credited to whatever passage has the number 3.
+
+    Parameters
+    ----------
+    reply: str
+        The model's notes on one part.
+    pages: Mapping[int, int | None]
+        Every passage number of the part with its physical PDF page, or None
+        when the passage has no known page.
+
+    Returns
+    -------
+    tuple[str, int]
+        The notes, and the number of citation groups that were changed.
+
+    Notes
+    -----
+    ``[Page 3]`` always means the page. A plain number can be a passage, a
+    page, or both, so the whole reply decides: its numbers are pages if at
+    least one can only be a page, and at most as many can only be passages.
+    A stray number among passages, such as a reference of the document, is
+    therefore not taken for a page.
+
+    A page stands for all passages of the part that are on it. Passages
+    overlap, so one sentence is often in two of them.
+
+    Numbers that fit neither reading stay, for ``clean_notes`` to reject.
+
+    """
+
+    on_page: dict[int, set[int]] = {}
+    for passage, page in pages.items():
+        if page is not None:
+            on_page.setdefault(page, set()).add(passage)
+    numbers = inspect_citations(reply, sys.maxsize).valid
+    only_pages = numbers & (on_page.keys() - pages.keys())
+    only_passages = numbers & (pages.keys() - on_page.keys())
+    cites_pages = len(only_pages) >= max(1, len(only_passages))
+
+    pieces: list[str] = []
+    position = changed = 0
+    for group in _NUMBERS_OR_PAGES.finditer(reply):
+        plain, named = (
+            inspect_citations(f"[{(part or '').strip(' ,')}]", sys.maxsize)
+            for part in group.groups()
+        )
+        if (
+            plain.invalid_groups or plain.invalid_numbers
+            or named.invalid_groups or not named.valid <= on_page.keys()
+        ):
+            continue
+        cited_pages = named.valid
+        if cites_pages:
+            cited_pages |= plain.valid & on_page.keys()
+        cited = set(plain.valid - cited_pages)
+        for page in cited_pages:
+            # [2, Page 3] cites passage 2 and says where it is: add nothing.
+            if not cited & on_page[page]:
+                cited |= on_page[page]
+        if cited == plain.valid and not named.valid:
+            continue
+        pieces += (
+            reply[position:group.start()],
+            f"[{', '.join(map(str, sorted(cited)))}]",
+        )
+        position = group.end()
+        changed += 1
+    return "".join([*pieces, reply[position:]]), changed
+
+
+def place_notes(
+    lines: Sequence[str], passages: Mapping[int, str]
+) -> tuple[list[str], int]:
+    """Give each note the passage of its part that has its facts.
+
+    A model that reads many passages often cites the one next to the right
+    one, so that the reader does not find the fact there.
+
+    Parameters
+    ----------
+    lines: Sequence[str]
+        Checked note lines, as ``clean_notes`` returns them.
+    passages: Mapping[int, str]
+        Text of the part's passages, by their number.
+
+    Returns
+    -------
+    tuple[list[str], int]
+        The notes, and how many got another passage.
+
+    Notes
+    -----
+    Only the number changes. A note that cites several passages stays as it
+    is. See ``matching_passages`` for the comparison.
+
+    """
+
+    placed = list(lines)
+    single = []
+    for index, line in enumerate(lines):
+        cited = inspect_citations(line, max(passages, default=0)).valid
+        if len(cited) == 1:
+            single.append((index, _CITATION_GROUP.sub("", line), *cited))
+    moved = 0
+    numbers = matching_passages([note[1:] for note in single], passages)
+    for (index, _, cited), number in zip(single, numbers):
+        if number != cited:
+            placed[index] = _CITATION_GROUP.sub(f"[{number}]", lines[index])
+            moved += 1
+    return placed, moved
+
 
 def quote_citations(
     answer: str, passages: Mapping[int, str]
@@ -244,19 +394,12 @@ def quote_citations(
             citation = inspect_citations(
                 groups[0].group(0), max(passages, default=0)
             )
-            if (
-                not citation.valid or citation.invalid_numbers
-                or citation.invalid_groups
-            ):
-                pieces.append(sentence)
-                if end is not None:
-                    pieces.append(end.group(0))
-                    position = end.end()
-                continue
-            cited = citation.valid
-            if not any(
+            valid = bool(citation.valid) and not (
+                citation.invalid_numbers or citation.invalid_groups
+            )
+            if valid and not any(
                 quote in texts.get(number, "")
-                for quote in quotes for number in cited
+                for quote in quotes for number in citation.valid
             ):
                 found = {
                     number
@@ -302,6 +445,124 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _found_nothing(reply: str) -> bool:
+    """Recognize the sentinel, also as one of the bullets asked for.
+
+    Parameters
+    ----------
+    reply: str
+        The model's notes.
+
+    Returns
+    -------
+    bool
+        True for ``NOTHING`` alone, with or without a leading bullet.
+
+    """
+
+    return reply.strip().lstrip("-*• ").strip() == NOTHING
+
+
+def _read_part(
+    task: str,
+    name: str,
+    number: int,
+    count: int,
+    passages: Sequence[tuple[int, str]],
+    pages: Mapping[int, int | None],
+    context: ToolContext,
+    halvings: int = _MAX_HALVINGS,
+) -> tuple[list[str], list[str], int]:
+    """Take checked notes on one part, in halves at the output limit.
+
+    Notes grow with the text they cover, so the halves of a part can fit
+    where the part does not. A half is a new request on fewer passages with
+    the same citation numbers; the truncated reply is never used.
+
+    Parameters
+    ----------
+    task: str
+        What the notes are for.
+    name: str
+        The document's name.
+    number: int
+        The part's number, from one, also for its halves.
+    count: int
+        Number of parts.
+    passages: Sequence[tuple[int, str]]
+        Passage numbers and texts to read.
+    pages: Mapping[int, int | None]
+        Physical PDF page of the document's passages, where known.
+    context: ToolContext
+        KíLín's services.
+    halvings: int, optional
+        How many more times these passages may be halved.
+
+    Returns
+    -------
+    tuple[list[str], list[str], int]
+        Checked note lines in reading order, the replies they are from, and
+        how many citations were changed from a page to its passages.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If any piece has no complete, usable notes. Notes of the other
+        pieces are then discarded: a part is read as a whole or not at all.
+
+    """
+
+    system, prompt = notes_prompt(task, name, number, count, passages)
+    try:
+        # Notes list what the passages state. The project and intent
+        # instructions shape the text written from them, not the notes.
+        reply = context.ask_model(system, prompt, None)
+    except IncompleteModelResponse as error:
+        if (error.reason != "token_limit" or len(passages) < 2
+                or halvings < 1):
+            raise
+        context.trace.emit(
+            "tool.part.halved",
+            component="tool",
+            data={
+                "part": number,
+                "passages": [passages[0][0], passages[-1][0]],
+                "reason": error.reason,
+                "finish_reason": error.finish_reason,
+            },
+            turn_id=context.trace_turn_id,
+        )
+    else:
+        numbers = [passage for passage, _ in passages]
+        # Only the pages shown in this request can explain its citations.
+        notes, changed = page_citations(
+            reply, {passage: pages.get(passage) for passage in numbers}
+        )
+        lines = clean_notes(notes, numbers)
+        if not lines and not _found_nothing(reply):
+            raise IncompleteModelResponse(
+                _TEXTS.NO_NOTES,
+                reason="invalid_output", raw_text=reply,
+            )
+        return lines, [reply], changed
+
+    place = f"part {number} of {count}" if count > 1 else "it"
+    context.progress(
+        f"Output limit reached; reading {place} again in halves: {name}",
+        current=number, total=count,
+    )
+    middle = len(passages) // 2
+    first, second = (
+        _read_part(
+            task, name, number, count, half, pages, context, halvings - 1,
+        )
+        for half in (passages[:middle], passages[middle:])
+    )
+    return (
+        first[0] + second[0], first[1] + second[1], first[2] + second[2],
+    )
+
+
 def take_notes(
     task: str,
     name: str,
@@ -337,15 +598,16 @@ def take_notes(
         True when the parts cover the whole document; False for a quick
         reading of its most relevant passages. Defaults to ``True``.
     failures: list[dict[str, object]] | None, optional
-        Collect independent failed parts and continue when supplied. Failed
-        parts are omitted from notes, never represented as NOTHING. None
-        retains strict failure propagation.
+        Gets every failed part, so that the reading goes on without it.
+        Such a part is left out of the notes, never represented as
+        NOTHING. With ``None``, the default, a failed part raises.
     paths: Sequence[Path] | None, optional
         Physical identity for each passage. Group-reading callers plan
         parts within a single member and retain global citation numbers.
     passages: Sequence[Chunk] | None, optional
         Original passages in citation order. Their structural coordinates
-        are supplied to reading and synthesis when known.
+        are supplied to reading and synthesis when known. Notes that cite a
+        PDF page are credited to the passages on it.
 
     Returns
     -------
@@ -361,9 +623,19 @@ def take_notes(
         If a part returns incomplete or invalid notes and ``failures``
         is ``None``. Supplying a collector records and skips that part.
 
+    Notes
+    -----
+    A part of several passages whose notes reach the output limit is read
+    again in halves, at most twice over, before it counts as failed. These
+    calls come on top of the caller's planned parts.
+
     """
 
     notes: list[tuple[int, list[str]]] = []
+    pages = {
+        number: _page_number(chunk)
+        for number, chunk in enumerate(passages or (), start=1)
+    }
     for number, part in enumerate(parts, start=1):
         member = paths[part[0]].as_posix() if paths is not None else name
         if not whole:
@@ -378,27 +650,23 @@ def take_notes(
             )
         context.progress(message, current=number, total=len(parts))
         started = perf_counter()
-        system, prompt = notes_prompt(
-            task,
-            member,
-            number,
-            len(parts),
-            [(index + 1, _located_text(passages[index])
-              if passages is not None else texts[index]) for index in part],
-        )
         try:
-            reply = context.ask_model(system, prompt, None)
-            lines = clean_notes(reply, [index + 1 for index in part])
-            if not lines and reply.strip() != NOTHING:
-                raise IncompleteModelResponse(
-                    "The model returned neither cited notes nor NOTHING.",
-                    reason="invalid_output", raw_text=reply,
-                )
+            lines, replies, changed = _read_part(
+                task,
+                member,
+                number,
+                len(parts),
+                [(index + 1, _located_text(passages[index])
+                  if passages is not None else texts[index])
+                 for index in part],
+                pages,
+                context,
+            )
         except IncompleteModelResponse as error:
             if failures is None:
                 raise
             failure = {
-                "item": f"{member}, reading part {number}",
+                "item": _TEXTS.READING_PART.format(name=member, number=number),
                 "part": number, "passages": len(part),
                 "passage_numbers": [index + 1 for index in part],
                 **error.to_dict(),
@@ -416,9 +684,12 @@ def take_notes(
                 turn_id=context.trace_turn_id,
             )
             raise IncompleteModelResponse(
-                f"Document reading failed in part {number}: {error}",
+                _TEXTS.READING_FAILED.format(number=number, error=error),
                 reason="model_error",
             ) from error
+        lines, moved = place_notes(
+            lines, {index + 1: texts[index] for index in part}
+        )
         if passages is not None:
             # Attach locations to checked notes deterministically. Keep
             # model-generated facts and their original citation IDs intact.
@@ -444,10 +715,16 @@ def take_notes(
             "notes": len(lines),
             "seconds": round(perf_counter() - started, 2),
         }
+        if len(replies) > 1:
+            data["pieces"] = len(replies)
+        if changed:
+            data["page_citations"] = changed
+        if moved:
+            data["moved_citations"] = moved
         if paths is not None:
             data["path"] = member
         if context.trace.include_content:
-            data["raw"] = reply
+            data["raw"] = "\n".join(replies)
         context.trace.emit(
             "tool.part.notes",
             component="tool",

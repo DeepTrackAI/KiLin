@@ -185,6 +185,33 @@ class TestEngineSourceOrganization(unittest.TestCase):
         self.assertEqual(self.manifest.read_bytes(), before)
         self.session.refresh_source_metadata.assert_not_called()
 
+    def test_malformed_edits_say_what_is_wrong(self):
+        relation = {"kind": "relation", "source": "supplement.md",
+                    "target": "manuscript.md", "relation": "supplement_to",
+                    "action": "add"}
+        for edit, reason in (
+            ("role", "Each source edit must be an object."),
+            ({"kind": "role", "path": 1, "role": "primary"},
+             "Invalid role edit."),
+            ({"kind": "role", "path": "manuscript.md", "role": 1},
+             "Invalid role edit."),
+            ({**relation, "action": True}, "Invalid relation edit."),
+            ({"kind": "resolve", "path": None, "restore": True},
+             "Invalid source resolution edit."),
+            ({"kind": "rename", "path": "manuscript.md"},
+             "Unknown or malformed source edit."),
+        ):
+            with self.subTest(edit=edit):
+                self.assertEqual(self.preview([edit])["error"], reason)
+        for fields in ({"revision": -1}, {"revision": True},
+                       {"sha256": "0" * 63}, {"sha256": None}):
+            with self.subTest(fields=fields):
+                self.assertEqual(
+                    self.command("preview", **{
+                        "revision": 0, "sha256": "0" * 64, **fields,
+                    })["error"],
+                    "Expected source revision and SHA-256 digest.")
+
     def test_rebind_request_is_rejected_without_changes(self):
         before = {p: p.read_bytes() for p in self.project.root.rglob("*")
                   if p.is_file()}

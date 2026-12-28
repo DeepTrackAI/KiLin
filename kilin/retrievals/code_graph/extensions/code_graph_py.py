@@ -36,9 +36,6 @@ Module Structure
 
     Return top-level SCREAMING_SNAKE_CASE constant names for one file.
 
-Private helpers implement the normalization, validation, and bookkeeping
-used by these operations; they are not added to the package-level API.
-
 Examples
 --------
 >>> import kilin
@@ -56,6 +53,7 @@ import re
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources.sources import SourceFile
@@ -71,7 +69,7 @@ _CONSTANT_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return code relationships found in one Python source file.
 
@@ -79,7 +77,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         Python source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve short names.
 
     Returns
@@ -111,13 +109,9 @@ def extract_module_constants(source_file: SourceFile) -> dict[str, str]:
     """Return top-level SCREAMING_SNAKE_CASE constant names for one file.
 
     A plain reference to a module-level constant (for example using
-    ``MODEL_CHOICES`` without calling it) is otherwise invisible to
-    ``extract_code_relations``: only calls, imports, and inheritance are
-    tracked there. These constants deliberately are NOT registered as their own
-    graph entities -- they stay merged into the whole-module chunk chunking
-    already produces for them, so this only adds an extra name the shared
-    resolver can look up, pointing at the defining module itself rather than a
-    new entity.
+    ``MODEL_CHOICES`` without calling it) can only be linked if its name is
+    known. The constants are no entities of their own: they stay in the chunk
+    of the module, and their name points to the module that defines them.
 
     Parameters
     ----------
@@ -194,7 +188,7 @@ class _Visitor(ast.NodeVisitor):
     ----------
     module: str
         Qualified module name derived from the repository-relative source path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known-name mapping used to resolve unambiguous local entity references.
 
     Methods
@@ -225,7 +219,7 @@ class _Visitor(ast.NodeVisitor):
     def __init__(
         self: "_Visitor",
         module: str,
-        known: dict[str, set[str]],
+        known: _ReachableNames,
     ) -> None:
         """Initialize the module scope and relation accumulator.
 
@@ -234,7 +228,7 @@ class _Visitor(ast.NodeVisitor):
         module: str
             Qualified module name derived from the repository-relative source
             path.
-        known: dict[str, set[str]]
+        known: _ReachableNames
             Known-name mapping used to resolve unambiguous local entity
             references.
 

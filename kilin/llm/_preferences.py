@@ -33,6 +33,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from kilin._json import unique_keys
+from kilin._paths import is_linked
 from kilin.atomic_writes import atomic_create_text, atomic_write_text
 from kilin.conversation_ownership import ConversationFileLock
 from kilin.trace_logging import NullTraceLogger, TraceSink
@@ -45,33 +47,26 @@ __all__ = ["read_llm_settings", "read_llm_overrides", "write_llm_overrides"]
 LLM_SETTINGS_FILE = "llm_settings.json"
 
 
-def _object(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON object keys to avoid silent override loss.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Ordered pairs supplied by the JSON decoder.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate LLM settings key: {key}")
-        result[key] = value
-    return result
-
-
 def _path(root: str | Path, *, writing: bool = False) -> Path:
-    """Locate the settings file in an existing canonical project directory.
+    """Locate the settings file of a project.
 
     Parameters
     ----------
     root: str | pathlib.Path
         Project directory.
     writing: bool, optional
-        Require a committed project profile before writing.
+        Also require a committed project profile, and a lock that is not a
+        link. Defaults to False.
+
+    Returns
+    -------
+    pathlib.Path
+        Path of the file, which need not exist.
+
+    Raises
+    ------
+    ValueError
+        If the file or its lock is a link, or there is no project to write.
 
     """
 
@@ -79,10 +74,10 @@ def _path(root: str | Path, *, writing: bool = False) -> Path:
     if writing and not (root / "profile.ini").is_file():
         raise ValueError("LLM settings require an existing project.")
     path = root / LLM_SETTINGS_FILE
-    if path.is_symlink() or path.is_junction() or (
-        path.exists() and not path.is_file()
-    ):
+    if is_linked(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Invalid LLM settings file: {path}")
+    if writing and is_linked(ConversationFileLock(path).lock_path):
+        raise ValueError("Invalid LLM settings lock path.")
     return path
 
 
@@ -93,6 +88,11 @@ def _mode(thinking: bool) -> str:
     ----------
     thinking: bool
         Requested thinking mode.
+
+    Returns
+    -------
+    str
+        ``thinking`` or ``nonthinking``.
 
     """
 
@@ -109,6 +109,12 @@ def _check_identity(model_id: str, backend: str) -> None:
         Stable model identifier.
     backend: str
         Selected native execution backend.
+
+    Raises
+    ------
+    ValueError
+        If the identifier is empty, or the backend is not ``mlx`` or
+        ``torch``.
 
     """
 
@@ -144,7 +150,7 @@ def read_llm_settings(root: str | Path | None) -> dict:
     path = _path(root)
     try:
         data = json.loads(path.read_text(encoding="utf-8"),
-                          object_pairs_hook=_object)
+                          object_pairs_hook=unique_keys(path.name))
     except FileNotFoundError:
         return {}
     return _validate_document(data)
@@ -162,6 +168,11 @@ def _validate_document(data: object) -> dict:
     -------
     dict
         Structurally validated document.
+
+    Raises
+    ------
+    ValueError
+        If its structure or one of its keys is invalid.
 
     """
 
@@ -205,6 +216,11 @@ def read_llm_overrides(
     dict
         Independent copy of the explicitly configured values.
 
+    Raises
+    ------
+    ValueError
+        If the identity or the saved document is invalid.
+
     """
 
     _check_identity(model_id, backend)
@@ -221,7 +237,7 @@ def resolve_overrides(
 
     Parameters
     ----------
-    values: mapping of str to object
+    values: Mapping[str, object]
         Explicit sparse settings from one saved record.
     backend: str
         Selected native backend.
@@ -262,7 +278,7 @@ def override_revision(values: Mapping[str, object]) -> str:
 
     Parameters
     ----------
-    values: mapping of str to object
+    values: Mapping[str, object]
         JSON-compatible saved override record.
 
     Returns
@@ -294,7 +310,7 @@ def write_llm_overrides(
         Selected backend, mlx or torch.
     thinking: bool
         Mode to edit independently of the current answer preference.
-    values: mapping of str to object
+    values: Mapping[str, object]
         Complete sparse record to save; omitted keys inherit defaults.
     trace: TraceSink | None, optional
         Project configuration event sink.
@@ -302,6 +318,16 @@ def write_llm_overrides(
         Digest of the previous sparse record required by an editor save.
     vocabulary_size: int | None, optional
         Known vocabulary bound, if available during inspection.
+
+    Raises
+    ------
+    ValueError
+        If the project, the identity or a value is invalid, or the record is
+        not the one that the editor read.
+    ConversationLockedError
+        If another process is writing the file.
+    OSError
+        If the file cannot be read or written.
 
     Notes
     -----
@@ -318,10 +344,7 @@ def write_llm_overrides(
     if not isinstance(values, Mapping):
         raise ValueError("LLM overrides must be a mapping.")
     path = _path(root, writing=True)
-    owner = ConversationFileLock(path)
-    if owner.lock_path.is_symlink() or owner.lock_path.is_junction():
-        raise ValueError("Invalid LLM settings lock path.")
-    with owner:
+    with ConversationFileLock(path):
         data = read_llm_settings(root)
         before = data.get(model_id, {}).get(backend, {}).get(mode, {})
         if (expected_revision is not None
@@ -371,6 +394,11 @@ def validate_initial_overrides(data: object) -> dict:
     dict
         Validated sparse records, excluding empty records.
 
+    Raises
+    ------
+    ValueError
+        If the document or a value is invalid, or a setting is not supported.
+
     """
 
     result = {}
@@ -396,6 +424,14 @@ def initialize_llm_settings(root: str | Path, data: object) -> None:
         Newly created project, before any model is loaded.
     data: object
         Sparse initial overrides; all records are validated before writing.
+        Nothing is written if there are none.
+
+    Raises
+    ------
+    ValueError
+        If the project or a record is invalid.
+    FileExistsError
+        If the project already has model settings.
 
     """
 
@@ -403,10 +439,7 @@ def initialize_llm_settings(root: str | Path, data: object) -> None:
     if not checked:
         return
     path = _path(root, writing=True)
-    owner = ConversationFileLock(path)
-    if owner.lock_path.is_symlink() or owner.lock_path.is_junction():
-        raise ValueError("Invalid LLM settings lock path.")
-    with owner:
+    with ConversationFileLock(path):
         if path.exists():
             raise FileExistsError(f"LLM settings already exist: {path}")
         atomic_create_text(path, json.dumps(

@@ -2,11 +2,15 @@
 
 ``batch_classify`` answers questions such as "which Python mentions in the
 Smith paper are the authors' own code, and which are citations?". It
-collects candidates exhaustively with ``scan_and_list`` (exact mentions
-with surrounding lines), asks the answering model to label them in
-token-sized batches, validates every label, and counts in Python. The model
-labels; it never counts, so a skipped or invented item cannot change the
-totals unnoticed.
+collects candidates exhaustively with the same scan as ``scan_and_list``
+(exact mentions with surrounding lines), asks the answering model to label
+them in token-sized batches, validates every label, and counts in Python.
+The model labels; it never counts, so a skipped or invented item cannot
+change the totals unnoticed.
+
+The categories come from the settings or, when these name none, from the
+question: the router model proposes them. Every run also has the category
+``unclear``.
 
 Key Features
 ------------
@@ -32,20 +36,32 @@ Key Features
 Module Structure
 ----------------
 
-- ``ClassifySettings``
-- ``parse_settings``
+- ``ClassifySettings`` and ``parse_settings``
+
+    Settings of ``batch_classify`` in a project type.
+
 - ``run``
-- ``UNCLEAR``
-- ``Label``
-- ``validated_categories``
-- ``item_text``
-- ``plan_batches``
-- ``quick_sample``
-- ``estimate_seconds``
-- ``classify_prompt``
-- ``parse_labels``
-- ``classification_evidence``
-- ``classification_report``
+
+    Classify every mention the question asks about.
+
+- ``validated_categories`` and ``UNCLEAR``
+
+    The categories that the router model proposed, when they are usable,
+    and the one that is always offered.
+
+- ``item_text``, ``plan_batches``, ``quick_sample`` and
+  ``estimate_seconds``
+
+    The mentions as the model sees them, divided into calls, a sample for
+    the quick run, and the time that the calls take.
+
+- ``classify_prompt``, ``parse_labels`` and ``Label``
+
+    The prompts of one call, and the labels of its reply.
+
+- ``classification_evidence`` and ``classification_report``
+
+    The listed mentions as evidence, and the answer.
 
 Examples
 --------
@@ -64,25 +80,23 @@ import re
 from time import perf_counter
 from typing import Final
 
-from kilin.tools import partial_result
 from kilin._model_completion import IncompleteModelResponse
+from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
-from . import _configuration as _config
-from kilin.tools import (
-    ToolContext,
-    ToolRequest,
-    ToolResult,
-    check_choice,
-    check_int,
-    reject_unknown,
-)
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
     PLAN_CHOICE_QUICK,
     ConfirmationPolicy,
+    ToolContext,
     ToolPlan,
+    ToolRequest,
+    ToolResult,
+    check_choice,
+    check_int,
     confirm_plan,
+    partial_result,
+    reject_unknown,
 )
 from kilin.tools._shared.mentions import (
     Mention,
@@ -91,11 +105,16 @@ from kilin.tools._shared.mentions import (
     mention_location,
     mention_snippet,
 )
+from kilin.tools._shared.model_results import reply_object
 from kilin.tools._shared.paths import short_names
+from kilin.tools._shared.planning import all_of, number_of, pack
 from kilin.tools._shared.scan_settings import (
     SCAN_SETTING_NAMES,
     scan_fields,
 )
+from kilin.tools._shared.terms import either
+from . import _configuration as _config
+from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "UNCLEAR",
@@ -116,14 +135,6 @@ __all__ = [
 
 # Always offered, so the model never has to force a passage into a group.
 UNCLEAR: Final[str] = "unclear"
-# Rough speeds of an 8B 4-bit model on Apple silicon, for estimates only.
-_PROMPT_TOKENS_PER_SECOND: Final[float] = _config.PROMPT_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_SECOND: Final[float] = _config.REPLY_TOKENS_PER_SECOND
-_REPLY_TOKENS_PER_ITEM: Final[int] = _config.REPLY_TOKENS_PER_ITEM
-_PROMPT_OVERHEAD_TOKENS: Final[int] = _config.PROMPT_OVERHEAD_TOKENS
-# Room for one label object per item; reasons are asked to stay short.
-# Missing labels are retried in groups of at most this many items.
-_RETRY_GROUP: Final[int] = _config.RETRY_GROUP
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,25 +215,11 @@ def parse_settings(data: dict, where: str) -> ClassifySettings:
     )
     defaults = ClassifySettings()
     fields = scan_fields(data, where, defaults)
-    categories = data.get("categories", list(defaults.categories))
-    if (
-        not isinstance(categories, list)
-        or len(categories) == 1
-        or len(categories) > 8
-        or not all(
-            isinstance(item, str) and 0 < len(item.strip()) <= 40
-            for item in categories
-        )
-        or len({item.strip().casefold() for item in categories})
-        < len(categories)
-    ):
-        raise ValueError(
-            f"{where!r} categories must be 2-8 distinct labels of at most "
-            "40 characters, or empty."
-        )
     return ClassifySettings(
         **fields,
-        categories=tuple(item.strip() for item in categories),
+        categories=_config.check_categories(
+            where, data, "categories", defaults.categories
+        ),
         batch_tokens=check_int(
             where, data, "batch_tokens", defaults.batch_tokens, 500, 8000
         ),
@@ -264,16 +261,16 @@ def run(
     Notes
     -----
     Mentions are collected exhaustively first (see
-    ``scan_and_list.collect_mentions``). The plan (items, batches, calls,
-    approximate time, categories) is traced and, when the confirmation
-    policy asks, offered through ``context.confirm``. Batches use the
-    answering model with the tool's explicit thinking policy. A batch's
-    missing or invalid labels are retried once, in groups of at most eight
-    mentions; mentions still without a label are reported as not
-    classified. ``max_model_calls`` bounds initial batches, not the existing
-    label repairs or the coordinator's one nonthinking recovery attempt.
-    Incomplete batches stay unclassified and do not enter label repair;
-    independent batches continue with explicit partial status.
+    ``kilin.tools._shared.mentions.collect_mentions``). The plan (items,
+    batches, calls, approximate time, categories) is traced and, when the
+    confirmation policy asks, offered through ``context.confirm``. A
+    batch's missing or invalid labels are asked for once more, in groups of
+    at most ``RETRY_GROUP`` mentions; mentions still without a label are
+    reported as not classified. ``max_model_calls`` limits the batches, not
+    these further calls, nor the one that ``context.ask_model`` can repeat
+    without thinking. A batch whose reply is incomplete stays unclassified
+    and is not asked again; the other batches go on, and the result is
+    partial.
 
     """
 
@@ -296,9 +293,7 @@ def run(
     if not categories:
         context.done("No categories to sort into", evidence_count=0)
         return ToolResult(
-            "I couldn't tell which groups to sort the mentions into. Name "
-            "them in the question, for example: which mentions of "
-            '"Python" are the authors\' own code and which are citations?',
+            _WORDS.NO_GROUPS,
             (),
             summary,
         )
@@ -311,7 +306,7 @@ def run(
     batches = plan_batches(texts, settings.batch_tokens)
     to_run = batches[: settings.max_model_calls]
     quick = quick_sample(scan.mentions, texts, settings.batch_tokens)
-    listed = " or ".join(f"“{term}”" for term in scan.terms)
+    listed = either(scan.terms)
     details = [
         "Categories: " + ", ".join([*categories, UNCLEAR]),
         f"Model: {context.model_id}",
@@ -320,16 +315,17 @@ def run(
         left = len(scan.mentions) - sum(len(batch) for batch in to_run)
         details.append(
             f"The model-call limit ({settings.max_model_calls}) leaves "
-            f"{left} mentions unclassified."
+            f"{number_of(left, 'mention')} unclassified."
         )
     plan = ToolPlan(
         tool="batch_classify",
         summary=(
-            f"Classify {len(scan.mentions)} mentions of {listed} into "
+            f"Classify {number_of(len(scan.mentions), 'mention')} of "
+            f"{listed} into "
             f"{len(categories)} categories with the answering model."
         ),
         scope=found.scope_note
-        or f"All {len(scan.files_scanned)} indexed files.",
+        or all_of(len(scan.files_scanned), "indexed file").capitalize() + ".",
         items=len(scan.mentions),
         batches=len(batches),
         batches_to_run=len(to_run),
@@ -345,10 +341,10 @@ def run(
     if choice == PLAN_CHOICE_CANCEL:
         context.done("Cancelled before classifying", evidence_count=0)
         return ToolResult(
-            "Cancelled before classifying; no model calls were made. The "
-            f"plan was to classify {plan.items} mentions of {listed} in "
-            f"{plan.batches_to_run} model calls (about "
-            f"{_duration(plan.estimated_seconds)}).",
+            _WORDS.CANCELLED.format(
+                mentions=counted(plan.items, _WORDS.MENTIONS), terms=listed,
+                calls=counted(plan.batches_to_run, _WORDS.CALLS),
+                duration=_duration(plan.estimated_seconds)),
             (),
             summary,
         )
@@ -376,15 +372,15 @@ def run(
             )
         except IncompleteModelResponse as error:
             failures.append({
-                "item": f"Classification batch {number}",
+                "item": _WORDS.BATCH.format(number=number),
                 "items": [index + 1 for index in batch], **error.to_dict(),
             })
             failed.extend(batch)
             continue
         missing = [index for index in batch if index not in found_labels]
-        # Existing schema-repair retries apply only to completed model replies.
-        for start in range(0, len(missing), _RETRY_GROUP):
-            group = missing[start : start + _RETRY_GROUP]
+        # The reply was complete, but not every label in it was usable.
+        for start in range(0, len(missing), _config.RETRY_GROUP):
+            group = missing[start : start + _config.RETRY_GROUP]
             calls += 1
             try:
                 found_labels.update(_label_batch(
@@ -393,7 +389,7 @@ def run(
                 ))
             except IncompleteModelResponse as error:
                 failures.append({
-                    "item": f"Classification batch {number}, missing labels",
+                    "item": _WORDS.BATCH_LABELS.format(number=number),
                     "items": [index + 1 for index in group], **error.to_dict(),
                 })
         labels.update(found_labels)
@@ -410,8 +406,7 @@ def run(
             },
             turn_id=context.trace_turn_id,
         )
-    if found.services is not None:
-        found.services.validate()
+    found.services.validate()
     classified = sorted(index for batch in runs for index in batch)
     evidence = classification_evidence(
         scan, labels, categories, settings.max_listed
@@ -427,12 +422,9 @@ def run(
         scope_note=found.scope_note,
     )
     if found.unsearchable:
-        answer += (
-            "\n\nSelected files without searchable text were not "
-            "classified: " + ", ".join(
-                path.as_posix() for path in found.unsearchable
-            ) + "."
-        )
+        text = _WORDS.NOT_READABLE.format(names=", ".join(
+            path.as_posix() for path in found.unsearchable))
+        answer += f"\n\n{text}"
     counts = {category: 0 for category in [*categories, UNCLEAR]}
     for label in labels.values():
         counts[label.category] += 1
@@ -477,27 +469,33 @@ def _label_batch(
     indices: Sequence[int],
     context: ToolContext,
 ) -> dict[int, Label]:
-    """Label one batch of mentions; returns labels by mention index.
+    """Let the answering model label one batch of mentions.
 
     Parameters
     ----------
     question: str
-        Question or request to analyze.
+        The user's question.
     terms: Sequence[str]
-        Search terms used to prepare the classification question.
+        Searched terms.
     categories: Sequence[str]
-        Available classification categories.
+        Allowed categories, without ``UNCLEAR``.
     texts: Sequence[str]
-        Text passages or fields to inspect.
+        Item texts of all mentions.
     indices: Sequence[int]
-        Indexes of mentions included in this classification batch.
+        Mention indices of the batch (zero-based).
     context: ToolContext
-        Tool context for the current request.
+        KíLín's services.
 
     Returns
     -------
     dict[int, Label]
-        Assigned labels keyed by each mention index.
+        Valid labels by mention index; empty when the call failed with
+        another error than an incomplete reply.
+
+    Raises
+    ------
+    IncompleteModelResponse
+        If the reply is incomplete.
 
     """
 
@@ -531,12 +529,12 @@ def _duration(seconds: float) -> str:
     Parameters
     ----------
     seconds: float
-        Estimated duration in seconds.
+        The duration.
 
     Returns
     -------
     str
-        Approximate duration expressed in seconds or minutes.
+        Seconds below 90, else minutes.
 
     """
 
@@ -578,12 +576,7 @@ def validated_categories(reply: str) -> tuple[str, ...]:
 
     """
 
-    match = re.search(r"\{.*\}", reply, flags=re.S)
-    try:
-        value = json.loads(match.group(0)) if match else None
-    except ValueError:
-        value = None
-    items = value.get("categories") if isinstance(value, dict) else None
+    items = reply_object(reply).get("categories")
     if not isinstance(items, list):
         return ()
     found: list[str] = []
@@ -648,17 +641,10 @@ def plan_batches(
 
     """
 
-    batches: list[list[int]] = []
-    used = 0
-    for index, text in enumerate(texts):
-        size = estimate_tokens(text)
-        if batches and used + size <= batch_tokens:
-            batches[-1].append(index)
-            used += size
-        else:
-            batches.append([index])
-            used = size
-    return batches
+    return pack(
+        range(len(texts)), lambda index: estimate_tokens(texts[index]),
+        batch_tokens,
+    )
 
 
 def quick_sample(
@@ -722,15 +708,13 @@ def estimate_seconds(
 
     """
 
-    total = 0.0
-    for batch in batches:
-        prompt = _PROMPT_OVERHEAD_TOKENS + sum(
-            estimate_tokens(texts[index]) for index in batch
-        )
-        reply = _REPLY_TOKENS_PER_ITEM * len(batch)
-        total += 1.0 + prompt / _PROMPT_TOKENS_PER_SECOND
-        total += reply / _REPLY_TOKENS_PER_SECOND
-    return total
+    items = [index for batch in batches for index in batch]
+    return _config.SPEED.seconds(
+        len(batches) * _config.PROMPT_OVERHEAD_TOKENS
+        + sum(estimate_tokens(texts[index]) for index in items),
+        len(items) * _config.REPLY_TOKENS_PER_ITEM,
+        calls=len(batches),
+    )
 
 
 def classify_prompt(
@@ -916,23 +900,22 @@ def classification_report(
 
     """
 
-    quoted = " or ".join(f"“{term}”" for term in scan.terms)
+    quoted = either(scan.terms)
     total = len(scan.mentions)
     names = short_names(scan.files_scanned)
     labelled = len(labels)
     where = (
         names[scan.files_scanned[0]]
         if len(scan.files_scanned) == 1
-        else f"{len(scan.files_scanned)} files"
+        else _WORDS.FILES.format(number=len(scan.files_scanned))
     )
     lines = [
-        f"Classified **{labelled} of {total} mentions** of {quoted} in "
-        f"{where}."
+        _WORDS.CLASSIFIED.format(
+            labelled=labelled, total=total, terms=quoted, where=where)
     ]
     if quick:
         lines.append(
-            f"Quick sample: {len(classified)} mentions spread across the "
-            "files; the counts describe the sample only."
+            _WORDS.QUICK.format(number=len(classified))
         )
     if scope_note:
         lines += ["", scope_note]
@@ -940,12 +923,11 @@ def classification_report(
     counts = {category: 0 for category in order}
     for label in labels.values():
         counts[label.category] += 1
-    lines += ["", "**By category**", ""]
+    lines += ["", _WORDS.BY_GROUP, ""]
     lines += [f"- {category}: {counts[category]}" for category in order]
     if not_classified:
         lines.append(
-            f"- not classified: {len(not_classified)} (no valid label from "
-            "the model, even after a retry)"
+            _WORDS.NOT_CLASSIFIED.format(number=len(not_classified))
         )
     listed = _listed(scan, labels, categories, limit)
     number = 0
@@ -968,16 +950,12 @@ def classification_report(
     if len(listed) < labelled:
         lines += [
             "",
-            f"Listed {len(listed)} of {labelled} classified mentions; the "
-            "counts include all of them.",
+            _WORDS.LISTED.format(listed=len(listed), labelled=labelled),
         ]
     skipped = total - len(classified)
-    coverage = [f"Scanned all indexed text in {where}."]
+    coverage = [_WORDS.SCANNED.format(where=where)]
     if skipped and not quick:
-        coverage.append(
-            f"{skipped} mentions were not sent to the model because the "
-            "model-call limit was reached."
-        )
+        coverage.append(counted(skipped, _WORDS.NOT_SENT))
     lines += ["", " ".join(coverage)]
     return "\n".join(lines)
 
@@ -988,23 +966,23 @@ def _listed(
     categories: Sequence[str],
     limit: int,
 ) -> list[tuple[int, Mention]]:
-    """Labelled mentions grouped by category in display order, capped.
+    """Return the mentions to list, grouped by category.
 
     Parameters
     ----------
     scan: MentionScan
-        Scan result containing candidate items.
+        Scan result.
     labels: dict[int, Label]
-        Assigned mention labels indexed by mention position.
+        Labels by mention index (zero-based).
     categories: Sequence[str]
-        Available classification categories.
+        Categories in display order, without ``UNCLEAR``.
     limit: int
-        Maximum number of items or characters to include.
+        Most mentions.
 
     Returns
     -------
     list[tuple[int, Mention]]
-        Sorted, capped list of mention indexes and their records.
+        Mention indices with their mentions, in display order.
 
     """
 
@@ -1017,17 +995,17 @@ def _listed(
 
 
 def _plain(text: str) -> str:
-    """Replace square brackets with parentheses for plain-text output.
+    """Replace square brackets, which the chat would read as citations.
 
     Parameters
     ----------
     text: str
-        Plain-text output that may contain bracketed labels.
+        The model's reason.
 
     Returns
     -------
     str
-        Text with square brackets replaced by parentheses.
+        The text with parentheses instead.
 
     """
 

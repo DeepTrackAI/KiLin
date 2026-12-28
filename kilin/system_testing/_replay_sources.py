@@ -23,37 +23,40 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 
+from kilin._paths import is_linked, workspace_child_path
 from kilin.repository import _manifest_files
 from kilin.workspace import _hash_file
 
-from ._filesystem import is_incidental_metadata
+from ._filesystem import is_incidental_metadata, raise_error
 from .timeline import TimelineOperation, one
-from .traces import safe_path
 
 __all__ = []
 
 
 @dataclass(slots=True)
 class SourceCommand:
-    """Prepared arguments for an ordinary creation, addition or sync."""
+    """Prepared arguments for an ordinary creation, addition or sync.
+
+    Attributes
+    ----------
+    sources: list[str]
+        Managed files and folders to hand over, in their order.
+    selections: dict[str, list[str]]
+        Files to take from each of them.
+    decisions: dict[str, str] | None
+        Actions of a synchronization by path. None without one.
+    manifest: dict[str, dict]
+        Size and hash of every managed file afterwards.
+    omitted: tuple[str, ...]
+        What was asked for, but is not in the workspace.
+
+    """
 
     sources: list[str] = field(default_factory=list)
     selections: dict[str, list[str]] = field(default_factory=dict)
     decisions: dict[str, str] | None = None
     manifest: dict[str, dict] = field(default_factory=dict)
     omitted: tuple[str, ...] = ()
-
-
-def _scan_error(error: OSError) -> None:
-    """Propagate an inaccessible source directory.
-
-    Parameters
-    ----------
-    error: OSError
-        Directory traversal failure.
-
-    """
-    raise error
 
 
 class SourceReplay:
@@ -92,6 +95,11 @@ class SourceReplay:
         operations: tuple[TimelineOperation, ...]
             Chronologically ordered reference operations.
 
+        Raises
+        ------
+        ValueError
+            If a command cannot be repeated with the files of the workspace.
+
         """
         self.root = root
         self.commands: dict[int, SourceCommand] = {}
@@ -119,6 +127,12 @@ class SourceReplay:
         SourceCommand
             Arguments and expected post-operation source inventory.
 
+        Raises
+        ------
+        ValueError
+            If the recorded copies are ambiguous, are missing in the workspace,
+            or replace or remove something.
+
         """
         command = SourceCommand()
         copies = op.matching("workspace.source.copied")
@@ -133,7 +147,7 @@ class SourceReplay:
             data = event.details
             original = data["source"]
             managed = data["workspace_path"]
-            path = safe_path(self.root, managed)
+            path = workspace_child_path(self.root, managed)
             if (not managed.startswith("sources/")
                     or len(Path(managed).parts) != 2
                     or original in self._origins
@@ -147,7 +161,9 @@ class SourceReplay:
             elif data["kind"] == "folder" and path.is_dir():
                 selected = list(selected)
                 for name in selected:
-                    if not safe_path(self.root, f"{managed}/{name}").is_file():
+                    retained = workspace_child_path(
+                        self.root, f"{managed}/{name}")
+                    if not retained.is_file():
                         raise ValueError(f"Missing retained file: {name}")
             else:
                 raise ValueError(f"Missing retained source: {managed}")
@@ -210,7 +226,7 @@ class SourceReplay:
                     raise ValueError("Unsupported synchronization decision.")
                 # Preserve a keep only when that unimported source is still
                 # represented in the final snapshot. Never invent a file.
-                retained = safe_path(self.root, path)
+                retained = workspace_child_path(self.root, path)
                 relative = path.removeprefix("sources/")
                 if (path.startswith("sources/") and retained.is_file()
                         and relative not in self._manifest
@@ -240,18 +256,23 @@ class SourceReplay:
         op: TimelineOperation
             Original command that has just been executed.
 
+        Raises
+        ------
+        ValueError
+            If a managed file is missing, additional, linked, or different.
+
         """
         if op.start_sequence not in self.commands:
             return
         expected = self.commands[op.start_sequence].manifest
-        root = safe_path(destination, "sources")
+        root = workspace_child_path(destination, "sources")
         if not root.is_dir():
             raise ValueError("Replay has no managed source directory.")
         found = set()
-        for parent, directories, files in os.walk(root, onerror=_scan_error):
+        for parent, directories, files in os.walk(root, onerror=raise_error):
             for name in directories + files:
                 path = Path(parent) / name
-                if path.is_symlink():
+                if is_linked(path):
                     raise ValueError(f"Linked replay source: {path}")
                 if name in files:
                     if not path.is_file():
@@ -264,7 +285,7 @@ class SourceReplay:
                              f"missing={sorted(set(expected) - found)}, "
                              f"extra={sorted(found - set(expected))}.")
         for relative, record in expected.items():
-            path = safe_path(root, relative)
+            path = workspace_child_path(root, relative)
             if (path.stat().st_size != record["size_bytes"]
                     or _hash_file(path) != record["sha256"]):
                 raise ValueError(f"Replay source content differs: {relative}")

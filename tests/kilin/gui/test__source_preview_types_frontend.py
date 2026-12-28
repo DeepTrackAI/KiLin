@@ -19,26 +19,29 @@ from tests.kilin.gui._frontend_support import (
     extract_function as _function,
     run_node,
 )
+from tests.kilin.gui._page_support import PageFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 _APP = _ROOT / "kilin/gui/web/app.js"
 
 
+class TestFileTypesInThePage(PageFixture):
+
+    def test_preview_offers_what_the_new_project_accepts(self) -> None:
+        self.page(r"""
+send("settings", { ...E.settings,
+  profile: { ...E.settings.profile, extensions: [".md"] } });
+at("extensions").value = ".log";
+signals.pathsSelected(["/notes"]);
+const [[sources, extensions]] = asked("previewSources");
+assert.deepEqual(JSON.parse(sources), ["/notes"]);
+assert.deepEqual(JSON.parse(extensions), [".md", ".log"]);
+assert.deepEqual(collectSettings().extensions, [".md", ".log"]);
+""")
+
+
 class TestSourcePreviewTypesFrontend(unittest.TestCase):
     """Offer only files the new project accepts."""
-
-    def test_preview_and_creation_share_the_file_types(self):
-        """Both the preview request and the settings use one list."""
-
-        source = _APP.read_text(encoding="utf-8")
-        self.assertIn(
-            "JSON.stringify(projectFileTypes())",
-            _function(source, "previewSources"),
-        )
-        self.assertIn(
-            "extensions: projectFileTypes(),",
-            _function(source, "collectSettings"),
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_types_and_reasons(self):

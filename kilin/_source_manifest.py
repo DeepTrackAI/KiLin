@@ -11,8 +11,13 @@ Key Features
 
 Module Structure
 ----------------
-- Immutable records represent the accepted vocabulary, assignments and links.
+- ``SourceManifest`` holds the accepted state: ``AcceptedOrganization`` with
+  ``OrganizationIdentity``, ``SourceRole``, ``SourceRelation`` with
+  ``RelationKey``, and ``UnresolvedSource``.
 - ``parse_manifest`` and ``manifest_data`` own the disk representation.
+- ``canonical_path``, ``check_aliases`` and ``relation_key`` check paths and
+  links.
+- ``active_roles`` and ``active_relations`` keep what is available now.
 
 Examples
 --------
@@ -26,11 +31,11 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass
-from pathlib import PureWindowsPath
 import re
 from typing import Final
 import unicodedata
 
+from kilin._paths import relative_posix_path
 from kilin.plugins._versioning import _require_semver
 from kilin.source_organization import (
     SourceOrganization, _identifier, parse_source_organization,
@@ -40,28 +45,14 @@ __all__ = []
 
 SOURCE_ORGANIZATION_FORMAT: Final[str] = "kilin-source-manifest-v2"
 SOURCE_MANIFEST_FILE: Final[str] = "source_manifest.json"
+# The folder of the documents, as each file names it: the same in every
+# project, so that a project can be moved.
+_SOURCE_ROOT: Final[dict[str, str]] = {"base": "project", "path": "sources"}
 _MAX_BYTES: Final[int] = 16 * 1024 * 1024
 _MAX_FILES: Final[int] = 10_000
 _MAX_LINKS: Final[int] = 40_000
 _MAX_DECLARATIONS: Final[int] = 256
 _MAX_REVISION: Final[int] = 2**63 - 1
-
-
-@dataclass(frozen=True, slots=True)
-class SourceRoot:
-    """Bind accepted file identities to the canonical project sources.
-
-    Attributes
-    ----------
-    base: str
-        ``project``; other source-root bases are unsupported.
-    path: str
-        ``sources``; identities remain relative when the workspace moves.
-
-    """
-
-    base: str
-    path: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,8 +185,6 @@ class SourceManifest:
     ----------
     revision: int
         Monotonic semantic revision; initialization starts at zero.
-    source_root: SourceRoot
-        Accepted source-root binding.
     organization: AcceptedOrganization
         Accepted declarations and captured provenance.
     files: tuple[SourceRole, ...]
@@ -210,7 +199,6 @@ class SourceManifest:
     """
 
     revision: int
-    source_root: SourceRoot
     organization: AcceptedOrganization
     files: tuple[SourceRole, ...] = ()
     relations: tuple[SourceRelation, ...] = ()
@@ -234,6 +222,11 @@ def _exact(value: object, fields: str, where: str) -> dict:
     -------
     dict
         Checked object.
+
+    Raises
+    ------
+    ValueError
+        If the value is no object or has other fields.
 
     """
     if not isinstance(value, dict) or set(value) != set(fields.split()):
@@ -260,6 +253,11 @@ def _bounded(value: object, kind: type, limit: int, where: str) -> object:
     object
         Checked collection.
 
+    Raises
+    ------
+    ValueError
+        If the value has another type or too many items.
+
     """
     if type(value) is not kind or len(value) > limit:
         raise ValueError(f"Invalid or excessive {where} (limit {limit}).")
@@ -283,6 +281,11 @@ def _text(value: object, where: str, limit: int = 4096) -> str:
     str
         Unmodified text.
 
+    Raises
+    ------
+    ValueError
+        If the text is empty, too long, or has control characters.
+
     """
     if not isinstance(value, str) or not value or any(
         unicodedata.category(char) in ("Cc", "Cs") for char in value
@@ -304,12 +307,14 @@ def canonical_path(value: object) -> str:
     str
         Validated path.
 
+    Raises
+    ------
+    ValueError
+        If the path is not canonical.
+
     """
     name = _text(value, "source path")
-    parts = name.split("/")
-    if ("\\" in name or ":" in name or PureWindowsPath(name).drive
-            or any(p in ("", ".", "..") or p.endswith((" ", "."))
-                   for p in parts)):
+    if not relative_posix_path(name, portable=True):
         raise ValueError(f"Noncanonical source path: {name!r}.")
     return name
 
@@ -321,6 +326,11 @@ def check_aliases(paths: object) -> None:
     ----------
     paths: Iterable[str]
         Canonical path spellings; identical paths may repeat as references.
+
+    Raises
+    ------
+    ValueError
+        If two paths, or folders of them, would be the same on another system.
 
     """
     spellings: dict[str, str] = {}
@@ -337,26 +347,6 @@ def check_aliases(paths: object) -> None:
                 )
 
 
-def root_binding(value: object) -> SourceRoot:
-    """Validate the saved root identity without opening its path.
-
-    Parameters
-    ----------
-    value: object
-        JSON root binding.
-
-    Returns
-    -------
-    SourceRoot
-        Validated binding to the project's ``sources`` directory.
-
-    """
-    raw = _exact(value, "base path", "source_root")
-    if raw["base"] != "project" or raw["path"] != "sources":
-        raise ValueError("Source root must be the project sources directory.")
-    return SourceRoot("project", "sources")
-
-
 def _identity(value: object) -> OrganizationIdentity:
     """Validate captured type provenance independently of today's catalog.
 
@@ -369,6 +359,11 @@ def _identity(value: object) -> OrganizationIdentity:
     -------
     OrganizationIdentity
         Validated historical identity.
+
+    Raises
+    ------
+    ValueError
+        If a field of the project type is invalid.
 
     """
     raw = _exact(value, (
@@ -397,6 +392,12 @@ def _organization(value: object) -> AcceptedOrganization:
     -------
     AcceptedOrganization
         Validated accepted settings.
+
+    Raises
+    ------
+    ValueError
+        If the vocabulary is invalid or incomplete, or the detectors do not fit
+        the rules.
 
     """
     raw = _exact(value, (
@@ -448,6 +449,12 @@ def relation_key(
     -------
     RelationKey
         Validated edge key, even if its syntactically valid ID is unknown.
+
+    Raises
+    ------
+    ValueError
+        If a file is linked to itself, or the saved ends of an association are
+        in the wrong order.
 
     """
     first, second = canonical_path(source), canonical_path(target)
@@ -526,6 +533,11 @@ def _check_graph(manifest: SourceManifest) -> None:
     manifest: SourceManifest
         Structurally decoded state, including inactive records.
 
+    Raises
+    ------
+    ValueError
+        If the dependencies contain a cycle.
+
     """
     paths = {item.path for item in manifest.files}
     kinds = {r.id for r in manifest.organization.declaration.relation_types
@@ -565,6 +577,12 @@ def parse_manifest(value: object) -> SourceManifest:
     SourceManifest
         Structurally valid immutable state.
 
+    Raises
+    ------
+    ValueError
+        If the format, a field, a path or a link is invalid or repeated, or
+        if the file names another folder of documents than ``sources``.
+
     """
     raw = _exact(value, (
         "format revision source_root organization files relations "
@@ -575,7 +593,8 @@ def parse_manifest(value: object) -> SourceManifest:
     revision = raw["revision"]
     if type(revision) is not int or not 0 <= revision <= _MAX_REVISION:
         raise ValueError("Invalid source-manifest revision.")
-    binding = root_binding(raw["source_root"])
+    if raw["source_root"] != _SOURCE_ROOT:
+        raise ValueError("Source root must be the project sources directory.")
     organization = _organization(raw["organization"])
     declaration = organization.declaration
     files = []
@@ -624,7 +643,7 @@ def parse_manifest(value: object) -> SourceManifest:
     check_aliases((*paths, *(p for key in (*keys, *suppressed)
                              for p in (key.source, key.target))))
     manifest = SourceManifest(
-        revision, binding, organization, tuple(sorted(files)),
+        revision, organization, tuple(sorted(files)),
         tuple(sorted(relations, key=lambda item: item.key)),
         tuple(sorted(suppressed)), tuple(sorted(unresolved)),
     )
@@ -651,7 +670,7 @@ def manifest_data(manifest: SourceManifest) -> dict:
     return {
         "format": SOURCE_ORGANIZATION_FORMAT,
         "revision": manifest.revision,
-        "source_root": asdict(manifest.source_root),
+        "source_root": dict(_SOURCE_ROOT),
         "organization": {
             "derived_from": asdict(org.derived_from),
             "roles": list(declaration.roles),

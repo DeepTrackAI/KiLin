@@ -14,38 +14,56 @@ import shutil
 import unittest
 
 from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._page_support import PageFixture
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
 
+class TestSourceCardsInThePage(PageFixture):
+
+    def test_cards_and_their_models_are_set_and_made_again(self) -> None:
+        self.page(r"""
+send("settings", E.settings);
+send("opened", E.opened);
+click("open-models");
+for (const [tab, id] of [["indexing", "source-card-enabled"],
+  ["models", "source-card-mlx"]]) {
+  click(`.settings-tab[data-tab="${tab}"]`);
+  assert.ok(shown(id));
+}
+at("source-card-enabled").checked = true;
+at("source-card-kind").value = "scientific_paper";
+at("source-card-torch").value = "local/model";
+at("source-card-input").value = "4000";
+for (const kind of ["policy", "models"]) {
+  click(`save-source-card-${kind}`);
+  const { policy, models } = JSON.parse(asked("saveSourceCardSettings")[0][0]);
+  assert.deepEqual([policy.enabled, policy.kind],
+    [true, "scientific_paper"]);
+  assert.equal(models.torch.model_id, "local/model");
+  assert.equal(models.mlx.max_input_tokens, 4000);
+  assert.ok(busy);
+  setBusy(false);
+}
+const source_card_summary = { valid: 1, not_applicable: 2, failed: 3,
+  embedded: 4, total: 6 };
+const { source_cards } = E.opened;
+source_cards.policy.enabled = true;
+send("source_cards_applied", { source_cards, source_card_summary });
+assert.match(text("model-download-status"), /^Saved source-card settings/);
+assert.equal(text("source-card-summary"),
+  "1 valid · 2 ineligible · 3 failed · 4 embedded (6 recorded)");
+click("regenerate-source-cards");
+await answer("confirm");
+assert.equal(asked("regenerateSourceCards").length, 1);
+send("source_cards_regenerated", { source_card_summary });
+assert.match(text("model-download-status"), /^Source cards regenerated/);
+assert.equal(busy, false);
+""")
+
+
 class TestSourceCardFrontend(unittest.TestCase):
     """Exercise the independent card settings and action wiring."""
-
-    def test_indexing_and_model_controls_are_distinct(self):
-        """Expose core-owned model and policy fields in separate tabs."""
-        page = (_WEB / "index.html").read_text(encoding="utf-8")
-        source = (_WEB / "app.js").read_text(encoding="utf-8")
-        for field in (
-            "source-card-enabled", "source-card-kind",
-            "source-card-automatic", "source-card-mlx",
-            "source-card-torch", "source-card-thinking",
-            "source-card-temperature", "source-card-input",
-            "source-card-output", "source-card-summary",
-            "source-card-progress", "save-source-card-models",
-            "save-source-card-policy", "regenerate-source-cards",
-        ):
-            with self.subTest(field=field):
-                self.assertIn(f'id="{field}"', page)
-        self.assertIn(
-            'bridge.saveSourceCardSettings(JSON.stringify(', source
-        )
-        self.assertIn('bridge.regenerateSourceCards();', source)
-        self.assertIn('data.event === "source_cards_applied"', source)
-        self.assertIn('data.event === "source_cards_regenerated"', source)
-        # The existing normal index save handler remains functional.
-        self.assertEqual(
-            source.count('data.event === "indexing_applied"'), 1
-        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
     def test_settings_validation_save_and_confirmed_regeneration(self):

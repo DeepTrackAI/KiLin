@@ -52,13 +52,13 @@ False
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from configparser import ConfigParser
 from dataclasses import dataclass
-from io import StringIO
 import json
 from pathlib import Path
 from typing import Final
 
+from kilin._json import unique_keys
+from kilin._profile_file import PROFILE_FILE, read_profile, write_profile
 from kilin.atomic_writes import atomic_write_text
 from kilin.source_eligibility import document_candidate
 from kilin.project_type import ProjectType
@@ -75,7 +75,6 @@ __all__ = [
     "select_source_card_kinds",
 ]
 
-_PROFILE: Final[str] = "profile.ini"
 _SECTION: Final[str] = "source_cards"
 _OVERRIDES: Final[str] = "source_card_sources.json"
 _OVERRIDES_FORMAT: Final[str] = "source-card-source-settings-v1"
@@ -165,32 +164,36 @@ def read_source_card_policy(
     SourceCardPolicy
         Resolved core-owned indexing choice.
 
+    Raises
+    ------
+    ValueError
+        If the project type or a saved setting is invalid.
+
     """
 
     if not isinstance(project_type, ProjectType):
         raise ValueError("Expected a validated project type.")
-    reader = ConfigParser(interpolation=None)
-    reader.read(Path(root) / _PROFILE, encoding="utf-8")
-    if not reader.has_section(_SECTION):
+    profile = read_profile(root)
+    if not profile.has_section(_SECTION):
         return SourceCardPolicy(
             project_type.source_cards_enabled,
             project_type.source_card_kind,
             project_type.source_cards_automatic,
         )
-    keys = set(reader.options(_SECTION))
+    keys = set(profile.options(_SECTION))
     if keys - {"enabled", "kind", "automatic"}:
         raise ValueError("Unknown source-card project setting.")
     try:
-        kind = reader.get(
+        kind = profile.get(
             _SECTION, "kind", fallback=project_type.source_card_kind
         )
         return SourceCardPolicy(
-            reader.getboolean(
+            profile.getboolean(
                 _SECTION, "enabled",
                 fallback=project_type.source_cards_enabled,
             ),
             kind or None,
-            reader.getboolean(
+            profile.getboolean(
                 _SECTION, "automatic",
                 fallback=project_type.source_cards_automatic,
             ),
@@ -219,19 +222,15 @@ def write_source_card_policy(root: Path, policy: SourceCardPolicy) -> None:
     if not isinstance(policy, SourceCardPolicy):
         raise ValueError("Expected a SourceCardPolicy.")
     policy.__post_init__()
-    file = Path(root) / _PROFILE
-    if not file.is_file():
+    if not (Path(root) / PROFILE_FILE).is_file():
         raise ValueError("Project profile.ini does not exist.")
-    reader = ConfigParser(interpolation=None)
-    reader.read(file, encoding="utf-8")
-    if not reader.has_section(_SECTION):
-        reader.add_section(_SECTION)
-    reader.set(_SECTION, "enabled", str(policy.enabled).lower())
-    reader.set(_SECTION, "kind", policy.kind or "")
-    reader.set(_SECTION, "automatic", str(policy.automatic).lower())
-    output = StringIO()
-    reader.write(output)
-    atomic_write_text(file, output.getvalue())
+    profile = read_profile(root)
+    if not profile.has_section(_SECTION):
+        profile.add_section(_SECTION)
+    profile.set(_SECTION, "enabled", str(policy.enabled).lower())
+    profile.set(_SECTION, "kind", policy.kind or "")
+    profile.set(_SECTION, "automatic", str(policy.automatic).lower())
+    write_profile(root, profile)
 
 
 def read_source_card_overrides(
@@ -262,7 +261,7 @@ def read_source_card_overrides(
     try:
         data = json.loads(
             file.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_keys,
+            object_pairs_hook=unique_keys(_OVERRIDES),
         )
     except (json.JSONDecodeError, UnicodeError) as error:
         raise ValueError(
@@ -388,26 +387,3 @@ def _check_kind(kind: str | None) -> None:
         if not isinstance(kind, str):
             raise ValueError("Source-card kind must be a string.")
         SOURCE_CARD_KINDS.get(kind)
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    """Reject duplicate JSON keys before they can hide source choices.
-
-    Parameters
-    ----------
-    pairs: list[tuple[str, object]]
-        Members of a JSON object in source order.
-
-    Returns
-    -------
-    dict
-        Object whose keys are unique.
-
-    """
-
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate source-card settings key.")
-        result[key] = value
-    return result

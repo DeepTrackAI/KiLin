@@ -1,20 +1,26 @@
 """Validate shared mention-scanning fields with caller-owned defaults.
 
-The default values belong to each executable tool, not this service.
+The tools that list or classify mentions have four settings in common: how a
+term matches, how much context a mention gets, and how many are listed. Their
+default values belong to each tool; the ranges are the same.
 
 Key Features
 ------------
 
-- **Explicit defaults**
+- **The same meaning in every tool**
 
-    Validate shared scanning settings without importing a registered tool.
+    A setting has one check, whichever tool a project type configures.
 
 Module Structure
 ----------------
 
-- ``SCAN_SETTING_NAMES`` and ``scan_fields``
+- ``SCAN_SETTING_NAMES`` and ``ScanFieldDefaults``
 
-    Shared scanning fields and their typed validation.
+    The names of the settings, and an object with their default values.
+
+- ``scan_fields``
+
+    Validate the settings of one tool.
 
 Examples
 --------
@@ -103,4 +109,3 @@ def scan_fields(
             where, data, "max_listed", defaults.max_listed, 1, 1000
         ),
     }
-

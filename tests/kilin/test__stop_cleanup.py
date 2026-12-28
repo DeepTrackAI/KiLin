@@ -189,29 +189,17 @@ class TestStoppedCreationCleanup(unittest.TestCase):
         self.assertEqual(preserved, [str(project)])
         self.assertTrue(project.is_dir())
 
-    def test_old_marker_without_created_flag_is_preserved(self):
-        """Do not guess ownership from an older PID-only marker."""
-
-        project = self.make_claim("old", marker="pid=42\n")
-        removed, preserved = cleanup_stopped_creation(
-            self.parent, None, 42
-        )
-        self.assertEqual(removed, [])
-        self.assertEqual(preserved, [str(project)])
-        self.assertTrue(project.is_dir())
-        self.assertTrue((project / ".kilin-creating").is_file())
-
     def test_malformed_marker_is_not_an_ownership_lease(self):
         """Reject truncated or appended marker text, without guessing."""
 
-        invalid = ("pid=42", "pid=42\ncreated=1\nextra", "")
+        invalid = ("pid=42", "pid=42\n", "pid=42\ncreated=1\nextra", "")
         for index, value in enumerate(invalid):
             project = self.make_claim(f"bad-{index}", marker=value)
             self.assertTrue(project.exists())
         self.assertEqual(
             cleanup_stopped_creation(self.parent, None, 42), ([], [])
         )
-        self.assertEqual(len(list(self.parent.iterdir())), 3)
+        self.assertEqual(len(list(self.parent.iterdir())), 4)
 
     def test_links_and_folders_outside_parent_are_not_deleted(self):
         """Follow neither linked workspaces nor linked marker files."""
@@ -275,6 +263,18 @@ class TestStoppedCreationCleanup(unittest.TestCase):
         self.assertEqual(preserved, [str(outer)])
         self.assertTrue(project.is_dir())
         self.assertTrue((outer / "profile.ini").is_file())
+
+    def test_link_is_not_reported_as_a_kept_project(self):
+        target = self.parent / "target"
+        target.mkdir()
+        link = self.parent / "link"
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"Folder links are unavailable: {error}")
+        self.assertEqual(
+            cleanup_stopped_creation(self.parent, link, 0), ([], []))
+        self.assertTrue(link.is_symlink())
 
 
 if __name__ == "__main__":

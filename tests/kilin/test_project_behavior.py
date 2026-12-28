@@ -13,9 +13,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import kilin
 from kilin.project_behavior import (
@@ -25,67 +24,7 @@ from kilin.project_behavior import (
     save_project_behavior,
 )
 from kilin.project_type import project_type
-
-
-class ProjectBehaviorFixture(unittest.TestCase):
-    """Create independent literature projects with no loaded models."""
-
-    def setUp(self) -> None:
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.first = self.root / "first"
-        self.second = self.root / "second"
-        kilin.initialize_project(self.first, "literature")
-        kilin.initialize_project(self.second, "literature")
-
-    def save_global(self, **changes: object) -> dict:
-        """Save the global editor while retaining all other values."""
-
-        payload = project_behavior_settings(self.first)
-        settings = deepcopy(payload["global"]["values"])
-        settings.update(changes)
-        return save_project_behavior(
-            self.first, "global", settings,
-            expected_revision=payload["revision"],
-        )
-
-    def save_intent(self, name: str, **changes: object) -> dict:
-        """Save an existing intent with selected overridden values."""
-
-        payload = project_behavior_settings(self.first)
-        original = next(
-            item for item in payload["intents"] if item["id"] == name
-        )
-        values = deepcopy(original["values"])
-        values.update(changes)
-        return save_project_behavior(
-            self.first, "intent", values, intent_id=name,
-            expected_revision=payload["revision"],
-        )
-
-    def save_memory(self, **changes: object) -> dict:
-        """Save the independent memory policy with a revision check."""
-
-        payload = project_behavior_settings(self.first)
-        values = deepcopy(payload["memory"]["values"])
-        values.update(changes)
-        return save_project_behavior(
-            self.first, "memory", values,
-            expected_revision=payload["revision"],
-        )
-
-    def save_intent_memory(self, name: str, **changes: object) -> dict:
-        """Save one intent's independent memory settings."""
-
-        payload = project_behavior_settings(self.first)
-        item = next(x for x in payload["intents"] if x["id"] == name)
-        values = deepcopy(item["memory"]["values"])
-        values.update(changes)
-        return save_project_behavior(
-            self.first, "intent_memory", values, intent_id=name,
-            expected_revision=payload["revision"],
-        )
+from tests.kilin._project_behavior_support import ProjectBehaviorFixture
 
 
 class TestProjectBehavior(ProjectBehaviorFixture):
@@ -99,6 +38,152 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         self.assertEqual(values["global"]["values"],
                          values["global"]["defaults"])
         self.assertEqual(len(values["intents"]), len(base.intents))
+
+    def test_conditional_defaults_customization_inheritance_and_reset(self):
+        from kilin._instructions import CONDITIONAL_PROMPTS
+
+        defaults = project_behavior_settings(self.first)
+        self.assertEqual(defaults["conditional_prompt_defaults"],
+                         dict(CONDITIONAL_PROMPTS))
+        global_settings = defaults["global"]["values"]["conditional_prompts"]
+        self.assertTrue(all(global_settings.values()))
+        self.save_global(conditional_prompts={
+            **global_settings, "evidence_available": "Project citation style.",
+        })
+        self.save_intent("question_answering", conditional_prompts={
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(
+            dict(config.conditional_prompts)["evidence_available"],
+            "Project citation style.",
+        )
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_prompts), {
+            "evidence_available": "Intent citation style.",
+            "multiple_sources": False,
+        })
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        # Removing the packaged small-talk override genuinely inherits;
+        # restoring it returns to the packaged disabled setting.
+        self.save_intent("small_talk", conditional_prompts={})
+        actual = effective_project_type(self.first)
+        self.assertEqual(actual.intents["small_talk"].conditional_prompts, ())
+        payload = project_behavior_settings(self.first)
+        for name in ("small_talk", "question_answering"):
+            record = next(i for i in payload["intents"] if i["id"] == name)
+            payload = save_project_behavior(
+                self.first, "intent", record["defaults"], intent_id=name,
+                expected_revision=payload["revision"],
+            )
+        save_project_behavior(
+            self.first, "global", payload["global"]["defaults"],
+            expected_revision=payload["revision"],
+        )
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+        for value in ({"bad": True}, {"evidence_available": " "},
+                      {"evidence_available": {"$delete": True}}, None):
+            before = (self.first / PROJECT_BEHAVIOR_FILE).read_bytes()
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.save_global(conditional_prompts=value)
+            self.assertEqual((self.first / PROJECT_BEHAVIOR_FILE).read_bytes(),
+                             before)
+
+    def test_conditional_answer_guidance_round_trip(self):
+        """Persist sparse overrides independently of system conditions."""
+
+        self.save_global(conditional_answer_guidance={
+            "evidence_available": "Project guidance.",
+        })
+        self.save_intent("question_answering", conditional_answer_guidance={
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        config = effective_project_type(self.first)
+        self.assertEqual(dict(config.conditional_answer_guidance), {
+            "evidence_available": "Project guidance.",
+        })
+        intent = config.intents["question_answering"]
+        self.assertEqual(dict(intent.conditional_answer_guidance), {
+            "evidence_available": False,
+            "multiple_sources": "Compare independently.",
+        })
+        self.assertTrue(dict(config.conditional_prompts)["evidence_available"])
+        self.assertEqual(effective_project_type(self.second),
+                         project_type("literature"))
+        with self.assertRaises(ValueError):
+            self.save_global(conditional_answer_guidance={
+                "evidence_available": True,
+            })
+        payload = project_behavior_settings(self.first)
+        for record in payload["intents"]:
+            if record["id"] == "question_answering":
+                self.save_intent(record["id"],
+                    conditional_answer_guidance=record["defaults"][
+                        "conditional_answer_guidance"
+                    ])
+        self.save_global(conditional_answer_guidance=payload["global"][
+            "defaults"
+        ]["conditional_answer_guidance"])
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+
+    def test_grounded_writing_citation_overrides_are_editable(self):
+        workspace = self.root / "writing_citations"
+        kilin.initialize_project(workspace, "writing")
+        payload = project_behavior_settings(workspace)
+        values = deepcopy(payload["global"]["values"])
+        values["conditional_prompts"]["evidence_available"] = (
+            "Project citation style."
+        )
+        payload = save_project_behavior(
+            workspace, "global", values,
+            expected_revision=payload["revision"],
+        )
+        name = "grounded_writing"
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        packaged = record["defaults"]["conditional_prompts"]
+        self.assertIn("In the Evidence notes",
+                      packaged["evidence_available"])
+        self.assertIs(packaged["multiple_sources"], False)
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
+        for override in (
+            {"evidence_available": False},
+            {"evidence_available": "Custom drafting citations."},
+            {},
+        ):
+            with self.subTest(override=override):
+                values = deepcopy(record["values"])
+                values["conditional_prompts"] = override
+                payload = save_project_behavior(
+                    workspace, "intent", values, intent_id=name,
+                    expected_revision=payload["revision"],
+                )
+                config = effective_project_type(workspace)
+                self.assertEqual(
+                    dict(config.intents[name].conditional_prompts),
+                    override,
+                )
+                effective = dict(config.conditional_prompts)
+                effective.update(override)
+                self.assertEqual(
+                    effective["evidence_available"],
+                    override.get("evidence_available",
+                                 "Project citation style."),
+                )
+        record = next(i for i in payload["intents"] if i["id"] == name)
+        save_project_behavior(
+            workspace, "intent", record["defaults"], intent_id=name,
+            expected_revision=payload["revision"],
+        )
+        config = effective_project_type(workspace)
+        self.assertEqual(dict(config.intents[name].conditional_prompts),
+                         packaged)
 
     def test_writing_default_inherits_unless_project_overrides(self):
         """Keep an explicit project-local writing preference authoritative.
@@ -422,8 +507,10 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         self.assertEqual(initial["memory"]["values"],
                          initial["memory"]["defaults"])
         self.assertFalse(initial["memory"]["values"]["enabled"])
-        self.assertEqual(initial["global"]["values"]["history"],
-                         {"recent_turns": 2})
+        self.assertEqual(initial["global"]["values"]["history"], {
+            "recent_turns": 2,
+            "compact_context": {"enabled": True, "max_tokens": 512},
+        })
         updated = self.save_memory(
             enabled=True, questions="none", answers="all",
             max_hits=6, max_tokens=2400,
@@ -569,21 +656,95 @@ class TestProjectBehavior(ProjectBehaviorFixture):
 
     def test_corrupted_or_foreign_overrides_fail_closed(self):
         path = self.first / PROJECT_BEHAVIOR_FILE
-        for value in (
-            '{"format":"other-format","project_type_id":'
-            '"code","global":{},"intents":{}}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"intents":{"other":{}}}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"intents":{},"unexpected":1}',
-            '{"format":"other-format","project_type_id":'
-            '"literature","global":{},"global":{},"intents":{}}',
-            '{not valid json',
+        saved = {
+            "format": "project-behavior", "project_type_id": "literature",
+            "global": {}, "intents": {}, "capabilities": {}, "memory": {},
+        }
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertEqual(effective_project_type(self.first),
+                         project_type("literature"))
+        for value, message in (
+            (json.dumps({**saved, "project_type_id": "code"}),
+             "belongs to another project type"),
+            (json.dumps({**saved, "intents": {"other": {}}}),
+             "unknown settings: other"),
+            (json.dumps({**saved, "unexpected": 1}),
+             "unknown settings: unexpected"),
+            (json.dumps(saved)[:-1] + ', "global": {}}',
+             "Repeated keys in project_behavior.json: 'global'"),
+            ("{not valid json", "not valid UTF-8 JSON"),
         ):
-            with self.subTest(value=value):
+            with self.subTest(message=message):
                 path.write_text(value, encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, message):
                     effective_project_type(self.first)
+
+    def test_unusable_files_are_refused_and_kept(self):
+        """Do not read links, folders, long or incomplete files."""
+
+        path = self.first / PROJECT_BEHAVIOR_FILE
+        saved = {
+            "format": "project-behavior", "project_type_id": "literature",
+            "global": {}, "intents": {}, "capabilities": {}, "memory": {},
+        }
+        outside = self.root / "outside.json"
+        outside.write_text(json.dumps(saved), encoding="utf-8")
+        path.mkdir()
+        with self.assertRaisesRegex(ValueError, "regular project file"):
+            effective_project_type(self.first)
+        path.rmdir()
+        try:
+            path.symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"No links on this system: {error}")
+        with self.assertRaisesRegex(ValueError, "regular project file"):
+            effective_project_type(self.first)
+        path.unlink()
+        for value, message in (
+            ([], "must be an object"),
+            ({key: value for key, value in saved.items()
+              if key != "memory"}, "missing required settings"),
+        ):
+            with self.subTest(message=message):
+                path.write_text(json.dumps(value), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    effective_project_type(self.first)
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        size = path.stat().st_size
+        with patch("kilin.project_behavior._MAX_BYTES", size):
+            effective_project_type(self.first)
+        with patch("kilin.project_behavior._MAX_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                effective_project_type(self.first)
+
+    def test_a_change_must_be_complete_and_not_too_long(self):
+        """Refuse it before the file is written."""
+
+        with self.assertRaisesRegex(ValueError, "must be an object"):
+            save_project_behavior(self.first, "global", ["history"])
+        with patch("kilin.project_behavior._MAX_BYTES", 300):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                self.save_global(system_prompt="x" * 300)
+        self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
+
+    def test_disliked_answers_count_without_other_history_settings(self):
+        """The memory editor owns one field of the history."""
+
+        path = self.first / PROJECT_BEHAVIOR_FILE
+        packaged = project_type("literature")
+        for history in ({}, {"history": {"$delete": True}}):
+            with self.subTest(history=history):
+                path.write_text(json.dumps({
+                    "format": "project-behavior",
+                    "project_type_id": "literature", "global": history,
+                    "intents": {}, "capabilities": {},
+                    "memory": {"exclude_disliked_answers": (
+                        not packaged.exclude_disliked_answers
+                    )},
+                }), encoding="utf-8")
+                effective = effective_project_type(self.first)
+                self.assertEqual(effective.exclude_disliked_answers,
+                                 not packaged.exclude_disliked_answers)
 
 
 if __name__ == "__main__":

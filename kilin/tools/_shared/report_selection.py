@@ -10,13 +10,21 @@ Key Features
 
 - Read only the two known report namespaces, never arbitrary plugin files.
 - Recognize exact qualified paths and explicit document or project scope.
-- Keep existing report-name matching and deterministic diagnostics.
+- Prefer the longest name that a request contains, and say which names are
+  possible when several remain.
 
 Module Structure
 ----------------
 
+- ``shipped_templates``: the packaged templates for a new project.
+- ``ReportEntry`` and ``OwnedReportEntry``: a template file with its
+  problem, if any, and the report tool it belongs to.
 - ``report_entries`` and ``sibling_report_entries``: inspect namespaces.
+- ``qualified_references`` and ``without_report_references``: find the
+  template paths in a request, or take them out before looking for sources.
 - ``report_matches`` and ``select_report_matches``: resolve named requests.
+- ``TEMPLATE_CHOOSE``: the setting that leaves the template to the request
+  and the user.
 - ``ReportSelectionMessages``, ``choose_report_template``: select a
   template using its owner's validation and diagnostic policy.
 - ``report_routing``: construct dynamic template cues and descriptions.
@@ -39,6 +47,7 @@ import re
 from typing import TYPE_CHECKING, Final, TypeAlias
 from unicodedata import normalize
 
+from kilin.languages import MESSAGES
 from kilin.source_eligibility import without_source_filenames
 from kilin.tools._contract import ToolRouting
 from kilin.tools._registry import (
@@ -55,14 +64,16 @@ from kilin.tools._shared.report_templates import (
     load_template,
     template_names,
 )
-from kilin.workspace_resources import templates_folder
+from kilin.workspace_resources import (
+    WorkspaceResource, template_resource, templates_folder,
+)
+
+_WORDS: Final = MESSAGES.reports
 
 if TYPE_CHECKING:
     from kilin.project_type import ProjectType
 
 __all__ = [
-    "CHECK_TEMPLATE",
-    "LIST_TEMPLATES",
     "ReportEntry",
     "ReportSelectionMessages",
     "TEMPLATE_CHOOSE",
@@ -76,6 +87,7 @@ __all__ = [
     "report_matches",
     "select_report_matches",
     "report_intent_override",
+    "shipped_templates",
 ]
 
 TEMPLATE_CHOOSE: Final[str] = "choose"
@@ -95,26 +107,37 @@ _BARE_MARKDOWN: Final[re.Pattern[str]] = re.compile(
     r"[^/\\\r\n`\"]*?\.md" + _PATH_END,
     re.I,
 )
-_PROJECT_SCOPE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:(?:whole|entire)\s+(?:project|collection)|"
-    r"(?:all|every)\s+(?:of\s+)?(?:the\s+)?"
-    r"(?:papers|documents|articles)|"
-    r"(?:project|collection)\s+(?:report(?:\s+templates?)?|templates?)|"
-    r"summari[sz]e\s+(?:this|the|my|our)\s+(?:project|collection))\b",
-    re.I,
-)
-_DOCUMENT_SCOPE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:(?:one|single|individual)\s+(?:paper|document|article)|"
-    r"(?:paper|document)\s+report)\b", re.I,
-)
-LIST_TEMPLATES: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:list|which|what|show|available)\b[^\n]{0,40}\btemplates\b"
-    r"|\btemplates\b[^\n]{0,40}\b(?:do\s+(?:i|we)\s+have|available)\b",
-    re.I,
-)
-CHECK_TEMPLATE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:check|validate|test|verify)\b[^\n]{0,40}\btemplate\b", re.I,
-)
+
+
+def shipped_templates(
+    folder: Path, template: str, tool: str,
+) -> tuple[WorkspaceResource, ...]:
+    """Declare the packaged templates that an intent needs in a project.
+
+    Parameters
+    ----------
+    folder: pathlib.Path
+        Folder with the templates that the tool ships.
+    template: str
+        The template of the intent, or ``TEMPLATE_CHOOSE``.
+    tool: str
+        The report tool.
+
+    Returns
+    -------
+    tuple[WorkspaceResource, ...]
+        For ``TEMPLATE_CHOOSE``, all templates and the guide to the format.
+        Otherwise the named template, or none when the tool does not ship
+        it: the user can provide it later.
+
+    """
+
+    if template == TEMPLATE_CHOOSE:
+        sources = sorted(folder.glob("*.md"))
+    else:
+        source = folder / f"{template}.md"
+        sources = [source] if source.exists() else []
+    return tuple(template_resource(source, tool) for source in sources)
 
 
 def report_entries(
@@ -232,7 +255,7 @@ def _qualified_mentions(
 
     Returns
     -------
-    list of tuple
+    list[tuple[str, str, tuple[int, int]]]
         Owner, case-folded stem, and span of each reference, including
         delimiters. An unclosed delimiter produces an empty stem.
 
@@ -281,8 +304,8 @@ def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     -------
     tuple[tuple[str, str], ...]
         Tool IDs and normalized, case-folded stems in mention order. A
-        malformed quoted path retains its owner with an empty stem so
-        routing can return a diagnostic instead of selecting a default.
+        malformed quoted path gives its owner with an empty stem, so that
+        the answer can name the problem instead of using a default.
 
     """
 
@@ -292,13 +315,17 @@ def qualified_references(question: str) -> tuple[tuple[str, str], ...]:
     ))
 
 
-def without_report_references(question: str) -> str:
-    """Remove qualified template paths before selecting a source document.
+def without_report_references(
+    question: str, *, selected_name: str | None = None,
+) -> str:
+    """Remove accepted template references before selecting source files.
 
     Parameters
     ----------
     question: str
         Original request, possibly naming a template and a source.
+    selected_name: str | None, optional
+        Validated template name, if already selected by the report tool.
 
     Returns
     -------
@@ -310,6 +337,15 @@ def without_report_references(question: str) -> str:
     # Remove exactly the same spans used to resolve the requested format.
     for _, _, (start, end) in reversed(_qualified_mentions(question)):
         question = question[:start] + " " + question[end:]
+    if selected_name is not None:
+        # A bare template filename is a format only in an explicit format
+        # clause. A separately named source with that basename stays.
+        name = re.escape(selected_name + ".md")
+        question = re.sub(
+            rf"{_WORDS.USES_TEMPLATE}[`\"']?{name}[`\"']?"
+            r"(?![\w/-]|\.[\w./-])",
+            " ", question, flags=re.I,
+        )
     return question
 
 
@@ -328,8 +364,8 @@ def _scope_owner(question: str) -> str | None:
 
     """
 
-    project = bool(_PROJECT_SCOPE.search(question))
-    document = bool(_DOCUMENT_SCOPE.search(question))
+    project = bool(_WORDS.PROJECT_SCOPE.search(question))
+    document = bool(_WORDS.DOCUMENT_SCOPE.search(question))
     if project == document:
         return None
     return TOOL_PROJECT_SUMMARY if project else TOOL_GENERATE_PAPER_SUMMARY
@@ -377,14 +413,14 @@ def report_matches(
     Returns
     -------
     list[OwnedReportEntry]
-        Matched entries, retaining namespace identity. Exact qualified
-        paths take precedence; a scope phrase resolves cross-tool ties.
+        Matched entries with their owners. Exact qualified paths take
+        precedence; a scope phrase resolves cross-tool ties.
 
     Raises
     ------
     ValueError
-    If a qualified path is malformed, ambiguous, belongs to another
-    tool, or does not identify an existing report template.
+        If a qualified path is malformed, ambiguous, belongs to another
+        tool, or does not identify a report template of the project.
 
     """
 
@@ -740,9 +776,10 @@ def report_intent_override(
 
     Returns
     -------
-    str or None
-        Explicitly selected report intent, otherwise None (keep existing
-        cue ordering). No model or filesystem operation is performed.
+    str | None
+        The report intent that the question selects; None when it leaves
+        the choice to the order of the cues. Neither a model nor a file is
+        read for this.
 
     """
 
@@ -753,9 +790,10 @@ def report_intent_override(
         for owner in _OWNERS
     }
     action = without_source_filenames(without_report_references(question))
-    if LIST_TEMPLATES.search(action) or CHECK_TEMPLATE.search(action):
-        # The existing inventory/check operation belongs to the document
-        # tool but may describe both namespaces without running a report.
+    if (_WORDS.LIST_TEMPLATES.search(action)
+            or _WORDS.CHECK_TEMPLATE.search(action)):
+        # Listing and checking templates belongs to the tool for single
+        # papers. It describes both namespaces and runs no report.
         if qualified or any(key in matched for key, _ in
                             by_owner[TOOL_GENERATE_PAPER_SUMMARY]):
             candidates = by_owner[TOOL_GENERATE_PAPER_SUMMARY]

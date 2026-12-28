@@ -1,7 +1,7 @@
 """Keep independently completed report sections after model failures.
 
-Exercise real Markdown publication and existing validation, without a model,
-PDF renderer or network. A partial report never replaces a completed report.
+The report is really checked and saved, without a model, PDF renderer or
+network. A partial report never replaces a completed report.
 
 """
 
@@ -17,13 +17,13 @@ from unittest.mock import Mock, patch
 
 from kilin._model_completion import IncompleteModelResponse
 from kilin.tools._shared.document_notes import take_notes
-from kilin.tools._shared.outputs import save_output_file
 from kilin.tools._shared.group_reading import GroupReading
-from kilin.tools.generate_paper_summary import tool
-from kilin.tools.generate_paper_summary._report_template import (
+from kilin.tools._shared.outputs import save_output_file
+from kilin.tools._shared.report_templates import (
     ReportTemplate,
     TemplateSection,
 )
+from kilin.tools.generate_paper_summary import tool
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.generate_paper_summary import (
     _support as report_fixtures,
@@ -119,13 +119,41 @@ class TestReportRecovery(unittest.TestCase):
         self.assertIn("Third completed", text)
         self.assertIn("Not completed:", text)
 
+    def test_part_at_the_output_limit_does_not_make_a_partial_report(self):
+        """Complete the report from the halves of a part."""
+
+        passages = [chunk("1", "First observation."),
+                    chunk("2", "Second observation.", line=10)]
+        self.stack.enter_context(patch.object(
+            tool, "_choose_paper", return_value=GroupReading(
+                Path("paper.md"), tuple(passages), (Path("paper.md"),),
+                (), "named",
+            ),
+        ))
+        self.stack.enter_context(patch.object(
+            GroupReading, "parts", return_value=[[0, 1]]
+        ))
+        self.notes.side_effect = take_notes
+        self.context.ask_model = Mock(side_effect=[
+            _failure(), "- First observation [1]", "- Second observation [2]",
+        ])
+        self.context.trace.include_content = False
+        result = self._run()
+        self.assertNotIn("status", result.summary)
+        self.assertTrue(result.summary["reading_complete"])
+        self.assertEqual(result.summary["passages_read"], 2)
+        self.assertEqual(result.summary["notes"], 2)
+        self.assertTrue(result.summary["saved"].endswith("paper_summary.md"))
+        self.pdf.assert_called_once()
+        self.assertNotIn("UNSAFE", result.answer)
+
     def test_failed_reading_omits_notes_and_continues(self):
         passages = [chunk("1", "Failed input."),
                     chunk("2", "Verified later observation.", line=10)]
         self.stack.enter_context(patch.object(
             tool, "_choose_paper", return_value=GroupReading(
             Path("paper.md"), tuple(passages), (Path("paper.md"),),
-            (), "named", False,
+            (), "named",
         )))
         self.stack.enter_context(patch.object(
             GroupReading, "parts", return_value=[[0], [1]]

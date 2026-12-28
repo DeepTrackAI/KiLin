@@ -16,9 +16,8 @@ from importlib.util import find_spec
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from docx import Document
 
@@ -28,6 +27,7 @@ from kilin.tools.generate_paper_summary.tool import (
     _choose_paper,
     paper_citation,
 )
+from tests.kilin.tools._shared._support import bind_sources, tool_context
 
 FIXTURE = (
     Path(__file__).resolve().parents[2]
@@ -48,7 +48,10 @@ class TestWordPaperSummary(unittest.TestCase):
         outputs.mkdir()
         self.file = outputs / "sample.docx"
         shutil.copyfile(FIXTURE, self.file)
-        self.context = SimpleNamespace(project_root=self.root, chunks=())
+        self.context = tool_context(
+            project_root=self.root, chunks=(), ask_router=Mock(),
+        )
+        bind_sources(self.context)
 
     def test_choose_word_output_and_cite_its_properties(self) -> None:
         """Select a named Word document without model inference."""
@@ -59,11 +62,10 @@ class TestWordPaperSummary(unittest.TestCase):
         )
         self.assertNotIsInstance(chosen, str)
         path, passages = chosen.anchor, chosen.chunks
-        reason, guessed = chosen.reason, chosen.guessed
         self.assertIsNone(chosen.services)
         self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.docx"))
-        self.assertEqual((reason, guessed), ("named in the question", False))
+        self.assertEqual(chosen.reason, "named in the question")
         self.assertTrue(passages)
         citation = paper_citation(self.root / path, passages)
         self.assertEqual(
@@ -93,12 +95,11 @@ class TestWordPaperSummary(unittest.TestCase):
         )
         self.assertNotIsInstance(chosen, str)
         path, passages = chosen.anchor, chosen.chunks
-        reason, guessed = chosen.reason, chosen.guessed
         self.assertIsNone(chosen.services)
         self.assertEqual(chosen.members, (path,))
         self.assertEqual(path, Path("outputs/sample.doc"))
         self.assertTrue(passages)
-        self.assertEqual((reason, guessed), ("named in the question", False))
+        self.assertEqual(chosen.reason, "named in the question")
 
     def test_doc_uses_ole_metadata_when_available(self) -> None:
         """Accept legacy Word metadata through the shared reader."""

@@ -3,48 +3,48 @@
   "settings": {
     "template": {
       "title": "Report template",
-      "summary": "Selects the report template used for paper summaries.",
-      "description": "Chooses a registered template for structured summary generation."
+      "summary": "Chooses the template for a request that names none.",
+      "description": "A file name in the project's templates folder, without .md."
     },
     "part_tokens": {
       "title": "Part token budget",
-      "summary": "Sets the token budget for one part of a multi-part operation.",
-      "description": "Estimated tokens per physical reading part. An oversized indivisible passage remains a single part; parts never mix different physical files."
+      "summary": "Sets how much text one model call reads.",
+      "description": "An estimate, in tokens. The paper is read in parts of about this size. A single passage that is longer is a part of its own, and a part never mixes files."
     },
     "repair_attempts": {
       "title": "Repair attempts",
-      "summary": "Caps attempts to repair each invalid headline or section.",
-      "description": "Allows limited additional model calls when output fails the tool's template or structure validation."
+      "summary": "Caps how often the headline or a section is rewritten.",
+      "description": "The model rewrites what does not follow the template or the paper, such as a section that is too long. The report says what is still wrong."
     },
     "max_model_calls": {
       "title": "Maximum model calls",
-      "summary": "Caps planned reading-part calls across all members.",
-      "description": "One shared limit for the chosen anchor and its evidence members, in physical source order. Synthesis, section writing and existing bounded model recovery are separate."
+      "summary": "Caps how many parts of the paper are read for a report.",
+      "description": "One limit for the paper and its linked files, in the order of reading. Later parts are reported as not read. Reading a part again in halves, and writing or repairing sections, do not count."
     },
     "confirmation": {
       "title": "Confirmation policy",
-      "summary": "Controls when user confirmation is required before a tool runs.",
-      "description": "Depending on the selected policy, the tool may ask before processing large or otherwise costly workloads."
+      "summary": "Controls when the tool shows its plan and asks before it runs.",
+      "description": "always asks each time, never does not ask, and when_large asks for plans above the large workload threshold. The question gives the expected time and offers the full run, a quick version or cancelling."
     },
     "large_batches": {
       "title": "Large workload threshold",
-      "summary": "Sets the batch threshold used by the confirmation policy.",
-      "description": "Used to decide whether a planned multi-batch operation is large enough to request confirmation."
+      "summary": "Sets how many parts may be read without asking first.",
+      "description": "Used with the confirmation policy when_large: a plan with more parts is shown before it runs."
     },
     "target_roles": {
       "title": "Target roles",
-      "summary": "Restricts eligible document anchors.",
-      "description": "Accepted role identifiers. Empty permits all eligible anchors."
+      "summary": "Restricts which files can be the paper.",
+      "description": "Role identifiers of the project. Only a file with one of these roles is taken as the paper. Empty permits all roles."
     },
     "evidence_roles": {
       "title": "Related evidence roles",
-      "summary": "Restricts supporting member roles.",
-      "description": "Accepted role identifiers. Empty permits any eligible related evidence role."
+      "summary": "Restricts which files linked to the paper are read.",
+      "description": "Role identifiers of the project. A linked file is read if its relation is selected and it has one of these roles. Empty permits all roles."
     },
     "related_evidence": {
       "title": "Related evidence",
-      "summary": "Selects relationships for group reading.",
-      "description": "Accepted relation identifiers. Empty reads only the selected physical document."
+      "summary": "Selects the linked files that are read with the paper.",
+      "description": "Relation identifiers of the project, such as supplement_to. Files linked to the paper in this way are read too. Empty reads only the paper."
     }
   }
 }

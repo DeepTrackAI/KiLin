@@ -1,10 +1,10 @@
 """Route questions by intent and select conversation history.
 
-KíLín has one machine state for now, ``answering``. Within it, a router
-model classifies each question into one of the current project type's
-intents (see ``kilin/project_types/``). The configuration, not the
-router, then decides the intent's instructions, which earlier turns are
-included, and whether evidence is searched, reused, or skipped.
+KíLín has one machine state, ``answering``. Within it, a router model
+classifies each question into one of the current project type's intents
+(see ``kilin/project_types/``). The configuration, not the router, then
+decides the intent's instructions, which earlier turns are included, and
+whether evidence is searched, read from one document, reused, or skipped.
 
 Earlier turns enter the prompt as question and answer text only; their
 retrieved evidence stays with the turn it was retrieved for. Each turn keeps
@@ -121,6 +121,10 @@ Module Structure
 
     Tell whether a question's wording depends on earlier turns.
 
+- ``states_something``
+
+    Tell whether a sentence only states something.
+
 - ``search_text``
 
     Build the search query from the user's own words.
@@ -149,15 +153,16 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 import json
 from pathlib import PureWindowsPath
 import re
 import unicodedata
 from typing import Final, Literal, Protocol, TypeAlias
 
-from kilin._citation_text import remove_history_citations
+from kilin._citation_text import cited_numbers, remove_history_citations
+from kilin.languages import MESSAGES
 from kilin._model_completion import (
     extract_thinking,
     require_complete_reply,
@@ -177,6 +182,7 @@ from kilin.project_type import (
     RETRIEVAL_MODE_NONE,
     RETRIEVAL_MODE_REUSE,
     HistoryPolicy,
+    Intent,
     ProjectType,
 )
 from kilin.source_eligibility import without_source_filenames
@@ -202,14 +208,16 @@ __all__ = [
     "search_text",
     "select_history",
     "side_reply",
+    "states_something",
     "strip_thinking",
     "summarize_answer",
     "turn_representation",
 ]
 
-# The operational state that decides KíLín's execution flow. Only
-# answering exists; later states (for example agentic workflows) would be
-# added here, and no state transitions exist yet.
+_WORDS: Final = MESSAGES.routing
+
+# The operational state that decides KíLín's execution flow. There is only
+# this one.
 MachineState: TypeAlias = Literal["answering"]
 MACHINE_STATE_ANSWERING: Final[MachineState] = "answering"
 # Import-time configuration is shared with the rest of KíLín core.
@@ -255,11 +263,6 @@ _REFERS_BACK: Final[re.Pattern[str]] = require_default_pattern(
 # smith20.pdf, what does 79.7 represent?").
 _NAMED_FILE: Final[re.Pattern[str]] = re.compile(
     r"\b[\w.-]+\.(?:pdf|md|txt|docx?|py|ipynb|m|json|js|html?|r)\b", re.I
-)
-_EARLIER_ANSWER: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:you|your|cited|quoted|listed|answer|answers|previous|earlier"
-    r"|above|just|that|this|these|those|them)\b",
-    re.I,
 )
 # Common words are excluded from term matching but keep their configured
 # vocabulary independent of Python source code.
@@ -391,23 +394,17 @@ def turn_representation(
     dict[str, object]
         ``turn_id``, ``question``, ``sources`` (cited files and symbols),
         and ``summary`` (the given summary, or the answer's first
-        sentence).
+        sentence). A given summary that is too long for the router's prompt
+        is also kept as a whole, as ``full_summary``.
 
     """
 
     clean = strip_thinking(getattr(turn, "answer", ""))
-    first = (
-        remove_history_citations(summary).strip() if summary else ""
-    ) or _answer_sentences(clean)[0]
+    given = remove_history_citations(summary).strip() if summary else ""
+    first = given or _answer_sentences(clean)[0]
 
     # Only cited evidence is listed; an answer without citations lists all.
-    cited = {
-        int(citation)
-        for group in re.findall(
-            r"\[(\d+(?:\s*,\s*\d+)*)\]", clean
-        )
-        for citation in re.split(r"\s*,\s*", group)
-    }
+    cited = cited_numbers(clean)
     sources: list[str] = []
     for item in getattr(turn, "evidence", ()) or ():
         if cited and getattr(item, "citation", None) not in cited:
@@ -420,12 +417,15 @@ def turn_representation(
             sources.append(label)
 
     question = " ".join(str(getattr(turn, "question", "")).split())
-    return {
+    representation: dict[str, object] = {
         "turn_id": number,
         "question": question[:_REPRESENTATION_MAX_CHARACTERS],
         "sources": sources[:_REPRESENTATION_MAX_SOURCES],
         "summary": first[:_REPRESENTATION_MAX_CHARACTERS],
     }
+    if len(given) > _REPRESENTATION_MAX_CHARACTERS:
+        representation["full_summary"] = given
+    return representation
 
 
 def _answer_sentences(answer: str) -> list[str]:
@@ -566,14 +566,15 @@ def side_reply(
     inherit_settings: bool, optional
         Keep session thinking, temperature, and advanced sampling settings.
         Only nonthinking calls may use a smaller local cap; it never exceeds
-        the user's maximum. False retains deterministic router behavior.
+        the user's maximum. Defaults to ``False``: the call is greedy and
+        without thinking, as the router's are.
     preserve_thinking: bool, optional
         Return the complete model output, including thinking text, for a
         visible answer or for separate capture by the tool coordinator.
-        Other side requests continue to strip thinking by default.
+        Defaults to ``False``, which removes thinking text.
     require_complete: bool, optional
         Reject truncated, thinking-only or empty output before a tool
-        consumes it. Defaults to ``False`` for router compatibility.
+        consumes it. Defaults to ``False``, which returns what there is.
     thinking: bool | None, optional
         Temporary thinking override for an inherited tool request.
         ``None`` inherits unchanged. Only valid with ``inherit_settings``
@@ -616,14 +617,10 @@ def side_reply(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Side-reply input prompt must be nonempty.")
 
-    effective_thinking = (
-        (chat.thinking if thinking is None else thinking)
-        if inherit_settings else False
-    )
-    session_limit = getattr(chat, "max_new_tokens", None)
+    session_limit = chat.max_new_tokens
     token_limit = session_limit if max_new_tokens is None else max_new_tokens
     if inherit_settings:
-        if effective_thinking or token_limit is None:
+        if chat.thinking if thinking is None else thinking:
             token_limit = session_limit
         elif session_limit is not None:
             token_limit = min(token_limit, session_limit)
@@ -646,8 +643,7 @@ def side_reply(
         require_complete_reply(
             reply, result.finish_reason,
             prompt_opens_thinking=prompt_opens_thinking,
-            **({"repetition_phase": dict(result.repetition).get("phase")}
-               if result.finish_reason == "repetition" else {}),
+            repetition_phase=dict(result.repetition).get("phase"),
         )
 
     if preserve_thinking:
@@ -694,6 +690,11 @@ def _router_prompt(
         System prompt and user prompt. When the type has an intent that
         reuses evidence and earlier turns are listed, the user prompt ends
         with a structural example for the reuse intent and last listed turn.
+
+    Raises
+    ------
+    ValueError
+        If no intent is left to choose from.
 
     """
 
@@ -803,9 +804,7 @@ def _parse_route(
     except ValueError:
         value = None
     if not isinstance(value, dict):
-        return RouteDecision(
-            **{**_fields(default), "fallback": "reply was not JSON"}
-        ), False
+        return replace(default, fallback="reply was not JSON"), False
 
     issues: list[str] = []
     intent = value.get("intent")
@@ -860,29 +859,6 @@ def _parse_route(
     ), valid_intent
 
 
-def _fields(decision: RouteDecision) -> dict[str, object]:
-    """Return the fields a checked decision copies from the router's.
-
-    Parameters
-    ----------
-    decision: RouteDecision
-        Router decision whose fields are extracted.
-
-    Returns
-    -------
-    dict[str, object]
-        the fields a checked decision copies from the router's.
-
-    """
-
-    return {
-        "intent": decision.intent,
-        "standalone": decision.standalone,
-        "related_turn_ids": decision.related_turn_ids,
-        "raw": decision.raw,
-    }
-
-
 def route_question(
     chat: _Chat,
     project: ProjectType,
@@ -900,14 +876,14 @@ def route_question(
         Router model session; its conversation is restored afterwards.
     project: ProjectType
         Current project type with its intents.
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         The new question.
     excluded_turn_ids: frozenset[int], optional
         Saved one-based turn numbers excluded from routing. Their stored
-        representations are not read or shown to the router; numbering
-        of other turns remains unchanged. Defaults to empty.
+        representations are not read or shown to the router; the other
+        turns keep their numbers. Defaults to empty.
     choose: Callable[[str, tuple[str, ...]], int | None] | None, optional
         ``choose(question, options)`` asks the user to pick one option and
         returns its index. Used only for a question asked twice in a row.
@@ -953,7 +929,9 @@ def route_question(
     of them to match, and a tool that works on an earlier answer
     (``follows_up``) is not meant when the question names a file and says
     nothing of earlier answers ("In Figure 1G of smith20.pdf, what does
-    79.7 represent?").
+    79.7 represent?"). An intent with ``needs_text`` patterns gives way to
+    the default intent, without another model call, when a matching request
+    has no text to work on (``_without_text``).
 
     """
 
@@ -963,7 +941,7 @@ def route_question(
             if index in excluded_turn_ids
             else {
                 **_stored_representation(turn, index),
-                "skip": _ignores_conversation(turn, project),
+                "skip": _ignores_conversation(turn),
             }
         )
         for index, turn in enumerate(turns, 1)
@@ -973,7 +951,7 @@ def route_question(
     unavailable = _history_exclusions(project, representations)
 
     # Obvious messages such as greetings skip the router model.
-    message = re.sub(r"[\s!?.,]+$", "", question.strip())
+    message = _shortcut_text(question)
     for intent_id, intent in project.intents.items():
         if intent_id in unavailable:
             continue
@@ -1045,40 +1023,45 @@ def route_question(
             )
     standalone = decision.standalone or (bool(dropped) and not kept)
 
-    intent = project.intents.get(decision.intent)
-    fallback = decision.fallback
+    selected = decision.intent
+    reasons = [decision.fallback] if decision.fallback else []
     cued = _cued_intent(project, question, frozenset(unavailable))
-    if cued is not None and cued != decision.intent:
+    if cued is not None and cued != selected:
         # Clear wording decides the intent; the router judged the history.
-        reason = (
+        reasons.append(
             f"intent {cued} set by the question's wording (router chose "
-            f"{decision.intent})"
+            f"{selected})"
         )
-        fallback = f"{fallback}; {reason}" if fallback else reason
-        decision = RouteDecision(**{**_fields(decision), "intent": cued})
-        intent = project.intents[cued]
-    elif intent is not None and cued is None:
+        selected = cued
+    elif cued is None:
         excluded = {**_unmeant_intents(project, question), **unavailable}
-        if decision.intent in excluded:
+        if selected in excluded:
             # Retry once without the unavailable or unmeant intents;
             # an invalid retry must not restore an excluded default.
-            replaced = decision.intent
             retry = _reroute(
                 chat, project, representations, question, len(turns),
                 excluded,
             ).intent
-            decision = RouteDecision(
-                **{**_fields(decision), "intent": retry}
+            reasons.append(
+                f"intent {selected} replaced by {retry}: {excluded[selected]}"
             )
-            intent = project.intents[retry]
-            reason = (
-                f"intent {replaced} replaced by {retry}: "
-                + excluded[replaced]
-            )
-            fallback = f"{fallback}; {reason}" if fallback else reason
+            selected = retry
+    default = project.default_intent
+    if (
+        selected != default
+        and default not in unavailable
+        and default not in _unmeant_intents(project, question)
+        and _without_text(project, project.intents[selected], question, turns,
+                          representations)
+    ):
+        reasons.append(
+            f"intent {selected} replaced by {default}: the request has no "
+            "text to work on"
+        )
+        selected = default
+    intent = project.intents[selected]
     if (
         not kept
-        and intent is not None
         and (
             intent.retrieval_mode == RETRIEVAL_MODE_REUSE
             or (
@@ -1102,14 +1085,13 @@ def route_question(
             kept, standalone = [last], False
 
     return RouteDecision(
-        **{
-            **_fields(decision),
-            # Only when every named turn was dropped does the check
-            # overrule the router's standalone judgement.
-            "standalone": standalone,
-            "related_turn_ids": tuple(kept),
-        },
-        fallback=fallback,
+        intent=selected,
+        # Only when every named turn was dropped does the check overrule the
+        # router's standalone judgement.
+        standalone=standalone,
+        related_turn_ids=tuple(kept),
+        raw=decision.raw,
+        fallback="; ".join(reasons) or None,
         refers_back=pointing,
         dropped_turns=tuple(dropped),
         repeated_turn=repeated,
@@ -1153,7 +1135,7 @@ def _repeated_turn(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     question: str
         Current question.
@@ -1188,7 +1170,7 @@ def _repeat_note(turns: list[object], number: int) -> str:
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Earlier conversation turns.
     number: int
         The repeated turn, from ``_repeated_turn``.
@@ -1238,7 +1220,7 @@ def _repeat_choice(
         One representation per earlier turn.
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns; the last one asked the same question.
     choose: Callable[[str, tuple[str, ...]], int | None]
         Asks the user to pick one option.
@@ -1396,6 +1378,49 @@ def _history_exclusions(
     }
 
 
+def _shortcut_text(question: str) -> str:
+    """Prepare a message for the shortcuts of the intents.
+
+    Parameters
+    ----------
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    str
+        The message without the signs at its end.
+
+    """
+
+    return re.sub(r"[\s!?.,]+$", "", question.strip())
+
+
+def _recognized_by_intent(project: ProjectType, question: str) -> bool:
+    """Tell whether a project type recognizes a message by its wording.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type with its intents.
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    bool
+        True if it matches a shortcut or a cue of an intent.
+
+    """
+
+    message = _shortcut_text(question)
+    return any(
+        any(pattern.fullmatch(message) for pattern in intent.shortcuts)
+        or any(pattern.search(question) for pattern in intent.cues)
+        for intent in project.intents.values()
+    )
+
+
 def _cued_intent(
     project: ProjectType,
     question: str,
@@ -1453,7 +1478,8 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
     """
 
     new_about_file = bool(
-        _NAMED_FILE.search(question) and not _EARLIER_ANSWER.search(question)
+        _NAMED_FILE.search(question)
+        and not _WORDS.EARLIER_ANSWER.search(question)
     )
     excluded: dict[str, str] = {}
     report_wording = without_source_filenames(question)
@@ -1477,6 +1503,81 @@ def _unmeant_intents(project: ProjectType, question: str) -> dict[str, str]:
                 "the question names a file and no earlier answer"
             )
     return excluded
+
+
+def _without_text(
+    project: ProjectType,
+    intent: Intent,
+    question: str,
+    turns: list[object],
+    representations: list[dict[str, object]],
+) -> bool:
+    """Tell whether a request asks an intent to work on a missing text.
+
+    Parameters
+    ----------
+    project: ProjectType
+        Current project type with its default intent.
+    intent: Intent
+        Selected intent. Its ``needs_text`` patterns name the texts it works
+        on and the requests for one; without them the answer is False.
+    question: str
+        The new question.
+    turns: list[object]
+        Earlier conversation turns.
+    representations: list[dict[str, object]]
+        One representation per earlier turn, with turns that are not used
+        marked ``skip``.
+
+    Returns
+    -------
+    bool
+        True when a matching request has no text: neither does the message
+        bring one, nor does it point back to an earlier turn, nor is an
+        earlier text about the part that it names ("the introduction").
+
+    Notes
+    -----
+    An earlier turn has a text when its message brought one, or when this
+    intent or the default intent answered it. A new text ("three titles")
+    has no name to look for, so only a request that points back can mean an
+    earlier one. In doubt a text is assumed, and the choice stands: "this
+    abstract" without one is a text that the user forgot to paste.
+
+    """
+
+    matches = [
+        match for pattern in intent.needs_text
+        for match in pattern.finditer(question)
+    ]
+    if (
+        not matches
+        or not _WORDS.REQUEST.search(question)
+        or _WORDS.OWN_TEXT.search(question)
+    ):
+        return False
+    usable = [
+        (turn, item) for turn, item in zip(turns, representations)
+        if not item["skip"]
+    ]
+    if usable and (
+        refers_back(question) or _WORDS.TEXT_IN_HAND.search(question)
+    ):
+        return False
+    named: set[str] = set()
+    for match in matches:
+        if _WORDS.THIS.search(question[:match.start()]):
+            return False
+        before = _WORDS.DEFINITE.search(question[:match.start()])
+        if before is not None:
+            named |= _content_terms(before[1] + match[0])
+    writes = {intent.intent_id, project.default_intent}
+    return not any(
+        named & _content_terms(_representation_text(item))
+        for turn, item in usable
+        if _WORDS.OWN_TEXT.search(str(getattr(turn, "question", "")))
+        or (getattr(turn, "parameters", None) or {}).get("intent") in writes
+    )
 
 
 def _alternative_intent(
@@ -1641,6 +1742,25 @@ def refers_back(question: str) -> bool:
     )
 
 
+def states_something(sentence: str) -> bool:
+    """Tell whether a sentence only states something.
+
+    Parameters
+    ----------
+    sentence: str
+        One sentence of a message.
+
+    Returns
+    -------
+    bool
+        True for "We use the 532 nm laser.", by the wording. False for a
+        question, a request ("We need a table.") and if in doubt.
+
+    """
+
+    return "?" not in sentence and _WORDS.TELLS.match(sentence) is not None
+
+
 def search_text(
     question: str,
     turns: list[object],
@@ -1654,7 +1774,7 @@ def search_text(
     ----------
     question: str
         The new question.
-    turns: list
+    turns: list[object]
         Earlier conversation turns with ``question``.
     decision: RouteDecision
         The checked routing decision.
@@ -1693,7 +1813,7 @@ def _content_terms(text: str) -> set[str]:
     Parameters
     ----------
     text: str
-        Text to analyze or transform.
+        Text to analyze.
 
     Returns
     -------
@@ -1766,52 +1886,31 @@ def _representation_text(representation: dict[str, object]) -> str:
     )
 
 
-def _ignores_conversation(turn: object, project: ProjectType) -> bool:
+def _ignores_conversation(turn: object) -> bool:
     """Whether a turn's intent neither reads history nor retrieves.
 
     Such turns (small talk) are not listed to the router and are never
-    related turns. A turn with an unknown intent does not ignore the
-    conversation.
+    related turns.
 
     Parameters
     ----------
     turn: object
         Conversation turn to inspect.
-    project: ProjectType
-        Current project and its associated metadata.
 
     Returns
     -------
     bool
-        True if the turn neither uses history nor retrieves evidence.
+        True if the values that are saved with the turn say that its intent
+        neither uses history, nor retrieves evidence, nor has a tool.
 
     """
 
     parameters = getattr(turn, "parameters", None)
-    if not isinstance(parameters, dict):
-        return False
-    policy = parameters.get("intent_history_policy")
-    mode = parameters.get("intent_retrieval_mode")
-    uses_tool = parameters.get("intent_tool_used")
-    if (
-        isinstance(policy, str) and isinstance(mode, str)
-        and type(uses_tool) is bool
-    ):
-        return (
-            not uses_tool and policy == HISTORY_POLICY_NONE
-            and mode == RETRIEVAL_MODE_NONE
-        )
-    intent_id = parameters.get("intent")
-    intent = (
-        project.intents.get(intent_id)
-        if isinstance(intent_id, str)
-        else None
-    )
     return (
-        intent is not None
-        and intent.tool is None
-        and intent.history_policy == HISTORY_POLICY_NONE
-        and intent.retrieval_mode == RETRIEVAL_MODE_NONE
+        isinstance(parameters, dict)
+        and parameters.get("intent_tool_used") is False
+        and parameters.get("intent_history_policy") == HISTORY_POLICY_NONE
+        and parameters.get("intent_retrieval_mode") == RETRIEVAL_MODE_NONE
     )
 
 
@@ -1896,26 +1995,11 @@ def select_history(
 
     """
 
-    if policy == HISTORY_POLICY_NONE or turn_count == 0:
-        return []
-
-    # Preserve the constant-window cost and unchanged selection when
-    # no rejected turns need filtering.
-    if not excluded_turn_ids:
-        recent = list(range(
-            max(1, turn_count - recent_turns + 1), turn_count + 1
-        ))
-        if policy == HISTORY_POLICY_RECENT:
-            return recent
-        if decision.standalone:
-            return [turn_count]
-        return sorted(set(recent) | set(decision.related_turn_ids))
-
     eligible = [
         number for number in range(1, turn_count + 1)
         if number not in excluded_turn_ids
     ]
-    if not eligible:
+    if policy == HISTORY_POLICY_NONE or not eligible:
         return []
     recent = eligible[-recent_turns:] if recent_turns else []
     if policy == HISTORY_POLICY_RECENT:
@@ -1930,6 +2014,68 @@ def select_history(
     })
 
 
+def _history_answer(turn: object) -> str | None:
+    """Return the usable visible answer of a saved conversation turn.
+
+    Parameters
+    ----------
+    turn: object
+        Conversation turn with an answer and saved completion metadata.
+
+    Returns
+    -------
+    str | None
+        Answer without thinking or historical prose citations, or None
+        when the answer is empty or the generation was incomplete.
+
+    Notes
+    -----
+    Both exact restored history and compact excerpts require a usable
+    original answer. A stored representation cannot override this rule.
+
+    """
+
+    answer = remove_history_citations(strip_thinking(turn.answer)).strip()
+    completion = getattr(turn, "parameters", {}).get("completion", {})
+    if not answer or completion.get("status") == "incomplete":
+        return None
+    return answer
+
+
+def _history_pairs(
+    turns: Sequence[object],
+    numbers: Sequence[int],
+    *,
+    excluded_turn_ids: frozenset[int] = frozenset(),
+) -> Iterator[tuple[int, str, str]]:
+    """Yield the actual restored pairs with their original positions.
+
+    Parameters
+    ----------
+    turns: Sequence[object]
+        Saved conversation turns with questions, answers and parameters.
+    numbers: Sequence[int]
+        Selected one-based positions in the order to restore them.
+    excluded_turn_ids: frozenset[int], optional
+        Saved turns to omit without renumbering. Defaults to empty.
+
+    Yields
+    ------
+    tuple[int, str, str]
+        Original position, question and sanitized, complete answer.
+        A selected but unusable turn yields nothing.
+
+    """
+
+    for number in numbers:
+        if number in excluded_turn_ids:
+            continue
+        turn = turns[number - 1]
+        answer = _history_answer(turn)
+        if answer is not None:
+            yield number, str(turn.question), answer
+
+
 def history_messages(
     turns: list[object],
     numbers: list[int],
@@ -1940,7 +2086,7 @@ def history_messages(
 
     Parameters
     ----------
-    turns: list
+    turns: list[object]
         Conversation turns with ``question`` and ``answer``.
     numbers: list[int]
         One-based numbers of the turns to include.
@@ -1960,18 +2106,10 @@ def history_messages(
     """
 
     messages: list[dict[str, str]] = []
-    for number in numbers:
-        if number in excluded_turn_ids:
-            continue
-        turn = turns[number - 1]
-        answer = remove_history_citations(strip_thinking(turn.answer))
-        answer = answer.strip()
-        completion = getattr(turn, "parameters", {}).get("completion", {})
-        if not answer or completion.get("status") == "incomplete":
-            # Keep the saved turn for inspection, but never restore an
-            # empty assistant message or use a failed result as history.
-            continue
-        messages.append({"role": USER_ROLE, "content": str(turn.question)})
+    for _, question, answer in _history_pairs(
+        turns, numbers, excluded_turn_ids=excluded_turn_ids
+    ):
+        messages.append({"role": USER_ROLE, "content": question})
         messages.append({"role": ASSISTANT_ROLE, "content": answer})
 
     return messages

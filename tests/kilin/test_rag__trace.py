@@ -15,9 +15,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 import warnings
-from kilin import rag
+from kilin import rag, trace_logging
 from kilin.llm._backends import BackendResult
 from kilin.conversation_format import CONVERSATION_SESSION_KEY
 from kilin.conversation_memory.inspection import read_memory_summaries
@@ -116,6 +116,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         info = store.create()
         self.session.conversation_path = store.state_path(info)
+        self.session._load_conversation()
         trace = self._bind_trace()
         chat = self.session.chat_session
         chat.reply.side_effect = rag.GenerationCancelled("Stopped")
@@ -145,6 +146,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         info = store.create()
         self.session.conversation_path = store.state_path(info)
+        self.session._load_conversation()
         trace = self._bind_trace()
         chat = self.session.chat_session
         chat.reply.return_value = "First saved answer."
@@ -176,6 +178,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         store = ConversationStore(self.root)
         parent = store.create()
         self.session.conversation_path = store.state_path(parent)
+        self.session._load_conversation()
         trace = self._bind_trace()
         self.session.chat_session.reply.return_value = "Parent answer."
         self._ask_with_real_save("Parent question", _intent())
@@ -207,6 +210,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         info = store.create()
         path = store.state_path(info)
         self.session.conversation_path = path
+        self.session._load_conversation()
         self.session.chat_session.reply.return_value = "Untraced answer."
         self._ask_with_real_save("Untraced question", _intent())
         self.assertEqual(self._conversation()["turns"], {})
@@ -242,7 +246,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         payload = self._payload()
         timeline = self.session.turns[-1].timeline
         self.assertEqual(
-            payload["event_count"], 13 + len(timeline.steps)
+            payload["event_count"], 15 + len(timeline.steps)
         )
         session = self._conversation()
         self.assertEqual(len(session["turns"]), 1)
@@ -250,7 +254,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
         self.assertEqual(turn["title"], "Turn 1: Sensitive question")
         self.assertEqual(
             turn["stages"]["03_retrieval"]["operations"][
-                "02_retrieval_result"
+                "03_retrieval_result"
             ]["details"]["evidence_count"],
             1,
         )
@@ -426,7 +430,7 @@ class TestRAGTraceIntegration(unittest.TestCase):
                     second = self._ask_with_real_save("Second", _intent())
                 self.assertEqual(reply.call_count, 2)
                 self.assertIn("Complete answer.", first)
-                self.assertIn("repetitive thinking", second)
+                self.assertIn("kept repeating itself while thinking", second)
                 saved = self._conversation()["resume_state"]["turns"]
                 self.assertEqual(len(saved), 2)
                 for turn, stored in zip(session.turns, saved):
@@ -438,6 +442,11 @@ class TestRAGTraceIntegration(unittest.TestCase):
                     repetition = stored["parameters"]["generation_repetition"]
                     self.assertEqual(repetition["policy"]["patterns"],
                                      [[3, 4], [8, 3], [16, 2]])
+                    self.assertEqual(repetition["policy"]["density"], 0.65)
+                    self.assertEqual(repetition["policy"]["answer_patterns"],
+                                     [[16, 2]])
+                    self.assertEqual(
+                        repetition["policy"]["answer_density"], 0.9)
                 self.assertFalse(saved[0]["parameters"][
                     "generation_repetition"]["detected"])
                 self.assertTrue(saved[1]["parameters"][
@@ -799,9 +808,8 @@ class TestRAGTraceIntegration(unittest.TestCase):
 
         def write_or_fail() -> None:
             """Refuse the checkpoint event after its state is durable."""
-            if trace._events[-1]["event_type"] == (
-                "state.checkpoint.committed"
-            ):
+            if any(event["event_type"] == "state.checkpoint.committed"
+                   for event in trace._events):
                 raise OSError("diagnostic write failed")
             write()
 
@@ -832,9 +840,8 @@ class TestRAGTraceIntegration(unittest.TestCase):
 
         def write_or_fail() -> None:
             """Refuse the checkpoint event but permit the state write."""
-            if trace._events[-1]["event_type"] == (
-                "state.checkpoint.committed"
-            ):
+            if any(event["event_type"] == "state.checkpoint.committed"
+                   for event in trace._events):
                 raise OSError("strict diagnostic failure")
             write()
 
@@ -852,6 +859,64 @@ class TestRAGTraceIntegration(unittest.TestCase):
             self._conversation()["resume_state"]["checkpoint_id"],
             self.session._checkpoint_id,
         )
+
+    def test_question_is_traced_with_few_writes(self) -> None:
+        """Write the question, the saved answer and the end, not each event."""
+        trace = self._bind_trace()
+        steps: list[tuple[int, int, int]] = []
+        write = trace._write_readable_trace
+
+        def observe() -> None:
+            """Note what the file has after each write."""
+            write()
+            conversation = self._conversation()
+            steps.append((
+                self._payload()["event_count"], len(conversation["turns"]),
+                len(conversation["resume_state"].get("turns", ())),
+            ))
+
+        with patch.object(trace_logging, "perf_counter", return_value=9.0), \
+                patch.object(trace, "_write_readable_trace",
+                             side_effect=observe):
+            self._ask_with_real_save("Why does it glow?", _intent())
+        started, saved, ended = steps
+        self.assertEqual(started, (2, 1, 0))
+        # The answer does not wait for the events that follow it.
+        self.assertEqual(saved[1:], (1, 1))
+        self.assertGreater(ended[0], saved[0])
+        self.assertGreater(ended[0], 10)
+        self.assertEqual(ended[0], len(trace._events))
+
+    def test_prompt_is_in_the_file_while_the_model_runs(self) -> None:
+        """Keep what the model was given if the process ends in it."""
+        trace = self._bind_trace()
+        chat = fake_chat(trace=trace, block_unrequested_cjk=False)
+        self.session.chat_session = chat
+        chat.llm._runtime.tokenizer.apply_chat_template.side_effect = (
+            lambda messages, **options: [1, 2, 3] if options["tokenize"]
+            else messages[-1]["content"]
+        )
+        chat.llm._runtime.tokenizer.encode.return_value = [4]
+        found: list[tuple[str, str]] = []
+
+        def generate(tokens, settings, state) -> BackendResult:
+            """Read the file at the moment of a possible crash."""
+            stages = self._conversation()["turns"]["turn_0001"]["stages"]
+            given = stages["04_llm_input"]["operations"]["01_llm_call_input"]
+            call = stages["05_generation"]["operations"]["01_llm_call"]
+            found.append((
+                given["exact_content"]["02_rendered_prompt"]["value"],
+                call["event"]["status"],
+            ))
+            return BackendResult("Complete answer.", "stop")
+
+        with patch.object(trace_logging, "perf_counter", return_value=9.0), \
+                patch.object(chat.llm._runtime, "generate",
+                             side_effect=generate):
+            self._ask_with_real_save("Why does it glow?", _intent())
+        (prompt, status), = found
+        self.assertIn("Why does it glow?", prompt)
+        self.assertEqual(status, "running")
 
     def test_intermediate_callback_failure_remains_a_failed_turn(
         self,
@@ -1139,6 +1204,20 @@ class TestRAGTraceIntegration(unittest.TestCase):
             self._conversation()["resume_state"]["turns"][0]["answer"],
             "tool answer",
         )
+
+    def test_trace_includes_question_in_turn_span(self) -> None:
+        """Include exact question text in the detailed turn metadata."""
+        session = _session()
+        session.trace = MagicMock()
+        session.trace.include_content = True
+        with _answer_patches(session, _intent()):
+            session.ask("Private question", use_router=False)
+        call_span = [
+            item for item in session.trace.span.call_args_list
+            if item.args[0] == "turn"
+        ][0]
+        self.assertEqual(call_span.kwargs["data"]["question"],
+                         "Private question")
 
 
 if __name__ == "__main__":

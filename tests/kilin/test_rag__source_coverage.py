@@ -1,7 +1,7 @@
 """Verify source-coverage decisions at the ordinary RAG answer boundary.
 
-Use the actual coordinator and prompt builder with existing offline
-session fixtures. Source resolution, evidence limits and saved coverage
+Use the actual coordinator and prompt builder with the offline session
+fixtures. Source resolution, evidence limits and saved coverage
 remain production operations; models and retrieval results are mocked.
 
 """
@@ -23,6 +23,7 @@ from kilin import rag
 from kilin.chunking import Chunk
 from kilin.project_type import project_type
 from kilin.repository import build_repository_manifest
+from kilin.source_views import SourceScope
 from kilin.tools import ToolRequest
 from tests.kilin._rag_support import (
     _answer_patches, _evidence, _intent, _session,
@@ -96,7 +97,7 @@ class TestRAGSourceCoverage(unittest.TestCase):
                 )
                 # Simulate the resolver's inferred one-document scope.
                 # Numeric subsets get a project scope in this fixture.
-                inferred = () if count else (paths[0],)
+                inferred = scope
                 selected = (paths[:2] if not scope else scope)
                 with _answer_patches(session, intent) as mocks:
                     mocks.retrieve.return_value = tuple(
@@ -104,16 +105,18 @@ class TestRAGSourceCoverage(unittest.TestCase):
                         for i, path in enumerate(selected, start=1)
                     )
                     with patch.object(
-                        rag, "document_scope", return_value=(
-                            inferred, "inferred"
+                        rag, "resolve_documents",
+                        return_value=rag.DocumentResolution(
+                            "restricted" if inferred else "project",
+                            inferred, "inferred",
                         ),
                     ):
                         answer = session.ask(question, use_router=False)
                 options = mocks.retrieve.call_args.kwargs
-                self.assertEqual(options["scope"], scope)
+                self.assertEqual(
+                    options["view"].operation.scope,
+                    SourceScope("restricted" if scope else "project", scope))
                 self.assertEqual(options["source_limits"].coverage, mode)
-                self.assertEqual(options["scope_mode"],
-                                 "restricted" if scope else "project")
                 data = session.turns[-1].parameters["coverage"]
                 self.assertEqual(data["mode"], mode)
                 self.assertEqual(data.get("specified_source_count", 0), count)
@@ -173,8 +176,10 @@ class TestRAGSourceCoverage(unittest.TestCase):
             for question, resolved, mode in cases:
                 with self.subTest(question=question, mode=mode):
                     with patch.object(
-                        rag, "document_scope", return_value=(
-                            (paths[0],), "inferred"
+                        rag, "resolve_documents",
+                        return_value=rag.DocumentResolution(
+                            mode, paths[:1] if mode == "restricted" else (),
+                            "inferred",
                         ),
                     ):
                         view = session._ordinary_source_view(

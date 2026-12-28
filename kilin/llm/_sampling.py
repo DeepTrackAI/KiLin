@@ -6,15 +6,16 @@ backend, GUI, model weights, or network access is needed here.
 
 Key Features
 ------------
+- Keep the defaults of each backend as the backend itself has them.
 - Validate sparse overrides, including inactive values.
-- Resolve backend, model, instance, and call provenance without mutation.
 - Identify the parameters actually active for token selection.
 
 Module Structure
 ----------------
-``definitions`` describes native capabilities. ``normalize`` validates one
-sparse mapping. ``model_defaults`` accepts native recommendations with
-explicit diagnostics. ``active_sampling`` identifies nonneutral controls.
+``definitions`` describes native capabilities, and ``defaults`` gives their
+values. ``normalize`` validates one sparse mapping. ``model_defaults`` accepts
+native recommendations with explicit diagnostics. ``active_sampling``
+identifies nonneutral controls.
 
 Examples
 --------
@@ -43,7 +44,11 @@ _DESCRIPTIONS = {
     "repetition_context_size": "Recent tokens considered for repetition.",
     "presence_context_size": "Recent tokens considered for presence.",
     "frequency_context_size": "Recent tokens considered for frequency.",
-    "seed": "Per-call random seed; None retains ordinary randomness.",
+    "seed": (
+        "Random seed of a call. Set for a project's model, every turn starts "
+        "from it; None uses a calculated seed there and ordinary randomness "
+        "elsewhere."
+    ),
 }
 _DEFAULTS = {
     "mlx": {
@@ -58,9 +63,11 @@ _DEFAULTS = {
         "repetition_penalty": 1.0, "seed": None,
     },
 }
+# Both apply to direct answers. A tool's own calls keep answer detection off
+# unless a setting turns it on: see the side-call policy in ``LLM.generate``.
 DETECTION_DEFAULTS = {
     "detect_repetition_thinking": True,
-    "detect_repetition_answer": False,
+    "detect_repetition_answer": True,
 }
 NATIVE_SAMPLING_KEYS = frozenset(_DESCRIPTIONS)
 SAMPLING_KEYS = NATIVE_SAMPLING_KEYS | DETECTION_DEFAULTS.keys()
@@ -118,8 +125,9 @@ def definitions(backend: str) -> tuple[dict[str, object], ...]:
         description = (
             "Stop sustained repetition inside identifiable thinking."
             if name.endswith("thinking") else
-            "Stop sustained repetition outside identifiable thinking, "
-            "including output whose phase cannot be established."
+            "Stop an answer that keeps repeating itself, including output "
+            "whose phase cannot be established. The default covers direct "
+            "answers only; an explicit value also covers tool calls."
         )
         result.append(dict(
             name=name, kind="boolean", default=default,
@@ -139,7 +147,7 @@ def defaults(backend: str) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        Neutral/default native values, including an unset seed.
+        Native values, including an unset seed.
 
     """
 

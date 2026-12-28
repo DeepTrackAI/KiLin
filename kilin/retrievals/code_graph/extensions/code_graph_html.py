@@ -4,10 +4,10 @@ In a project that reads HTML as code, a page's ``<script src="...">``
 tags become ``imports`` of those script files, and leading direct calls
 in inline event handlers, such as ``onclick="save()"``, become ``calls``, so a
 question about a JavaScript function also finds the page that uses it.
-Handlers attached from JavaScript (``addEventListener``) are found by the
-JavaScript extension instead. Actual HTML tags are distinguished from
-comments, script contents and inert templates. The page is never rendered
-or run. This hook does not analyze arbitrary JavaScript handler expressions.
+Handlers that a script attaches (``addEventListener``) belong to the
+JavaScript file. Actual HTML tags are distinguished from comments, script
+contents and inert templates. The page is never rendered or run. This hook
+does not analyze arbitrary JavaScript handler expressions.
 
 Key Features
 ------------
@@ -52,7 +52,9 @@ from typing import Final
 
 from kilin.retrievals.code_graph.code_graph import (
     CodeRelation,
+    _file_reference,
     _module_name,
+    _ReachableNames,
     _resolve_name,
 )
 from kilin.sources.sources import SourceFile
@@ -137,7 +139,7 @@ class _MarkupLinks(HTMLParser):
 
 def extract_code_relations(
     source_file: SourceFile,
-    known: dict[str, set[str]],
+    known: _ReachableNames,
 ) -> set[CodeRelation]:
     """Return the scripts one HTML page loads and the functions it calls.
 
@@ -145,7 +147,7 @@ def extract_code_relations(
     ----------
     source_file: SourceFile
         HTML source and its repository path.
-    known: dict[str, set[str]]
+    known: _ReachableNames
         Known code entities used to resolve function names.
 
     Returns
@@ -174,7 +176,9 @@ def extract_code_relations(
         if path.startswith(".."):
             continue
         relations.add(
-            CodeRelation(page, "imports", _module_name(PurePosixPath(path)))
+            CodeRelation(page, "imports", _file_reference(
+                PurePosixPath(path), known,
+            ))
         )
     for handler in markup.handlers:
         relations.add(

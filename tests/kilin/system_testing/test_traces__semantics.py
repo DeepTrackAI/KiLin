@@ -119,11 +119,11 @@ class TestSemanticReferenceResolution(unittest.TestCase):
                                  name="conversation_a.json")
         self.fixture._emit(logger, writer.APPLIED)
         logger.close()
-        payload = json.loads(logger.readable_path.read_text("utf-8"))
+        payload = json.loads(logger.output_path.read_text("utf-8"))
         node, = writer.semantic_nodes(payload)
         compact = writer.semantic_nodes(self.original)[1]
         node["details"] = deepcopy(compact["details"])
-        logger.readable_path.write_text(json.dumps(payload), "utf-8")
+        logger.output_path.write_text(json.dumps(payload), "utf-8")
         recording = read_recording(fixture.root)
         self.assertIn("semantic_snapshot.reference",
                       {issue.code for issue in recording.issues})
@@ -242,23 +242,23 @@ class TestSemanticSnapshotInspection(unittest.TestCase):
         self.assertEqual(report.events[:len(self.report.events)],
                          self.report.events)
 
-    def test_retired_rebind_request_blocks_replay_without_changes(self):
+    def test_unknown_option_of_a_request_blocks_the_replay(self):
         payload = json.loads(self.path.read_text("utf-8"))
         changed = 0
 
-        def add_retired_option(value):
+        def add_option(value):
             nonlocal changed
             if isinstance(value, dict):
                 if value.get("operation") == "preview":
-                    value["rebind"] = False
+                    value["more"] = False
                     changed += 1
                 for item in value.values():
-                    add_retired_option(item)
+                    add_option(item)
             elif isinstance(value, list):
                 for item in value:
-                    add_retired_option(item)
+                    add_option(item)
 
-        add_retired_option(payload)
+        add_option(payload)
         self.assertGreater(changed, 0)
         self.path.write_text(json.dumps(payload), "utf-8")
         before = replay_fixtures._snapshot(self.workspace)

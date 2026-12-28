@@ -2,7 +2,7 @@
 
 The production JavaScript handlers run in Node with a minimal DOM and bridge.
 The tests cover saving, retry, outdated terms, and out-of-order readiness.
-The Qt bridge's own signal contract is verified by ``test__protocol.py``.
+The signals of the Qt bridge are tested in ``test_window__bridge.py``.
 
 """
 
@@ -14,7 +14,9 @@ from pathlib import Path
 import shutil
 import unittest
 
-from tests.kilin.gui._frontend_support import extract_function, run_node
+from tests.kilin.gui._frontend_support import (
+    PAGE_DOM, extract_function, run_node,
+)
 
 _WEB = Path(__file__).resolve().parents[3] / "kilin/gui/web"
 
@@ -199,6 +201,45 @@ console.log("terms acceptance retry and version change passed");
             "terms acceptance retry and version change passed",
             result.stdout,
         )
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not available")
+    def test_dialog_cannot_be_left_before_the_terms_are_accepted(self) -> None:
+        """Escape shows what is missing, and a closed dialog opens again."""
+
+        source = (_WEB / "app.js").read_text(encoding="utf-8")
+        start = source.index('byId("welcome").addEventListener("keydown"')
+        handlers = source[start:source.index(
+            'byId("view-terms").addEventListener', start)]
+        script = r"""
+let termsAccepted = false, termsVersion = "v1";
+const calls = [], dialog = byId("welcome"), hint = byId("welcome-hint");
+const drawAttention = (element) => calls.push(["attention", element === hint]);
+dialog.showModal = () => calls.push(["open"]);
+dialog.scrollHeight = 900;
+dialog.scrollTo = ({ top }) => calls.push(["scroll", top]);
+hint.className = "hidden";
+const send = (name, key) => {
+  let stopped = false;
+  dialog.handlers[name]({ key, preventDefault: () => { stopped = true; } });
+  return stopped;
+};
+const reminder = [["scroll", 900], ["attention", true]];
+assert.equal(send("keydown", "a"), false);
+assert.deepEqual([calls, hint.className], [[], "hidden"]);
+assert.ok(send("keydown", "Escape") && send("cancel"));
+assert.deepEqual([calls, hint.className], [[...reminder, ...reminder], ""]);
+calls.length = 0; send("close");
+assert.deepEqual(calls, [["open"], ...reminder]);
+// Before the terms have arrived, and after they are accepted, it can close.
+calls.length = 0; termsVersion = ""; send("close");
+termsVersion = "v1"; termsAccepted = true;
+assert.deepEqual([send("keydown", "Escape"), send("cancel"), send("close")],
+  [false, false, false]);
+assert.deepEqual(calls, []);
+"""
+        result = run_node(PAGE_DOM + extract_function(
+            source, "remindWelcome") + handlers + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_error_is_inside_accessible_modal(self) -> None:
         """Make the save error visible without the page's generic banner."""
