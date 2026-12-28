@@ -97,6 +97,7 @@ class TestRetrievalTutorials(unittest.TestCase):
         run = self._run(60, self._root(
             "kilin/repository.py",
             "tests/kilin/sources/extensions/fixtures/ocr_mixed.pdf",
+            "tests/fixtures/pdfs/mijalkov25computational.pdf",
         ))
 
         self.assertEqual(
@@ -122,6 +123,14 @@ class TestRetrievalTutorials(unittest.TestCase):
                 },
                 {1, 3, 4, 5},
             )
+        # Caption, header and rows of the table stand in one passage.
+        table = run.names["table_chunk"].text
+        self.assertRegex(
+            table,
+            r"Table 1 \| Characteristics of [^|]+"
+            r"\n \| Cam-CAN \(n = 636\)\nAge \(years\) \| 18–88 \(55\)\n",
+        )
+        self.assertIn(table, run.output)
 
     def test_embeddings(self) -> None:
         run = self._run(70, self._root("kilin/repository.py"))
