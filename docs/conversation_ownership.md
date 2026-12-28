@@ -81,7 +81,7 @@ given one; their turns count as those of conversation 0.
 ### When a conversation is registered
 
 The project knows only its registered conversations. They are in the list of the app
-and in the [overview](answering_pipeline.md#overview-of-a-project), the
+and in the [overview](about_the_chat.md#overview-of-a-project), the
 [conversation memory](conversation_memory.md) reads them if it is switched on, their
 messages can be liked, and what they ask to remember is remembered.
 

@@ -42,7 +42,8 @@ responsibility, not authority over the source implementation.
 | [Source pipeline](source_pipeline.md) | Selection versus reading, source coordinates, extraction and chunk identity. |
 | [Signs in PDFs](pdf_signs.md) | Why PDFs lose signs, the table that tells what their characters show, and how to add a sign. |
 | [Retrieval pipeline](retrieval_pipeline.md) | Ranking/fusion, context expansion, persisted index identity and empty/incremental indexes. |
-| [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, partial results and turn commitment. |
+| [Answering pipeline](answering_pipeline.md) | Routing/history, answer production, completion/recovery, citations, partial results, turn commitment and regenerating an answer. |
+| [The chat itself](about_the_chat.md) | Outline of a chat, overview of a project, questions about what was said, and what KíLín always remembers. |
 | [Model management](model_management.md) | Standalone LLMs, parameter inspection, backend loading, borrowed conversation sessions and model-specific limitations. |
 | [Configuration](configuration.md) | Setting ownership, precedence, canonical identifiers and project overrides. |
 | [Languages](languages.md) | Where the words are by which KíLín recognizes messages and documents, and how to add a language. |

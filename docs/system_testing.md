@@ -152,7 +152,7 @@ it remains a blocking reference issue but its durable effect is not erased
 from the candidate history. Feedback mutations are checked against their
 recorded revisions and final authoritative state.
 
-[What KíLín remembers](answering_pipeline.md#what-is-remembered) is followed from
+[What KíLín remembers](about_the_chat.md#what-is-remembered) is followed from
 step to step: the messages that asked for it, and every click that changed it.
 The saved file must be the result, word for word.
 
@@ -174,7 +174,7 @@ of the question must have moved to the new turn. A refused attempt, or marks tha
 could not be copied, make the recording unsuitable as a reference. Recordings
 without regenerated answers stay valid as they are.
 
-A question [about the chat](answering_pipeline.md#questions-about-the-chat) can be
+A question [about the chat](about_the_chat.md#questions-about-the-chat) can be
 asked for the documents instead (`Recorder.ask(..., from_documents=True)`). Its
 request, the core turn and the saved turn must agree on this.
 

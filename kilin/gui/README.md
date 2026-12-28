@@ -581,7 +581,7 @@ an answer that uses something you decided, KíLín shows your own words, so that
 you can tell them from what the documents say. Up to 40 entries hold in a chat.
 The sentences are recognized in [English](../../docs/languages.md); for other
 languages use the icon. The
-[core](../../docs/answering_pipeline.md#what-is-remembered) tells more.
+[core](../../docs/about_the_chat.md#what-is-remembered) tells more.
 
 ## Outline, questions about the chat, and overview
 
@@ -591,7 +591,7 @@ sentence on what came out of it. Click a line to go to that question. The sign
 before a topic opens or closes it without leaving the answer. Questions that the
 documents do not answer are listed again at the end. **Copy outline** copies the
 outline as text. It comes from the saved turns, without calling a model: the
-[core](../../docs/answering_pipeline.md#outline-of-a-conversation) tells what
+[core](../../docs/about_the_chat.md#outline-of-a-conversation) tells what
 belongs to it. Answers that you dislike leave it at once.
 
 Questions about the chat, such as *"Which laser did we choose?"*, *"What is still
@@ -603,7 +603,7 @@ project, the other chats are quoted too. *"What have we decided?"* lists what
 you asked KíLín to remember, and *"What do you remember about the laser?"* gives
 this for one topic, together with the quotes. **Answer from the documents
 instead**, below such an answer, asks the same question as an ordinary one. The
-[core](../../docs/answering_pipeline.md#questions-about-the-chat) tells which
+[core](../../docs/about_the_chat.md#questions-about-the-chat) tells which
 questions it recognizes.
 
 The list icon next to **Conversations** opens the overview of the project in
