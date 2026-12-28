@@ -145,7 +145,7 @@ model-free test does not establish model quality or native GUI behavior.
 
 ### Maintaining an integrated reference
 
-Choose the [primary contract](README.md#contract-ownership) before editing.
+Choose the [primary contract](README.md#all-pages-in-reading-order) before editing.
 Read its source implementation, validators, callers and failure tests;
 resolve discrepancies in favor of the executable code and log suspected
 implementation defects separately. Comments, an earlier PR description or a
