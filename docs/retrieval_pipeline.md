@@ -347,6 +347,13 @@ turns. Behind an answer that is not based on documents, such as one on how to
 use KíLín, the last one that is counts too. If there is none, the whole project
 is searched.
 
+**In a project with a single document,** "it" is this document, also in the first
+question of a chat, unless an earlier turn named another file or asked for one
+that is not there. A file that belongs to a document, such as a bibliography or
+a linked supplement, does not count as one of its own; see
+[Source organization](source_manifest.md). A question that names nothing is
+searched in the whole project then, without asking the router model.
+
 A pronoun that stands for nothing ("How long does it take to train the
 network?") or for something in the question itself ("the calibration procedure
 and its limits", "How does yeast keep its shape?") also keeps a document that

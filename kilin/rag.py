@@ -6244,6 +6244,7 @@ class RAGSession:
         resolution = resolve_documents(
             request, self._ask_router, known, selected=selected,
             cards=self._card_metadata(view=project_view),
+            documents=project_view.targets,
             authors=not intent.prefer_source_code, route=route_scope,
             widen=route_scope,
         )

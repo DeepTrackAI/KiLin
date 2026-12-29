@@ -1256,6 +1256,70 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertEqual((record["status"], record["paths"]),
                                  (status, paths))
 
+    def keep_one_document(self):
+        """Remove all files but the manuscript, its supplement and list."""
+        for path in (self.b, self.empty):
+            (self.project.source / path).unlink()
+            del self.texts[path]
+        self.edit()
+        self.refresh_state()
+        kept = [place for place, item in enumerate(self.session.chunks)
+                if item.path in self.texts]
+        semantic = self.session.indexes.semantic
+        self.session.chunks = [self.session.chunks[place] for place in kept]
+        self.session.indexes.semantic = rag.SemanticIndex(
+            tuple(self.session.chunks),
+            tuple(semantic.embeddings[place] for place in kept))
+        self.session.indexes.lexical = build_lexical_index(
+            self.session.chunks)
+
+    def test_first_question_is_about_the_only_document(self):
+        question = "What are its limits?"
+        turn = self.ask(question)
+        self.assertEqual(
+            turn.parameters["source_resolution"]["status"], "unresolved")
+        self.session.turns = []
+        self.keep_one_document()
+        turn = self.ask(question)
+        record = turn.parameters["source_resolution"]
+        self.assertEqual((record["status"], record["paths"]),
+                         ("restricted", ["manuscript.md"]))
+        self.assertEqual({item.path for item in turn.evidence}, {self.a})
+        self.assertEqual(turn.answer, "model answer")
+
+    def test_tools_know_the_only_document(self):
+        from kilin._tool_sources import ToolSourceHost
+        from kilin.tools._shared.choose_document import choose_document
+        from kilin.tools._shared.group_reading import choose_group
+        from kilin.tools._shared.search_sources import (
+            resolve_tool_documents,
+        )
+
+        request = ToolRequest("Summarize it.", "Summarize it.")
+        texts = {"question": "Which?", "example": "read a.md"}
+
+        def chosen():
+            """Return what each way of choosing a document chooses."""
+            host = ToolSourceHost(self.session, None)
+            context = self.reading_context()
+            context.source_discovery = host.discover
+            document = choose_document(request, context, **texts)
+            group = choose_group(request, context, SourcePolicy(), **texts)
+            search = resolve_tool_documents(
+                request, context, SourcePolicy(purpose="lookup"))
+            context.ask_router.assert_not_called()
+            return (document, getattr(group, "anchor", group), search.paths,
+                    search.message())
+
+        refused = ("No unambiguous earlier document was found. Please name "
+                   "the document(s) to use.")
+        self.assertEqual(chosen(), (refused, refused, (), refused))
+        self.keep_one_document()
+        document, group, search, _ = chosen()
+        self.assertEqual(
+            document, (self.a, "the only document of the project"))
+        self.assertEqual((group, search), (self.a, (self.a,)))
+
     def test_revision_uses_history_without_new_documentary_evidence(self):
         session = self.session
         prior = self.earlier_turn()

@@ -466,7 +466,7 @@ def choose_group(
     selected = view.operation.inventory.selected
     decision = resolve_documents(
         request, context.ask_router, known, selected=selected,
-        cards=cards, allow_revision=False,
+        cards=cards, documents=view.targets, allow_revision=False,
     )
     if not decision.resolved and decision.status != "ambiguous":
         record_resolution(context, decision)

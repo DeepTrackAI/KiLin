@@ -36,14 +36,14 @@ __all__ = [
     "NO_DOCUMENTS_THERE", "NO_EARLIER_DOCUMENT", "NO_EVIDENCE",
     "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES", "NO_NUMBERS", "NO_PAPER",
     "NO_PASSAGES", "NO_REFERENCES", "NO_RESULT", "NO_SOURCES_THERE", "NO_TEXT",
-    "NO_TEXT_THERE", "NO_USABLE_NOTES", "NO_WORDS", "OTHER_NUMBER",
-    "OUTSIDE_SOURCES", "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ",
-    "POSSIBLE_FILES", "READING_COVERAGE", "READING_FAILED", "READING_PART",
-    "REPEATED", "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE",
-    "SEVERAL_DOCUMENTS", "SEVERAL_FILES", "SOURCES_INCOMPLETE",
-    "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT", "TOO_LONG",
-    "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE", "WHY_UNAVAILABLE",
-    "WITHOUT_TEXT",
+    "NO_TEXT_THERE", "NO_USABLE_NOTES", "NO_WORDS", "ONLY_DOCUMENT",
+    "OTHER_NUMBER", "OUTSIDE_SOURCES", "PARTS_OMITTED", "PARTS_UNREAD",
+    "PASSAGES_READ", "POSSIBLE_FILES", "READING_COVERAGE", "READING_FAILED",
+    "READING_PART", "REPEATED", "REPEATED_THINKING", "SCANNED_ONLY",
+    "SELECT_SOURCE", "SEVERAL_DOCUMENTS", "SEVERAL_FILES",
+    "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT", "THINKING_KEPT",
+    "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT", "UNKNOWN_SOURCE",
+    "WHY_UNAVAILABLE", "WITHOUT_TEXT",
 ]
 
 # When a question does not tell which documents it means: first the reason,
@@ -121,6 +121,7 @@ NAMED: Final[str] = "named in the question"
 DESCRIBED: Final[str] = "described in the question"
 NAMED_EARLIER: Final[str] = "named in turn {number}"
 DISCUSSED_EARLIER: Final[str] = "the file discussed in turn {number}"
+ONLY_DOCUMENT: Final[str] = "the only document of the project"
 AND_NAMED: Final[str] = "{reason} and named in the question"
 NO_WORDS: Final[str] = (
     "I couldn't tell which exact words to look for. Put them in double "

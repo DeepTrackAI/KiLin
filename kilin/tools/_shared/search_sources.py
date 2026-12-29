@@ -142,10 +142,13 @@ def resolve_tool_documents(
     """
 
     view, known, cards = discover_documents(context, policy)
+    # A policy for all files has supplements and bibliographies too.
+    documents, _, _ = discover_documents(context, SourcePolicy())
     return resolve_documents(
         request, context.ask_router, known,
         selected=view.operation.inventory.selected, eligible=view.targets,
-        cards=cards, allow_revision=False, route=route, widen=widen,
+        cards=cards, documents=documents.targets, allow_revision=False,
+        route=route, widen=widen,
     )
 
 

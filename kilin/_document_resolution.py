@@ -757,42 +757,54 @@ def _based_on(turn: EarlierTurn) -> tuple[Path, ...]:
     ] or turn.paths)
 
 
-def _without_names(request: ToolRequest) -> DocumentResolution:
+def _without_names(
+    request: ToolRequest, documents: Sequence[Path],
+) -> DocumentResolution:
     """Tell what "it" is if no related turn is about a named document.
 
     Parameters
     ----------
     request: ToolRequest
         Request including its eligible earlier turns.
+    documents: Sequence[pathlib.Path]
+        The documents that belong to no other file, if they are known.
 
     Returns
     -------
     DocumentResolution
-        ``preferred`` with the document that the last answer is based on, or
-        ``project`` if it is based on several. Turns without documents are
-        passed over. ``unresolved`` if nothing was discussed before, or if
-        the last request was refused itself: its document is still unknown.
+        ``restricted`` to the only document of the project. If it has
+        several, ``preferred`` with the one that the last answer is based on,
+        or ``project`` if there are more. Turns without documents are passed
+        over. ``unresolved`` if nothing was discussed before, or if the last
+        request was refused itself: its document is still unknown.
 
     """
     turns = sorted(request.earlier, key=lambda turn: not turn.linked)
     records = [turn.source_resolution
                if isinstance(turn.source_resolution, Mapping) else {}
                for turn in turns]
-    if not turns or records[0].get("status") not in (
-            None, "project", "preferred", "output_only"):
+    refused = bool(records) and records[0].get("status") not in (
+        None, "project", "preferred", "output_only")
+    if len(documents) == 1 and not refused:
+        return DocumentResolution(
+            "restricted", tuple(documents), _TEXTS.ONLY_DOCUMENT)
+    if refused or not turns:
         return DocumentResolution(
             "unresolved", reason=_TEXTS.NO_EARLIER_DOCUMENT)
     for turn, record in zip(turns, records, strict=True):
         # A search that began with a document can have used others as well.
         paths = recorded_operands(
             record, ("restricted", "preferred")) or _based_on(turn)
-        if len(paths) == 1:
-            return DocumentResolution(
-                "preferred", paths,
-                _TEXTS.DISCUSSED_EARLIER.format(number=turn.number),
-                (turn.number,),
-            )
         if paths:
+            # A supplement or a bibliography does not count beside its paper.
+            own = tuple(path for path in paths
+                        if path in documents or not documents)
+            if len(own) == 1:
+                return DocumentResolution(
+                    "preferred", own,
+                    _TEXTS.DISCUSSED_EARLIER.format(number=turn.number),
+                    (turn.number,),
+                )
             break
     return DocumentResolution("project", reason="project-wide request")
 
@@ -862,7 +874,7 @@ def resolve_documents(
     selected: Sequence[Path] | None = None,
     eligible: Sequence[Path] | None = None,
     cards: Mapping[Path, Mapping[str, str]] | None = None,
-    authors: bool = True, route: bool = True,
+    documents: Sequence[Path] = (), authors: bool = True, route: bool = True,
     allow_revision: bool = True, widen: bool = False,
 ) -> DocumentResolution:
     """Resolve documentary intent using the typed question, not search text.
@@ -886,6 +898,10 @@ def resolve_documents(
     cards: Mapping[pathlib.Path, Mapping[str, str]] | None, optional
         Accepted identifying metadata, not content passages. Defaults to
         ``None``, for none.
+    documents: Sequence[pathlib.Path], optional
+        Selected documents that belong to no other file: a paper, but not its
+        supplement or bibliography. If there is only one, "it" means this
+        one. Defaults to an empty tuple, if they are not known.
     authors: bool, optional
         Enable author-prefix inference. Defaults to ``True``.
     route: bool, optional
@@ -1075,7 +1091,7 @@ def resolve_documents(
             return project("project-wide request")
         if not (earlier.resolved or earlier.antecedents or set_back
                 or paths and not widen):
-            earlier = _without_names(request)
+            earlier = _without_names(request, documents)
         if not earlier.resolved:
             return earlier
         if earlier.status != "restricted":
@@ -1137,7 +1153,8 @@ def resolve_documents(
         return project("project-wide comparison")
     if route and request.earlier:
         earlier = _antecedent(request, known, cards, authors)
-        if earlier.resolved:
+        # About the only document of a project, there is nothing to decide.
+        if earlier.resolved and earlier.paths != tuple(documents):
             path = earlier.paths[0]
             system = ("You decide which documents a request is about. "
                       "Reply with ALL, SAME, or DIFFERENT only.")

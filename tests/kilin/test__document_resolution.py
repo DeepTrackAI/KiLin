@@ -746,6 +746,100 @@ class TestAnswersWithoutNames(unittest.TestCase):
                 self.assertEqual(decision.status, "unresolved")
 
 
+class TestOnlyDocument(unittest.TestCase):
+    """A project with one document, and files that belong to it."""
+
+    FILES = _paths("oak.md", "refs.bib", "supplement.md")
+
+    def decide(self, question, *earlier, documents=(_OAK,), **options):
+        """Resolve a question in such a project."""
+        router = Mock()
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=earlier), router,
+            self.FILES, documents=documents, **options,
+        )
+        router.assert_not_called()
+        return decision
+
+    def test_it_is_the_only_document(self):
+        help_page = EarlierTurn(1, "How do I add a file?")
+        for question in TestAnswersWithoutNames.QUESTIONS[:-1]:
+            for earlier in (help_page,), (
+                    _searched(1, "refs.bib", "supplement.md"),):
+                for widen in (False, True):
+                    with self.subTest(question=question, widen=widen):
+                        decision = self.decide(
+                            question, *earlier, widen=widen)
+                        self.assertEqual(
+                            (decision.status, decision.paths, decision.reason),
+                            ("restricted", (_OAK,),
+                             "the only document of the project"))
+
+    def test_first_question_can_be_about_it(self):
+        for question in ("What are its limits?", "Who wrote it?",
+                         "Summarize that paper."):
+            with self.subTest(question=question):
+                decision = self.decide(question)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("restricted", (_OAK,)))
+                for documents in ((), (_OAK, self.FILES[2])):
+                    self.assertEqual(
+                        self.decide(question, documents=documents).status,
+                        "unresolved")
+
+    def test_question_that_needs_others_searches_them_too(self):
+        decision = self.decide(
+            "How does it compare with the literature?", widen=True)
+        self.assertEqual((decision.status, decision.paths),
+                         ("preferred", (_OAK,)))
+
+    def test_other_document_was_meant_before(self):
+        """A file that was named, and one that is not there."""
+        decision = self.decide("Explain it.", EarlierTurn(
+            1, "Read refs.bib.", self.FILES[1:2],
+            source_resolution=_saved("restricted", "refs.bib")))
+        self.assertEqual(decision.paths, self.FILES[1:2])
+        decision = self.decide("Explain it.", EarlierTurn(
+            1, "Read elm.md.", source_resolution=_saved("unresolved")))
+        self.assertEqual(decision.status, "unresolved")
+
+    def test_router_is_not_asked_about_the_only_document(self):
+        """After a question about it, one that names nothing."""
+        question = "Which wood was the hardest?"
+        about = EarlierTurn(1, "Who wrote it?", (_OAK,),
+                            source_resolution=_saved("restricted", "oak.md"))
+        self.assertEqual(self.decide(question, about).status, "project")
+        # With a second document, or after one about another file, it is.
+        for documents, name, reply, status, paths in (
+            ((_OAK, _PINE), "oak.md", "SAME", "restricted", (_OAK,)),
+            ((_OAK,), "refs.bib", "SAME", "restricted", self.FILES[1:2]),
+            ((_OAK,), "refs.bib", "ALL", "project", ()),
+        ):
+            with self.subTest(documents=documents, name=name, reply=reply):
+                router = Mock(return_value=reply)
+                decision = resolve_documents(
+                    ToolRequest(question, question, earlier=(EarlierTurn(
+                        1, "Read it.", _paths(name),
+                        source_resolution=_saved("restricted", name)),)),
+                    router, self.FILES, documents=documents)
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+
+    def test_files_of_a_document_do_not_count_beside_it(self):
+        two = {"documents": (_OAK, _PINE), "widen": True}
+        for used, paths in (
+            (("oak.md", "supplement.md", "refs.bib"), (_OAK,)),
+            (("supplement.md",), ()),
+        ):
+            with self.subTest(used=used):
+                decision = self.decide(
+                    "Who wrote it?", _searched(2, *used),
+                    _searched(1, "pine.md"), **two)
+                self.assertEqual(decision.paths, paths)
+                self.assertTrue(decision.resolved)
+
+
 # KiLinSystemTests 070 (writing), 140 (bibliographies) and 200 (integrated
 # workflow), with 200's recorded source-card titles.
 _F070 = _paths("draft.txt", "study_a.txt")
