@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="862" viewBox="0 0 1280 862" role="img" aria-labelledby="figure-title figure-description">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1002" viewBox="0 0 1280 1002" role="img" aria-labelledby="figure-title figure-description">
 <title id="figure-title">Which way a message takes</title>
-<desc id="figure-description">A message is checked in this order. If it only asks to remember something, KíLín confirms it with a fixed text. If it is a question about the chat or the project itself and the saved turns tell something about it, KíLín quotes them. Neither needs a model or the documents. Otherwise the intent is chosen, by a shortcut or cue or by the router model. An intent with a tool leaves the answer to the tool, which calls models and reads documents as it needs. An intent without a tool gives a direct answer of the answering model, with searched passages, one document, earlier evidence or none.</desc>
+<desc id="figure-description">A message is checked in this order. If it only asks to remember something, KíLín confirms it with a fixed text. If it is a question about the chat or the project itself and the saved turns tell something about it, KíLín quotes them. Neither needs a model or the documents. If a model finds that it only tells something, the answering model writes a short note, with a few passages of the documents. Otherwise the intent is chosen, by a shortcut or cue or by the router model. An intent with a tool leaves the answer to the tool, which calls models and reads documents as it needs. An intent without a tool gives a direct answer of the answering model, with searched passages, one document, earlier evidence or none.</desc>
 <defs>
   <marker id="arrow-indigo" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#4F46E5" stroke-width="1.4" stroke-linecap="round"/></marker>
   <marker id="arrow-gray" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M1,1 L7,4 L1,7" fill="none" stroke="#64748B" stroke-width="1.4" stroke-linecap="round"/></marker>
@@ -13,7 +13,7 @@
   .detail { font-size: 17px; fill: #475569; }
   .label { font-size: 15px; font-weight: 700; }
 </style>
-<rect width="1280" height="862" fill="#FFFFFF"/>
+<rect width="1280" height="1002" fill="#FFFFFF"/>
 <rect width="1280" height="9" fill="#4F46E5"/>
 <text x="45" y="45" font-size="29" font-weight="750" fill="#0F172A">Which way a message takes</text>
 <text x="46" y="76" font-size="18" fill="#64748B">The first way that fits is taken. The first two need neither a model nor the documents.</text>
@@ -24,17 +24,21 @@
 <text class="heading" x="1036" y="124">Documents</text>
 <polyline id="message-to-remember" points="250,204 250,238" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
 <polyline id="remember-to-chat" points="250,344 250,378" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
-<polyline id="chat-to-intent" points="250,484 250,518" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
+<polyline id="chat-to-statement" points="250,484 250,518" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
+<polyline id="statement-to-intent" points="250,624 250,658" fill="none" stroke="#64748B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-gray)"/>
 <polyline id="remember-to-confirmation" points="440,292 538,292" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
 <polyline id="chat-to-quotes" points="440,432 538,432" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
-<polyline id="intent-to-tool" points="440,558 538,558" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
-<polyline id="intent-to-direct" points="440,592 476,592 476,712 538,712" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="statement-to-note" points="440,572 538,572" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="intent-to-tool" points="440,698 538,698" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
+<polyline id="intent-to-direct" points="440,732 476,732 476,852 538,852" fill="none" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
 <text class="label" x="488" y="281" text-anchor="middle" fill="#3730A3">yes</text>
 <text class="label" x="488" y="421" text-anchor="middle" fill="#3730A3">yes</text>
+<text class="label" x="488" y="561" text-anchor="middle" fill="#3730A3">yes</text>
 <text class="label" x="262" y="366" fill="#475569">no</text>
 <text class="label" x="262" y="506" fill="#475569">no</text>
-<text class="label" x="488" y="547" text-anchor="middle" fill="#3730A3">with tool</text>
-<text class="label" x="486" y="650" fill="#3730A3">no tool</text>
+<text class="label" x="262" y="646" fill="#475569">no</text>
+<text class="label" x="488" y="687" text-anchor="middle" fill="#3730A3">with tool</text>
+<text class="label" x="486" y="790" fill="#3730A3">no tool</text>
 <g id="message">
   <rect x="60" y="140" width="380" height="64" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
   <rect x="60" y="140" width="6" height="64" rx="3" fill="#0284C7"/>
@@ -54,12 +58,19 @@
   <text class="detail" x="82" y="442">“What did we decide about</text>
   <text class="detail" x="82" y="468">the laser?”</text>
 </g>
-<g id="which-intent">
+<g id="only-tells-something">
   <rect x="60" y="520" width="380" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
   <rect x="60" y="520" width="6" height="104" rx="3" fill="#4F46E5"/>
-  <text class="name" x="82" y="553">Which intent?</text>
-  <text class="detail" x="82" y="582">By a shortcut or cue of the project</text>
-  <text class="detail" x="82" y="608">type, or by the router model</text>
+  <text class="name" x="82" y="553">Does it only tell something?</text>
+  <text class="detail" x="82" y="582">“The first ferry leaves</text>
+  <text class="detail" x="82" y="608">at 7:10 now.”</text>
+</g>
+<g id="which-intent">
+  <rect x="60" y="660" width="380" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="60" y="660" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="82" y="693">Which intent?</text>
+  <text class="detail" x="82" y="722">By a shortcut or cue of the project</text>
+  <text class="detail" x="82" y="748">type, or by the router model</text>
 </g>
 <g id="confirmation">
   <rect x="540" y="240" width="680" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
@@ -79,31 +90,41 @@
   <text class="detail" x="866" y="442">None</text>
   <text class="detail" x="1036" y="442">None</text>
 </g>
-<g id="tool-result">
+<g id="note">
   <rect x="540" y="520" width="680" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
   <rect x="540" y="520" width="6" height="104" rx="3" fill="#4F46E5"/>
-  <text class="name" x="562" y="553">Result of a tool</text>
-  <text class="detail" x="562" y="582">Such as a report, a table</text>
-  <text class="detail" x="562" y="608">or a list of passages</text>
-  <text class="detail" x="866" y="582">The tool’s calls</text>
-  <text class="detail" x="1036" y="582">Read by the tool</text>
+  <text class="name" x="562" y="553">Note</text>
+  <text class="detail" x="562" y="582">What holds now, and what in</text>
+  <text class="detail" x="562" y="608">the files no longer fits</text>
+  <text class="detail" x="866" y="582">The answering</text>
+  <text class="detail" x="866" y="608">model</text>
+  <text class="detail" x="1036" y="582">A few passages</text>
 </g>
-<g id="direct-answer">
+<g id="tool-result">
   <rect x="540" y="660" width="680" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
   <rect x="540" y="660" width="6" height="104" rx="3" fill="#4F46E5"/>
-  <text class="name" x="562" y="693">Direct answer</text>
-  <text class="detail" x="562" y="722">One reply, with history and</text>
-  <text class="detail" x="562" y="748">numbered passages</text>
-  <text class="detail" x="866" y="722">The answering</text>
-  <text class="detail" x="866" y="748">model</text>
-  <text class="detail" x="1036" y="722">Searched, one read,</text>
-  <text class="detail" x="1036" y="748">reused, or none</text>
+  <text class="name" x="562" y="693">Result of a tool</text>
+  <text class="detail" x="562" y="722">Such as a report, a table</text>
+  <text class="detail" x="562" y="748">or a list of passages</text>
+  <text class="detail" x="866" y="722">The tool’s calls</text>
+  <text class="detail" x="1036" y="722">Read by the tool</text>
 </g>
-<text class="detail" x="60" y="690">A message that also asks something</text>
-<text class="detail" x="60" y="716">goes on, and its sentence is</text>
-<text class="detail" x="60" y="742">remembered with the turn.</text>
-<rect y="808" width="1280" height="54" fill="#F8FAFC"/>
-<line x1="44" y1="808" x2="1236" y2="808" stroke="#E2E8F0"/>
-<text x="45" y="841" font-size="16" fill="#475569">Every way ends with one saved turn · from_documents=True skips the first two</text>
-<text x="1235" y="841" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
+<g id="direct-answer">
+  <rect x="540" y="800" width="680" height="104" rx="13" fill="#FFFFFF" stroke="#D6DEE9" stroke-width="1.6"/>
+  <rect x="540" y="800" width="6" height="104" rx="3" fill="#4F46E5"/>
+  <text class="name" x="562" y="833">Direct answer</text>
+  <text class="detail" x="562" y="862">One reply, with history and</text>
+  <text class="detail" x="562" y="888">numbered passages</text>
+  <text class="detail" x="866" y="862">The answering</text>
+  <text class="detail" x="866" y="888">model</text>
+  <text class="detail" x="1036" y="862">Searched, one read,</text>
+  <text class="detail" x="1036" y="888">reused, or none</text>
+</g>
+<text class="detail" x="60" y="830">A message that also asks something</text>
+<text class="detail" x="60" y="856">goes on, and its sentence is</text>
+<text class="detail" x="60" y="882">remembered with the turn.</text>
+<rect y="948" width="1280" height="54" fill="#F8FAFC"/>
+<line x1="44" y1="948" x2="1236" y2="948" stroke="#E2E8F0"/>
+<text x="45" y="981" font-size="16" fill="#475569">Every way ends with one saved turn · from_documents=True skips the first two</text>
+<text x="1235" y="981" text-anchor="end" font-size="14" fill="#64748B">KíLín</text>
 </svg>

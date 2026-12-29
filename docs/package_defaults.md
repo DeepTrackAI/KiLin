@@ -93,7 +93,8 @@ have per-project overrides.
 | `MAX_RELATED_TURNS` | `3` | Maximum earlier-turn identifiers retained from the router's decision. When more are returned, only the newest valid related identifiers remain. |
 | `MAX_LISTED_TURNS` | `30` | Maximum eligible earlier-turn summaries shown in the router prompt. KíLín takes the newest eligible turns but lists them in chronological order. |
 | `ROUTER_MAX_TOKENS` | `64` | Maximum number of tokens requested for the router's short JSON reply. It is not the answer-generation limit. |
-| `JUDGE_MAX_TOKENS` | `12` | Maximum number of tokens requested for a reply of one number, when a model gives [a second opinion](answering_pipeline.md#a-second-opinion-on-reports) on the router's choice. |
+| `JUDGE_MAX_TOKENS` | `12` | Maximum number of tokens requested for a reply of one number, when a model gives [a second opinion](answering_pipeline.md#a-second-opinion-on-reports) on the router's choice, or tells [what a message is](answering_pipeline.md#what-the-user-only-tells). |
+| `STATEMENT_MAX_CHARACTERS` | `400` | Longest message that can count as one that [only tells something](answering_pipeline.md#what-the-user-only-tells). A longer one brings a text to work on. |
 | `SUMMARY_MAX_TOKENS` | `96` | Maximum number of tokens requested for the router model's one-sentence answer summary. A cut-off summary is discarded and the answer's first sentence is kept. |
 | `SUMMARY_ANSWER_MAX_CHARACTERS` | `4000` | Maximum number of answer characters shown to the router model when it writes the summary. |
 | `REPRESENTATION_MAX_CHARACTERS` | `200` | Maximum number of characters kept in each question and answer-summary field of a compact turn representation. |
@@ -141,6 +142,7 @@ check-size limits must be positive. `CITATION_MIN_MATCH` is a share from 0 to 1.
 | `EXTRA_SEARCHES` | `1` | Maximum additional ranked pages for an ordinary routed *hybrid* search answer, after a bounded yes/no check. `0` disables checking; source-first answers already fill their configured hard budget and are not re-searched. |
 | `MAX_EVIDENCE_CHECK_CHARACTERS` | `12000` | Maximum characters in the complete evidence-check prompt; oversize checks are skipped without dropping passages. Character limits are deterministic, not exact tokenizer limits. |
 | `MAX_EXPANDED_RESULTS` | `64` | Maximum hybrid retrieval-result count requested when expanding a search, unless the initial `retrieval_count` is already higher. Does not cap the user's initial retrieval request. |
+| `MAX_NOTE_PASSAGES` | `5` | Most passages that are read to take [note](answering_pipeline.md#what-the-user-only-tells) of what the user only tells, also if the project retrieves more for an answer. |
 | `CITATION_MIN_MATCH` | `0.5` | Share of a statement's distinctive words that a passage must contain to be cited in an answer [without citations](answering_pipeline.md#missing-citations). `0` adds no citations. |
 | `PROGRESS_MIN_INTERVAL_SECONDS` | `0.15` | Minimum interval between ordinary user-facing progress notifications; must be a finite positive number. |
 | `PROGRESS_TRACE_PERCENT_STEP` | `5.0` | Percentage-point increment used to throttle progress trace events; must be finite, positive, and no greater than 100. |

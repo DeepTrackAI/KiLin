@@ -136,6 +136,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/source_manifest.py`](../kilin/source_manifest.py) | Inspect, edit and reconcile accepted source organization. | [Source manifest](source_manifest.md) | [Manifest tests](../tests/kilin/test_source_manifest.py), [Lifecycle tests](../tests/kilin/test_source_manifest__lifecycle.py) |
 | [`kilin/source_organization.py`](../kilin/source_organization.py) | Validate immutable role, relation and discovery declarations. | [Project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations) | [Core tests](../tests/kilin/test_source_organization.py) |
 | [`kilin/source_views.py`](../kilin/source_views.py) | Resolve immutable operation views of accepted source organization. | [Retrieval pipeline](retrieval_pipeline.md#source-views-and-operation-snapshots) | [Source-view tests](../tests/kilin/test_source_views.py) |
+| [`kilin/statements.py`](../kilin/statements.py) | Take note of what the user only tells. | [Answering pipeline](answering_pipeline.md#what-the-user-only-tells) | [Note tests](../tests/kilin/test_statements.py), [Session tests](../tests/kilin/test_rag__statements.py) |
 | [`kilin/query_formats.py`](../kilin/query_formats.py) | Define the supported embedding-query formats and Qwen3 query formatter. | [Model management](model_management.md) | [Core tests](../tests/kilin/) |
 | [`kilin/question_suggestions.py`](../kilin/question_suggestions.py) | Write suggested questions about a project's own sources. | [Configuration](configuration.md) | [Core tests](../tests/kilin/test_question_suggestions.py) |
 | [`kilin/rag.py`](../kilin/rag.py) | Coordinate retrieval, chat generation, and resumable project conversations. | [Answering pipeline](answering_pipeline.md) | [Session tests](../tests/kilin/test_rag.py), [Answer tests](../tests/kilin/test_rag__answering.py), [Index tests](../tests/kilin/test_rag__index.py), [Other session tests](../tests/kilin/) |
@@ -392,7 +393,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Owner | Modules |
 | --- | ---: |
 | About the chat | 9 |
-| Answering pipeline | 11 |
+| Answering pipeline | 12 |
 | Architecture | 2 |
 | Configuration | 7 |
 | Conversation ownership | 6 |
@@ -415,7 +416,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 364.**
+**Total production Python modules: 365.**
 
 ## Non-Python resources and UI assets
 

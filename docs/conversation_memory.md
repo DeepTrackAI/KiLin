@@ -296,7 +296,9 @@ A question or an answer of a saved chat, with memory switched on
   └─ anything else .......................................... no
 ```
 
-The intent is the one that was saved with the turn. Its policy for memory
+The intent is the one that was saved with the turn. A
+[statement](answering_pipeline.md#what-the-user-only-tells) counts in every
+project, with the policy `automatic`. The policy of any other intent for memory
 indexing is taken from the **current effective configuration**: `never`,
 `explicit`, which asks for a like, or `automatic`, with which the settings
 `questions` and `answers` of the project decide. A disliked answer does not

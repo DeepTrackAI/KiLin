@@ -38,6 +38,12 @@ Key Features
     requiring an earlier turn are unavailable when no eligible turn
     exists. Unusable intent selections fall back to an allowed intent.
 
+- **Statements**
+
+    ``route_question`` asks a model whether a message without a question mark
+    only tells something. Such a message needs no router
+    (``kilin.statements``).
+
 - **Second opinion**
 
     If the router chose a tool that only lists, counts or quotes,
@@ -192,6 +198,7 @@ from kilin.project_type import (
     ProjectType,
 )
 from kilin.source_eligibility import without_source_filenames
+from kilin.statements import STATEMENT, intent_of
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY, registered_tools,
 )
@@ -253,6 +260,11 @@ _JUDGE_SYSTEM: Final[str] = (
     "answer the user's message. You only judge what the user wants, and "
     "reply as briefly as you are told."
 )
+# A longer message brings a text to work on; it is not judged.
+_STATEMENT_MAX_CHARACTERS: Final[int] = require_default_int(
+    _ANSWERING_DEFAULTS, "STATEMENT_MAX_CHARACTERS", "ANSWERING"
+)
+_QUESTION_MARK: Final[re.Pattern[str]] = re.compile("[?\uff1f\u061f]")
 # Token budget and answer length for the router's one-sentence summary.
 _SUMMARY_MAX_TOKENS: Final[int] = require_default_int(
     _ANSWERING_DEFAULTS, "SUMMARY_MAX_TOKENS", "ANSWERING"
@@ -886,6 +898,7 @@ def route_question(
     excluded_turn_ids: frozenset[int] = frozenset(),
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
     judge: _Chat | None = None,
+    statements: bool = False,
 ) -> RouteDecision:
     """Classify a question with the router model.
 
@@ -911,6 +924,10 @@ def route_question(
         Model session for a second opinion on a tool that the router chose,
         if the tool wants one. Its conversation is restored afterwards.
         Defaults to ``None``: the router's choice stands.
+    statements: bool, optional
+        Whether ``judge`` may find that the message only tells something.
+        The intent is then the one of ``kilin.statements``, and the router is
+        not asked. Defaults to ``False``.
 
     Returns
     -------
@@ -1000,6 +1017,17 @@ def route_question(
         if chosen is not None:
             return chosen
     pointing = refers_back(question)
+    cued = _cued_intent(project, question, frozenset(unavailable))
+    if (statements and cued is None and judge is not None
+            and _only_tells(judge, project, question)):
+        # It is about what was said last, whatever the wording.
+        last = next((item["turn_id"] for item in reversed(representations)
+                     if not item["skip"]), None)
+        return RouteDecision(
+            STATEMENT.intent_id, standalone=last is None,
+            related_turn_ids=() if last is None else (last,),
+            refers_back=pointing,
+        )
     system, prompt = _router_prompt(
         project, representations, question, frozenset(unavailable),
         note=_repeat_note(turns, repeated) if repeated else "",
@@ -1051,7 +1079,6 @@ def route_question(
 
     selected = decision.intent
     reasons = [decision.fallback] if decision.fallback else []
-    cued = _cued_intent(project, question, frozenset(unavailable))
     if cued is not None and cued != selected:
         # Clear wording decides the intent; the router judged the history.
         reasons.append(
@@ -1277,7 +1304,7 @@ def _repeat_choice(
     related = parameters.get("related_turn_ids")
     if (
         not isinstance(intent, str)
-        or intent not in project.intents
+        or intent_of(project, intent) is None
         or intent in unavailable
         or type(standalone) is not bool
         or not isinstance(related, list)
@@ -1683,6 +1710,44 @@ Message of the user: "{question}"
 
 Which way fits the message? Reply 1 or 2."""
     return _judged(judge, prompt) == 2
+
+
+def _only_tells(judge: _Chat, project: ProjectType, message: str) -> bool:
+    """Ask a model whether a message tells something and asks for nothing.
+
+    Parameters
+    ----------
+    judge: ChatSession
+        Model session that is asked; its conversation is restored.
+    project: ProjectType
+        Current project type. Its description tells what the user works on.
+    message: str
+        The new message.
+
+    Returns
+    -------
+    bool
+        True for "We take the night train." False for a request, a text to
+        work on and small talk, if in doubt, and, without asking the model,
+        for a message with a question mark and for a long one.
+
+    """
+
+    if (_QUESTION_MARK.search(message)
+            or len(message) > _STATEMENT_MAX_CHARACTERS):
+        return False
+    prompt = f"""The user works in this kind of project: {project.description}
+
+Message of the user: "{message}"
+
+What is this message?
+1: the user tells a fact, a decision or a change of plan
+2: the user asks or wants something
+3: a piece of text that the user wants to have edited or checked
+4: a greeting, thanks or small talk
+
+Reply with one number."""
+    return _judged(judge, prompt) == 1
 
 
 def _alternative_intent(

@@ -395,7 +395,7 @@ class TestDirectCompactContext(unittest.TestCase):
                 mocks.route.side_effect = lambda *a, **k: (
                     rag.RAGSession._route(session, *a, **k)
                 )
-                session.ask("Explain the function.", use_router=True)
+                session.ask("What does the function do?", use_router=True)
             self.assertEqual(len(generated), 4)
             self.assertEqual(
                 session.turns[-1].parameters["representation"]["summary"],
