@@ -1,6 +1,6 @@
 [project]
 name = "kilin"
-version = "0.1.0b4"
+version = "0.1.0b5"
 authors = [
     {name = "Io̍k-uí Tiunn"},
     {name = "Anoop C. Patil"},

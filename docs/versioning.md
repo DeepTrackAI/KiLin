@@ -14,9 +14,9 @@ Betas and release candidates are tagged on `develop`, stable releases on `main`.
 
 | Release | Stage |
 | --- | --- |
-| `0.1.0b1`, `0.1.0b2`, `0.1.0b3` | Published betas |
-| `0.1.0b4` | The present release |
-| `0.1.0b5` and so on, if needed | Further betas |
+| `0.1.0b1`, `0.1.0b2`, `0.1.0b3`, `0.1.0b4` | Published betas |
+| `0.1.0b5` | The present release |
+| `0.1.0b6` and so on, if needed | Further betas |
 | `0.1.0rc1` and so on | Release candidates |
 | `0.1.0` | The first stable release |
 
