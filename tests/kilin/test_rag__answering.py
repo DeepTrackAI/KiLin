@@ -1771,6 +1771,7 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         self.assertEqual(earlier[-1].paths, (Path("src/a.py"),))
         self.assertEqual(earlier[-1].texts, ("source text",))
         self.assertEqual(earlier[-1].lines, (1,))
+        self.assertEqual(earlier[-1].citations, (1,))
 
     def test_earlier_turns_excludes_model_thinking(self) -> None:
         """Give tool follow-ups only the earlier answer, not its thoughts."""

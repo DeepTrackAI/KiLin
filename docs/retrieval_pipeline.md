@@ -330,20 +330,31 @@ so weak matches could incorrectly narrow or prioritize the search.
 ### Follow-up questions
 
 Which document a follow-up means (`resolve_documents` in
-`kilin/_document_resolution.py`) is decided by its wording when that is clear:
-words for one document ("What are its limitations?", "Who wrote it?", "that
-study") keep the document the earlier turns were about, and ask when there is
-none. A pronoun that stands for nothing ("How long does it take to train the
+`kilin/_document_resolution.py`) is decided by its wording when that is clear.
+Words for one document ("What are its limitations?", "Who wrote it?", "that
+study") mean the one that the earlier turns were about:
+
+| The earlier turns | Searched |
+| --- | --- |
+| Named, described or chose one document | This document |
+| Named several, as in "Compare A with B" | Nothing: the answer asks for the name |
+| Named none, so the whole project was searched | The project, first the document that the last answer cites. If it cites several, all alike |
+| Asked for a document that was not found | Nothing: the answer asks for the name |
+| There are none | Nothing: the answer asks for the name |
+
+A pronoun that stands for nothing ("How long does it take to train the
 network?") or for something in the question itself ("the calibration procedure
-and its limits", "How does yeast keep its shape?") also keeps that document, but
-when the earlier turns were not about one document it is no reason to ask. Words
-for several ("these articles", "the other papers", "all") or for the project
-itself ("the project evidence", "summarize this collection") search the whole
-project. After a preposition ("one paper in this collection"), project wording
-only locates something else and does not widen the request. The router model
-judges only the remaining requests: SAME keeps the earlier document, ALL or
-DIFFERENT (another document that the question does not name) searches the whole
-project, and an unclear or failed reply asks the user to name the document.
+and its limits", "How does yeast keep its shape?") also keeps a document that
+was named before. Without one it is no reason to ask: the project is searched.
+
+Words for several ("these articles", "the other papers", "all") or for the
+project itself ("the project evidence", "summarize this collection") search the
+whole project. After a preposition ("one paper in this collection"), project
+wording only locates something else and does not widen the request. The router
+model judges only the remaining requests: SAME keeps the earlier document, ALL
+or DIFFERENT (another document that the question does not name) searches the
+whole project, and an unclear or failed reply asks the user to name the
+document.
 
 Tools that need exactly one document (`choose_document`: paper overviews,
 templated reports, full reading, reference and writing checks) ask the

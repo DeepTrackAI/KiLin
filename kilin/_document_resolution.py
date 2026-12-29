@@ -8,6 +8,7 @@ Key Features
 ------------
 - Independent filename mentions and description alternatives.
 - Explicit comparison operands and linked conversational antecedents.
+- The document of the last answer, for a follow-up to a search that named none.
 - Explicit whole-project wording and a router fallback for unanchored
   follow-ups.
 - JSON-safe diagnostic and successful operand records.
@@ -41,6 +42,7 @@ import re
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import unicodedata
 
+from kilin._citation_text import cited_numbers
 from kilin.languages import MESSAGES
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
@@ -58,7 +60,7 @@ _WORDS: Final = MESSAGES.document_choice
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 if TYPE_CHECKING:
-    from kilin.tools._contract import ToolRequest
+    from kilin.tools._contract import EarlierTurn, ToolRequest
 
 __all__ = []
 
@@ -255,13 +257,18 @@ class DocumentResolutionError(SourceViewConflict):
         super().__init__(decision.message())
 
 
-def recorded_operands(value: object) -> tuple[Path, ...]:
+def recorded_operands(
+    value: object, statuses: Sequence[str] = ("restricted",),
+) -> tuple[Path, ...]:
     """Accept only successful, exact, portable saved operand identities.
 
     Parameters
     ----------
     value: object
         Optional JSON-safe saved resolution. It is not access authority.
+    statuses: Sequence[str], optional
+        The decisions whose operands are accepted. Defaults to those that
+        permitted nothing else.
 
     Returns
     -------
@@ -269,7 +276,7 @@ def recorded_operands(value: object) -> tuple[Path, ...]:
         Valid named operands, or empty for a missing or invalid record.
 
     """
-    if not isinstance(value, Mapping) or value.get("status") != "restricted":
+    if not isinstance(value, Mapping) or value.get("status") not in statuses:
         return ()
     paths = value.get("paths")
     if not isinstance(paths, list) or not paths or any(
@@ -728,6 +735,68 @@ def _antecedent(
     )
 
 
+def _based_on(turn: EarlierTurn) -> tuple[Path, ...]:
+    """Return the documents that an earlier answer is based on.
+
+    Parameters
+    ----------
+    turn: EarlierTurn
+        Turn with its answer and the passages that the answer could use.
+
+    Returns
+    -------
+    tuple[pathlib.Path, ...]
+        The documents that the answer cites, or those of all its passages if
+        it cites none.
+
+    """
+    cited = cited_numbers(turn.answer)
+    return _unique([
+        path for path, number in zip(turn.paths, turn.citations, strict=False)
+        if number in cited
+    ] or turn.paths)
+
+
+def _without_names(request: ToolRequest) -> DocumentResolution:
+    """Tell what "it" is if no related turn is about a named document.
+
+    Parameters
+    ----------
+    request: ToolRequest
+        Request including its eligible earlier turns.
+
+    Returns
+    -------
+    DocumentResolution
+        ``preferred`` with the document that the last answer is based on, or
+        ``project`` if it is based on several. Turns without documents are
+        passed over. ``unresolved`` if nothing was discussed before, or if
+        the last request was refused itself: its document is still unknown.
+
+    """
+    turns = sorted(request.earlier, key=lambda turn: not turn.linked)
+    records = [turn.source_resolution
+               if isinstance(turn.source_resolution, Mapping) else {}
+               for turn in turns]
+    if not turns or records[0].get("status") not in (
+            None, "project", "preferred", "output_only"):
+        return DocumentResolution(
+            "unresolved", reason=_TEXTS.NO_EARLIER_DOCUMENT)
+    for turn, record in zip(turns, records, strict=True):
+        # A search that began with a document can have used others as well.
+        paths = recorded_operands(
+            record, ("restricted", "preferred")) or _based_on(turn)
+        if len(paths) == 1:
+            return DocumentResolution(
+                "preferred", paths,
+                _TEXTS.DISCUSSED_EARLIER.format(number=turn.number),
+                (turn.number,),
+            )
+        if paths:
+            break
+    return DocumentResolution("project", reason="project-wide request")
+
+
 def _can_be(words: re.Match[str] | None, paths: Sequence[Path]) -> bool:
     """Whether documents can be the ones that a request refers back to.
 
@@ -987,6 +1056,7 @@ def resolve_documents(
         # about the whole project: the pronoun refers to something in the
         # question, and there is no earlier document to keep.
         pronoun = False
+    further = False
     if set_back or back or pronoun:
         if not paths and allow_revision and _WORDS.REVISION.search(text):
             return DocumentResolution("output_only", reason="answer revision")
@@ -1003,8 +1073,18 @@ def resolve_documents(
             and not _can_be(plural_back, earlier.paths)
         ):
             return project("project-wide request")
+        if not (earlier.resolved or earlier.antecedents or set_back
+                or paths and not widen):
+            earlier = _without_names(request)
         if not earlier.resolved:
             return earlier
+        if earlier.status != "restricted":
+            # Nobody has named a document, so the others are searched too.
+            if not available(earlier).resolved:
+                earlier = DocumentResolution("project")
+            if not (widen and (earlier.paths or paths)):
+                return project("project-wide request")
+            further = True
         if set_back and plural_back and not _can_be(
             plural_back, earlier.paths,
         ):
@@ -1046,7 +1126,7 @@ def resolve_documents(
                 )
             wider = against_all or others or widen and other == "project"
         return available(DocumentResolution(
-            "preferred" if wider else "restricted", paths,
+            "preferred" if wider or further else "restricted", paths,
             reason, antecedents, spellings,
         ))
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):

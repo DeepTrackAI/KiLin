@@ -7882,6 +7882,7 @@ class RAGSession:
                         item.pdf_extraction for item in turn.evidence
                     ),
                     source_resolution=turn.parameters.get("source_resolution"),
+                    citations=tuple(item.citation for item in turn.evidence),
                 )
             )
         return tuple(earlier)
