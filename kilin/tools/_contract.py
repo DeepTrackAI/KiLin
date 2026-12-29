@@ -768,6 +768,12 @@ class Tool:
         earlier turn like ``follows_up`` when one exists. Conditional
         follow-ups remain available without earlier turns and are not
         ruled out for naming a file.
+    second_opinion: bool
+        True for a tool that lists, counts or quotes, because such a report
+        does not answer a question. When the router chooses it, the larger
+        of the router model and the answering model is asked whether an
+        ordinary answer fits the message better. Wording rules of the
+        project type need no second opinion.
     routing: Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
         Optional ``routing(settings, project_root, others)``: cues and a
         router description from the project's own files, added to the
@@ -802,6 +808,7 @@ class Tool:
     run: Callable[[object, ToolRequest, ToolContext], ToolResult]
     follows_up: bool = False
     follows_up_when: Callable[[str], bool] | None = None
+    second_opinion: bool = False
     routing: (
         Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
         | None

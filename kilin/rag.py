@@ -278,7 +278,9 @@ from kilin.project_behavior import (
     PROJECT_BEHAVIOR_FILE,
     effective_project_type,
 )
-from kilin.model_settings import read_router_model, validate_model_id
+from kilin.model_settings import (
+    model_size, read_router_model, validate_model_id,
+)
 from kilin.llm import LLM, create_llm, read_llm_settings
 from kilin.llm._core import _CompactContextPreflight
 from kilin.project_layout import (
@@ -9067,6 +9069,7 @@ class RAGSession:
                     question,
                     excluded_turn_ids=excluded_turn_ids,
                     choose=choose,
+                    judge=self._judge_chat(),
                 )
         self._trace_route(
             decision, config.intents[decision.intent],
@@ -9161,6 +9164,24 @@ class RAGSession:
             self.chat_session.stop_requested
         )
         return self._router_session
+
+    def _judge_chat(self: RAGSession) -> ChatSession:
+        """Return the session of the larger model, for short judgements.
+
+        Returns
+        -------
+        ChatSession
+            The routing session if the name of its model tells that it is
+            larger than the answering model, otherwise the answering
+            session.
+
+        """
+
+        router = model_size(self.router_model)
+        answering = model_size(self.chat_session.model_id)
+        if router and answering and router > answering:
+            return self._router_chat()
+        return self.chat_session
 
     def _ask_router(
         self: RAGSession, system: str, prompt: str, max_new_tokens: int

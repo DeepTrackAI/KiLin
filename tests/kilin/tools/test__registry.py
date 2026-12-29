@@ -87,6 +87,7 @@ class TestDescriptors(unittest.TestCase):
             ({"summary": " Example"}, "summary"),
             ({"summary": None}, "summary"),
             ({"follows_up": 1}, "follows_up"),
+            ({"second_opinion": "yes"}, "second_opinion"),
             ({"run": "run"}, "callable run"),
             ({"follows_up_when": True}, "follows_up_when"),
             ({"workspace_resources": ()}, "workspace_resources"),

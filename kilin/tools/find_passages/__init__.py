@@ -70,6 +70,7 @@ PLUGIN = Tool(
     "copied word for word.",
     parse_settings=parse_settings,
     run=run,
+    second_opinion=True,
     version="0.3.0",
     api_version=1,
 )
