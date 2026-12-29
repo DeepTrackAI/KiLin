@@ -213,6 +213,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/pdf_signs/__main__.py`](../kilin/sources/pdf_signs/__main__.py) | List the characters of a PDF whose signs need a look. | [Signs in PDFs](pdf_signs.md) | [Command tests](../tests/kilin/sources/pdf_signs/test__command.py) |
 | [`kilin/sources/pdf_signs/table.py`](../kilin/sources/pdf_signs/table.py) | List the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Table tests](../tests/kilin/sources/pdf_signs/test_table.py) |
 | [`kilin/sources/sources.py`](../kilin/sources/sources.py) | Read selected repository files and extract provenance-bearing text units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_sources.py) |
+| [`kilin/sources/typed_signs.py`](../kilin/sources/typed_signs.py) | List the signs that files have where people type another one. | [Signs in PDFs](pdf_signs.md#signs-that-people-type-in-another-way) | [Table tests](../tests/kilin/sources/test_typed_signs.py) |
 | [`kilin/tools/__init__.py`](../kilin/tools/__init__.py) | Tools that intents in a project type can use. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_contract.py`](../kilin/tools/_contract.py) | Define what KíLín gives a tool and what the tool returns. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/_defaults.py`](../kilin/tools/_defaults.py) | Read and validate defaults owned by individual KíLín tools. | [Tool extension contracts](extension_interfaces.md) | [Tool tests](../tests/kilin/tools/) |
@@ -406,7 +407,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Project workspaces | 8 |
 | Project-type schema | 1 |
 | Retrieval pipeline | 35 |
-| Signs in PDFs | 3 |
+| Signs in PDFs | 4 |
 | Source manifest | 5 |
 | Source pipeline | 35 |
 | System testing | 41 |
@@ -416,7 +417,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 365.**
+**Total production Python modules: 366.**
 
 ## Non-Python resources and UI assets
 

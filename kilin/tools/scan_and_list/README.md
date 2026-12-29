@@ -14,9 +14,12 @@ counts without a model.
    answer asks to put the words in quotes.
 2. The files are chosen:
    [which files a search reads](../../../docs/tool_packages.md#which-files-a-search-reads).
-3. The text is searched. Apart from upper and lower case, only spaces, hyphens
-   and underscores may differ: "XYZ2" also finds "XYZ 2" and "xyz-2". A place
-   in two overlapping passages counts once.
+3. The text is searched. Upper and lower case, spaces, hyphens and underscores
+   may differ: "XYZ2" also finds "XYZ 2" and "xyz-2". So may signs that people
+   [type in another way](../../../docs/pdf_signs.md#signs-that-people-type-in-another-way):
+   "Alzheimer's" also finds "Alzheimer’s". A word can be divided at the end of a
+   line. A minus belongs to its number: "-0.4" does not find "0.4". A place in
+   two overlapping passages counts once.
 4. The answer has the number of mentions for each file and each term, lists the
    mentions with the words around them, and says what was read. Each mention
    cites its exact lines.

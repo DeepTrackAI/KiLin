@@ -54,6 +54,10 @@ class TestTermFilter(unittest.TestCase):
              ("dwell_study.md",), ("dwell",)),
             (("paper_a.md",), "What does paper_a.md use?", (),
              ("paper_a.md",)),
+            # A model writes other apostrophes and dashes than the user.
+            (("dog's gait", "o'hara-lee"), "The dog’s gait in O’Hara–Lee?",
+             ("O'Hara–Lee",), ("dog's gait",)),
+            (("dog’s gait",), "What is the dog's gait?", (), ("dog’s gait",)),
         ):
             with self.subTest(question=question, names=names):
                 self.assertEqual(content_terms(terms, question, names),

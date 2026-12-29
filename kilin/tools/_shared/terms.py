@@ -13,7 +13,7 @@ Key Features
 
 - **Deterministic matching**
 
-    Match punctuation and spacing variants of exact terms.
+    Match exact terms in every form in which a file can print them.
 
 Module Structure
 ----------------
@@ -30,6 +30,10 @@ Module Structure
 - ``validated_terms``, ``validated_document``, ``document_phrase``
 
     Validate the reply and recognize named documents.
+
+- ``comparable``
+
+    Write the user's words and those of a model in the same way.
 
 - ``term_pattern``
 
@@ -49,17 +53,21 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import re
 from typing import Final
 
 from kilin.languages import MESSAGES
+from kilin.sources.typed_signs import (
+    DASHES, HYPHENS, INVISIBLE, JOINED_LETTERS, SAME_SIGNS, as_typed,
+)
 from kilin.tools._shared.model_results import reply_object
 
 __all__ = [
     "CATEGORIES_REPLY_TOKENS",
     "MAX_TERMS",
     "TERMS_REPLY_TOKENS",
+    "comparable",
     "document_phrase",
     "either",
     "quoted_terms",
@@ -82,6 +90,27 @@ _QUOTED: Final[re.Pattern[str]] = re.compile(
 
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
+
+# The parts of a term: letters, digits, and other signs. Spaces, hyphens and
+# underscores between them say nothing, but a minus belongs to its number.
+_PARTS: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w)\]])-(?=\.?\d)|[^\W\d_]+|\d+|[^\w\s-]+"
+)
+# Patterns for what a file can have between two parts. A dash with a space
+# before it separates, except between two numbers.
+_SPACE: Final[str] = r"\s_" + re.escape(HYPHENS + INVISIBLE)
+_BETWEEN: Final[str] = rf"(?:[{DASHES}]\s*|[{_SPACE}]*)"
+_BETWEEN_NUMBERS: Final[str] = rf"[{_SPACE}{DASHES}]*"
+# A word can be divided at the end of a line.
+_DIVIDED: Final[str] = (
+    rf"(?:[{re.escape(HYPHENS + INVISIBLE)}]\n\s*|[{INVISIBLE}])?"
+)
+_PRINTED: Final[Mapping[str, str]] = {
+    "-": HYPHENS[1:] + DASHES, **SAME_SIGNS,
+}
+_JOINED: Final[re.Pattern[str]] = re.compile(
+    "|".join(sorted(JOINED_LETTERS, key=len, reverse=True)) + "|.", re.I,
+)
 
 # Router-model reply budgets: terms and a document, or also categories.
 TERMS_REPLY_TOKENS: Final[int] = 128
@@ -188,6 +217,25 @@ Examples:
     return system, user
 
 
+def comparable(text: str) -> str:
+    """Leave out what can differ when a model copies the user's words.
+
+    Parameters
+    ----------
+    text: str
+        The user's words, or a part of a reply.
+
+    Returns
+    -------
+    str
+        The text in small letters, with single spaces and with the signs that
+        people type.
+
+    """
+
+    return " ".join(as_typed(text).split()).casefold()
+
+
 def validated_terms(reply: str, text: str) -> tuple[str, ...]:
     """Accept a model's suggested terms only when the user wrote them.
 
@@ -201,8 +249,9 @@ def validated_terms(reply: str, text: str) -> tuple[str, ...]:
     Returns
     -------
     tuple[str, ...]
-        Distinct terms that occur in ``text`` (ignoring case and spacing),
-        at most ``MAX_TERMS``; empty when the reply is unusable.
+        Distinct terms that occur in ``text`` (ignoring case, spacing and
+        the form of a sign), at most ``MAX_TERMS``; empty when the reply is
+        unusable.
 
     """
 
@@ -210,13 +259,13 @@ def validated_terms(reply: str, text: str) -> tuple[str, ...]:
     if not isinstance(value.get("terms"), list):
         return ()
 
-    source = " ".join(text.split()).casefold()
+    source = comparable(text)
     accepted: list[str] = []
     for item in value["terms"]:
         if not isinstance(item, str):
             continue
         term = " ".join(item.split()).strip(_TERM_EDGES)
-        if term and term.casefold() in source and term not in accepted:
+        if term and comparable(term) in source and term not in accepted:
             accepted.append(term)
 
     return tuple(accepted[:MAX_TERMS])
@@ -236,8 +285,8 @@ def validated_document(reply: str, text: str) -> str | None:
     Returns
     -------
     str | None
-        The phrase, when it occurs in ``text`` (ignoring case and
-        spacing); otherwise None.
+        The phrase, when it occurs in ``text`` (ignoring case, spacing and
+        the form of a sign); otherwise None.
 
     """
 
@@ -246,8 +295,8 @@ def validated_document(reply: str, text: str) -> str | None:
         return None
 
     phrase = " ".join(phrase.split()).strip(_TERM_EDGES)
-    source = " ".join(text.split()).casefold()
-    return phrase if phrase and phrase.casefold() in source else None
+    is_written = phrase and comparable(phrase) in comparable(text)
+    return phrase if is_written else None
 
 
 def document_phrase(text: str) -> str | None:
@@ -273,11 +322,13 @@ def document_phrase(text: str) -> str | None:
 def term_pattern(
     term: str, case_sensitive: bool, whole_words: bool
 ) -> re.Pattern[str]:
-    """Match a term flexibly: "XYZ2", "XYZ 2", "xyz-2" are one term.
+    """Match a term in every form in which a file can print it.
 
     The term is split into runs of letters, runs of digits, and runs of
-    other characters; between these pieces, spaces, hyphens, and
-    underscores are optional.
+    other characters. Between these parts, spaces, hyphens, and underscores
+    are optional: "XYZ2", "XYZ 2", "xyz-2" are one term. A sign can be another
+    one that means the same (``kilin.sources.typed_signs``), and a word can
+    be divided at the end of a line.
 
     Parameters
     ----------
@@ -287,7 +338,8 @@ def term_pattern(
         Whether letter case must match.
     whole_words: bool
         Whether the match must not continue into adjacent word characters
-        (checked only at an end of the term that is a word character).
+        (checked only at an end of the term that is a word character or a
+        minus).
 
     Returns
     -------
@@ -296,12 +348,70 @@ def term_pattern(
 
     """
 
-    pieces = re.findall(r"[^\W\d_]+|\d+|[^\w\s-]+", term)
-    body = r"[\s_-]*".join(re.escape(piece) for piece in pieces)
+    typed = as_typed(term)
+    # A term can also be a hyphen, a dash or an underscore alone.
+    parts = _PARTS.findall(typed) or [term]
+    body = ""
+    for part, following in zip(parts, [*parts[1:], ""]):
+        body += _letters(part, case_sensitive) if part.isalpha() else (
+            "".join(map(_sign, part))
+        )
+        if following:
+            numbers = part.isdigit() and following.isdigit()
+            body += _BETWEEN_NUMBERS if numbers else _BETWEEN
     if whole_words:
-        if re.match(r"\w", term):
+        if re.match(r"\w|-.", typed):
             body = rf"(?<!\w){body}"
-        if re.search(r"\w$", term):
+        if re.search(r"\w$", typed):
             body = rf"{body}(?!\w)"
 
     return re.compile(body, 0 if case_sensitive else re.IGNORECASE)
+
+
+def _sign(typed: str) -> str:
+    """Return a pattern for one character that people type.
+
+    Parameters
+    ----------
+    typed: str
+        A letter, a digit or a sign.
+
+    Returns
+    -------
+    str
+        It matches the character, and the signs that files have for it.
+
+    """
+
+    printed = _PRINTED.get(typed)
+    return f"[{re.escape(typed + printed)}]" if printed else re.escape(typed)
+
+
+def _letters(letters: str, case_sensitive: bool) -> str:
+    """Return a pattern for letters without a space between them.
+
+    Parameters
+    ----------
+    letters: str
+        A word, or a part of one.
+    case_sensitive: bool
+        Whether letter case must match.
+
+    Returns
+    -------
+    str
+        It also matches a word that is divided at the end of a line, and one
+        with letters that are joined to one sign.
+
+    """
+
+    pattern = []
+    for part in _JOINED.findall(letters):
+        ways = [_DIVIDED.join(map(_sign, part))]
+        small = part if case_sensitive else part.lower()
+        for joined, signs in JOINED_LETTERS.items():
+            before, found, after = small.partition(joined)
+            if found:
+                ways.append(_DIVIDED.join((*before, f"[{signs}]", *after)))
+        pattern.append(ways[0] if len(ways) == 1 else f"(?:{'|'.join(ways)})")
+    return _DIVIDED.join(pattern)
