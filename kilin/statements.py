@@ -126,6 +126,7 @@ def intent_of(project: ProjectType, intent_id: object) -> Intent | None:
 
 def note_prompt(
     message: str, passages: Sequence[str] = (), others: Sequence[str] = (),
+    *, asked: str | None = None,
 ) -> str:
     """Write the message for the model that takes note.
 
@@ -139,6 +140,9 @@ def note_prompt(
     others: Sequence[str], optional
         Other sections, such as short forms of earlier turns and what the
         user asked to remember. Defaults to none.
+    asked: str | None, optional
+        The question of KíLín that the message replies to ("Yes."). Defaults
+        to ``None``.
 
     Returns
     -------
@@ -148,6 +152,8 @@ def note_prompt(
 
     """
 
+    if asked:
+        message = f"{message}\n(This replies to your question: {asked})"
     return "\n\n".join((
         f"Message of the user:\n{message}",
         *(("Passages from the files of the project:", *passages)

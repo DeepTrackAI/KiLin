@@ -1170,6 +1170,128 @@ class TestStatements(unittest.TestCase):
                 self.assertEqual(judge.observations, [])
 
 
+class TestReplies(unittest.TestCase):
+    """Take a short reply for one to the question that KíLín has asked."""
+
+    ASKED = "Noted: the bus. The plan has a train [1]. Should it change?"
+
+    def _decide(
+        self, message: str, answer: str = ASKED, intent: str = "statement",
+        kind: str = "literature", **options,
+    ) -> tuple[answering.RouteDecision, int]:
+        """Route a message after one answer.
+
+        Parameters
+        ----------
+        message: str
+            Message of the user.
+        answer: str, optional
+            The last answer. Defaults to a note that ends with a question.
+        intent: str, optional
+            Its intent. Defaults to ``"statement"``.
+        kind: str, optional
+            Project type. Defaults to ``"literature"``.
+        **options
+            Further options of ``route_question``.
+
+        Returns
+        -------
+        tuple[RouteDecision, int]
+            The decision, and how often the router model was asked.
+
+        """
+
+        config = project_type(kind)
+        router = _FakeChat(response=json.dumps(
+            {"intent": config.default_intent, "standalone": True}))
+        decision = answering.route_question(
+            router, config, [_turn("We take the bus.", answer, intent=intent)],
+            message, **{"statements": True, **options})
+        return decision, len(router.observations)
+
+    def test_reply_belongs_to_the_question(self) -> None:
+        for message in (
+            "OK", "ok.", "Yes", "Yes, please.", "Sure!", "Sounds good", "No",
+            "No, thanks.", "Great, thanks!", "Not now.", "Yes, do that.",
+            "Fine by me.", "Yes, that\u2019s right.",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._decide(message), (
+                    answering.RouteDecision(
+                        "statement", False, (1,), refers_back=True,
+                        replies_to="Should it change?"), 0))
+
+    def test_other_messages_go_their_way(self) -> None:
+        for message, intent in (
+            ("Thanks!", "small_talk"),
+            ("I see.", "small_talk"),
+            ("Bye", "small_talk"),
+            ("Yes, but what does the plan say?", "question_answering"),
+            ("OK, list the files.", "question_answering"),
+            ("Right side or left side?", "question_answering"),
+        ):
+            with self.subTest(message=message):
+                decision, asked = self._decide(message)
+                self.assertEqual(decision.intent, intent)
+                self.assertIsNone(decision.replies_to)
+                self.assertEqual(asked, int(intent != "small_talk"))
+
+    def test_only_a_question_of_kilin_counts(self) -> None:
+        for answer, intent, question in (
+            (self.ASKED, "statement", "Should it change?"),
+            ("**Do you want a table?**", "question_answering",
+             "Do you want a table?"),
+            ("It costs 3 euros [1]. Is that too much? [2]",
+             "question_answering", "Is that too much?"),
+            ("The bus is late [1].", "question_answering", None),
+            ("Is it late? Yes, by ten minutes [1].", "question_answering",
+             None),
+            ("The survey asks:\n- How old are you?\n- Do you own a car?",
+             "question_answering", None),
+            ("1. Who pays?\n2. When?", "question_answering", None),
+            ("Hello! How can I help you?", "small_talk", None),
+            ("<think>Which one?", "question_answering", None),
+        ):
+            with self.subTest(answer=answer):
+                decision, _ = self._decide("OK", answer, intent)
+                self.assertEqual(decision.replies_to, question)
+                self.assertEqual(decision.intent == "small_talk",
+                                 question is None)
+
+    def test_reply_keeps_the_kind_of_answer(self) -> None:
+        """Go on in the same way, but do not run a tool again."""
+
+        for kind, before, after in (
+            ("literature", "question_answering", "question_answering"),
+            ("literature", "conversation_followup", "conversation_followup"),
+            ("literature", "fact_finding", "question_answering"),
+            ("literature", "no_longer_there", "question_answering"),
+            ("writing", "writing", "writing"),
+            ("writing", "statement", "statement"),
+            ("code", "debugging", "debugging"),
+        ):
+            with self.subTest(kind=kind, before=before):
+                decision, asked = self._decide(
+                    "Yes, please.", "Shall I go on?", before, kind)
+                self.assertEqual((decision.intent, asked), (after, 0))
+        # Without notes for statements, an ordinary answer replies.
+        self.assertEqual(
+            self._decide("Yes.", statements=False)[0].intent,
+            "question_answering")
+
+    def test_answer_that_is_not_used_asks_nothing(self) -> None:
+        decision, _ = self._decide("OK", excluded_turn_ids=frozenset({1}))
+        self.assertEqual(decision.intent, "small_talk")
+        self.assertIsNone(decision.replies_to)
+        damaged = _turn("We take the bus.", self.ASKED)
+        damaged.parameters = None
+        for turns in ([], [damaged]):
+            with self.subTest(turns=turns):
+                self.assertEqual(answering.route_question(
+                    _FakeChat(), project_type("literature"), turns, "OK",
+                ).intent, "small_talk")
+
+
 class TestHistoryPrerequisites(unittest.TestCase):
     """Require usable active-chat history before offering follow-up intents."""
 

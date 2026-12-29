@@ -3007,6 +3007,7 @@ class RAGSession:
                     ),
                     groups=answer_groups,
                     note=states,
+                    replies_to=decision.replies_to,
                 )
                 system_prompt, prompt, compact_context = (
                     self._add_compact_context(
@@ -10547,6 +10548,7 @@ def _answer_prompt(
     final_guidance: tuple[str, ...] = (),
     compact_context: str = "",
     note: bool = False,
+    replies_to: str | None = None,
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -10587,6 +10589,9 @@ def _answer_prompt(
         Whether the message only tells something. The model then takes note
         of it (``kilin.statements``), without the instructions for answers.
         Defaults to ``False``.
+    replies_to: str | None, optional
+        Question of KíLín that such a message replies to. Defaults to
+        ``None``.
 
     Returns
     -------
@@ -10614,6 +10619,7 @@ def _answer_prompt(
             question,
             [evidence_block(item, item.citation) for item in evidence],
             [*filter(None, (compact_context, *final_guidance))],
+            asked=replies_to,
         )
     guidance = (guidance or "").strip()
     if groups:

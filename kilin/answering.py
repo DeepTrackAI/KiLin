@@ -38,6 +38,11 @@ Key Features
     requiring an earlier turn are unavailable when no eligible turn
     exists. Unusable intent selections fall back to an allowed intent.
 
+- **Replies**
+
+    "Yes, please." after an answer that ends with a question belongs to this
+    question. It is no small talk and needs no router.
+
 - **Statements**
 
     ``route_question`` asks a model whether a message without a question mark
@@ -389,6 +394,9 @@ class RouteDecision:
         True when the user chose "Try another way" for a question asked
         twice in a row; the answer is then told that the last one missed
         (``another_way_guidance``).
+    replies_to: str | None
+        The question at the end of the last answer, if the message only
+        agrees to it or refuses it ("Yes, please.").
 
     """
 
@@ -402,6 +410,7 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
+    replies_to: str | None = None
 
 
 def turn_representation(
@@ -993,6 +1002,22 @@ def route_question(
     # even to shortcuts and saved routes that bypass model classification.
     unavailable = _history_exclusions(project, representations)
 
+    # "OK" is small talk, but not if KíLín has just asked something.
+    asked = (_open_question(turns, representations)
+             if _WORDS.REPLY.fullmatch(question.strip()) else None)
+    if asked is not None:
+        before = intent_of(project, turns[-1].parameters.get("intent"))
+        if (
+            before is None or before.tool is not None
+            or before.intent_id not in project.intents and not statements
+        ):
+            before = project.intents[project.default_intent]
+        return RouteDecision(
+            before.intent_id, standalone=False,
+            related_turn_ids=(len(turns),), refers_back=True,
+            replies_to=asked,
+        )
+
     # Obvious messages such as greetings skip the router model.
     message = _shortcut_text(question)
     for intent_id, intent in project.intents.items():
@@ -1433,6 +1458,42 @@ def _history_exclusions(
         if intent.retrieval_mode == RETRIEVAL_MODE_REUSE
         or (intent.tool is not None and tools[intent.tool.name].follows_up)
     }
+
+
+def _open_question(
+    turns: list[object], representations: list[dict[str, object]],
+) -> str | None:
+    """Return the question that the last answer ends with.
+
+    Parameters
+    ----------
+    turns: list[object]
+        Earlier conversation turns.
+    representations: list[dict[str, object]]
+        One representation per earlier turn, with turns that are not used
+        marked ``skip``.
+
+    Returns
+    -------
+    str | None
+        The last sentence, without citations and marks at its end. None if
+        it is no question or an item of a list, if the answer was cut off,
+        and for small talk ("How can I help you?") and an answer that is not
+        used.
+
+    """
+
+    if (not turns or representations[-1]["skip"]
+            or not isinstance(turns[-1].parameters, dict)):
+        return None
+    answer = _history_answer(turns[-1])
+    if answer is None:
+        return None
+    last = re.sub(r"[\s*_\"'\u201d\u2019)]+$", "", answer).split("\n")[-1]
+    if (not _QUESTION_MARK.match(last[-1:])
+            or re.match(r"\s*(?:[-*>|#\u2022]|\d+[.)])\s", last)):
+        return None
+    return re.split(r"(?<=[.!?\u2026])\s+", last)[-1].lstrip("*_ ")
 
 
 def _shortcut_text(question: str) -> str:

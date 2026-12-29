@@ -190,7 +190,8 @@ whether other conversations in the project contain saved answers. Tools
 with only `follows_up_when` remain available: for example, a line rewrite
 can operate directly on a named document without a previous writing check.
 An eligible configured shortcut pattern can match without an additional
-LLM call. Otherwise a router model produces a
+LLM call, and so can [a reply to a question of KíLín](#what-the-user-only-tells).
+Otherwise a router model produces a
 structured decision (`RouteDecision`) with intent, standalone/follow-up
 judgment and related prior-turn identifiers. Parsed IDs are checked against
 available history and additional reference or distinctive-term heuristics;
@@ -349,6 +350,11 @@ project type.
 - **A later question** sees the note like any other turn. The note belongs to the
   turn before it, so "What are its limits?" still means the document that was
   discussed there.
+- **A reply** that only agrees or refuses ("OK", "Yes, please.", "No, thanks.")
+  belongs to the question at the end of the last answer, if there is one. It
+  keeps the intent of this answer, or gets the default one if a tool wrote it,
+  and no model is asked. After a note, the prompt repeats the question. "OK" after
+  any other answer stays small talk, and "Thanks!" always does.
 
 The question to the model was tried on invented messages without a question mark,
 in seven languages:

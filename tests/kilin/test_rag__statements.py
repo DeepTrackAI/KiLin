@@ -246,6 +246,25 @@ class TestStatementsInSession(unittest.TestCase):
                     session.ask(message, **options)
                 self.assertIs(route.call_args.kwargs["statements"], asked)
 
+    def test_yes_replies_to_the_question_of_a_note(self) -> None:
+        """Search with the words of the statement, and name the question."""
+
+        session = self._open()
+        self._tell(session, TOLD, "Noted: 7:10. Should the timetable change?")
+        search = session._retrieve
+        with patch.object(session, "_retrieve", side_effect=search) as found:
+            turn = self._tell(session, "Yes, please.",
+                              "Noted: the timetable needs the new time.")
+        self.assertEqual(self.side, [])
+        self.assertEqual(found.call_args.args[0], f"Yes, please. {TOLD}")
+        self.assertIn(
+            "Yes, please.\n(This replies to your question: Should the "
+            "timetable change?)", self._prompts(session)[1])
+        self.assertEqual(
+            [turn.parameters[name] for name in (
+                "intent", "standalone", "related_turn_ids",
+                "history_turn_ids")], ["statement", False, [1], [1]])
+
     def test_later_question_looks_past_the_note(self) -> None:
         """Keep the document that was discussed before the note."""
 

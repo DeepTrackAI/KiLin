@@ -99,6 +99,12 @@ class TestNotePrompt(unittest.TestCase):
         self.assertTrue(prompt.endswith(f"\n{TOLD}"))
         self.assertEqual(prompt.count(TOLD), 2)
 
+    def test_reply_names_the_question(self) -> None:
+        prompt = note_prompt("Yes.", asked="Should the timetable change?")
+        self.assertEqual(prompt.count(
+            "Yes.\n(This replies to your question: Should the timetable "
+            "change?)"), 2)
+
     def test_no_rule_about_passages_without_any(self) -> None:
         prompt = note_prompt(TOLD)
         self.assertNotIn("passage above", prompt)
