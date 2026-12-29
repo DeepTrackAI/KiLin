@@ -409,5 +409,28 @@ class TestCodeRelationshipCues(unittest.TestCase):
                 )
 
 
+class TestReviewingPassageCues(unittest.TestCase):
+    """Search for passages by the wording, but not for one that is known."""
+
+    def test_one_known_sentence_is_not_searched_for(self) -> None:
+        cues = kilin.project_type("reviewing").intents["passage_finding"].cues
+        for question, expected in (
+            ("Find all sentences on dropouts.", True),
+            ("Can you locate the passages that mention the pilot?", True),
+            ("Please list every passage that deals with ethics.", True),
+            ("List the risks, quoting the sentence for each.", True),
+            ("List the claims with the passages that support them.", True),
+            ("Show me that sentence.", False),
+            ("Show me what stands before the sentence on dropouts.", False),
+            ("Find the figure that belongs to the passage on funding.",
+             False),
+            ("Could you show the paragraph after this passage?", False),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    any(cue.search(question) for cue in cues), expected
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

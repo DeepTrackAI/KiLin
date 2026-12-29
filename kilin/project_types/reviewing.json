@@ -158,7 +158,7 @@
     "passage_finding": {
       "description": "Find and list exact sentences or passages concerning a topic in the documents, such as reported experimental controls, stated limitations, risks, or work packages. Show matching passages without judging the significance of their content. Not for a specific value (fact_finding).",
       "cues": [
-        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:find|show|list|locate)\\b[^\\n]{0,100}\\b(?:passages?|sentences?)\\b"
+        "^\\s*(?:(?:please|now)\\s+|(?:can|could|would)\\s+you\\s+)*(?:find|show|list|locate)\\b[^\\n]{0,100}\\b(?:passages|sentences|(?:every|each|any|quoting(?:\\s+the)?(?:\\s+exact)?)\\s+(?:passage|sentence))\\b"
       ],
       "history": {
         "policy": "relevant"
