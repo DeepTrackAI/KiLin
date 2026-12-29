@@ -17,9 +17,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
+from kilin._document_resolution import DocumentResolution
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
 from kilin.source_views import SourcePolicy
-from kilin.tools import ToolRequest, require_source_services
+from kilin.tools import EarlierTurn, ToolRequest, require_source_services
 from kilin.tools._shared.search_sources import (
     discover_documents,
     linked_parents,
@@ -155,6 +156,32 @@ class TestSearchSources(unittest.TestCase):
                     ToolRequest(question, question), self.context)
                 self.assertEqual(
                     searched_files(len(services.chunks), decision), text)
+
+    def test_files_that_the_last_answer_cites_come_first(self) -> None:
+        """Begin "Do they agree?" with them, and read the others too."""
+
+        names = ("a.md", "b.md", "c.md")
+        context = tool_context(
+            chunks=[chunk(name, f"Text of {name}", path=name)
+                    for name in names])
+        bind_sources(context)
+        earlier = EarlierTurn(
+            1, "How many mice are there?", paths=tuple(map(Path, names)),
+            citations=(1, 2, 3), answer="Ten [2] or twelve [3].",
+            source_resolution=DocumentResolution("project").record())
+        for question, order, text in (
+            ("Do they agree?", ["b.md", "c.md", "a.md"],
+             "All 3 indexed files, b.md, c.md first"),
+            ("How many rats are there?", ["a.md", "b.md", "c.md"],
+             "All 3 indexed files"),
+        ):
+            with self.subTest(question=question):
+                services, decision = resolved_search_sources(
+                    ToolRequest(question, question, earlier=(earlier,)),
+                    context)
+                self.assertEqual(
+                    [item.path.name for item in services.chunks], order)
+                self.assertEqual(searched_files(3, decision), text)
 
     def test_policy_of_the_tool(self) -> None:
         policy = SourcePolicy(purpose="lookup")

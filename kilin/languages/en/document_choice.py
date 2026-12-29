@@ -33,7 +33,8 @@ __all__ = [
     "COMPARISON", "DOCUMENT_REFERENT", "FIRST_RESULT", "LOCATIVE",
     "LOOKUP_WORDS", "ORPHAN_BACK", "OUTPUT_CLAUSE", "PAPER_WORDS", "PART_OF",
     "PLURAL", "PROJECT", "REMAINDER", "RESULT_BACK", "REVISION",
-    "SAME_DOCUMENT", "SET_BACK", "SEVERAL_DOCUMENTS", "TOPIC_NOUN",
+    "SAME_DOCUMENT", "SET_BACK", "SEVERAL_BACK", "SEVERAL_DOCUMENTS",
+    "TOPIC_NOUN",
     "WHICH_ONE", "WITHIN",
 ]
 
@@ -153,6 +154,26 @@ SET_BACK: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:(?P<both>both)(?:\s+of\s+(?:the|these|those))?{_THEM}"
     rf"|(?:the|these|those)\s+{_NUMBER}(?:{_THEM}|{_ALONE})"
     rf"|both(?:\s+of\s+them)?{_ALONE}|(?:these|those){_THEM})", re.I,
+)
+# Words that a question about earlier things can begin with.
+_ASKING: Final[str] = (
+    r"(?:about|all|also|and|any|are|at|but|by|can|compare|could|describe|did"
+    r"|do|does|each|either|evaluate|explain|for|from|had|has|have|how|if|in"
+    r"|is|list|long|many|me|most|much|name|neither|none|now|of|old|on|please"
+    r"|read|review|show|should|so|some|summari[sz]e|tell|that|the|then|to"
+    r"|was|well|were|what|when|where|whether|which|who|whom|whose|why|will"
+    r"|with|would|you)"
+)
+# Several documents or things of the last answer: "Do they agree?", "What are
+# their limits?", "Which one is newer?". Not what the question names itself:
+# "Do cells lose their nucleus?", "List the dyes and their colours."
+SEVERAL_BACK: Final[re.Pattern[str]] = re.compile(
+    rf"^\W*(?:{_ASKING}\W+)*(?:(?:they|them|theirs?|themselves)\b"
+    r"|which\s+ones?\b(?!-)|(?:\w+\s+){1,3}them\b"
+    rf"|(?:these|those)(?:{_ALONE}|\s+(?!\w+s\b)\w+)"
+    r"|(?:how|what|which|whose)\s+(?:\w+\s+){1,2}"
+    r"(?:are|can|could|did|do|had|have|should|were|will|would)\s+they\b)",
+    re.I,
 )
 # "Make it shorter" is about the last answer and needs no document.
 REVISION: Final[re.Pattern[str]] = re.compile(

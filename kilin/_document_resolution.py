@@ -8,7 +8,8 @@ Key Features
 ------------
 - Independent filename mentions and description alternatives.
 - Explicit comparison operands and linked conversational antecedents.
-- The document of the last answer, for a follow-up to a search that named none.
+- The documents that the last answer cites, for a follow-up to a search that
+  named none, and for "Do they agree?".
 - Explicit whole-project wording and a router fallback for unanchored
   follow-ups.
 - JSON-safe diagnostic and successful operand records.
@@ -36,7 +37,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
@@ -742,8 +743,8 @@ def _antecedent(
     )
 
 
-def _based_on(turn: EarlierTurn) -> tuple[Path, ...]:
-    """Return the documents that an earlier answer is based on.
+def _cited_by(turn: EarlierTurn) -> tuple[Path, ...]:
+    """Return the documents that an earlier answer cites.
 
     Parameters
     ----------
@@ -753,21 +754,21 @@ def _based_on(turn: EarlierTurn) -> tuple[Path, ...]:
     Returns
     -------
     tuple[pathlib.Path, ...]
-        The documents that the answer cites, or those of all its passages if
-        it cites none.
+        The documents, in the order of the passages. Empty without a citation
+        of one of them.
 
     """
     cited = cited_numbers(turn.answer)
     return _unique([
         path for path, number in zip(turn.paths, turn.citations, strict=False)
         if number in cited
-    ] or turn.paths)
+    ])
 
 
 def _without_names(
     request: ToolRequest, documents: Sequence[Path],
 ) -> DocumentResolution:
-    """Tell what "it" is if no related turn is about a named document.
+    """Tell what "it" or "they" are if no related turn names a document.
 
     Parameters
     ----------
@@ -780,9 +781,10 @@ def _without_names(
     -------
     DocumentResolution
         ``restricted`` to the only document of the project. If it has
-        several, ``preferred`` with the one that the last answer is based on,
-        or ``project`` if there are more. Turns without documents are passed
-        over. ``unresolved`` if nothing was discussed before, or if the last
+        several, ``preferred`` with those that the last answer cites, or with
+        the one of all its passages. ``project`` if it cites nothing and had
+        passages of several. Turns without documents are passed over.
+        ``unresolved`` if nothing was discussed before, or if the last
         request was refused itself: its document is still unknown.
 
     """
@@ -800,17 +802,19 @@ def _without_names(
             "unresolved", reason=_TEXTS.NO_EARLIER_DOCUMENT)
     for turn, record in zip(turns, records, strict=True):
         # A search that began with a document can have used others as well.
-        paths = recorded_operands(
-            record, ("restricted", "preferred")) or _based_on(turn)
+        used = recorded_operands(
+            record, ("restricted", "preferred")) or _cited_by(turn)
+        paths = used or _unique(turn.paths)
         if paths:
             # A supplement or a bibliography does not count beside its paper.
             own = tuple(path for path in paths
                         if path in documents or not documents)
-            if len(own) == 1:
+            if len(own) == 1 or own and used:
                 return DocumentResolution(
-                    "preferred", own,
-                    _TEXTS.DISCUSSED_EARLIER.format(number=turn.number),
-                    (turn.number,),
+                    "preferred", own, (
+                        _TEXTS.DISCUSSED_EARLIER if len(own) == 1
+                        else _TEXTS.DISCUSSED_TOGETHER
+                    ).format(number=turn.number), (turn.number,),
                 )
             break
     return DocumentResolution("project", reason="project-wide request")
@@ -1095,6 +1099,10 @@ def resolve_documents(
             or plural_back["number"]
             and not _can_be(plural_back, earlier.paths)
         ):
+            discussed = _without_names(request, documents)
+            if (widen and _can_be(plural_back, discussed.paths)
+                    and available(discussed).resolved):
+                return discussed
             return project("project-wide request")
         if not (earlier.resolved or earlier.antecedents or set_back
                 or paths and not widen):
@@ -1154,6 +1162,17 @@ def resolve_documents(
         ))
     if allow_revision and request.earlier and _WORDS.REVISION.search(text):
         return DocumentResolution("output_only", reason="answer revision")
+    if (widen and request.earlier and not project_wide
+            and _WORDS.SEVERAL_BACK.search(text)):
+        # "Do they agree?": what was compared or cited last comes first. The
+        # words can also mean other things of the answer, so the rest of the
+        # project is searched too.
+        discussed = _antecedent(
+            request, known, cards, authors, allow_set=True)
+        if not discussed.resolved:
+            discussed = _without_names(request, documents)
+        if len(discussed.paths) > 1 and available(discussed).resolved:
+            return replace(discussed, status="preferred")
     if project_wide:
         return project("project-wide request")
     if remainder:

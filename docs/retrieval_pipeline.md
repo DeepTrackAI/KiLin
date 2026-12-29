@@ -338,7 +338,7 @@ study") mean the one that the earlier turns were about:
 | --- | --- |
 | Named, described or chose one document | This document |
 | Named several, as in "Compare A with B" | Nothing: the answer asks for the name |
-| Named none, so the whole project was searched | The project, first the document that the last answer cites. If it cites several, all alike |
+| Named none, so the whole project was searched | The project, first the documents that the last answer cites |
 | Asked for a document that was not found | Nothing: the answer asks for the name |
 | There are none | Nothing: the answer asks for the name |
 
@@ -359,9 +359,18 @@ network?") or for something in the question itself ("the calibration procedure
 and its limits", "How does yeast keep its shape?") also keeps a document that
 was named before. Without one it is no reason to ask: the project is searched.
 
-Words for several ("these articles", "the other papers", "all") or for the
-project itself ("the project evidence", "summarize this collection") search the
-whole project. After a preposition ("one paper in this collection"), project
+**Words for several** ("Do they agree?", "Which of them is newer?", "these
+articles", "both") can mean documents that the earlier turns compared, those
+that the last answer cites, or other things in it, such as its results. So the
+project is searched, these documents first. If the last answer cites only one,
+or not as many as the question says ("the two papers"), all documents count
+alike. Words such as "they" often mean something in the question itself: "Do
+cells lose their nucleus?" keeps no documents. `SEVERAL_BACK` in the
+[language file](languages.md) tells the two apart by what stands in front.
+
+Other words for many documents ("the other papers", "all") or for the project
+itself ("the project evidence", "summarize this collection") search the whole
+project. After a preposition ("one paper in this collection"), project
 wording only locates something else and does not widen the request. The router
 model judges only the remaining requests: SAME keeps the earlier document, ALL
 or DIFFERENT (another document that the question does not name) searches the

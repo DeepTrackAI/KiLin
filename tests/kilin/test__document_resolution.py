@@ -647,7 +647,8 @@ class TestAnswersWithoutNames(unittest.TestCase):
         for answer, citations, paths in (
             ("Quite hard [2, 4].", (1, 2, 3, 4), (_PINE,)),
             ("Quite hard [8].", (3, 5, 8, 9), (_YEW,)),
-            ("Hard [1], but softer than yew [3].", (1, 2, 3, 4), ()),
+            ("Hard [1], but softer than yew [3].", (1, 2, 3, 4),
+             (_OAK, _YEW)),
             # Without a citation, all of its passages count.
             ("Nobody has measured it.", (1, 2, 3, 4), ()),
             ("Quite hard [7].", (1, 2, 3, 4), ()),
@@ -669,7 +670,89 @@ class TestAnswersWithoutNames(unittest.TestCase):
         # After "Do oak.md and pine.md agree with our results?".
         decision = self.decide("Who wrote it?", _searched(
             2, "oak.md", status="preferred", first=("oak.md", "pine.md")))
-        self.assertEqual((decision.status, decision.paths), ("project", ()))
+        self.assertEqual((decision.status, decision.paths),
+                         ("preferred", (_OAK, _PINE)))
+
+    def cites(self, *names, number=1, **options):
+        """Return a turn whose answer cites these of the three files."""
+        known = [path.as_posix() for path in _WOODS]
+        return _searched(number, *known, citations=(1, 2, 3), answer="Hard" + (
+            "".join(f" [{known.index(name) + 1}]" for name in names)) + ".",
+            **options)
+
+    def test_several_cited_documents_come_first(self):
+        """What "they" are can also be other things, so search further."""
+        for question in (
+            "Do they agree?", "Which of them is newer?", "Who wrote them?",
+            "What are their limits?", "Which one has more samples?",
+            "How reliable are they?", "And what do they say about resin?",
+            "Do these contradict each other?", "Do both use the same method?",
+            "What do these studies say about resin?",
+            "Do the two papers agree?", "What are its limits?",
+            "Summarize them in two sentences each.",
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, self.cites("oak.md", "yew.md"))
+                self.assertEqual(
+                    (decision.status, decision.paths, decision.reason,
+                     decision.antecedents),
+                    ("preferred", (_OAK, _YEW),
+                     "the files discussed in turn 1", (1,)))
+
+    def test_words_that_mean_no_cited_documents(self):
+        for question in (
+            "Do trees lose their leaves?", "How many trees were measured?",
+            "Which authors share their data?", "Do all papers agree?",
+            "What do the other papers say?", "Do the three papers agree?",
+            "List the trees and their height.",
+            "Which one-year-old trees are the tallest?",
+            "Are they the best project sources?",
+        ):
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, self.cites("oak.md", "yew.md"))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+        # The last answer is from one document, or from none that it cites.
+        for names in ((), ("oak.md",)):
+            for question in ("Do they agree?", "Do both papers agree?"):
+                with self.subTest(names=names, question=question):
+                    self.assertEqual(self.decide(
+                        question, self.cites(*names)).status, "project")
+        self.assertEqual(self.decide("Do they agree?").status, "project")
+
+    def test_named_documents_can_be_meant_too(self):
+        """After "Compare oak.md with pine.md"."""
+        compared = EarlierTurn(
+            1, "Compare oak.md with pine.md.", (_OAK, _PINE),
+            source_resolution=_saved("restricted", "oak.md", "pine.md"))
+        decision = self.decide("Do they agree?", compared)
+        self.assertEqual((decision.status, decision.paths, decision.reason),
+                         ("preferred", (_OAK, _PINE), "named in turn 1"))
+        # "It" can be only one of them, so KíLín asks.
+        self.assertEqual(
+            self.decide("Who wrote it?", compared).status, "ambiguous")
+
+    def test_removed_or_attached_files_do_not_come_first(self):
+        earlier = self.cites("oak.md", "yew.md")
+        for options in (
+            {"selected": (_OAK, _PINE)},
+            # The yew is a supplement here.
+            {"documents": (_OAK, _PINE)},
+        ):
+            for question in ("Do they agree?", "Do both papers agree?"):
+                with self.subTest(options=options, question=question):
+                    decision = self.decide(question, earlier, **options)
+                    self.assertEqual((decision.status, decision.paths),
+                                     ("project", ()))
+
+    def test_tool_that_reads_named_documents_takes_none(self):
+        for question in ("Do they agree?", "Do both papers agree?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.decide(
+                    question, self.cites("oak.md", "yew.md"), widen=False,
+                ).status, "project")
 
     def test_related_turn_counts_before_a_newer_one(self):
         decision = self.decide(
