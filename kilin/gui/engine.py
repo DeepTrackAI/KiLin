@@ -94,6 +94,7 @@ from kilin.llm._preferences import (
 )
 from kilin.model_settings import (
     SourceCardGenerationSettings,
+    model_size,
     read_source_card_generation_settings,
     write_source_card_generation_settings,
 )
@@ -5900,25 +5901,6 @@ class ChatEngine:
         self.active_conversation = None
 
 
-def _model_size(model_id: str) -> float:
-    """Parameter count in billions from a name such as "Qwen3-8B" (or 8).
-
-    Parameters
-    ----------
-    model_id: str
-        Model identifier from which to infer size.
-
-    Returns
-    -------
-    float
-        Parameter count in billions, defaulting to 8 for unknown names.
-
-    """
-
-    match = re.search(r"(\d+(?:\.\d+)?)B\b", model_id)
-    return float(match.group(1)) if match else 8.0
-
-
 def _setup_backend() -> str:
     """Resolve new-project setup from the saved backend preference.
 
@@ -5981,11 +5963,13 @@ def _installed_replacements(
             and ("mlx" in candidate.lower()) == (backend == BACKEND_MLX)
         ]
         if candidates:
-            size = _model_size(model_id)
+            size = model_size(model_id) or _USUAL_SIZE
             chosen[model_id] = min(
                 candidates,
                 key=lambda candidate: (
-                    abs(math.log(_model_size(candidate) / size)),
+                    abs(math.log(
+                        (model_size(candidate) or _USUAL_SIZE) / size
+                    )),
                     candidate,
                 ),
             )
@@ -6153,6 +6137,8 @@ def _check_decisions(decisions: object) -> None:
         raise ValueError("Source decisions must map paths to actions.")
 
 
+# Size of a model, in billions of parameters, if its name does not tell it.
+_USUAL_SIZE = 8.0
 _LEVEL_KEYS = ("light", "instant", "lagom", "thorough", "deep")
 
 
