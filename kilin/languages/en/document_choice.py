@@ -80,18 +80,33 @@ BACK: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:{_REFERENT}|its|itself|the\s+(?:paper|study|article))\b",
     re.I,
 )
-# A pronoun is not necessarily a reference to an earlier document.
-# In a standalone definition ("What is X, and how is it used?"), the
-# subject is present in the question itself. Only a clear orphaned
-# reference should demand an earlier documentary operand.
+# Behind words that can stand alone: "Which of the two is newer?", but not "the
+# two methods".
+_ALONE: Final[str] = (
+    r"(?=\s*(?:[?.!,;:]|$)|\s+(?:agree|are|can|did|differ|disagree|do|does|had"
+    r"|has|have|is|measures?|reports?|says?|shares?|shows?|uses?|was|were)\b)"
+)
+# "How good are its data?". Other words in front of "its" are a noun that it
+# belongs to, or a verb of one: "How does yeast keep its shape?".
+_BEFORE_ITS: Final[str] = (
+    r"(?:\w+\s+|\w+\s+(?:i|they|we|you)\s+\w+\s+|(?:\w+\s+){1,2}"
+    r"(?:about|all|are|did|do|does|for|has|have|is|of|was|were)\s+)?"
+)
+# A pronoun is not necessarily a reference to an earlier document. "It" often
+# stands for nothing ("How long does it take to ...?"), or for something in the
+# question itself ("What is X, and how is it used?"). Only a question that does
+# not tell what it is about demands an earlier documentary operand: "Explain
+# it", "Who wrote it?", "What is it about?", "What are its limits?".
 ORPHAN_BACK: Final[re.Pattern[str]] = re.compile(
     r"\b(?:that|the (?:same|previous))\s+"
-    r"(?:paper|article|study|document|work|pdf|manuscript|publication|one)\b"
+    r"(?:(?:paper|article|study|document|pdf|manuscript|publication)\b"
+    rf"|(?:one|work)\b{_ALONE})"
     r"|^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?"
-    r"(?:please\s+)?(?:it|its|itself|"
+    r"(?:please\s+)?(?:(?:its|itself)\b|"
     r"(?:explain|summari[sz]e|read|describe|review|analyse|analyze|evaluate)"
-    r"\s+(?:it|its)|(?:what|which|how|where|why|when|who)\s+"
-    r"(?:\w+\s+){0,3}(?:it|its))\b",
+    r"\s+(?:it|its)\b|(?:what|which|how|where|why|when|who)\s+"
+    r"(?:(?:\w+\s+){0,3}it(?:\s+(?:about|published|written))?"
+    rf"\s*(?:[?.!,;:]|$)|{_BEFORE_ITS}its\b))",
     re.I,
 )
 # Documentary referents ("that paper", "the study") need an earlier
@@ -130,11 +145,6 @@ ADDITION: Final[re.Pattern[str]] = re.compile(
 )
 _THEM: Final[str] = (
     r"\s+(?:articles|candidates|documents|files|papers|pdfs|sources|studies)\b"
-)
-# "Which of the two is newer?", but not "the two methods".
-_ALONE: Final[str] = (
-    r"(?=\s*(?:[?.!,;:]|$)|\s+(?:agree|are|can|did|differ|disagree|do|does|had"
-    r"|has|have|is|measures?|reports?|says?|shares?|shows?|uses?|was|were)\b)"
 )
 _NUMBER: Final[str] = rf"(?P<number>{'|'.join(UP_TO_TWENTY)}|[2-9]|1\d)"
 # Several documents that were named before: "both papers", "these studies",

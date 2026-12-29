@@ -54,6 +54,53 @@ class TestDocumentResolution(unittest.TestCase):
                 ).status, "unresolved")
         self.router.assert_not_called()
 
+    def test_it_that_means_no_document_needs_no_earlier_one(self):
+        """As the first question of a chat, with several files."""
+        for question in (
+            # "It" stands for nothing.
+            "How long does it take to proof the dough?",
+            "How often is it necessary to tune a harp?",
+            "Why is it risky to weld near the tank?",
+            "When is it too late to plant garlic?",
+            "Which month makes it hard to sail north?",
+            "Who says it is forbidden to camp here?",
+            "What harm would it do to skip a dose?",
+            "How come it's darker in the second photo?",
+            "It rained all week. Which road was closed?",
+            # "Its" belongs to a noun of the question.
+            "How does a bat find its way?",
+            "How does copper lose its shine?",
+            "Which harbour moved its light?",
+            "What gives rye bread its colour?",
+            "What does LARCH use its cache for?",
+            # Here, "that" begins a clause.
+            "Is it true that one of the pumps failed?",
+            "How do we know that work stopped in May?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question, earlier=()).status, "project")
+        self.router.assert_not_called()
+
+    def test_reference_without_a_document_asks(self):
+        """As the first question of a chat, with several files."""
+        for question in (
+            "Who wrote it?", "How old is it?", "How reliable is it?",
+            "Who wrote it, and when?", "What is it about?",
+            "When was it published?", "When was it written, please?",
+            "Explain it in simple words.", "Can you please summarize it?",
+            "Its main result?", "What are its limitations?",
+            "What did its authors find?", "Who funded its authors?",
+            "How good are its data?", "Which of its figures is the newest?",
+            "What are some of its weak points?", "How do we cite its data?",
+            "Explain that paper.", "What does that work show?",
+            "How old is that one?", "Summarize the previous one.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question, earlier=()).status, "unresolved")
+        self.router.assert_not_called()
+
     def test_comparison_operands_and_formatting(self):
         """Result pronouns do not add candidates; operand pronouns do."""
         cases = (
