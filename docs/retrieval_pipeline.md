@@ -342,6 +342,11 @@ study") mean the one that the earlier turns were about:
 | Asked for a document that was not found | Nothing: the answer asks for the name |
 | There are none | Nothing: the answer asks for the name |
 
+Small talk ("Thank you!") and an answer that was cut off do not count as earlier
+turns. Behind an answer that is not based on documents, such as one on how to
+use KíLín, the last one that is counts too. If there is none, the whole project
+is searched.
+
 A pronoun that stands for nothing ("How long does it take to train the
 network?") or for something in the question itself ("the calibration procedure
 and its limits", "How does yeast keep its shape?") also keeps a document that

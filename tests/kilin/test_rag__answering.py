@@ -1800,6 +1800,44 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         self.assertEqual(len(earlier), 1)
         self.assertTrue(earlier[0].linked)
 
+    def test_earlier_turns_pass_over_what_nobody_refers_to(self) -> None:
+        """Small talk and an answer that was cut off are not the last turn."""
+        cited = _turn("Which kiln was hottest?", evidence=(_evidence(),))
+        greeting = _turn("Thank you!", parameters={
+            "intent_tool_used": False,
+            "intent_history_policy": HISTORY_POLICY_NONE,
+            "intent_retrieval_mode": RETRIEVAL_MODE_NONE,
+        })
+        cut_off = _turn("And the coldest?", evidence=(_evidence(),),
+                        parameters={"completion": {"status": "incomplete"}})
+        help_page = _turn("How do I add a file?")
+        disliked = _turn("Which one again?", evidence=(_evidence(),))
+        for turns, related, expected in (
+            ([cited, greeting], (), [(1, True)]),
+            ([cited, disliked], (), [(1, True)]),
+            ([cited, cut_off, greeting, greeting], (), [(1, True)]),
+            ([greeting], (), []),
+            # Another answer stays the last one. If it is not based on
+            # documents, the last one that is comes with it.
+            ([cited, help_page], (), [(2, True), (1, False)]),
+            ([cited, help_page, greeting], (), [(2, True), (1, False)]),
+            ([cited, cited, help_page, help_page], (),
+             [(4, True), (2, False)]),
+            ([cited, cited, help_page], (1,), [(3, False), (1, True)]),
+            ([help_page, help_page], (), [(2, True)]),
+        ):
+            with self.subTest(turns=[turn.question for turn in turns]):
+                session = _session()
+                session.turns = turns
+                earlier = session._earlier_turns(
+                    RouteDecision("test_intent", False,
+                                  related_turn_ids=related, refers_back=True),
+                    excluded_turn_ids=frozenset(
+                        number for number, turn in enumerate(turns, 1)
+                        if turn is disliked))
+                self.assertEqual(
+                    [(turn.number, turn.linked) for turn in earlier], expected)
+
     def test_earlier_turns_rejects_invalid_links_and_caps_length(self) -> None:
         """Reject invalid earlier-turn links and cap the history depth."""
         session = _session()

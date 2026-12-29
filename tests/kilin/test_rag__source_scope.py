@@ -1240,6 +1240,22 @@ class TestLiveSourceScope(unittest.TestCase):
             turn.parameters["source_resolution"]["paths"], ["unrelated.md"])
         self.assertEqual(turn.evidence[0].path, self.b)
 
+    def test_small_talk_changes_no_follow_up(self):
+        small_talk = _intent("none", policy="none")
+        for before, question, status, paths in (
+            ((self.b,), "What are its limits?", "preferred", ["unrelated.md"]),
+            # As the first question of a chat.
+            (None, "What are its limits?", "unresolved", []),
+            (None, "What does the study report?", "project", []),
+        ):
+            with self.subTest(before=before, question=question):
+                self.session.turns = [] if before is None else [
+                    self.search_that_found(*before)]
+                self.ask("Thank you!", intent=small_talk)
+                record = self.ask(question).parameters["source_resolution"]
+                self.assertEqual((record["status"], record["paths"]),
+                                 (status, paths))
+
     def test_revision_uses_history_without_new_documentary_evidence(self):
         session = self.session
         prior = self.earlier_turn()

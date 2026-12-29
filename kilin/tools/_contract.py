@@ -191,9 +191,9 @@ class EarlierTurn:
         ``()``.
     linked: bool, optional
         True when the router related the question to this turn (or to a
-        turn related to it); False for the last turn added only because
-        "that paper" usually means the paper just discussed. Defaults to
-        ``True``.
+        turn related to it); False for the last turn, and the last one that
+        is based on documents, added only because "that paper" usually means
+        the paper just discussed. Defaults to ``True``.
     answer: str, optional
         The answer given in that turn. Defaults to ``""``.
     pages: tuple[int | None, ...], optional

@@ -228,6 +228,7 @@ from kilin.answering import (
     extract_thinking,
     history_messages,
     _history_pairs,
+    _ignores_conversation,
     _recognized_by_intent,
     route_question,
     search_text as answering_search_text,
@@ -7801,7 +7802,9 @@ class RAGSession:
         turn. The last turn is always included (``linked=False`` when the
         router did not relate it), because "that paper" usually means the
         paper just discussed even when the router relates an older turn on
-        the same topic.
+        the same topic. If none of these answers is based on documents, the
+        last one that is comes with them. Small talk ("Thank you!") and
+        answers that were cut off are passed over.
 
         Parameters
         ----------
@@ -7819,22 +7822,22 @@ class RAGSession:
 
         """
 
-        last_eligible = next(
-            (
-                number
-                for number in range(len(self.turns), 0, -1)
-                if number not in excluded_turn_ids
-            ),
-            None,
+        # The turns that a question can point back to, newest first.
+        usable = (
+            number for number, _, _ in _history_pairs(
+                self.turns, range(len(self.turns), 0, -1),
+                excluded_turn_ids=excluded_turn_ids,
+            ) if not _ignores_conversation(self.turns[number - 1])
         )
+        last = next(usable, None)
         pending = [
             number
             for number in decision.related_turn_ids
             if 0 < number <= len(self.turns)
             and number not in excluded_turn_ids
         ]
-        if not pending and decision.refers_back and last_eligible:
-            pending = [last_eligible]
+        if not pending and decision.refers_back and last:
+            pending = [last]
 
         found: set[int] = set()
         while pending:
@@ -7855,8 +7858,11 @@ class RAGSession:
                 )
 
         linked = set(found)
-        if found and last_eligible is not None:
-            found.add(last_eligible)
+        if found and last:
+            found.add(last)
+            if not any(self.turns[number - 1].evidence for number in found):
+                found.add(next((number for number in usable
+                                if self.turns[number - 1].evidence), last))
 
         earlier: list[EarlierTurn] = []
         for number in sorted(found, reverse=True)[:_MAX_EARLIER_TURNS]:
