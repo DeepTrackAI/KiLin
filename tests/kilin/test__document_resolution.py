@@ -1203,6 +1203,61 @@ class TestUseOfDocuments(_SystemTestCase):
         self.check(("What are our results in draft.docx?",),
                    "restricted", "draft.docx")
 
+    def test_model_for_the_form(self):
+        """What the text is about has to be found in the others."""
+        self.check((
+            "Write an abstract in the style of lee21.pdf.",
+            "Draft a conclusion on our two dyes in the same format as the "
+            "Lee paper.",
+            "Make a table of the lasers with the same columns as the one in "
+            "lee21.pdf.",
+            "Follow the layout of lee21.pdf and write a report on the "
+            "camera.",
+            "Write a methods section that is structured like lee21.pdf.",
+            "Use lee21.pdf as a template for a report on the camera.",
+            "Write a caption for the first image like those in lee21.pdf.",
+            "Write a conclusion that sounds like the Lee paper.",
+            "Write a poster text, modelled on lee21.pdf.",
+            "Write a caption in lee21.pdf's style.",
+            "Draft a title that is as short as that of lee21.pdf.",
+            "List the dyes in a table, with their names as in lee21.pdf, and "
+            "write a caption.",
+            "Write an introduction that matches lee21.pdf.",
+            "Write an invitation along the lines of the Lee paper.",
+            "Write a title inspired by lee21.pdf.",
+            "Write an abstract similar in length to lee21.pdf.",
+            "Write an abstract with as many words, and give it the same "
+            "number of sentences as lee21.pdf.",
+            "I need a cover letter. The Lee paper is a good example.",
+        ), "preferred", "lee21.pdf", tool="restricted")
+        # A new file does not tell what it is about, also if it is there.
+        self.check(("Write a README.md in the style of draft.docx.",),
+                   "preferred", "README.md", "draft.docx", tool="restricted")
+        # The form of the document itself, or that of something else.
+        self.check((
+            "Is there a mistake in the layout of lee21.pdf?",
+            "Does the abstract have the same style as the text of lee21.pdf?",
+            "Describe the style of lee21.pdf.",
+            "What is the format of the table in lee21.pdf?",
+            "Follow the steps in lee21.pdf and list the times.",
+            "Summarize lee21.pdf in the style of a newspaper.",
+            "Shorten lee21.pdf in the same tone.",
+        ), "restricted", "lee21.pdf")
+        # With the document that it is about, both are enough.
+        self.check((
+            "Rewrite draft.docx in the style of the Lee paper.",
+            "Shorten draft.docx and use lee21.pdf as a model.",
+        ), "restricted", "draft.docx", "lee21.pdf")
+        turns = [EarlierTurn(1, "Compare them.", _paths(*names),
+                             source_resolution=_saved("restricted", *names))
+                 for names in (("smith2020.pdf",),
+                               ("smith2020.pdf", "draft.docx"))]
+        self.check(("Write an abstract on our dyes in the style of that "
+                    "paper.",), "preferred", "smith2020.pdf",
+                   tool="restricted", earlier=turns[:1])
+        self.check(("Write a table of that comparison.",), "restricted",
+                   "smith2020.pdf", "draft.docx", earlier=turns[1:])
+
     def test_each_step_of_a_request(self):
         """Behind "Read A", "the functions" are those of A."""
         self.check((

@@ -8,7 +8,8 @@ Key Features
 ------------
 - Documents that a request leaves out.
 - Documents that others cite or use, or that are still to be written.
-- Requests that need more than the documents they name.
+- Requests that need more than the documents they name, also if a document is
+  only a model for the form.
 - Files that a request asks to read, and files that it only talks about.
 
 Module Structure
@@ -33,10 +34,10 @@ import re
 from typing import Final
 
 __all__ = [
-    "ASKS", "BESIDE", "BOTH", "HANDLES_FILES", "IT", "LEFT_OUT", "NEW",
-    "NEXT_STEP", "ONLY_NAMED", "OTHERS", "OURS", "PLACE", "QUOTED", "READS",
-    "RELATES", "SENTENCE", "SEVERAL", "TEXT_FOLLOWS", "THE_DOCUMENT", "TOLD",
-    "USED_BY",
+    "ASKS", "BESIDE", "BOTH", "FORM", "HANDLES_FILES", "IT", "LEFT_OUT",
+    "MAKES", "NEW", "NEXT_STEP", "ONLY_NAMED", "OTHERS", "OURS", "PLACE",
+    "QUOTED", "READS", "RELATES", "SENTENCE", "SEVERAL", "TEXT_FOLLOWS",
+    "THE_DOCUMENT", "TOLD", "USED_BY",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -229,6 +230,37 @@ BOTH: Final[re.Pattern[str]] = re.compile(
     r"\bboth\s+(?:of\s+(?:the|these|those)\s+)?(?:[\w-]+\s+)?(?:article"
     r"|document|draft|file|manuscript|note|notebook|paper|report|script"
     rf"|source)s{_NOT_IN_IT}", _I)
+
+# The document is only a model for the form: "Write a test like those in A", "a
+# table in the style of A", "a report with the same headings as A", "Use A as a
+# template". What the new text is about is in others then, if the request makes
+# something: "Is there a mistake in the layout of A?" is about A.
+MAKES: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:add|compile|compose|create|describe|design|draft|explain|follow"
+    r"|formulate|generate|give|imitate|make|need|phrase|prepare|produce|put"
+    r"|say|sketch|summari[sz]e|take|turn|use|want|write)\b", _I)
+_IN_THE_FORM: Final[str] = (
+    r"(?:based\s+on|borrowing|copying|follow(?:ing)?|in|keep(?:ing)?\s+to"
+    r"|reusing|using|with)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}?"
+    r"(?:columns|design|form|format|headings|layout|length|look|manner"
+    r"|sections|spirit|structure|style|tone|voice|wording)\s+"
+    r"(?:as|from|in|of)"
+)
+_LIKE: Final[str] = (
+    rf"(?:{_IN_THE_FORM}|along\s+the\s+lines\s+of|as\s+in|as\s+\w+\s+as"
+    r"|(?:imitat|match|mirror|resembl)(?:e|es|ing)?|inspired\s+by"
+    r"|like(?:\s+in)?|(?:model+ed|patterned)\s+(?:after|on)"
+    r"|same\b[^.?!\n\0]{0,80}?\s+as(?:\s+in)?"
+    r"|(?:analogous|comparable|identical|similar)\b[^.?!\n\0]{0,80}?\s+to)"
+)
+_AN_EXAMPLE: Final[str] = (
+    r"(?:(?:an?|our|the|your)\s+)?(?:\w+\s+)?"
+    r"(?:example|guide|inspiration|model|pattern|template)\b"
+)
+FORM: Final[re.Pattern[str]] = re.compile(
+    rf"\b{_LIKE}\s+(?:(?:[^\s\0]+\s+){{1,3}}(?:from|in|of)\s+)?{_THESE}"
+    rf"|{_THESE}\s+(?:as|is)\s+{_AN_EXAMPLE}"
+    rf"|\bin\s+{_THE}\0(?:'s|\u2019s)?\s+(?:style|tone|voice)\b", _I)
 
 # The named document tells it: "What does A say about our results?", "In A,
 # what are our results?". But "What does A do in the project?" needs others.
