@@ -56,9 +56,10 @@ Notes
 -----
 A sign is written with the character that Adobe's list has for it, such as
 U+00B5 for the micro sign. So the same sign is the same character, whether it
-comes from this table or from its name in a PDF. An empty text is a character
-that has none of its own: a part of a large bracket, the bar over a root, or
-an accent that is printed over a letter.
+comes from this table or from its name in a PDF. Letters that a font draws as
+one sign are written as letters, so that a word is found. An empty text is a
+character that has none of its own: a part of a large bracket, the bar over a
+root, or an accent that is printed over a letter.
 
 Examples
 --------
@@ -760,6 +761,9 @@ CHARACTERS: Final[Mapping[str, str]] = {
     # Adobe's list has characters for private use for these names.
     "\uf6d9": "©", "\uf6da": "®", "\uf6db": "™",
     "\uf8e8": "®", "\uf8e9": "©", "\uf8ea": "™",
+    # Letters that a font draws as one sign.
+    "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi",
+    "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
     # Digits in old style.
     "\uf730": "0", "\uf731": "1", "\uf732": "2", "\uf733": "3",
     "\uf734": "4", "\uf735": "5", "\uf736": "6", "\uf737": "7",

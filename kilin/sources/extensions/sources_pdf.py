@@ -81,6 +81,7 @@ from kilin.sources._extraction import (
 )
 from kilin.sources._tables import with_table_parts
 from kilin.sources.pdf_signs import FINGERPRINT
+from kilin.sources.pdf_signs.table import CHARACTERS
 from kilin.sources.sources import (
     _SourceContentError,
     SourceFile,
@@ -103,6 +104,7 @@ PDF_TEXT_EXTRACTOR: Final[str] = (
     f"pdfminer.six layout v4, signs {FINGERPRINT}"
 )
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
+_CHARACTERS = str.maketrans(dict(CHARACTERS))
 
 
 def read_source_file(target: Path, relative_path: Path) -> SourceFile:
@@ -358,7 +360,9 @@ def _clean_extracted_text(text: str) -> str:
     not valid Unicode text and cannot be passed to a model tokenizer. This
     round trip combines valid surrogate pairs and replaces only isolated ones.
     A form feed inside a page would look like the end of the page, so it
-    becomes the end of a line.
+    becomes the end of a line. Signs that mean the same in every font are
+    looked up here as well: recognized text, and that of a PDF which only
+    ``pypdf`` can read, comes without its fonts.
 
     Parameters
     ----------
@@ -375,7 +379,7 @@ def _clean_extracted_text(text: str) -> str:
     """
 
     text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-    text = text.replace(PAGE_BREAK, "\n")
+    text = text.replace(PAGE_BREAK, "\n").translate(_CHARACTERS)
     text = _readable_signs(text)
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return _BLANK_LINES.sub("\n\n", text)

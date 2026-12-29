@@ -44,6 +44,7 @@ font AdvPi1, name "five"         ───►   FONTS: "5" is "<" in this font
 font AdvP4C4E74, name "C21"      ───►   FONTS: number 21 of this font is "≥"
 any font, name "H11002"          ───►   NAMES: this name is "−"
 any font, name "minus"           ───►   Adobe's list of names, as in every program
+any font, text "ﬁ"               ───►   CHARACTERS: this one sign is "fi"
 any font, text "−"               ───►   the PDF is right
 nothing that anybody knows       ───►   "□" in front of a number, or no text
 ```
@@ -61,7 +62,7 @@ a line in one of the first two parts:
 | `NAMES` | `H11002` is "−". | The name means the same in every font. |
 | `SIZES` | `bigg` at the end of a name tells a size. | Names have another such ending. |
 | `WRONG_TEXTS` | "ǫ" is not the text for `epsilon1`. | Programs give a wrong text for a right name. |
-| `CHARACTERS` | U+F8E9 is "©". | One character needs another one in every font. |
+| `CHARACTERS` | U+F8E9 is "©", and the one sign "ﬁ" is "fi". | One character needs another one in every font. |
 
 - Each entry names a paper and the page of its PDF where the signs can be seen, or
   a public description of the font. So everybody can check it, also years later.
@@ -69,6 +70,8 @@ a line in one of the first two parts:
   large bracket, a bar over a letter, a piece of an arrow.
 - A sign is written with the character that Adobe's list has for it. The micro sign,
   for example, is U+00B5 and not the Greek letter U+03BC, although both look alike.
+- Letters that a font draws as one sign, such as "fi" and "ff", are written as
+  letters. Otherwise a search for "significant" would not find the word.
 
 Word files have the same problem with one font only, "Symbol". Their reader,
 `sources_docx.py`, has its signs.

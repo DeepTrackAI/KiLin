@@ -43,6 +43,7 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from contextlib import suppress
 from io import BytesIO
 from itertools import count
 from pathlib import Path
@@ -56,7 +57,9 @@ from pdfminer.encodingdb import EncodingDB
 from pdfminer.layout import (
     LAParams, LTContainer, LTItem, LTPage, LTText, LTTextBox,
 )
-from pdfminer.pdffont import PDFFont, PDFSimpleFont
+from pdfminer.pdffont import (
+    PDFFont, PDFSimpleFont, PDFUnicodeNotDefined,
+)
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdftypes import (
@@ -250,9 +253,15 @@ def _write_signs(font: PDFFont) -> None:
     font: PDFFont
         The font, with what the PDF says about its characters.
 
+    Notes
+    -----
+    ``pdfminer.six`` knows the widths of the 14 standard fonts by the signs
+    that it reads itself. A character keeps this width, or the letters behind
+    it would move to the left.
+
     """
 
-    signs = {}
+    signs, widths = {}, {}
     for number, (*character, text) in font.kilin_characters.items():
         sign = printed_sign(*character, text)
         if sign is None:
@@ -260,6 +269,12 @@ def _write_signs(font: PDFFont) -> None:
         if sign is not None:
             signs[number] = sign
     if isinstance(font, PDFSimpleFont):
+        for number in signs:
+            with suppress(PDFUnicodeNotDefined):
+                said = font.to_unichr(number)
+                if said in font.widths:
+                    widths[number] = font.widths[said]
+        font.widths = font.widths | widths
         font.cid2unicode = font.cid2unicode | signs
     elif font.unicode_map is None:
         font.unicode_map = FileUnicodeMap()

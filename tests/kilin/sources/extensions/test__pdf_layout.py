@@ -95,7 +95,7 @@ class TestEncoding(unittest.TestCase):
 
         names = (b"dup 1 /minus put\ndup 65 /less put\ndup 66/greater put\n")
         for encoding, expected in (
-            (b"StandardEncoding def", "– A ﬁ"),
+            (b"StandardEncoding def", "– A fi"),
             (b"256 array\n" + names + b"readonly def", "− < (cid:174)"),
         ):
             file = (b"%!PS-AdobeFont-1.0: Journal\n/Encoding " + encoding
@@ -154,6 +154,29 @@ class TestPrintedSigns(unittest.TestCase):
             for page in _pdf_layout.read_pages(make_pdf(*pages, fonts=[font]))
         ]
         self.assertEqual(texts, ["<>\n\n"] * 2)
+
+
+    def test_sign_keeps_its_width(self) -> None:
+        """Keep the letters after a sign in their place.
+
+        A reader knows the widths of the usual fonts by itself, for each
+        sign. It has none for "fi", so the word would fall apart behind it.
+
+        """
+
+        for name, code, said, read, end in (
+            # Where "of" and the sign end, by the widths of Helvetica.
+            ("fi", 0o256, "ﬁ", "fi", 85.34), ("fi", 1, "", "fi", 85.34),
+            ("copyrightsans", 1, "", "©", 87.71),
+        ):
+            font = Font(names={code: name}, unicode={code: said} if said
+                        else {}, encoding="StandardEncoding")
+            page = Page([(72, 700, b"of" + bytes([code])), (end, 700, b"sh")])
+            with self.subTest(name=name, code=code):
+                [page] = _pdf_layout.read_pages(make_pdf(page, fonts=[font]))
+                self.assertEqual(
+                    _pdf_layout.page_text(page), f"of{read}sh\n\n",
+                )
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")

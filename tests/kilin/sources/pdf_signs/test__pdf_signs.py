@@ -94,6 +94,9 @@ class TestPrintedSign(unittest.TestCase):
             ("Any", 1, None, "\uf8e9", "©"),
             ("Any", 1, "copyrightsans", None, "©"),
             ("Any", 1, None, "⎛", ""),
+            ("Any", 1, None, "ﬁ", "fi"),
+            ("Any", 1, "ffl", None, "ffl"),
+            ("Any", 1, "uniFB00", None, "ff"),
             ("Any", 1, None, "A", None),
         )
 
