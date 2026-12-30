@@ -42,7 +42,7 @@ The tool API is not a Python sandbox.
 
 ![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, noted if it only tells something, and otherwise gets an intent, whose tool or the answering model writes the answer. The first two use neither models nor documents.](figures/message-ways.svg)
 
-*Figure: The first way that fits is taken. The first two use neither a model nor the documents. The larger one of the router model and the answering model recognizes a statement and gives the second opinion.*
+*Figure: The first way that fits is taken. The first two use neither a model nor the documents. The larger one of the router model and the answering model recognizes a statement, tells what a file says about it, and gives the second opinion.*
 
 `ask()` looks at a message in this order:
 
@@ -54,7 +54,8 @@ The tool API is not a Python sandbox.
    about it; see [Questions about the chat](about_the_chat.md#questions-about-the-chat). If
    they tell nothing, the question goes on.
 3. **It only tells something** ("The first ferry leaves at 7:10 now."). A model
-   recognizes this, and the answering model writes a short note; see
+   recognizes this, and KíLín takes note of it: with the user's words, and with
+   what a file says about it; see
    [What the user only tells](#what-the-user-only-tells).
 4. **Everything else gets an intent,** by a shortcut or cue of the project type
    or by the router model; see
@@ -98,6 +99,7 @@ ask(question, options)
    +-- retrieve conversation memory when permitted for a direct answer
    +-- choose exactly one answer producer
    |     +-- registered tool (owns its retrieval and generation) -> ToolResult
+   |     +-- note -> the user's words, and one sentence from the passages
    |     `-- compose optional compact context for direct answers
    |         -> preflight actual template and output allowance
    |         -> ChatSession.reply() with accepted context, history and evidence
@@ -335,11 +337,24 @@ in the same way. If the message only tells something, the router is not asked,
 and the message gets the intent `statement` of `kilin/statements.py`, which no
 project type has.
 
-- **The note** has one to three sentences: what holds now; what a file says, if
-  this no longer fits, with its citation; and a question, only if a file no
-  longer fits or something has to be decided. The message is not added to
+> Noted: “The first ferry leaves at 7:10 now.” timetable.md has 7:40 [1].
+
+- **The user's own words** stand in the note, so it cannot turn around what was
+  said, in any language. A quote of more than 200 characters is shortened. The
+  note asks nothing back, and the message is not added to
   [what is remembered](about_the_chat.md#what-is-remembered); for this, the user
   says so.
+- **What a file says** about it can follow, in one sentence with a citation. The
+  model that has recognized the statement writes it, in a second short call
+  without thinking (`passage_prompt()`). It gets at most five passages, which are
+  found with the words of the message in the whole project, and the last message
+  and answer if the words point back to them ("That is too late for us."). KíLín
+  does not ask which document is meant.
+- **This sentence is left out** if it cites none of these passages, if it only
+  repeats the user, if it asks something, and if it tells what the files do not
+  mention (`passage_sentence()`). The note then ends after the quote. The same
+  holds if nothing was found or if the call fails. Only the passages that the note
+  cites are saved with it.
 - **Not judged** are messages with a question mark or more than 400 characters, a
   mere "Yes.", what a shortcut or a cue recognizes, and what changes the last
   answer ("Make it shorter."). A message that also asks to remember something is
@@ -347,24 +362,17 @@ project type has.
   without documents, such as creative brainstorming: its answer takes up what the
   user tells. If the reply is unclear or the call fails, the router decides, as
   without this step.
-- **Passages:** the whole project is searched with the words of the message, and
-  at most five passages are read. KíLín does not ask which document is meant.
-  Only the passages that the note cites are saved with it.
-- **Citations** behind what the user said are removed, by the rules for
-  [what the user has settled](about_the_chat.md#in-later-answers). This holds for
-  the first sentence of the note. The others tell what a file says instead.
 - **A later question** sees the note like any other turn. The note belongs to the
   turn before it, so "What are its limits?" still means the document that was
   discussed there.
 - **A reply** that only agrees or refuses ("OK", "Yes, please.", "No, thanks.")
   belongs to the question at the end of the last answer, if there is one. It
   keeps the intent of this answer, or gets the default one if a tool wrote it,
-  and no model is asked. After a note, the prompt repeats the question, nothing
-  is searched, and one sentence confirms what the reply decides. "OK" after any
-  other answer stays small talk, and "Thanks!" always does.
+  and the router is not asked. "OK" after any other answer stays small talk, and
+  "Thanks!" always does.
 
-The question to the model was tried on invented messages without a question mark,
-in seven languages:
+The question about the kind of message was tried on invented messages without a
+question mark, in seven languages:
 
 | Model asked | Statements that it recognized | Requests that it took for one | Texts to work on that it took for one |
 | --- | --- | --- | --- |
@@ -374,10 +382,9 @@ in seven languages:
 | Qwen3-14B | 49 of 54 | 1 of 118 | 0 of 5 |
 | Qwen3.8-27B | 52 of 54 | 4 of 118 | 0 of 5 |
 
-Because a small model takes some requests for statements, such as "Group the
-options by topic.", the model that writes the note is told to do what the
-message asks for after all. If it writes a note all the same, the user can send
-the message again and choose **Try another way**.
+A small model takes some requests for statements, such as "Group the options by
+topic." The user then gets a note instead of an answer, and can send the message
+again and choose **Try another way**.
 
 ## History and follow-up semantics
 

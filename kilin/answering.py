@@ -203,7 +203,6 @@ from kilin.project_type import (
     ProjectType,
 )
 from kilin.source_eligibility import without_source_filenames
-from kilin.statements import STATEMENT, intent_of
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY, registered_tools,
 )
@@ -394,9 +393,6 @@ class RouteDecision:
         True when the user chose "Try another way" for a question asked
         twice in a row; the answer is then told that the last one missed
         (``another_way_guidance``).
-    replies_to: str | None
-        The question at the end of the last answer, if the message only
-        agrees to it or refuses it ("Yes, please.").
 
     """
 
@@ -410,7 +406,6 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
-    replies_to: str | None = None
 
 
 def turn_representation(
@@ -907,7 +902,7 @@ def route_question(
     excluded_turn_ids: frozenset[int] = frozenset(),
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
     judge: _Chat | None = None,
-    statements: bool = False,
+    statement: Intent | None = None,
 ) -> RouteDecision:
     """Classify a question with the router model.
 
@@ -933,10 +928,10 @@ def route_question(
         Model session for a second opinion on a tool that the router chose,
         if the tool wants one. Its conversation is restored afterwards.
         Defaults to ``None``: the router's choice stands.
-    statements: bool, optional
-        Whether ``judge`` may find that the message only tells something.
-        The intent is then the one of ``kilin.statements``, and the router is
-        not asked. Defaults to ``False``.
+    statement: Intent | None, optional
+        Intent for a message that only tells something (``kilin.statements``).
+        If ``judge`` finds that this is so, the router is not asked. Defaults
+        to ``None``: ``judge`` is not asked.
 
     Returns
     -------
@@ -1003,19 +998,16 @@ def route_question(
     unavailable = _history_exclusions(project, representations)
 
     # "OK" is small talk, but not if KíLín has just asked something.
-    asked = (_open_question(turns, representations)
-             if _WORDS.REPLY.fullmatch(question.strip()) else None)
-    if asked is not None:
-        before = intent_of(project, turns[-1].parameters.get("intent"))
-        if (
-            before is None or before.tool is not None
-            or before.intent_id not in project.intents and not statements
-        ):
-            before = project.intents[project.default_intent]
+    if (_WORDS.REPLY.fullmatch(question.strip())
+            and _ends_with_question(turns, representations)):
+        before = turns[-1].parameters.get("intent")
+        intent = project.intents.get(before) if isinstance(
+            before, str) else None
+        if intent is None or intent.tool is not None:
+            before = project.default_intent
         return RouteDecision(
-            before.intent_id, standalone=False,
+            before, standalone=False,
             related_turn_ids=(len(turns),), refers_back=True,
-            replies_to=asked,
         )
 
     # Obvious messages such as greetings skip the router model.
@@ -1037,19 +1029,19 @@ def route_question(
     if repeated == len(turns) and choose is not None:
         chosen = _repeat_choice(
             chat, project, representations, question, turns, choose,
-            unavailable,
+            unavailable, statement,
         )
         if chosen is not None:
             return chosen
     pointing = refers_back(question)
     cued = _cued_intent(project, question, frozenset(unavailable))
-    if (statements and cued is None and judge is not None
+    if (statement is not None and cued is None and judge is not None
             and _only_tells(judge, project, question)):
         # It is about what was said last, whatever the wording.
         last = next((item["turn_id"] for item in reversed(representations)
                      if not item["skip"]), None)
         return RouteDecision(
-            STATEMENT.intent_id, standalone=last is None,
+            statement.intent_id, standalone=last is None,
             related_turn_ids=() if last is None else (last,),
             refers_back=pointing,
         )
@@ -1285,6 +1277,7 @@ def _repeat_choice(
     turns: list[object],
     choose: Callable[[str, tuple[str, ...]], int | None],
     unavailable: Mapping[str, str],
+    statement: Intent | None = None,
 ) -> RouteDecision | None:
     """Ask the user how to answer a question asked twice in a row.
 
@@ -1308,6 +1301,9 @@ def _repeat_choice(
         Asks the user to pick one option.
     unavailable: Mapping[str, str]
         Intents whose history prerequisites are not met.
+    statement: Intent | None, optional
+        Intent for a message that only tells something, if the same way can
+        be a note. Defaults to ``None``.
 
     Returns
     -------
@@ -1329,7 +1325,8 @@ def _repeat_choice(
     related = parameters.get("related_turn_ids")
     if (
         not isinstance(intent, str)
-        or intent_of(project, intent) is None
+        or intent not in project.intents
+        and (statement is None or intent != statement.intent_id)
         or intent in unavailable
         or type(standalone) is not bool
         or not isinstance(related, list)
@@ -1460,10 +1457,10 @@ def _history_exclusions(
     }
 
 
-def _open_question(
+def _ends_with_question(
     turns: list[object], representations: list[dict[str, object]],
-) -> str | None:
-    """Return the question that the last answer ends with.
+) -> bool:
+    """Tell whether the last answer ends with a question.
 
     Parameters
     ----------
@@ -1475,25 +1472,21 @@ def _open_question(
 
     Returns
     -------
-    str | None
-        The last sentence, without citations and marks at its end. None if
-        it is no question or an item of a list, if the answer was cut off,
-        and for small talk ("How can I help you?") and an answer that is not
-        used.
+    bool
+        False also for an item of a list, if the answer was cut off, and for
+        small talk ("How can I help you?") and an answer that is not used.
 
     """
 
     if (not turns or representations[-1]["skip"]
             or not isinstance(turns[-1].parameters, dict)):
-        return None
+        return False
     answer = _history_answer(turns[-1])
     if answer is None:
-        return None
+        return False
     last = re.sub(r"[\s*_\"'\u201d\u2019)]+$", "", answer).split("\n")[-1]
-    if (not _QUESTION_MARK.match(last[-1:])
-            or re.match(r"\s*(?:[-*>|#\u2022]|\d+[.)])\s", last)):
-        return None
-    return re.split(r"(?<=[.!?\u2026])\s+", last)[-1].lstrip("*_ ")
+    return bool(_QUESTION_MARK.match(last[-1:])) and not re.match(
+        r"\s*(?:[-*>|#\u2022]|\d+[.)])\s", last)
 
 
 def _shortcut_text(question: str) -> str:

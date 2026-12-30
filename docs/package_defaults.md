@@ -143,6 +143,7 @@ check-size limits must be positive. `CITATION_MIN_MATCH` is a share from 0 to 1.
 | `MAX_EVIDENCE_CHECK_CHARACTERS` | `12000` | Maximum characters in the complete evidence-check prompt; oversize checks are skipped without dropping passages. Character limits are deterministic, not exact tokenizer limits. |
 | `MAX_EXPANDED_RESULTS` | `64` | Maximum hybrid retrieval-result count requested when expanding a search, unless the initial `retrieval_count` is already higher. Does not cap the user's initial retrieval request. |
 | `MAX_NOTE_PASSAGES` | `5` | Most passages that are read to take [note](answering_pipeline.md#what-the-user-only-tells) of what the user only tells, also if the project retrieves more for an answer. |
+| `NOTE_MAX_TOKENS` | `128` | Maximum number of tokens requested for the sentence of such a note that tells what a file says. A sentence that is cut off is left out. |
 | `CITATION_MIN_MATCH` | `0.5` | Share of a statement's distinctive words that a passage must contain to be cited in an answer [without citations](answering_pipeline.md#missing-citations). `0` adds no citations. |
 | `PROGRESS_MIN_INTERVAL_SECONDS` | `0.15` | Minimum interval between ordinary user-facing progress notifications; must be a finite positive number. |
 | `PROGRESS_TRACE_PERCENT_STEP` | `5.0` | Percentage-point increment used to throttle progress trace events; must be finite, positive, and no greater than 100. |

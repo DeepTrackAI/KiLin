@@ -341,6 +341,7 @@ class TestCoreDefaultIntegration(unittest.TestCase):
             "MAX_EARLIER_TURNS": rag._MAX_EARLIER_TURNS,
             "EXTRA_SEARCHES": rag._EXTRA_SEARCHES,
             "MAX_NOTE_PASSAGES": rag._MAX_NOTE_PASSAGES,
+            "NOTE_MAX_TOKENS": rag._NOTE_MAX_TOKENS,
             "MAX_EVIDENCE_CHECK_CHARACTERS": (
                 rag._MAX_EVIDENCE_CHECK_CHARACTERS
             ),
