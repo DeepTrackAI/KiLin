@@ -882,8 +882,8 @@ recovery can add one actual inference to each eligible request.
 
 Tools that read whole documents write notes, whose rules are in
 [Shared reading notes](tool_packages.md#shared-reading-notes): a part whose
-reply is cut off is read again in halves, and numbers that cite a page or the
-passage next to the right one are corrected.
+reply is cut off or repeats itself is read again in halves, and numbers that
+cite a page or the passage next to the right one are corrected.
 
 ### Independent work and partial results
 
@@ -1271,9 +1271,8 @@ backend termination or token-callback behavior.
 
 ## Repetition-terminated generation
 
-Direct answers and thinking are stopped when they keep repeating themselves.
-Calls that a tool makes are monitored only while thinking, unless a setting
-turns answer detection on; see
+An answer, thinking, or the reply to a request of a tool is stopped when it
+keeps repeating itself; see
 [Repetition detection](model_management.md#repetition-detection).
 
 A repetition termination is an [incomplete generation](#model-output-completion-and-bounded-recovery)
@@ -1287,7 +1286,9 @@ turn keeps no evidence, so citation numbers in the draft have no source list.
 An incomplete answer is not used as history. Repetition does not trigger the
 [second attempt](#one-recovery-attempt-for-internal-thinking) of a tool's call,
 which is only for the output limit: at temperature 0, the same request would
-repeat itself again. The notice suggests what the user can change instead: ask for less at
+repeat itself again. Reading notes are asked for again
+[in halves](tool_packages.md#reading-a-document-part-again-in-halves), which
+are other requests. The notice suggests what the user can change instead: ask for less at
 once, choose a higher effort level or, when the thinking repeated itself, turn
 thinking off.
 

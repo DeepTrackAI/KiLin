@@ -80,8 +80,13 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertEqual(turn.evidence, ())
         session.chat_session.reply.assert_called_once()
 
-    def test_looping_answer_points_to_its_draft_but_tools_run_on(self):
-        """170 Q6 of the system tests repeats four sentences to the limit."""
+    def test_looping_answer_points_to_its_draft_in_the_chat_and_in_tools(self):
+        """170 Q6 of the system tests repeats four sentences to the limit.
+
+        A tool gets no such text either, unless its replies repeat themselves
+        rightly, such as a label for each of forty places.
+
+        """
 
         question = (
             "Suggest a concise LaTeX paragraph linking the main article to "
@@ -136,19 +141,22 @@ class TestRAGCompletion(unittest.TestCase):
                 answer = session.ask(question, use_router=False,
                                      token_callback=streamed.append)
                 session.ask("What is in SI.tex?", use_router=False)
-            use = ToolUse("reference_check", object())
-            with (
-                _answer_patches(session, _intent(RETRIEVAL_MODE_NONE,
-                                                 tool=use)) as mocks,
-                patch.object(rag, "run_tool", side_effect=run),
-            ):
-                mocks.run.side_effect = lambda *args, **kwargs: (
-                    rag.RAGSession._run_tool(session, *args, **kwargs)
-                )
-                from_tool = session.ask("Check it", use_router=False)
+            from_tools = []
+            for name in ("reference_check", "batch_classify"):
+                use = ToolUse(name, object())
+                with (
+                    _answer_patches(session, _intent(RETRIEVAL_MODE_NONE,
+                                                     tool=use)) as mocks,
+                    patch.object(rag, "run_tool", side_effect=run),
+                ):
+                    mocks.run.side_effect = lambda *args, **kwargs: (
+                        rag.RAGSession._run_tool(session, *args, **kwargs)
+                    )
+                    from_tools.append(session.ask("Check it",
+                                                  use_router=False))
         # One call per question: a stop is not retried.
         self.assertEqual([finish for _, _, finish in calls],
-                         ["stop", "repetition", "stop", "stop"])
+                         ["stop", "repetition", "stop", "repetition", "stop"])
         self.assertLess(calls[1][1], 900)
         self.assertEqual(answer, (
             "The model kept repeating itself and was stopped before it "
@@ -171,10 +179,14 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertNotIn("linking the main article", calls[2][0])
         self.assertNotIn("Manuscript draft", calls[2][0])
         self.assertNotIn("kept repeating itself", calls[2][0])
-        # The same text runs to its end when a tool asks for it.
-        self.assertEqual(calls[3][1], 4096)
-        self.assertEqual(from_tool, draft)
-        self.assertNotIn("completion", session.turns[3].parameters)
+        # The first tool gets no text, and the second one all of it.
+        self.assertEqual(calls[3][1], calls[1][1])
+        self.assertEqual(from_tools[0], answer)
+        self.assertEqual(session.turns[3].parameters["completion"]["reason"],
+                         "repetition")
+        self.assertEqual(calls[4][1], 4096)
+        self.assertEqual(from_tools[1], draft)
+        self.assertNotIn("completion", session.turns[4].parameters)
 
     def test_repetition_notice_names_only_sections_that_exist(self):
         """A decoder can return blank text for a repeated special token."""

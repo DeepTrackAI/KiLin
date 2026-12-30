@@ -24,7 +24,8 @@ model can still get facts wrong.
    [a page](../../../docs/tool_packages.md#pdf-pages-cited-in-reading-notes)
    or
    [the passage next to the right one](../../../docs/tool_packages.md#notes-that-cite-the-passage-next-to-the-right-one)
-   is corrected. A part whose notes reach the output limit is read again
+   is corrected. A part whose notes reach the output limit or repeat
+   themselves is read again
    [in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
 5. **Report.** The model writes the headline and each section in a call of its
    own, from the notes and the beginnings of the earlier sections. The headings

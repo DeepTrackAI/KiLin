@@ -7688,7 +7688,8 @@ class RAGSession:
         )
 
         tool_thoughts: list[str] = []
-        model_policy = registered_tools()[use.name].model_calls
+        tool = registered_tools()[use.name]
+        model_policy = tool.model_calls
         model_calls: list[dict[str, object]] = []
 
         def check_sources() -> None:
@@ -7770,7 +7771,7 @@ class RAGSession:
                 try:
                     raw = model_reply(
                         system, prompt, max_new_tokens=tokens,
-                        thinking=override,
+                        thinking=override, repetitive=tool.repetitive_replies,
                     )
                 except IncompleteModelResponse as error:
                     call.update(error.to_dict())
@@ -7933,7 +7934,7 @@ class RAGSession:
                     if is_dataclass(use.settings)
                     else repr(use.settings)
                 ),
-                "internal": registered_tools()[use.name].internal_defaults,
+                "internal": tool.internal_defaults,
             },
             turn_id=trace_turn_id,
         ):

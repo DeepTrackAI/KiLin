@@ -50,7 +50,7 @@ The final answer follows the
 [instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools);
 notes, terms and the check of the passages do not.
 
-A part whose notes reach the output limit is read again
+A part whose notes reach the output limit or repeat themselves is read again
 [in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
 A part that still fails is left out, and a document without any completed part
 is not said to have no facts. The model is told that parts are missing, the

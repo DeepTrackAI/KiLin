@@ -137,6 +137,7 @@ class TestSideReply(unittest.TestCase):
                     "token_callback": None,
                     "language_context": (),
                     "inherit_sampling": False,
+                    "sampling": None,
                 }
             ],
         )

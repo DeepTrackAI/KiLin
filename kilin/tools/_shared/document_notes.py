@@ -30,7 +30,8 @@ Key Features
 
 - **Bounded rereading**
 
-    Read a part again in halves when its notes reach the output limit.
+    Read a part again in halves when its notes reach the output limit or
+    repeat themselves.
 
 Module Structure
 ----------------
@@ -120,9 +121,14 @@ _QUOTE: Final[re.Pattern[str]] = re.compile(r'["“]([^"“”]+)["”]')
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+|\n+")
 # Fewer words than this are too common to place a quote ("BRAPH").
 _QUOTE_MIN_WORDS: Final[int] = 3
-# A part at the output limit is read in halves, and each half that reaches
-# it once more in halves: at most six calls beyond the planned one.
+# A part whose notes reach the output limit, or repeat themselves, is read in
+# halves, and such a half once more in halves: at most six calls beyond the
+# planned one. The progress message tells why.
 _MAX_HALVINGS: Final[int] = 2
+_HALVED: Final[dict[str, str]] = {
+    "token_limit": "Output limit reached",
+    "repetition": "The model repeated itself",
+}
 
 
 def plan_parts(chunks: Sequence[Chunk], part_tokens: int) -> list[list[int]]:
@@ -473,11 +479,13 @@ def _read_part(
     context: ToolContext,
     halvings: int = _MAX_HALVINGS,
 ) -> tuple[list[str], list[str], int]:
-    """Take checked notes on one part, in halves at the output limit.
+    """Take checked notes on one part, in halves if the reply is no use.
 
     Notes grow with the text they cover, so the halves of a part can fit
-    where the part does not. A half is a new request on fewer passages with
-    the same citation numbers; the truncated reply is never used.
+    where the part does not. A model that repeats itself has often stayed
+    with one passage and left out the others. A half is a new request on
+    fewer passages with the same citation numbers; the reply that was cut
+    off is never used.
 
     Parameters
     ----------
@@ -518,9 +526,10 @@ def _read_part(
         # instructions shape the text written from them, not the notes.
         reply = context.ask_model(system, prompt, None)
     except IncompleteModelResponse as error:
-        if (error.reason != "token_limit" or len(passages) < 2
+        if (error.reason not in _HALVED or len(passages) < 2
                 or halvings < 1):
             raise
+        cause = _HALVED[error.reason]
         context.trace.emit(
             "tool.part.halved",
             component="tool",
@@ -548,7 +557,7 @@ def _read_part(
 
     place = f"part {number} of {count}" if count > 1 else "it"
     context.progress(
-        f"Output limit reached; reading {place} again in halves: {name}",
+        f"{cause}; reading {place} again in halves: {name}",
         current=number, total=count,
     )
     middle = len(passages) // 2
@@ -625,9 +634,9 @@ def take_notes(
 
     Notes
     -----
-    A part of several passages whose notes reach the output limit is read
-    again in halves, at most twice over, before it counts as failed. These
-    calls come on top of the caller's planned parts.
+    A part of several passages whose notes reach the output limit, or repeat
+    themselves, is read again in halves, at most twice over, before it counts
+    as failed. These calls come on top of the caller's planned parts.
 
     """
 

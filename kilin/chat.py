@@ -708,8 +708,7 @@ class ChatSession:
         -----
         This is the side-call path for tools and bounded internal operations.
         It updates usage and result observations without replacing history or
-        temporarily changing conversation settings. Unlike in ``reply``,
-        answer repetition detection is off unless a setting turns it on.
+        temporarily changing conversation settings.
 
         """
 
@@ -725,7 +724,6 @@ class ChatSession:
             token_callback=token_callback,
             language_context=language_context,
             stop_requested=stop_requested,
-            side_call=True,
         )
 
     def _generate(
@@ -743,7 +741,6 @@ class ChatSession:
         stop_requested: Callable[[], bool] | None | _Unset,
         result_callback: Callable[[GenerationResult], None] | None = None,
         inherit_sampling: bool = True,
-        side_call: bool = False,
     ) -> GenerationResult:
         """Snapshot wrapper preferences and dispatch one isolated call.
 
@@ -774,8 +771,6 @@ class ChatSession:
             History commit hook. Defaults to retaining only result metadata.
         inherit_sampling: bool, optional
             Whether to retain the configured advanced sampling overrides.
-        side_call: bool, optional
-            Whether the call is not a conversation reply. Defaults to False.
 
         Returns
         -------
@@ -921,7 +916,6 @@ class ChatSession:
             inherit_sampling=inherit_sampling,
             _settings_sources=sources,
             _project_context=project_context,
-            _side_call=side_call,
             trace=self.trace,
             trace_turn_id=trace_turn_id,
             token_callback=token_callback,

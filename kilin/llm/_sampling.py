@@ -63,8 +63,8 @@ _DEFAULTS = {
         "repetition_penalty": 1.0, "seed": None,
     },
 }
-# Both apply to direct answers. A tool's own calls keep answer detection off
-# unless a setting turns it on: see the side-call policy in ``LLM.generate``.
+# Both apply to the answers and to the requests of the tools. A tool whose
+# replies repeat themselves rightly switches answer detection off for them.
 DETECTION_DEFAULTS = {
     "detect_repetition_thinking": True,
     "detect_repetition_answer": True,
@@ -126,8 +126,8 @@ def definitions(backend: str) -> tuple[dict[str, object], ...]:
             "Stop sustained repetition inside identifiable thinking."
             if name.endswith("thinking") else
             "Stop an answer that keeps repeating itself, including output "
-            "whose phase cannot be established. The default covers direct "
-            "answers only; an explicit value also covers tool calls."
+            "whose phase cannot be established. This also covers the "
+            "requests of tools."
         )
         result.append(dict(
             name=name, kind="boolean", default=default,

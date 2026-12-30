@@ -596,8 +596,8 @@ ordinary answers retain the corresponding `generation_repetition` metadata;
 individual tool-call observations remain in the full execution trace.
 Resolved detection flags are distinct from native sampling penalties. The
 observations refer to the recorded call, not the current model preferences.
-In a tool's own call, where answer detection is off by default, the input
-event gives `side_call_policy` as the origin of that setting.
+If a tool declares `repetitive_replies`, answer detection is off in its own
+requests, and the input event gives `call` as the origin of that setting.
 
 ## Related
 

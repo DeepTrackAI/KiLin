@@ -264,6 +264,9 @@ settings parser, `run()`, and these optional functions:
 - `second_opinion` says that the tool lists, counts or quotes and does not
   answer a question. The larger of the router model and the answering model then
   [checks the choice of the router](answering_pipeline.md#a-second-opinion-on-reports).
+- `repetitive_replies` says that the model's replies to the tool's own requests
+  can repeat themselves rightly, such as a label for each of many items. They
+  are then not [stopped for it](model_management.md#repetition-detection).
 - `routing(settings, project_root, others)` adds cues and a description to the
   intent before a question is routed, from the files of the project. In this
   way `generate_paper_summary` tells the router which report templates there

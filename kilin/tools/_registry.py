@@ -246,7 +246,7 @@ def _validate_descriptor(name: str, tool: object) -> None:
     ):
         raise ValueError(f"Tool {name!r} has invalid summary.")
     _require_semver(tool.version, f"Tool {name!r} version")
-    for key in ("follows_up", "second_opinion"):
+    for key in ("follows_up", "second_opinion", "repetitive_replies"):
         if type(getattr(tool, key)) is not bool:
             raise ValueError(f"Tool {name!r} has invalid {key}.")
     for key in ("parse_settings", "run"):
