@@ -531,8 +531,9 @@ def parse_findings(
     -------
     tuple[list[tuple[str, str, str]], bool]
         Original words, suggestion and reason of each complete block, with
-        surrounding quotation marks removed and the reason cut to its
-        first line (a NONE the model adds after it is not part of it).
+        surrounding quotation marks removed (``_unquoted``) and the reason
+        cut to its first line (a NONE the model adds after it is not part
+        of it).
         And True when the reply was read completely: there is such a block,
         or the reply is NONE, and no other label has words behind it.
 
@@ -552,11 +553,10 @@ def parse_findings(
         texts[place] = [""] * len(_CHANGE)
         reason = reason.strip().split("\n", 1)[0]
         reason = re.sub(r"\s*\bNONE\s*$", "", reason)
-        original, suggestion, reason = map(
-            _unquoted, (original, suggestion, reason)
-        )
+        original = _unquoted(original)
         if original:
-            found.append((original, suggestion, reason))
+            found.append((original, _unquoted(suggestion),
+                          _unquoted(reason, only_pair=True)))
         else:
             complete = False
     # What is left has the label of no change. A heading has no words there.
@@ -594,13 +594,17 @@ def repeat_prompt(paragraph: str, reply: str) -> str:
     )
 
 
-def _unquoted(text: str) -> str:
+def _unquoted(text: str, *, only_pair: bool = False) -> str:
     """Return text on one line, without surrounding quotation marks.
 
     Parameters
     ----------
     text: str
         A field of a reply.
+    only_pair: bool, optional
+        Whether marks that stand inside as well are kept: in '"bark" does
+        not agree with "dog"' the outer ones belong to two words. Defaults
+        to False.
 
     Returns
     -------
@@ -612,7 +616,10 @@ def _unquoted(text: str) -> str:
 
     text = " ".join(text.split())
     while len(text) >= 2 and text[0] in _MARKS and text[-1] in _MARKS:
-        text = text[1:-1].strip()
+        inner = text[1:-1]
+        if only_pair and (text[0] in inner or text[-1] in inner):
+            break
+        text = inner.strip()
     return text
 
 

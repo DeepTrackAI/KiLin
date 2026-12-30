@@ -250,6 +250,39 @@ class TestReplies(unittest.TestCase):
                     ([("the dog bark", "the dog barks", "verb")], True),
                 )
 
+    def test_a_reason_keeps_the_marks_of_its_own_words(self) -> None:
+        """Remove marks around a reason, not those of its first and last word.
+
+        """
+
+        for reason, shown in (
+            ('"bark" does not agree with "dog"', None),
+            ("“bark” does not agree with “dog”", None),
+            ("'bark' does not agree with 'dog'", None),
+            ("`bark` does not agree with `dog`", None),
+            ('"bark" is plural', None),
+            # Marks of two kinds around the first word, or the last.
+            ("\"bark” does not agree with “dog”", None),
+            ('“bark” does not agree with “dog"', None),
+            ('"agreement"', "agreement"),
+            ("“it's singular”", "it's singular"),
+            ("<verb after “dog”>", "verb after “dog”"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(
+                    parse_findings("ORIGINAL: the dog bark\nSUGGESTION: the "
+                                   f"dog barks\nREASON: {reason}"),
+                    ([("the dog bark", "the dog barks", shown or reason)],
+                     True),
+                )
+        # Words of the text lose the marks around them also if they have
+        # some inside: the paragraph decides whether they fit.
+        self.assertEqual(
+            parse_findings('ORIGINAL: "the "old" dog bark"\nSUGGESTION: "the '
+                           '"old" dog barks"\nREASON: verb')[0],
+            [('the "old" dog bark', 'the "old" dog barks', "verb")],
+        )
+
     def test_bold_signs_of_the_paragraph_stay(self) -> None:
         reply = ("**ORIGINAL:** the value x**2 are\n**SUGGESTION:** the "
                  "value x**2 is\n**REASON:** verb")
