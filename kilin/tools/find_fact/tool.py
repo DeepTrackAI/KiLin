@@ -14,13 +14,13 @@ needs others too ("which papers have more samples than A?"). Then the named
 one is read first. Reading everything takes time, so by default the user
 always chooses first: read everything, a quick answer, or cancel.
 When the question names exact terms, the quick answer takes notes on only
-the passages that mention them; otherwise, or when no passage mentions
-them, it answers from the best-ranked passages directly. Before that
-answer, the answering model checks whether those passages answer the
-question; if not, the next-ranked passages are added, up to
-``extra_searches`` times. Passages are numbered once across all files,
-so every citation is unambiguous, and citations to passages that do not
-exist are counted in the summary.
+the passages that mention them, and of more than ``quick_passages`` on the
+best-ranked ones; otherwise, or when no passage mentions them, it answers
+from the best-ranked passages directly. Before that answer, the answering
+model checks whether those passages answer the question; if not, the
+next-ranked passages are added, up to ``extra_searches`` times. Passages
+are numbered once across all files, so every citation is unambiguous, and
+citations to passages that do not exist are counted in the summary.
 
 Files linked to those papers by a relation in ``related_evidence``, such as
 their supplements, are read after them. The answer prompt says what they are
@@ -170,6 +170,9 @@ class FactSettings:
         chooses between a thorough and a quick answer.
     large_batches: int
         With ``when_large``, plans with more parts than this ask first.
+    quick_passages: int
+        Most passages with an exact term of the question that a quick answer
+        reads (5-500): those that are ranked best for the question.
     extra_searches: int
         For a quick answer from ranked passages, most times the next-ranked
         passages are added when the answering model says the passages found
@@ -187,6 +190,7 @@ class FactSettings:
     max_model_calls: int = _config.DEFAULT_MAX_MODEL_CALLS
     confirmation: ConfirmationPolicy = _config.DEFAULT_CONFIRMATION
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
+    quick_passages: int = _config.DEFAULT_QUICK_PASSAGES
     extra_searches: int = _config.DEFAULT_EXTRA_SEARCHES
     max_check_characters: int = _config.DEFAULT_MAX_CHECK_CHARACTERS
     related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
@@ -219,6 +223,7 @@ def parse_settings(data: dict, where: str) -> FactSettings:
         "max_model_calls",
         "confirmation",
         "large_batches",
+        "quick_passages",
         "extra_searches",
         "max_check_characters",
         "related_evidence",
@@ -242,6 +247,9 @@ def parse_settings(data: dict, where: str) -> FactSettings:
         ),
         large_batches=check_int(
             where, data, "large_batches", defaults.large_batches, 0, 100
+        ),
+        quick_passages=check_int(
+            where, data, "quick_passages", defaults.quick_passages, 5, 500
         ),
         extra_searches=check_int(
             where, data, "extra_searches", defaults.extra_searches, 0, 5
@@ -617,6 +625,8 @@ class _Quick:
         Those that a passage mentions.
     missing: tuple[str, ...]
         Those that no passage mentions.
+    mentioned: int
+        Number of passages that mention a term, also if not all are read.
     nearest: list[int]
         Passages closest to the missing terms, which are read, too.
     parts: list[tuple[pathlib.Path, list[list[int]]]]
@@ -636,6 +646,7 @@ class _Quick:
     terms: tuple[str, ...]
     found: tuple[str, ...]
     missing: tuple[str, ...]
+    mentioned: int
     nearest: list[int]
     parts: list[tuple[Path, list[list[int]]]]
     items: int
@@ -706,21 +717,27 @@ def _quick(
     if not terms or not hits:
         return _quick_ranked(settings, context, passages, ranking, terms)
 
+    # In a large project, a term can stand in hundreds of passages.
+    place = {index: number for number, index in enumerate(ranking)}
+    best = sorted(hits, key=lambda index: place.get(index, len(ranking)))[
+        : settings.quick_passages]
     # A term with matches must not hide one without: the passages closest to
     # the absent terms fill one more page of results.
-    label, note = term_label(terms, hits)
     matched = matched_terms(terms, passages.chunks)
     missing = tuple(
         term for term in content_terms(terms, request.question, mentions)
         if term not in matched
     )
+    label, note = term_label(matched if missing else terms, hits)
+    if len(best) < len(hits):
+        note += f"; the {len(best)} best are read"
     nearest: list[int] = []
     if missing:
         nearest = _take_turns(
-            [closest(term) for term in missing], set(hits),
+            [closest(term) for term in missing], set(best),
             max(context.retrieval_count, len(missing)),
         )
-        label, note = "Quick answer", term_label(matched, hits)[1]
+        label = "Quick answer"
         note += "; none mentions " + " or ".join(
             f"“{term}”" for term in missing
         )
@@ -728,7 +745,7 @@ def _quick(
         note += f", so the {len(nearest)} closest " + (
             "passage is" if len(nearest) == 1 else "passages are"
         ) + " read too"
-    chosen = {*hits, *nearest}
+    chosen = {*best, *nearest}
     parts = [
         (path, [part for part in (
             [index for index in part if index in chosen] for part in parts
@@ -736,8 +753,8 @@ def _quick(
         for path, parts in passages.parts
     ]
     return _Quick(
-        ranking, terms, matched if missing else terms, missing, nearest,
-        parts, len(chosen),
+        ranking, terms, matched if missing else terms, missing, len(hits),
+        nearest, parts, len(chosen),
         _estimate([part for _, own in parts for part in own], passages.texts),
         label, note,
     )
@@ -788,8 +805,8 @@ def _quick_ranked(
     if settings.extra_searches and len(ranking) > ranked:
         note += f"; may inspect up to {number_of(len(potential), 'passage')}"
         seconds += _config.SPEED.seconds(settings.max_check_characters / 4)
-    return _Quick(ranking, (), (), missing, [], [], len(potential), seconds,
-                  "Quick answer", note)
+    return _Quick(ranking, (), (), missing, 0, [], [], len(potential),
+                  seconds, "Quick answer", note)
 
 
 def _quick_note(quick: _Quick, read: int) -> str:
@@ -809,8 +826,13 @@ def _quick_note(quick: _Quick, read: int) -> str:
 
     """
 
-    which = (counted(read, _WORDS.THOSE_WITH, terms=either(quick.found))
-             if quick.terms else counted(read, _WORDS.BEST_RANKED))
+    if not quick.terms:
+        which = counted(read, _WORDS.BEST_RANKED)
+    elif quick.items - len(quick.nearest) < quick.mentioned:
+        which = _WORDS.BEST_WITH.format(
+            number=read, all=quick.mentioned, terms=either(quick.found))
+    else:
+        which = counted(read, _WORDS.THOSE_WITH, terms=either(quick.found))
     missing = either(quick.missing)
     if quick.nearest:
         which = _WORDS.OR_CLOSEST.format(passages=which, terms=missing)

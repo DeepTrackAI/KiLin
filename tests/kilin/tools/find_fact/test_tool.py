@@ -35,6 +35,8 @@ class TestFindFact(unittest.TestCase):
         invalid_settings = (
             {'part_tokens': 15},
             {'max_model_calls': 0},
+            {"quick_passages": 4},
+            {"quick_passages": 501},
             {"unknown": True},
         )
         for values in invalid_settings:

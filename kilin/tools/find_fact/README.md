@@ -23,12 +23,14 @@ the fact may not be among them. This tool can read every passage instead.
    document at a time. It is told which files are linked to which document, and
    to give their facts in the answer for that document.
 4. **Quick, with exact terms in the question:** notes are taken only on the
-   passages with these terms. A document can word a term differently: "37 ms
-   exposure" for "exposure time". If some of the terms have no match, the
-   passages ranked closest to them are read too, in turns, up to one page of
-   results (the project's `retrieval_count`), and the plan says so. Names of
-   documents, phrases such as "linked supplementary evidence" and small words
-   such as "they" are not searched for.
+   passages with these terms. If there are more than `QUICK_PASSAGES` of them,
+   those that a search ranks best for the question are read, and the plan and
+   the answer say "the 60 best of 300 passages". A document can word a term
+   differently: "37 ms exposure" for "exposure time". If some of the terms have
+   no match, the passages ranked closest to them are read too, in turns, up to
+   one page of results (the project's `retrieval_count`), and the plan says so.
+   Names of documents, phrases such as "linked supplementary evidence" and
+   small words such as "they" are not searched for.
 5. **Quick, without exact terms or without a match:** the model answers from
    the best-ranked passages. Before that, it is asked whether these passages
    answer the question. If it clearly says no, the next page of results is
@@ -72,6 +74,7 @@ See also
 | `MAX_MODEL_CALLS` | 200 | 1–500 | Most parts. Later parts are not read, and the answer says so. |
 | `CONFIRMATION` | `always` | `always`, `when_large`, `never` | When to ask first. `always`, because the user chooses between a thorough and a quick answer. |
 | `LARGE_BATCHES` | 0 | 0–100 | With `when_large`, plans with more parts than this ask first. |
+| `QUICK_PASSAGES` | 60 | 5–500 | Most passages with an exact term that a quick answer reads: those ranked best for the question. The ones closest to a term without a match are read as well. |
 | `EXTRA_SEARCHES` | 1 | 0–5 | Most further pages of results for a quick answer without exact terms. 0 turns the question to the model off. |
 | `MAX_CHECK_CHARACTERS` | 12000 | 128–100000 | Longest prompt of that question. With a longer one it is not asked, and the passages stay as they are. |
 | `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too. The project types `literature` and `reviewing` have `supplement_to` and `attached_to`, `code` has `attached_to`. |

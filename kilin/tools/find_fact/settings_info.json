@@ -21,6 +21,11 @@
       "summary": "Sets how many parts may be read without asking first.",
       "description": "Used with the confirmation policy when_large: a plan with more parts is shown before it runs."
     },
+    "quick_passages": {
+      "title": "Quick-answer passages",
+      "summary": "Sets how many passages with a term of the question a quick answer reads.",
+      "description": "If more passages have an exact term of the question, those that a search ranks best for the question are read. The plan and the answer say how many there are. Passages close to a term that no passage has are read as well."
+    },
     "extra_searches": {
       "title": "Extra searches",
       "summary": "Sets how often a quick answer looks further down the search results.",

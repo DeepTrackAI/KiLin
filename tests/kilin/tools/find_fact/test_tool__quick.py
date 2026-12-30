@@ -24,7 +24,7 @@ from tests.kilin.tools.find_fact._support import _quick_context
 
 class TestQuickAnswer(unittest.TestCase):
 
-    def _quick(self, texts, question, terms, closest, page=5):
+    def _quick(self, texts, question, terms, closest, page=5, **settings):
         """Give a quick answer; ``closest`` ranks the passages per query."""
 
         passages = [chunk(str(number), text, path="a.md")
@@ -38,10 +38,11 @@ class TestQuickAnswer(unittest.TestCase):
         context.ask_model = Mock(return_value="NOTHING")
         context.write.return_value = "Not stated."
         result = tool.run(
-            tool.FactSettings(), ToolRequest(question, question), context,
+            tool.FactSettings(**settings), ToolRequest(question, question),
+            context,
         )
         read = [number for number, text in enumerate(texts, 1)
-                if f"[{number}] {text}" in "".join(
+                if f"[{number}] {text.strip()}" in "".join(
                     call.args[1] for call in context.ask_model.call_args_list)]
         return read, context, result
 
@@ -183,6 +184,50 @@ class TestQuickAnswer(unittest.TestCase):
                     "none mentions “dwell time” or “pixel size”, so the "
                     f"{len(expected) - 1} closest passages are read too",
                     context.confirm.call_args.args[0].quick_note)
+
+    def test_quick_answer_reads_the_best_of_many_matches(self) -> None:
+        """Every passage names the bell, and only some of them are read."""
+
+        texts = [f"Bell {number} rings. " + "It is of bronze. " * 200
+                 for number in range(1, 9)]
+        question = "Which bell is the loudest?"
+        ranks = {question: (7, 2, 8, 1, 5, 3, 6, 4)}
+        read, context, result = self._quick(
+            texts, question, ["bell"], ranks, quick_passages=5)
+        self.assertEqual(read, [1, 2, 5, 7, 8])
+        plan = context.confirm.call_args.args[0]
+        self.assertEqual(
+            (plan.quick_label, plan.quick_items, plan.quick_note),
+            ("Exact matches only", 5,
+             "8 passages mention “bell”; the 5 best are read"))
+        self.assertIn("Quick answer from the 5 best of 8 passages that "
+                      "mention “bell”; ask again", result.answer)
+        self.assertEqual(result.summary["passages_read"], 5)
+        self.assertEqual(plan.items, 8)
+        # The time is that of the passages that are read.
+        _, every, _ = self._quick(texts, question, ["bell"], ranks)
+        whole = every.confirm.call_args.args[0]
+        self.assertEqual((whole.quick_items, whole.quick_note),
+                         (8, "8 passages mention “bell”"))
+        self.assertLess(plan.quick_seconds, whole.quick_seconds)
+
+    def test_a_match_that_is_not_read_can_be_closest(self) -> None:
+        """The limit is for matches; an absent term keeps its page."""
+
+        texts = [f"Bell {number} rings." for number in range(1, 9)]
+        question = "How loud is the bell, and what is its pitch?"
+        read, context, result = self._quick(
+            texts, question, ["bell", "pitch"],
+            {question: range(1, 9), "pitch": (1, 7, 2, 3, 4, 5, 6, 8)},
+            page=1, quick_passages=5)
+        self.assertEqual(read, [1, 2, 3, 4, 5, 7])
+        self.assertEqual(
+            context.confirm.call_args.args[0].quick_note,
+            "8 passages mention “bell”; the 5 best are read; none mentions "
+            "“pitch”, so the 1 closest passage is read too")
+        self.assertIn("Quick answer from the 6 best of 8 passages that "
+                      "mention “bell” or are closest to “pitch”;",
+                      result.answer)
 
     def test_document_names_are_not_absent_terms(self) -> None:
         """130 and 150 name files and linked evidence, not only content."""

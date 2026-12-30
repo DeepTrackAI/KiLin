@@ -24,8 +24,8 @@ from __future__ import annotations
 from typing import Final
 
 __all__ = [
-    "BEST_RANKED", "INCOMPLETE", "NONE_WITH", "OR_CLOSEST", "QUICK",
-    "THOSE_WITH",
+    "BEST_RANKED", "BEST_WITH", "INCOMPLETE", "NONE_WITH", "OR_CLOSEST",
+    "QUICK", "THOSE_WITH",
 ]
 
 # Below an answer from some passages, and which ones they were.
@@ -37,6 +37,9 @@ THOSE_WITH: Final[tuple[str, str]] = (
     "the passage that mentions {terms}",
     "the {number} passages that mention {terms}",
 )
+# There are more of them than a quick answer reads.
+BEST_WITH: Final[str] = (
+    "the {number} best of {all} passages that mention {terms}")
 BEST_RANKED: Final[tuple[str, str]] = (
     "the best-ranked passage", "the {number} best-ranked passages")
 # No passage has these words of the question, but some are near to them.
