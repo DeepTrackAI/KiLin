@@ -900,18 +900,46 @@ def _sentence_pairs(original: str, changed: str) -> list[tuple[str, str]]:
     Returns
     -------
     list[tuple[str, str]]
-        The sentences in their order; the two whole texts when they have
-        different numbers of sentences.
+        The sentences in their order, without an article at their
+        beginning (``_without_article``); the two whole texts when they
+        have different numbers of sentences.
 
     """
 
     old, new = (
-        [sentence for _, sentence in sentences(text)]
+        [_without_article(sentence) for _, sentence in sentences(text)]
         for text in (original, changed)
     )
     return list(zip(old, new)) if len(old) == len(new) else [
         (original, changed)
     ]
+
+
+def _without_article(sentence: str) -> str:
+    """Return a sentence without an article that looks like a subject.
+
+    Parameters
+    ----------
+    sentence: str
+        A sentence.
+
+    Returns
+    -------
+    str
+        The sentence without an "A" at its beginning, unless a small word
+        follows: "A drake was" has an article, "A was" and "A and B" name
+        treatment A.
+
+    """
+
+    first, _, rest = sentence.partition(" ")
+    small = _PAPER.FUNCTION_WORDS
+    if (
+        len(first) == 1 and first.casefold() in small
+        and rest.partition(" ")[0].casefold() not in small
+    ):
+        return rest
+    return sentence
 
 
 def _claims_moved(pairs: Sequence[tuple[str, str]]) -> str:

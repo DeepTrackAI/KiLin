@@ -819,6 +819,39 @@ class TestScientificClaimSafety(unittest.TestCase):
                     meaning_change(before, after, Glossary()), why
                 )
 
+    def test_an_article_is_no_subject(self) -> None:
+        """Tell "A drake lost ..." from "A was effective".
+
+        """
+
+        from kilin.tools.writing_check._checks import Glossary
+        from kilin.tools.writing_check._review import meaning_change
+
+        for before, after, kept in (
+            ("A drake lost its ring. Most ducks have one.",
+             "Its ring was lost by a drake. Most ducks have one.", True),
+            ("Each spring a pair build a nest. It may fall.",
+             "A pair builds a nest each spring. It may fall.", True),
+            ("A higher nests are safe.", "Higher nests are safe.", True),
+            ("A a higher nest is safe.", "A higher nest is safe.", True),
+            ("A was safe.", "B was safe.", False),
+            ("A was safe.", "It was safe.", False),
+            ("A and B are safe.", "C and B are safe.", False),
+            ("A, B and C are safe.", "B and C are safe.", False),
+            ("A grew faster than B. It is safe.",
+             "B grew faster than A. It is safe.", False),
+            ("Pond A froze. It is safe.", "A pond froze. It is safe.", False),
+            # Other capitals at the beginning are names.
+            ("B froze first. It is safe.", "C froze first. It is safe.",
+             False),
+            ("IT rooms closed. It is safe.", "OR rooms closed. It is safe.",
+             False),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(
+                    not meaning_change(before, after, Glossary()), kept
+                )
+
     def test_benign_grammar_edits_remain_possible(self) -> None:
         """Changing a function word need not move a scientific claim.
 
