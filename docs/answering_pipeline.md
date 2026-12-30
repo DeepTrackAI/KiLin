@@ -340,12 +340,12 @@ project type has.
   longer fits or something has to be decided. The message is not added to
   [what is remembered](about_the_chat.md#what-is-remembered); for this, the user
   says so.
-- **Not judged** are messages with a question mark or more than 400 characters,
-  what a shortcut or a cue recognizes, and what changes the last answer ("Make
-  it shorter."). A message that also asks to remember something is not judged
-  either, and no message in a project type whose default intent answers without
-  documents, such as creative brainstorming: its answer takes up what the user
-  tells. If the reply is unclear or the call fails, the router decides, as
+- **Not judged** are messages with a question mark or more than 400 characters, a
+  mere "Yes.", what a shortcut or a cue recognizes, and what changes the last
+  answer ("Make it shorter."). A message that also asks to remember something is
+  not judged either, and no message in a project type whose default intent answers
+  without documents, such as creative brainstorming: its answer takes up what the
+  user tells. If the reply is unclear or the call fails, the router decides, as
   without this step.
 - **Passages:** the whole project is searched with the words of the message, and
   at most five passages are read. KíLín does not ask which document is meant.

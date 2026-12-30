@@ -1108,6 +1108,10 @@ class TestStatements(unittest.TestCase):
              False),
             ("Thanks a lot!", "literature", False),
             ("List passages about the trains.", "literature", False),
+            # It says nothing that could be noted.
+            ("Yes, please.", "literature", False),
+            ("Exactly.", "literature", False),
+            ("Yes, we take the night train.", "literature", True),
             ("a" * longest, "literature", True),
             ("a" * (longest + 1), "literature", False),
             ("The night train is late.", "literature", True),
