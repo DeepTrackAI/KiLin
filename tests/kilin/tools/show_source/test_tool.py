@@ -9,13 +9,43 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock
 
+from kilin.tools import EarlierTurn, ToolRequest
 from kilin.tools import show_source as tool
 from kilin.tools._shared.sentences import split_sentences
 from kilin.tools.show_source.tool import _join
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import chunk, run_context
 
 HEADER = "Variable | Control | Treated"
+
+
+def _answer(text: str, reply: str = "It is explained.", said: str = "") -> str:
+    """Show a cited passage and return the answer.
+
+    Parameters
+    ----------
+    text: str
+        Text of the file, which an earlier answer has cited.
+    reply: str, optional
+        What the model writes. Defaults to a short explanation.
+    said: str, optional
+        The earlier answer. The sentence that has a word of it is the cited
+        one. Defaults to ``""``: no sentence is marked.
+
+    Returns
+    -------
+    str
+        The answer of the tool.
+
+    """
+
+    passage = chunk("a", text)
+    turn = EarlierTurn(
+        1, "What is it?", (passage.path,), (text,), (1,), answer=said)
+    request = ToolRequest("Show it", "Show it", earlier=(turn,))
+    context = run_context([passage], ask_model=Mock(return_value=reply))
+    return tool.run(tool.SourceSettings(), request, context).answer
 
 
 class TestShowSource(unittest.TestCase):
@@ -78,6 +108,15 @@ class TestShowSource(unittest.TestCase):
                     _join(sentences[first:], focus, "**", "**", "\n> "),
                     "\n> ".join(shown),
                 )
+
+    def test_explanation_stands_below_the_quotation(self) -> None:
+        text = "The bells were cast in one summer."
+        for reply, below in (("\nThey are old. ", ["", "They are old."]),
+                             ("", [])):
+            with self.subTest(reply=reply):
+                self.assertEqual(
+                    _answer(text, reply).split("\n")[1:],
+                    [f"> {text}", *below])
 
 
 if __name__ == "__main__":

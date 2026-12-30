@@ -366,7 +366,9 @@ def run(
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),
                     "historical_passages": historical})
-    answer = "\n".join(lines) + explanation.strip()
+    # The lines end with an empty one, which sets the explanation apart from
+    # the quotation above it.
+    answer = "\n".join((*lines, explanation.strip())).rstrip()
     return partial_result(
         ToolResult(answer, tuple(evidence), summary), failures,
         completed=bool(evidence),
