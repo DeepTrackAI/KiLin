@@ -149,6 +149,53 @@ class TestShowSource(unittest.TestCase):
             ["> All bells have a tone.  ", "> | Tone | Weight  ",
              "> 1 | C4 | 40  ", "> 2 | D4 | 38"])
 
+    def test_block_of_code_becomes_code_inside_of_a_line(self) -> None:
+        ring, after = "bells ring --tone C4", "This rings `C4` now."
+        for text, shown in (
+            (f"```sh\n{ring}\n```\n\n{after}", f"`{ring}` {after}"),
+            (f"~~~\n{ring}\n~~~\n\n{after}", f"`{ring}` {after}"),
+            (f"Ring it once:\n````c++\n{ring}\n````\n{after}",
+             f"Ring it once: `{ring}` {after}"),
+            # Inside of a line already, so the first word is no language.
+            (f"Write ```{ring}``` to ring it.", f"Write `{ring}` to ring it."),
+            # Stars and code marks of the file.
+            ("```python\nring(*bells, **tones, **names)\n```",
+             "`ring(*bells, **tones, **names)`"),
+            (f"~~~sh\n{ring} --at `date`\n~~~", f"{ring} --at `date`"),
+            # The passage ends or begins inside of a block.
+            (f"```sh\n{ring}", ring),
+            (f"{ring}\n```\n\n{after}", f"{ring} {after}"),
+            (f"{ring}\n```\n\nNow ring it again:\n\n```sh\n{ring}\n```",
+             f"{ring} Now ring it again: `{ring}`"),
+            (f"{ring}\n```\n\nTone | Weight\nC4 | 40\nD4 | 38", f"{ring}  "),
+            (f"ring(tower)  # This is loud.\n```\n```\n{ring}\n```",
+             f"ring(tower) # This is loud. `{ring}`"),
+            (f"{ring}\n```\n\nNow ring it again:\n```sh",
+             f"{ring} Now ring it again:"),
+            # These tildes underline a title.
+            ("The bells\n~~~~~~~~~\nThey ring.\nThe tones\n~~~~~~~~~\nC4",
+             "The bells ~~~~~~~~~ They ring. The tones ~~~~~~~~~ C4"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_answer(text).split("\n")[1], f"> {shown}")
+
+    def test_marked_sentence_in_a_block_of_code(self) -> None:
+        text = ("```python\n# Ring the bell of the tower. It is quite loud.\n"
+                "ring(tower)\n```\n\nThis rings one of the bells.")
+        for said, shown in (
+            ("ring", "**`# Ring the bell of the tower.`** "
+             "`It is quite loud. ring(tower)` This rings one of the bells."),
+            ("loud", "`# Ring the bell of the tower.` "
+             "**`It is quite loud. ring(tower)`** "
+             "This rings one of the bells."),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(
+                    _answer(text, said=said).split("\n")[1], f"> {shown}")
+        # The rest of the block is not shown, so its first line is not code.
+        self.assertIn("\n> **Ring the bell of the tower.**\n", _answer(
+            "```python\n# Ring the bell of the tower.", said="tower"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,10 +116,32 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]{3,}")
 # Begins another line in a quotation. Without the two spaces, Markdown would
 # join the lines.
 _QUOTED_LINE: Final[str] = "  \n> "
+# Stand for the marks of the focus sentence while the signs of the file are
+# written in another way. Unicode keeps these two out of texts.
+_BEGIN: Final[str] = "\ufdd0"
+_END: Final[str] = "\ufdd1"
 # The sign of a heading of the file at the beginning of a quoted line, also in
 # front of the marked sentence.
 _HEADING: Final[re.Pattern[str]] = re.compile(
-    r"^((?:> )+(?:\*\*)?)#{1,6} ", re.M
+    rf"^((?:> )+{_BEGIN}?)#{{1,6}} ", re.M
+)
+# The line before or after a block of code. More tildes underline a title.
+_FENCE: Final[str] = r"(?<![`~])(?:`{3,}|~{3})(?![`~])"
+# A block of code of the file, in one line. A word that touches a fence stands
+# behind the first one, so the block does not end there.
+_BLOCK: Final[re.Pattern[str]] = re.compile(
+    rf"({_FENCE})(?! *{_FENCE})((?:(?!\1)[^`\n])+)\1(?![\w`~])"
+)
+# The language of a block, which touches its first fence.
+_LANGUAGE: Final[re.Pattern[str]] = re.compile(r"^[\w+#.-]+ ")
+# What is code in one piece: all of a block, or its part in the focus sentence
+# and the parts around this one.
+_CODE: Final[re.Pattern[str]] = re.compile(
+    rf"[^\s{_BEGIN}{_END}](?:[^{_BEGIN}{_END}]*[^\s{_BEGIN}{_END}])?"
+)
+# A fence without the other one of its block, which is not shown.
+_LONE_FENCE: Final[re.Pattern[str]] = re.compile(
+    rf" {_FENCE}[\w+#.-]*(?={_END}|$)|{_FENCE}(?:[\w+#.-]+(?= ))? ?"
 )
 
 
@@ -585,6 +607,8 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
 
     The lines of the file are joined here. The sign of a heading at the
     beginning would make a heading of the whole quotation, so it is left out.
+    A block of code would do the same, or exchange code and text behind it, so
+    it becomes code inside of the line.
 
     Parameters
     ----------
@@ -600,8 +624,34 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
 
     """
 
-    quoted = "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
-    return _HEADING.sub(r"\1", quoted)
+    quoted = "> " + _join(sentences, focus, _BEGIN, _END, _QUOTED_LINE)
+    quoted = _LONE_FENCE.sub("", _BLOCK.sub(_as_code, quoted))
+    quoted = _HEADING.sub(r"\1", quoted)
+    return quoted.replace(_BEGIN, "**").replace(_END, "**")
+
+
+def _as_code(block: re.Match[str]) -> str:
+    """Write a block of code as code inside of a line.
+
+    Parameters
+    ----------
+    block: re.Match[str]
+        The block with its fences.
+
+    Returns
+    -------
+    str
+        The code, without the name of its language. If the focus sentence is
+        a part of it, each part is code of its own, between the marks.
+
+    """
+
+    code = block[2]
+    # In a block, the last fence has a line of its own. Otherwise this was
+    # code inside of a line already, and names no language.
+    if code.endswith(" "):
+        code = _LANGUAGE.sub("", code)
+    return _CODE.sub(r"`\g<0>`", code.strip())
 
 
 def _join(
