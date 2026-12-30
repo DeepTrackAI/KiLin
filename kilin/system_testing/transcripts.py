@@ -5,14 +5,14 @@ reference recording on the left and its replay on the right. It is made for
 people, to read the answers and to see at a glance what another version of
 KíLín changed.
 
-Every turn has a table with both answers. Facts that agree are listed once;
-different intents, tools, models, finish reasons and cited sources get their
-own rows, and changed words in similar answers are marked. Under each turn, a
-collapsible *Details* table compares what can explain a difference:
-operations before the question, earlier turns in context, reused evidence,
-memory, routing, retrieval, coverage, source versions, tool results,
-thinking, generation settings, prompts and prompt size. The turn's status
-names the details that differ.
+Every turn has a table with both answers, and with the model's thoughts folded
+above them. Facts that agree are listed once; different intents, tools, models,
+finish reasons and cited sources get their own rows, and changed words in
+similar answers are marked. Under each turn, a collapsible *Details* table
+compares what can explain a difference: operations before the question, earlier
+turns in context, reused evidence, memory, routing, retrieval, coverage, source
+versions, tool results, thinking, generation settings, prompts and prompt size.
+The turn's status names the details that differ.
 
 Key Features
 ------------
@@ -88,6 +88,7 @@ import re
 import sys
 from typing import Final
 
+from kilin._model_completion import extract_thinking, strip_thinking
 from kilin._profile_file import read_profile
 from kilin.conversation_format import (
     read_conversation_json, validate_conversation_payload,
@@ -423,8 +424,8 @@ def _turn_details(turn: dict) -> dict:
     memory = parameters.get("memory_references") or []
     completion = parameters.get("completion") or {}
     evidence = turn["evidence"]
-    numbers = {int(number) for group in _CITATION.findall(turn["answer"])
-               for number in group.split(",")}
+    numbers = {int(number) for group in _CITATION.findall(
+        strip_thinking(turn["answer"])) for number in group.split(",")}
     cited = []
     for item in sorted(evidence, key=lambda e: (e["citation"], e["path"])):
         entry = (item["citation"], _location(item))
@@ -1815,6 +1816,45 @@ def _temperature_label(reference: dict, replay: dict) -> str:
     return f"T: {first} → {second}"
 
 
+def _answer_rows(reference: str, replay: str | None,
+                 missing: str) -> list[tuple[str, str, str]]:
+    """Show both answers, and the model's thoughts apart from them.
+
+    Parameters
+    ----------
+    reference: str
+        Saved answer of the reference, including any thoughts.
+    replay: str | None
+        The same of the replay, or None if it has no such turn.
+    missing: str
+        What stands in the place of the answer that the replay does not have.
+
+    Returns
+    -------
+    list[tuple[str, str, str]]
+        Label, reference cell and replay cell of each row: the folded
+        thoughts, if there are any, and the answer. A label ends in ``≠`` if
+        its two texts differ.
+
+    """
+
+    rows = []
+    both = replay is not None
+    first, second = extract_thinking(reference), extract_thinking(replay or "")
+    if first or second:
+        rows.append((
+            "Thoughts" + " ≠" * (both and first != second),
+            *(cell if cell == "—" else
+              f"<details><summary>Show</summary>{cell}</details>"
+              for cell in _marked_cells(first, second))))
+    first, second = strip_thinking(reference), strip_thinking(replay or "")
+    rows.append((
+        "Answer" + " ≠" * (both and first != second),
+        *(_marked_cells(first, second) if both
+          else (_cell(first), missing))))
+    return rows
+
+
 def _compare_turn(reference: dict, replay: dict | None, title: str,
                   replayed: bool, details: tuple[dict, dict],
                   findings: Sequence[str] = (), comments: str = "—",
@@ -1891,13 +1931,9 @@ def _compare_turn(reference: dict, replay: dict | None, title: str,
             reference["question"], replay["question"])))
     rows += [(f"{label} ≠", left[key] or "—", right[key] or "—")
              for key, label in _FACT_ROWS if label in differing]
-    if replay is None:
-        rows.append(("Answer", _cell(reference["answer"]),
-                     "*Not reached*" if replayed else "*No replay*"))
-    else:
-        mark = "" if status == "same" else " ≠"
-        rows.append((f"Answer{mark}", *_marked_cells(
-            reference["answer"], replay["answer"])))
+    rows += _answer_rows(
+        reference["answer"], None if replay is None else replay["answer"],
+        "*Not reached*" if replayed else "*No replay*")
     rows.append(("User comments", comments, "—"))
     lines += ["| | Reference | Replay |", "| --- | --- | --- |"]
     lines += [f"| **{label}** | {one} | {two} |"
@@ -2099,7 +2135,8 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
             sections += [f"### Replay turn {number}", "",
                          _quote(turn["question"]), "",
                          "| | Replay |", "| --- | --- |",
-                         f"| **Answer** | {_cell(turn['answer'])} |", ""]
+                         *(f"| **{label}** | {cell} |" for label, cell, _
+                           in _answer_rows(turn["answer"], None, "")), ""]
     after = [(label, text) for label, text in zip(
         ("Reference", "Replay"), info.after) if text]
     if after:

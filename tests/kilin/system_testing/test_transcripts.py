@@ -197,6 +197,25 @@ class TestSideBySide(TranscriptRepository):
                       "> More 4?\n\n| | Replay |", text)
         self.assertIn(", 1 only in the replay", text)
 
+    def test_thoughts_stand_apart_from_the_answer(self):
+        thoughts = "<think>\nA or B? See [2].\n</think>\n\n"
+        self.add_replay(
+            replace(self.cited_turn(), answer=f"{thoughts}Method A [1]."),
+            *(turn(n, f"More {n}?", f"{thoughts}Yes.") for n in range(1, 5)))
+        text = render_transcript(self.original, None, self.replay)
+        folded = ("<details><summary>Show</summary>A or B? See [2]."
+                  "</details>")
+        self.assertIn("**⚠️ Different answer**", text)
+        self.assertIn(f"| **Thoughts ≠** | — | {folded} |\n"
+                      "| **Answer** | Method A [1]. | Method A [1]. |", text)
+        # The thoughts cite nothing.
+        self.assertIn("Cited sources: [1] `paper.pdf`, lines 3–9; "
+                      "*+1 not cited*", text)
+        self.assertIn("> More 4?\n\n| | Replay |\n| --- | --- |\n"
+                      f"| **Thoughts** | {folded} |\n"
+                      "| **Answer** | Yes. |", text)
+        self.assertNotIn("think&gt;", text)
+
     def test_unreadable_replay_is_reported(self):
         self.add_replay()
         path = next((self.replay / "logs" / "traces").glob("conv*.json"))
@@ -885,6 +904,40 @@ class TestText(unittest.TestCase):
         # Tags that an answer writes are text.
         self.assertEqual(cell("<pre>\nx\n</pre>"),
                          "&lt;pre&gt;<br>x<br>&lt;/pre&gt;")
+
+    def test_thoughts_are_folded_above_the_answer(self):
+        def folded(text):
+            return f"<details><summary>Show</summary>{text}</details>"
+
+        first = "<think>Boil it for three long minutes.</think>Green tea."
+        for reference, replay, expected in (
+            # Without a replay, and without thoughts.
+            (first, None, [
+                ("Thoughts", folded("Boil it for three long minutes."), "—"),
+                ("Answer", "Green tea.", "*No replay*")]),
+            ("Green tea.", None, [("Answer", "Green tea.", "*No replay*")]),
+            ("Green tea.", "Green tea.",
+             [("Answer", "Green tea.", "Green tea.")]),
+            # Only what differs is marked.
+            (first, first.replace("three", "four"), [
+                ("Thoughts ≠",
+                 folded("Boil it for <del>three</del> long minutes."),
+                 folded("Boil it for <ins>four</ins> long minutes.")),
+                ("Answer", "Green tea.", "Green tea.")]),
+            (first, first.replace("Green tea.", "Oolong."), [
+                ("Thoughts", *[folded("Boil it for three long minutes.")] * 2),
+                ("Answer ≠", "Green tea.", "Oolong.")]),
+            # A chat template can open the thoughts, and a tool has several.
+            ("Well.\n</think>\nTea.", "<think>1</think><think>2</think>Tea.", [
+                ("Thoughts ≠", folded("Well."), folded("1<br><br>2")),
+                ("Answer", "Tea.", "Tea.")]),
+            # Empty thoughts are none.
+            ("<think>\n</think>\n\nTea.", None,
+             [("Answer", "Tea.", "*No replay*")]),
+        ):
+            with self.subTest(reference=reference, replay=replay):
+                self.assertEqual(transcripts._answer_rows(
+                    reference, replay, "*No replay*"), expected)
 
     def test_quote_and_shorten(self):
         self.assertEqual(transcripts._quote("a\n\nb\n"), "> a\n>\n> b")
