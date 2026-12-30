@@ -658,6 +658,11 @@ Without it, the model could only guess what the file says.
 | several files | Their best passages are read. | The same, if one of them is not among the earlier passages. |
 | no file | Nothing is read. | The earlier passages are used again. |
 
+With the mode `reuse`, a message can name a file also by its kind: "Does the
+letter agree with play.md?", "What do the two bills say?". If the earlier
+passages are not from the letter or the bills, the project is searched too; see
+[Documents named by their kind](retrieval_pipeline.md#documents-named-by-their-kind).
+
 The wording tells whether a message asks for a file that it names;
 `named_files()` in `kilin/_document_resolution.py` reads it. "What is the
 funniest line in play.md?" does, and "Invent a storm, but ignore play.md" does

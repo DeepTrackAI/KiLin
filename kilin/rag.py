@@ -6362,9 +6362,10 @@ class RAGSession:
         _NamedFiles
             One file is read as a whole, several by their best passages. A
             question about a file that is not among the earlier passages is
-            searched like any other one. The mode stays if there is no such
-            file, if none has a role that the intent reads, and for small
-            talk: "Thanks for the summary of A!"
+            searched like any other one, also if it names this file by its
+            kind, beside another one: "Does the letter agree with A?". The
+            mode stays if there is no such file, if none has a role that the
+            intent reads, and for small talk: "Thanks for the summary of A!"
 
         """
 
@@ -6376,10 +6377,12 @@ class RAGSession:
             return _NamedFiles(mode)
         # Only after an answer from documents, "Smith" and "the 2017 paper"
         # mean one, too. A text to edit can have such references itself.
+        cards, documents = {}, ()
+        if reuses:
+            view = self.source_view()
+            cards, documents = self._card_metadata(view=view), view.targets
         found = named_files(
-            question, tuple(self._source_files()),
-            cards=(self._card_metadata(view=self.source_view())
-                   if reuses else None),
+            question, tuple(self._source_files()), cards=cards,
             authors=reuses and not intent.prefer_source_code,
             others=reuses,
         )
@@ -6387,6 +6390,15 @@ class RAGSession:
         there = {item.path for number in reused
                  for item in self.turns[number - 1].evidence}
         if there.issuperset(every):
+            if reuses and not intent.prefer_source_code:
+                # "Does the letter agree with A?", after an answer from A.
+                wanted = with_documents_by_kind(
+                    DocumentResolution("restricted", every), question,
+                    tuple(self._source_files()), cards=cards,
+                    documents=documents)
+                if (wanted.status == "preferred"
+                        or not there.issuperset(wanted.paths)):
+                    mode = RETRIEVAL_MODE_SEARCH
             return _NamedFiles(mode)
         notice = ""
         if intent.target_roles:
