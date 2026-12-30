@@ -281,6 +281,10 @@ _UNMARKED: Final[re.Pattern[str]] = re.compile(r"\s?\[[\d,–\- ]+\]")
 _NUMBERED: Final[re.Pattern[str]] = re.compile(
     r"\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]"
 )
+# A full stop behind a part of a reference that has its own end: "fail?.".
+_SECOND_STOP: Final[re.Pattern[str]] = re.compile(
+    r"((?<!\.)[.?!]|\.{3}|…)\.(?=\s|$)"
+)
 # Missing works that the quick version looks up online.
 _QUICK_LOOKUPS: Final[int] = 5
 # A word broken across lines by extraction ("eConnec- tome").
@@ -979,7 +983,7 @@ def report_markdown(report: ReferenceReport) -> str:
     lines += [f"## {_WORDS.EVERY_REFERENCE}", ""]
     for entry, match in zip(report.entries, report.matches):
         number = "" if entry.printed else f" ({_WORDS.INFERRED})"
-        lines += [f"### {entry.number}.{number} {_escape(entry.text)}", ""]
+        lines += [f"### {entry.number}.{number} {_printed(entry)}", ""]
         link = report.links.get(entry.number)
         if link is not None:
             lines.append(f"**{_WORDS.LINK}:** {_link_markdown(link)}")
@@ -2056,7 +2060,7 @@ def _listed(
     shown = items if limit is None else items[:limit]
     lines = []
     for entry, match in shown:
-        line = f"- **{entry.number}.** {_escape(entry.text)}"
+        line = f"- **{entry.number}.** {_printed(entry)}"
         if status == MATCH_FOUND and match.path is not None:
             line += f" → `{match.path.as_posix()}`"
         elif status == MATCH_PROBABLE and match.path is not None:
@@ -2068,6 +2072,27 @@ def _listed(
         more = _WORDS.MORE.format(number=len(items) - len(shown))
         lines.append(f"- {more}")
     return lines
+
+
+def _printed(entry: ReferenceEntry) -> str:
+    """Return a reference as the answer and the report show it.
+
+    Parameters
+    ----------
+    entry: ReferenceEntry
+        The reference. Its text can have a full stop behind each part, by
+        which the title is found again for a link.
+
+    Returns
+    -------
+    str
+        The text, without the full stop behind a title that ends with "?",
+        "!" or a full stop of its own, and without numbers that can be read
+        as links to evidence (``_escape``).
+
+    """
+
+    return _escape(_SECOND_STOP.sub(r"\1", entry.text))
 
 
 def _problems(report: ReferenceReport) -> list[str]:
