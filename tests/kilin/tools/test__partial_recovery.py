@@ -273,22 +273,57 @@ class TestIndependentRecovery(unittest.TestCase):
             self.assertIn("partial list", result.answer)
             self.assertNotIn("UNSAFE", text)
 
-    def test_fact_reading_omits_failed_document_not_negative_notes(self):
-        context = _context([_failure(), "Observation [2]", "NOTHING"])
-        failures = []
-        material = fact_tool._notes(
-            "Task", [(Path("failed.md"), [[0]]), (Path("valid.md"), [[1]]),
-                     (Path("empty.md"), [[2]])],
-            ["one", "two", "three"], context,
-            whole=True, failures=failures,
-        )
-        self.assertEqual(material,
-                         [("valid.md", ["- Observation [2]"]),
-                          ("empty.md", [])])
-        self.assertEqual(failures[0]["passage_numbers"], [1])
-        prompt = fact_tool.fact_prompt("Task", material, None)[1]
-        self.assertNotIn("failed.md", prompt)
-        self.assertIn("empty.md:\nNOTHING FOUND", prompt)
+    def test_fact_reading_tells_a_failed_document_from_an_empty_one(self):
+        context = _context([_failure(), "- colour: red [2]", "NOTHING"])
+        context.chunks = [chunk(name, "One sentence.", path=f"{name}.md")
+                          for name in ("failed", "valid", "empty")]
+        context.retrieval_count = 5
+        context.rank = Mock(return_value=[])
+        context.write = Mock(return_value="It is red [2].")
+        bind_sources(context)
+        with (
+            patch.object(fact_tool, "term_hits", return_value=((), ())),
+            patch.object(fact_tool, "confirm_plan",
+                         return_value=("continue", False)),
+        ):
+            result = fact_tool.run(
+                fact_tool.FactSettings(),
+                ToolRequest("Which colour?", "Which colour?"), context,
+            )
+        prompt = context.write.call_args.args[1]
+        self.assertIn("valid.md:\n- colour: red [2]\n\nNothing was found in "
+                      "empty.md.\n\nNot read: failed.md.\n\n", prompt)
+        self.assertIn("Not every passage of failed.md was read.", prompt)
+        self.assertNotIn("UNSAFE", prompt)
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertEqual(result.summary["passages_read"], 2)
+        self.assertIn("Incomplete items", result.answer)
+        self.assertIn("failed.md", result.answer)
+        self.assertEqual([e["citation"] for e in result.evidence], [2])
+
+    def test_a_failed_part_keeps_a_document_from_being_complete(self):
+        context = _context(["NOTHING", _failure(), "- colour: red [3]"])
+        context.chunks = [
+            chunk(name, "One sentence. " * 400, path="long.md")
+            for name in ("first", "second")
+        ] + [chunk("third", "One sentence.", path="short.md")]
+        context.retrieval_count = 5
+        context.rank = Mock(return_value=[])
+        context.write = Mock(return_value="It is red [3].")
+        bind_sources(context)
+        with (
+            patch.object(fact_tool, "term_hits", return_value=((), ())),
+            patch.object(fact_tool, "confirm_plan",
+                         return_value=("continue", False)),
+        ):
+            result = fact_tool.run(
+                fact_tool.FactSettings(part_tokens=1000),
+                ToolRequest("Which colour?", "Which colour?"), context,
+            )
+        prompt = context.write.call_args.args[1]
+        self.assertIn("Nothing was found in long.md.", prompt)
+        self.assertIn("Not every passage of long.md was read.", prompt)
+        self.assertEqual(result.summary["record"]["read_completely"], 1)
 
     def test_batch_review_keeps_good_notes_and_marks_failed_part(self):
         pieces = [chunk("1", "First observation."),

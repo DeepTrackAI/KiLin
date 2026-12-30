@@ -104,6 +104,20 @@ class TestQuickAnswer(unittest.TestCase):
         self.assertEqual(plan.quick_label, "Quick answer")
         self.assertIn("No passage mentions", plan.quick_note)
 
+    def test_files_with_the_same_name(self) -> None:
+        """Give the ranked passages of both to the answer."""
+
+        context = _quick_context([
+            chunk("a", "The bell is of bronze.", path="old/bells.md"),
+            chunk("b", "The bell is of steel.", path="new/bells.md"),
+        ], [])
+        question = "Which metal is the bell made of?"
+        tool.run(tool.FactSettings(), ToolRequest(question, question),
+                 context)
+        self.assertIn("bells.md:\n[1] The bell is of bronze.\n\n"
+                      "bells.md:\n[2] The bell is of steel.\n\n",
+                      context.write.call_args.args[1])
+
     def test_quick_answer_from_a_note_that_cites_the_page(self) -> None:
         """Answer from the only note, which cites page 3 for passage 2."""
 

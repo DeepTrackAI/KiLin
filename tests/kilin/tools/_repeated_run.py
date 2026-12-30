@@ -138,7 +138,8 @@ def _reply(prompt: str, digest: bytes) -> str:
     if "ORIGINAL: <the shortest" in prompt:
         return ("ORIGINAL: was tracked\nSUGGESTION: were tracked\n"
                 f"REASON: {fact}" if "was tracked" in prompt else "NONE")
-    if "Write bullet notes with every fact" in prompt:
+    if re.search(r"Write bullet notes with every fact|Write one line for each "
+                 r"finding", prompt):
         return "\n".join(f"- {fact} [{n}]" for n in passages) or "NOTHING"
     if "NOTE 1: <facts" in prompt:
         count = len(set(re.findall(r"NOTE (\d+): <facts", prompt)))

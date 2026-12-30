@@ -273,6 +273,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/tools/filter_results/languages/en.py`](../kilin/tools/filter_results/languages/en.py) | Write the answer about earlier items in English. | [Per-tool README](../kilin/tools/filter_results/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/find_fact/__init__.py`](../kilin/tools/find_fact/__init__.py) | Expose the registered ``find_fact`` tool. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_fact/_configuration.py`](../kilin/tools/find_fact/_configuration.py) | Validate the defaults owned by the find_fact tool. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
+| [`kilin/tools/find_fact/_record.py`](../kilin/tools/find_fact/_record.py) | Keep what each document states, while it is read in parts. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_fact/tool.py`](../kilin/tools/find_fact/tool.py) | Find a fact, or a complete list, in one paper or in every paper. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Tool tests](../tests/kilin/tools/) |
 | [`kilin/tools/find_fact/languages/__init__.py`](../kilin/tools/find_fact/languages/__init__.py) | Give the search for facts its words in the chosen language. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
 | [`kilin/tools/find_fact/languages/en.py`](../kilin/tools/find_fact/languages/en.py) | Tell in English what an answer about facts comes from. | [Per-tool README](../kilin/tools/find_fact/README.md) | [Language tests](../tests/kilin/languages/test__languages.py) |
@@ -407,7 +408,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Languages | 20 |
 | Model management | 21 |
 | Paper formats | 4 |
-| Per-tool README | 88 |
+| Per-tool README | 89 |
 | Plugin API | 9 |
 | Project workspaces | 8 |
 | Project-type schema | 1 |
@@ -422,7 +423,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 370.**
+**Total production Python modules: 371.**
 
 ## Non-Python resources and UI assets
 

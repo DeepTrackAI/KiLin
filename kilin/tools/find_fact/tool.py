@@ -5,16 +5,17 @@ use?", or "give a full list of the datasets in that paper" asks for a fact
 or a complete list: a number, a setting, or the named models, datasets,
 tools, or other things a paper includes. Search ranks a few passages, and
 the ones that state the fact may not be among them, so this tool reads
-every passage of the paper, or of every paper, in parts and takes notes
-with passage numbers. The answer is written from the notes, per paper.
+every passage of the paper, or of every paper, in parts. The model notes the
+facts in a part, with passage numbers, and a record of each paper keeps them
+(``_record``). The answer is written from the records.
 
 The scope is the paper the question names or points at ("that paper"),
 otherwise every indexed file; so it is if the question names a paper but
 needs others too ("which papers have more samples than A?"). Then the named
 one is read first. Reading everything takes time, so by default the user
 always chooses first: read everything, a quick answer, or cancel.
-When the question names exact terms, the quick answer takes notes on only
-the passages that mention them, and of more than ``quick_passages`` on the
+When the question names exact terms, the quick answer reads only the
+passages that mention them, and of more than ``quick_passages`` the
 best-ranked ones; otherwise, or when no passage mentions them, it answers
 from the best-ranked passages directly. Before that answer, the answering
 model checks whether those passages answer the question; if not, the
@@ -33,9 +34,10 @@ the quick answer also reads the passages ranked closest to the others, up to
 one page of results.
 
 Parts beyond ``max_model_calls`` are not read, and the answer says so. A
-part whose notes stay incomplete is left out: the prompt says that parts are
-missing, and the answer names them. Only the cited passages are kept as
-evidence, because a whole project has thousands of passages.
+part whose notes stay incomplete is left out, and the answer names it. Only
+of a document that was read completely may the answer say that it does not
+state something. Only the cited passages are kept as evidence, because a
+whole project has thousands of passages.
 
 Key Features
 ------------
@@ -50,10 +52,10 @@ Key Features
     A quick answer from ranked passages reads further down the ranking
     when the answering model says the passages found do not answer.
 
-- **Notes per file**
+- **A record for each file**
 
-    Each file is read in parts with the shared document-notes service;
-    the answer is written from the notes, one document at a time.
+    Each file is read in parts with the shared document-notes service, and
+    its record keeps what they state; the answer is written from the records.
 
 - **Checked citations**
 
@@ -77,9 +79,10 @@ Module Structure
 
     Declare the relations that the settings follow.
 
-- ``fact_prompt``
+- ``fact_prompt`` and ``ranked_prompt``
 
-    Prompts that answer a fact question from notes or passages.
+    Prompts that answer a question from what was found in the documents, or
+    from ranked passages.
 
 - ``run``
 
@@ -103,7 +106,7 @@ KíLín supplies the required tool context and conversation state.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from itertools import chain, zip_longest
 from pathlib import Path
@@ -129,6 +132,7 @@ from kilin.tools._shared.citations import (
 from kilin.tools._shared.document_notes import (
     plan_parts,
     quote_citations,
+    source_coordinates,
     take_notes,
 )
 from kilin.tools._shared.enough_evidence import rank_until_answered
@@ -142,17 +146,28 @@ from kilin.tools._shared.term_filter import (
 )
 from kilin.tools._shared.terms import either
 from . import _configuration as _config
+from ._record import (
+    DocumentRecord, coverage_rule, findings_prompt, record_summary,
+    record_text,
+)
 from .languages import MESSAGES as _WORDS
 
 __all__ = [
     "FactSettings",
     "fact_prompt",
     "parse_settings",
+    "ranked_prompt",
     "run",
     "source_policies",
 ]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
+# "The answer for each document" must not list a supplement like a paper.
+_LINKED: Final[str] = (
+    '\nA file marked "linked to" belongs to the documents named there: put '
+    "its facts in\nthe answers for those documents, not in an answer of its "
+    "own, and name the file\nthat states each fact."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,28 +299,27 @@ def source_policies(settings: FactSettings) -> tuple[SourcePolicy, ...]:
 
 def fact_prompt(
     question: str,
-    notes: Sequence[tuple[str, list[str]]],
+    found: str,
+    coverage: str,
     guidance: str | None,
     *,
-    quick: bool = False,
     linked: bool = False,
 ) -> tuple[str, str]:
-    """Return the prompts that answer a fact question from notes.
+    """Return the prompts that answer a question from what was found.
 
     Parameters
     ----------
     question: str
         The user's question.
-    notes: Sequence[tuple[str, list[str]]]
-        Per file: its name and its note lines (or, for a quick answer, its
-        numbered passages).
+    found: str
+        What each document states, from ``record_text``.
+    coverage: str
+        What may be said about something that was not found, from
+        ``coverage_rule``.
     guidance: str | None
         Answer guidance, such as a length target.
-    quick: bool, optional
-        True when the material is ranked passages, not notes from reading
-        everything. Defaults to ``False``.
     linked: bool, optional
-        True when the material has files that are read because they are
+        True when some of it is from files that are read because they are
         linked to a document. Defaults to ``False``.
 
     Returns
@@ -315,29 +329,69 @@ def fact_prompt(
 
     """
 
-    material = "passages" if quick else "notes"
-    # "The answer for each document" must not list a supplement like a paper.
-    together = (
-        '\nA file marked "linked to" belongs to the documents named there: '
-        "put its facts in\nthe answers for those documents, not in an answer "
-        "of its own, and name the file\nthat states each fact."
-    ) if linked else ""
     system = (
-        f"You answer a factual question for KíLín from {material} about "
+        "You answer a factual question for KíLín from what was found in "
+        "documents. Use only this, cite only passage numbers actually "
+        "supplied, and never guess a number or name that is not there. "
+        "Citation numbers are not page or cell numbers; use only explicit "
+        "source coordinates."
+    )
+    user = f"""What was found:
+
+{found}
+
+Answer only what the question asks, directly. The same fact can stand in
+several lines: state it once and group the citation numbers of every passage
+that supports it, separated by commas. If no line ends with a passage number,
+give no passage numbers. Leave out details the question does not ask for. When
+it asks for a list, include every distinct item once. With several documents,
+give the answer for each in which something was found. Name the others, in one
+sentence, only if the question asks about each document.
+{coverage}{_LINKED if linked else ""}
+Follow any length or format the question asks for.\
+{f" {guidance}" if guidance else ""}
+
+Question: {question}"""
+    return system, user
+
+
+def ranked_prompt(
+    question: str, passages: str, guidance: str | None, *,
+    linked: bool = False,
+) -> tuple[str, str]:
+    """Return the prompts that answer a question from ranked passages.
+
+    Parameters
+    ----------
+    question: str
+        The user's question.
+    passages: str
+        The numbered passages, by document.
+    guidance: str | None
+        Answer guidance, such as a length target.
+    linked: bool, optional
+        True when some of them are from files that are linked to a document.
+        Defaults to ``False``.
+
+    Returns
+    -------
+    tuple[str, str]
+        System prompt and user prompt.
+
+    """
+
+    system = (
+        "You answer a factual question for KíLín from passages about "
         "documents. Use only them, cite only passage numbers actually "
         "supplied, and never guess a number or name they do not state. "
         "Citation numbers are not page or cell numbers; use only explicit "
         "source coordinates."
     )
-    blocks = "\n\n".join(
-        f"{name}:\n" + ("\n".join(lines) if lines else "NOTHING FOUND")
-        for name, lines in notes
-    )
-    user = f"""{material.capitalize()} by document:
+    user = f"""Passages by document:
 
-{blocks}
+{passages}
 
-Answer only what the question asks, directly. The {material} often repeat
+Answer only what the question asks, directly. The passages often repeat
 the same fact from different parts of a document: state each fact once and
 group the citation numbers of every supporting passage together, separated
 by commas. If there are no cited notes or numbered passages, give no passage
@@ -345,7 +399,7 @@ numbers. Leave out details the question does not ask for. When it asks for a
 list, include every distinct item once. With several documents, give the answer
 for each
 document, and say plainly when the examined material does not state it.\
-{together}
+{_LINKED if linked else ""}
 Follow any length or format the question asks for.\
 {f" {guidance}" if guidance else ""}
 
@@ -448,7 +502,10 @@ def run(
             for path, parts in passages.parts
         ], whole=True)
     failures = reading.failures
-    if failures and not any(lines for _, lines in reading.material):
+    if reading.documents:
+        summary["record"] = record_summary(reading.documents)
+    if failures and not any(
+            document.findings for document in reading.documents):
         return partial_result(
             ToolResult(
                 _TEXTS.NO_USABLE_NOTES, (), summary,
@@ -461,11 +518,9 @@ def run(
         evidence_count=reading.read,
     )
 
-    answer, citable = _write(
-        request, context, passages, reading, unavailable,
-    )
+    answer = _write(request, context, passages, reading, unavailable)
     sources.validate()
-    answer, worded = link_worded_citations(answer, citable)
+    answer, worded = link_worded_citations(answer, reading.citable)
     numbers = {index: number for number, index in reading.numbering.items()}
     answer, quotes = quote_citations(
         answer,
@@ -847,24 +902,31 @@ class _Reading:
 
     Attributes
     ----------
-    material: list[tuple[str, list[str]]]
-        Per file, its name and its notes, or its numbered passages.
+    material: str
+        What was found, or the numbered passages, by document.
+    names: frozenset[str]
+        The documents that something in the material is from.
+    citable: frozenset[int]
+        The numbers in the material.
     numbering: dict[int, int]
         Citation numbers with the positions of their passages.
     given: list[int]
         Positions of the passages that were read.
+    documents: list[DocumentRecord]
+        What each document states; empty if the material is the passages
+        themselves.
     failures: list[dict[str, object]]
         Parts that could not be read.
-    notes: bool
-        True for notes; False for the passages themselves.
 
     """
 
-    material: list[tuple[str, list[str]]]
+    material: str
+    names: frozenset[str]
+    citable: frozenset[int]
     numbering: dict[int, int]
     given: list[int]
+    documents: list[DocumentRecord]
     failures: list[dict[str, object]]
-    notes: bool
 
     @property
     def read(self) -> int:
@@ -884,9 +946,9 @@ class _Reading:
 
 def _read_parts(
     question: str, context: ToolContext, passages: _Passages,
-    parts: list[tuple[Path, list[list[int]]]], *, whole: bool,
+    parts: list[tuple[Path, list[list[int]]]], whole: bool,
 ) -> _Reading:
-    """Take notes from parts of the files.
+    """Read some passages with the model, and keep what they state.
 
     Parameters
     ----------
@@ -904,19 +966,24 @@ def _read_parts(
     Returns
     -------
     _Reading
-        The notes, which cite the shared numbering.
+        The records of the documents, which cite the shared numbering.
 
     """
 
     failures: list[dict[str, object]] = []
-    material = _notes(
-        question, parts, passages.texts, context, whole=whole,
-        failures=failures, passages=passages.chunks, names=passages.names,
-    )
+    documents = _records(
+        question, context, passages, parts, whole=whole, failures=failures)
+    findings = [finding for document in documents
+                for finding in document.findings]
     return _Reading(
-        material, {index + 1: index for index in range(len(passages.chunks))},
+        record_text(documents, lambda numbers: source_coordinates(
+            numbers, passages.chunks)),
+        frozenset(document.name for document in documents
+                  if document.findings),
+        frozenset().union(*(finding.cited for finding in findings)),
+        {index + 1: index for index in range(len(passages.chunks))},
         sorted(index for _, own in parts for part in own for index in part),
-        failures, notes=True,
+        documents, failures,
     )
 
 
@@ -924,7 +991,7 @@ def _read_ranked(
     settings: FactSettings, request: ToolRequest, context: ToolContext,
     passages: _Passages, ranking: list[int],
 ) -> tuple[_Reading, int]:
-    """Give the best-ranked passages to the answer, without notes.
+    """Give the best-ranked passages to the answer, without reading them first.
 
     The fact may rank just below the first page: when the answering model
     says that the passages found do not answer, the next page is added.
@@ -961,23 +1028,25 @@ def _read_ranked(
         max_characters=settings.max_check_characters,
     )
     numbering = dict(enumerate(sorted(ranked), start=1))
-    material = []
-    for path in passages.files:
-        lines = [
-            f"[{number}] {_located_text(passages.chunks[index]).strip()}"
-            for number, index in numbering.items()
-            if passages.chunks[index].path == path
-        ]
-        if lines:
-            material.append((passages.names[path], lines))
-    return _Reading(material, numbering, sorted(ranked), [],
-                    notes=False), searches
+    by_file: dict[Path, list[str]] = {path: [] for path in passages.files}
+    for number, index in numbering.items():
+        chunk = passages.chunks[index]
+        by_file[chunk.path].append(
+            f"[{number}] {_located_text(chunk).strip()}")
+    # Files in two folders can have the same name.
+    shown = [(passages.names[path], lines)
+             for path, lines in by_file.items() if lines]
+    return _Reading(
+        "\n\n".join("\n".join((f"{name}:", *lines)) for name, lines in shown),
+        frozenset(name for name, _ in shown), frozenset(numbering), numbering,
+        sorted(ranked), [], [],
+    ), searches
 
 
 def _write(
     request: ToolRequest, context: ToolContext, passages: _Passages,
     reading: _Reading, unavailable: Sequence[Path],
-) -> tuple[str, Collection[int]]:
+) -> str:
     """Write the answer from what was read.
 
     Parameters
@@ -989,111 +1058,97 @@ def _write(
     passages: _Passages
         The passages to search.
     reading: _Reading
-        The notes or passages.
+        What was found, or the passages.
     unavailable: Sequence[pathlib.Path]
         Selected files without text.
 
     Returns
     -------
-    tuple[str, Collection[int]]
-        The streamed answer, and the numbers that it could cite.
+    str
+        The streamed answer.
 
     """
 
-    system, prompt = fact_prompt(
-        request.question,
-        reading.material,
-        request.guidance,
-        quick=not reading.notes,
-        linked=any(
-            name == passages.names[path]
-            for name, _ in reading.material for path in passages.linked
-        ),
-    )
-    if reading.failures:
-        prompt += (
-            "\n\nSome reading parts failed. Answer only from the supplied "
-            "notes; do not infer absence from missing notes."
+    documents = reading.documents
+    linked = any(passages.names[path] in reading.names
+                 for path in passages.linked)
+    if documents:
+        system, prompt = fact_prompt(
+            request.question, reading.material, coverage_rule(documents),
+            request.guidance, linked=linked,
+        )
+    else:
+        system, prompt = ranked_prompt(
+            request.question, reading.material, request.guidance,
+            linked=linked,
         )
     if unavailable:
         prompt += ("\n\nSome selected files have no indexed text. "
                    "Do not infer facts or absence from those files.")
-    # Final notes may omit even successfully read passages. In the ranked
-    # quick path, raw numbered passages rather than notes are supplied.
-    citable: Collection[int] = set(reading.numbering)
-    if reading.notes:
-        citable = inspect_citations(
-            "\n".join(line for _, lines in reading.material
-                      for line in lines),
-            len(reading.numbering),
-        ).valid
-    given = set(reading.given)
     paths = {passages.chunks[reading.numbering[number]].path
-             for number in citable if reading.numbering[number] in given}
-    answer = context.write(context.instruct(
-        system, source_count=len(paths), incomplete_coverage=True,
+             for number in reading.citable}
+    # A record tells what may be called absent. The general instruction for
+    # incomplete reading never lets a document "not state" something.
+    complete = bool(documents) and not unavailable and all(
+        document.complete for document in documents)
+    return context.write(context.instruct(
+        system, source_count=len(paths), incomplete_coverage=not complete,
     ), prompt, None)
-    return answer, citable
 
 
-def _notes(
-    question: str,
+def _records(
+    question: str, context: ToolContext, passages: _Passages,
     parts_by_file: Sequence[tuple[Path, list[list[int]]]],
-    texts: Sequence[str],
-    context: ToolContext,
-    *,
-    whole: bool,
-    failures: list[dict[str, object]] | None = None,
-    passages: Sequence[Chunk] | None = None,
-    names: Mapping[Path, str] | None = None,
-) -> list[tuple[str, list[str]]]:
-    """Take notes on each file's parts.
+    *, whole: bool, failures: list[dict[str, object]],
+) -> list[DocumentRecord]:
+    """Read the parts of each file and keep a record of what it states.
 
     Parameters
     ----------
     question: str
         The question.
-    parts_by_file: Sequence[tuple[Path, list[list[int]]]]
-        Per file, the passage positions of its parts. A file without parts
-        is left out.
-    texts: Sequence[str]
-        Texts of all passages.
     context: ToolContext
         KíLín's services.
+    passages: _Passages
+        The passages to search.
+    parts_by_file: Sequence[tuple[pathlib.Path, list[list[int]]]]
+        Per file, the passage positions of its parts.
     whole: bool
-        Whether every passage is read. For a quick answer it is False, and
-        the progress messages say so.
-    failures: list[dict[str, object]] | None, optional
-        Gets the failed parts, so that the others are still read. With
-        ``None``, the default, a failed part raises.
-    passages: Sequence[Chunk] | None, optional
-        The passages with their places in the files. Defaults to ``None``.
-    names: Mapping[Path, str] | None, optional
-        How the answer prompt names each file. Defaults to the file name.
+        Whether these are all passages, up to the limit of model calls. For a
+        quick answer it is False: the progress messages say so, and files
+        without parts are left out.
+    failures: list[dict[str, object]]
+        Gets the failed parts, so that the others are still read.
 
     Returns
     -------
-    list[tuple[str, list[str]]]
-        Per file, its name and its note lines.
+    list[DocumentRecord]
+        One for each file, also if none of its parts could be read.
 
     """
 
-    material: list[tuple[str, list[str]]] = []
+    sizes = {path: sum(map(len, parts)) for path, parts in passages.parts}
+    documents = []
     for path, parts in parts_by_file:
-        if not parts:
+        if not parts and not whole:
             continue
-
         notes = take_notes(
-            question, path.name, texts, parts, context,
+            question, path.name, passages.texts, parts, context,
             what="paper" if path.suffix.lower() == ".pdf" else "file",
-            whole=whole, failures=failures, passages=passages,
+            whole=whole, failures=failures, passages=passages.chunks,
+            prompts=findings_prompt, placed=False,
         )
-        if notes:
-            material.append(
-                ((names or {}).get(path, path.name),
-                 [line for _, lines in notes for line in lines])
-            )
-    return material
+        document = DocumentRecord(
+            passages.names[path], passages=sizes[path],
+            read=sum(len(parts[number - 1]) for number, _ in notes),
+        )
+        for number, lines in notes:
+            document.add(lines, {
+                index + 1: passages.texts[index]
+                for index in parts[number - 1]
+            })
+        documents.append(document)
+    return documents
 
 
 def _take_turns(

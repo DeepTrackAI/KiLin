@@ -282,7 +282,7 @@ their deterministic composition order:
 | `evidence_available` | At least one physical source provides citable material to this call. |
 | `evidence_unavailable` | No physical source provides citable material to this call. |
 | `multiple_sources` | More than one distinct physical source provides citable material (not passages, logical groups or past turns). |
-| `incomplete_coverage` | Original-document coverage is incomplete or cannot be established; indexed text alone cannot establish complete extraction. |
+| `incomplete_coverage` | Original-document coverage is incomplete or cannot be established; indexed text alone cannot establish complete extraction. Only `find_fact` leaves it out after it has read every passage of every file. |
 
 Each value is `true` (use KíLín's default text), `false` (disable the
 condition), or nonblank text (replace the default). An omitted intent
