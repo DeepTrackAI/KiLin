@@ -456,8 +456,10 @@ class ToolContext:
         internal MODEL_CALLS policy. Preserves thinking in the returned
         answer and streams the complete reply to the user; a tool using it
         returns ``streamed=True``. Completion is validated before the reply
-        can become a successful tool result. ``None`` inherits the user
-        limit; a smaller cap applies only without thinking.
+        can become a successful tool result. A reply that repeats itself
+        ends before the repetition, with a notice, and KíLín marks the
+        result as partial. ``None`` inherits the user limit; a smaller cap
+        applies only without thinking.
     model_id: str
         The answering model's ID, for plans and summaries.
     progress: Callable[..., None]

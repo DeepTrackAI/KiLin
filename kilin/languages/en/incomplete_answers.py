@@ -44,7 +44,7 @@ __all__ = [
     "NO_WORDS", "ONLY_DOCUMENT", "OTHER_NUMBER", "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
     "READING_COVERAGE", "READING_FAILED", "READING_PART", "READ_FILES",
-    "READ_THEM", "REPEATED",
+    "READ_THEM", "REPEATED", "REPEATED_FROM_HERE",
     "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
     "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
     "THINKING_KEPT", "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT",
@@ -229,6 +229,11 @@ TOO_LONG: Final[str] = (
     "The model reached its output-token limit before finishing."
 )
 STILL_THINKING: Final[str] = "The model did not finish its thinking block."
+# Behind the part of an answer that stands before the repetition.
+REPEATED_FROM_HERE: Final[str] = (
+    "The model repeated itself from here on and was stopped, so this answer "
+    "may be incomplete."
+)
 NO_ANSWER: Final[str] = "The model returned no final answer text."
 NO_TEXT: Final[str] = "The model returned no text."
 NO_NUMBERS: Final[str] = "The model did not return valid item numbers or NONE."

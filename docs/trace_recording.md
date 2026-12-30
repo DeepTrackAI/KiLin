@@ -486,7 +486,8 @@ the outer `gui.question.request` span may then fail while the checkpoint and
 successful core turn remain authoritative. An answer the model could not
 finish (for example, it reached its token limit) is
 different: it emits `generation.incomplete` and, if its checkpoint succeeds,
-saves a turn with an answer explaining that no reliable result was produced
+saves a turn with an answer explaining that no reliable result was produced,
+or with the text [before a repetition](answering_pipeline.md#repetition-terminated-generation),
 and the details under its `completion` parameter. Rejected thinking, when
 present, is retained in the separate `incomplete_thinking` turn parameter;
 rejected final answer text is retained in `incomplete_answer`. Both are

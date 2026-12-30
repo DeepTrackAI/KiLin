@@ -1324,8 +1324,7 @@ def _question_completion(op: TimelineOperation, core: TraceEvent,
                  committed.sequence and event.metadata.get("turn_id") ==
                  core.metadata.get("turn_id") and
                  isinstance(completion, dict) and
-                 event.details == completion and
-                 completion.get("status") == "incomplete",
+                 event.details == completion,
                  "Generation failure differs from saved completion.")
 
 

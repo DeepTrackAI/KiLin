@@ -607,6 +607,14 @@ class TestGenerationDefaults(unittest.TestCase):
                                             "not kept incomplete"):
                     self._check(data, output, preview, 8, {
                         "status": "incomplete", "reason": "empty_answer"})
+                # What stands before a repetition is shown as an answer.
+                partial = {"status": "partial", "reason": saved}
+                if reason == "repetition":
+                    self._check(data, output, preview, 8, partial)
+                    continue
+                with self.assertRaisesRegex(RuntimeError,
+                                            "not kept incomplete"):
+                    self._check(data, output, preview, 8, partial)
 
 
 if __name__ == "__main__":

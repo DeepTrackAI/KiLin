@@ -824,7 +824,8 @@ phase, policy, window counts, density and availability. The distinct
 retains `last_result` but raises `IncompleteModelResponse` without committing
 its text to history. Direct `LLM.generate` returns the structured incomplete
 result. Model resources and configured settings remain unchanged. No retry,
-parameter adjustment, or extra model inference is triggered.
+parameter adjustment, or extra model inference is triggered. A chat shows
+[what stands before the repetition](answering_pipeline.md#repetition-terminated-generation).
 
 ## Related
 

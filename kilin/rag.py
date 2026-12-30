@@ -186,6 +186,7 @@ from kilin.languages import MESSAGES
 from kilin._model_completion import (
     GenerationCancelled,
     IncompleteModelResponse,
+    before_repetition,
     require_complete_reply,
     thinking_is_open,
 )
@@ -626,6 +627,32 @@ _CITATION_MIN_MATCH: Final[float] = require_default_number(
 )
 if _CITATION_MIN_MATCH > 1:
     raise ValueError("RAG.CITATION_MIN_MATCH cannot exceed 1.")
+
+
+# Behind the text of an answer in which the model has repeated itself.
+_REPETITION_NOTICE: Final[str] = f"*{_TEXTS.REPEATED_FROM_HERE}*"
+
+
+def _kept_text(error: IncompleteModelResponse) -> str:
+    """Return the part of a rejected reply that is an answer all the same.
+
+    Parameters
+    ----------
+    error: IncompleteModelResponse
+        Failed completion of a reply for the user.
+
+    Returns
+    -------
+    str
+        What stands before the repetition, if the model was stopped because
+        it repeated itself. Empty after any other failure, because nothing
+        tells what a text that was cut off would have gone on to say.
+
+    """
+
+    if error.reason != "repetition":
+        return ""
+    return before_repetition(error.raw_text)
 
 
 def _incomplete_answer(error: IncompleteModelResponse) -> str:
@@ -2718,7 +2745,7 @@ class RAGSession:
             )
 
             retrieval_started = perf_counter()
-            coverage_notice = ""
+            coverage_notice = repetition_notice = ""
             operation_view = None
             answer_groups: tuple[SourceGroupCoverage, ...] = ()
             stop_answer = (
@@ -3183,11 +3210,15 @@ class RAGSession:
                     self.chat_session.restore_history(committed_messages)
                     raise
                 except IncompleteModelResponse as error:
-                    effective["completion"] = error.to_dict()
+                    kept = _kept_text(error)
+                    completion = error.to_dict()
+                    if kept:
+                        completion["status"] = "partial"
+                    effective["completion"] = completion
                     # Keep rejected reasoning and draft answers available
                     # for inspection, not as evidence or model history.
                     thinking = extract_thinking(error.raw_text)
-                    if thinking:
+                    if thinking and not kept:
                         effective["incomplete_thinking"] = thinking
                     draft = strip_thinking(error.raw_text)
                     if draft:
@@ -3195,16 +3226,20 @@ class RAGSession:
                     trace.emit(
                         "generation.incomplete",
                         component="rag",
-                        data=error.to_dict(),
+                        data=completion,
                         turn_id=turn_id,
                     )
-                    answer = _incomplete_answer(error)
-                    evidence = ()
                     self.chat_session.restore_history(committed_messages)
-                    if token_callback is not None:
-                        if thinking_is_open(error.raw_text):
-                            stream_token("</think>\n\n")
-                        stream_token("\n\n" + answer)
+                    if kept:
+                        answer = kept
+                        repetition_notice = _REPETITION_NOTICE
+                    else:
+                        answer = _incomplete_answer(error)
+                        evidence = ()
+                        if token_callback is not None:
+                            if thinking_is_open(error.raw_text):
+                                stream_token("</think>\n\n")
+                            stream_token("\n\n" + answer)
 
                 # "length" marks an answer cut off by the token limit. Other
                 # values record nothing.
@@ -3258,7 +3293,7 @@ class RAGSession:
 
             # These notices are deterministic, not assertions made by the
             # model. Stream them after the model's answer when needed.
-            for notice in (coverage_notice, named.notice, (
+            for notice in (repetition_notice, coverage_notice, named.notice, (
                     confirmation.text if confirmation is not None
                     and confirmation is not told and confirmation.refused
                     else "")):
@@ -3293,7 +3328,7 @@ class RAGSession:
 
             if stop_answer is not None:
                 uses.pop("given", None)
-            elif "completion" not in effective:
+            elif repetition_notice or "completion" not in effective:
                 # Below the answer, the user's own words tell what comes
                 # from the user, whatever the model wrote.
                 uses["shown"] = list(concerning(
@@ -7691,6 +7726,8 @@ class RAGSession:
         tool = registered_tools()[use.name]
         model_policy = tool.model_calls
         model_calls: list[dict[str, object]] = []
+        # How the final reply ended, if the model repeated itself in it.
+        repeated: dict[str, object] = {}
 
         def check_sources() -> None:
             """Check that the sources which the tool reads are the same."""
@@ -7830,12 +7867,13 @@ class RAGSession:
             Returns
             -------
             str
-                Complete reply, including generated thinking.
+                Complete reply, including generated thinking. If the model
+                repeated itself, what stands before that, with a notice.
 
             Raises
             ------
             IncompleteModelResponse
-                If the reply cannot be published as a complete answer.
+                If the reply cannot be published as an answer.
 
             """
 
@@ -7846,6 +7884,15 @@ class RAGSession:
                     token_callback=token_callback,
                 )
             except IncompleteModelResponse as error:
+                kept = _kept_text(error)
+                if kept:
+                    repeated.update(error.to_dict(), status="partial")
+                    if incomplete_answers is not None:
+                        incomplete_answers.append(
+                            strip_thinking(error.raw_text))
+                    if token_callback is not None:
+                        token_callback("\n\n" + _REPETITION_NOTICE)
+                    return f"{kept}\n\n{_REPETITION_NOTICE}"
                 retain_incomplete(error, "Final model reply", answer=True)
                 if token_callback is not None and thinking_is_open(
                     error.raw_text
@@ -7940,6 +7987,10 @@ class RAGSession:
         ):
             try:
                 result = run_tool(use, request, context)
+                if repeated:
+                    result = replace(result, summary={
+                        **result.summary, **repeated,
+                    })
                 if source_host.resolution is not None:
                     result = replace(result, summary={
                         **result.summary,

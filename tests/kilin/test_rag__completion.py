@@ -80,10 +80,10 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertEqual(turn.evidence, ())
         session.chat_session.reply.assert_called_once()
 
-    def test_looping_answer_points_to_its_draft_in_the_chat_and_in_tools(self):
+    def test_looping_answer_ends_before_the_loop(self):
         """170 Q6 of the system tests repeats four sentences to the limit.
 
-        A tool gets no such text either, unless its replies repeat themselves
+        A tool gets no such text, unless its replies repeat themselves
         rightly, such as a label for each of forty places.
 
         """
@@ -115,8 +115,9 @@ class TestRAGCompletion(unittest.TestCase):
         def generate(tokens, settings, call):
             """Repeat 126 tokens until the monitor or the limit stops it."""
 
-            prompt = str(tokenizer.apply_chat_template.call_args.args[0])
-            if question not in prompt and "Request" not in prompt:
+            messages = tokenizer.apply_chat_template.call_args.args[0]
+            prompt, asked = str(messages), str(messages[-1])
+            if question not in asked and "Request" not in asked:
                 calls.append((prompt, 1, "stop"))
                 return BackendResult("Complete.", "stop", 1)
             for count in range(1, settings.max_new_tokens + 1):
@@ -159,13 +160,13 @@ class TestRAGCompletion(unittest.TestCase):
                          ["stop", "repetition", "stop", "repetition", "stop"])
         self.assertLess(calls[1][1], 900)
         self.assertEqual(answer, (
-            "The model kept repeating itself and was stopped before it "
-            "finished. The text written so far is under **Partial answer "
-            "from incomplete generation**. It is an unchecked draft, and "
-            "later answers do not use it. For a complete answer, ask for "
-            "less at once or choose a higher effort level."
+            "Manuscript draft:\n\nThe SI.tex provides the detailed "
+            "evaluation results.\n\n*The model repeated itself from here on "
+            "and was stopped, so this answer may be incomplete.*"
         ))
-        self.assertTrue("".join(streamed).endswith("\n\n" + answer))
+        self.assertTrue("".join(streamed).endswith(
+            "\n\n*The model repeated itself from here on and was stopped, "
+            "so this answer may be incomplete.*"))
         turn = session.turns[1]
         self.assertEqual(turn.answer, answer)
         self.assertEqual(turn.parameters["incomplete_answer"], draft)
@@ -173,20 +174,130 @@ class TestRAGCompletion(unittest.TestCase):
         self.assertEqual(turn.parameters["finish_reason"], "repetition")
         self.assertEqual(turn.parameters["generation_repetition"]["phase"],
                          "answer")
-        self.assertEqual(turn.evidence, ())
-        # The next question gets the complete turn only.
+        self.assertEqual(len(turn.evidence), 1)
+        # The next question gets what the user has seen of both answers.
         self.assertIn("Which files are there?", calls[2][0])
-        self.assertNotIn("linking the main article", calls[2][0])
-        self.assertNotIn("Manuscript draft", calls[2][0])
-        self.assertNotIn("kept repeating itself", calls[2][0])
+        self.assertIn("linking the main article", calls[2][0])
+        self.assertIn("The SI.tex provides the detailed evaluation results.",
+                      calls[2][0])
         # The first tool gets no text, and the second one all of it.
         self.assertEqual(calls[3][1], calls[1][1])
-        self.assertEqual(from_tools[0], answer)
+        self.assertTrue(from_tools[0].startswith(
+            "The model kept repeating itself and was stopped before it "
+            "finished. The text written so far is under **Partial answer "
+            "from incomplete generation**."))
         self.assertEqual(session.turns[3].parameters["completion"]["reason"],
                          "repetition")
         self.assertEqual(calls[4][1], 4096)
         self.assertEqual(from_tools[1], draft)
         self.assertNotIn("completion", session.turns[4].parameters)
+
+    def test_answer_before_a_repetition_keeps_its_sources(self):
+        """Save it as a partial answer, with all of the text for inspection."""
+
+        loop = "No other passage names the year of the lamp. "
+        for thoughts in ("", "<think>Check the year.</think>\n\n"):
+            with self.subTest(thoughts=thoughts):
+                session = _session()
+                draft = f"It was lit in 1871 [1]. {loop * 9}No other"
+                session.chat_session.reply.return_value = thoughts + draft
+                session.chat_session.last_finish_reason = "repetition"
+                streamed = []
+                with _answer_patches(session, _intent()):
+                    answer = session.ask("When was it lit?", use_router=False,
+                                         token_callback=streamed.append)
+                notice = (
+                    "\n\n*The model repeated itself from here on and was "
+                    "stopped, so this answer may be incomplete.*")
+                self.assertEqual(
+                    answer, thoughts + "It was lit in 1871 [1]. "
+                    + loop.strip() + notice)
+                self.assertEqual("".join(streamed), notice)
+                turn = session.turns[-1]
+                self.assertEqual([item.citation for item in turn.evidence],
+                                 [1])
+                parameters = turn.parameters
+                self.assertEqual(parameters["completion"], {
+                    "status": "partial", "reason": "repetition",
+                    "finish_reason": "repetition",
+                    "message": "The model kept repeating itself and was "
+                    "stopped before it finished.",
+                })
+                self.assertEqual(parameters["incomplete_answer"], draft)
+                self.assertNotIn("incomplete_thinking", parameters)
+                self.assertNotIn("invalid_citations", parameters)
+                history = rag.history_messages([turn], [1])
+                self.assertIn("It was lit in 1871", history[1]["content"])
+                session.chat_session.reply.assert_called_once()
+
+    def test_answer_that_a_tool_writes_is_kept_as_well(self):
+        """The tool goes on with the text; its own request gets none."""
+
+        loop = "No other passage names the year of the lamp. "
+        draft = f"It was lit in 1871 [1]. {loop * 9}No other"
+        for adapter, kept in (("write", True), ("ask_model", False)):
+            with self.subTest(adapter=adapter):
+                session = _session()
+                session.chat_session.reply.return_value = draft
+                session.chat_session.last_finish_reason = "repetition"
+                use = ToolUse("paper_overview", object())
+                streamed = []
+
+                def run(use, request, context):
+                    """Add a line of the tool behind the text of the model."""
+
+                    text = getattr(context, adapter)("System", "Prompt", None)
+                    return ToolResult(
+                        text + "\n\n*Read 2 of 9 passages.*", (),
+                        {"name": use.name, "reason": "named in the question"},
+                        streamed=adapter == "write",
+                    )
+
+                intent = _intent(RETRIEVAL_MODE_NONE, tool=use)
+                with (
+                    _answer_patches(session, intent) as mocks,
+                    patch.object(rag, "run_tool", side_effect=run),
+                ):
+                    mocks.run.side_effect = lambda *args, **kwargs: (
+                        rag.RAGSession._run_tool(session, *args, **kwargs)
+                    )
+                    answer = session.ask("Overview", use_router=False,
+                                         token_callback=streamed.append)
+                parameters = session.turns[-1].parameters
+                self.assertEqual(parameters["completion"]["status"],
+                                 "partial" if kept else "incomplete")
+                self.assertEqual(parameters["completion"]["reason"],
+                                 "repetition")
+                self.assertEqual(parameters["incomplete_answer"], draft)
+                self.assertEqual(
+                    "It was lit in 1871 [1]. " + loop.strip() + "\n\n*The "
+                    "model repeated itself from here on and was stopped, so "
+                    "this answer may be incomplete.*\n\n*Read 2 of 9 "
+                    "passages.*" == answer, kept)
+                if kept:
+                    self.assertTrue("".join(streamed).endswith(
+                        "so this answer may be incomplete.*"))
+
+    def test_answer_that_only_repeats_itself_is_a_notice(self):
+        """Show no text if nothing stands before the repetition."""
+
+        session = _session()
+        session.chat_session.reply.return_value = "31 and " * 300
+        session.chat_session.last_finish_reason = "repetition"
+        with _answer_patches(session, _intent()):
+            answer = session.ask("Do they agree?", use_router=False)
+        turn = session.turns[-1]
+        self.assertEqual(answer, (
+            "The model kept repeating itself and was stopped before it "
+            "finished. The text written so far is under **Partial answer "
+            "from incomplete generation**. It is an unchecked draft, and "
+            "later answers do not use it. For a complete answer, ask for "
+            "less at once or choose a higher effort level."
+        ))
+        self.assertEqual(turn.parameters["completion"]["status"],
+                         "incomplete")
+        self.assertEqual(turn.evidence, ())
+        self.assertEqual(rag.history_messages([turn], [1]), [])
 
     def test_repetition_notice_names_only_sections_that_exist(self):
         """A decoder can return blank text for a repeated special token."""
