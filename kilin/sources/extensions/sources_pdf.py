@@ -101,7 +101,7 @@ PAGE_BREAK = "\f"
 # projects that read PDFs, because their extracted text changes. A new sign in
 # the table changes it by itself.
 PDF_TEXT_EXTRACTOR: Final[str] = (
-    f"pdfminer.six layout v4, signs {FINGERPRINT}"
+    f"pdfminer.six layout v5, signs {FINGERPRINT}"
 )
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 _CHARACTERS = str.maketrans(dict(CHARACTERS))

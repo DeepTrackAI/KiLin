@@ -12,7 +12,9 @@ import random
 from tempfile import TemporaryDirectory
 import unittest
 
-from tests.kilin.sources._pdf_support import Font, Page, make_pdf
+from tests.kilin.sources._pdf_support import (
+    Font, Page, make_pdf, page_text,
+)
 from tests.kilin.sources._support import fixture_path
 
 try:
@@ -39,7 +41,7 @@ class TestReadPages(unittest.TestCase):
             path = Path(directory) / "paper.pdf"
             path.write_bytes(data)
             texts = [
-                [_pdf_layout.page_text(page)
+                [page_text(page)
                  for page in _pdf_layout.read_pages(file)]
                 for file in (path, str(path), data)
             ]
@@ -84,7 +86,7 @@ def _read(text: bytes, font: Font) -> str:
 
     page = Page([(72, 700, text, 10, 0)])
     [page] = _pdf_layout.read_pages(make_pdf(page, fonts=[font]))
-    return _pdf_layout.page_text(page).rstrip("\n")
+    return page_text(page).rstrip("\n")
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
@@ -150,7 +152,7 @@ class TestPrintedSigns(unittest.TestCase):
         font = Font("AdvPS586B", unicode={1: ",", 2: "."})
         pages = [Page([(72, 700, b"\1\2", 10, 0)])] * 2
         texts = [
-            _pdf_layout.page_text(page)
+            page_text(page)
             for page in _pdf_layout.read_pages(make_pdf(*pages, fonts=[font]))
         ]
         self.assertEqual(texts, ["<>\n\n"] * 2)
@@ -175,7 +177,7 @@ class TestPrintedSigns(unittest.TestCase):
             with self.subTest(name=name, code=code):
                 [page] = _pdf_layout.read_pages(make_pdf(page, fonts=[font]))
                 self.assertEqual(
-                    _pdf_layout.page_text(page), f"of{read}sh\n\n",
+                    page_text(page), f"of{read}sh\n\n",
                 )
 
 
@@ -200,13 +202,13 @@ class TestDepth(unittest.TestCase):
                     make_pdf(page, fonts=[Font(), font])
                 )
                 self.assertEqual(
-                    _pdf_layout.page_text(page),
+                    page_text(page),
                     "The value p < 0.05 is\nin the text above\n\n",
                 )
 
 
 @unittest.skipIf(_pdf_layout is None, "Optional PDF reader unavailable")
-class TestPageText(unittest.TestCase):
+class TestUprightText(unittest.TestCase):
 
     def test_text_is_that_of_the_package(self) -> None:
         for name in ("sample.pdf", "ocr_mixed.pdf"):
@@ -214,7 +216,7 @@ class TestPageText(unittest.TestCase):
                 data = fixture_path(name).read_bytes()
                 self.assertEqual(
                     "".join(
-                        _pdf_layout.page_text(page) + "\f"
+                        page_text(page) + "\f"
                         for page in _pdf_layout.read_pages(data)
                     ),
                     extract_text(BytesIO(data), laparams=LAParams()),

@@ -137,6 +137,10 @@ provides the primary layout-aware extraction. The same PDF always gives the
 same text: text boxes at equal distances, as in tables, keep the order in
 which they are found. Some PDFs lose signs such as "−" and "≤", or give another
 one; a [table](pdf_signs.md) that everybody can extend tells what the page shows.
+Text that is printed upwards, downwards or slanting is read as words, and a
+page that is printed sideways is turned first. Words in a figure stand behind
+the text of the page, and what a reader cannot see of a page or a figure is
+left out.
 Tables with a caption are written row by row; see [Tables](#tables).
 Invalid and encrypted PDFs are rejected. By default
 the reader takes the text that a PDF contains and rejects a PDF without any;
@@ -339,9 +343,10 @@ other text stays as it is.
 If something is in doubt, the text of the table stays as `pdfminer.six` gives
 it. This is so for a table without a caption, also if it is the rest of one
 from the page before; for one whose columns or rows are not clear; for one that
-is printed sideways; and for one in a picture, or on a page whose text KíLín
-has to [recognize](#pdf-ocr). In a scan that came with its text, the printed
-lines are only a picture, so the places of the words alone show the table.
+is printed sideways on a page with other text; and for one in a picture, or on
+a page whose text KíLín has to [recognize](#pdf-ocr). In a scan that came with
+its text, the printed lines are only a picture, so the places of the words
+alone show the table.
 
 **Web pages and Word files.** A cell over several rows counts for each of them.
 Many web pages use tables only to arrange their parts. If a cell has a heading,

@@ -57,13 +57,13 @@ from kilin.sources._tables import table_text
 from kilin.sources.extensions._pdf_columns import (
     Line, Strip, base, free_strips, pieces, print_lines, span,
 )
-from kilin.sources.extensions._pdf_layout import page_text
 from kilin.sources.extensions._pdf_print import (
     Box, PrintedPage, Rule, TextLine, Word, area_ends, printed_page,
 )
 from kilin.sources.extensions._pdf_table_rows import (
     MixedCellsError, TableOnPage, UnclearTableError, is_number, read_table,
 )
+from kilin.sources.extensions._pdf_turned import TurnedBox
 
 __all__ = ["lines_with_tables", "text_with_tables"]
 
@@ -147,21 +147,17 @@ def text_with_tables(page: LTPage) -> str:
     Returns
     -------
     str
-        The same as ``_pdf_layout.page_text``, but each clear table stands
-        right behind its caption, with an empty line before it.
+        Its text boxes in reading order, with an empty line behind each. A
+        clear table stands right behind its caption, with an empty line before
+        it.
 
     """
 
-    boxes = iter(_texts(page))
-    texts = []
-    for item in page:
-        if isinstance(item, LTTextBox):
-            lines = [text for _, text in next(boxes)]
-            # A box can be empty when its words belong to a table.
-            texts += [*lines, "\n"] if lines else []
-        else:
-            texts.append(page_text(item))
-    return "".join(texts)
+    # A box can be empty when its words belong to a table.
+    return "".join(
+        f"{''.join(text for _, text in lines)}\n"
+        for lines in _boxes(page) if lines
+    )
 
 
 def lines_with_tables(page: LTPage) -> list[tuple[Box, str]]:
@@ -175,17 +171,40 @@ def lines_with_tables(page: LTPage) -> list[tuple[Box, str]]:
     Returns
     -------
     list[tuple[Box, str]]
-        The same text as ``text_with_tables`` gives, without what is written
-        in figures. A table is one of the texts, at the place of the last line
-        of its caption.
+        The same text as ``text_with_tables`` gives. A table is one of the
+        texts, at the place of the last line of its caption.
 
     """
 
-    return [line for lines in _texts(page) for line in lines]
+    return [line for lines in _boxes(page) for line in lines]
+
+
+def _boxes(page: LTPage) -> list[list[tuple[Box, str]]]:
+    """Return the text of all text boxes of a page.
+
+    Parameters
+    ----------
+    page: LTPage
+        The page.
+
+    Returns
+    -------
+    list[list[tuple[Box, str]]]
+        The lines of each box with their places, and the tables of the
+        captions in it. No table has turned text.
+
+    """
+
+    upright = iter(_texts(page))
+    return [
+        [(Box(*line.bbox), line.get_text()) for line in box]
+        if isinstance(box, TurnedBox) else next(upright)
+        for box in page if isinstance(box, LTTextBox)
+    ]
 
 
 def _texts(page: LTPage) -> list[list[tuple[Box, str]]]:
-    """Return the text of each text box of a page.
+    """Return the text of each text box of a page that is not turned.
 
     Parameters
     ----------

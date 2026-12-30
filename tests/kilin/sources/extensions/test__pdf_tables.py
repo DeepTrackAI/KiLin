@@ -15,11 +15,11 @@ import unittest
 from unittest.mock import patch
 
 from kilin.sources.extensions import _pdf_tables
-from kilin.sources.extensions._pdf_layout import page_text
 from kilin.sources.extensions._pdf_tables import (
     lines_with_tables,
     text_with_tables,
 )
+from tests.kilin.sources._pdf_support import page_text
 from tests.kilin.sources.extensions._table_support import (
     CAPTION,
     ROWS,

@@ -193,6 +193,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/extensions/_pdf_print.py`](../kilin/sources/extensions/_pdf_print.py) | Collect the words, lines and shaded areas of a PDF page. | [Source pipeline](source_pipeline.md) | [Page content tests](../tests/kilin/sources/extensions/test__pdf_print.py) |
 | [`kilin/sources/extensions/_pdf_table_rows.py`](../kilin/sources/extensions/_pdf_table_rows.py) | Read the header and the rows of a table on a PDF page. | [Source pipeline](source_pipeline.md) | [Row tests](../tests/kilin/sources/extensions/test__pdf_table_rows.py) |
 | [`kilin/sources/extensions/_pdf_tables.py`](../kilin/sources/extensions/_pdf_tables.py) | Find the tables of a PDF page and write them row by row. | [Source pipeline](source_pipeline.md) | [Table tests](../tests/kilin/sources/extensions/test__pdf_tables.py) |
+| [`kilin/sources/extensions/_pdf_turned.py`](../kilin/sources/extensions/_pdf_turned.py) | Read text in a PDF that does not go from the left to the right. | [Source pipeline](source_pipeline.md) | [Direction tests](../tests/kilin/sources/extensions/test__pdf_turned.py) |
 | [`kilin/sources/extensions/sources_bib.py`](../kilin/sources/extensions/sources_bib.py) | Index BibTeX entries as individually searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bib.py) |
 | [`kilin/sources/extensions/sources_bbl.py`](../kilin/sources/extensions/sources_bbl.py) | Index compiled LaTeX bibliography entries as searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bbl.py) |
 | [`kilin/sources/extensions/sources_doc.py`](../kilin/sources/extensions/sources_doc.py) | Read the body text of old binary Word `.doc` files. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_doc.py) |
@@ -409,7 +410,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Signs in PDFs | 4 |
 | Source manifest | 5 |
-| Source pipeline | 35 |
+| Source pipeline | 36 |
 | System testing | 41 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
@@ -417,7 +418,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 366.**
+**Total production Python modules: 367.**
 
 ## Non-Python resources and UI assets
 
