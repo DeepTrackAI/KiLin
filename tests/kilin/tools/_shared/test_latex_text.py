@@ -42,6 +42,17 @@ class TestReadableLatex(unittest.TestCase):
             ("one stage --- a change --- in Fig.~\\ref{f}b--g, $x^2$",
              "one stage — a change — in Fig. (ref)b–g, x^2"),
             ("``quoted''", "“quoted”"),
+            ("The `long tail' of the loss, and a `second' one",
+             "The ‘long tail’ of the loss, and a ‘second’ one"),
+            ("``The `third rise' of a baker's dough''",
+             "“The ‘third rise’ of a baker's dough”"),
+            ("The `baker's dough' and `rye' in bakers' books",
+             "The ‘baker's dough’ and ‘rye’ in bakers' books"),
+            # An accent, apostrophes and primes are no quotation marks.
+            ("P\\`ere Lang's bakers' yeast has 5' and 3' ends",
+             "Père Lang's bakers' yeast has 5' and 3' ends"),
+            # The quotation ends on the next line.
+            ("They call it the `long", "They call it the ‘long"),
             ("Cells \\& mice", "Cells & mice"),
             ("One \\\\ two\\\\[2pt] three\\\\", "One   two  three "),
             ("Shown \\([1, 2]\\) and 3\\!4", "Shown (1, 2) and 34"),

@@ -164,6 +164,9 @@ _SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
     ("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
 )
+# A quotation in single marks: "the `long tail' of". Its last mark is the sign
+# of an apostrophe too, so it counts only behind a first one.
+_SINGLE_QUOTES: Final[re.Pattern[str]] = re.compile(r"`([^`]+?)'(?!\w)")
 # A command that writes a letter with an accent. An accent named by a letter
 # counts only with braces: "\d x" and "\u of" are commands of the author.
 _ACCENT: Final[re.Pattern[str]] = re.compile(
@@ -285,6 +288,9 @@ def readable_latex(
     text = _REFERENCE.sub("(ref)", text)
     text = _DROPPED.sub("", text)
     text = _ACCENT.sub(_accented, text)
+    # The marks of accents are gone now. What is left opens a quotation, which
+    # can end on another line. In Markdown, it would begin code.
+    text = _SINGLE_QUOTES.sub(r"‘\1’", text).replace("`", "‘")
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
