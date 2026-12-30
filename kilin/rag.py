@@ -458,7 +458,8 @@ from kilin.sources._text_cache import (
 )
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
-    has_document_antecedent, is_output_revision, named_files,
+    NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
+    named_files,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -2010,7 +2011,9 @@ class RAGSession:
             option and returns its index, or None to cancel; tools use it
             when they cannot tell what the user means (for example which
             paper to summarize). None lets tools fall back to their best
-            guess. Defaults to ``None``.
+            guess. A question that was asked twice in a row, and a file that
+            the message only names, need it as well; without it, the router
+            decides, and the file is read. Defaults to ``None``.
         stop_requested: Callable[[], bool] | None, optional
             Checked after every token of every model call of this answer,
             including routing and tools. Once it returns True the answer
@@ -2645,7 +2648,8 @@ class RAGSession:
                     and not reuse_evidence
                     and "historical_lookup" not in effective):
                 named = self._named_files(
-                    question, intent, mode, source_turns)
+                    question, intent, mode, source_turns,
+                    choose=route_options.get("choose"))
                 mode = named.mode
                 if named.files and intent.retrieval_mode == (
                         RETRIEVAL_MODE_NONE):
@@ -6281,7 +6285,8 @@ class RAGSession:
 
     def _named_files(
         self: RAGSession, question: str, intent: Intent, mode: RetrievalMode,
-        reused: Sequence[int],
+        reused: Sequence[int], *,
+        choose: Callable[[str, tuple[str, ...]], int | None] | None,
     ) -> _NamedFiles:
         """Decide which of the files that a message names are read for it.
 
@@ -6300,6 +6305,10 @@ class RAGSession:
             Where the evidence comes from without named files.
         reused: Sequence[int]
             Numbers of the turns whose passages are used again, if any.
+        choose: Callable[[str, tuple[str, ...]], int | None] | None
+            Asks the user to pick an option, if the message does not tell
+            whether it needs a file. None if nobody can be asked: the file is
+            read then.
 
         Returns
         -------
@@ -6332,11 +6341,15 @@ class RAGSession:
                  for item in self.turns[number - 1].evidence}
         if there.issuperset(every):
             return _NamedFiles(mode)
-        files = found.asked
         if intent.target_roles:
             readable = _with_roles(
                 self._source_operation_state()[0], intent.target_roles)
-            files = tuple(path for path in files if path in readable)
+            found = NamedFiles(*(
+                tuple(path for path in paths if path in readable)
+                for paths in found))
+        # What is among the passages anyway needs no question.
+        files = files_to_read(NamedFiles(found.asked, tuple(
+            path for path in found.doubtful if path not in there)), choose)
         if reuses:
             return _NamedFiles(
                 mode if there.issuperset(files) else RETRIEVAL_MODE_SEARCH,

@@ -7963,8 +7963,10 @@ function showToolChoice(choice) {
   question.textContent = choice.question;
   const actions = document.createElement("div");
   actions.className = "tool-choice-options";
+  // Without a Cancel button, an option is a way to go on, not a document.
   const answer = (value, label) => submitToolPrompt(
-    card, value, value === "cancel" ? "Cancelling" : `Using ${label}`,
+    card, value, value === "cancel" ? "Cancelling"
+      : choice.allow_cancel === false ? label : `Using ${label}`,
   );
   (choice.options || []).forEach((label, index) => {
     const button = document.createElement("button");

@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import Mock
 
 from kilin._document_resolution import (
-    DocumentResolution, DocumentResolutionError, NamedFiles, named_files,
-    recorded_operands, resolve_documents,
+    DocumentResolution, DocumentResolutionError, NamedFiles, files_to_read,
+    named_files, recorded_operands, resolve_documents,
 )
 from kilin.tools import EarlierTurn, ToolRequest
 
@@ -953,6 +953,32 @@ class TestNamedFiles(unittest.TestCase):
 
     def test_unknown_file_is_none_of_them(self):
         self.assertEqual(self.named("Summarize songs.tex."), NamedFiles())
+
+    def test_user_is_asked_in_doubt(self):
+        """Take a file for needed unless the user says something else."""
+        three = NamedFiles((), (self.PLAY, self.PROPS, self.CRITIC))
+        mixed = NamedFiles((self.CRITIC,), (self.PLAY,))
+        for named, reply, files, names, them in (
+            (mixed, 0, (self.CRITIC, self.PLAY), "play.md", "Read it"),
+            (mixed, 1, (self.CRITIC,), "play.md", "Read it"),
+            (mixed, None, (self.CRITIC, self.PLAY), "play.md", "Read it"),
+            (three, 0, three.doubtful,
+             "play.md, props.txt and smith2023.docx", "Read them"),
+            (three, 1, (),
+             "play.md, props.txt and smith2023.docx", "Read them"),
+        ):
+            with self.subTest(named=named, reply=reply):
+                choose = Mock(return_value=reply)
+                self.assertEqual(files_to_read(named, choose), files)
+                choose.assert_called_once_with(
+                    f"Should I read {names} for this?", (them, "Just answer"))
+                self.assertEqual(files_to_read(named, None),
+                                 (*named.asked, *named.doubtful))
+        choose = Mock()
+        clear = NamedFiles(asked=(self.PLAY,))
+        self.assertEqual(files_to_read(clear, choose), (self.PLAY,))
+        self.assertEqual(files_to_read(NamedFiles(), choose), ())
+        choose.assert_not_called()
 
 
 class TestEmptyProject(_SystemTestCase):

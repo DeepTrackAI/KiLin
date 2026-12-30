@@ -24,6 +24,8 @@ Module Structure
 - ``recorded_operands``: validate saved antecedent metadata.
 - ``NamedFiles``, ``named_files``: what a request does with the files that it
   names.
+- ``files_to_read``: those that its answer needs, after a question to the user
+  if this is not clear.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 
 Examples
@@ -47,7 +49,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import unicodedata
 
 from kilin._citation_text import cited_numbers
-from kilin.languages import MESSAGES
+from kilin.languages import MESSAGES, counted
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
     _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
@@ -56,6 +58,7 @@ from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
+_AND: Final[str] = MESSAGES.common_words.AND
 _NAMES: Final = MESSAGES.document_names
 _NUMBERS: Final = MESSAGES.number_words
 _ROUTING: Final = MESSAGES.routing
@@ -658,6 +661,56 @@ def named_files(
                 (asked if reads else doubtful).extend(paths)
     return NamedFiles(_unique(asked), tuple(
         path for path in _unique(doubtful) if path not in asked))
+
+
+def _listed(paths: Sequence[Path]) -> str:
+    """Write the names of files in a sentence.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        At least one file.
+
+    Returns
+    -------
+    str
+        "A", "A and B" or "A, B and C".
+
+    """
+
+    *first, last = (path.as_posix() for path in paths)
+    return f" {_AND} ".join(filter(None, (", ".join(first), last)))
+
+
+def files_to_read(
+    named: NamedFiles,
+    choose: Callable[[str, tuple[str, ...]], int | None] | None,
+) -> tuple[Path, ...]:
+    """Return the files that an answer needs, and ask the user in doubt.
+
+    Parameters
+    ----------
+    named: NamedFiles
+        What the request does with the files that it names.
+    choose: Callable[[str, tuple[str, ...]], int | None] | None
+        ``choose(question, options)`` shows the user some options and returns
+        the index of the chosen one. None if nobody can be asked.
+
+    Returns
+    -------
+    tuple[pathlib.Path, ...]
+        What the request asks for, and what is in doubt unless the user wants
+        an answer without it. A file too many is seen in the answer, but one
+        that is missing would be invented.
+
+    """
+
+    if named.doubtful and choose is not None and choose(
+        _TEXTS.READ_FILES.format(names=_listed(named.doubtful)),
+        (counted(len(named.doubtful), _TEXTS.READ_THEM), _TEXTS.JUST_ANSWER),
+    ) == 1:
+        return named.asked
+    return (*named.asked, *named.doubtful)
 
 
 def _references(

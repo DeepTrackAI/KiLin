@@ -659,13 +659,20 @@ Without it, the model could only guess what the file says.
 | no file | Nothing is read. | The earlier passages are used again. |
 
 The wording tells whether a message asks for a file that it names;
-`named_files()` in `kilin/_document_resolution.py` reads it, and no model is
-asked. "What is the funniest line in play.md?" does, and "Invent a storm, but
-ignore play.md" does not. A file that is attached to the message is always
-wanted. A name in a quotation belongs to a text of the user. With the mode
-`none`, only the name of a file counts: "Smith (2023)" can be a reference in a
-text to edit. With the mode `reuse`, it means a paper, as in any question about
-documents.
+`named_files()` in `kilin/_document_resolution.py` reads it. "What is the
+funniest line in play.md?" does, and "Invent a storm, but ignore play.md" does
+not. A file that is attached to the message is always wanted. A name in a
+quotation belongs to a text of the user. With the mode `none`, only the name of
+a file counts: "Smith (2023)" can be a reference in a text to edit. With the
+mode `reuse`, it means a paper, as in any question about documents.
+
+"I lost play.md. How do I tell the stage manager?" leaves it open, and so does a
+message that brings a text ("Shorten this sentence about play.md: ..."). Then the
+user decides: "Should I read play.md for this?" has the buttons **Read it** and
+**Just answer**. If nobody can be asked, as in a call without `choice_callback`,
+the file is read, because an answer that needs it would be invented. No model is
+asked: in trials, small and large ones took a file that was only mentioned for
+one that is needed, or the other way round, with every wording of the question.
 
 An intent with [`target_roles`](PROJECT_TYPE_SCHEMA.md#retrieval-object) reads
 only files with one of these roles, also if the message asks for another one.

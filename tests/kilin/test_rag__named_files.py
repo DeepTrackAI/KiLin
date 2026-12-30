@@ -281,6 +281,63 @@ class TestFilesWithoutSearch(NamedFilesCase):
             self._asked(session)[0])
 
 
+class TestFilesInDoubt(NamedFilesCase):
+    """Let the user decide if the words do not tell."""
+
+    LOST = "I lost play.md. How do I tell the stage manager?"
+
+    def test_file_is_read_unless_the_user_declines(self) -> None:
+        for reply, files in ((0, ["play.md"]), (1, []), (None, ["play.md"])):
+            with self.subTest(reply=reply):
+                session = self._open("writing")
+                choose = Mock(return_value=reply)
+                turn = self._ask(session, self.LOST, "writing",
+                                 choice_callback=choose)
+                choose.assert_called_once_with(
+                    "Should I read play.md for this?",
+                    ("Read it", "Just answer"))
+                self.assertEqual(self._files(turn), files)
+                self.assertTrue(turn.parameters["asked_user"])
+                self.assertEqual(rag._NAMED_FILES_INSTRUCTION in
+                                 self._asked(session)[0], bool(files))
+
+    def test_file_is_read_if_nobody_can_be_asked(self) -> None:
+        """Do the same where a search would look at the other files."""
+
+        session = self._open("writing")
+        for message in (self.LOST, "What would a poet say about play.md?"):
+            with self.subTest(message=message):
+                turn = self._ask(session, message, "writing")
+                self.assertEqual(self._files(turn), ["play.md"])
+                self.assertFalse(turn.parameters["asked_user"])
+
+    def test_clear_message_asks_nothing(self) -> None:
+        session = self._open("writing")
+        choose = Mock()
+        for message in ("Shorten play.md.", "Invent a storm.",
+                        "Invent a storm, but ignore play.md."):
+            turn = self._ask(session, message, "writing",
+                             choice_callback=choose)
+            self.assertFalse(turn.parameters["asked_user"])
+        choose.assert_not_called()
+
+    def test_role_decides_before_the_user(self) -> None:
+        """Do not offer to read what the intent never reads."""
+
+        session = self._open("reviewing", {
+            "letter.md": "reviewer_comments", "play.md": "under_review"})
+        choose = Mock(return_value=0)
+        self._ask(session, self.LOST, "review_writing",
+                  choice_callback=choose)
+        choose.assert_not_called()
+        turn = self._ask(
+            session, "I printed letter.md and play.md. Say thank you.",
+            "review_writing", choice_callback=choose)
+        choose.assert_called_once_with(
+            "Should I read letter.md for this?", ("Read it", "Just answer"))
+        self.assertEqual(self._files(turn), ["letter.md"])
+
+
 class TestEvidenceNumbers(NamedFilesCase):
     """Number the passages only for an answer that shall cite them."""
 
@@ -432,6 +489,28 @@ class TestFilesBesideEarlierPassages(NamedFilesCase):
         _, turn = self._after("What else is in play.md?")
         self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
         self.assertEqual(self._files(turn), ["play.md"])
+
+    def test_user_decides_about_another_file(self) -> None:
+        """Keep the earlier passages without it, and ask for no other file."""
+
+        for message, reply, mode, files in (
+            ("I printed props.md. How many swords are there?", 0, "search",
+             ["props.md"]),
+            ("I printed props.md. And the ghost?", 1, "reuse", ["play.md"]),
+            ("I printed play.md and props.md. And the ghost?", 1, "reuse",
+             ["play.md"]),
+            ("I printed play.md. And the ghost?", None, "reuse",
+             ["play.md"]),
+        ):
+            with self.subTest(message=message):
+                choose = Mock(return_value=reply)
+                _, turn = self._after(message, choice_callback=choose)
+                self.assertEqual([call.args[0] for call in (
+                    choose.call_args_list)], [
+                        "Should I read props.md for this?",
+                    ] if reply is not None else [])
+                self.assertEqual(turn.parameters["retrieval_mode"], mode)
+                self.assertEqual(self._files(turn), files)
 
     def test_caller_can_ask_for_the_same_passages(self) -> None:
         _, turn = self._after("And what does props.md say?",
