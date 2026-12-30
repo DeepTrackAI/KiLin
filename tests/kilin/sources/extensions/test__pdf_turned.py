@@ -307,6 +307,84 @@ class TestWhatThePageShows(unittest.TestCase):
                     ], visible=visible)
                     self.assertEqual(_texts(page), ["Low tide\n\n"])
 
+    def test_space_without_room(self) -> None:
+        """Join a word or a link: many PDFs have spaces in them."""
+
+        font = Font("ABCDEF+Harbour", names={2: "fi"})
+        for direction in (0, 45, 90):
+            for spaces, end, expected in (
+                # Below the letter before it, or the one behind it.
+                ((0,), 5, "fish"), ((5,), 5, "fish"), ((3,), 5, "fish"),
+                ((0, 0), 5, "fish"), ((5, 10), 5, "fish"),
+                ((5,), 5.7, "fish"), ((5,), 5.8, "fi sh"),
+                ((5,), 1, "fish"), ((5,), 10, "fi sh"),
+                # The letters stand a little apart.
+                ((6,), 6, "fish"), ((5.5,), 5.9, "fish"),
+                # The word ends there, as the distance shows.
+                ((0,), 10, "fi sh"),
+            ):
+                angle = math.radians(direction)
+                words = [
+                    (300 + way * math.cos(angle), 300 + way * math.sin(angle),
+                     text, 10, 0, direction) for way, text in (
+                        (0, b"\2"), *((space, " ") for space in spaces),
+                        (end, "sh"),
+                    )
+                ]
+                with self.subTest(direction=direction, spaces=spaces, end=end):
+                    self.assertEqual(
+                        _texts(Page(words), fonts=(font,)),
+                        [f"{expected}\n\n"],
+                    )
+
+    def test_what_is_no_hidden_space(self) -> None:
+        """Keep the spaces that a reader sees, and all of a scan."""
+
+        # Some PDFs have spaces without a width between their words.
+        narrow = Font("ABCDEF+Harbour", widths={32: 0})
+        self.assertEqual(
+            _texts(Page([(300, 300, "low tide")]), fonts=(narrow,)),
+            ["low tide\n\n"],
+        )
+        font = Font("ABCDEF+Harbour")
+        words = [(300, 300, "low "), (315, 300, "tide")]
+        for page, expected in (
+            (Page(words), "lowtide\n\n"),
+            (Page(scanned=words), "low tide\n\n"),
+            # The next letters stand on another line, or go another way.
+            (Page([(300, 300, "low "), (315, 288, "tide")]),
+             "low \n\ntide\n\n"),
+            (Page([(385, 100, "low "), (212.1, 353.6, "tide", 10, 0, 45)]),
+             "low \n\ntide\n\n"),
+            (Page([(300, 300, "low"), (400, 100, " ", 10, 0, 45),
+                   (315, 300, "tide")]), "lowtide\n\n"),
+            # The space is not on the page.
+            (Page([(596.5, 300, "low"), (620, 300, " "),
+                   (611.5, 300, "er")]), "lowe\n\n"),
+            # Spaces fill the line, also below what stands at its end.
+            (Page([(300, 300, "low" + 30 * " "), (430, 300, "tide")]),
+             f"low{30 * ' '}\n\ntide\n\n"),
+            # They begin the line again: printed twice, it looks bold.
+            (Page([(300, 300, "low "), (300, 300, "low ")]),
+             "low \nlow \n\n"),
+        ):
+            with self.subTest(page=page):
+                self.assertEqual(_texts(page, fonts=(font,)), [expected])
+
+    def test_space_behind_letters_that_lean(self) -> None:
+        """Count where a letter ends, not how far it leans to the right."""
+
+        font = Font("ABCDEF+Harbour")
+        for words in (
+            [(300, 300, "low", 10, 0, 0, 0.7), (315, 300, " "),
+             (320, 300, "tide")],
+            [(300, 300, "low ", 10, 0, 0, 0.7), (315.8, 300, "tide")],
+        ):
+            with self.subTest(words=words):
+                self.assertEqual(
+                    _texts(Page(words), fonts=(font,)), ["low tide\n\n"],
+                )
+
     def test_text_that_can_be_seen_in_part_stays(self) -> None:
         for x, y in ((-20, 300), (72, -7), (72, 791), (611, 300)):
             with self.subTest(x=x, y=y):

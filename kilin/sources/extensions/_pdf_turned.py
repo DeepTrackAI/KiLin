@@ -27,7 +27,8 @@ Key Features
 - **Only what a reader sees**
 
     Printers note the name of a file on the part of a sheet that is cut off,
-    and the frame of a figure can hide a part of it.
+    and the frame of a figure can hide a part of it. Many PDFs have spaces in
+    the middle of a word or a link, for which there is no room.
 
 - **Pages that are printed sideways**
 
@@ -69,6 +70,7 @@ from typing import Final, NamedTuple
 from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LTChar, LTContainer, LTPage, LTTextBox
 from pdfminer.pdffont import PDFFont
+from pdfminer.pdfinterp import PDFTextState
 from pdfminer.pdfpage import PDFPage
 from pdfminer.utils import (
     MATRIX_IDENTITY, Matrix, Point, Rect, apply_matrix_pt, apply_matrix_rect,
@@ -88,6 +90,11 @@ _SAME_DIRECTION: Final[float] = 1
 # its direction.
 _NEXT: Final[float] = 0.5
 _CURVE: Final[float] = 20
+# A space is hidden if the letters beside it leave no more than this part of it
+# free.
+_NO_ROOM: Final[float] = 0.15
+# How a PDF names text that is not printed, as behind the picture of a scan.
+_INVISIBLE: Final[int] = 3
 # A page is printed sideways if it has at least this many lines that are.
 _FEWEST_LINES: Final[int] = 10
 # Text boxes with at least this many words show how wide the text is.
@@ -151,29 +158,32 @@ class _Sheet(NamedTuple):
     back: Matrix
 
 
-class _Last(NamedTuple):
-    """The letter that was read last.
+class _Letter(NamedTuple):
+    """Where a letter stands.
 
     Attributes
     ----------
+    letter: LTChar
+        The letter.
     item: LTContainer
         The page or the figure that has it.
     sheet: _Sheet
         Its sheet.
     direction: int
         Its own direction.
+    start: Point
+        Where it begins on the sheet.
     end: Point
-        Where the next letter of its text begins.
-    size: float
-        Its height.
+        Where the next letter of its text begins there.
 
     """
 
+    letter: LTChar
     item: LTContainer
     sheet: _Sheet
     direction: int
+    start: Point
     end: Point
-    size: float
 
 
 class PageDevice(PDFPageAggregator):
@@ -187,7 +197,10 @@ class PageDevice(PDFPageAggregator):
     """
 
     letter: LTChar
-    _last: _Last | None = None
+    _last: _Letter | None = None
+    # The last letter that is no space, and the spaces behind it.
+    _word: _Letter | None = None
+    _spaces: tuple[_Letter, ...] = ()
 
     def begin_page(self, page: PDFPage, ctm: Matrix) -> None:
         """Begin a page without any text.
@@ -246,6 +259,21 @@ class PageDevice(PDFPageAggregator):
         super().end_figure(name)
         self._visible.pop()
 
+    def render_string(self, state: PDFTextState, *more: object) -> None:
+        """Print a text.
+
+        Parameters
+        ----------
+        state: PDFTextState
+            Its font, and how it is printed.
+        *more: object
+            Its letters and its color.
+
+        """
+
+        self._invisible = state.render == _INVISIBLE
+        super().render_string(state, *more)
+
     def render_char(
         self, matrix: Matrix, font: PDFFont, fontsize: float, scaling: float,
         *more: object,
@@ -275,26 +303,67 @@ class PageDevice(PDFPageAggregator):
 
         direction = _direction(matrix, fontsize * scaling)
         sheet = self._sheet(direction, matrix[4:])
+        matrix = mult_matrix(matrix, sheet.turn)
         letters = sheet.page._objs
         item, self.cur_item = self.cur_item, sheet.page
         try:
             width = super().render_char(
-                mult_matrix(matrix, sheet.turn), font, fontsize, scaling, *more
+                matrix, font, fontsize, scaling, *more
             )
         finally:
             self.cur_item = item
         self.letter = letters[-1]
-        self._last = _Last(
-            item, sheet, direction, apply_matrix_pt(matrix, (width, 0)),
-            self.letter.height,
-        )
         left, low, right, high = sheet.visible
         if not (
             self.letter.x0 < right and self.letter.x1 > left
             and self.letter.y0 < high and self.letter.y1 > low
         ):
             letters.pop()
+            return width
+        self._last = now = _Letter(self.letter, item, sheet, direction, *(
+            apply_matrix_pt(matrix, (way, 0)) for way in (0, width)
+        ))
+        if self.letter.get_text() == " ":
+            # The letters of a scan have only about the right places.
+            if not self._invisible:
+                self._spaces = (*self._spaces, now)
+        else:
+            self._leave_out_spaces(now)
+            self._word, self._spaces = now, ()
         return width
+
+    def _leave_out_spaces(self, now: _Letter) -> None:
+        """Leave out the spaces that lie below the letters beside them.
+
+        A PDF can have them to say where a link or a word may be divided, or
+        below the joined letters "fi". If a word ends there after all, the
+        distance between the letters shows it. They stay if a reader sees one
+        of them: some PDFs fill a line with spaces, up to a date at its end.
+
+        Parameters
+        ----------
+        now: _Letter
+            The letter behind the spaces.
+
+        """
+
+        word = self._word
+        if not word:
+            return
+        (left, line), (right, height) = word.end, now.start
+        near = _NEXT * word.letter.height
+        if abs(height - line) > near or right < left - near:
+            return
+        for space in self._spaces:
+            start, end = space.start[0], space.end[0]
+            free = min(end, right) - max(start, left)
+            if (
+                space.sheet is not now.sheet or end <= start
+                or free > _NO_ROOM * (end - start)
+            ):
+                return
+        for space in self._spaces:
+            now.sheet.page._objs.remove(space.letter)
 
     def _sheet(self, direction: int, start: Point) -> _Sheet:
         """Return the sheet for a letter.
@@ -319,7 +388,9 @@ class PageDevice(PDFPageAggregator):
         if (
             last and last.item is self.cur_item
             and 180 - abs(abs(last.direction - direction) - 180) < _CURVE
-            and math.dist(last.end, start) < _NEXT * last.size
+            and math.dist(
+                last.end, apply_matrix_pt(last.sheet.turn, start),
+            ) < _NEXT * last.letter.height
         ):
             return last.sheet
         sheets = self._sheets.setdefault(self.cur_item, {})

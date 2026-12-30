@@ -134,7 +134,8 @@ Marks need the turned text of a page in one piece, and so do other things:
   figures; these are read like any page.
 - **What a reader does not see** is left out: printers write the name of a file and
   the time on the part of the sheet that is cut off, and a figure can have an older
-  version of the page outside of its frame.
+  version of the page outside of its frame. Many PDFs also have spaces in a word or a
+  link, as in "https:// doi. org", although there is no room for them.
 
 All this is in [`_pdf_turned.py`](../kilin/sources/extensions/_pdf_turned.py) and
 needs no entry.
