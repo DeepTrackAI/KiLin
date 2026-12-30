@@ -18,12 +18,12 @@ verdict, the passage sentence it rests on, and a short critical comment:
   retrieved).
 
 The model can be wrong, so its answer is checked in Python. The quote must
-be found in the passages it was given: its words in order, with the same key
-values and qualifiers; citation numbers and whitespace do not matter. It is
-then shown in the passage's own words, with the numbers and brackets at its
-ends, or it is dropped and the comment says what the model quoted. A
-reference is called **contradicted** only with a confirmed quote, otherwise
-**not supported**.
+be found in the passages it was given: its words in order, with the same
+numbers and qualifiers; citation numbers that the model leaves out and
+whitespace do not matter. It is then shown in the passage's own words, with
+the numbers and brackets at its ends, or it is dropped and the comment says
+what the model quoted. A reference is called **contradicted** only with a
+confirmed quote, otherwise **not supported**.
 
 An answer that names no verdict is **unclear**; a failed model call is
 **failed**; a file without searchable text is **no text**, with no model
@@ -188,8 +188,10 @@ _FOCUS_LINE: Final[re.Pattern[str]] = re.compile(
 )
 # A word hyphenated across lines in extracted text ("perfor- mance").
 _HYPHENATED: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])-\s+(?=[a-z])")
+# Raised and lowered digits ("10⁻³", "CO₂"). Python counts them as letters.
+_RAISED: Final[str] = "⁰¹²³⁴-⁹₀-₉"
 # A word, for comparing quotes: letters only.
-_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+")
+_WORD: Final[re.Pattern[str]] = re.compile(rf"[^\W\d_{_RAISED}]+")
 # Least share of a quote's words a passage must hold, in order, for the
 # quote to be confirmed; the passage's own words are then shown.
 _QUOTE_MATCH: Final[float] = 0.8
@@ -1217,7 +1219,7 @@ def _words(text: str) -> list[str]:
     -------
     list[str]
         Runs of letters, so digits (citation numbers glued to words),
-        spaces, punctuation and symbols do not count.
+        raised digits, spaces, punctuation and symbols do not count.
 
     """
 
@@ -1229,8 +1231,10 @@ _CRITICAL_UNITS: Final[frozenset[str]] = frozenset((
     "ms", "ns", "hz", "khz", "mhz", "kda", "da", "kb", "mb",
 ))
 _NUMERICAL: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w.])[-+−]?\d+(?:[.,]\d+)?(?:\s*[%‰])?(?![\w])"
+    r"(?<![\w.])[-+−]?\d+(?:[.,]\d+)?(?:\s*\\?[%‰])?(?![\w])"
 )
+# Digits in a row, also inside of a name ("Aβ42", "Fig. 2b").
+_DIGITS: Final[re.Pattern[str]] = re.compile(rf"\d+|[{_RAISED}]+")
 
 
 def _consistent_quote(model_quote: str, source_quote: str) -> bool:
@@ -1252,19 +1256,27 @@ def _consistent_quote(model_quote: str, source_quote: str) -> bool:
 
     """
 
-    model_nums = [
-        value.replace(" ", "") for value in _NUMERICAL.findall(model_quote)
-    ]
-    source_nums = [
-        value.replace(" ", "") for value in _NUMERICAL.findall(source_quote)
-    ]
     # Source-only citation numbers are allowed; every model-claimed
-    # number must nonetheless occur in the located source text.
-    remaining = list(source_nums)
-    for number in model_nums:
-        if number not in remaining:
-            return False
-        remaining.remove(number)
+    # number must nonetheless occur in the located source text, and in the
+    # same order.
+    model_nums, source_nums = (
+        [as_typed(re.sub(r"[\s\\]", "", value))
+         for value in _NUMERICAL.findall(text)]
+        for text in (model_quote, source_quote)
+    )
+    if not _in_order(model_nums, source_nums):
+        return False
+    # So must the digits in names, and raised ones. Where a page has "10³",
+    # the text of its PDF can have "103" or "10 3".
+    model_digits, source_digits = (
+        [unicodedata.normalize("NFKC", run) for run in _DIGITS.findall(text)]
+        for text in (model_quote, source_quote)
+    )
+    on_the_line = re.findall(
+        r"\d+", unicodedata.normalize("NFKC", model_quote))
+    if not (_in_order(model_digits, source_digits)
+            or _in_order(on_the_line, source_digits)):
+        return False
     claimed = [
         word for word in _words(model_quote) if word in _WORDS.CRITICAL_WORDS
     ]
@@ -1280,6 +1292,27 @@ def _consistent_quote(model_quote: str, source_quote: str) -> bool:
         word for word in _words(source_quote) if word in _CRITICAL_UNITS
     ]
     return units_model == units_source
+
+
+def _in_order(numbers: Sequence[str], others: Sequence[str]) -> bool:
+    """Tell whether numbers stand among others, in the same order.
+
+    Parameters
+    ----------
+    numbers: Sequence[str]
+        The numbers of a quote.
+    others: Sequence[str]
+        Those of a passage, which can have more.
+
+    Returns
+    -------
+    bool
+        Whether the passage has them all.
+
+    """
+
+    rest = iter(others)
+    return all(number in rest for number in numbers)
 
 
 def quote_line_range(

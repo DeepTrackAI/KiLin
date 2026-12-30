@@ -236,6 +236,55 @@ class TestParseVerdict(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertEqual(self._shown(said, text), shown)
 
+    def test_every_number_of_a_quote_counts(self) -> None:
+        text = (
+            "Pipe C4 of the old organ was the first to crack (Fig. 2b). "
+            "Of these pipes, 12 were cracked and 31 were dented. The error "
+            "of the tuning stayed below 10−4 in every room. The signal of "
+            "the δ18O of the water was 5 mm2 wide. At −3 °C the wind had "
+            "a pressure of 78 mm. Tin makes up 14\n% of the alloy, and "
+            "lead 85\\% of its weight."
+        )
+        for said, confirmed in (
+            ("Pipe C4 of the old organ was the first to crack", True),
+            ("Pipe C5 of the old organ was the first to crack", False),
+            ("Pipe C41 of the old organ was the first to crack", False),
+            ("Pipe C4 of the old organ was the first to crack (Fig. 3b).",
+             False),
+            # The same numbers, but not in their places.
+            ("Of these pipes, 31 were cracked and 12 were dented.", False),
+            # A model writes an exponent or a square as it is printed.
+            ("The error of the tuning stayed below 10⁻⁴ in every room.",
+             True),
+            ("The error of the tuning stayed below 10⁻⁵ in every room.",
+             False),
+            ("the δ¹⁸O of the water was 5 mm² wide", True),
+            ("the δ¹⁶O of the water was 5 mm² wide", False),
+            ("At -3 °C the wind had a pressure of 78 mm.", True),
+            ("At 3 °C the wind had a pressure of 78 mm.", False),
+            # A line break or the "\\" of LaTeX in front of a percent sign.
+            ("Tin makes up 14% of the alloy, and lead 85% of its weight.",
+             True),
+            ("Tin makes up 14% of the alloy, and lead 85 of its weight.",
+             False),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(bool(self._shown(said, text)), confirmed)
+
+    def test_raised_digits_in_the_text_of_a_file(self) -> None:
+        said = "We counted 10³ cells in each of the samples"
+        for printed, confirmed in (
+            ("10³", True), ("103", True), ("10 3", True), ("10^3", True),
+            ("10⁴", False), ("104", False), ("10", False), ("13", False),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual(
+                    bool(self._shown(said, said.replace("10³", printed))),
+                    confirmed,
+                )
+        # The other way round, "103" is no thousand.
+        self.assertEqual(self._shown(said.replace("10³", "103"), said), "")
+
     def test_changed_number_is_not_a_confirmed_quote(self) -> None:
         """Reject a fabricated numerical effect despite word overlap."""
 
