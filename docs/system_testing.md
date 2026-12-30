@@ -245,6 +245,8 @@ uv run python -m kilin.system_testing.transcripts 020_literature
 uv run python -m kilin.system_testing.transcripts --check
 ```
 
+- The list of turns at the top links to each turn, and below each turn a link leads
+  back to the list.
 - Each turn says whether the answer is the same, different or was not reached.
   Changed words are marked. *Details* compares what can explain a difference,
   and the turn's status names the details that differ.
