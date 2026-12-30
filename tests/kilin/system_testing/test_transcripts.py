@@ -822,6 +822,70 @@ class TestText(unittest.TestCase):
                                 "the first study.")
         self.assertIn("<ins>two and four</ins>", second)
 
+    def test_a_loose_backtick_stays_in_its_line(self):
+        cell = transcripts._cell
+        self.assertEqual(
+            cell("Tea grows on `terraces.\n\nThe `leaf is dried."),
+            "Tea grows on \\`terraces.<br><br>The \\`leaf is dried.")
+        self.assertEqual(cell("``Green'' and `black` and `white"),
+                         "\\`\\`Green'' and `black` and \\`white")
+        self.assertEqual(cell("`a`` b  \n``\nc\n``"),
+                         "\\`a\\`\\` b<br>\\`\\`<br>c<br>\\`\\`")
+        # A changed answer shows all its signs.
+        first, second = transcripts._marked_cells(
+            "P\\`ere Noir and `Oolong` need four long minutes.",
+            "P\\`ere Noir and `Oolong` need five long minutes.")
+        self.assertEqual(first, "P\\\\\\`ere Noir and \\`Oolong\\` need "
+                                "<del>four</del> long minutes.")
+        self.assertIn("<ins>five</ins>", second)
+
+    def test_inline_code_shows_its_signs(self):
+        cell = transcripts._cell
+        self.assertEqual(cell("If a < b, call `brew(a < b & c | d)`."),
+                         "If a &lt; b, call `brew(a < b & c \\| d)`.")
+        # Longer marks can hold shorter ones, and need not be a block.
+        self.assertEqual(cell("```brew``` is a word\n``a ` b`` or ` c"),
+                         "```brew``` is a word<br>``a ` b`` or \\` c")
+
+    def test_a_backslash_undoes_no_escape(self):
+        for text, expected in (
+            ("Tea \\& milk", "Tea \\\\&amp; milk"),
+            ("\\\\<b\\>", "\\\\\\\\&lt;b\\\\&gt;"),
+            ("P\\`ere Noir", "P\\\\\\`ere Noir"),
+            ("\\`cup`", "\\\\`cup`"),
+            ("sugar \\\nmilk", "sugar \\\\<br>milk"),
+            # Elsewhere, it is as in any Markdown.
+            ("green\\_tea | \\textit \\|",
+             "green\\_tea \\| \\textit \\\\|"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(transcripts._cell(text), expected)
+
+    def test_blocks_of_code_keep_their_lines(self):
+        cell = transcripts._cell
+        self.assertEqual(
+            cell("Use this:\n\n```python\ndef brew(*cups):  \n"
+                 "    return cups[0] | 3\n\nbrew()\n```  \n\nThen taste."),
+            "Use this:<pre>`def brew(*cups):`<br>"
+            "`    return cups[0] \\| 3`<br><br>`brew()`</pre>Then taste.")
+        # The marks of a line are longer than those in it.
+        self.assertEqual(cell("```\n`a` & ``b``\n```"),
+                         "<pre>``` `a` & ``b`` ```</pre>")
+        # In a list, and without an end.
+        self.assertEqual(cell("1. Boil\n   ```sh\n   water\n   ```\n2. Pour"),
+                         "1. Boil<pre>`   water`</pre>2. Pour")
+        self.assertEqual(cell("```\nfirst\nsecond"),
+                         "<pre>`first`<br>`second`</pre>")
+        self.assertEqual(cell("```\nfirst\n````\nsecond"),
+                         "<pre>`first`</pre>second")
+        # A block with longer marks holds another one.
+        self.assertEqual(cell("````\n```sh\npour\n```\n````\nend"),
+                         "<pre>```` ```sh ````<br>`pour`<br>"
+                         "```` ``` ````</pre>end")
+        # Tags that an answer writes are text.
+        self.assertEqual(cell("<pre>\nx\n</pre>"),
+                         "&lt;pre&gt;<br>x<br>&lt;/pre&gt;")
+
     def test_quote_and_shorten(self):
         self.assertEqual(transcripts._quote("a\n\nb\n"), "> a\n>\n> b")
         self.assertEqual(transcripts._quote(" \n"), "> *(empty)*")

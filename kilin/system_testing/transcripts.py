@@ -113,6 +113,12 @@ _COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
 _HELPERS: Final[Mapping[str, int]] = {"ask_report": 1}
 
 _LABEL = re.compile(r"Q\d+")
+# A block of code stands between two lines with marks, or goes on to the end of
+# the text. Code inside a line stands between two marks of the same length.
+_CODE_BLOCK = re.compile(
+    r"^[ \t]*(?P<mark>`{3,})[^`\n]*\n(?P<code>.*?)"
+    r"(?:^[ \t]*(?P=mark)`*\s*?$|\Z)", re.M | re.S)
+_INLINE_CODE = re.compile(r"(?<!`)(?P<mark>`+)(?!`).+?(?<!`)(?P=mark)(?!`)")
 _CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 # A comment as ``_comment_cell`` writes it. It can begin with a word such as
 # "TODO:". Asterisks of a reviewer or a question are escaped.
@@ -590,21 +596,99 @@ def _cell(text: str) -> str:
     Parameters
     ----------
     text: str
-        Plain text, possibly with several lines.
+        Markdown text, possibly with several lines and blocks of code.
 
     Returns
     -------
     str
-        Escaped text with line breaks as ``<br>``; ``—`` when empty.
+        Escaped text with line breaks as ``<br>`` and blocks of code as
+        ``<pre>``; ``—`` when empty.
 
     """
 
-    text = text.strip("\n")
-    if not text.strip():
-        return "—"
+    cell, end = "", 0
+    for block in _CODE_BLOCK.finditer(text):
+        code = "<br>".join(map(_cell_code, block["code"].splitlines()))
+        cell += f"{_cell_lines(text[end:block.start()])}<pre>{code}</pre>"
+        end = block.end()
+    return (cell + _cell_lines(text[end:])) or "—"
+
+
+def _cell_code(line: str) -> str:
+    """Write one line of a block of code for a table cell.
+
+    Parameters
+    ----------
+    line: str
+        Line of code.
+
+    Returns
+    -------
+    str
+        Inline code, in which Markdown shows every sign as it is. Its marks
+        are longer than all backticks in the line.
+
+    """
+
+    line = line.rstrip()
+    if not line:
+        return ""
+    mark = "`" * (1 + max(map(len, re.findall("`+", line)), default=0))
+    space = " " if "`" in line else ""
+    return f"{mark}{space}{line}{space}{mark}".replace("|", "\\|")
+
+
+def _cell_lines(text: str) -> str:
+    """Escape text without blocks of code for a table cell.
+
+    All lines of a cell are one line for Markdown. A backtick without a
+    partner in its own line would find one in another line, and turn all text
+    between them into code. So it is escaped, and inline code stays.
+
+    Parameters
+    ----------
+    text: str
+        Lines of Markdown text.
+
+    Returns
+    -------
+    str
+        Escaped lines, joined by ``<br>``.
+
+    """
+
+    lines = []
+    for line in text.strip().splitlines():
+        cell, end = "", 0
+        for code in _INLINE_CODE.finditer(line):
+            cell += _cell_text(line[end:code.start()])
+            cell += code[0].replace("|", "\\|")
+            end = code.end()
+        lines.append(cell + _cell_text(line[end:].rstrip()))
+    return "<br>".join(lines)
+
+
+def _cell_text(text: str) -> str:
+    """Escape a part of a line without code for a table cell.
+
+    Parameters
+    ----------
+    text: str
+        Markdown text without inline code.
+
+    Returns
+    -------
+    str
+        Text in which tags, pipes and backticks are literal. Bold type and
+        links stay.
+
+    """
+
+    # A backslash in front would undo an escape; two of them are shown as one.
+    text = re.sub(r"(?<!\\)(\\+)(?=[&<>`]|$)", r"\1\1", text)
     text = (text.replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace("|", "\\|"))
-    return "<br>".join(line.rstrip() for line in text.splitlines())
+            .replace(">", "&gt;"))
+    return re.sub(r"([|`])", r"\\\1", text)
 
 
 def _comment_text(text: str) -> str:
@@ -778,10 +862,9 @@ def _marked_cells(first: str, second: str) -> tuple[str, str]:
             Escaped text with line breaks as ``<br>``.
 
         """
-        text = "".join(tokens)
+        text = re.sub(r"([\\*_`~#])", r"\\\1", "".join(tokens))
         text = (text.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;").replace("|", "\\|"))
-        text = re.sub(r"([*_`~#])", r"\\\1", text)
         if tag and text.strip():
             core = text.strip()
             lead = text[:len(text) - len(text.lstrip())]
