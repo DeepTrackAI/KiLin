@@ -311,6 +311,7 @@ from kilin.project_type import (
     RETRIEVAL_MODE_REUSE,
     RETRIEVAL_MODE_SEARCH,
     RETRIEVAL_STRATEGY_SOURCE_FIRST,
+    RetrievalMode,
     _project_type_identity,
     project_type,
     with_project_routing,
@@ -457,7 +458,7 @@ from kilin.sources._text_cache import (
 )
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
-    has_document_antecedent, is_output_revision,
+    has_document_antecedent, is_output_revision, named_files,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -885,6 +886,23 @@ class _FoundEvidence(NamedTuple):
     groups: tuple[SourceGroupCoverage, ...] = ()
     notice: str = ""
     guidance: str = ""
+
+
+class _NamedFiles(NamedTuple):
+    """How an answer gets the files that its message names.
+
+    Attributes
+    ----------
+    mode: RetrievalMode
+        Where its evidence comes from.
+    files: tuple[pathlib.Path, ...] | None
+        The files that may be used, and no other one; empty for all. None, if
+        the words of the message still have to tell. Defaults to ``None``.
+
+    """
+
+    mode: RetrievalMode
+    files: tuple[Path, ...] | None = None
 
 
 def _record_resolution(
@@ -2622,6 +2640,19 @@ class RAGSession:
                     # Nothing to reuse, so search instead.
                     mode = RETRIEVAL_MODE_SEARCH
 
+            named = _NamedFiles(mode)
+            if (told is None and intent.tool is None and not revision_only
+                    and not reuse_evidence
+                    and "historical_lookup" not in effective):
+                named = self._named_files(
+                    question, intent, mode, source_turns)
+                mode = named.mode
+                if named.files and intent.retrieval_mode == (
+                        RETRIEVAL_MODE_NONE):
+                    instructions = replace(
+                        instructions, intent="\n\n".join(filter(None, (
+                            instructions.intent, _NAMED_FILES_INSTRUCTION))))
+
             search_text = None
             if mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT):
                 if retrieval_query is not None:
@@ -2707,6 +2738,7 @@ class RAGSession:
                         scope_request, intent,
                         route_scope=mode == RETRIEVAL_MODE_SEARCH,
                         whole=states,
+                        files=named.files,
                         record=effective,
                     )
                     resolution_scope = operation_view.operation.scope
@@ -6246,9 +6278,78 @@ class RAGSession:
                 "Index generation changed; restart operation."
             )
 
+    def _named_files(
+        self: RAGSession, question: str, intent: Intent, mode: RetrievalMode,
+        reused: Sequence[int],
+    ) -> _NamedFiles:
+        """Decide which of the files that a message names are read for it.
+
+        An intent that does not search works with what the user and the chat
+        say, or with the passages of earlier answers. If a message asks for
+        what is in another file, this file is read all the same. Otherwise a
+        model would invent it.
+
+        Parameters
+        ----------
+        question: str
+            Message of the user.
+        intent: Intent
+            Its ordinary intent.
+        mode: RetrievalMode
+            Where the evidence comes from without named files.
+        reused: Sequence[int]
+            Numbers of the turns whose passages are used again, if any.
+
+        Returns
+        -------
+        _NamedFiles
+            One file is read as a whole, several by their best passages. A
+            question about a file that is not among the earlier passages is
+            searched like any other one. The mode stays if there is no such
+            file, if none has a role that the intent reads, and for small
+            talk: "Thanks for the summary of A!"
+
+        """
+
+        reuses = mode == RETRIEVAL_MODE_REUSE
+        if not reuses and (
+            mode != RETRIEVAL_MODE_NONE
+            or intent.history_policy == HISTORY_POLICY_NONE
+        ):
+            return _NamedFiles(mode)
+        # Only after an answer from documents, "Smith" and "the 2017 paper"
+        # mean one, too. A text to edit can have such references itself.
+        found = named_files(
+            question, tuple(self._source_files()),
+            cards=(self._card_metadata(view=self.source_view())
+                   if reuses else None),
+            authors=reuses and not intent.prefer_source_code,
+            others=reuses,
+        )
+        every = (*found.asked, *found.doubtful)
+        there = {item.path for number in reused
+                 for item in self.turns[number - 1].evidence}
+        if there.issuperset(every):
+            return _NamedFiles(mode)
+        files = found.asked
+        if intent.target_roles:
+            readable = _with_roles(
+                self._source_operation_state()[0], intent.target_roles)
+            files = tuple(path for path in files if path in readable)
+        if reuses:
+            return _NamedFiles(
+                mode if there.issuperset(files) else RETRIEVAL_MODE_SEARCH,
+                None if files == every else files)
+        if not files:
+            return _NamedFiles(mode)
+        return _NamedFiles(
+            RETRIEVAL_MODE_DOCUMENT if len(files) == 1
+            else RETRIEVAL_MODE_SEARCH, files)
+
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,
         *, route_scope: bool = False, whole: bool = False,
+        files: tuple[Path, ...] | None = None,
         record: dict[str, object] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
@@ -6268,6 +6369,10 @@ class RAGSession:
             Search the project, whatever the request names, and never ask
             for a document. A document that it names is still recorded, for
             a later "it". Defaults to ``False``.
+        files: tuple[pathlib.Path, ...] | None, optional
+            Selected files that are used, and no other one, or an empty tuple
+            for all of them. Defaults to ``None``: the words of the request
+            tell.
         record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
             Defaults to ``None``.
@@ -6290,18 +6395,23 @@ class RAGSession:
         known = tuple(dict.fromkeys((*selected, *(
             Path(item.path) for item in inspection.inactive_files
         ))))
-        resolution = resolve_documents(
-            request, self._ask_router, known, selected=selected,
-            eligible=(_with_roles(inspection, intent.target_roles)
-                      if intent.target_roles else None),
-            cards=self._card_metadata(view=project_view),
-            documents=project_view.targets,
-            authors=not intent.prefer_source_code,
-            route=route_scope and not whole, widen=route_scope,
-        )
-        if whole and not resolution.resolved:
+        project_wide = DocumentResolution(
+            "project", reason="project-wide request")
+        if files is not None:
             resolution = DocumentResolution(
-                "project", reason="project-wide request")
+                "restricted", files, _TEXTS.NAMED) if files else project_wide
+        else:
+            resolution = resolve_documents(
+                request, self._ask_router, known, selected=selected,
+                eligible=(_with_roles(inspection, intent.target_roles)
+                          if intent.target_roles else None),
+                cards=self._card_metadata(view=project_view),
+                documents=project_view.targets,
+                authors=not intent.prefer_source_code,
+                route=route_scope and not whole, widen=route_scope,
+            )
+        if whole and not resolution.resolved:
+            resolution = project_wide
         if record is not None:
             record["source_resolution"] = resolution.record(
                 revision=project_view.operation.revision,
@@ -10591,6 +10701,15 @@ def _merge_evidence(
         first.setdefault(_coordinate_identity(item), item)
     return _earlier_evidence(
         list(first.values())[-_MAX_REUSED_EVIDENCE:], 1)
+
+
+# For an intent that works without documents, when a message asks for one.
+_NAMED_FILES_INSTRUCTION: Final[str] = (
+    "The request asks to use one or more documents of the project, so text "
+    "from them is supplied below. This replaces any instruction above to work "
+    "without project sources. Take facts about these documents only from "
+    "this text, and say so if it does not have what the request needs."
+)
 
 
 _MEMORY_SYSTEM_POLICY: Final[str] = (

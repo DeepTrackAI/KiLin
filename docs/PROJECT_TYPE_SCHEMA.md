@@ -405,8 +405,10 @@ the field. Grouped source quotas count logical anchors and passage quotas
 apply to groups, with shared physical passages counted once against global
 passage and estimated-token limits. The mode `document` reads one
 selected file/function subject to the budget, `reuse` uses related earlier
-evidence, and `none` requests no ordinary evidence. See the
-[retrieval pipeline](retrieval_pipeline.md) for precise behavior.
+evidence, and `none` requests no ordinary evidence. With the last two, a file
+that the message asks for
+[is read all the same](answering_pipeline.md#a-file-that-the-message-asks-for).
+See the [retrieval pipeline](retrieval_pipeline.md) for precise behavior.
 
 The two relation policies are independent of `include_related_evidence` and
 comparison semantics. Both arrays must refer to the enclosing type's

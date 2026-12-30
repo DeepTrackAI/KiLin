@@ -32,10 +32,9 @@ Examples
 from __future__ import annotations
 
 from pathlib import Path
-import re
 from types import SimpleNamespace
-from typing import Final
 
+from kilin._document_resolution import ATTACHED_FILES
 from kilin.chat import USER_ROLE
 from kilin.conversation_memory.models import (
     FeedbackRole, require_feedback_role,
@@ -49,10 +48,6 @@ from kilin.remembering import REMEMBERING
 from kilin.to_remember import Entry, to_remember
 
 __all__ = ["remember_message", "words_to_remember"]
-
-# The list that the app adds under a message with attached files.
-_ATTACHED: Final[re.Pattern[str]] = re.compile(
-    r"\n\nAttached files:\n(?:- [^\n]+(?:\n|$))+$")
 
 
 def words_to_remember(
@@ -82,7 +77,7 @@ def words_to_remember(
 
     require_feedback_role(role)
     if role == USER_ROLE:
-        message = _ATTACHED.sub("", turn.question).strip()
+        message = ATTACHED_FILES.sub("", turn.question).strip()
         found = to_remember(message)
         return found.entries if found is not None else (Entry(message),)
     quotes = ("about_chat" in turn.parameters

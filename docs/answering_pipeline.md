@@ -95,7 +95,8 @@ ask(question, options)
    |     +-- search -> ranked chunks within the resolved source view
    |     +-- document -> eligible full document with budget
    |     +-- reuse -> verified current evidence from related turns
-   |     `-- none -> no new evidence
+   |     +-- none -> no new evidence
+   |     `-- a file that the message asks for -> read it with the last two, too
    +-- retrieve conversation memory when permitted for a direct answer
    +-- choose exactly one answer producer
    |     +-- registered tool (owns its retrieval and generation) -> ToolResult
@@ -581,7 +582,9 @@ for actual selection and token accounting.
 `ask()` supports per-turn `retrieval_count`, `retrieval_query`,
 `reuse_evidence`, answer guidance and generation settings. The original
 question remains the question to answer even when search text differs.
-`RAGSession` then chooses among `search`, `document`, `reuse` and `none`.
+`RAGSession` then chooses among `search`, `document`, `reuse` and `none`; the
+last two become one of the first two if the message
+[asks for a file](#a-file-that-the-message-asks-for).
 The retrieved evidence supplies exact text and source coordinates, with
 citation numbers referenced by the answer. A named-document operation may
 use a restricted [source view](retrieval_pipeline.md#source-views-and-operation-snapshots)
@@ -641,6 +644,35 @@ prompt. Retrieved chunks, related evidence, full-document selection, chat
 history and tool notes have different limits. See
 [Retrieval pipeline](retrieval_pipeline.md) for how each channel and
 `DocumentSelection` works.
+
+### A file that the message asks for
+
+An intent with the mode `none` works with what the user and the chat say, and
+one with the mode `reuse` with the passages of earlier answers. If the message
+asks for what is in a file of the project, this file is read all the same.
+Without it, the model could only guess what the file says.
+
+| The message asks for | Mode `none` | Mode `reuse` |
+| --- | --- | --- |
+| one file | The whole file is read, within the budget `max_tokens` of the intent. | If the earlier passages are not from this file, the project is searched as for any other question. |
+| several files | Their best passages are read. | The same, if one of them is not among the earlier passages. |
+| no file | Nothing is read. | The earlier passages are used again. |
+
+The wording tells whether a message asks for a file that it names;
+`named_files()` in `kilin/_document_resolution.py` reads it, and no model is
+asked. "What is the funniest line in play.md?" does, and "Invent a storm, but
+ignore play.md" does not. A file that is attached to the message is always
+wanted. A name in a quotation belongs to a text of the user. With the mode
+`none`, only the name of a file counts: "Smith (2023)" can be a reference in a
+text to edit. With the mode `reuse`, it means a paper, as in any question about
+documents.
+
+An intent with [`target_roles`](PROJECT_TYPE_SCHEMA.md#retrieval-object) reads
+only files with one of these roles, also if the message asks for another one.
+
+No file is read for small talk (an intent with neither history nor retrieval),
+for a mere change of the last answer ("Make it shorter."), for a question about
+the chat, and in a call with `reuse_evidence=True`.
 
 ## Answer production: model versus tool
 
