@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, NamedFiles, files_to_read,
-    named_files, recorded_operands, resolve_documents,
+    named_files, recorded_operands, resolve_documents, role_notice,
 )
 from kilin.tools import EarlierTurn, ToolRequest
 
@@ -974,6 +974,20 @@ class TestNamedFiles(unittest.TestCase):
                     f"Should I read {names} for this?", (them, "Just answer"))
                 self.assertEqual(files_to_read(named, None),
                                  (*named.asked, *named.doubtful))
+    def test_note_about_files_with_another_role(self):
+        for paths, roles, note in (
+            ((), ("text",), ""),
+            ((self.PLAY,), ("text",),
+             "`play.md` was not read: this kind of request only reads files "
+             "with the role `text`."),
+            ((self.PLAY, self.PROPS), ("text", "own_text", "draft"),
+             "`play.md` and `props.txt` were not read: this kind of request "
+             "only reads files with the role `text`, `own_text` or `draft`."),
+        ):
+            with self.subTest(paths=paths):
+                self.assertEqual(role_notice(paths, roles), note)
+
+    def test_nobody_is_asked_without_a_doubt(self):
         choose = Mock()
         clear = NamedFiles(asked=(self.PLAY,))
         self.assertEqual(files_to_read(clear, choose), (self.PLAY,))

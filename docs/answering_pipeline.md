@@ -676,6 +676,9 @@ one that is needed, or the other way round, with every wording of the question.
 
 An intent with [`target_roles`](PROJECT_TYPE_SCHEMA.md#retrieval-object) reads
 only files with one of these roles, also if the message asks for another one.
+The user is told so below the answer: "`play.md` was not read: this kind of
+request only reads files with the role `reviewer_comments`." The model is not
+told, because it then refuses to work on a text that the message brings itself.
 
 No file is read for small talk (an intent with neither history nor retrieval),
 for a mere change of the last answer ("Make it shorter."), for a question about

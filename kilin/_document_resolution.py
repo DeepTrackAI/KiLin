@@ -26,6 +26,8 @@ Module Structure
   names.
 - ``files_to_read``: those that its answer needs, after a question to the user
   if this is not clear.
+- ``role_notice``: tell the user which of them were not read because of their
+  roles.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 
 Examples
@@ -41,7 +43,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -58,7 +60,7 @@ from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
-_AND: Final[str] = MESSAGES.common_words.AND
+_COMMON: Final = MESSAGES.common_words
 _NAMES: Final = MESSAGES.document_names
 _NUMBERS: Final = MESSAGES.number_words
 _ROUTING: Final = MESSAGES.routing
@@ -663,13 +665,15 @@ def named_files(
         path for path in _unique(doubtful) if path not in asked))
 
 
-def _listed(paths: Sequence[Path]) -> str:
-    """Write the names of files in a sentence.
+def _listed(names: Iterable[str], word: str = _COMMON.AND) -> str:
+    """Write some names in a sentence.
 
     Parameters
     ----------
-    paths: Sequence[pathlib.Path]
-        At least one file.
+    names: Iterable[str]
+        At least one name.
+    word: str, optional
+        What stands in front of the last one. Defaults to "and".
 
     Returns
     -------
@@ -678,8 +682,8 @@ def _listed(paths: Sequence[Path]) -> str:
 
     """
 
-    *first, last = (path.as_posix() for path in paths)
-    return f" {_AND} ".join(filter(None, (", ".join(first), last)))
+    *first, last = names
+    return f" {word} ".join(filter(None, (", ".join(first), last)))
 
 
 def files_to_read(
@@ -706,11 +710,36 @@ def files_to_read(
     """
 
     if named.doubtful and choose is not None and choose(
-        _TEXTS.READ_FILES.format(names=_listed(named.doubtful)),
+        _TEXTS.READ_FILES.format(names=_listed(
+            path.as_posix() for path in named.doubtful)),
         (counted(len(named.doubtful), _TEXTS.READ_THEM), _TEXTS.JUST_ANSWER),
     ) == 1:
         return named.asked
     return (*named.asked, *named.doubtful)
+
+
+def role_notice(paths: Sequence[Path], roles: Sequence[str]) -> str:
+    """Tell the user which files were not read because of their roles.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        The files.
+    roles: Sequence[str]
+        The roles that the kind of request reads.
+
+    Returns
+    -------
+    str
+        One sentence, in Markdown. Empty if there are no such files.
+
+    """
+
+    return counted(
+        len(paths), _TEXTS.NOT_READ,
+        names=_listed(f"`{path.as_posix()}`" for path in paths),
+        roles=_listed((f"`{role}`" for role in roles), _COMMON.OR),
+    ) if paths else ""
 
 
 def _references(

@@ -407,18 +407,32 @@ class TestEvidenceNumbers(NamedFilesCase):
 class TestRolesOfNamedFiles(NamedFilesCase):
 
     def test_only_files_with_a_readable_role(self) -> None:
-        """Never edit the manuscript instead of the reviewer's comments."""
+        """Read no manuscript for a text, and tell the user about it."""
 
         roles = {"letter.md": "reviewer_comments", "play.md": "under_review"}
-        for message, files in (
-            ("Shorten letter.md.", ["letter.md"]),
-            ("Write a review of play.md.", []),
-            ("Shorten props.md.", []),
-            ("Compare letter.md with play.md.", ["letter.md"]),
+        for message, files, note in (
+            ("Shorten letter.md.", ["letter.md"], ""),
+            ("Write a review of play.md.", [], "`play.md` was"),
+            ("I lost play.md. Say it kindly.", [], "`play.md` was"),
+            ("Shorten props.md.", [], "`props.md` was"),
+            ("Compare letter.md with play.md.", ["letter.md"],
+             "`play.md` was"),
+            ("Compare play.md with props.md.", [],
+             "`play.md` and `props.md` were"),
+            ("Say thank you, but ignore play.md.", [], ""),
+            ('Correct this: "I sent you play.md on Monday."', [], ""),
         ):
             with self.subTest(message=message):
                 session = self._open("reviewing", roles)
-                turn = self._ask(session, message, "review_writing")
+                streamed = []
+                turn = self._ask(session, message, "review_writing",
+                                 token_callback=streamed.append)
+                self.assertEqual(turn.answer, "A reply." + (
+                    f"\n\n{note} not read: this kind of request only reads "
+                    "files with the role `reviewer_comments`." if note
+                    else ""))
+                self.assertTrue(turn.answer.endswith("".join(streamed)))
+                self.assertEqual(bool(streamed), bool(note))
                 self.assertEqual(self._files(turn), files)
                 self.assertEqual(
                     turn.parameters["retrieval_mode"],
@@ -438,6 +452,24 @@ class TestRolesOfNamedFiles(NamedFilesCase):
                     roles=("unassigned", "primary"))))
         turn = self._ask(session, "Shorten letter.md.", "review_writing")
         self.assertEqual(turn.evidence, ())
+        self.assertIn("the role `reviewer_comments`", turn.answer)
+
+    def test_roles_hold_beside_earlier_passages_too(self) -> None:
+        """Tell why a follow-up is answered without another file."""
+
+        session = self._open("literature", {"play.md": "paper"})
+        config = kilin.project_type("literature")
+        intent = config.intents["conversation_followup"]
+        self._ask(session, "What does play.md say about the butler?",
+                  config.default_intent, "He has 14 lines [1].")
+        with patch.object(session, "_behavior_config", return_value=replace(
+                config, intents={**config.intents, intent.intent_id: replace(
+                    intent, target_roles=("paper",))})):
+            turn = self._ask(session, "And what does props.md say?",
+                             intent.intent_id, related=(1,))
+        self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
+        self.assertEqual(self._files(turn), ["play.md"])
+        self.assertIn("`props.md` was not read", turn.answer)
 
 
 class TestFilesBesideEarlierPassages(NamedFilesCase):

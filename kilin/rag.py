@@ -459,7 +459,7 @@ from kilin.sources._text_cache import (
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
     NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
-    named_files,
+    named_files, role_notice,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -899,11 +899,14 @@ class _NamedFiles(NamedTuple):
     files: tuple[pathlib.Path, ...] | None
         The files that may be used, and no other one; empty for all. None, if
         the words of the message still have to tell. Defaults to ``None``.
+    notice: str
+        Which files are not read, for the user. Defaults to an empty text.
 
     """
 
     mode: RetrievalMode
     files: tuple[Path, ...] | None = None
+    notice: str = ""
 
 
 def _record_resolution(
@@ -3246,9 +3249,9 @@ class RAGSession:
                     if added is not None:
                         effective["added_citations"] = added
 
-            # The coverage notice is deterministic, not an assertion made
-            # by the model. Stream it after the model's answer when needed.
-            for notice in (coverage_notice, (
+            # These notices are deterministic, not assertions made by the
+            # model. Stream them after the model's answer when needed.
+            for notice in (coverage_notice, named.notice, (
                     confirmation.text if confirmation is not None
                     and confirmation is not told and confirmation.refused
                     else "")):
@@ -6341,9 +6344,13 @@ class RAGSession:
                  for item in self.turns[number - 1].evidence}
         if there.issuperset(every):
             return _NamedFiles(mode)
+        notice = ""
         if intent.target_roles:
             readable = _with_roles(
                 self._source_operation_state()[0], intent.target_roles)
+            notice = role_notice(
+                [path for path in every if path not in readable],
+                intent.target_roles)
             found = NamedFiles(*(
                 tuple(path for path in paths if path in readable)
                 for paths in found))
@@ -6351,14 +6358,13 @@ class RAGSession:
         files = files_to_read(NamedFiles(found.asked, tuple(
             path for path in found.doubtful if path not in there)), choose)
         if reuses:
-            return _NamedFiles(
-                mode if there.issuperset(files) else RETRIEVAL_MODE_SEARCH,
-                None if files == every else files)
-        if not files:
-            return _NamedFiles(mode)
+            if not there.issuperset(files):
+                mode = RETRIEVAL_MODE_SEARCH
+        elif files:
+            mode = (RETRIEVAL_MODE_DOCUMENT if len(files) == 1
+                    else RETRIEVAL_MODE_SEARCH)
         return _NamedFiles(
-            RETRIEVAL_MODE_DOCUMENT if len(files) == 1
-            else RETRIEVAL_MODE_SEARCH, files)
+            mode, None if reuses and files == every else files, notice)
 
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,

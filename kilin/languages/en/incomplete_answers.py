@@ -3,6 +3,7 @@
 Key Features
 ------------
 - A question that does not tell which documents it means.
+- Files that a request names without a clear need, or never reads.
 - Evidence that does not cover what was asked for.
 - A reply of the model that is empty, cut off or does not have the form that
   a tool needs.
@@ -33,7 +34,8 @@ __all__ = [
     "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
     "NAME_ONE_LIKE",
     "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE", "NOT_COMPLETED",
-    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_SELECTED", "NO_ANSWER",
+    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_READ", "NOT_SELECTED",
+    "NO_ANSWER",
     "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
     "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
@@ -80,6 +82,14 @@ NAME_DOCUMENTS: Final[str] = "Please name the document(s) to use."
 READ_FILES: Final[str] = "Should I read {names} for this?"
 READ_THEM: Final[tuple[str, str]] = ("Read it", "Read them")
 JUST_ANSWER: Final[str] = "Just answer"
+# When this kind of request never reads a file that it names, below the answer,
+# for one file and for several.
+NOT_READ: Final[tuple[str, str]] = (
+    "{names} was not read: this kind of request only reads files with the "
+    "role {roles}.",
+    "{names} were not read: this kind of request only reads files with the "
+    "role {roles}.",
+)
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (
     "This request concerns the previous answer, not sources."
