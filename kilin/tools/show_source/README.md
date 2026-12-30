@@ -26,6 +26,8 @@ of the file would change how the answer looks or what it says:
   of the whole quotation.
 - A block of code becomes code inside of the line, without the name of its
   language. If only one end of the block is shown, its marks are left out.
+- Quotation marks and accents of a LaTeX file are shown as they are printed. In
+  Markdown, their "`" would begin code. Commands stay.
 - The numbers that the file cites with get round brackets: "(7)" for "[7]". The
   chat would link them to the passages of this answer. Brackets stay in code
   and in formulas, and where they belong to something else, as in `x[1]`,

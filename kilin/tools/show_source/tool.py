@@ -100,6 +100,7 @@ from kilin.tools import (
     require_source_services,
 )
 from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from . import _configuration as _config
@@ -644,6 +645,7 @@ def _quotation(
     A block of code would do the same, or exchange code and text behind it, so
     it becomes code inside of the line. The chat takes "[7]" for a citation of
     this answer, so the numbers that the file cites with get round brackets.
+    Quotation marks of LaTeX, which would begin code, are shown as printed.
 
     Parameters
     ----------
@@ -663,6 +665,8 @@ def _quotation(
     """
 
     quoted = "> " + _join(sentences, focus, _BEGIN, _END, _QUOTED_LINE)
+    if sentences[0].path.suffix.lower() in LATEX_SUFFIXES:
+        quoted = printed_marks(quoted)
     quoted, cut = _LONE_FENCE.subn("", _BLOCK.sub(_as_code, quoted))
     quoted = _HEADING.sub(r"\1", quoted)
     # Nothing tells which part is code if a block of code is not shown whole.

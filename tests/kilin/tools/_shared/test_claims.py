@@ -114,7 +114,7 @@ class TestParseVerdict(unittest.TestCase):
             "challenges",
         )
 
-    def _shown(self, said: str, text: str) -> str:
+    def _shown(self, said: str, text: str, path: str = "cited.md") -> str:
         """Return a quote as it is shown.
 
         Parameters
@@ -123,6 +123,8 @@ class TestParseVerdict(unittest.TestCase):
             The quote of the model.
         text: str
             The only passage.
+        path: str, optional
+            Its file. Defaults to ``"cited.md"``.
 
         Returns
         -------
@@ -133,7 +135,7 @@ class TestParseVerdict(unittest.TestCase):
 
         return parse_verdict(
             f"VERDICT: supported\nQUOTE: {said}\nCOMMENT: ok",
-            (chunk("a", text, path="cited.md"),),
+            (chunk("a", text, path=path),),
         )[1]
 
     def test_quote_ends_as_in_the_passage(self) -> None:
@@ -252,6 +254,29 @@ class TestParseVerdict(unittest.TestCase):
                      "\\cite{lind04,lind05,ohm86}"):
             with self.subTest(said=said):
                 self.assertEqual(self._shown(said, f"{said}. Hot."), said)
+
+    def test_marks_of_a_latex_file_are_shown_as_printed(self) -> None:
+        text = (
+            "We call this ``a slow dough'' in 3 of the books of P\\`ere Lang. "
+            "It is `the best of all'~\\cite{lang}. Bakers know \\emph{it}."
+        )
+        slow = "We call this “a slow dough”"
+        for said, shown in (
+            ("We call this ``a slow dough''", slow),
+            ("We call this a slow dough", slow),
+            ("We call this \"a slow dough\" in 3 of the books of P\\`ere",
+             f"{slow} in 3 of the books of Père"),
+            ("in 3 of the books of Père Lang.",
+             "in 3 of the books of Père Lang"),
+            ("in 4 of the books of Père Lang.", ""),
+            ("It is the best of all. Bakers know it.",
+             "It is ‘the best of all’~\\cite{lang}. Bakers know \\emph{it}"),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, text, "cited.tex"), shown)
+        # In Markdown, these marks are code.
+        code = "Use the `old dough` of last week"
+        self.assertEqual(self._shown(f"{code}.", f"{code}."), code)
 
     def test_every_number_of_a_quote_counts(self) -> None:
         text = (

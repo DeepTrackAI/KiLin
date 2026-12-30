@@ -117,7 +117,9 @@ from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources.typed_signs import as_typed
-from kilin.tools._shared.latex_text import LATEX_CITE
+from kilin.tools._shared.latex_text import (
+    LATEX_CITE, LATEX_SUFFIXES, printed_marks,
+)
 from kilin.tools._shared.sentences import Sentence
 
 __all__ = [
@@ -1045,15 +1047,14 @@ def _passage_with(
 
     """
 
-    said = list(_WORD.finditer(quote))
-    if not said:
-        return None
-    wanted = [match[0].casefold() for match in said]
-
     best: tuple[float, Chunk, str] | None = None
     for chunk in passages:
         # Words hyphenated across lines ("perfor- mance") are joined.
-        text = _HYPHENATED.sub("", chunk.text)
+        text, copied = _HYPHENATED.sub("", chunk.text), quote
+        if chunk.path.suffix.lower() in LATEX_SUFFIXES:
+            text, copied = printed_marks(text), printed_marks(quote)
+        said = list(_WORD.finditer(copied))
+        wanted = [match[0].casefold() for match in said]
         spans = [
             (match.group(0).casefold(), match.start(), match.end())
             for match in _WORD.finditer(text)
@@ -1099,8 +1100,8 @@ def _passage_with(
             )
             # What the quote and the passage have around these words, the
             # passage up to its next word on each side.
-            head = quote[:said[blocks[0].b].start()]
-            tail = quote[said[blocks[-1].b + blocks[-1].size - 1].end():]
+            head = copied[:said[blocks[0].b].start()]
+            tail = copied[said[blocks[-1].b + blocks[-1].size - 1].end():]
             left = text[spans[first - 1][2] if first else 0:spans[first][1]]
             right = text[spans[last][2]:(
                 spans[last + 1][1] if last + 1 < len(spans) else None)]
@@ -1113,7 +1114,7 @@ def _passage_with(
             # numerical result in interleaved PDF text must not be hidden
             # by an ellipsis used only for display. A number at an end is
             # compared as a whole: "18" is not "18.5".
-            if not _consistent_quote(quote, "".join((
+            if not _consistent_quote(copied, "".join((
                 left if any(map(str.isdigit, head)) else "",
                 text[spans[first][1]:spans[last][2]],
                 right if any(map(str.isdigit, tail)) else "",

@@ -17,6 +17,7 @@ from kilin.tools._shared.latex_text import (
     LATEX_CITE,
     NOT_CITING,
     own_commands,
+    printed_marks,
     readable_latex,
 )
 
@@ -61,6 +62,22 @@ class TestReadableLatex(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(readable_latex(line, _keys), readable)
+
+    def test_marks_as_printed_in_text_with_its_commands(self) -> None:
+        for text, printed in (
+            ("The ``long tail'' and\na `second' \\emph{one}~\\cite{a}",
+             "The “long tail” and\na ‘second’ \\emph{one}~\\cite{a}"),
+            ("``He said `no''' to P\\`ere Lang and Linn\\'{e}",
+             "“He said ‘no’” to Père Lang and Linné"),
+            # Another part of the text has the other end.
+            ("They call it ``long", "They call it “long"),
+            ("They call it `long", "They call it ‘long"),
+            ("tail'' of bakers' books", None),
+            # No quotation marks: a derivative, dashes of an option, primes.
+            ("With $f''(x)$, use \\texttt{--fast} for 5' ends.", None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(printed_marks(text), printed or text)
 
     def test_letters_and_signs_written_as_commands(self) -> None:
         for line, readable in (

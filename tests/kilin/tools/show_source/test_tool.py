@@ -25,6 +25,7 @@ HEADER = "Variable | Control | Treated"
 def _answer(
     text: str, reply: str = "It is explained.", said: str = "",
     kind: str = "text", indexed: bool = True, kind_saved: bool = True,
+    path: str = "paper.md",
 ) -> str:
     """Show a cited passage and return the answer.
 
@@ -43,6 +44,8 @@ def _answer(
         Whether the index still has the passage. Defaults to ``True``.
     kind_saved: bool, optional
         Whether the kind was saved with the answer. Defaults to ``True``.
+    path: str, optional
+        The file. Defaults to ``"paper.md"``.
 
     Returns
     -------
@@ -51,7 +54,8 @@ def _answer(
 
     """
 
-    passage = replace(chunk("a", text if indexed else "Another."), kind=kind)
+    passage = replace(
+        chunk("a", text if indexed else "Another.", path=path), kind=kind)
     turn = EarlierTurn(
         1, "What is it?", (passage.path,), (text,), (1,), answer=said,
         kinds=(kind,) if kind_saved else ())
@@ -259,6 +263,19 @@ class TestShowSource(unittest.TestCase):
             with self.subTest(reply=reply):
                 self.assertEqual(
                     _answer(text, reply).endswith("\n> D4 | 38"), repeats)
+
+    def test_marks_of_a_latex_file_are_shown_as_printed(self) -> None:
+        text = "The ``old bells'' of P\\`ere Lang are \\emph{very} loud."
+        for path, shown in (
+            ("paper.tex",
+             "The “old bells” of Père Lang are \\emph{very} loud."),
+            ("notes.md", text),
+        ):
+            for said, mark in (("", ""), ("loud", "**")):
+                with self.subTest(path=path, said=said):
+                    self.assertEqual(
+                        _answer(text, said=said, path=path).split("\n")[1],
+                        f"> {mark}{shown}{mark}")
 
     def test_numbers_of_the_file_are_no_citations(self) -> None:
         for text, shown in (
