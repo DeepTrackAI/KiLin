@@ -200,7 +200,9 @@ go on, and the result is
 The model also has to quote the sentence that its verdict rests on. Code looks
 for it in the passages: its words in their order, with the same numbers,
 negations and direction ("increased" or "reduced"). Case, spaces, citation
-numbers and words that a PDF divides at the end of a line do not matter.
+numbers and words that a PDF divides at the end of a line do not matter. A
+quote that is found is shown in the words of the passage, with the numbers,
+signs and brackets at its ends, but without the last full stop.
 
 | Check of the quote | Name in the data | Meaning |
 | --- | --- | --- |
