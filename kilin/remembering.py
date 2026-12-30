@@ -79,6 +79,7 @@ from kilin.project_type import (
     RETRIEVAL_STRATEGY_HYBRID, Intent,
 )
 from kilin.regeneration import REPLACES_FIELD
+from kilin.statements import STATEMENT
 from kilin.to_remember import Entry, is_wish
 from kilin.tools._registry import (
     TOOL_BATCH_REVIEW, TOOL_FIND_FACT, TOOL_GENERATE_PAPER_SUMMARY,
@@ -434,7 +435,7 @@ class PromptList:
             All entries, next to the question, for tools that answer a
             question, and for direct answers in the instructions as well.
             Only the wishes for tools whose text says or rewrites what a
-            document says, and for small talk.
+            document says, for a note, and for small talk.
             Nothing for tools that write no text of their own.
 
         """
@@ -442,7 +443,7 @@ class PromptList:
         entries = tuple(entries)
         wishes = tuple(entry for entry in entries if is_wish(entry))
         tool = intent.tool.name if intent.tool is not None else None
-        if tool in _WISHES_IN_INSTRUCTIONS or (
+        if tool in _WISHES_IN_INSTRUCTIONS or intent is STATEMENT or (
             tool is None and intent.history_policy == HISTORY_POLICY_NONE
             and intent.retrieval_mode == RETRIEVAL_MODE_NONE
         ):

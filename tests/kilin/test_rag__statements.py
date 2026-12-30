@@ -349,14 +349,25 @@ class TestStatementsInSession(unittest.TestCase):
         session.chat_session.temperature = 0.9
         self.assertIsNone(session.regeneration().reason)
 
-    def test_new_wish_can_change_the_note(self) -> None:
+    def test_only_wishes_about_the_text_count(self) -> None:
+        """Leave out what the user settled: a file says something else."""
+
         session = self._open()
+        wish = "Always write times as 7.10."
+        settled = "We decided to take the second ferry."
+        entries = tuple(
+            RememberedEntry(uuid4().hex, "user", number, text, True)
+            for number, text in enumerate((wish, settled), 1))
         self._tell(session, TOLD, "Noted: at 7:10.")
-        wish = RememberedEntry(
-            uuid4().hex, "user", 1, "Always write times as 7.10.", True)
         with patch.object(rag.RememberedStore, "load",
-                          return_value=RememberedSnapshot(entries=(wish,))):
+                          return_value=RememberedSnapshot(entries=entries)):
+            # A new wish can change the note.
             self.assertIsNone(session.regeneration().reason)
+            turn = self._tell(session, TOLD, "Noted: at 7.10.")
+        system, prompt = self._prompts(session)
+        self.assertIn(wish, system)
+        self.assertNotIn(settled, system + prompt)
+        self.assertEqual(turn.parameters["remembered"]["given"], [wish])
 
 
 class TestStatementsInMemory(unittest.TestCase):

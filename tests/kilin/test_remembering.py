@@ -16,6 +16,7 @@ from kilin.remembering import (
     REMEMBERING, Confirmation, PromptList, concerning, forgotten_turns,
     in_words, not_remembered,
 )
+from kilin.statements import intent_of
 from kilin.to_remember import Entry
 
 _GERMAN = Entry("Always answer in German.")
@@ -113,7 +114,7 @@ class TestPromptList(unittest.TestCase):
 
     def _list(self, intent, entries=ENTRIES):
         return PromptList.for_intent(
-            entries, project_type("literature").intents[intent])
+            entries, intent_of(project_type("literature"), intent))
 
     def test_words_of_the_whole_list(self) -> None:
         """They were tested with five models; a change needs a new test."""
@@ -165,6 +166,7 @@ class TestPromptList(unittest.TestCase):
             ("templated_project_report", wish, "instructions"),
             ("writing_check", wish, "instructions"),
             ("small_talk", wish, "instructions"),
+            ("statement", wish, "instructions"),
             ("mention_listing", (), ""),
             ("assistant_help", (), ""),
         ):
