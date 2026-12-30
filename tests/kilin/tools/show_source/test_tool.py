@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import unittest
 from unittest.mock import Mock
 
+from kilin._citation_text import cited_numbers
 from kilin.tools import EarlierTurn, ToolRequest
 from kilin.tools import show_source as tool
 from kilin.tools._shared.sentences import split_sentences
@@ -20,7 +22,10 @@ from tests.kilin.tools._shared._support import chunk, run_context
 HEADER = "Variable | Control | Treated"
 
 
-def _answer(text: str, reply: str = "It is explained.", said: str = "") -> str:
+def _answer(
+    text: str, reply: str = "It is explained.", said: str = "",
+    kind: str = "text", indexed: bool = True, kind_saved: bool = True,
+) -> str:
     """Show a cited passage and return the answer.
 
     Parameters
@@ -32,6 +37,12 @@ def _answer(text: str, reply: str = "It is explained.", said: str = "") -> str:
     said: str, optional
         The earlier answer. The sentence that has a word of it is the cited
         one. Defaults to ``""``: no sentence is marked.
+    kind: str, optional
+        Kind of the passage. Defaults to ``"text"``.
+    indexed: bool, optional
+        Whether the index still has the passage. Defaults to ``True``.
+    kind_saved: bool, optional
+        Whether the kind was saved with the answer. Defaults to ``True``.
 
     Returns
     -------
@@ -40,9 +51,10 @@ def _answer(text: str, reply: str = "It is explained.", said: str = "") -> str:
 
     """
 
-    passage = chunk("a", text)
+    passage = replace(chunk("a", text if indexed else "Another."), kind=kind)
     turn = EarlierTurn(
-        1, "What is it?", (passage.path,), (text,), (1,), answer=said)
+        1, "What is it?", (passage.path,), (text,), (1,), answer=said,
+        kinds=(kind,) if kind_saved else ())
     request = ToolRequest("Show it", "Show it", earlier=(turn,))
     context = run_context([passage], ask_model=Mock(return_value=reply))
     return tool.run(tool.SourceSettings(), request, context).answer
@@ -247,6 +259,56 @@ class TestShowSource(unittest.TestCase):
             with self.subTest(reply=reply):
                 self.assertEqual(
                     _answer(text, reply).endswith("\n> D4 | 38"), repeats)
+
+    def test_numbers_of_the_file_are_no_citations(self) -> None:
+        for text, shown in (
+            ("Bronze has more tin today [7].",
+             "Bronze has more tin today (7)."),
+            ("[4] Lind E., The bells of the north, 1986.",
+             "(4) Lind E., The bells of the north, 1986."),
+            ("They sing \u201clower\u201d[3, 5\u20137][12] in winter.",
+             "They sing \u201clower\u201d(3, 5\u20137)(12) in winter."),
+            ("A bell costs $120 [7] and a rope $35 [8].",
+             "A bell costs $120 (7) and a rope $35 (8)."),
+        ):
+            with self.subTest(text=text):
+                answer = _answer(text, "It is about bells [1].")
+                self.assertEqual(answer.split("\n")[1], f"> {shown}")
+                self.assertEqual(cited_numbers(answer), (1,))
+
+    def test_other_numbers_in_brackets_stay(self) -> None:
+        tones = "tones = [1, 2]"
+        for text, shown in (
+            ("Then tones[1][2] is the tone f(x)[1] of all.", None),
+            (f"Now {tones} has two of them, `[3]` and ``[4]``.", None),
+            ("To ring them, write ring([1, 2]) or tones=[1, 2] now.", None),
+            ("```python\nring([1, 2])\n```", "`ring([1, 2])`"),
+            # Only one end of the block of code is shown.
+            ("Ring them all now:\nring([1, 2])\n```\nThey ring [7].",
+             "Ring them all now: ring([1, 2]) They ring [7]."),
+            ("So $l \\in [1, 2]$ and \\(l \\in [2, 3]\\) hold.", None),
+            ("So \\[l \\in [1, 2]\\] and $$l \\in [2, 3]$$ hold.", None),
+            ("Its share lies in [0, 1] for all bells.", None),
+            ("It was cast in the year [1650] or later.", None),
+            ("See [3](https://bells.example/3) for all bells.", None),
+            ("Use \\newcommand \\tone [1]{#1} for all bells.", None),
+            ("Use \\newcommand{\\tone}[2][C4]{#1} for all bells.", None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    _answer(text).split("\n")[1], f"> {shown or text}")
+
+    def test_numbers_in_a_passage_of_code_stay(self) -> None:
+        text = "for tone in [1, 2]: ring(tone, [3])"
+        for kind, stay in (
+            ("python_function", True), ("r_script", True), ("json_file", True),
+            ("notebook_code", True), ("html_element", True),
+            ("notebook_markdown", False), ("pdf_page", False),
+        ):
+            for known in ({}, {"indexed": False}, {"kind_saved": False}):
+                with self.subTest(kind=kind, known=known):
+                    quoted = _answer(text, kind=kind, **known)
+                    self.assertEqual(f"\n> {text}\n" in quoted, stay)
 
 
 if __name__ == "__main__":

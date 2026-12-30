@@ -88,6 +88,7 @@ from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources.source_kinds import CODE_KIND_PREFIXES
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
@@ -144,7 +145,20 @@ _CODE: Final[re.Pattern[str]] = re.compile(
 _LONE_FENCE: Final[re.Pattern[str]] = re.compile(
     rf" {_FENCE}[\w+#.-]*(?={_END}|$)|{_FENCE}(?:[\w+#.-]+(?= ))? ?"
 )
-
+# The numbers with which a file cites, such as "[7]" or "[3, 5-7]". Code and
+# formulas come first, because such a number is something else there. So are a
+# range from 0, a year, and what belongs to a word, a value, a link or a
+# command, as in "x[1]", "f([1])", "x = [1]", "[1](page)" and "[1]{#1}".
+_CITED: Final[re.Pattern[str]] = re.compile(
+    r"(`+)[^`\n]+\1|\$\$[^$]+\$\$|\\\(.+?\\\)|\\\[.+?\\\]"
+    r"|(?<![\\\w$])\$(?![\s$])[^$\n]*[^\s\\$]\$(?![\w$])"
+    r"|(?<![\w\])}=])(?<!\w\()(?<!= )(?P<numbers>"
+    r"(?:\[[1-9]\d{0,2}(?:\s*[,\u2013-]\s*[1-9]\d{0,2})*\])+)(?![({])"
+)
+# Beginnings of the kinds of passages that are code.
+_CODE_KINDS: Final[tuple[str, ...]] = (
+    *CODE_KIND_PREFIXES, "notebook_code", "json_", "html_"
+)
 # Text between the marks of the cited sentence in the prompt.
 _MARKED: Final[re.Pattern[str]] = re.compile(
     r">>((?:(?!>>|<<).)+)<<", re.S
@@ -325,6 +339,8 @@ def run(
             kind=saved.kind, section=saved.section,
             pdf_extraction=saved.pdf_extraction,
         )
+        # Not every answer has saved the kind of its passages.
+        code = (saved.kind or sentences[0].chunk.kind).startswith(_CODE_KINDS)
         numbers = []
         chunks = {
             chunk.identifier: chunk for sentence in sentences
@@ -377,7 +393,7 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append(_quotation(sentences, focus))
+        lines.append(_quotation(sentences, focus, code))
         quoted.append((sentences, focus))
         lines.append("")
 
@@ -618,13 +634,16 @@ def _window(
     return sentences[start : focus + around + 1], focus - start, True
 
 
-def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
+def _quotation(
+    sentences: Sequence[Sentence], focus: int | None, code: bool = False,
+) -> str:
     """Quote sentences in Markdown, with the focus sentence in bold.
 
     The lines of the file are joined here. The sign of a heading at the
     beginning would make a heading of the whole quotation, so it is left out.
     A block of code would do the same, or exchange code and text behind it, so
-    it becomes code inside of the line.
+    it becomes code inside of the line. The chat takes "[7]" for a citation of
+    this answer, so the numbers that the file cites with get round brackets.
 
     Parameters
     ----------
@@ -632,6 +651,9 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
         The sentences in their order.
     focus: int | None
         Position of the sentence to mark, if any.
+    code: bool, optional
+        Whether the passage is code, where "[1]" is no citation. Defaults to
+        ``False``.
 
     Returns
     -------
@@ -641,8 +663,13 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
     """
 
     quoted = "> " + _join(sentences, focus, _BEGIN, _END, _QUOTED_LINE)
-    quoted = _LONE_FENCE.sub("", _BLOCK.sub(_as_code, quoted))
+    quoted, cut = _LONE_FENCE.subn("", _BLOCK.sub(_as_code, quoted))
     quoted = _HEADING.sub(r"\1", quoted)
+    # Nothing tells which part is code if a block of code is not shown whole.
+    if not code and not cut:
+        quoted = _CITED.sub(
+            lambda found: found[0] if found["numbers"] is None
+            else found[0].replace("[", "(").replace("]", ")"), quoted)
     return quoted.replace(_BEGIN, "**").replace(_END, "**")
 
 

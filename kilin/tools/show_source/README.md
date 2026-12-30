@@ -19,12 +19,18 @@ about?" It works on what the earlier answer cited, and searches nothing else.
    wishes for answers, such as their language. It does not get what the user
    has settled in the conversation: the explanation says what the source says.
 
-A passage is shown word for word, with the lines of its text joined. In one
-line, some signs of the file would change how the whole quotation looks:
+A passage is shown word for word, with the lines of its text joined. Some signs
+of the file would change how the answer looks or what it says:
 
-- The sign of a heading at the beginning is left out.
+- The sign of a heading at the beginning is left out. It would make a heading
+  of the whole quotation.
 - A block of code becomes code inside of the line, without the name of its
   language. If only one end of the block is shown, its marks are left out.
+- The numbers that the file cites with get round brackets: "(7)" for "[7]". The
+  chat would link them to the passages of this answer. Brackets stay in code
+  and in formulas, and where they belong to something else, as in `x[1]`,
+  "in [0, 1]" and "[2008]". Text that writes about such brackets, for example
+  about a style of citations, also gets round ones.
 
 The prompt marks the meant sentence with `>>` and `<<`. If the model copies a
 sentence with these marks, the explanation is shown without them. If it copies
