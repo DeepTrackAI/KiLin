@@ -9355,7 +9355,8 @@ class RAGSession:
         except Exception:
             reply = ""
         found = passage_sentence(
-            _numbered_citations(reply), message, evidence)
+            _numbered_citations(reply), message, evidence,
+            before[0] if before else "")
         cited = cited_numbers(found)
         return Note(message, found), tuple(
             item for item in evidence if item.citation in cited)

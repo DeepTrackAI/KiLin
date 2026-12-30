@@ -105,7 +105,7 @@ class TestPassagePrompt(unittest.TestCase):
             "[1] file_1.md\nAt 7:40.\n\n[2] file_2.md\nTwo sailors.\n\n"
             "This was said before: When does it leave?\n"
             "The answer was: At 7:40.\n\n"
-            f"This is new: \"{TOLD}\"\n\nIf this changes"), prompt)
+            f"This is new: \"{TOLD}\"\n\nIf a passage says"), prompt)
         self.assertTrue(prompt.endswith("reply only: NOTHING"))
 
     def test_nothing_that_a_model_could_copy(self) -> None:
@@ -125,7 +125,8 @@ class TestPassageSentence(unittest.TestCase):
     evidence = _passages(
         "The first ferry leaves at 7:40.",
         "Dr. Lund checks the ferry on 4 May. It costs 0.25 crowns.",
-        "Two sailors work on it. The harbour is closed at night.")
+        "Two sailors work on it. The harbour is closed at night.",
+        "\u6e21\u8f6e\u4e03\u70b9\u56db\u5341\u5f00\u3002")
 
     def _taken(self, reply: str, told: str = TOLD) -> str:
         return passage_sentence(reply, told, self.evidence)
@@ -134,7 +135,7 @@ class TestPassageSentence(unittest.TestCase):
         for sentence in (
             "timetable.md says that the first ferry leaves at 7:40 [1].",
             "timetable.md has 7:40. [1]",
-            "timetable.md [1] and crew.md [3] have other times.",
+            "timetable.md [1] and crew.md [3] have another first ferry.",
             "This contradicts [1], which has 7:40.",
             "Der Fahrplan nennt noch 7:40 [1].",
             "timetable.md: 7:40 [1]",
@@ -151,7 +152,7 @@ class TestPassageSentence(unittest.TestCase):
 
     def test_only_with_passages_that_the_model_got(self) -> None:
         for reply in ("", "NOTHING", "NOTHING [1]", "The plan has 7:40.",
-                      "The plan has 7:40 [4].", "The plan has 7:40 [1, 4].",
+                      "The plan has 7:40 [5].", "The plan has 7:40 [1, 5].",
                       "[1]"):
             with self.subTest(reply=reply):
                 self.assertEqual(self._taken(reply), "")
@@ -187,7 +188,7 @@ class TestPassageSentence(unittest.TestCase):
     def test_no_question(self) -> None:
         """Take what stands in front of one, but not the question."""
 
-        for end in ("7:40 [1].", "7:40 [1]!", "7:40. [1]", "0.25 [2]."):
+        for end in ("7:40 [1].", "7:40 [1]!", "7:40. [1]"):
             with self.subTest(end=end):
                 self.assertEqual(self._taken(
                     f"The plan has {end} Should it change [1]?"),
@@ -197,21 +198,31 @@ class TestPassageSentence(unittest.TestCase):
             with self.subTest(reply=reply):
                 self.assertEqual(self._taken(reply), "")
         self.assertEqual(self._taken(
-            "\u8ba1\u5212\u662f\u4e03\u70b9\u56db\u5341 [1]\u3002"
-            "\u8981\u6539\u5417\uff1f"),
-            "\u8ba1\u5212\u662f\u4e03\u70b9\u56db\u5341 [1]\u3002")
+            "\u8ba1\u5212\u662f\u4e03\u70b9\u56db\u5341 [4]\u3002"
+            "\u8981\u6539\u5417\uff1f",
+            "\u6e21\u8f6e\u4e03\u70b9\u5341\u5206\u5f00\u3002"),
+            "\u8ba1\u5212\u662f\u4e03\u70b9\u56db\u5341 [4]\u3002")
 
     def test_not_what_the_user_has_said(self) -> None:
         """A file does not say it, whatever the model cites."""
 
+        ferry = "\u041f\u0430\u0440\u043e\u043c \u0438\u0434\u0451\u0442"
         for told, reply in (
             (TOLD, "The ferry leaves at 7:10 now [1]."),
             (TOLD, "The ferry leaves at 7:10 now, not at 7:40 [1]."),
             ("Dr. Berg checks the ferry on 9 May.",
              "crew.md says that Dr. Berg checks the ferry on 9 May [2]."),
-            ("Two sailors work on it.", "Two sailors work on it [3]."),
-            ("Two sailors work on it.",
-             "It is the two sailors who work on it [3]."),
+            # Neither if the citation, or only the name of a file, is in front.
+            (TOLD, "[1] The first ferry leaves at 7:10 now."),
+            (TOLD, "timetable.md [1]: The first ferry leaves at 7:10 now."),
+            ("The harbour is open at night.",
+             "crew.md [3]: The harbour is open at night."),
+            ("Harbour nights are free.", "crew.md [3]: They are free."),
+            # Another file has these words, not the one that is cited.
+            ("The harbour is full.",
+             "timetable.md says that sailors sleep in the harbour [1]."),
+            # Or in other scripts.
+            (f"{ferry}.", f"{ferry} [1]."),
         ):
             with self.subTest(reply=reply):
                 self.assertEqual(self._taken(reply, told), "")
@@ -219,14 +230,52 @@ class TestPassageSentence(unittest.TestCase):
         self.assertEqual(self._taken(
             "The ferry leaves at 7:10 now [1]. The timetable has 7:40 [1]."),
             "The timetable has 7:40 [1].")
-        # A file with the same facts may be named.
-        same = "crew.md says that two sailors work on it [3]."
-        self.assertEqual(self._taken(same, "Two sailors work on it."), same)
+        # A file with the same facts may be named, and so may what the user
+        # has just called wrong.
+        for told, reply in (
+            ("Two sailors work on it.",
+             "crew.md says that two sailors work on it [3]."),
+            ("Three sailors work on it, not two.",
+             "crew.md says that two sailors work on it [3]."),
+            ("The harbour is open at night.",
+             "crew.md says that the harbour is closed, not open [3]."),
+        ):
+            with self.subTest(told=told):
+                self.assertEqual(self._taken(reply, told), reply)
+
+    def test_only_what_has_to_do_with_the_message(self) -> None:
+        """Leave out other facts, and a mere name of a file."""
+
+        other = "crew.md says that two sailors work on it [3]."
+        for told, reply in (
+            (TOLD, other),
+            ("My brother is a cook.", "crew.md says that it costs 0.25 [2]."),
+            (TOLD, "timetable.md [1]."),
+            # The name of a file does not make it fit.
+            ("The file is lost.", "file_2.md says that it costs 0.25 [2]."),
+            ("The file is lost.", "file_2 says that it costs 0.25 [2]."),
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(self._taken(reply, told), "")
+        # In every script.
+        ferry = "\u041f\u0430\u0440\u043e\u043c"
+        for reply in (f"{ferry}: 7:40 [1].", "\u0412 7:40 [1]."):
+            with self.subTest(reply=reply):
+                self.assertEqual(
+                    self._taken(reply, f"{ferry} \u0438\u0434\u0451\u0442."),
+                    reply if ferry in reply else "")
+        # The message can point back to what was said before.
+        for reply, taken in ((other, other), (other.replace(" [3]", ""), "")):
+            with self.subTest(reply=reply):
+                self.assertEqual(passage_sentence(
+                    reply, "That is not enough.", self.evidence,
+                    "How many sailors are there?"), taken)
 
     def test_not_what_the_files_do_not_mention(self) -> None:
         for reply in (
             "The files do not mention the weather [1].",
             "crew.md [3] does not specify who steers.",
+            "timetable.md does not mention when the first ferry returns [1].",
             "There is no information about the wind in the files [1].",
         ):
             with self.subTest(reply=reply):
@@ -240,7 +289,8 @@ class TestPassageSentence(unittest.TestCase):
             "crew.md [2] has 0.25 crowns.",
         ):
             with self.subTest(sentence=sentence):
-                self.assertEqual(self._taken(sentence), sentence)
+                self.assertEqual(
+                    list(statements._sentences(sentence)), [sentence])
         self.assertEqual(
             self._taken("It leaves later. [1] states that it is 7:40."),
             "[1] states that it is 7:40.")

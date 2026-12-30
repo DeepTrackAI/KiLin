@@ -12,8 +12,8 @@ Key Features
 - No model repeats what the user has said, so a note cannot turn it around, in
   any language.
 - A model writes only what a file says. Its sentence is left out if it cites
-  no passage, if it only repeats the user, and if it asks something or tells
-  what the files do not mention.
+  no passage, if it has nothing to do with the message or only repeats it,
+  and if it asks something or tells what the files do not mention.
 - The message is not added to what KíLín remembers. ``kilin.remembering`` is
   for that.
 
@@ -45,7 +45,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence, Set
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 import re
 from typing import Final
@@ -87,11 +87,11 @@ PASSAGE_SYSTEM: Final[str] = (
 )
 _NOTHING: Final[str] = "NOTHING"
 _ASK: Final[str] = (
-    "If this changes what a passage says, or if a value from a passage is "
-    "needed now, tell what the passage says about it, in one short sentence "
-    "and in the language of the new text. Begin with the name of the file, "
-    "and end with the number of the passage in square brackets.\n"
-    f"If there is no such passage, reply only: {_NOTHING}"
+    "If a passage says something else than this, tell what it says, in one "
+    "short sentence and in the language of the new text. Begin with the name "
+    "of the file, and end with the number of the passage in square "
+    "brackets.\n"
+    f"If no passage says something else, reply only: {_NOTHING}"
 )
 
 # Characters of the user's words in a note. The message stands above it.
@@ -109,6 +109,9 @@ _SENTENCE_END: Final[re.Pattern[str]] = re.compile(
     r"(?:[ \t]*\[\d[\d\s,]*\])*"
     r"(?=\s*$|\s+(?:[^\Wa-z_]|[\"'\u201c\u2018(\[*])"
     r"|(?<=[\u3002\uff01\uff1f])\S)")
+_OTHER_SCRIPTS: Final[re.Pattern[str]] = re.compile(
+    r"[\u3040-\u30ff\u3400-\u9fff]"
+    r"|[^\W\d_\u0000-\u024f\u3040-\u30ff\u3400-\u9fff]+")
 _LINE_MARK: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:[-*+\u2022>]\s+|\d+[.)]\s+)*")
 
@@ -226,25 +229,25 @@ def passage_prompt(
         f"This is new: \"{message}\"", _ASK))
 
 
-def _terms(text: str) -> Set[str]:
-    """Return the words by which a sentence is compared with the message.
+def _terms(text: str) -> set[str]:
+    """Return the words by which a sentence, a message and a file compare.
 
     Parameters
     ----------
     text: str
-        The message, or a sentence of a model.
+        The message, a sentence of a model, or a passage.
 
     Returns
     -------
-    Set[str]
-        The distinctive words and numbers, or all words of a text without
-        any, such as one in Chinese.
+    set[str]
+        The distinctive words and numbers. Of other scripts than Latin, all
+        words count, and in Chinese and Japanese each character.
 
     """
 
     text = remove_history_citations(text)
-    return statement_terms(text) or set(
-        re.findall(r"\w+", text.casefold()))
+    return set(statement_terms(text)) | set(
+        _OTHER_SCRIPTS.findall(text.casefold()))
 
 
 def _sentences(reply: str) -> Iterator[str]:
@@ -274,8 +277,52 @@ def _sentences(reply: str) -> Iterator[str]:
             yield line[begin:].strip()
 
 
+def _says_more(
+    sentence: str, message: str, before: str,
+    evidence: Sequence[_Passage],
+) -> bool:
+    """Return whether a sentence tells of a file what matters here.
+
+    Parameters
+    ----------
+    sentence: str
+        Sentence of a model, with valid citations.
+    message: str
+        What the user tells.
+    before: str
+        The last message, if this one points back to it.
+    evidence: Sequence[_Passage]
+        Passages that the model was given.
+
+    Returns
+    -------
+    bool
+        True if the sentence shares a word with what was said, and has
+        nothing that only the user has said, unless it also has something
+        that only the file says. The names of files do not count.
+
+    """
+
+    cited = cited_numbers(sentence)
+    said = remove_history_citations(sentence)
+    for name in sorted({name for item in evidence for name in (
+            item.path.name, item.path.stem)}, key=len, reverse=True):
+        said = said.replace(name, " ")
+    words, told = _terms(said), _terms(message)
+    if not words & (told | _terms(before)):
+        return False
+    of_file = set().union(*(
+        _terms(item.text) for item in evidence if item.citation in cited))
+    if words & told - of_file and not (words - told) & of_file:
+        return False
+    # A model can put the citation in front, where it covers no words.
+    marks = "".join(f"[{number}]" for number in sorted(cited))
+    return not remove_settled_citations(
+        f"{said} {marks}.", evidence, (message,))[1]
+
+
 def passage_sentence(
-    reply: str, message: str, evidence: Sequence[_Passage],
+    reply: str, message: str, evidence: Sequence[_Passage], before: str = "",
 ) -> str:
     """Take what a file says from the reply of a model.
 
@@ -287,20 +334,21 @@ def passage_sentence(
         What the user tells.
     evidence: Sequence[_Passage]
         Passages that the model was given.
+    before: str, optional
+        The last message, if this one points back to it. Defaults to ``""``.
 
     Returns
     -------
     str
-        The first sentence that cites them and no others, and that says more
-        than the message. Empty if there is none. A question is none, and
-        neither is a sentence about what the files do not mention, or one
-        with a citation for what only the user says. What stands behind the
-        word "nothing" does not count.
+        The first sentence that cites them and no others, and that tells
+        what a file says about the message. Empty if there is none. A
+        question is none, and neither is a sentence about what the files do
+        not mention, or one with a citation for what only the user says.
+        What stands behind the word "nothing" does not count.
 
     """
 
     numbers = {item.citation for item in evidence}
-    told = _terms(message)
     for sentence in _sentences(re.split(
             rf"\b{_NOTHING}\b", reply, maxsplit=1, flags=re.I)[0]):
         cited = cited_numbers(sentence)
@@ -308,9 +356,7 @@ def passage_sentence(
             cited and numbers.issuperset(cited)
             and not _QUESTION_MARK.search(sentence)
             and not _WORDS.NOT_STATED.search(sentence)
-            and not remove_settled_citations(
-                sentence, evidence, (message,))[1]
-            and _terms(sentence) - told
+            and _says_more(sentence, message, before, evidence)
         ):
             return sentence
     return ""

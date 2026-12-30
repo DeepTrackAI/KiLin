@@ -337,7 +337,8 @@ in the same way. If the message only tells something, the router is not asked,
 and the message gets the intent `statement` of `kilin/statements.py`, which no
 project type has.
 
-> Noted: “The first ferry leaves at 7:10 now.” timetable.md has 7:40 [1].
+> Noted: “The first ferry leaves at 7:10 now.” timetable.md says that it leaves at
+> 7:40 [1].
 
 - **The user's own words** stand in the note, so it cannot turn around what was
   said, in any language. A quote of more than 200 characters is shortened. The
@@ -350,9 +351,10 @@ project type has.
   found with the words of the message in the whole project, and the last message
   and answer if the words point back to them ("That is too late for us."). KíLín
   does not ask which document is meant.
-- **This sentence is left out** if it cites none of these passages, if it only
-  repeats the user, if it asks something, and if it tells what the files do not
-  mention (`passage_sentence()`). The note then ends after the quote. The same
+- **This sentence is left out** if it cites none of these passages, if it
+  shares no word with what was said, if it tells of a file what only the user has
+  said, if it asks something, and if it tells what the files do not mention
+  (`passage_sentence()`). When in doubt, the note ends after the quote. The same
   holds if nothing was found or if the call fails. Only the passages that the note
   cites are saved with it.
 - **Not judged** are messages with a question mark or more than 400 characters, a
@@ -385,6 +387,20 @@ question mark, in seven languages:
 A small model takes some requests for statements, such as "Group the options by
 topic." The user then gets a note instead of an answer, and can send the message
 again and choose **Try another way**.
+
+The sentence about a file was tried with 72 invented statements in eight small
+projects. For 53 of them, a file says something that matters:
+
+| Model | Right | Something else | No sentence |
+| --- | --- | --- | --- |
+| 4B | 17 | 3 | 33 |
+| 8B | 10 | 0 | 43 |
+| 14B | 25 | 3 | 25 |
+| 27B | 37 | 0 | 16 |
+
+The rules for leaving a sentence out were chosen with these replies, so new ones can
+come out a little worse. Small models often write nothing, or in another language than
+that of the message; then the user only gets the quote.
 
 ## History and follow-up semantics
 

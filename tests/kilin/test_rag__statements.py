@@ -207,11 +207,12 @@ class TestStatementsInSession(unittest.TestCase):
 
     def test_numbers_of_the_user_are_no_citations(self) -> None:
         session = self._open()
-        turn = self._tell(session, "The time in [2] is old, says [source 1].",
-                          "timetable.md has 7:40 [1].")
+        said = "timetable.md says that the first ferry leaves at 7:40 [1]."
+        turn = self._tell(
+            session, "The first ferry in [2] is old, says [source 1].", said)
         self.assertEqual(turn.answer, (
-            "Noted: \u201cThe time in (2) is old, says [source 1].\u201d "
-            "timetable.md has 7:40 [1]."))
+            "Noted: \u201cThe first ferry in (2) is old, says [source 1]."
+            f"\u201d {said}"))
         self.assertEqual([item.citation for item in turn.evidence], [1])
         self.assertNotIn("invalid_citations", turn.parameters)
 
@@ -271,6 +272,14 @@ class TestStatementsInSession(unittest.TestCase):
                                  [1] if points else [])
                 self.assertEqual(turn.parameters["related_turn_ids"], [1])
                 self.assertEqual("retrieval_query" in turn.parameters, points)
+        # A sentence can share its words with the question, too.
+        said = "timetable.md says that the first ferry leaves at 7:40 [1]."
+        for told, found in (("That is too late for us.", said),
+                            ("We sleep in the old school.", "")):
+            with self.subTest(told=told):
+                del session.turns[1:]
+                turn = self._tell(session, told, said)
+                self.assertTrue(turn.answer.endswith(found or "\u201d"))
 
     def test_only_wishes_about_the_text_count(self) -> None:
         """Leave out what the user settled: a file says something else."""
