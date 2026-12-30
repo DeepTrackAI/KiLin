@@ -11,7 +11,7 @@ is immediate.
 listing does), keeps only terms that occur in the question, and matches
 them flexibly ("XYZ2", "XYZ 2", "xyz-2"). Terms that only name the
 documents ("the paper", "this study") are dropped, since they say
-nothing about the content.
+nothing about the content, and so are small words such as "they".
 
 Matching is case-insensitive and whole-word, so it finds spellings of the
 term but not synonyms or paraphrases; the quick version is therefore a
@@ -86,6 +86,8 @@ __all__ = ["content_terms", "matched_terms", "term_hits", "term_label"]
 
 _WORDS: Final = MESSAGES.document_names
 
+# A term of nothing but these words is not searched for.
+_NO_TERMS: Final[frozenset[str]] = _WORDS.DOCUMENT_WORDS | _WORDS.SMALL_WORDS
 # Longest router reply naming the terms; the same budget as exact-term
 # listing without categories.
 _TERMS_REPLY_TOKENS: Final[int] = 128
@@ -121,10 +123,11 @@ def term_hits(
     except Exception:  # Without terms, the quick version is a sample.
         return (), []
 
-    # A "term" that only names the documents ("the paper") finds nothing.
+    # A "term" that only names the documents ("the paper") finds nothing,
+    # and a small word ("they") nearly every passage.
     terms = tuple(
         term for term in validated_terms(reply, question)
-        if not set(term.casefold().split()) <= _WORDS.DOCUMENT_WORDS
+        if term.isupper() or not set(term.casefold().split()) <= _NO_TERMS
     )
     if not terms:
         return (), []

@@ -27,8 +27,8 @@ the fact may not be among them. This tool can read every passage instead.
    exposure" for "exposure time". If some of the terms have no match, the
    passages ranked closest to them are read too, in turns, up to one page of
    results (the project's `retrieval_count`), and the plan says so. Names of
-   documents and phrases such as "linked supplementary evidence" are not
-   searched for.
+   documents, phrases such as "linked supplementary evidence" and small words
+   such as "they" are not searched for.
 5. **Quick, without exact terms or without a match:** the model answers from
    the best-ranked passages. Before that, it is asked whether these passages
    answer the question. If it clearly says no, the next page of results is
