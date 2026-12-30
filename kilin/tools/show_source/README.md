@@ -27,7 +27,8 @@ line, some signs of the file would change how the whole quotation looks:
   language. If only one end of the block is shown, its marks are left out.
 
 The prompt marks the meant sentence with `>>` and `<<`. If the model copies a
-sentence with these marks, the explanation is shown without them.
+sentence with these marks, the explanation is shown without them. If it copies
+nothing but the passage, there is no explanation: the passage stands above.
 
 If the index no longer has a passage at its place, the text that was saved with
 the earlier answer is shown on its own, and the answer says so. If no sentence

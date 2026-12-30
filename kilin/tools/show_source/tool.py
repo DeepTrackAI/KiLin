@@ -149,6 +149,11 @@ _LONE_FENCE: Final[re.Pattern[str]] = re.compile(
 _MARKED: Final[re.Pattern[str]] = re.compile(
     r">>((?:(?!>>|<<).)+)<<", re.S
 )
+# What does not count when a text is compared with a copy of it: citations and
+# all signs that are neither letters nor digits.
+_NO_LETTERS: Final[re.Pattern[str]] = re.compile(
+    r"\[\d[\d\s,\u2013-]*\]|[\W_]"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,7 +313,7 @@ def run(
     )
     windows: list[tuple[int, str, str]] = []
     lines: list[str] = []
-    shown: list[Sentence] = []
+    quoted: list[tuple[list[Sentence], int | None]] = []
     evidence: list[dict[str, object]] = []
     focus_windows: list[str] = []
     historical: list[int] = []
@@ -373,7 +378,7 @@ def run(
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
         lines.append(_quotation(sentences, focus))
-        shown.extend(sentences)
+        quoted.append((sentences, focus))
         lines.append("")
 
     services.validate()
@@ -403,7 +408,10 @@ def run(
                     "historical_passages": historical})
     # The lines end with an empty one, which sets the explanation apart from
     # the quotation above it.
-    answer = "\n".join((*lines, _explanation(explanation, shown))).rstrip()
+    labels = [label for _, label, _ in windows]
+    answer = "\n".join(
+        (*lines, _explanation(explanation, quoted, labels))
+    ).rstrip()
     return partial_result(
         ToolResult(answer, tuple(evidence), summary), failures,
         completed=bool(evidence),
@@ -638,32 +646,49 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
     return quoted.replace(_BEGIN, "**").replace(_END, "**")
 
 
-def _explanation(reply: str, shown: Sequence[Sentence]) -> str:
+def _explanation(
+    reply: str, quoted: Sequence[tuple[Sequence[Sentence], int | None]],
+    labels: Sequence[str],
+) -> str:
     """Return the explanation of the model as the user sees it.
 
-    The cited sentence stands between ``>>`` and ``<<`` in the prompt. A model
-    can copy these marks with the sentence, but they mean nothing to the user.
+    A model can copy the prompt instead of explaining it. The user sees the
+    quotations already. The marks ``>>`` and ``<<`` around the cited sentence
+    mean nothing outside of the prompt.
 
     Parameters
     ----------
     reply: str
         What the model has written.
-    shown: Sequence[Sentence]
-        The sentences of all quotations.
+    quoted: Sequence[tuple[Sequence[Sentence], int | None]]
+        The sentences of each quotation, and the position of the focus.
+    labels: Sequence[str]
+        The places of the passages, as they stand in the prompt.
 
     Returns
     -------
     str
         The reply, without these marks around sentences of the quotations.
+        Empty if it says nothing else than the quotations, with a focus
+        sentence, or with all of a quotation that has none.
 
     """
 
-    sentences = [_letters(sentence.text) for sentence in shown]
-    everything = "".join(sentences)
+    texts = [_letters(_join(some, None, "", "")) for some, _ in quoted]
+    shown = "".join(texts)
+    said = reply
+    for label in labels:
+        said = said.replace(label, "")
+    if _is_copy(said, shown, [
+        text if focus is None else _letters(some[focus].text)
+        for text, (some, focus) in zip(texts, quoted)
+    ]):
+        return ""
+
+    whole = [_letters(one.text) for some, _ in quoted for one in some]
     return _MARKED.sub(
         lambda marked: marked[1].strip()
-        if _is_copy(marked[1], everything, sentences) else marked[0],
-        reply,
+        if _is_copy(marked[1], shown, whole) else marked[0], reply
     ).strip()
 
 
@@ -696,7 +721,8 @@ def _letters(text: str) -> str:
     """Return only the letters and digits of a text, to find copies of it.
 
     A model copies the words, but it can join a word that is divided at the
-    end of a line, and leave out signs of Markdown.
+    end of a line, and leave out signs of Markdown. Numbers in brackets are
+    left out, because it can add its own citations.
 
     Parameters
     ----------
@@ -710,8 +736,7 @@ def _letters(text: str) -> str:
 
     """
 
-    return re.sub(
-        r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
+    return _NO_LETTERS.sub("", unicodedata.normalize("NFKC", text)).casefold()
 
 
 def _as_code(block: re.Match[str]) -> str:

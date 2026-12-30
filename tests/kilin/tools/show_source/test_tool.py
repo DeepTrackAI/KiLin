@@ -218,6 +218,36 @@ class TestShowSource(unittest.TestCase):
                     _answer(text, reply, said="cast").split("\n\n", 1)[1],
                     reply if below is None else below)
 
+    def test_explanation_that_only_repeats_the_quotation(self) -> None:
+        old, cast, last = (
+            "The bells are of bronze [7].", "They were cast in one summer.",
+            "Nobody plays in the winter.")
+        text = f"# The old bells\n\n{old} {cast} {last}"
+        for reply, repeats in (
+            (f">>{cast}<<", True),
+            (f"\u201c{cast}\u201d [1]", True),
+            (f"[1] The old bells {old} {cast} {last}", True),
+            (f"[1] paper.md:1-3:\n{old}\n\n>>{cast}<<\n{last}", True),
+            # These say more or less than the marked sentence.
+            ("In one summer [1].", False),
+            (last, False),
+            (f"{cast} This was in 1650.", False),
+            (f"{cast} {old}", False),
+            ("They were cast in two summers.", False),
+        ):
+            with self.subTest(reply=reply):
+                below = _answer(text, reply, said="cast").split("\n")[2:]
+                self.assertEqual(
+                    below, [] if repeats else ["", *reply.split("\n")])
+
+    def test_copy_of_a_quotation_without_a_marked_sentence(self) -> None:
+        rows = "Tone | Weight\nC4 | 40\nD4 | 38"
+        text = f"All bells have a tone.\n\n{rows}"
+        for reply, repeats in ((text, True), (rows, False)):
+            with self.subTest(reply=reply):
+                self.assertEqual(
+                    _answer(text, reply).endswith("\n> D4 | 38"), repeats)
+
 
 if __name__ == "__main__":
     unittest.main()
