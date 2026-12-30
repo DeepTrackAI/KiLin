@@ -117,6 +117,7 @@ from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.sources.typed_signs import as_typed
+from kilin.tools._shared.latex_text import LATEX_CITE
 from kilin.tools._shared.sentences import Sentence
 
 __all__ = [
@@ -216,6 +217,11 @@ _PAIRS: Final[dict[str, str]] = {
 }
 _PAIRED: Final[re.Pattern[str]] = re.compile(
     r"[.,;:]?(?:([*_`$\"])\1*|[(){}\[\]“”‘’«»])"
+)
+# The LaTeX citations behind the words of a quote. It can stop inside the last
+# one, so the closing brace, the end of the pattern, may be missing.
+_CITED_LAST: Final[re.Pattern[str]] = re.compile(
+    rf"(?:[~\s]*{LATEX_CITE.pattern}?)+$"
 )
 # Longest unconfirmed quote shown in a comment, in characters.
 _SHOWN_QUOTE: Final[int] = 200
@@ -1033,8 +1039,9 @@ def _passage_with(
         ``_QUOTE_NEAR`` words of those runs; and
         the passage's matching words, as printed, with "…" where words of
         the passage between them are left out, and with the numbers, signs
-        and brackets around them (``_printed_beside``), but no full stop at
-        the end. None when no passage holds the quote with its numbers.
+        and brackets around them (``_printed_beside``), but no full stop or
+        LaTeX citation at the end. None when no passage holds the quote with
+        its numbers.
 
     """
 
@@ -1114,6 +1121,7 @@ def _passage_with(
                 continue
             before = _LINE_SIGNS.sub("", before[::-1])
             shown = " ".join(f"{before}{shown}{after}".split())
+            shown = _CITED_LAST.sub("", shown) or shown
             best = (share, chunk, shown)
             if share == 1.0:
                 break

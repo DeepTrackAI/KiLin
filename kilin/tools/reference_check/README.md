@@ -203,7 +203,8 @@ their places, also in names such as "CD4", the same negations and the same
 direction ("increased" or "reduced"). Case, spaces, citation numbers that the
 model leaves out, and words that a PDF divides at the end of a line do not
 matter. A quote that is found is shown in the words of the passage, with the
-numbers, signs and brackets at its ends, but without the last full stop.
+numbers, signs and brackets at its ends, but without the last full stop, and
+without the `\cite` of a LaTeX file in front of it.
 
 | Check of the quote | Name in the data | Meaning |
 | --- | --- | --- |

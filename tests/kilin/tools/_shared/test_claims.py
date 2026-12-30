@@ -236,6 +236,23 @@ class TestParseVerdict(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertEqual(self._shown(said, text), shown)
 
+    def test_latex_citation_at_the_end_of_a_quote(self) -> None:
+        plain = "The dough rose by a third in the first hour"
+        for cited in (
+            "~\\cite{ohm1986dough}.", " \\citep[see][p.~2]{lind04, ohm86}.",
+            "~\\cite{ohm86}~\\cite{lind04}.", "~\\autocite*{ohm86}.", ".",
+        ):
+            text = f"{plain}{cited} It was cold."
+            for said in (f"{plain}{cited}", f"{plain}.",
+                         f"{plain}{cited.split(',')[0].rstrip('}.')}"):
+                with self.subTest(said=said):
+                    self.assertEqual(self._shown(said, text), plain)
+        # Inside of a quote, and where nothing else is quoted, it stays.
+        for said in ("The dough of Ohm~\\cite{ohm86} rose",
+                     "\\cite{lind04,lind05,ohm86}"):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, f"{said}. Hot."), said)
+
     def test_every_number_of_a_quote_counts(self) -> None:
         text = (
             "Pipe C4 of the old organ was the first to crack (Fig. 2b). "
