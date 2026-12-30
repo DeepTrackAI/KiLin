@@ -483,6 +483,10 @@ part and write notes that cite its passages (`take_notes()` in
 `kilin/tools/_shared/document_notes.py`). The three rules below hold for all of
 them. `project_summary` has notes of its own.
 
+A part without anything to note gets the reply `NOTHING`. A bullet in front of
+it, small letters and a full stop do not matter. Any other reply without a cited
+passage is unusable, and the part counts as [not read](#partial-tool-completion).
+
 ### Reading a document part again in halves
 
 Reading notes grow with the text they cover, so a dense part can reach the

@@ -462,11 +462,12 @@ def _found_nothing(reply: str) -> bool:
     Returns
     -------
     bool
-        True for ``NOTHING`` alone, with or without a leading bullet.
+        True for ``NOTHING`` alone. A leading bullet, small letters and a
+        full stop do not matter: "- Nothing." has the same meaning.
 
     """
 
-    return reply.strip().lstrip("-*• ").strip() == NOTHING
+    return reply.strip().strip("-*•. ").upper() == NOTHING
 
 
 def _read_part(

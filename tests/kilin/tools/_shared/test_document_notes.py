@@ -229,13 +229,13 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual(event["notes"], 0)
         self.assertNotIn("raw", event)
 
-    def test_bulleted_sentinel_is_an_empty_part(self) -> None:
-        """Accept a bullet in front: "- NOTHING"."""
+    def test_sentinel_in_another_form_is_an_empty_part(self) -> None:
+        """Accept a bullet, small letters and a full stop: "- Nothing."."""
 
+        replies = ("- NOTHING", NOTHING, "- Nothing", "nothing.",
+                   "- NOTHING about ALDER", "Nothing about ALDER is stated.")
         context = SimpleNamespace(
-            ask_model=Mock(side_effect=[
-                "- NOTHING", NOTHING, "- NOTHING about ALDER",
-            ]),
+            ask_model=Mock(side_effect=replies),
             progress=Mock(),
             trace=SimpleNamespace(include_content=False, emit=Mock()),
             trace_turn_id=None,
@@ -243,12 +243,13 @@ class TestDocumentNotes(unittest.TestCase):
         failures: list[dict[str, object]] = []
         notes = take_notes(
             "What maintenance interval is reported for ALDER in the linked "
-            "supplement?", "background.md", ["one", "two", "three"],
-            [[0], [1], [2]], context, failures=failures,
+            "supplement?", "background.md", ["text"] * len(replies),
+            [[index] for index in range(len(replies))], context,
+            failures=failures,
         )
-        self.assertEqual(notes, [(1, []), (2, [])])
-        self.assertEqual([f["part"] for f in failures], [3])
-        self.assertEqual(failures[0]["reason"], "invalid_output")
+        self.assertEqual(notes, [(1, []), (2, []), (3, []), (4, [])])
+        self.assertEqual([f["part"] for f in failures], [5, 6])
+        self.assertEqual({f["reason"] for f in failures}, {"invalid_output"})
 
 
 class TestPagesCitedAsPassages(unittest.TestCase):
