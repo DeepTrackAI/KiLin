@@ -5361,7 +5361,10 @@ function labelsForTurn(turn) {
  * @param thinkingMs Time spent on thinking, or null if absent.
  */
 function renderAnswer(answer, turn, item, thinkingMs = null) {
-  const citations = new Set((turn.evidence || []).map((source) => Number(source.citation)));
+  // An answer that cites no evidence can have numbers of its own, such as
+  // the references in a text of the user. They stay as they are.
+  const cites = turn.parameters?.cites_evidence !== false;
+  const citations = new Set((cites && turn.evidence || []).map((source) => Number(source.citation)));
   const parts = splitThinking(turn.answer);
   if (parts.thinking) {
     answer.append(thoughtsBlock(parts.thinking,

@@ -281,6 +281,72 @@ class TestFilesWithoutSearch(NamedFilesCase):
             self._asked(session)[0])
 
 
+class TestEvidenceNumbers(NamedFilesCase):
+    """Number the passages only for an answer that shall cite them."""
+
+    ASKS = "Shorten play.md."
+
+    def test_intent_decides_whether_its_answer_has_numbers(self) -> None:
+        clean = set()
+        for type_id in kilin.project_type_ids():
+            for name, intent in kilin.project_type(type_id).intents.items():
+                if intent.tool is not None or intent.retrieval_mode != (
+                        "none") or intent.history_policy == "none":
+                    continue
+                with self.subTest(type_id=type_id, intent=name):
+                    session = self._open(type_id, {
+                        "play.md": intent.target_roles[0],
+                    } if intent.target_roles else None)
+                    self._ask(session, "Say hello.", name)
+                    turn = self._ask(session, self.ASKS, name, PLAY)
+                    system, prompt = self._asked(session)
+                    cites = turn.parameters.get("cites_evidence", True)
+                    self.assertEqual("[1] play.md" in prompt, cites)
+                    self.assertEqual("Cite only" in prompt, cites)
+                    self.assertEqual("Cite only" in system, cites)
+                    self.assertEqual("[1]" in turn.answer, cites)
+                    if not cites:
+                        clean.add(name)
+                        self.assertIn(
+                            f"Evidence:\n\nplay.md:1-1\n{PLAY}\n\n"
+                            f"{rag._EVIDENCE_WITHOUT_NUMBERS}", prompt)
+        self.assertEqual(clean, {"writing", "review_writing"})
+
+    def test_numbers_of_the_text_itself_stay(self) -> None:
+        """Keep the references that a text of the user has."""
+
+        session = self._open("writing", texts={
+            "play.md": "Birds sleep [3]. Swords do not [1, 7]."})
+        answer = "Birds sleep [3], swords do not [1, 7]."
+        turn = self._ask(session, self.ASKS, "writing", answer)
+        self.assertEqual(turn.answer, answer)
+        self.assertIs(turn.parameters["cites_evidence"], False)
+        self.assertNotIn("added_citations", turn.parameters)
+
+    def test_answer_without_a_file_has_no_mark(self) -> None:
+        session = self._open("writing")
+        turn = self._ask(session, "Invent a storm.", "writing")
+        self.assertNotIn("cites_evidence", turn.parameters)
+
+    def test_remembered_messages_and_several_files(self) -> None:
+        """Have no rule for citations beside other context either."""
+
+        evidence = tuple(
+            rag.Evidence(number, Path(name), 1, 1, None, text)
+            for number, (name, text) in enumerate(TEXTS.items(), 1))
+        with patch.object(rag, "render_memory_hits", return_value="MEMORY"):
+            for memory in ((), (Mock(),)):
+                numbered, plain = (rag._answer_prompt(
+                    "Write a summary of all the documents.", evidence,
+                    memory_hits=memory, cites=cites,
+                ) for cites in (True, False))
+                self.assertIn("Cite the numbered evidence", numbered)
+                self.assertIn("[1] play.md", numbered)
+                self.assertIn("EVIDENCE:" if memory else "Evidence:", plain)
+                self.assertNotRegex(plain, r"\[\d\]|numbered evidence")
+                self.assertEqual("MEMORY" in plain, bool(memory))
+
+
 class TestRolesOfNamedFiles(NamedFilesCase):
 
     def test_only_files_with_a_readable_role(self) -> None:

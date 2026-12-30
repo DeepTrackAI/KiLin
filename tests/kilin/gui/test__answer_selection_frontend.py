@@ -203,6 +203,10 @@ button.events.click({ stopPropagation: () => { stopped = true; } });
 assert.equal(stopped, true);
 assert.deepEqual(shown, [true]);
 assert.deepEqual(selected, [[item, turn, 4]]);
+// In an answer without citations, a number belongs to the text.
+const plain = new Element("div");
+renderAnswer(plain, { ...turn, parameters: { cites_evidence: false } }, item);
+assert.deepEqual(plain.children[0].children, []);
 console.log("citation opens its reference");
 """
         result = run_node(script)

@@ -315,7 +315,10 @@ class TestRAGConversationMemory(unittest.TestCase):
         self.assertNotEqual(memory_query, source_query)
 
     def test_source_and_memory_prompt_citations_are_separate(self):
-        source_intent = replace(self.intent, retrieval_mode="search")
+        # An intent that cites its evidence.
+        source_intent = replace(
+            self.intent, retrieval_mode="search", conditional_prompts=(),
+            conditional_answer_guidance=())
         config = replace(
             self.config,
             intents={**self.config.intents, "writing": source_intent},

@@ -982,7 +982,8 @@ model otherwise copies as citations.
 
 This evidence prompt is the only instruction that asks for citation
 numbers. An answer without evidence, such as small talk or a search that
-found nothing, receives the question as written and is asked for none.
+found nothing, receives the question as written and is asked for none. An
+intent can also have [answers without citations](#answers-without-citations).
 The bundled project types therefore do not ask for citations in their
 own instructions and guidance, which every answer receives: small models
 follow them and cite sources that do not exist. Numbers a model writes
@@ -1071,6 +1072,19 @@ a statement that turns a finding around still repeats its words. Paraphrases
 and answers in another language than their evidence stay uncited. Citations are
 added after the answer has been streamed, so a client must show the returned
 or saved answer at the end.
+
+### Answers without citations
+
+A text for a manuscript shall have no evidence numbers. An intent such as
+`writing` therefore sets `evidence_available` to `false` in both maps of its
+[conditional instructions](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+If it reads [a file that the message asks for](#a-file-that-the-message-asks-for),
+the passages have no numbers in its prompt, and no rule for citations follows
+them: a model that sees numbers writes them, even if it is told not to.
+
+The passages are saved with the answer and shown beside it as always. The turn
+parameter `cites_evidence` is `false`, and the app links no number to a passage:
+in "Birds sleep standing [3]", the number is a reference of the text itself.
 
 ### Citations written as words
 

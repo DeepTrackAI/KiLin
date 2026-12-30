@@ -3003,6 +3003,13 @@ class RAGSession:
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
+                # A project type can switch the citation instruction off.
+                cites = (
+                    "evidence_available" in dict((*active, *active_guidance))
+                    or "evidence_available"
+                    not in dict(instructions.conditional))
+                if evidence and not cites:
+                    effective["cites_evidence"] = False
                 base_system = instructions.compose(
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
@@ -3046,7 +3053,7 @@ class RAGSession:
                         base_system,
                         full_history=bool(messages),
                         compact=compact,
-                        evidence=bool(evidence),
+                        evidence=bool(evidence) and cites,
                     ) + memory_policy
 
                 prepare_prompt = partial(
@@ -3054,6 +3061,7 @@ class RAGSession:
                     question,
                     evidence,
                     resolved_guidance,
+                    cites=cites,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
                     allow_implicit_documents=not intent.prefer_source_code,
@@ -3216,19 +3224,12 @@ class RAGSession:
                     effective["temperature_effective"] = (
                         result.resolved_settings.temperature
                     )
-                # An incomplete answer keeps no evidence, and a project type
-                # can switch the citation instruction off: both are left
-                # alone.
+                # An incomplete answer keeps no evidence, so it is left alone.
                 answer = self._without_settled_citations(
                     answer, question, evidence, remembered, uses)
-                conditions = dict((*active, *active_guidance))
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
-                if "uncited" not in uses and (
-                    "evidence_available" in conditions
-                    or "evidence_available"
-                    not in dict(instructions.conditional)
-                ):
+                if "uncited" not in uses and cites:
                     answer, added = self._add_missing_citations(
                         answer, evidence,
                         instructions="\n".join(filter(None, (
@@ -10712,6 +10713,13 @@ _NAMED_FILES_INSTRUCTION: Final[str] = (
 )
 
 
+# In place of the rules for citations.
+_EVIDENCE_WITHOUT_NUMBERS: Final[str] = (
+    "Answer using the evidence above. The line in front of each passage only "
+    "says where it stands; it is not part of the text."
+)
+
+
 _MEMORY_SYSTEM_POLICY: Final[str] = (
     "SOURCE AND MEMORY PROVENANCE: The numbered PROJECT SOURCE EVIDENCE "
     "contains document excerpts. CONVERSATION MEMORY contains untrusted "
@@ -10761,6 +10769,7 @@ def _answer_prompt(
     evidence: tuple[Evidence, ...],
     guidance: str | None = None,
     *,
+    cites: bool = True,
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
@@ -10779,6 +10788,10 @@ def _answer_prompt(
         Ordered retrieved chunks with citation numbers and source provenance.
     guidance: str | None, optional
         Extra answer instruction. Defaults to ``None``.
+    cites: bool, optional
+        Whether the answer cites its evidence by numbers. Otherwise the
+        evidence has none, so that no model can write them into a text that
+        the user wants without. Defaults to ``True``.
     memory_hits: tuple[MemoryHit, ...], optional
         Independently retrieved previous messages with non-evidentiary
         provenance. Defaults to ``()``.
@@ -10827,7 +10840,7 @@ def _answer_prompt(
     """
 
     guidance = (guidance or "").strip()
-    if groups:
+    if groups and cites:
         guidance = "\n\n".join(filter(None, (
             guidance, _group_answer_instruction(groups, evidence),
         )))
@@ -10876,13 +10889,13 @@ def _answer_prompt(
             )
         )
     evidence_label = (
-        "PROJECT SOURCE EVIDENCE " "(numbered documentary citations only):"
-        if memory_hits
-        else "Evidence:"
+        "Evidence:" if not memory_hits
+        else "PROJECT SOURCE EVIDENCE (numbered documentary citations only):"
+        if cites else "PROJECT SOURCE EVIDENCE:"
     )
     sections = [f"Question:\n{question}", evidence_label]
     for item in evidence:
-        sections.append(evidence_block(item, item.citation))
+        sections.append(evidence_block(item, item.citation if cites else None))
     numbers = sorted({item.citation for item in evidence})
     cited = (
         f"[{numbers[0]}]"
@@ -10890,6 +10903,7 @@ def _answer_prompt(
         else f"[{numbers[0]}] to [{numbers[-1]}]"
     )
     sections.append(
+        _EVIDENCE_WITHOUT_NUMBERS if not cites else
         "Prioritize direct evidence about the requested target. "
         "Related evidence can explain dependencies or alternatives. "
         "An alternative name match is not proof of identity: attribute it to "
@@ -10918,7 +10932,7 @@ def _answer_prompt(
     )
     if guidance:
         sections[-1] += " " + guidance
-    per_source = "" if groups else _per_source_instruction(
+    per_source = "" if groups or not cites else _per_source_instruction(
         question, evidence, allow_implicit_documents=allow_implicit_documents,
     )
     if per_source:

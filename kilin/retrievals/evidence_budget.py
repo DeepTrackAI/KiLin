@@ -214,15 +214,16 @@ class EvidenceSelection(Generic[_EvidenceT]):
     limits_hit: tuple[str, ...]
 
 
-def evidence_block(item: _EvidenceItem, citation: int) -> str:
+def evidence_block(item: _EvidenceItem, citation: int | None) -> str:
     """Render exactly the evidence block used by the answer prompt.
 
     Parameters
     ----------
     item: _EvidenceItem
         One original evidence item.
-    citation: int
-        One-based citation number used in the prompt.
+    citation: int | None
+        One-based citation number used in the prompt. None for an answer
+        without citations.
 
     Returns
     -------
@@ -236,7 +237,8 @@ def evidence_block(item: _EvidenceItem, citation: int) -> str:
         f" [context: {item.context_role}]"
         if item.context_role else ""
     )
-    return f"[{citation}] {location}{role}\n{item.text}"
+    number = "" if citation is None else f"[{citation}] "
+    return f"{number}{location}{role}\n{item.text}"
 
 
 def evidence_tokens(items: Sequence[_EvidenceItem]) -> int:
