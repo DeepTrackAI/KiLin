@@ -78,6 +78,7 @@ import math
 from pathlib import Path
 import re
 from typing import Final
+import unicodedata
 
 from kilin._evidence_provenance import (
     _chunk_evidence, _has_structural_location,
@@ -142,6 +143,11 @@ _CODE: Final[re.Pattern[str]] = re.compile(
 # A fence without the other one of its block, which is not shown.
 _LONE_FENCE: Final[re.Pattern[str]] = re.compile(
     rf" {_FENCE}[\w+#.-]*(?={_END}|$)|{_FENCE}(?:[\w+#.-]+(?= ))? ?"
+)
+
+# Text between the marks of the cited sentence in the prompt.
+_MARKED: Final[re.Pattern[str]] = re.compile(
+    r">>((?:(?!>>|<<).)+)<<", re.S
 )
 
 
@@ -302,6 +308,7 @@ def run(
     )
     windows: list[tuple[int, str, str]] = []
     lines: list[str] = []
+    shown: list[Sentence] = []
     evidence: list[dict[str, object]] = []
     focus_windows: list[str] = []
     historical: list[int] = []
@@ -366,6 +373,7 @@ def run(
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
         lines.append(_quotation(sentences, focus))
+        shown.extend(sentences)
         lines.append("")
 
     services.validate()
@@ -395,7 +403,7 @@ def run(
                     "historical_passages": historical})
     # The lines end with an empty one, which sets the explanation apart from
     # the quotation above it.
-    answer = "\n".join((*lines, explanation.strip())).rstrip()
+    answer = "\n".join((*lines, _explanation(explanation, shown))).rstrip()
     return partial_result(
         ToolResult(answer, tuple(evidence), summary), failures,
         completed=bool(evidence),
@@ -628,6 +636,82 @@ def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
     quoted = _LONE_FENCE.sub("", _BLOCK.sub(_as_code, quoted))
     quoted = _HEADING.sub(r"\1", quoted)
     return quoted.replace(_BEGIN, "**").replace(_END, "**")
+
+
+def _explanation(reply: str, shown: Sequence[Sentence]) -> str:
+    """Return the explanation of the model as the user sees it.
+
+    The cited sentence stands between ``>>`` and ``<<`` in the prompt. A model
+    can copy these marks with the sentence, but they mean nothing to the user.
+
+    Parameters
+    ----------
+    reply: str
+        What the model has written.
+    shown: Sequence[Sentence]
+        The sentences of all quotations.
+
+    Returns
+    -------
+    str
+        The reply, without these marks around sentences of the quotations.
+
+    """
+
+    sentences = [_letters(sentence.text) for sentence in shown]
+    everything = "".join(sentences)
+    return _MARKED.sub(
+        lambda marked: marked[1].strip()
+        if _is_copy(marked[1], everything, sentences) else marked[0],
+        reply,
+    ).strip()
+
+
+def _is_copy(text: str, shown: str, whole: Sequence[str]) -> bool:
+    """Check whether a text of the model only copies what is shown.
+
+    Parameters
+    ----------
+    text: str
+        What the model has written.
+    shown: str
+        All that is shown, as ``_letters`` returns it.
+    whole: Sequence[str]
+        Sentences in the same form. A copy has at least one of them: a few
+        words that are also shown are no copy.
+
+    Returns
+    -------
+    bool
+        Whether the text is a part of what is shown, with such a sentence.
+
+    """
+
+    letters = _letters(text)
+    return letters in shown and any(
+        sentence and sentence in letters for sentence in whole)
+
+
+def _letters(text: str) -> str:
+    """Return only the letters and digits of a text, to find copies of it.
+
+    A model copies the words, but it can join a word that is divided at the
+    end of a line, and leave out signs of Markdown.
+
+    Parameters
+    ----------
+    text: str
+        Any text.
+
+    Returns
+    -------
+    str
+        The letters in lower case, and the digits.
+
+    """
+
+    return re.sub(
+        r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
 def _as_code(block: re.Match[str]) -> str:

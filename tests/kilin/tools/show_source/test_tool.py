@@ -196,6 +196,28 @@ class TestShowSource(unittest.TestCase):
         self.assertIn("\n> **Ring the bell of the tower.**\n", _answer(
             "```python\n# Ring the bell of the tower.", said="tower"))
 
+    def test_marks_of_the_prompt_are_not_in_the_explanation(self) -> None:
+        text = ("The bells are of bronze. They were cast in 9 m\u00b2 in one "
+                "sum-\nmer. Nobody plays in the winter.")
+        cast = "They were cast in 9 m2 in one summer."
+        for reply, below in (
+            (f"It says when: >>{cast}<<", f"It says when: {cast}"),
+            ("**>> they were cast in 9 m2\nin one summer <<** means 1650 [1].",
+             "**they were cast in 9 m2\nin one summer** means 1650 [1]."),
+            # The model has also marked another sentence.
+            (f">>{cast}<< And >>Nobody plays in the winter.<< This is a rule.",
+             f"{cast} And Nobody plays in the winter. This is a rule."),
+            # These are no marks around a sentence of the passage.
+            ("The text between >> and << is short.", None),
+            ("The bells >>which play in the winter<< are of bronze.", None),
+            ("Then `in >> bells; out << bells;` reads them.", None),
+            (">>> cast(bells)\nThis casts them [1].", None),
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(
+                    _answer(text, reply, said="cast").split("\n\n", 1)[1],
+                    reply if below is None else below)
+
 
 if __name__ == "__main__":
     unittest.main()

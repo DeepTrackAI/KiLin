@@ -26,6 +26,9 @@ line, some signs of the file would change how the whole quotation looks:
 - A block of code becomes code inside of the line, without the name of its
   language. If only one end of the block is shown, its marks are left out.
 
+The prompt marks the meant sentence with `>>` and `<<`. If the model copies a
+sentence with these marks, the explanation is shown without them.
+
 If the index no longer has a passage at its place, the text that was saved with
 the earlier answer is shown on its own, and the answer says so. If no sentence
 shares a word with the question or the earlier answer, the whole passage is
