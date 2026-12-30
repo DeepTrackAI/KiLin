@@ -112,7 +112,7 @@ class TestSourceManifest(unittest.TestCase):
 
     def test_accepted_role_and_multiple_parents_survive_reopen(self):
         result = self.edit(
-            RoleEdit(self.a, "primary"), RoleEdit(self.c, "bibliography"),
+            RoleEdit(self.a, "under_review"), RoleEdit(self.c, "bibliography"),
             RelationEdit(self.c, self.a, "bibliography_for"),
             RelationEdit(self.c, self.b, "bibliography_for"),
             RelationEdit(self.b, self.a, "related_to"),
@@ -137,12 +137,10 @@ class TestSourceManifest(unittest.TestCase):
         original = (self.project.source / self.a).read_bytes()
         invalid = (
             RoleEdit(self.a, "not-declared"),
-            RoleEdit("../file.md", "primary"),
-            RoleEdit("missing.md", "primary"), RoleEdit("/file.md", "primary"),
-            RoleEdit("C:/file.md", "primary"), RoleEdit("a\\b.md", "primary"),
-            RoleEdit("./file.md", "primary"), RoleEdit("a//b.md", "primary"),
-            RoleEdit("a/../b.md", "primary"), RoleEdit("a.md ", "primary"),
-            RoleEdit("a\0.md", "primary"),
+            *(RoleEdit(path, "under_review") for path in (
+                "../file.md", "missing.md", "/file.md", "C:/file.md",
+                "a\\b.md", "./file.md", "a//b.md", "a/../b.md", "a.md ",
+                "a\0.md")),
             RelationEdit(self.a, self.a, "attached_to"),
             RelationEdit(self.a, self.b, "unknown"),
             RelationEdit(self.a, "missing.md", "attached_to"),
@@ -193,7 +191,7 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(len(restored.snapshot.manifest.relations), 1)
 
     def test_removal_and_reappearance_requires_explicit_resolution(self):
-        self.edit(RoleEdit(self.a, "primary"),
+        self.edit(RoleEdit(self.a, "under_review"),
                   RelationEdit(self.c, self.a, "bibliography_for"))
         source = self.project.source / self.a
         source.write_text("replacement\n", encoding="utf-8")
@@ -210,10 +208,10 @@ class TestSourceManifest(unittest.TestCase):
         self.assertIn(self.a, inspected.pending)
         self.assertFalse(self.reconcile().changed)
         with self.assertRaisesRegex(ValueError, "Resolve retained"):
-            self.edit(RoleEdit(self.a, "primary"))
+            self.edit(RoleEdit(self.a, "under_review"))
         restored = self.edit(ResolveSourceEdit(self.a, restore=True))
         self.assertEqual(restored.snapshot.manifest.unresolved, ())
-        self.assertEqual(self.role(self.a).role, "primary")
+        self.assertEqual(self.role(self.a).role, "under_review")
         self.assertEqual(len(inspect_source_manifest(self.project)
                              .active_relations), 1)
         source.unlink()
@@ -224,7 +222,7 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(self.role(self.a).role, "unassigned")
 
     def test_changed_root_is_rejected_without_reactivating_sources(self):
-        self.edit(RoleEdit(self.a, "primary"),
+        self.edit(RoleEdit(self.a, "under_review"),
                   RelationEdit(self.c, self.a, "bibliography_for"))
         new = self.root / "new-corpus"
         new.mkdir()
@@ -245,7 +243,7 @@ class TestSourceManifest(unittest.TestCase):
                                   if p.is_file()})
 
     def test_other_formats_and_source_folders_are_rejected(self):
-        self.edit(RoleEdit(self.a, "primary"))
+        self.edit(RoleEdit(self.a, "under_review"))
         baseline = self.data()
         invalid = [
             {"format": "kilin-source-manifest-v1"},
@@ -273,16 +271,17 @@ class TestSourceManifest(unittest.TestCase):
                                           if p.is_file()})
 
     def test_roles_survive_a_move_of_the_workspace(self):
-        self.edit(RoleEdit(self.a, "primary"))
+        self.edit(RoleEdit(self.a, "under_review"))
         relocated = self.root / "relocated"
         self.project.root.rename(relocated)
         reopened = kilin.open_project(relocated)
         view = inspect_source_manifest(reopened)
-        self.assertIn(SourceRole(self.a, "primary", "user"), view.active_files)
+        self.assertIn(SourceRole(self.a, "under_review", "user"),
+                      view.active_files)
         self.assertFalse(preview_source_manifest(reopened).changed)
 
     def test_settings_are_captured_and_explicitly_adopted(self):
-        self.edit(RoleEdit(self.a, "primary"))
+        self.edit(RoleEdit(self.a, "under_review"))
         accepted = read_source_manifest(self.project).manifest.organization
         new = replace(accepted.declaration, default_role="reference")
         info = kilin.project_type_catalog()["reviewing"]
@@ -301,13 +300,13 @@ class TestSourceManifest(unittest.TestCase):
             updated = self.edit(adopt_type_defaults=True)
             self.assertEqual(updated.snapshot.manifest.organization
                              .derived_from.sha256, "f" * 64)
-            self.assertEqual(self.role(self.a).role, "primary")
+            self.assertEqual(self.role(self.a).role, "under_review")
             self.assertEqual(self.role(self.b).role, "unassigned")
             self.edit(RoleEdit(self.a))
             self.assertEqual(self.role(self.a).role, "reference")
 
     def test_settings_mapping_and_relation_behavior_conflict(self):
-        self.edit(RoleEdit(self.a, "primary"),
+        self.edit(RoleEdit(self.a, "under_review"),
                   RelationEdit(self.b, self.a, "supplement_to"))
         before = self.path.read_bytes()
         new = parse_source_organization({
@@ -316,7 +315,7 @@ class TestSourceManifest(unittest.TestCase):
         })
         with self.assertRaisesRegex(ValueError, "Map or resolve used role"):
             self.edit(organization=new)
-        mapping = {"primary": "document", "unassigned": "document"}
+        mapping = {"under_review": "document", "unassigned": "document"}
         with self.assertRaisesRegex(ValueError,
                                     "Map or resolve used relation"):
             self.edit(organization=new, role_mapping=mapping)
@@ -331,7 +330,7 @@ class TestSourceManifest(unittest.TestCase):
         self.assertFalse(self.reconcile().changed)
 
     def test_unclear_settings_and_mappings_are_refused(self):
-        self.edit(RoleEdit(self.a, "primary"),
+        self.edit(RoleEdit(self.a, "under_review"),
                   RelationEdit(self.b, self.a, "supplement_to"),
                   RelationEdit(self.b, self.a, "attached_to"))
         before = self.path.read_bytes()
@@ -341,13 +340,13 @@ class TestSourceManifest(unittest.TestCase):
             ({"adopt_type_defaults": 1}, "booleans"),
             ({"adopt_detector_versions": None}, "booleans"),
             ({**same, "adopt_type_defaults": True}, "either"),
-            ({"organization": {"roles": ["primary"]}}, "either"),
-            ({"role_mapping": {"primary": "reference"}}, "explicit"),
-            ({**same, "role_mapping": [("primary", "reference")]},
+            ({"organization": {"roles": ["under_review"]}}, "either"),
+            ({"role_mapping": {"under_review": "reference"}}, "explicit"),
+            ({**same, "role_mapping": [("under_review", "reference")]},
              "must be mappings"),
-            ({**same, "role_mapping": {"reader": "primary"}},
+            ({**same, "role_mapping": {"reader": "under_review"}},
              "unknown source roles"),
-            ({**same, "role_mapping": {"primary": "reader"}},
+            ({**same, "role_mapping": {"under_review": "reader"}},
              "undeclared destination roles"),
             ({**same, "relation_mapping": {"cites": "attached_to"}},
              "unknown source relations"),
@@ -378,10 +377,10 @@ class TestSourceManifest(unittest.TestCase):
         self.assertEqual(len(result.snapshot.manifest.suppressed_automatic), 1)
 
     def test_revision_digest_and_selection_conflicts(self):
-        first = preview_source_manifest(self.project, (RoleEdit(self.a,
-                                                               "primary"),))
-        stale = preview_source_manifest(self.project, (RoleEdit(self.b,
-                                                               "primary"),))
+        first, stale = (
+            preview_source_manifest(
+                self.project, (RoleEdit(path, "under_review"),))
+            for path in (self.a, self.b))
         apply_source_manifest(self.project, first)
         before = self.path.read_bytes()
         with self.assertRaises(SourceManifestConflict):
@@ -475,7 +474,7 @@ class TestSourceManifest(unittest.TestCase):
                 read_source_manifest(self.project)
 
     def test_strict_schema_and_inspectable_orphan_records(self):
-        self.edit(RoleEdit(self.a, "primary"),
+        self.edit(RoleEdit(self.a, "under_review"),
                   RelationEdit(self.c, self.a, "bibliography_for"))
         baseline = self.data()
         for field, value in (("format", "old"), ("revision", True),
@@ -498,8 +497,8 @@ class TestSourceManifest(unittest.TestCase):
         self.assertIn(self.a, view.pending)
         self.assertEqual(len(view.inactive_relations), 1)
         self.assertEqual(view.snapshot.manifest.files[0].role, "old_role")
-        self.edit(RoleEdit(self.a, "primary"))
-        self.assertEqual(self.role(self.a).role, "primary")
+        self.edit(RoleEdit(self.a, "under_review"))
+        self.assertEqual(self.role(self.a).role, "under_review")
         self.assertEqual(len(inspect_source_manifest(self.project)
                              .inactive_relations), 1)
 
@@ -564,7 +563,7 @@ class TestSourceManifest(unittest.TestCase):
         lock.symlink_to(self.path)
         before = self.path.read_bytes()
         with self.assertRaises(ValueError):
-            self.edit(RoleEdit(self.a, "primary"))
+            self.edit(RoleEdit(self.a, "under_review"))
         self.assertEqual(self.path.read_bytes(), before)
         data = self.data()
         data["files"][self.a.upper()] = data["files"][self.a]

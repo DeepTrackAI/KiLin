@@ -59,11 +59,11 @@ class TestLiveSourceScope(unittest.TestCase):
         for path, text in self.texts.items():
             (self.project.source / path).write_text(text, encoding="utf-8")
         self.edit(
-            kilin.RoleEdit(self.a.as_posix(), "primary"),
+            kilin.RoleEdit(self.a.as_posix(), "under_review"),
             kilin.RoleEdit(self.b.as_posix(), "reference"),
             kilin.RoleEdit(self.si.as_posix(), "supplementary"),
             kilin.RoleEdit(self.bib.as_posix(), "bibliography"),
-            kilin.RoleEdit(self.empty.as_posix(), "primary"),
+            kilin.RoleEdit(self.empty.as_posix(), "under_review"),
             kilin.RelationEdit(self.si.as_posix(), self.a.as_posix(),
                                "supplement_to"),
             kilin.RelationEdit(self.bib.as_posix(), self.a.as_posix(),
@@ -202,7 +202,7 @@ class TestLiveSourceScope(unittest.TestCase):
             with self.subTest(strategy=strategy):
                 context.ask_model.reset_mock()
                 result = tool.run(tool.SuggestReferenceSettings(
-                    files=1, candidate_roles=("primary",),
+                    files=1, candidate_roles=("under_review",),
                     related_evidence=("supplement_to",),
                     confirmation="never", discovery_strategy=strategy,
                 ), request, context)
@@ -236,7 +236,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
         self.edit(kilin.RelationEdit(self.si.as_posix(),
                                      self.empty.as_posix(), "supplement_to"))
-        policy = SourcePolicy(target_roles=("primary",),
+        policy = SourcePolicy(target_roles=("under_review",),
                               related_evidence=("supplement_to",))
         context = self.reading_context()
         for name, expected in ((self.a, [self.a, self.si]),
@@ -327,7 +327,7 @@ class TestLiveSourceScope(unittest.TestCase):
     def test_group_reading_rejects_ambiguous_and_ineligible_targets(self):
         from kilin.tools._shared.group_reading import choose_group
 
-        policy = SourcePolicy(target_roles=("primary",))
+        policy = SourcePolicy(target_roles=("under_review",))
         context = self.reading_context()
         for question in ("Read manuscript.md and empty.md",
                          "Read unrelated.md"):
@@ -345,7 +345,8 @@ class TestLiveSourceScope(unittest.TestCase):
 
         context = self.reading_context()
         result = tool.run(tool.OverviewSettings(
-            target_roles=("primary",), related_evidence=("supplement_to",),
+            target_roles=("under_review",),
+            related_evidence=("supplement_to",),
         ), ToolRequest("Summarize manuscript.md", "Summarize manuscript.md"),
             context)
         self.assertEqual([e["path"] for e in result.evidence],
@@ -368,7 +369,8 @@ class TestLiveSourceScope(unittest.TestCase):
         context = self.reading_context()
         context.write.return_value = "Supplement reports the response [1]."
         result = tool.run(tool.OverviewSettings(
-            target_roles=("primary",), related_evidence=("supplement_to",),
+            target_roles=("under_review",),
+            related_evidence=("supplement_to",),
         ), ToolRequest("Summarize empty.md", "Summarize empty.md"), context)
         self.assertEqual([e["path"] for e in result.evidence], [self.si])
         self.assertIn("empty.md: no searchable text", result.answer)
@@ -381,7 +383,8 @@ class TestLiveSourceScope(unittest.TestCase):
         context.ask_model.return_value = "- Experiment described [1]"
         context.write.return_value = "Experiment described [1]."
         result = tool.run(tool.ReviewSettings(
-            target_roles=("primary",), related_evidence=("supplement_to",),
+            target_roles=("under_review",),
+            related_evidence=("supplement_to",),
             max_model_calls=1, confirmation="never",
         ), ToolRequest("Read manuscript.md", "Read manuscript.md"), context)
         self.assertEqual([e["path"] for e in result.evidence], [self.a])
@@ -527,7 +530,7 @@ class TestLiveSourceScope(unittest.TestCase):
             patch.object(tool, "_write_pdf") as pdf,
         ):
             result = tool.run(tool.SummarySettings(
-                target_roles=("primary",),
+                target_roles=("under_review",),
                 related_evidence=("supplement_to",),
                 max_model_calls=1, confirmation="never",
             ), ToolRequest("Summarize manuscript.md",
@@ -557,7 +560,7 @@ class TestLiveSourceScope(unittest.TestCase):
             "Do: | Measurement | Outcome |\n"
         ), encoding="utf-8")
         settings = tool.ProjectSummarySettings(
-            template="test_report", target_roles=("primary",),
+            template="test_report", target_roles=("under_review",),
             related_evidence=("supplement_to",), confirmation="never",
         )
         request = ToolRequest("Write test_report", "Write test_report")
@@ -565,7 +568,7 @@ class TestLiveSourceScope(unittest.TestCase):
 
     def project_report_two_anchors(self):
         self.edit(
-            kilin.RoleEdit(self.b.as_posix(), "primary"),
+            kilin.RoleEdit(self.b.as_posix(), "under_review"),
             kilin.RoleEdit(self.empty.as_posix(), "reference"),
             kilin.RelationEdit(self.si.as_posix(), self.b.as_posix(),
                                "supplement_to"),
@@ -990,13 +993,13 @@ class TestLiveSourceScope(unittest.TestCase):
                 ToolRequest(question, "memory"),
                 replace(intent, target_roles=roles), route_scope=True)
 
-        view = ordinary("How strong is the response?", "primary")
+        view = ordinary("How strong is the response?", "under_review")
         self.assertEqual(view.operation.scope.mode, "project")
         self.assertEqual(set(view.evidence), {self.a, self.empty, self.si})
         self.assertEqual(
             {item.path for item in self.retrieve(view, count=4).passages},
             {self.a, self.si})
-        view = ordinary("Explain manuscript.md.", "primary")
+        view = ordinary("Explain manuscript.md.", "under_review")
         self.assertEqual(view.operation.scope.paths, (self.a,))
         # "It" is the only file that can be read.
         view = ordinary("How long is it?", "reference")
@@ -1005,8 +1008,9 @@ class TestLiveSourceScope(unittest.TestCase):
                          "Compare manuscript.md with unrelated.md."):
             with self.subTest(question=question), self.assertRaisesRegex(
                     SourceViewConflict, "is not eligible"):
-                ordinary(question, "primary")
-        view = ordinary("Explain supplement.md.", "primary", "supplementary")
+                ordinary(question, "under_review")
+        view = ordinary("Explain supplement.md.",
+                        "under_review", "supplementary")
         self.assertEqual(view.lookup, (self.si,))
         view = ordinary("How strong is the response?")
         self.assertEqual(set(view.evidence),
@@ -1039,7 +1043,7 @@ class TestLiveSourceScope(unittest.TestCase):
             (self.project.source / path).write_text(
                 self.texts[path], encoding="utf-8",
             )
-        self.edit(*(kilin.RoleEdit(path.as_posix(), "primary")
+        self.edit(*(kilin.RoleEdit(path.as_posix(), "under_review")
                     for path in (old, current, criteria)))
 
         # Reconcile a removed source exactly as in the saved workspace.

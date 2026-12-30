@@ -181,12 +181,15 @@ Example declaration (inside a complete project type):
 | `code` | `source` | test, documentation, example, configuration, data | None |
 | `literature` | `document` | paper, supplementary, reference, bibliography, background | LaTeX bibliography (`apply`) |
 | `writing` | `document` | draft, reference, bibliography, figure, supporting | LaTeX bibliography (`apply`) |
-| `reviewing` | `unassigned` | primary, supplementary, reference, bibliography, background, guidelines | LaTeX bibliography (`apply`) |
+| `reviewing` | `unassigned` | under_review, reviewer_comments, supplementary, reference, bibliography, background, guidelines | LaTeX bibliography (`apply`) |
 | `grounded_brainstorming` | `material` | paper, background, notes, data, supporting | None |
 | `creative_brainstorming` | `material` | notes, background, data, supporting | None |
 
 Literature, writing and reviewing also declare `bibliography_for` and
-`supplement_to` as dependencies. Reviewing never infers a primary role.
+`supplement_to` as dependencies. In reviewing, `under_review` is for the
+manuscript or proposal, and `reviewer_comments` for what the reviewer has
+written about it. The intent `review_writing`, which edits such comments,
+may read only the latter. KíLín never infers these roles from a file.
 The parsed `ProjectType.source_organization` contains immutable tuples of
 roles, `RelationType` and `DiscoveryRule` records. Inspect available relation
 IDs with `.relation_ids`. `kilin.parse_source_organization()` validates a

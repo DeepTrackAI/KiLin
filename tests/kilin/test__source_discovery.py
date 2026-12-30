@@ -57,7 +57,7 @@ class TestSourceDiscovery(unittest.TestCase):
         before = self.manifest.read_bytes()
         sources = {p: p.read_bytes()
                    for p in self.project.source.rglob("*") if p.is_file()}
-        preview = self.preview(RoleEdit("paper.tex", "primary"))
+        preview = self.preview(RoleEdit("paper.tex", "under_review"))
         self.assertEqual(self.manifest.read_bytes(), before)
         expected = {
             self.key,
@@ -74,7 +74,7 @@ class TestSourceDiscovery(unittest.TestCase):
         records = result.snapshot.manifest
         self.assertEqual({r.origin for r in records.relations}, {"rule"})
         roles = {r.path: r.role for r in records.files}
-        self.assertEqual(roles["paper.tex"], "primary")
+        self.assertEqual(roles["paper.tex"], "under_review")
         self.assertEqual(roles["refs.bib"], "unassigned")
         self.assertEqual(sources, {p: p.read_bytes() for p in sources})
         saved = self.manifest.read_bytes(), self.manifest.stat().st_mtime_ns

@@ -1038,7 +1038,7 @@ inventory = capture_source_inventory(
     inspection, index_state, indexed_paths, index_generation,
 )
 policy = SourcePolicy(
-    target_roles=("primary",),
+    target_roles=("under_review",),
     related_evidence=("supplement_to",),
     related_lookup=("bibliography_for",),
     grouped=True,
@@ -1049,8 +1049,8 @@ print(view.targets, view.evidence, view.lookup, view.unavailable)
 validate_source_view(view, inspection, inventory, policy, scope)
 ```
 
-The example assumes a Reviewing vocabulary and an accepted primary
-assignment. `validate_source_view()` compares the resolved view with an
+The example assumes a Reviewing vocabulary, and that the manuscript has this
+role. `validate_source_view()` compares the resolved view with an
 explicitly supplied current inspection, inventory and policy; mismatches
 raise `SourceViewConflict`. The resolver does not rescan or hash source
 bytes. Reuse one validated immutable view for an operation. No lock is held

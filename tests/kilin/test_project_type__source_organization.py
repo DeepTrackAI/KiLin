@@ -59,9 +59,16 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
                         self.assertEqual(intent.related_evidence, ())
                         self.assertEqual(intent.related_lookup, ())
         reviewing = kilin.project_type("reviewing")
-        self.assertIn("primary", reviewing.source_organization.roles)
-        self.assertNotEqual(reviewing.source_organization.default_role,
-                            "primary")
+        # A manuscript and the comments on it are never taken for each other.
+        for role in ("under_review", "reviewer_comments"):
+            self.assertIn(role, reviewing.source_organization.roles)
+            self.assertNotEqual(reviewing.source_organization.default_role,
+                                role)
+        self.assertEqual({
+            name: intent.target_roles
+            for name, intent in reviewing.intents.items()
+            if intent.target_roles
+        }, {"review_writing": ("reviewer_comments",)})
         self.assertNotIn("generate_paper_summary", {
             i.tool.name for i in reviewing.intents.values() if i.tool
         })

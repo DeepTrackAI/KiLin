@@ -83,12 +83,12 @@ class TestSourceOrganizationFrontend(unittest.TestCase):
     def test_only_correlated_preview_can_authorize_apply(self):
         self._run(r'''
 selected = ["manuscript.md", "supplement.md"];
-panel.stageRoles("primary");
+panel.stageRoles("under_review");
 panel.requestPreview();
 const preview = latest();
 assert.deepEqual(preview, {operation: "preview", project, request_id: 1,
   revision: accepted.revision, sha256: accepted.sha256,
-  edits: selected.map(path => ({kind: "role", path, role: "primary"}))});
+  edits: selected.map(path => ({kind: "role", path, role: "under_review"}))});
 for (const extra of [{project: "foreign"}, {request_id: 99},
                      {operation: "apply"}]) {
   reply({changed: true, preview_id: "wrong", ...extra});
@@ -113,7 +113,7 @@ assert.equal(panel.edits.length, 0);
     def test_draft_and_lifecycle_invalidate_tokens(self):
         self._run(r'''
 selected = ["manuscript.md"];
-panel.stageRoles("primary");
+panel.stageRoles("under_review");
 panel.requestPreview();
 reply({changed: true, preview_id: "first"});
 panel.stageRoles("background");
@@ -167,10 +167,10 @@ const base = panel.previewFields();
 assert.deepEqual(Object.keys(base).sort(), ["edits", "revision", "sha256"]);
 panel.element("roles").value += "\nnew_role";
 panel.element("default-role").value = "new_role";
-panel.element("role-mapping").value = '{"primary":"new_role"}';
+panel.element("role-mapping").value = '{"under_review":"new_role"}';
 const changed = panel.previewFields();
 assert.equal(changed.organization.default_role, "new_role");
-assert.deepEqual(changed.role_mapping, {primary: "new_role"});
+assert.deepEqual(changed.role_mapping, {under_review: "new_role"});
 assert.equal(Object.hasOwn(changed, "rebind"), false);
 assert.equal(panel.settingsFields().includes("rebind"), false);
 assert.deepEqual(panel.inspection, accepted);
