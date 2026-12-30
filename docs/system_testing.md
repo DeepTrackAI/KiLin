@@ -249,7 +249,8 @@ uv run python -m kilin.system_testing.transcripts --check
   Changed words are marked. *Details* compares what can explain a difference,
   and the turn's status names the details that differ.
 - An answer stands in one cell of a table. Its code keeps its lines and signs.
-  Headings, lists and tables in it are shown with their Markdown signs.
+  Headings, lists and tables in it are shown with their Markdown signs. *Finish*
+  says why the model stopped, and whether the answer is **incomplete**.
 - Regenerated answers and all their earlier versions are shown. Each one says
   which turn it replaces and which one replaced it.
 - Pages leave out timestamps, identifiers, timings and absolute paths. A diff of

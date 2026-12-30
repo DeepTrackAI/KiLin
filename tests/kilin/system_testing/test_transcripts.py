@@ -925,11 +925,33 @@ class TestText(unittest.TestCase):
             "T: 0.0 → 0.7 (configured)")
 
     def test_incomplete_answers_are_marked(self):
-        cells = transcripts._fact_cells({
-            "answer": "", "evidence": [], "parameters": {
-                "incomplete_answer": {}, "finish_reason": "length"}})
-        self.assertEqual(cells["finish"], "length · **incomplete**")
-        self.assertEqual(cells["intent"], "`unknown`")
+        cut_off = {"status": "incomplete", "reason": "token_limit"}
+        partial = {"status": "partial"}
+        for parameters, finish in (
+            # Cut off while the model wrote, while it was thinking, and
+            # before a single word.
+            ({"finish_reason": "length", "completion": cut_off,
+              "incomplete_answer": "Tea is"}, "length · **incomplete**"),
+            ({"finish_reason": "length", "completion": cut_off,
+              "incomplete_thinking": "Well"}, "length · **incomplete**"),
+            ({"finish_reason": "length", "completion": cut_off},
+             "length · **incomplete**"),
+            # The answer of a tool, and one whose beginning was kept.
+            ({"completion": cut_off}, "**incomplete**"),
+            ({"completion": partial, "incomplete_answer": "Tea is Tea is"},
+             "**incomplete**"),
+            # Whole answers: one step of a tool was cut off and done again,
+            # or some of the documents could not be read.
+            ({"finish_reason": "stop", "incomplete_thinking": "Well"},
+             "stop"),
+            ({"completion": partial}, ""),
+            ({}, ""),
+        ):
+            with self.subTest(parameters=parameters):
+                cells = transcripts._fact_cells({
+                    "answer": "", "evidence": [], "parameters": parameters})
+                self.assertEqual(cells["finish"], finish)
+                self.assertEqual(cells["intent"], "`unknown`")
 
 
 class TestReviewFindings(unittest.TestCase):

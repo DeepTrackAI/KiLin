@@ -421,6 +421,7 @@ def _turn_details(turn: dict) -> dict:
     parameters = turn["parameters"]
     tool = parameters.get("tool")
     memory = parameters.get("memory_references") or []
+    completion = parameters.get("completion") or {}
     evidence = turn["evidence"]
     numbers = {int(number) for group in _CITATION.findall(turn["answer"])
                for number in group.split(",")}
@@ -437,7 +438,9 @@ def _turn_details(turn: dict) -> dict:
                   if parameters.get("model_summary") else None),
         "finish": (str(parameters["finish_reason"])
                    if parameters.get("finish_reason") else None),
-        "incomplete": parameters.get("incomplete_answer") is not None,
+        # A reply that is cut off while the model is thinking leaves no draft.
+        "incomplete": (completion.get("status") == "incomplete"
+                       or parameters.get("incomplete_answer") is not None),
         "memory": [str(m["label"]) for m in memory
                    if isinstance(m, dict) and m.get("label")],
         "cited": cited,
