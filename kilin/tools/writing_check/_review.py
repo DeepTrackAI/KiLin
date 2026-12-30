@@ -164,6 +164,9 @@ _LABEL: Final[re.Pattern[str]] = re.compile(
 _CHANGE: Final[str] = "OSR"
 # Nothing needs changing: "None.", or NONE behind an explanation.
 _NONE: Final[re.Pattern[str]] = re.compile(r"\A[\W_]*(?i:none)\b|\bNONE\b")
+# NONE in a place of the form.
+_ONLY_NONE: Final[re.Pattern[str]] = re.compile(r"\W*none\W*", re.IGNORECASE)
+_ARROW: Final[re.Pattern[str]] = re.compile("→|->")
 # What a model puts around its words: quotation marks of several languages,
 # the sign of code, and the brackets of the form.
 _MARKS: Final[str] = "\"'“”„‘’‚«»`<>"
@@ -537,7 +540,8 @@ def parse_findings(
         Original words, suggestion and reason of each complete block, with
         surrounding quotation marks removed (``_unquoted``) and the reason
         cut to its first line (a NONE the model adds after it is not part
-        of it).
+        of it). A block with NONE for both the words and the suggestion
+        asks for no change.
         And True when the reply was read completely: there is such a block,
         or the reply is NONE, and no other label has words behind it.
 
@@ -557,9 +561,13 @@ def parse_findings(
         texts[place] = [""] * len(_CHANGE)
         reason = reason.strip().split("\n", 1)[0]
         reason = re.sub(r"\s*\bNONE\s*$", "", reason)
-        original = _unquoted(original)
-        if original:
-            found.append((original, _unquoted(suggestion),
+        original, suggestion = _unquoted(original), _unquoted(suggestion)
+        if _ONLY_NONE.fullmatch(original) and _ONLY_NONE.fullmatch(suggestion):
+            continue
+        # "a owl → an owl" is a note about the change, not the new wording.
+        note = _ARROW.search(suggestion) and not _ARROW.search(original)
+        if original and not note:
+            found.append((original, suggestion,
                           _unquoted(reason, only_pair=True)))
         else:
             complete = False

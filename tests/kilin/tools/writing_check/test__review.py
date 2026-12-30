@@ -213,6 +213,39 @@ class TestReplies(unittest.TestCase):
                 ):
                     self.assertEqual(parse_findings(reply), (findings, True))
 
+    def test_the_form_filled_in_with_none(self) -> None:
+        """NONE in each place of the form asks for no change."""
+
+        good = "ORIGINAL: the dog bark\nSUGGESTION: the dog barks\nREASON: v"
+        read = [("the dog bark", "the dog barks", "v")]
+        for none in ("NONE", "None.", "**none**", "\"NONE\""):
+            form = f"ORIGINAL: {none}\nSUGGESTION: {none}\nREASON: No errors."
+            with self.subTest(none=none):
+                self.assertEqual(parse_findings(form), ([], True))
+                self.assertEqual(
+                    parse_findings(f"{good}\n\n{form}"), (read, True))
+        for old, new in (("none", "no one"), ("not one", "none")):
+            change = f"ORIGINAL: {old}\nSUGGESTION: {new}\nREASON: word"
+            with self.subTest(change=change):
+                self.assertEqual(
+                    parse_findings(change), ([(old, new, "word")], True))
+
+    def test_a_note_is_no_suggestion(self) -> None:
+        """An arrow tells what to change; it is not the new wording."""
+
+        good = "ORIGINAL: the dog bark\nSUGGESTION: the dog barks\nREASON: v"
+        read = [("the dog bark", "the dog barks", "v")]
+        for note in ("\"a owl\" → \"an owl\"", "a owl -> an owl"):
+            form = (f"ORIGINAL: There sat a owl in the tree.\n"
+                    f"SUGGESTION: {note}\nREASON: article")
+            with self.subTest(note=note):
+                self.assertEqual(parse_findings(form), ([], False))
+                self.assertEqual(
+                    parse_findings(f"{form}\n\n{good}"), (read, False))
+        arrows = "ORIGINAL: A → B go\nSUGGESTION: A → B goes\nREASON: v"
+        self.assertEqual(
+            parse_findings(arrows), ([("A → B go", "A → B goes", "v")], True))
+
     def test_a_heading_with_the_word_of_a_label(self) -> None:
         """A label without words behind it has nothing that could be lost."""
 
