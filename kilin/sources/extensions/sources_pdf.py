@@ -74,13 +74,16 @@ from typing import Final
 from pypdf import PdfReader
 
 from kilin.sources.extensions import _pdf_ocr
-from kilin.sources.extensions._pdf_layout import read_pages
-from kilin.sources.extensions._pdf_tables import text_with_tables
+from kilin.sources.extensions._pdf_tables import read_texts
 from kilin.sources._extraction import (
     OCR_MODES, _readable_signs, _validate_page_records,
 )
 from kilin.sources._tables import with_table_parts
-from kilin.sources.pdf_signs import FINGERPRINT
+from kilin.sources.pdf_marks import (
+    FINGERPRINT as MARKS_FINGERPRINT, MARKS_KIND, Mark, marks_text,
+    split_marks,
+)
+from kilin.sources.pdf_signs import FINGERPRINT as SIGNS_FINGERPRINT
 from kilin.sources.pdf_signs.table import CHARACTERS
 from kilin.sources.sources import (
     _SourceContentError,
@@ -98,10 +101,11 @@ __all__ = [
 
 PAGE_BREAK = "\f"
 # Identifies the text extractor in index metadata; changing it re-indexes
-# projects that read PDFs, because their extracted text changes. A new sign in
-# the table changes it by itself.
+# projects that read PDFs, because their extracted text changes. A new entry in
+# the table of signs or in that of marks changes it by itself.
 PDF_TEXT_EXTRACTOR: Final[str] = (
-    f"pdfminer.six layout v5, signs {FINGERPRINT}"
+    f"pdfminer.six layout v5, signs {SIGNS_FINGERPRINT}, "
+    f"marks {MARKS_FINGERPRINT}"
 )
 _BLANK_LINES = re.compile(r"\n[ \t]*(?:\n[ \t]*){2,}")
 _CHARACTERS = str.maketrans(dict(CHARACTERS))
@@ -129,8 +133,8 @@ def read_source_file(target: Path, relative_path: Path) -> SourceFile:
 
     """
 
-    _, pages = _read_native_pages(target, relative_path)
-    return _source_file_from_pages(relative_path, pages)
+    _, pages, marks = _read_native_pages(target, relative_path)
+    return _source_file_from_pages(relative_path, _with_marks(pages, marks))
 
 
 def read_pdf_with_ocr(
@@ -193,12 +197,15 @@ def read_pdf_with_ocr(
         # and count physical pages; it does not depend on glyph extraction.
         reader = _open_pdf(target, relative_path)
         raw = clean = [""] * len(reader.pages)
+        marks = []
     else:
-        raw, clean = _read_native_pages(target, relative_path)
+        raw, clean, marks = _read_native_pages(target, relative_path)
+    # A scanned page with nothing but a mark is recognized as well.
     pages, records = _pdf_ocr._recognize_pages(
         target, raw, clean, mode, _clean_extracted_text, progress_callback,
         runtime=_runtime,
     )
+    pages = _with_marks(pages, marks)
     if mode == "off":
         return replace(
             _source_file_from_pages(relative_path, pages), pdf_pages=records,
@@ -219,7 +226,7 @@ def read_pdf_with_ocr(
 
 def _read_native_pages(
     target: Path, relative_path: Path
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[Mark]]:
     """Read and normalize native text while retaining raw glyph evidence.
 
     Parameters
@@ -231,8 +238,9 @@ def _read_native_pages(
 
     Returns
     -------
-    tuple[list[str], list[str]]
-        Raw and cleaned text in physical page order.
+    tuple[list[str], list[str], list[Mark]]
+        Raw and cleaned text in physical page order, and the marks that are
+        printed around it.
 
     Raises
     ------
@@ -242,16 +250,49 @@ def _read_native_pages(
     """
 
     reader = _open_pdf(target, relative_path)
-    pages = _layout_pages(target, len(reader.pages))
+    layout = _layout_pages(target, len(reader.pages))
     try:
-        if pages is None:
-            pages = [page.extract_text() or "" for page in reader.pages]
+        pages, marks = layout or (
+            [page.extract_text() or "" for page in reader.pages], [],
+        )
         clean = [_clean_extracted_text(page) for page in pages]
     except Exception as error:  # Damage gives errors of many kinds.
         raise _read_failure(
             error, f"Cannot extract PDF text: {relative_path.as_posix()}",
         ) from error
-    return pages, clean
+    return pages, clean, marks
+
+
+def _with_marks(pages: list[str], marks: list[Mark]) -> list[str]:
+    """Write the marks of a PDF behind the text of one page.
+
+    Parameters
+    ----------
+    pages: list[str]
+        Text in physical page order.
+    marks: list[Mark]
+        What is printed around the text.
+
+    Returns
+    -------
+    list[str]
+        The text with the marks as the last paragraph of the first page that
+        has text and a mark. A PDF without such a page gets no marks: with
+        them alone, a scan would look as if it could be read.
+
+    """
+
+    number = next((
+        number for number in sorted({
+            number for mark in marks for number in mark.pages
+        }) if pages[number - 1].strip()
+    ), None)
+    if number is None:
+        return pages
+    text = _clean_extracted_text(marks_text(marks))
+    pages = list(pages)
+    pages[number - 1] = f"{pages[number - 1].rstrip()}\n\n{text}"
+    return pages
 
 
 def _open_pdf(target: Path, relative_path: Path) -> PdfReader:
@@ -326,7 +367,9 @@ def _source_file_from_pages(
     return SourceFile(relative_path, PAGE_BREAK.join(pages))
 
 
-def _layout_pages(target: Path, page_count: int) -> list[str] | None:
+def _layout_pages(
+    target: Path, page_count: int,
+) -> tuple[list[str], list[Mark]] | None:
     """Extract each page's text with ``pdfminer.six`` layout analysis.
 
     Parameters
@@ -339,18 +382,20 @@ def _layout_pages(target: Path, page_count: int) -> list[str] | None:
 
     Returns
     -------
-    list[str] | None
-        One text per page, or None when ``pdfminer.six`` cannot parse the
-        file or finds a different number of pages; the caller then uses
-        ``pypdf``'s plain extraction.
+    tuple[list[str], list[Mark]] | None
+        One text per page, and the marks around the text; or None when
+        ``pdfminer.six`` cannot parse the file or finds a different number of
+        pages. The caller then uses ``pypdf``'s plain extraction.
 
     """
 
     try:
-        pages = [text_with_tables(page) for page in read_pages(target)]
+        pages, marks = read_texts(target)
     except Exception:  # Any parser failure falls back to pypdf.
         return None
-    return pages if len(pages) == page_count else None
+    if len(pages) != page_count:
+        return None
+    return [page.text for page in pages], marks
 
 
 def _clean_extracted_text(text: str) -> str:
@@ -397,7 +442,9 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
     -------
     list[SourceUnit]
         Non-empty page units in document order. The tables of a page are its
-        ``children``, with the text between them.
+        ``children``, with the text between them. What a publisher prints
+        around the text is a unit of its own (``MARKS_KIND``), behind that of
+        the first page that has it.
 
     """
 
@@ -408,16 +455,19 @@ def extract_source_units(source_file: SourceFile) -> list[SourceUnit]:
         _validate_page_records(source_file.text, metadata)
     for page_number, page in enumerate(pages, start=1):
         lines = page.splitlines(keepends=True)
-        unit = _source_unit(
-            source_file.path,
-            lines,
-            1,
-            len(lines),
-            kind="pdf_page",
-            section=f"Page {page_number}",
-            pdf_extraction=metadata[page_number - 1] if metadata else None,
-        )
-        if unit is not None:
-            units.append(with_table_parts(unit))
+        text, _ = split_marks(page)
+        end = len(text.splitlines())
+        for kind, first, last in (
+            ("pdf_page", 1, end), (MARKS_KIND, end + 1, len(lines)),
+        ):
+            unit = _source_unit(
+                source_file.path, lines, first, last, kind=kind,
+                section=f"Page {page_number}",
+                pdf_extraction=(
+                    metadata[page_number - 1] if metadata else None
+                ),
+            )
+            if unit is not None:
+                units.append(with_table_parts(unit))
 
     return units

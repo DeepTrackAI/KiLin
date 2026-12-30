@@ -193,7 +193,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/extensions/_pdf_print.py`](../kilin/sources/extensions/_pdf_print.py) | Collect the words, lines and shaded areas of a PDF page. | [Source pipeline](source_pipeline.md) | [Page content tests](../tests/kilin/sources/extensions/test__pdf_print.py) |
 | [`kilin/sources/extensions/_pdf_table_rows.py`](../kilin/sources/extensions/_pdf_table_rows.py) | Read the header and the rows of a table on a PDF page. | [Source pipeline](source_pipeline.md) | [Row tests](../tests/kilin/sources/extensions/test__pdf_table_rows.py) |
 | [`kilin/sources/extensions/_pdf_tables.py`](../kilin/sources/extensions/_pdf_tables.py) | Find the tables of a PDF page and write them row by row. | [Source pipeline](source_pipeline.md) | [Table tests](../tests/kilin/sources/extensions/test__pdf_tables.py) |
-| [`kilin/sources/extensions/_pdf_turned.py`](../kilin/sources/extensions/_pdf_turned.py) | Read text in a PDF that does not go from the left to the right. | [Source pipeline](source_pipeline.md) | [Direction tests](../tests/kilin/sources/extensions/test__pdf_turned.py) |
+| [`kilin/sources/extensions/_pdf_turned.py`](../kilin/sources/extensions/_pdf_turned.py) | Read text in a PDF that does not go from the left to the right. | [Paper formats](paper_formats.md#text-in-other-directions) | [Direction tests](../tests/kilin/sources/extensions/test__pdf_turned.py) |
 | [`kilin/sources/extensions/sources_bib.py`](../kilin/sources/extensions/sources_bib.py) | Index BibTeX entries as individually searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bib.py) |
 | [`kilin/sources/extensions/sources_bbl.py`](../kilin/sources/extensions/sources_bbl.py) | Index compiled LaTeX bibliography entries as searchable source units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_bbl.py) |
 | [`kilin/sources/extensions/sources_doc.py`](../kilin/sources/extensions/sources_doc.py) | Read the body text of old binary Word `.doc` files. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_doc.py) |
@@ -210,6 +210,9 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | [`kilin/sources/extensions/sources_tex.py`](../kilin/sources/extensions/sources_tex.py) | Partition LaTeX document text at sectioning commands. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_tex.py) |
 | [`kilin/sources/extensions/sources_txt.py`](../kilin/sources/extensions/sources_txt.py) | Split plain-text sources into nonblank paragraph units. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/extensions/test_sources_txt.py) |
 | [`kilin/sources/source_kinds.py`](../kilin/sources/source_kinds.py) | Name the kinds of code passages the built-in readers produce. | [Source pipeline](source_pipeline.md) | [Source tests](../tests/kilin/sources/test_source_kinds.py) |
+| [`kilin/sources/pdf_marks/__init__.py`](../kilin/sources/pdf_marks/__init__.py) | Keep what publishers print around a paper apart from its text. | [Paper formats](paper_formats.md) | [Rule tests](../tests/kilin/sources/pdf_marks/test__pdf_marks.py) |
+| [`kilin/sources/pdf_marks/__main__.py`](../kilin/sources/pdf_marks/__main__.py) | List what stands around the text of a PDF. | [Paper formats](paper_formats.md#add-a-format) | [Command tests](../tests/kilin/sources/pdf_marks/test__command.py) |
+| [`kilin/sources/pdf_marks/table.py`](../kilin/sources/pdf_marks/table.py) | List the lines that publishers print around the text of a paper. | [Paper formats](paper_formats.md#the-table) | [Table tests](../tests/kilin/sources/pdf_marks/test_table.py) |
 | [`kilin/sources/pdf_signs/__init__.py`](../kilin/sources/pdf_signs/__init__.py) | Find the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Look-up tests](../tests/kilin/sources/pdf_signs/test__pdf_signs.py) |
 | [`kilin/sources/pdf_signs/__main__.py`](../kilin/sources/pdf_signs/__main__.py) | List the characters of a PDF whose signs need a look. | [Signs in PDFs](pdf_signs.md) | [Command tests](../tests/kilin/sources/pdf_signs/test__command.py) |
 | [`kilin/sources/pdf_signs/table.py`](../kilin/sources/pdf_signs/table.py) | List the signs that PDFs lose or name wrongly. | [Signs in PDFs](pdf_signs.md) | [Table tests](../tests/kilin/sources/pdf_signs/test_table.py) |
@@ -403,6 +406,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | GUI architecture | 15 |
 | Languages | 20 |
 | Model management | 21 |
+| Paper formats | 4 |
 | Per-tool README | 88 |
 | Plugin API | 9 |
 | Project workspaces | 8 |
@@ -410,7 +414,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Retrieval pipeline | 35 |
 | Signs in PDFs | 4 |
 | Source manifest | 5 |
-| Source pipeline | 36 |
+| Source pipeline | 35 |
 | System testing | 41 |
 | Tool extension contracts | 31 |
 | Tool packages | 2 |
@@ -418,7 +422,7 @@ unit test. Consult source docstrings and nearby tests for exact contracts.
 | Trace recording | 1 |
 | Versioning | 1 |
 
-**Total production Python modules: 367.**
+**Total production Python modules: 370.**
 
 ## Non-Python resources and UI assets
 

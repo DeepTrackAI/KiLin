@@ -17,10 +17,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from kilin.sources.pdf_marks import PageText
 from kilin.sources.sources import SourceFile
 
 try:
-    from pdfminer.layout import LTPage
     from pypdf.errors import PdfReadError
     from kilin.sources.extensions import sources_pdf
 except ModuleNotFoundError as error:
@@ -65,7 +65,8 @@ class TestPdfReading(unittest.TestCase):
         with (
             patch.object(sources_pdf, "PdfReader", return_value=reader),
             patch.object(
-                sources_pdf, "_layout_pages", return_value=["Layout text"]
+                sources_pdf, "_layout_pages",
+                return_value=(["Layout text"], []),
             ),
         ):
             file = sources_pdf.read_source_file(
@@ -105,7 +106,7 @@ class TestPdfReading(unittest.TestCase):
         with (
             patch.object(sources_pdf, "PdfReader", return_value=reader),
             patch.object(
-                sources_pdf, "read_pages", side_effect=ValueError("bad")
+                sources_pdf, "read_texts", side_effect=ValueError("bad")
             ),
         ):
             file = sources_pdf.read_source_file(
@@ -118,14 +119,14 @@ class TestPdfReading(unittest.TestCase):
 
         logger = logging.getLogger("pdfminer")
         logger.setLevel(logging.DEBUG)
-        for result in ([LTPage(1, (0, 0, 9, 9))], ValueError("invalid PDF")):
+        for result in (([PageText(9, 9, ())], []), ValueError("invalid PDF")):
             with self.subTest(result=result):
                 kwargs = (
                     {"side_effect": result}
                     if isinstance(result, Exception)
                     else {"return_value": result}
                 )
-                with patch.object(sources_pdf, "read_pages", **kwargs):
+                with patch.object(sources_pdf, "read_texts", **kwargs):
                     sources_pdf._layout_pages(Path("paper.pdf"), 1)
                 self.assertEqual(logger.level, logging.DEBUG)
 
@@ -139,8 +140,8 @@ class TestPdfReading(unittest.TestCase):
         with (
             patch.object(sources_pdf, "PdfReader", return_value=reader),
             patch.object(
-                sources_pdf, "read_pages",
-                return_value=[LTPage(1, (0, 0, 9, 9))],
+                sources_pdf, "read_texts",
+                return_value=([PageText(9, 9, ())], []),
             ),
         ):
             file = sources_pdf.read_source_file(

@@ -12,6 +12,7 @@ them, and you can [add a sign](#add-a-sign).
 | --- | --- |
 | An answer or a passage from a paper has another sign than the page of the paper, or "□" in front of a number, where KíLín knows that a sign is missing | [Add the sign](#add-a-sign) to the table for PDFs |
 | A search says "0 mentions", although the page has the word: with "’" where you typed "'", or with another dash | [Add the pair](#signs-that-people-type-in-another-way) to the table of typed signs |
+| A line of the publisher stands in the middle of a passage, such as "Downloaded from … on …" | [Add the format](paper_formats.md#add-a-format) to the table of paper formats |
 
 Please [tell us](https://github.com/DeepTrackAI/KiLin/issues) the DOI of the
 paper, the page, what KíLín shows and what the page shows. The next version then
@@ -152,7 +153,8 @@ is read again.
 
 ## Related
 
-[Source pipeline](source_pipeline.md),
+[Paper formats](paper_formats.md),
+[source pipeline](source_pipeline.md),
 [languages](languages.md),
 [extension interfaces](extension_interfaces.md#source-readerextractor-contract),
 [development](development.md).

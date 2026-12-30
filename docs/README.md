@@ -25,6 +25,7 @@ and reports become files of the project.
 | Know why an answer is as it is | [Answering pipeline](answering_pipeline.md) | [Retrieval](retrieval_pipeline.md), [Trace recording](trace_recording.md) |
 | Add or update documents | [Project workspaces](project_workspaces.md) | [Roles and links of sources](source_manifest.md) |
 | Know how files are read | [Source pipeline](source_pipeline.md) | [Signs in PDFs](pdf_signs.md), [saved indexes](retrieval_pipeline.md#index-persistence-and-identity) |
+| Correct what KíLín reads in a paper | [Paper formats](paper_formats.md#if-kílín-reads-a-paper-wrongly) | [Signs in PDFs](pdf_signs.md) |
 | Write a project type or a tool | [Plugin authoring](PLUGIN_AUTHORING.md) | [Project-type schema](PROJECT_TYPE_SCHEMA.md), [Tool API](PLUGIN_API.md) |
 | Change the app | [GUI architecture](gui_architecture.md) | [GUI protocol](gui_protocol.md), [Conversation ownership](conversation_ownership.md) |
 | Compare answers before and after a change | [Tutorial 240](../tutorials/240_system_tests.ipynb) | [System testing](system_testing.md#a-test-suite-of-your-own), [Performance](performance.md) |
@@ -60,6 +61,7 @@ code is reported separately, not described away.
 | --- | --- |
 | [Source pipeline](source_pipeline.md) | Which files are read, how, and how they become passages with their place |
 | [Signs in PDFs](pdf_signs.md) | Why PDFs lose signs, the table that brings them back, the signs that people type in another way, and how to add one to either table |
+| [Paper formats](paper_formats.md) | What publishers print around the text of a paper, how KíLín keeps it apart, and how to add a format |
 | [Retrieval pipeline](retrieval_pipeline.md) | How passages and documents are ranked and chosen, and how indexes are saved |
 | [Answering pipeline](answering_pipeline.md) | One question from the routing to the saved turn: history, completeness, citations, partial results, regenerating |
 | [The chat itself](about_the_chat.md) | Outline of a chat, overview of a project, questions about what was said, and what KíLín always remembers |
@@ -123,6 +125,7 @@ still applies after a focused subset passes.
 | Add a reader or change chunk boundaries | [Source extensions](extension_interfaces.md#source-readerextractor-contract) | Dispatch, exact text/coordinates, citation previews, chunk IDs and cache reuse. | [Readers](../tests/kilin/sources/), [chunking](../tests/kilin/test_chunking.py), [index provenance](../tests/kilin/test_rag__index_provenance.py) |
 | Add a sign to the table for PDFs | [Signs in PDFs](pdf_signs.md#add-a-sign) | Paper and page of the entry; projects read their PDFs again once. | [Table](../tests/kilin/sources/pdf_signs/test_table.py), [look-up](../tests/kilin/sources/pdf_signs/test__pdf_signs.py) |
 | Add a sign that people type in another way | [Signs in PDFs](pdf_signs.md#signs-that-people-type-in-another-way) | Which sign is typed and which is printed; no file is read again. | [Table](../tests/kilin/sources/test_typed_signs.py), [search](../tests/kilin/tools/_shared/test_terms.py) |
+| Add the lines of a publisher to the table of paper formats | [Paper formats](paper_formats.md#add-a-format) | Paper and page of the entry, invented names in its example; projects read their PDFs again once. | [Table](../tests/kilin/sources/pdf_marks/test_table.py), [rule](../tests/kilin/sources/pdf_marks/test__pdf_marks.py) |
 | Change how tables are written or found | [Tables](source_pipeline.md#tables) | All readers that write them, rows as sentences in the tools, reader versions; projects read these files again once. | [Text of tables](../tests/kilin/sources/test__tables.py), [tables of PDFs](../tests/kilin/sources/extensions/test__pdf_tables.py), [rows as sentences](../tests/kilin/tools/_shared/test_sentences__tables.py) |
 | Change retrieval, expansion or saved indexes | [Retrieval](retrieval_pipeline.md) | All channel depths/order, model identity, evidence labels, checksum and empty-state behavior. | [Retrieval](../tests/kilin/retrievals/), [RAG corrections](../tests/kilin/test_rag__retrieval_corrections.py), [empty projects](../tests/kilin/test_rag__empty_workspace.py) |
 | Change answer completion or tool model calls | [Answering](answering_pipeline.md), [tool policy](tool_packages.md#generation-settings-for-tools) | Side-call isolation, thinking/budgets, retries, partial status, usage and committed history. | [Completion](../tests/kilin/test_rag__completion.py), [recovery](../tests/kilin/test_rag__tool_recovery.py), [budgets](../tests/kilin/test_rag__tool_budgets.py) |

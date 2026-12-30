@@ -16,7 +16,7 @@ from tests.kilin.sources._pdf_support import (
 
 try:
     from kilin.sources.extensions import _pdf_layout, _pdf_turned
-    from kilin.sources.extensions._pdf_tables import text_with_tables
+    from kilin.sources.extensions._pdf_tables import page_with_tables
 except ModuleNotFoundError as error:
     if error.name != "pdfminer":
         raise
@@ -433,12 +433,12 @@ class TestSidewaysPages(unittest.TestCase):
         """Turn the whole page, with the lines of its table."""
 
         [page] = _pdf_layout.read_pages(make_pdf(self._table(0)))
-        expected = text_with_tables(page)
+        expected = page_with_tables(page).text
         self.assertIn("Month | Ferries | Tons\nMay | 10 | 1.5\n", expected)
         for direction in (90, 180, 270):
             [page] = _pdf_layout.read_pages(make_pdf(self._table(direction)))
             with self.subTest(direction=direction):
-                self.assertEqual(text_with_tables(page), expected)
+                self.assertEqual(page_with_tables(page).text, expected)
                 self.assertEqual(
                     (page.width, page.height),
                     (612, 792) if direction == 180 else (792, 612),
@@ -448,7 +448,7 @@ class TestSidewaysPages(unittest.TestCase):
                 replace(self._table(0), turned=direction)
             ))
             with self.subTest(turned=direction):
-                self.assertEqual(text_with_tables(page), expected)
+                self.assertEqual(page_with_tables(page).text, expected)
                 self.assertEqual((page.width, page.height), (612, 792))
 
     def test_table_beside_turned_text(self) -> None:
@@ -459,7 +459,7 @@ class TestSidewaysPages(unittest.TestCase):
                      (90, 420, "Low tide", 10, 0, 90)], table.shapes)
         [page] = _pdf_layout.read_pages(make_pdf(page))
         self.assertIn("Month | Ferries | Tons\nMay | 10 | 1.5\n",
-                      text_with_tables(page))
+                      page_with_tables(page).text)
 
     def test_page_with_a_few_turned_lines_stays(self) -> None:
         """Do not turn a scanned page that only has a stamp."""

@@ -21,13 +21,13 @@ Key Features
 Module Structure
 ----------------
 
-- ``text_with_tables``
+- ``page_with_tables``
 
-    The text of a page.
+    The text of a page with its places.
 
-- ``lines_with_tables``
+- ``read_texts``
 
-    The same line by line, with the places.
+    The text of all pages of a PDF, and the marks around it.
 
 Notes
 -----
@@ -37,9 +37,9 @@ of these frames are tried, and the one with most cells counts.
 
 Examples
 --------
->>> from kilin.sources.extensions._pdf_layout import read_pages
->>> from kilin.sources.extensions._pdf_tables import text_with_tables
->>> texts = [text_with_tables(page) for page in read_pages("paper.pdf")]
+>>> from kilin.sources.extensions._pdf_tables import read_texts
+>>> pages, marks = read_texts("paper.pdf")
+>>> texts = [page.text for page in pages]
 
 """
 
@@ -47,6 +47,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from itertools import pairwise
+from pathlib import Path
 from statistics import median
 from typing import Final, NamedTuple
 
@@ -57,6 +58,7 @@ from kilin.sources._tables import table_text
 from kilin.sources.extensions._pdf_columns import (
     Line, Strip, base, free_strips, pieces, print_lines, span,
 )
+from kilin.sources.extensions._pdf_layout import read_pages
 from kilin.sources.extensions._pdf_print import (
     Box, PrintedPage, Rule, TextLine, Word, area_ends, printed_page,
 )
@@ -64,8 +66,9 @@ from kilin.sources.extensions._pdf_table_rows import (
     MixedCellsError, TableOnPage, UnclearTableError, is_number, read_table,
 )
 from kilin.sources.extensions._pdf_turned import TurnedBox
+from kilin.sources.pdf_marks import Mark, PageText, TextBox, take_out_marks
 
-__all__ = ["lines_with_tables", "text_with_tables"]
+__all__ = ["page_with_tables", "read_texts"]
 
 _WORDS: Final = DOCUMENTS.papers
 
@@ -136,7 +139,32 @@ class _Frame(NamedTuple):
 _BELOW, _ABOVE, _BESIDE = range(3)
 
 
-def text_with_tables(page: LTPage) -> str:
+def read_texts(file: Path | str | bytes) -> tuple[list[PageText], list[Mark]]:
+    """Read the text of a PDF without what is printed around it.
+
+    Parameters
+    ----------
+    file: pathlib.Path | str | bytes
+        The PDF on disk or its content.
+
+    Returns
+    -------
+    tuple[list[PageText], list[Mark]]
+        The text of each page, and the marks of the publisher.
+
+    Raises
+    ------
+    Exception
+        Damaged files give errors of many kinds.
+
+    """
+
+    return take_out_marks([
+        page_with_tables(page) for page in read_pages(file)
+    ])
+
+
+def page_with_tables(page: LTPage) -> PageText:
     """Write the text of a page, with its clear tables row by row.
 
     Parameters
@@ -146,61 +174,22 @@ def text_with_tables(page: LTPage) -> str:
 
     Returns
     -------
-    str
-        Its text boxes in reading order, with an empty line behind each. A
-        clear table stands right behind its caption, with an empty line before
-        it.
-
-    """
-
-    # A box can be empty when its words belong to a table.
-    return "".join(
-        f"{''.join(text for _, text in lines)}\n"
-        for lines in _boxes(page) if lines
-    )
-
-
-def lines_with_tables(page: LTPage) -> list[tuple[Box, str]]:
-    """Return the lines of a page with their places.
-
-    Parameters
-    ----------
-    page: LTPage
-        Page of ``_pdf_layout.read_pages``.
-
-    Returns
-    -------
-    list[tuple[Box, str]]
-        The same text as ``text_with_tables`` gives. A table is one of the
-        texts, at the place of the last line of its caption.
-
-    """
-
-    return [line for lines in _boxes(page) for line in lines]
-
-
-def _boxes(page: LTPage) -> list[list[tuple[Box, str]]]:
-    """Return the text of all text boxes of a page.
-
-    Parameters
-    ----------
-    page: LTPage
-        The page.
-
-    Returns
-    -------
-    list[list[tuple[Box, str]]]
-        The lines of each box with their places, and the tables of the
-        captions in it. No table has turned text.
+    PageText
+        Its text boxes in reading order. Each clear table stands right behind
+        its caption, with an empty line before it. The table is one line, at
+        the place of the last line of the caption. A box has no lines if all
+        of its words belong to a table.
 
     """
 
     upright = iter(_texts(page))
-    return [
-        [(Box(*line.bbox), line.get_text()) for line in box]
-        if isinstance(box, TurnedBox) else next(upright)
+    return PageText(page.width, page.height, tuple(
+        TextBox(tuple(
+            (Box(*line.bbox), line.get_text()) for line in box
+        ), box.direction) if isinstance(box, TurnedBox)
+        else TextBox(tuple(next(upright)))
         for box in page if isinstance(box, LTTextBox)
-    ]
+    ))
 
 
 def _texts(page: LTPage) -> list[list[tuple[Box, str]]]:

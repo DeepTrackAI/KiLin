@@ -73,7 +73,7 @@ class TestOcrPolicy(unittest.TestCase):
         native = "A native scientific paragraph with ordinary text."
         with (
             patch.object(sources_pdf, "_read_native_pages", return_value=(
-                [native], [native],
+                [native], [native], [],
             )),
             patch.dict(sys.modules, {"pypdfium2": None, "rapidocr": None}),
         ):

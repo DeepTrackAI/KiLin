@@ -140,7 +140,9 @@ one; a [table](pdf_signs.md) that everybody can extend tells what the page shows
 Text that is printed upwards, downwards or slanting is read as words, and a
 page that is printed sideways is turned first. Words in a figure stand behind
 the text of the page, and what a reader cannot see of a page or a figure is
-left out.
+left out. What publishers print around the text, such as the date of a
+download, is taken out of the pages and written once;
+[Paper formats](paper_formats.md) also tells how to add one.
 Tables with a caption are written row by row; see [Tables](#tables).
 Invalid and encrypted PDFs are rejected. By default
 the reader takes the text that a PDF contains and rejects a PDF without any;
@@ -175,7 +177,7 @@ It does **not execute source files or notebook cells**.
 | `sources_m.py` | MATLAB declaration/section patterns in text |
 | `sources_md.py` | ATX Markdown headings and sections |
 | `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
-| `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates |
+| `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates; what a publisher prints around the text as a unit of its own (`pdf_marks`) |
 | `sources_docx.py` | Word text with its notes in reading order; Markdown heading sections |
 | `sources_doc.py` | Old Word 97-2003 text with its notes in reading order; no headings |
 | `sources_html.py` | HTML page text with heading sections; as code, source markup split at main HTML elements |
@@ -399,14 +401,16 @@ for page in source.pdf_pages:
 | `force` | All pages. The text that the PDF contains is not used. | The reader raises an error. |
 
 `auto` looks closer at a page with fewer than 32 letters and digits, or with
-many missing glyphs. It recognizes the page if glyphs are missing, if a page
-without text shows anything, or if pictures cover about 60% of a page with
-little text. Only pictures at the top level of the page count, so nested or
-inline pictures, tiled scans and watermarks can mislead this rule; `force` is
-the way around it. Pages are drawn at 300 DPI, with at most 4096 pixels on a
-side and 16 million pixels in all; larger pages get a lower resolution. These
-values are not settings. Lines stay in the order in which the model returns
-them: check columns, equations and exact quotations against the page.
+many missing glyphs. What a publisher prints around the text does not count, so
+a scan with the stamp of a library is recognized too. It recognizes the page if
+glyphs are missing, if a page without text shows anything, or if pictures cover
+about 60% of a page with little text. Only pictures at the top level of the
+page count, so nested or inline pictures, tiled scans and watermarks can
+mislead this rule; `force` is the way around it. Pages are drawn at 300 DPI,
+with at most 4096 pixels on a side and 16 million pixels in all; larger pages
+get a lower resolution. These values are not settings. Lines stay in the order
+in which the model returns them: check columns, equations and exact quotations
+against the page.
 
 Pages keep their physical position. If the engine finds no text on a page,
 the record of the page says so; the page keeps the text it had, or is empty
@@ -458,13 +462,13 @@ contain, and are not read each time.
 identity of an extraction, the checks before reuse, and the page diagnostics.
 For a PDF the entry holds the mode, the extractor and the OCR packages and
 models beside the hash of the file, and an entry that does not match or is
-damaged is not used. A new sign in the [table for PDFs](pdf_signs.md) changes the
-extractor. Entries of other formats depend on the hash of the file,
-and those of HTML files also on whether they were read as code. Some formats
-also have a version of their reader (`_READER_VERSIONS`). It is raised when a
-reader gives another text, other passages or other names for the same file. The
-next refresh then reads all files of this format again and embeds the passages
-that changed.
+damaged is not used. A new sign in the [table for PDFs](pdf_signs.md), or a new
+line in that of [paper formats](paper_formats.md), changes the extractor.
+Entries of other formats depend on the hash of the file, and those of HTML
+files also on whether they were read as code. Some formats also have a version
+of their reader (`_READER_VERSIONS`). It is raised when a reader gives another
+text, other passages or other names for the same file. The next refresh then
+reads all files of this format again and embeds the passages that changed.
 
 The coordinator of the retrieval asks this module and decides about vectors and
 indexes; it reads no page records and loads no OCR package. The summary in the

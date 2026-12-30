@@ -10,7 +10,7 @@ from pdfminer.layout import LTPage
 
 from kilin.sources._tables import find_tables
 from kilin.sources.extensions._pdf_layout import read_pages
-from kilin.sources.extensions._pdf_tables import text_with_tables
+from kilin.sources.extensions._pdf_tables import page_with_tables
 from tests.kilin.sources._pdf_support import Page, make_pdf
 
 __all__ = [
@@ -123,7 +123,7 @@ def tables_of(
 
     """
 
-    text = text_with_tables(read_page(words, shapes))
+    text = page_with_tables(read_page(words, shapes)).text
     return [
         text[table.start:table.end].rstrip("\n") for table in find_tables(text)
     ]

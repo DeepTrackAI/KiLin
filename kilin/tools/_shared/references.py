@@ -110,6 +110,7 @@ import unicodedata
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES, counted
 from kilin.sources._extraction import _readable_signs
+from kilin.sources.pdf_marks import authors_text
 from kilin.sources.sources import SourceFile
 
 __all__ = [
@@ -1388,7 +1389,9 @@ def _source_text(
         page = chunk.pdf_extraction
         if page is not None:
             indexed.setdefault(page.page, []).append(chunk)
-    cached = cached_pdf.text.split("\f") if cached_pdf else []
+    cached = (
+        authors_text(cached_pdf.text).split("\f") if cached_pdf else []
+    )
     if indexed:
         pages = []
         for number, chunks in sorted(indexed.items()):
@@ -1430,8 +1433,7 @@ def _source_text(
                     zip(pages, cached_pdf.pdf_pages)
                 )
             ]
-        return _with_list("\n\f\n".join(pages),
-                          cached_pdf.text.replace("\f", "\n"), joined)
+        return _with_list("\n\f\n".join(pages), "\n".join(cached), joined)
     return _with_list(text, joined, joined)
 
 
@@ -1757,19 +1759,16 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     del modified, size  # Part of the cache key only.
     try:
-        from kilin.sources.extensions._pdf_layout import read_pages
-        from kilin.sources.extensions._pdf_tables import lines_with_tables
+        from kilin.sources.extensions._pdf_tables import read_texts
 
-        pages = [
-            (page.width / 2, lines_with_tables(page))
-            for page in read_pages(file)
-        ]
+        pages, _ = read_texts(file)
     except Exception:  # Unreadable PDF: the caller uses the passages.
         return ""
 
     texts: list[str] = []
-    for middle, lines in pages:
-        places = [(box.x0 >= middle, -box.y1) for box, _ in lines]
+    for page in pages:
+        lines = [line for box in page.boxes for line in box.lines]
+        places = [(box.x0 >= page.width / 2, -box.y1) for box, _ in lines]
         right = sum(is_right for is_right, _ in places)
         if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
             order = sorted(range(len(lines)), key=places.__getitem__)
