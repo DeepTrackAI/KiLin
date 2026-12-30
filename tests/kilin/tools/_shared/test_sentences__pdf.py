@@ -13,6 +13,7 @@ from dataclasses import replace
 import unittest
 
 from kilin.chunking import chunk_source_units
+from kilin.sources.pdf_marks import MARKS_KIND, Mark, marks_text
 from kilin.sources.sources import SourceUnit
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from kilin.tools.find_passages.tool import _evidence, _sentence_citations
@@ -222,6 +223,33 @@ class TestPDFSentenceReconstruction(unittest.TestCase):
         plain = Sentence(chunk.path, 1, sentence.text, chunk)
         self.assertEqual(sentence, plain)
         self.assertEqual(hash(sentence), hash(plain))
+
+    def test_marks_do_not_interrupt_a_sentence(self):
+        """Join a sentence over two pages, with a mark between them."""
+
+        pages = [
+            pdf_chunk("1", "The boats leave. The results of this study\n",
+                      page=1),
+            pdf_chunk("2", "were recently published in a report [23].\n",
+                      page=2),
+        ]
+        text = marks_text([Mark("From tides.example.org on 1 May. See: Terms.",
+                                (1, 2)), Mark("DRAFT", (1, 2), True)])
+        marks = replace(pages[0], identifier="m", text=text, start_line=9,
+                        end_line=10, kind=MARKS_KIND)
+        expected = split_sentences(pages, min_words=2)
+        self.assertEqual(expected[-1].text, "The results of this study were "
+                         "recently published in a report [23].")
+        found = split_sentences([pages[0], marks, pages[1]], min_words=2)
+        self.assertEqual(
+            [sentence for sentence in found if sentence.chunk != marks],
+            expected,
+        )
+        own = [sentence for sentence in found if sentence.chunk == marks]
+        self.assertEqual([(item.line, item.text) for item in own],
+                         list(enumerate(text.splitlines(), start=9)))
+        for item in own:
+            self.assertTrue(text[item.source_offset:].startswith(item.text))
 
     def test_actual_chunker_splits_caption_and_body(self):
         texts = [

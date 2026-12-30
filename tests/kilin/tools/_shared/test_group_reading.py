@@ -29,17 +29,20 @@ from kilin.tools._shared.group_reading import (
 from tests.kilin.tools._shared._support import (
     bind_sources,
     chunk,
+    marks_chunk,
     tool_context,
 )
 
 RELATED = ("supplement_to",)
 
 
-def _context(**values):
+def _context(marks=(), **values):
     """Return a project with a paper, its supplement and a reference file.
 
     Parameters
     ----------
+    marks: tuple[str, ...], optional
+        Files with marks of a publisher. Defaults to none.
     **values
         Other fields of the context.
 
@@ -57,6 +60,7 @@ def _context(**values):
             *(chunk(f"p{n}", "word " * 40, path="paper.md", line=n)
               for n in (1, 2, 3)),
             chunk("b", "@article{a}", path="refs.bib"),
+            *(marks_chunk(path, "Loan copy", path=path) for path in marks),
         ],
         ask_router=Mock(return_value="ALL"), rank=Mock(return_value=[]),
         retrieval_count=5, record_source_resolution=Mock(), **values,
@@ -89,6 +93,18 @@ class TestReading(unittest.TestCase):
         self.assertEqual([path.name for path in self.reading.members],
                          ["paper.md", "extra.md", "scan.pdf"])
         self.reading.validate()
+
+    def test_marks_of_the_publisher_are_not_read(self) -> None:
+        """Read only what the authors wrote, also of the linked files."""
+
+        context = _context(marks=("paper.md", "extra.md"))
+        paper = bind_group(
+            context, reading_policy((), (), RELATED), Path("paper.md"),
+            "named",
+        )
+        self.assertEqual(paper.chunks, self.reading.chunks)
+        self.assertEqual(paper.notice(range(5)),
+                         self.reading.notice(range(5)))
 
     def test_parts_do_not_mix_files(self) -> None:
         self.assertEqual(self.reading.parts(10_000), [[0, 1, 2], [3, 4]])
@@ -184,8 +200,10 @@ class TestPassages(unittest.TestCase):
         """
 
         context = tool_context(chunks=[
-            chunk(name, "Text", path=f"{file}.md")
-            for name, file in zip("12345", ("x", "a", "b", "x", "a"))
+            *(marks_chunk(file, "Loan copy", path=f"{file}.md")
+              for file in "ax"),
+            *(chunk(name, "Text", path=f"{file}.md")
+              for name, file in zip("12345", ("x", "a", "b", "x", "a"))),
         ])
         bind_sources(
             context, selected=[Path(f"{file}.md") for file in "abx"],

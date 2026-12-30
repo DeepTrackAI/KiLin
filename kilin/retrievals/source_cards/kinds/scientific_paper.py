@@ -86,6 +86,7 @@ from kilin.retrievals.source_cards.models import (
     validate_source_card,
 )
 from kilin.source_eligibility import document_candidate
+from kilin.sources.pdf_marks import authors_passages
 from kilin.retrievals.strategies.retrieval_lexical import (
     build_lexical_index,
     lexical_search,
@@ -269,7 +270,8 @@ def card_passages(
     -------
     list[Chunk]
         Selected excerpts in reading order, preserving chunk identifiers.
-        The first chunk may be clipped when it cannot fit in full.
+        The first chunk may be clipped when it cannot fit in full. What a
+        publisher prints around the text is not among them.
 
     Raises
     ------
@@ -291,7 +293,7 @@ def card_passages(
         raise ValueError("Source name must be nonempty.")
     if any(not isinstance(chunk, Chunk) for chunk in chunks):
         raise ValueError("Passages must be original source chunks.")
-    ordered = sorted(chunks, key=_reading_position)
+    ordered = sorted(authors_passages(chunks), key=_reading_position)
     if not ordered:
         return []
     path = ordered[0].path

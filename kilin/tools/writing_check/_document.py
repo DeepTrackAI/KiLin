@@ -70,6 +70,7 @@ from kilin.sources._extraction import (
     PdfPageExtraction, _validate_page_records,
 )
 from kilin.sources._tables import find_tables
+from kilin.sources.pdf_marks import authors_text
 from kilin.sources.extensions.sources_md import markdown_headings
 from kilin.sources.extensions.sources_tex import latex_headings
 from kilin.tools._shared.latex_text import (
@@ -309,7 +310,8 @@ def _read_pdf_document(source: SourceFile) -> Document:
     )
     paragraphs = []
     offset = 0
-    for page, metadata in zip(source.text.split("\f"), source.pdf_pages):
+    pages = authors_text(source.text).split("\f")
+    for page, metadata in zip(pages, source.pdf_pages):
         parsed = read_document(source.path.with_suffix(".txt"), page)
         for paragraph in _joined_on_page(parsed.paragraphs, page):
             paragraphs.append(replace(

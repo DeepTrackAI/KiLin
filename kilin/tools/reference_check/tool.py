@@ -127,6 +127,7 @@ from kilin._evidence_provenance import _chunk_evidence
 from kilin.chunking import Chunk
 from kilin.languages import counted
 from kilin.source_eligibility import is_bibliography
+from kilin.sources.pdf_marks import authors_passages
 from kilin.sources.sources import SourceFile
 from kilin.tools import (
     CONFIRMATION_ALWAYS,
@@ -1135,7 +1136,8 @@ def run(
         context, citing_policy, SourceScope("restricted", (path,)),
     )
     selected = citing.view.operation.inventory.selected
-    passages = [chunk for chunk in citing.chunks if chunk.path == path]
+    passages = [chunk for chunk in authors_passages(citing.chunks)
+                if chunk.path == path]
     original = (optional_source_bytes(citing, path)
                 if path.suffix.lower() in (".tex", ".pdf") else None)
 
@@ -1151,7 +1153,7 @@ def run(
     ))
     papers = frozenset(candidates.view.candidates) - {path}
     by_file: dict[Path, list[Chunk]] = defaultdict(list)
-    for chunk in candidates.chunks:
+    for chunk in authors_passages(candidates.chunks):
         if chunk.path in papers:
             by_file[chunk.path].append(chunk)
     others = [

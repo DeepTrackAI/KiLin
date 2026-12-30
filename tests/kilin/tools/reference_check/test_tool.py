@@ -19,7 +19,7 @@ from kilin.tools import reference_check as tool
 from kilin.tools import registered_tools
 from kilin.tools._registry import TOOL_REFERENCE_CHECK
 from kilin.tools.reference_check import _configuration as config
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import chunk, marks_chunk
 from tests.kilin.tools.reference_check._support import (
     PAPER,
     BRAPH,
@@ -113,6 +113,22 @@ class TestReferenceCheckRun(ReferenceCheckFixture):
         )
         self.assertIn("We followed the protocol of **⁽²⁾**.", section)
         self.assertIn("not found in the text", report)
+
+    def test_marks_of_the_publisher_change_nothing(self) -> None:
+        """Take no citation and no title from what a publisher prints."""
+
+        expected, _ = self._run((Path("paper.md"), "named"))
+        self.chunks[:0] = [
+            marks_chunk("m1", "See [5] at tides.example.org"),
+            marks_chunk("m2", "Sporns, O. The human connectome: a structural "
+                        "description. PLoS Comput. Biol. 1, e42 (2005)",
+                        path="braph2.md"),
+        ]
+        found, _ = self._run((Path("paper.md"), "named"))
+        # Only the report of the second run has another name.
+        self.assertEqual(found.answer.replace("check-2.md", "check.md"),
+                         expected.answer)
+        self.assertEqual(found.evidence, expected.evidence)
 
     def test_written_only_citations_are_reported(self) -> None:
         paper = (

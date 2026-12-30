@@ -75,6 +75,7 @@ from kilin._evidence_provenance import _EXTRACTED_TEXT_KIND, _RAW_TEXT_KIND
 from kilin.languages import MESSAGES, counted
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources import SourceFile
+from kilin.sources.pdf_marks import authors_text
 from kilin.tools import (
     CONFIRMATION_CHOICES,
     PLAN_CHOICE_CANCEL,
@@ -1210,7 +1211,7 @@ def _source_text(
         with TemporaryDirectory() as folder:
             file = Path(folder) / path.name
             file.write_bytes(data)
-            text = reader.read_source_file(file, path).text
+            text = authors_text(reader.read_source_file(file, path).text)
     except (OSError, ValueError, ImportError):
         return None, path, None
     kind = ".md" if suffix in _MARKDOWN_AFTER_READING else ".txt"

@@ -9,16 +9,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from kilin.chunking import Chunk
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
+from kilin.sources.pdf_marks import MARKS_KIND, Mark, marks_text
 from kilin.tools import ToolContext
 
-__all__ = ["bind_sources", "chunk", "run_context", "tool_context"]
+__all__ = [
+    "bind_sources", "chunk", "marks_chunk", "run_context", "tool_context",
+]
 
 
 def chunk(
@@ -54,6 +57,35 @@ def chunk(
         kind="markdown",
         symbol=None,
         section=None,
+    )
+
+
+def marks_chunk(identifier: str, text: str, *, path: str = "paper.md",
+                line: int = 1) -> Chunk:
+    """Construct the passage with what a publisher prints around a text.
+
+    Parameters
+    ----------
+    identifier: str
+        Identifier unique within the test.
+    text: str
+        What stands there.
+    path: str, optional
+        Relative file path. Defaults to ``"paper.md"``.
+    line: int, optional
+        Its line. Defaults to ``1``.
+
+    Returns
+    -------
+    Chunk
+        The passage with its label.
+
+    """
+
+    return replace(
+        chunk(identifier, marks_text([Mark(text, (1, 2))]), path=path,
+              line=line),
+        kind=MARKS_KIND, section="Page 1",
     )
 
 

@@ -17,6 +17,7 @@ import unittest
 
 from kilin.sources import SourceFile
 from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources.pdf_marks import Mark, marks_text
 from kilin.tools.writing_check._document import (
     _read_pdf_document,
     read_document,
@@ -256,6 +257,17 @@ class TestPdf(unittest.TestCase):
             [(False, "Body text."),
              (True, "Fig. 1. A caption that the layout cuts in two.")],
         )
+
+    def test_marks_of_the_publisher_are_no_paragraph(self) -> None:
+        """Check what the authors wrote, and join it over the marks."""
+
+        marks = marks_text([Mark("Loan copy of a library", (1, 2))])
+        document = _read_pdf_document(SourceFile(
+            Path("paper.pdf"), f"One.\n\n{marks}\fTwo.\n",
+            (PdfPageExtraction(1, "native"), PdfPageExtraction(2, "native")),
+        ))
+        self.assertEqual([paragraph.text for paragraph in document.paragraphs],
+                         ["One.", "Two."])
 
     def test_words_broken_at_line_ends_are_rejoined(self) -> None:
         text = (

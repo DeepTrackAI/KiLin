@@ -67,6 +67,7 @@ from kilin._evidence_provenance import (
 from kilin.chunking import Chunk
 from kilin.retrievals.document_reading import estimate_tokens
 from kilin.source_views import UnavailableMember
+from kilin.sources.pdf_marks import authors_passages
 from kilin.tools import ToolSourceServices
 from .languages import DOCUMENTS as _PAPER
 
@@ -177,7 +178,7 @@ def group_documents(
     """
 
     by_path: dict[str, list[Chunk]] = defaultdict(list)
-    for chunk in services.chunks:
+    for chunk in authors_passages(services.chunks):
         by_path[chunk.path.as_posix()].append(chunk)
     ordered = {
         path: tuple(sorted(chunks, key=_passage_order))

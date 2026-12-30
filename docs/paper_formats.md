@@ -45,6 +45,9 @@ The page                                  What KíLín reads
 - **They can be found.** The search in the project, `find_fact` and the search for
   exact words read them like other passages: "Which of my papers are author
   manuscripts?"
+- **What the authors wrote is read without them.** Summaries, overviews, reports on
+  a project, source cards, the grammar check, the reference check and suggested
+  references leave this passage out.
 - **They can say who you are.** A mark can have the name of your library and an IP
   address. Remember this before you share a PDF, or a project with it.
 
