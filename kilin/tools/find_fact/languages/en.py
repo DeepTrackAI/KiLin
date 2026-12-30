@@ -27,8 +27,8 @@ from typing import Final
 
 __all__ = [
     "ABOUT_THE_TEXT", "BEST_RANKED", "BEST_WITH", "CLAUSE_END", "INCOMPLETE",
-    "NEGATIVE", "NONE_WITH", "NOT_STATED", "ONLY_MENTIONED", "OR_CLOSEST",
-    "QUICK", "TEXT_WORDS", "THOSE_WITH",
+    "LEFT_OUT", "NEGATIVE", "NONE_WITH", "NOT_STATED", "ONLY_MENTIONED",
+    "OR_CLOSEST", "QUICK", "TEXT_WORDS", "THOSE_WITH",
 ]
 
 # Below an answer from some passages, and which ones they were.
@@ -50,6 +50,11 @@ OR_CLOSEST: Final[str] = "{passages} or are closest to {terms}"
 NONE_WITH: Final[str] = "{passages} (no passage mentions {terms})"
 INCOMPLETE: Final[str] = (
     "Read {read} of {number} passages; reading coverage is incomplete."
+)
+# The documents gave more findings than one prompt can take.
+LEFT_OUT: Final[str] = (
+    "Written from the {kept} of {all} findings that rank best for the "
+    "question; ask about fewer documents to use all of them."
 )
 
 # What a model reports about a part of a document.

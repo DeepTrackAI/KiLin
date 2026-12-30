@@ -147,8 +147,8 @@ from kilin.tools._shared.term_filter import (
 from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from ._record import (
-    DocumentRecord, coverage_rule, findings_prompt, record_summary,
-    record_text,
+    DocumentRecord, coverage_rule, findings_prompt, limit_findings,
+    record_summary, record_text,
 )
 from .languages import MESSAGES as _WORDS
 
@@ -188,6 +188,10 @@ class FactSettings:
     quick_passages: int
         Most passages with an exact term of the question that a quick answer
         reads (5-500): those that are ranked best for the question.
+    findings_tokens: int
+        Estimated tokens of the findings that the answer is written from
+        (1000-200000). Beyond that, those from the passages that are ranked
+        best for the question are kept, and the answer says so.
     extra_searches: int
         For a quick answer from ranked passages, most times the next-ranked
         passages are added when the answering model says the passages found
@@ -206,6 +210,7 @@ class FactSettings:
     confirmation: ConfirmationPolicy = _config.DEFAULT_CONFIRMATION
     large_batches: int = _config.DEFAULT_LARGE_BATCHES
     quick_passages: int = _config.DEFAULT_QUICK_PASSAGES
+    findings_tokens: int = _config.DEFAULT_FINDINGS_TOKENS
     extra_searches: int = _config.DEFAULT_EXTRA_SEARCHES
     max_check_characters: int = _config.DEFAULT_MAX_CHECK_CHARACTERS
     related_evidence: tuple[str, ...] = _config.DEFAULT_RELATED_EVIDENCE
@@ -239,6 +244,7 @@ def parse_settings(data: dict, where: str) -> FactSettings:
         "confirmation",
         "large_batches",
         "quick_passages",
+        "findings_tokens",
         "extra_searches",
         "max_check_characters",
         "related_evidence",
@@ -265,6 +271,10 @@ def parse_settings(data: dict, where: str) -> FactSettings:
         ),
         quick_passages=check_int(
             where, data, "quick_passages", defaults.quick_passages, 5, 500
+        ),
+        findings_tokens=check_int(
+            where, data, "findings_tokens", defaults.findings_tokens,
+            1000, 200000,
         ),
         extra_searches=check_int(
             where, data, "extra_searches", defaults.extra_searches, 0, 5
@@ -492,20 +502,21 @@ def run(
         )
     elif choice == PLAN_CHOICE_QUICK:
         reading = _read_parts(
-            request.question, context, passages, quick.parts, whole=False,
+            settings, request, context, passages, quick.parts, quick.ranking,
+            whole=False,
         )
     else:
         # Parts beyond the model-call budget are left out.
         allowed = {id(part) for part in budget}
-        reading = _read_parts(request.question, context, passages, [
+        reading = _read_parts(settings, request, context, passages, [
             (path, [part for part in parts if id(part) in allowed])
             for path, parts in passages.parts
-        ], whole=True)
+        ], quick.ranking, whole=True)
     failures = reading.failures
     if reading.documents:
         summary["record"] = record_summary(reading.documents)
     if failures and not any(
-            document.findings for document in reading.documents):
+            record.findings for record in reading.documents):
         return partial_result(
             ToolResult(
                 _TEXTS.NO_USABLE_NOTES, (), summary,
@@ -534,6 +545,11 @@ def run(
         note = _WORDS.INCOMPLETE.format(
             read=reading.read, number=len(passages.chunks))
     if note:
+        answer += f"\n\n*{note}*"
+    kept = sum(len(record.findings) for record in reading.documents)
+    left_out = sum(record.left_out for record in reading.documents)
+    if left_out:
+        note = _WORDS.LEFT_OUT.format(kept=kept, all=kept + left_out)
         answer += f"\n\n*{note}*"
     if unavailable:
         note = _TEXTS.NOT_READABLE.format(names=", ".join(
@@ -945,21 +961,26 @@ class _Reading:
 
 
 def _read_parts(
-    question: str, context: ToolContext, passages: _Passages,
-    parts: list[tuple[Path, list[list[int]]]], whole: bool,
+    settings: FactSettings, request: ToolRequest, context: ToolContext,
+    passages: _Passages, parts: list[tuple[Path, list[list[int]]]],
+    ranking: list[int], *, whole: bool,
 ) -> _Reading:
     """Read some passages with the model, and keep what they state.
 
     Parameters
     ----------
-    question: str
-        The question.
+    settings: FactSettings
+        The intent's settings.
+    request: ToolRequest
+        The question and the user's words.
     context: ToolContext
         KíLín's services.
     passages: _Passages
         The passages to search.
     parts: list[tuple[pathlib.Path, list[list[int]]]]
         Per file, the parts to read.
+    ranking: list[int]
+        The passages, those ranked best for the question first.
     whole: bool
         Whether these are all passages, and not only those with a term.
 
@@ -970,14 +991,36 @@ def _read_parts(
 
     """
 
+    def places(numbers: Collection[int]) -> str:
+        """Tell where the passages with these numbers stand.
+
+        Parameters
+        ----------
+        numbers: Collection[int]
+            Numbers of cited passages.
+
+        Returns
+        -------
+        str
+            Their source coordinates, for the end of a line.
+
+        """
+
+        return source_coordinates(numbers, passages.chunks)
+
     failures: list[dict[str, object]] = []
-    documents = _records(
-        question, context, passages, parts, whole=whole, failures=failures)
+    documents = _records(request.question, context, passages, parts,
+                         whole=whole, failures=failures)
+    limit_findings(
+        documents, settings.findings_tokens,
+        [index + 1 for index in ranking],
+        lambda finding: estimate_tokens(
+            finding.line() + places(finding.cited)),
+    )
     findings = [finding for document in documents
                 for finding in document.findings]
     return _Reading(
-        record_text(documents, lambda numbers: source_coordinates(
-            numbers, passages.chunks)),
+        record_text(documents, places),
         frozenset(document.name for document in documents
                   if document.findings),
         frozenset().union(*(finding.cited for finding in findings)),

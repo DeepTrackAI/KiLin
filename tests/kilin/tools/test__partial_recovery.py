@@ -293,7 +293,7 @@ class TestIndependentRecovery(unittest.TestCase):
         prompt = context.write.call_args.args[1]
         self.assertIn("valid.md:\n- colour: red [2]\n\nNothing was found in "
                       "empty.md.\n\nNot read: failed.md.\n\n", prompt)
-        self.assertIn("Not every passage of failed.md was read.", prompt)
+        self.assertIn("does not cover every passage of failed.md.", prompt)
         self.assertNotIn("UNSAFE", prompt)
         self.assertEqual(result.summary["status"], "partial")
         self.assertEqual(result.summary["passages_read"], 2)
@@ -322,7 +322,7 @@ class TestIndependentRecovery(unittest.TestCase):
             )
         prompt = context.write.call_args.args[1]
         self.assertIn("Nothing was found in long.md.", prompt)
-        self.assertIn("Not every passage of long.md was read.", prompt)
+        self.assertIn("does not cover every passage of long.md.", prompt)
         self.assertEqual(result.summary["record"]["read_completely"], 1)
 
     def test_batch_review_keeps_good_notes_and_marks_failed_part(self):

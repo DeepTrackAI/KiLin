@@ -11,8 +11,8 @@ import unittest
 
 from kilin.tools._shared.document_notes import NOTHING
 from kilin.tools.find_fact._record import (
-    DocumentRecord, Finding, coverage_rule, findings_prompt, record_summary,
-    record_text,
+    DocumentRecord, Finding, coverage_rule, findings_prompt, limit_findings,
+    record_summary, record_text,
 )
 
 
@@ -294,6 +294,7 @@ class TestRecordText(unittest.TestCase):
         self.assertEqual(record_summary(records), {
             "documents": 4, "with_findings": 1, "read_completely": 3,
             "findings": 2, "remarks": 1, "moved_citations": 0,
+            "left_out": 0,
         })
 
     def test_many_documents_are_counted(self) -> None:
@@ -316,6 +317,64 @@ class TestRecordText(unittest.TestCase):
             text, "organ.md:\n- pipes: 640 [1], later 900 [2] (from [1, 2])")
 
 
+class TestLimitFindings(unittest.TestCase):
+
+    def _records(self) -> list[DocumentRecord]:
+        """Return the records of three files, read completely."""
+
+        return [
+            _record(["- pipes: 900 [1]", "- pipes: 940 [2, 5]",
+                     "- stops: 14 [3]"], name="a.md"),
+            _record(["- pipes: 640 [4]"], name="b.md"),
+            _record([], name="c.md"),
+        ]
+
+    @staticmethod
+    def _size(finding: Finding) -> int:
+        """Measure a finding in characters of its line."""
+
+        return len(finding.line())
+
+    def test_all_that_fit_stay(self) -> None:
+        """Change nothing, whatever the ranking says."""
+
+        records = self._records()
+        size = sum(self._size(finding) for record in records
+                   for finding in record.findings)
+        limit_findings(records, size, [], self._size)
+        self.assertEqual(record_text(records), record_text(self._records()))
+        self.assertEqual(record_summary(records)["left_out"], 0)
+        self.assertTrue(all(record.complete for record in records))
+
+    def test_the_best_ranked_ones_stay(self) -> None:
+        """A finding counts by the best of its passages."""
+
+        records = self._records()
+        # Two lines fit. The second finding is from passages 2 and 5, and 5
+        # is ranked best.
+        limit_findings(records, 40, [5, 3, 4, 1], self._size)
+        self.assertEqual(record_text(records), (
+            "a.md:\n- pipes: 940 [2, 5]\n- stops: 14 [3]\n\n"
+            "Nothing was found in c.md.\n\n"
+            "Something was found in b.md, but it does not fit here."
+        ))
+        self.assertEqual([record.complete for record in records],
+                         [False, False, True])
+        rule = coverage_rule(records)
+        self.assertIn("does not cover every passage of a.md and b.md", rule)
+        self.assertIn("every passage of c.md was read", rule)
+        self.assertEqual(record_summary(records)["left_out"], 2)
+
+    def test_passages_without_a_place_are_last(self) -> None:
+        """In a tie, the first ones of the reading order stay."""
+
+        records = self._records()
+        limit_findings(records, 40, [4], self._size)
+        self.assertEqual(
+            [f.line() for record in records for f in record.findings],
+            ["- pipes: 900 [1]", "- pipes: 640 [4]"])
+
+
 class TestCoverageRule(unittest.TestCase):
 
     def test_what_may_be_called_absent(self) -> None:
@@ -326,15 +385,16 @@ class TestCoverageRule(unittest.TestCase):
         for whole, partly, expected, both in (
             (1, 0, "Every passage of whole1.md was read.", False),
             (3, 0, "Every passage of these documents was read.", False),
-            (0, 1, "Not every passage of part1.md was read.", False),
-            (0, 3, "Not every passage of these documents was read.", False),
+            (0, 1, "does not cover every passage of part1.md.", False),
+            (0, 3, "does not cover every passage of these documents.", False),
             (2, 1, "But every passage of whole1.md and whole2.md was read",
              True),
-            (1, 12, "Not every passage of the other documents was read.",
+            (1, 12, "does not cover every passage of the other documents.",
              True),
             (12, 1, "But every passage of the other documents was read",
              True),
-            (12, 12, "Not every passage of these documents was read.", False),
+            (12, 12, "does not cover every passage of these documents.",
+             False),
         ):
             with self.subTest(whole=whole, partly=partly):
                 rule = coverage_rule(_several(whole, partly))

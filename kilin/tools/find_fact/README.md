@@ -86,6 +86,12 @@ The model gets the findings of each file to write the answer. The files without
 any share one line, and those of which nothing could be read another one. "Not
 stated" is about the text of a file: a picture or a scanned page can show more.
 
+A large project that is read completely can have more findings than one prompt
+can take. Up to `FINDINGS_TOKENS`, those from the passages that a search ranks
+best for the question are kept. A line below the answer then says how many
+there are, for example "the 240 of 600 findings that rank best", and nothing is
+called absent in a file that lost some.
+
 ## Settings
 
 A project type or a project can change these values
@@ -100,6 +106,7 @@ See also
 | `CONFIRMATION` | `always` | `always`, `when_large`, `never` | When to ask first. `always`, because the user chooses between a thorough and a quick answer. |
 | `LARGE_BATCHES` | 0 | 0–100 | With `when_large`, plans with more parts than this ask first. |
 | `QUICK_PASSAGES` | 60 | 5–500 | Most passages with an exact term that a quick answer reads: those ranked best for the question. The ones closest to a term without a match are read as well. |
+| `FINDINGS_TOKENS` | 20000 | 1000–200000 | Estimated tokens of all findings that the final answer is written from. Beyond that, those ranked best for the question are kept. |
 | `EXTRA_SEARCHES` | 1 | 0–5 | Most further pages of results for a quick answer without exact terms. 0 turns the question to the model off. |
 | `MAX_CHECK_CHARACTERS` | 12000 | 128–100000 | Longest prompt of that question. With a longer one it is not asked, and the passages stay as they are. |
 | `RELATED_EVIDENCE` | none | relations | Relations of the linked files that are read too. The project types `literature` and `reviewing` have `supplement_to` and `attached_to`, `code` has `attached_to`. |

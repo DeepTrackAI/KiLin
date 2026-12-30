@@ -37,6 +37,8 @@ class TestFindFact(unittest.TestCase):
             {'max_model_calls': 0},
             {"quick_passages": 4},
             {"quick_passages": 501},
+            {"findings_tokens": 999},
+            {"findings_tokens": 200001},
             {"unknown": True},
         )
         for values in invalid_settings:
@@ -241,7 +243,7 @@ class TestFindFact(unittest.TestCase):
             chunk("c", "It has three modules.", path="b.md"),
         ]
         for choice, read, rule in (
-            (PLAN_CHOICE_QUICK, 2, "Not every passage of b.md was read."),
+            (PLAN_CHOICE_QUICK, 2, "does not cover every passage of b.md."),
             (PLAN_CHOICE_CONTINUE, 3, "Every passage of these documents"),
         ):
             with self.subTest(choice=choice):
@@ -264,7 +266,7 @@ class TestFindFact(unittest.TestCase):
                 self.assertEqual(result.summary["record"], {
                     "documents": 2, "with_findings": 0,
                     "read_completely": read - 1, "findings": 0, "remarks": 1,
-                    "moved_citations": 0,
+                    "moved_citations": 0, "left_out": 0,
                 })
                 system, prompt, _ = context.write.call_args.args
                 self.assertIn("No evidence marker.", system)
@@ -292,9 +294,46 @@ class TestFindFact(unittest.TestCase):
         prompt = context.write.call_args.args[1]
         self.assertIn("a.md:\n- temperature: 20 degrees [1]\n\n"
                       "Not read: b.md.\n\n", prompt)
-        self.assertIn("Not every passage of b.md was read.", prompt)
+        self.assertIn("does not cover every passage of b.md.", prompt)
         self.assertIn("every passage of a.md was read", prompt)
         self.assertIn("Read 1 of 2 passages", result.answer)
+
+    def test_more_findings_than_the_last_step_can_take(self) -> None:
+        """Those from the best-ranked passages stay, and the answer says so."""
+
+        passages = [
+            chunk(str(number), f"Bridge {number} was built in stone.",
+                  path=f"bridge_{number}.md") for number in (1, 2, 3)
+        ]
+        found = ("- bridge {0}: built in stone, " + "with an arch " * 170
+                 + "[{0}]")
+        question = "Which bridges are of stone?"
+        for limit, left in ((1000, 2), (1700, 0)):
+            with self.subTest(limit=limit):
+                # The ranking of these tests begins with the last passage.
+                context = _quick_context(passages, [])
+                context.confirm.return_value = PLAN_CHOICE_CONTINUE
+                context.ask_model = Mock(
+                    side_effect=[found.format(n) for n in (1, 2, 3)])
+                context.write.return_value = "Bridge 3 is of stone [3]."
+                result = tool.run(
+                    tool.FactSettings(findings_tokens=limit),
+                    ToolRequest(question, question), context,
+                )
+                prompt = context.write.call_args.args[1]
+                self.assertEqual(prompt.count("\n- bridge"), 3 - left)
+                self.assertIn("bridge_3.md:\n- bridge 3: built", prompt)
+                self.assertEqual("Something was found in bridge_1.md and "
+                                 "bridge_2.md, but it does not fit here."
+                                 in prompt, bool(left))
+                self.assertEqual("Every passage" in prompt, not left)
+                self.assertEqual(result.summary["record"]["left_out"], left)
+                self.assertEqual(
+                    "\n\n*Written from the 1 of 3 findings that rank best for "
+                    "the question; ask about fewer documents to use all of "
+                    "them.*" in result.answer, bool(left))
+                self.assertEqual([e["citation"] for e in result.evidence],
+                                 [3])
 
     def test_one_record_for_a_document_of_many_parts(self) -> None:
         """A part without the fact does not speak against the others."""

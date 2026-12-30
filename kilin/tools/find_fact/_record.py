@@ -18,6 +18,9 @@ which begins with "nothing found":
 4. How much of a document was read decides what may be said about the rest. A
    document "does not state" something only if every passage was read;
    otherwise it was "not found in the passages read".
+5. If there are more findings than one prompt can take, those from the
+   passages ranked best for the question are kept. The others are counted, and
+   nothing is called absent in their documents.
 
 Key Features
 ------------
@@ -42,6 +45,10 @@ Module Structure
 - ``DocumentRecord``
 
     What one document states, and how much of it was read.
+
+- ``limit_findings``
+
+    Leave out what does not fit into the last prompt.
 
 - ``record_text`` and ``coverage_rule``
 
@@ -72,6 +79,7 @@ from collections.abc import (
     Callable, Collection, Iterable, Mapping, Sequence,
 )
 from dataclasses import dataclass, field
+from itertools import accumulate
 import re
 import sys
 from typing import Final
@@ -87,6 +95,7 @@ __all__ = [
     "Finding",
     "coverage_rule",
     "findings_prompt",
+    "limit_findings",
     "record_summary",
     "record_text",
 ]
@@ -241,6 +250,8 @@ class DocumentRecord:
         How many notes were no finding: "not stated in this part".
     moved: int
         How many findings got another passage than the one they cited.
+    left_out: int
+        How many findings do not fit into the last prompt.
 
     """
 
@@ -249,6 +260,7 @@ class DocumentRecord:
     read: int = 0
     remarks: int = 0
     moved: int = 0
+    left_out: int = 0
     # What a finding is about -> what is stated about it.
     _things: dict[str, dict[str, Finding]] = field(
         default_factory=dict, repr=False)
@@ -269,7 +281,7 @@ class DocumentRecord:
 
     @property
     def complete(self) -> bool:
-        """Return whether every passage was read.
+        """Return whether every passage was read, and all findings are kept.
 
         Returns
         -------
@@ -278,7 +290,7 @@ class DocumentRecord:
 
         """
 
-        return self.read >= self.passages
+        return self.read >= self.passages and not self.left_out
 
     def add(self, lines: Sequence[str], passages: Mapping[int, str]) -> None:
         """Enter the notes on one part.
@@ -311,6 +323,58 @@ class DocumentRecord:
                 known is None) else Finding(
                     known.about, known.statement, known.citations | citations)
 
+    def keep(self, findings: Collection[Finding]) -> None:
+        """Leave out all findings but these.
+
+        Parameters
+        ----------
+        findings: Collection[Finding]
+            The findings to keep; others than those of this document do not
+            matter.
+
+        """
+
+        before = len(self.findings)
+        self._things = {
+            about: {key: finding for key, finding in stated.items()
+                    if finding in findings}
+            for about, stated in self._things.items()
+        }
+        self.left_out += before - len(self.findings)
+
+
+def limit_findings(
+    documents: Sequence[DocumentRecord], most: int, ranking: Iterable[int],
+    size: Callable[[Finding], int],
+) -> None:
+    """Leave out the findings that one prompt cannot take.
+
+    Those of the best-ranked passages are kept, up to the first one that does
+    not fit.
+
+    Parameters
+    ----------
+    documents: Sequence[DocumentRecord]
+        The documents that were read; some lose findings.
+    most: int
+        Largest size of all findings together.
+    ranking: Iterable[int]
+        Numbers of passages, those ranked best for the question first.
+    size: Callable[[Finding], int]
+        Size of a finding in the same unit as ``most``.
+
+    """
+
+    findings = [finding for document in documents
+                for finding in document.findings]
+    place = {number: index for index, number in enumerate(ranking)}
+    findings.sort(key=lambda finding: min(
+        place.get(number, len(place)) for number in finding.cited))
+    fits = sum(total <= most for total in accumulate(map(size, findings)))
+    kept = frozenset(findings[:fits])
+    for document in documents:
+        document.keep(kept)
+
 
 def record_text(
     documents: Iterable[DocumentRecord],
@@ -329,21 +393,27 @@ def record_text(
     Returns
     -------
     str
-        A block for each document with its findings, then one line for all
-        documents without any, and one for those that were not read.
+        A block for each document with its findings, then one line each for
+        the documents without any, those whose findings are left out, and
+        those that were not read.
 
     """
 
-    blocks, empty, unread = [], [], []
+    blocks, empty, left_out, unread = [], [], [], []
     for document in documents:
         lines = [finding.line() + places(finding.cited)
                  for finding in document.findings]
         if lines:
             blocks.append("\n".join((f"{document.name}:", *lines)))
+        elif document.left_out:
+            left_out.append(document.name)
         else:
             (empty if document.read else unread).append(document.name)
     if empty:
         blocks.append(f"Nothing was found in {_names(empty)}.")
+    if left_out:
+        blocks.append(f"Something was found in {_names(left_out)}, but it "
+                      "does not fit here.")
     if unread:
         blocks.append(f"Not read: {_names(unread)}.")
     return "\n\n".join(blocks)
@@ -374,18 +444,18 @@ def coverage_rule(documents: Sequence[DocumentRecord]) -> str:
         which = whole[0] if len(whole) == 1 else "these documents"
         return (f"Every passage of {which} was read. {missing} plainly that "
                 "it is not stated there.")
+    covered = "What was found does not cover every passage"
     careful = (f"{missing} that it was not found in the passages read, and "
                "not that a document does not state it.")
     if not whole or min(len(whole), len(partly)) > _MOST_IN_A_RULE:
         which = partly[0] if len(documents) == 1 else "these documents"
-        return f"Not every passage of {which} was read. {careful}"
+        return f"{covered} of {which}. {careful}"
     read, rest = (
         _names(names) if len(names) <= _MOST_IN_A_RULE
         else "the other documents" for names in (whole, partly)
     )
-    return (f"Not every passage of {rest} was read. {careful} But every "
-            f"passage of {read} was read: say plainly what is not stated "
-            "there.")
+    return (f"{covered} of {rest}. {careful} But every passage of {read} was "
+            "read: say plainly what is not stated there.")
 
 
 def record_summary(documents: Sequence[DocumentRecord]) -> dict[str, int]:
@@ -401,7 +471,8 @@ def record_summary(documents: Sequence[DocumentRecord]) -> dict[str, int]:
     dict[str, int]
         How many documents there are, how many of them have a finding and how
         many were read completely; how many findings there are, how many
-        reports were none, and how many got another passage.
+        reports were none, how many got another passage, and how many are
+        left out.
 
     """
 
@@ -412,6 +483,7 @@ def record_summary(documents: Sequence[DocumentRecord]) -> dict[str, int]:
         "findings": sum(len(d.findings) for d in documents),
         "remarks": sum(d.remarks for d in documents),
         "moved_citations": sum(d.moved for d in documents),
+        "left_out": sum(d.left_out for d in documents),
     }
 
 
