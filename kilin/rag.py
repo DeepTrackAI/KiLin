@@ -606,6 +606,11 @@ _MAX_EXPANDED_RESULTS: Final[int] = require_default_int(
 _MAX_NOTE_PASSAGES: Final[int] = require_default_int(
     _RAG_DEFAULTS, "MAX_NOTE_PASSAGES", "RAG"
 )
+# With a citation behind its full stop, if nothing follows on this line.
+_FIRST_SENTENCE: Final[re.Pattern[str]] = re.compile(
+    r".*?(?:[.!?\u2026](?:[ \t]*\[[\d\s,;]+\](?=\s*(?:\n|$)))?(?=\s|$)|$)",
+    re.S,
+)
 # Share of a statement's distinctive words that a passage must contain to be
 # cited in an answer without citations; 0 adds none.
 _CITATION_MIN_MATCH: Final[float] = require_default_number(
@@ -8892,8 +8897,8 @@ class RAGSession:
             ``uncited``, if there are any. The user in square brackets
             counts as one.
         own: tuple[str, ...], optional
-            What the message itself tells, if it only tells something.
-            Defaults to nothing.
+            What the message itself tells, if it only tells something. The
+            first sentence of a note repeats it. Defaults to nothing.
 
         Returns
         -------
@@ -8910,7 +8915,13 @@ class RAGSession:
             text, (question, *remembered.given,
                    *(item.text for item in evidence)))
         text, removed = remove_settled_citations(
-            text, evidence, (*remembered.settled, *own))
+            text, evidence, remembered.settled)
+        # Behind its first sentence, a note tells what a file says instead:
+        # "This contradicts [1], which has another time."
+        first = _FIRST_SENTENCE.match(text) if own else None
+        if first is not None:
+            said, here = remove_settled_citations(first[0], evidence, own)
+            text, removed = said + text[first.end():], removed + here
         if not marks + removed:
             return answer
         uses["uncited"] = marks + removed

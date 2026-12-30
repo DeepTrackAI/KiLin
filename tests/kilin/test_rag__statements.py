@@ -161,6 +161,29 @@ class TestStatementsInSession(unittest.TestCase):
             turn = self._tell(session, "Who works on a ferry?", note[7:])
         self.assertIn("[", turn.answer)
 
+    def test_file_that_says_something_else_keeps_its_citation(self) -> None:
+        """Only the first sentence of a note is from the user."""
+
+        session = self._open()
+        summer = "The ferry to the island starts in June, not in May."
+        for told, note, kept in (
+            (summer,
+             f"Noted: {summer} [2] This contradicts [1], which states it "
+             "starts on 4 May.",
+             f"Noted: {summer} [2] This contradicts [1], which states it "
+             "starts on 4 May."),
+            (TOLD, "Noted: the first ferry leaves at 7:10 now. [2]",
+             "Noted: the first ferry leaves at 7:10 now."),
+            (TOLD,
+             "Noted: the first ferry leaves at 7:10 now. [1] The first ferry "
+             "leaves at 7:40.",
+             "Noted: the first ferry leaves at 7:10 now. [1] The first ferry "
+             "leaves at 7:40."),
+        ):
+            with self.subTest(note=note):
+                self.assertEqual(
+                    self._tell(session, told, note).answer, kept)
+
     def test_few_passages_are_enough(self) -> None:
         """Do not read all documents, also if the message names them all."""
 

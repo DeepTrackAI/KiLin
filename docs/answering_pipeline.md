@@ -346,7 +346,8 @@ project type.
   default intent answers without documents, such as creative brainstorming, gets
   none.
 - **Citations** behind what the user said are removed, by the rules for
-  [what the user has settled](about_the_chat.md#in-later-answers).
+  [what the user has settled](about_the_chat.md#in-later-answers). This holds for
+  the first sentence of the note. The others tell what a file says instead.
 - **A later question** sees the note like any other turn. The note belongs to the
   turn before it, so "What are its limits?" still means the document that was
   discussed there.
