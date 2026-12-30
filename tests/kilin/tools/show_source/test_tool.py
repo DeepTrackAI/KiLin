@@ -118,6 +118,37 @@ class TestShowSource(unittest.TestCase):
                     _answer(text, reply).split("\n")[1:],
                     [f"> {text}", *below])
 
+    def test_heading_does_not_make_a_heading_of_the_quotation(self) -> None:
+        last = "The bells were cast in one summer."
+        for begin, shown in (
+            ("# How they were made\n\n", "How they were made"),
+            ("###### Casting\nBronze is poured.\n",
+             "Casting Bronze is poured."),
+            ("> ## Casting\nBronze is poured.\n",
+             "> Casting Bronze is poured."),
+            # These begin no heading in Markdown.
+            ("#3 is the oldest of the bells.\n\n",
+             "#3 is the oldest of the bells."),
+            ("####### Seven signs are no heading.\n\n",
+             "####### Seven signs are no heading."),
+            ("The tones are C# and F# today.\n\n",
+             "The tones are C# and F# today."),
+        ):
+            with self.subTest(begin=begin):
+                self.assertEqual(_answer(begin + last).split("\n")[1],
+                                 f"> {shown} {last}")
+        # The heading belongs to the marked sentence.
+        self.assertIn("\n> **Casting Bronze is poured.** The bells",
+                      _answer(f"# Casting\nBronze is poured.\n\n{last}",
+                              said="Bronze"))
+
+    def test_heading_sign_on_later_lines(self) -> None:
+        rows = "# | Tone | Weight\n1 | C4 | 40\n2 | D4 | 38"
+        self.assertEqual(
+            _answer(f"All bells have a tone.\n\n{rows}").split("\n")[1:5],
+            ["> All bells have a tone.  ", "> | Tone | Weight  ",
+             "> 1 | C4 | 40  ", "> 2 | D4 | 38"])
+
 
 if __name__ == "__main__":
     unittest.main()

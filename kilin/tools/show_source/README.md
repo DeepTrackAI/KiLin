@@ -19,6 +19,10 @@ about?" It works on what the earlier answer cited, and searches nothing else.
    wishes for answers, such as their language. It does not get what the user
    has settled in the conversation: the explanation says what the source says.
 
+A passage is shown word for word, with the lines of its text joined. The sign
+of a heading at the beginning is left out: it would make a heading of the whole
+quotation.
+
 If the index no longer has a passage at its place, the text that was saved with
 the earlier answer is shown on its own, and the answer says so. If no sentence
 shares a word with the question or the earlier answer, the whole passage is

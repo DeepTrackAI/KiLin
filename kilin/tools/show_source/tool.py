@@ -7,8 +7,10 @@ picks the passages and the sentence the question means, by the words they
 share with the question and the earlier answer. Words that every candidate
 contains count for little, so rare shared words decide. Each sentence is
 shown word for word, with the sentences before and after it taken from the
-neighbouring passages in the index. The model then explains what the shown
-text is talking about, from that text only. Nothing is searched again.
+neighbouring passages in the index. Only signs of the file that would change
+how the quotation looks, such as that of a heading at its beginning, are
+written in another way. The model then explains what the shown text is talking
+about, from that text only. Nothing is searched again.
 
 A cited passage is found in the index by its file, its place and its text.
 When the index no longer holds it, the cited text is shown on its own, and
@@ -114,6 +116,11 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]{3,}")
 # Begins another line in a quotation. Without the two spaces, Markdown would
 # join the lines.
 _QUOTED_LINE: Final[str] = "  \n> "
+# The sign of a heading of the file at the beginning of a quoted line, also in
+# front of the marked sentence.
+_HEADING: Final[re.Pattern[str]] = re.compile(
+    r"^((?:> )+(?:\*\*)?)#{1,6} ", re.M
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,9 +343,7 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append(
-            "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
-        )
+        lines.append(_quotation(sentences, focus))
         lines.append("")
 
     services.validate()
@@ -573,6 +578,30 @@ def _window(
     focus = inside[scores.index(max(scores))]
     start = max(0, focus - around)
     return sentences[start : focus + around + 1], focus - start, True
+
+
+def _quotation(sentences: Sequence[Sentence], focus: int | None) -> str:
+    """Quote sentences in Markdown, with the focus sentence in bold.
+
+    The lines of the file are joined here. The sign of a heading at the
+    beginning would make a heading of the whole quotation, so it is left out.
+
+    Parameters
+    ----------
+    sentences: Sequence[Sentence]
+        The sentences in their order.
+    focus: int | None
+        Position of the sentence to mark, if any.
+
+    Returns
+    -------
+    str
+        The quotation.
+
+    """
+
+    quoted = "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
+    return _HEADING.sub(r"\1", quoted)
 
 
 def _join(
