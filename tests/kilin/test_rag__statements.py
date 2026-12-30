@@ -247,23 +247,39 @@ class TestStatementsInSession(unittest.TestCase):
                 self.assertIs(route.call_args.kwargs["statements"], asked)
 
     def test_yes_replies_to_the_question_of_a_note(self) -> None:
-        """Search with the words of the statement, and name the question."""
+        """Name the question, and look up nothing: "yes" is in no file."""
 
         session = self._open()
         self._tell(session, TOLD, "Noted: 7:10. Should the timetable change?")
-        search = session._retrieve
-        with patch.object(session, "_retrieve", side_effect=search) as found:
+        with patch.object(session, "_retrieve") as search:
             turn = self._tell(session, "Yes, please.",
                               "Noted: the timetable needs the new time.")
-        self.assertEqual(self.side, [])
-        self.assertEqual(found.call_args.args[0], f"Yes, please. {TOLD}")
+        search.assert_not_called()
+        self.assertEqual((self.side, turn.evidence), ([], ()))
+        prompt = self._prompts(session)[1]
         self.assertIn(
-            "Yes, please.\n(This replies to your question: Should the "
-            "timetable change?)", self._prompts(session)[1])
+            "You asked the user:\nShould the timetable change?\n\n"
+            "Reply of the user:\nYes, please.", prompt)
+        self.assertNotIn(TIMETABLE, prompt)
         self.assertEqual(
             [turn.parameters[name] for name in (
                 "intent", "standalone", "related_turn_ids",
                 "history_turn_ids")], ["statement", False, [1], [1]])
+
+    def test_yes_after_an_ordinary_answer_is_searched(self) -> None:
+        """What that question offered can need the files."""
+
+        session = self._open()
+        with patch.object(rag, "summarize_answer", return_value=None):
+            self._tell(session, "When does the first ferry leave?",
+                       "At 7:40 [1]. Do you want the way back too?")
+            search = session._retrieve
+            with patch.object(session, "_retrieve",
+                              side_effect=search) as found:
+                turn = self._tell(session, "Yes, please.", "At 18:00 [1].")
+        found.assert_called_once()
+        self.assertEqual(turn.parameters["intent"], self.default)
+        self.assertIn(TIMETABLE, self._prompts(session)[1])
 
     def test_later_question_looks_past_the_note(self) -> None:
         """Keep the document that was discussed before the note."""

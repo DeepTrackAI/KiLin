@@ -59,8 +59,7 @@ STATEMENT: Final[Intent] = Intent(
     "statement", "What the user tells without asking for anything.",
     system_prompt=(
         "The user's last message is no question: it tells you something. "
-        "Take note of it in one to three short sentences. No file has to "
-        "confirm it."
+        "Take note of it. No file has to confirm it."
     ),
     answer_guidance="",
     history_policy=HISTORY_POLICY_RECENT,
@@ -76,22 +75,31 @@ STATEMENT: Final[Intent] = Intent(
 )
 
 _NOTE: Final[str] = (
-    "Take note of this message, in its own language:\n"
-    "- First one short sentence with what holds now, such as \"Noted: ...\". "
-    "The user says it, not a file, so it gets no citation number."
+    "Take note of this message like a colleague, in the language of the "
+    "message and in one paragraph of one to three short sentences.\n"
+    "Begin with what holds now, such as \"Noted: the concert is on Friday, "
+    "not on Thursday.\" It comes from the user, so it gets no number. Say "
+    "\"you\", not \"the user\"."
 )
 _FILES: Final[str] = (
-    "- Then, only if a passage above gives something that this message "
-    "changes, or the value that counts from now on: one short sentence with "
-    "what the passage says, and its number."
+    "Name a passage above only if this message changes what it says, or if "
+    "the user needs its value now. Then say what the passage says, with its "
+    "number, such as \"The poster still says Thursday [2].\""
 )
 _DECISION: Final[str] = (
-    "- Then, only if something has to be decided because of it: one short "
-    "question about that.\n"
-    "Write nothing else. Do not say what the files do not mention, do not "
-    "sum up passages, do not offer help, and do not promise to remember or "
-    "to change anything.\n"
+    "Ask something only if a file or a plan no longer fits, or if something "
+    "has to be decided now, such as \"Should it be changed?\" You cannot "
+    "change files yourself.\n"
+    "Write nothing else, and above all not what the files do not mention.\n"
     "If the message asks for something after all, do that instead."
+)
+_REPLY: Final[str] = (
+    "Confirm in one short sentence, in the language of the chat, what this "
+    "decides, such as \"Noted: the poster gets the new day.\" or \"Noted: "
+    "the poster stays as it is.\" Ask nothing more. You cannot change files "
+    "yourself, so do not say that you have changed one.\n"
+    "If your question offered to write or to explain something, and the user "
+    "wants it, do that now."
 )
 
 
@@ -148,12 +156,15 @@ def note_prompt(
     -------
     str
         The message, the passages and how to take note of it. The rule about
-        passages is left out if there are none.
+        passages is left out if there are none. For a reply: the question,
+        the message and how to confirm it.
 
     """
 
     if asked:
-        message = f"{message}\n(This replies to your question: {asked})"
+        return "\n\n".join((
+            *others, f"You asked the user:\n{asked}",
+            f"Reply of the user:\n{message}", _REPLY))
     return "\n\n".join((
         f"Message of the user:\n{message}",
         *(("Passages from the files of the project:", *passages)

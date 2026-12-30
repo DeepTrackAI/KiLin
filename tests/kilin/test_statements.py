@@ -91,8 +91,8 @@ class TestNotePrompt(unittest.TestCase):
         prompt = note_prompt(TOLD, ["[1] First", "[2] Second"], ["Earlier"])
         places = [prompt.index(text) for text in (
             TOLD, "[1] First", "[2] Second", "Earlier", "Take note of",
-            "- First one", "- Then, only if a passage",
-            "- Then, only if something has to be decided",
+            "Begin with what holds now", "Name a passage above only if",
+            "Ask something only if",
             "If the message asks for something after all")]
         self.assertEqual(places, sorted(places))
         self.assertTrue(prompt.startswith(f"Message of the user:\n{TOLD}\n"))
@@ -100,16 +100,20 @@ class TestNotePrompt(unittest.TestCase):
         self.assertEqual(prompt.count(TOLD), 2)
 
     def test_reply_names_the_question(self) -> None:
-        prompt = note_prompt("Yes.", asked="Should the timetable change?")
-        self.assertEqual(prompt.count(
-            "Yes.\n(This replies to your question: Should the timetable "
-            "change?)"), 2)
+        prompt = note_prompt("Yes.", (), ["Earlier"],
+                             asked="Should the timetable change?")
+        self.assertTrue(prompt.startswith(
+            "Earlier\n\nYou asked the user:\nShould the timetable change?\n\n"
+            "Reply of the user:\nYes.\n\nConfirm in one short sentence"))
+        # Another question would never end.
+        self.assertIn("Ask nothing more.", prompt)
+        self.assertNotIn("Ask something only if", prompt)
 
     def test_no_rule_about_passages_without_any(self) -> None:
         prompt = note_prompt(TOLD)
         self.assertNotIn("passage above", prompt)
         self.assertNotIn("Passages from", prompt)
-        self.assertIn("- Then, only if something has to be decided", prompt)
+        self.assertIn("Ask something only if", prompt)
 
 
 if __name__ == "__main__":

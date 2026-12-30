@@ -2439,6 +2439,9 @@ class RAGSession:
                       else told.intent)
             # The user only tells something: a note answers it.
             states = told is None and intent.intent_id not in config.intents
+            if states and decision.replies_to is not None:
+                # "Yes" says nothing that could be looked up in the files.
+                intent = replace(intent, retrieval_mode=RETRIEVAL_MODE_NONE)
             if (
                 historical_topic is not None
                 and config.conversation_memory.enabled

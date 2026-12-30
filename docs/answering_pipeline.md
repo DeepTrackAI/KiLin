@@ -331,8 +331,8 @@ and the message gets the intent `statement` of `kilin/statements.py`, in every
 project type.
 
 - **The note** has one to three sentences: what holds now; what a file says, if
-  this no longer fits, with its citation; and a question, only if something has
-  to be decided. The message is not added to
+  this no longer fits, with its citation; and a question, only if a file no
+  longer fits or something has to be decided. The message is not added to
   [what is remembered](about_the_chat.md#what-is-remembered); for this, the user
   says so.
 - **Not judged** are messages with a question mark or more than 400 characters,
@@ -353,8 +353,9 @@ project type.
 - **A reply** that only agrees or refuses ("OK", "Yes, please.", "No, thanks.")
   belongs to the question at the end of the last answer, if there is one. It
   keeps the intent of this answer, or gets the default one if a tool wrote it,
-  and no model is asked. After a note, the prompt repeats the question. "OK" after
-  any other answer stays small talk, and "Thanks!" always does.
+  and no model is asked. After a note, the prompt repeats the question, nothing
+  is searched, and one sentence confirms what the reply decides. "OK" after any
+  other answer stays small talk, and "Thanks!" always does.
 
 The question to the model was tried on invented messages without a question mark,
 in seven languages:
