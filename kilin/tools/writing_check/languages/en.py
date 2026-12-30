@@ -433,8 +433,7 @@ NOT_CHECKED: Final[str] = "Unreviewed paragraphs or levels"
 ITEM: Final[str] = "Paragraph at line {line} ({level})"
 # Why such a paragraph was not checked, or not completely.
 REPLY_NOT_READ: Final[str] = (
-    "The model's reply could not be read, even after a second request, so "
-    "findings may be missing here."
+    "The model's reply could not be read, so findings may be missing here."
 )
 PROMPT_TOO_LONG: Final[str] = (
     "Prompt has {number} characters (limit {limit}); the model was not called "
