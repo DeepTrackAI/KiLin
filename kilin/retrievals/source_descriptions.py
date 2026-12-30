@@ -60,6 +60,10 @@ from kilin.source_eligibility import document_candidate
 
 __all__ = []
 
+# Among the fields of a source: what the model said that it is, if it is no
+# paper. Such a source has no title, authors or year.
+NO_PAPER: Final[str] = "no_paper"
+
 _WORDS: Final = MESSAGES.document_names
 
 _YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:19|20)\d\d$")
@@ -102,7 +106,7 @@ def _description_mentions(
 
     """
     cards = {path: card for path, card in cards.items()
-             if document_candidate(path)}
+             if document_candidate(path) and NO_PAPER not in card}
     matches = []
     for pattern in (_WORDS.DESCRIPTION, _WORDS.YEAR_AFTER):
         for match in pattern.finditer(question):

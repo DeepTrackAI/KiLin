@@ -35,9 +35,9 @@ from typing import Final
 
 __all__ = [
     "ASKS", "BESIDE", "BOTH", "FORM", "HANDLES_FILES", "IT", "LEFT_OUT",
-    "MAKES", "NEW", "NEXT_STEP", "ONLY_NAMED", "OTHERS", "OURS", "PLACE",
-    "QUOTATION", "QUOTED", "READS", "RELATES", "SENTENCE", "SEVERAL",
-    "TEXT_FOLLOWS", "THE_DOCUMENT", "TOLD", "USED_BY",
+    "MAKES", "NEW", "NEXT_STEP", "ONLY_NAMED", "OTHERS", "OURS", "PART",
+    "PLACE", "QUOTATION", "QUOTED", "READS", "RELATES", "SAYS", "SENTENCE",
+    "SEVERAL", "TEXT_FOLLOWS", "THE_DOCUMENT", "TOLD", "USED_BY",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -281,6 +281,22 @@ PLACE: Final[re.Pattern[str]] = re.compile(
     rf"|\b(?:{_DOCUMENTS}|{_DOCUMENT}|class(?:es)?|functions?)\s+"
     rf"(?:(?:that|which)\s+)?{_THESE}\s+(?!(?:and|are|as|at|for|has|have|in"
     r"|is|on|or|to|was|were|with)\b)[a-z]", _I)
+# Behind a noun: it is a part of the named document, as in "the table in A",
+# "the settings of the camera in A" or "the minutes that A mentions" (group
+# ``document``), or only a sign, as in "the letter B".
+PART: Final[re.Pattern[str]] = re.compile(
+    r"(?P<document>(?:(?:\s+(?:about|between|for|of|on|with)"
+    r"\s+(?:(?:an?|the|two)\s+)?[\w-]+)?(?:\s+according\s+to"
+    r"|\s+(?:(?!(?:and|as|or|than)\b)\w+\s+)?(?:by|from|in|of))"
+    r"|\s+(?:that|which))?\s+(?:the\s+)?\0)|\s+(?:[b-z]|\d+)\b", _I)
+# The named document only tells of something: "Does A mention the letter?", but
+# not "Does A follow the protocol?", for which the protocol is needed too.
+SAYS: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:can|could|did|do|does|will|would)\s+{_THESE}\s+(?:(?:also|not"
+    r"|\w+ly)\s+)*(?:call|claim|conclude|contain|define|describe|discuss"
+    r"|give|list|mean|mention|name|recommend|report|say|show|state|suggest"
+    rf"|tell|write)\b|\bonly\s+{_THE}\0"
+    rf"|^\W*(?:according\s+to|from|in|inside|within)\s+{_THESE}\s*,", _I)
 # So does "Does A agree with our results?". The code takes this word away:
 # "A agree with our results" is not told by A.
 RELATES: Final[re.Pattern[str]] = re.compile(

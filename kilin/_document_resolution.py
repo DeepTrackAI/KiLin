@@ -10,6 +10,7 @@ Key Features
 - Explicit comparison operands and linked conversational antecedents.
 - The documents that the last answer cites, for a follow-up to a search that
   named none, and for "Do they agree?".
+- Documents that a request names by their kind: "the letter".
 - Explicit whole-project wording and a router fallback for unanchored
   follow-ups.
 - Files that a request names, for an answer that would search nothing.
@@ -29,6 +30,8 @@ Module Structure
 - ``role_notice``: tell the user which of them were not read because of their
   roles.
 - ``resolve_documents``: shared deterministic selection and router fallback.
+- ``with_documents_by_kind``: the same for a search, with the documents that
+  the request names by their kind.
 
 Examples
 --------
@@ -56,9 +59,12 @@ from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
     _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
 )
-from kilin.retrievals.source_descriptions import _description_mentions
+from kilin.retrievals.source_descriptions import (
+    NO_PAPER, _description_mentions,
+)
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
+from kilin.topic_turns import _stem
 
 _COMMON: Final = MESSAGES.common_words
 _NAMES: Final = MESSAGES.document_names
@@ -1385,3 +1391,258 @@ def resolve_documents(
                     "unresolved", reason=_TEXTS.NO_DOCUMENT
                 )
     return project("project-wide request")
+
+
+class _Called(NamedTuple):
+    """What a document can be called, as words without a plural ending.
+
+    Attributes
+    ----------
+    name: frozenset[str]
+        The words of its file name.
+    kinds: frozenset[str]
+        The nouns that tell what kind of document it is.
+    words: frozenset[str]
+        All words that can stand in front of such a noun.
+
+    """
+
+    name: frozenset[str]
+    kinds: frozenset[str]
+    words: frozenset[str]
+
+
+def _called(path: Path, card: Mapping[str, str]) -> _Called:
+    """Collect what a document can be called.
+
+    Parameters
+    ----------
+    path: pathlib.Path
+        The document.
+    card: Mapping[str, str]
+        What is known of it: the fields of a paper, or in ``NO_PAPER`` the
+        sentence in which a model says what it is. Empty if nothing is known.
+
+    Returns
+    -------
+    _Called
+        For ``loan.pdf``, "a loan agreement between two museums", the kinds
+        are "agreement" and "loan", because the name of the file has this one
+        too, but not "museum".
+
+    """
+    spelled = re.findall(r"[^\W\d_]+", _normalize(path.stem))
+    if NO_PAPER in card:
+        calls = [match["words"] for match in
+                 _NAMES.CALLED.finditer(_normalize(card[NO_PAPER]))]
+        words = {word for call in calls for word in call.split()}
+        nouns = {noun.split()[-1] for call in calls
+                 for noun in re.split(rf"\s+{_NAMES.OR}\s+", call)}
+        nouns |= words.intersection(spelled)
+        nouns -= _NAMES.DOCUMENT_WORDS
+    else:
+        # The file of a paper can be called "thesis_koch".
+        words = set()
+        nouns = {word for word in spelled if card
+                 and re.fullmatch(_NAMES.DOCUMENT_NOUNS, word)}
+    named = frozenset(map(_stem, spelled))
+    return _Called(
+        named, frozenset(map(_stem, nouns)), named.union(map(_stem, words)))
+
+
+def _fitting(
+    spelled: Sequence[str], called: Mapping[Path, _Called],
+    papers: Sequence[Path],
+) -> tuple[Path, ...]:
+    """Find the documents that some words stand for.
+
+    Parameters
+    ----------
+    spelled: Sequence[str]
+        The words, with the noun at the end: "loan agreement".
+    called: Mapping[pathlib.Path, _Called]
+        What each document can be called.
+    papers: Sequence[pathlib.Path]
+        The documents that are papers.
+
+    Returns
+    -------
+    tuple[pathlib.Path, ...]
+        Those that fit all words.
+
+    """
+    noun = spelled[-1]
+    said = {_stem(word) for word in spelled}
+    fits = tuple(
+        path for path, call in called.items()
+        # "The loan agreement" is the name of loan_agreement.pdf.
+        if len(said) > 1 and said <= call.name
+        or _stem(noun) in call.kinds and said <= call.words | call.kinds)
+    if (len(spelled) == 1 and _WORDS.PAPER_WORDS.fullmatch(noun)
+            and not fits):
+        fits = tuple(papers)
+    return fits
+
+
+class _ByKind(NamedTuple):
+    """What a request names by its kind.
+
+    Attributes
+    ----------
+    mentions: tuple[_Mention, ...]
+        The documents, with their places in the request.
+    unclear: bool
+        Whether one is meant and several fit.
+    other: bool
+        Whether the request has something that is no document and no part of
+        a named one: "Compare the letter and our prices with A".
+
+    """
+
+    mentions: tuple[_Mention, ...]
+    unclear: bool
+    other: bool
+
+
+def _by_kind(
+    text: str, mentions: Sequence[_Mention],
+    called: Mapping[Path, _Called], papers: Sequence[Path],
+    named: Sequence[Path],
+) -> _ByKind:
+    """Find the documents that a request names by their kind.
+
+    Parameters
+    ----------
+    text: str
+        Normalized request.
+    mentions: Sequence[_Mention]
+        The documents that it names otherwise, in their order.
+    called: Mapping[pathlib.Path, _Called]
+        What each document can be called.
+    papers: Sequence[pathlib.Path]
+        The documents that are papers.
+    named: Sequence[pathlib.Path]
+        The documents of ``mentions``, or of an earlier turn.
+
+    Returns
+    -------
+    _ByKind
+        "The letter" is the file that is a letter, unless it is a part of a
+        named document ("the letter in A"), or this one only tells of it
+        ("Does A mention the letter?").
+
+    """
+    signs = sorted((*mentions, *_references(text, mentions)))
+
+    def place(position: int) -> int:
+        """Find a place of the text with signs in the text itself.
+
+        Parameters
+        ----------
+        position: int
+            Place in the text in which each document is one sign.
+
+        Returns
+        -------
+        int
+            The same place in ``text``.
+
+        """
+        for item in signs:
+            if item.start < position:
+                position += item.end - item.start - 1
+        return position
+
+    text = _with_signs(text, signs)
+    found, unclear, other = [], False, False
+    begin, before = 0, ""
+    for a, b in (*(step.span() for step in _USE.NEXT_STEP.finditer(text)),
+                 (len(text), len(text))):
+        step, start, begin = text[begin:a], begin, b
+        # "In A: what is the price?" is one request.
+        whole = f"{before}, {step}" if _USE.ONLY_NAMED.match(before) else step
+        before = step
+        if _USE.SAYS.search(whole):
+            continue
+        for match in _NAMES.BY_KIND.finditer(step):
+            words = []
+            for word in re.finditer(r"\S+", match["words"]):
+                spelled = re.sub(r"'s?$", "", word[0])
+                if spelled in _NAMES.NO_NAMES:
+                    break
+                words.append((spelled, match.start("words") + word.end()))
+            parts = [_USE.PART.match(step, end) for _, end in words]
+            for count in range(len(words), 0, -1):
+                noun = words[count - 1][0]
+                several = noun.endswith("s") and not _stem(noun).endswith("s")
+                fits = _fitting([word for word, _ in words[:count]],
+                                called, papers)
+                if fits:
+                    break
+            else:
+                other = other or bool(words) and not any(
+                    part and (part["document"] or "").split()[1:]
+                    for part in parts)
+                continue
+            if parts[count - 1] or not several and set(named) & set(fits):
+                continue
+            if several or len(fits) == 1:
+                found.append(_Mention(
+                    place(start + match.start()),
+                    place(start + words[count - 1][1]), fits, True))
+            else:
+                unclear = True
+    return _ByKind(tuple(found), unclear, other)
+
+
+def with_documents_by_kind(
+    decision: DocumentResolution, question: str, known: Sequence[Path], *,
+    cards: Mapping[Path, Mapping[str, str]], documents: Sequence[Path],
+) -> DocumentResolution:
+    """Take in the documents that a search needs and that are named by kind.
+
+    Parameters
+    ----------
+    decision: DocumentResolution
+        What ``resolve_documents`` found by names, authors and earlier turns.
+    question: str
+        Actual request.
+    known: Sequence[pathlib.Path]
+        All known spellings, including inactive sources.
+    cards: Mapping[pathlib.Path, Mapping[str, str]]
+        What is known of each source: the fields of a paper, or what a model
+        says that the source is.
+    documents: Sequence[pathlib.Path]
+        Documents that the request may read and that belong to no other file.
+
+    Returns
+    -------
+    DocumentResolution
+        The same decision, or one with more documents: "Does the letter agree
+        with A?". If one is meant and several fit, or if something else is
+        needed too, the found ones come first, then the project.
+
+    """
+    if decision.status not in ("restricted", "preferred"):
+        return decision
+    called = {path: _called(path, cards.get(path, {})) for path in documents}
+    papers = [path for path in documents
+              if cards.get(path) and NO_PAPER not in cards[path]]
+    text, mentions = _mentions(question, known, cards, True)
+    more = _by_kind(text, mentions, called, papers, decision.paths)
+    if not more.mentions and not more.unclear:
+        return decision
+    wider = more.unclear
+    if decision.status != "restricted":
+        # "Compare the letter and our prices with A": they can be anywhere.
+        every = sorted((*mentions, *more.mentions))
+        wider = (
+            wider or more.other or bool(decision.antecedents)
+            or _needs_others(text, every, False, False)
+            or bool(_WORDS.COMPARISON.search(text) and _compared_with(
+                "", text[every[-1].end:], len(every) == 1)))
+    return DocumentResolution(
+        "preferred" if wider else "restricted",
+        _unique((*decision.paths, *(
+            path for item in more.mentions for path in item.paths))),
+        _TEXTS.NAMED, decision.antecedents, decision.mentions)
