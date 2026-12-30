@@ -408,6 +408,9 @@ says of every other file in one sentence what it is, and the noun in it counts.
 | "Does the letter agree with A?" | A and the letter |
 | "Do the reports confirm A?" | A and all reports |
 | "Does the letter agree with A?", with two letters | The project, first A |
+| "Compare the two studies", with two papers | These two |
+| "Compare the two studies", with three papers | The project |
+| "Do both studies follow the course plan?", with no such file | The project, first the two studies |
 | "What does the letter say?" | The project |
 | "What does the letter in A say?", "Does A mention the letter?" | A |
 

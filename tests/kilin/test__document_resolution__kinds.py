@@ -1,7 +1,8 @@
 """Test which documents a search needs that a request names by their kind.
 
 A model has said of each file that is no paper what it is. "The letter" is
-the file that is a letter.
+the file that is a letter, and "the two studies" are the papers if there are
+two.
 
 """
 
@@ -243,6 +244,127 @@ class TestDocumentsBesideNamedOnes(unittest.TestCase):
             cards={Path(name): card for name, card in CARDS.items()},
             authors=True)
         self.assertEqual(found.asked, ())
+
+
+class TestNumberOfDocuments(unittest.TestCase):
+
+    check = TestDocumentsBesideNamedOnes.check
+
+    def test_exactly_as_many(self):
+        self.check((
+            ("Compare the two papers.",
+             "restricted", "berger2018.pdf costa2021.pdf"),
+            ("What do both studies measure?",
+             "restricted", "berger2018.pdf costa2021.pdf"),
+            ("Which of the two logbooks is longer?",
+             "restricted", "hut_book_june.md hut_book_july.md"),
+            # The words of the file names, whatever the model says.
+            ("What do the two hut books say about guests?",
+             "restricted", "hut_book_june.md hut_book_july.md"),
+        ))
+
+    def test_names_of_files_without_sentences(self):
+        self.check((
+            ("Which of the two offers is cheaper?",
+             "restricted", "offer_a.md offer_b.md"),
+            # "Report" is a verb here.
+            ("Do offer_a.md and offer_b.md both report a loss?",
+             "restricted", "offer_a.md offer_b.md"),
+        ), files=("offer_a.md", "offer_b.md", "report_x.md", "report_y.md"),
+            cards={})
+
+    def test_papers_with_or_without_the_word_in_their_names(self):
+        files = ("study_a.pdf", "ohm.pdf")
+        self.check((
+            ("Compare the two studies.", "restricted", "study_a.pdf ohm.pdf"),
+        ), files=files, cards={name: {"title": name} for name in files})
+
+    def test_an_adjective_in_front(self):
+        cards = {name: {"no_paper": (
+            f"The text is {what}, not a scientific paper.")} for name, what in
+            (("may.md", "a safety inspection report"),
+             ("june.md", "an inspection report"),
+             ("fire.md", "a report on a fire"))}
+        self.check((
+            ("Compare the two inspection reports.",
+             "restricted", "may.md june.md"),
+            ("Compare the three reports.",
+             "restricted", "may.md june.md fire.md"),
+            ("Compare the two reports.", "project", ""),
+        ), files=tuple(cards), cards=cards)
+
+    def test_another_number_or_no_documents(self):
+        self.check((
+            ("Compare the three papers.", "project", ""),
+            ("Compare the two roofs.", "project", ""),
+            ("Which of the two guests left first?", "project", ""),
+            ("Compare the papers.", "project", ""),
+            # KíLín does not know which papers are old.
+            ("Compare the two old papers.", "project", ""),
+        ))
+
+    def test_others_in_the_request(self):
+        self.check((
+            ("Do the two papers agree with the letter?", "restricted",
+             "berger2018.pdf costa2021.pdf warden_2019.txt"),
+            ("Compare the two papers and roof_lease.md.", "restricted",
+             "roof_lease.md berger2018.pdf costa2021.pdf"),
+            ("Compare the main results of the two papers.", "restricted",
+             "berger2018.pdf costa2021.pdf"),
+            ("Summarize the two papers in the same way.", "restricted",
+             "berger2018.pdf costa2021.pdf"),
+            # These can be anywhere.
+            ("Write a report in the style of both papers.", "preferred",
+             "berger2018.pdf costa2021.pdf"),
+            ("Do both papers follow the building rules?", "preferred",
+             "berger2018.pdf costa2021.pdf"),
+            ("Do our measurements agree with the two papers?", "preferred",
+             "berger2018.pdf costa2021.pdf"),
+            ("Compare the two papers with common practice.", "preferred",
+             "berger2018.pdf costa2021.pdf"),
+            ("Summarize this project and compare the two papers.",
+             "project", ""),
+            ("Which other files support the two papers?", "project", ""),
+        ))
+
+    def test_beside_a_name_that_several_files_have(self):
+        files = ("berger2018.pdf", "costa2021.pdf", "a/diary.md",
+                 "b/diary.md")
+        self.check((
+            ("Do the two papers agree with diary.md?",
+             "ambiguous", "diary.md diary.md"),
+        ), files=files, cards={name: CARDS[name] for name in files[:2]})
+
+    def test_those_of_an_earlier_turn(self):
+        cards = {**CARDS, "dorn2024.pdf": {
+            "title": "Doors in the wind", "year": "2024", "authors": "Dorn"}}
+        earlier = (EarlierTurn(
+            1, "Compare berger2018.pdf with dorn2024.pdf.",
+            paths=(Path("berger2018.pdf"), Path("dorn2024.pdf")),
+            source_resolution=DocumentResolution("restricted", (
+                Path("berger2018.pdf"), Path("dorn2024.pdf"))).record()),)
+        self.check((
+            ("What do both papers say about wind?",
+             "restricted", "berger2018.pdf dorn2024.pdf"),
+            ("Does the letter agree with both papers?", "restricted",
+             "berger2018.pdf dorn2024.pdf warden_2019.txt"),
+            # These are others.
+            ("Which of the two logbooks is longer?", "restricted",
+             "hut_book_june.md hut_book_july.md"),
+        ), files=tuple(cards), cards=cards, earlier=earlier)
+
+    def test_those_that_the_last_answer_cites(self):
+        cards = {"oak.md": {"title": "Oaks"}, "yew.md": {"title": "Yews"},
+                 "log.md": {"no_paper": "The text is a log, not a paper."}}
+        paths = (Path("oak.md"), Path("log.md"))
+        earlier = (EarlierTurn(
+            1, "Where do trees grow?", paths, answer="Uphill [1] [2].",
+            citations=(1, 2),
+            source_resolution=DocumentResolution("project").record()),)
+        self.check((
+            ("Compare the two papers.", "preferred", "oak.md log.md"),
+            ("Compare the log with yew.md.", "restricted", "yew.md log.md"),
+        ), files=tuple(cards), cards=cards, earlier=earlier)
 
 
 if __name__ == "__main__":

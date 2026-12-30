@@ -5,7 +5,7 @@ Key Features
 - Descriptions: "the 2017 paper", "the earlier framework".
 - Names of authors with a noun: "Smith's paper".
 - Names of linked files, such as a supplement.
-- Words for the kind of a document: "the letter".
+- Words for the kind of a document: "the letter", "the two studies".
 
 Module Structure
 ----------------
@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 from typing import Final
+
+from .number_words import UP_TO_TWENTY
 
 __all__ = [
     "AFTER_NAME", "AND_OTHERS", "BY_KIND", "CALLED", "CODE_MARKERS",
@@ -89,10 +91,13 @@ IGNORED: Final[frozenset[str]] = frozenset(
      "et", "al"}
 )
 
-# What can name a document by its kind: "the letter", "our loan agreement".
-# The group ``words`` has what follows.
+# What can name a document by its kind: "the letter", "our loan agreement",
+# "the two studies", "both exams". The group ``words`` has what follows.
 BY_KIND: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:the|our|my|your|his|her|their|this|that|these|those)"
+    r"\b(?:(?P<both>both)(?:\s+of)?(?:\s+(?:the|our|my|these|those))?"
+    r"|(?:all|the|our|my|these|those)\s+(?:of\s+)?(?:the\s+)?"
+    rf"(?P<number>{'|'.join(UP_TO_TWENTY)})"
+    r"|the|our|my|your|his|her|their|this|that|these|those)"
     r"(?=(?P<words>(?:\s+[^\W\d_][\w-]*(?:'s|')?){1,4}))", re.IGNORECASE)
 _NOT_CALLED: Final[str] = (
     r"(?:about|and|as|at|between|but|by|concerning|containing|during|for|from"

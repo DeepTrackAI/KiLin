@@ -10,7 +10,8 @@ Key Features
 - Explicit comparison operands and linked conversational antecedents.
 - The documents that the last answer cites, for a follow-up to a search that
   named none, and for "Do they agree?".
-- Documents that a request names by their kind: "the letter".
+- Documents that a request names by their kind: "the letter", "the two
+  studies".
 - Explicit whole-project wording and a router fallback for unanchored
   follow-ups.
 - Files that a request names, for an answer that would search nothing.
@@ -1451,7 +1452,7 @@ def _called(path: Path, card: Mapping[str, str]) -> _Called:
 
 
 def _fitting(
-    spelled: Sequence[str], called: Mapping[Path, _Called],
+    spelled: Sequence[str], number: int, called: Mapping[Path, _Called],
     papers: Sequence[Path],
 ) -> tuple[Path, ...]:
     """Find the documents that some words stand for.
@@ -1460,6 +1461,8 @@ def _fitting(
     ----------
     spelled: Sequence[str]
         The words, with the noun at the end: "loan agreement".
+    number: int
+        How many documents the request speaks of; 0 without a number.
     called: Mapping[pathlib.Path, _Called]
         What each document can be called.
     papers: Sequence[pathlib.Path]
@@ -1468,7 +1471,7 @@ def _fitting(
     Returns
     -------
     tuple[pathlib.Path, ...]
-        Those that fit all words.
+        Those that fit all words; with a number, exactly as many or none.
 
     """
     noun = spelled[-1]
@@ -1476,12 +1479,12 @@ def _fitting(
     fits = tuple(
         path for path, call in called.items()
         # "The loan agreement" is the name of loan_agreement.pdf.
-        if len(said) > 1 and said <= call.name
+        if (len(said) > 1 or number) and said <= call.name
         or _stem(noun) in call.kinds and said <= call.words | call.kinds)
     if (len(spelled) == 1 and _WORDS.PAPER_WORDS.fullmatch(noun)
-            and not fits):
+            and (len(fits) != number if number else not fits)):
         fits = tuple(papers)
-    return fits
+    return fits if not number or len(fits) == number else ()
 
 
 class _ByKind(NamedTuple):
@@ -1495,7 +1498,7 @@ class _ByKind(NamedTuple):
         Whether one is meant and several fit.
     other: bool
         Whether the request has something that is no document and no part of
-        a named one: "Compare the letter and our prices with A".
+        a named one: "Do both exams follow the course plan?".
 
     """
 
@@ -1507,7 +1510,7 @@ class _ByKind(NamedTuple):
 def _by_kind(
     text: str, mentions: Sequence[_Mention],
     called: Mapping[Path, _Called], papers: Sequence[Path],
-    named: Sequence[Path],
+    named: Sequence[Path] = (), earlier: bool = False,
 ) -> _ByKind:
     """Find the documents that a request names by their kind.
 
@@ -1521,8 +1524,13 @@ def _by_kind(
         What each document can be called.
     papers: Sequence[pathlib.Path]
         The documents that are papers.
-    named: Sequence[pathlib.Path]
-        The documents of ``mentions``, or of an earlier turn.
+    named: Sequence[pathlib.Path], optional
+        The documents of ``mentions``, or of an earlier turn. Without any,
+        only a number of documents counts: "the two studies". Defaults to an
+        empty tuple.
+    earlier: bool, optional
+        Whether ``named`` are those of an earlier turn. "Both papers" are
+        these then. Defaults to ``False``.
 
     Returns
     -------
@@ -1565,6 +1573,10 @@ def _by_kind(
         if _USE.SAYS.search(whole):
             continue
         for match in _NAMES.BY_KIND.finditer(step):
+            number = 2 if match["both"] else _NUMBERS.UP_TO_TWENTY.get(
+                match["number"] or "", 0)
+            if not number and not named or earlier and number == len(named):
+                continue
             words = []
             for word in re.finditer(r"\S+", match["words"]):
                 spelled = re.sub(r"'s?$", "", word[0])
@@ -1575,9 +1587,9 @@ def _by_kind(
             for count in range(len(words), 0, -1):
                 noun = words[count - 1][0]
                 several = noun.endswith("s") and not _stem(noun).endswith("s")
-                fits = _fitting([word for word, _ in words[:count]],
+                fits = _fitting([word for word, _ in words[:count]], number,
                                 called, papers)
-                if fits:
+                if fits and (several or not number):
                     break
             else:
                 other = other or bool(words) and not any(
@@ -1618,23 +1630,39 @@ def with_documents_by_kind(
     Returns
     -------
     DocumentResolution
-        The same decision, or one with more documents: "Does the letter agree
-        with A?". If one is meant and several fit, or if something else is
-        needed too, the found ones come first, then the project.
+        The same decision, or one with more documents ("Does the letter agree
+        with A?") or with exactly those that the request counts ("Compare the
+        two studies"). If one is meant and several fit, or if something else
+        is needed too, the found ones come first, then the project.
 
     """
-    if decision.status not in ("restricted", "preferred"):
+    if decision.status not in (
+            "project", "ambiguous", "restricted", "preferred"):
         return decision
     called = {path: _called(path, cards.get(path, {})) for path in documents}
     papers = [path for path in documents
               if cards.get(path) and NO_PAPER not in cards[path]]
     text, mentions = _mentions(question, known, cards, True)
-    more = _by_kind(text, mentions, called, papers, decision.paths)
-    if not more.mentions and not more.unclear:
+    # "Compare the two studies with the other files."
+    whole = _asks_for_project(text) or bool(
+        _WORDS.PLURAL.search(_NAMES.BY_KIND.sub(" ", text)))
+    paths = decision.paths
+    if decision.status in ("project", "ambiguous"):
+        counted = _by_kind(text, (), called, papers).mentions
+        mentions = sorted((*counted, *(
+            item for item in mentions if paths and len(item.paths) == 1)))
+        found = _unique([path for item in mentions for path in item.paths])
+        if whole or not counted or not set(paths) <= set(found):
+            return decision
+        paths = found
+    more = _by_kind(
+        text, mentions, called, papers, paths, bool(decision.antecedents))
+    if decision.status in ("restricted", "preferred") and not (
+            more.mentions or more.unclear):
         return decision
     wider = more.unclear
     if decision.status != "restricted":
-        # "Compare the letter and our prices with A": they can be anywhere.
+        # "Do both exams follow the course plan?": it can be anywhere.
         every = sorted((*mentions, *more.mentions))
         wider = (
             wider or more.other or bool(decision.antecedents)
@@ -1643,6 +1671,6 @@ def with_documents_by_kind(
                 "", text[every[-1].end:], len(every) == 1)))
     return DocumentResolution(
         "preferred" if wider else "restricted",
-        _unique((*decision.paths, *(
+        _unique((*paths, *(
             path for item in more.mentions for path in item.paths))),
         _TEXTS.NAMED, decision.antecedents, decision.mentions)
