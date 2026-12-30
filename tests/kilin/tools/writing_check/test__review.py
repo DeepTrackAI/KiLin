@@ -1,8 +1,8 @@
 """Unit tests for checking one paragraph with the model.
 
 The model is a stub. Check what the prompts tell it, how replies are
-parsed, which suggested changes are dropped, and how failed calls are
-reported.
+parsed, when a reply is asked for once more, which suggested changes are
+dropped, and how failed calls are reported.
 
 """
 
@@ -33,6 +33,7 @@ from kilin.tools.writing_check._review import (
     paragraph_prompt,
     parse_findings,
     rejection,
+    repeat_prompt,
     review_paragraph,
     trim_change,
 )
@@ -163,8 +164,11 @@ class TestPrompts(unittest.TestCase):
 class TestReplies(unittest.TestCase):
 
     def test_parse(self) -> None:
-        self.assertEqual(parse_findings("NONE"), [])
-        self.assertEqual(parse_findings(REPLY)[:2], [
+        self.assertEqual(parse_findings("NONE"), ([], True))
+        found, complete = parse_findings(REPLY)
+        self.assertTrue(complete)
+        self.assertEqual(len(found), 6)
+        self.assertEqual(found[:2], [
             ("We tracks", "We tracked",
              "agreement; methods in the past tense"),
             ("in order to estimate", "to estimate", "concise"),
@@ -173,12 +177,124 @@ class TestReplies(unittest.TestCase):
         self.assertEqual(
             parse_findings("ORIGINAL: one\nSUGGESTION: a single\nREASON: "
                            "precise NONE\nmore\n\nNONE"),
-            [("one", "a single", "precise")],
+            ([("one", "a single", "precise")], True),
         )
-        # An unfinished block is not a finding.
+
+    def test_labels_in_a_slightly_different_form(self) -> None:
+        """Small letters, bold type, numbers and other endings are read."""
+
+        findings = [("Two cat sleeps", "Two cats sleep", "plural"),
+                    ("the dog bark", "the dog barks", "verb")]
+        for form in (
+            "Original: {0}\nSuggestion: {1}\nReason: {2}",
+            "**ORIGINAL:** {0}\n**SUGGESTION:** {1}\n**REASON:** {2}",
+            "**Original**: {0}\n**Suggestion**: {1}\n**Reason**: {2}",
+            "**ORIGINAL: {0}**\n**SUGGESTION: {1}**\n**REASON: {2}**",
+            "*Original:* {0}\n*Suggestion:* {1}\n*Reason:* {2}",
+            "1. ORIGINAL: {0}\n   SUGGESTION: {1}\n   REASON: {2}",
+            "2) **Original:** {0}\n   **Suggestion:** {1}\n"
+            "   **Reason:** {2}",
+            "- ORIGINAL: {0}\n- SUGGESTION: {1}\n- REASON: {2}",
+            "> ORIGINAL: {0}\n> SUGGESTION: {1}\n> REASON: {2}",
+            "ORIGINAL 1: {0}\nSUGGESTION 1: {1}\nREASON 1: {2}",
+            "ORIGINAL (#1): {0}\nSUGGESTION (#1): {1}\nREASON (#1): {2}",
+            "ORIGINAL : {0}\nSUGGESTED : {1}\nREASONING : {2}",
+            "ORIGINAL：{0}\nSUGGESTIONS：{1}\nREASONS：{2}",
+            "### Change\nORIGINAL:\n{0}\n\nSUGGESTION:\n{1}\n\nREASON:\n{2}",
+        ):
+            with self.subTest(form=form):
+                blocks = [form.format(*finding) for finding in findings]
+                for reply in (
+                    "\n\n".join(blocks), "\n".join(blocks),
+                    "\r\n\r\n".join(blocks).replace("\r", ""),
+                    "Suggested changes:\n\n" + "\n\n---\n\n".join(blocks)
+                    + "\n\nThe rest is correct.",
+                    "```\n" + "\n\n".join(blocks) + "\n```",
+                ):
+                    self.assertEqual(parse_findings(reply), (findings, True))
+
+    def test_a_heading_with_the_word_of_a_label(self) -> None:
+        """A label without words behind it has nothing that could be lost."""
+
+        good = "ORIGINAL: the dog bark\nSUGGESTION: the dog barks\nREASON: v"
+        read = [("the dog bark", "the dog barks", "v")]
+        for reply in (
+            f"**Suggestions:**\n\n{good}", f"Suggestions:\n---\n1. {good}",
+            f"Original:\n\n{good}", f"{good}\n\nORIGINAL:",
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(parse_findings(reply), (read, True))
+        for reply, found in (
+            (f"Suggestions: \"a dog\" → \"dogs\"\n\n{good}", read),
+            (f"Suggestions:\n- a dog → dogs\n\n{good}", read),
+            ("Suggestions:", []), ("ORIGINAL:\nSUGGESTION:\nREASON:", []),
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(parse_findings(reply), (found, False))
+
+    def test_signs_around_the_words(self) -> None:
+        """Marks that the model puts around its words are not theirs."""
+
+        for original in (
+            '"the dog bark"', "“the dog bark”", "'the dog bark'",
+            "‘the dog bark’", "„the dog bark“", "”the dog bark”",
+            "«the dog bark»", "»the dog bark«",
+            "`the dog bark`", "<the dog bark>", "**the dog bark**",
+            "**“the dog bark”**", "the dog **bark**",
+        ):
+            with self.subTest(original=original):
+                suggestion = original.replace("bark", "barks")
+                self.assertEqual(
+                    parse_findings(f"ORIGINAL: {original}\nSUGGESTION: "
+                                   f"{suggestion}\nREASON: verb"),
+                    ([("the dog bark", "the dog barks", "verb")], True),
+                )
+
+    def test_bold_signs_of_the_paragraph_stay(self) -> None:
+        reply = ("**ORIGINAL:** the value x**2 are\n**SUGGESTION:** the "
+                 "value x**2 is\n**REASON:** verb")
         self.assertEqual(
-            parse_findings("ORIGINAL: a\nSUGGESTION: b\n"), []
+            parse_findings(reply, "Here the value x**2 are large."),
+            ([("the value x**2 are", "the value x**2 is", "verb")], True),
         )
+
+    def test_nothing_to_change(self) -> None:
+        """Only NONE says that a paragraph has no errors."""
+
+        for reply in ("NONE", "None.", "**NONE**", '"NONE"', "- NONE",
+                      "```\nNONE\n```", "NONE\n\nThe text is correct.",
+                      "The text is correct, so:\n\nNONE",
+                      "<think>\nORIGINAL: this?\n</think>\n\nNONE"):
+            with self.subTest(reply=reply):
+                self.assertEqual(parse_findings(reply), ([], True))
+        for reply in ("The text is correct.", "Nonetheless, it is fine.",
+                      "It is fine, with none of the usual errors.", ""):
+            with self.subTest(reply=reply):
+                self.assertEqual(parse_findings(reply), ([], False))
+
+    def test_what_cannot_be_read_is_noticed(self) -> None:
+        """Nothing is lost without a word, and no label becomes a text."""
+
+        good = "ORIGINAL: the dog bark\nSUGGESTION: the dog barks\nREASON: v"
+        read = [("the dog bark", "the dog barks", "v")]
+        for reply, found in (
+            # Other words for the labels, or none.
+            (good.replace("SUGGESTION", "CORRECTION"), []),
+            (good.replace("ORIGINAL", "BEFORE"), []),
+            ('"the dog bark" → "the dog barks"', []),
+            ("| Original | Suggestion |\n| the dog bark | barks |", []),
+            ('{\n"ORIGINAL": "the dog bark",\n"SUGGESTION": "x",\n'
+             '"REASON": "y"\n}', []),
+            (good.replace("\n", " "), []),
+            # A line is missing, in the last block, the first and between.
+            ("ORIGINAL: a\nSUGGESTION: b\n", []),
+            ("ORIGINAL: a\nSUGGESTION: b\n\n" + good, read),
+            (good + "\n\nSUGGESTION: b\nREASON: c\n\n" + good, read * 2),
+            (good + "\n\nORIGINAL: a\nREASON: c\nSUGGESTION: b", read),
+            ("ORIGINAL:\nSUGGESTION: b\nREASON: c\n" + good, read),
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(parse_findings(reply), (found, False))
 
     def test_rejection(self) -> None:
         glossary = Glossary({"SPT": "single-particle tracking"},
@@ -309,6 +425,85 @@ class TestReviewParagraph(unittest.TestCase):
                 )
                 self.assertEqual((kept, dropped), ([], []))
                 self.assertTrue(failure.startswith(start))
+
+    def _review(self, *replies) -> tuple[list, list, str, Mock]:
+        """Check a paragraph with one reply, or error, for each request."""
+
+        model = Mock(side_effect=replies)
+        kept, dropped, failure = review_paragraph(
+            LEVEL_GRAMMAR, self.document, 1, "Title: Diffusion",
+            self.glossary, model,
+        )
+        return ([(f.original, f.suggestion, f.reason) for f in kept],
+                [item.why for item in dropped], failure, model)
+
+    def test_a_reply_that_cannot_be_read_is_asked_for_once_more(self) -> None:
+        reply = '"We tracks" should be "We tracked", because it is past.'
+        kept, dropped, failure, model = self._review(
+            reply, "ORIGINAL: We tracks\nSUGGESTION: We tracked\nREASON: past"
+        )
+        self.assertEqual(kept, [("We tracks", "We tracked", "past")])
+        self.assertEqual((dropped, failure), ([], ""))
+        first, second = (call.args for call in model.call_args_list)
+        self.assertEqual(second[0], first[0])
+        self.assertEqual(second[1], repeat_prompt(
+            self.document.paragraphs[1].text, reply))
+        for part in ("We tracks 120 particles in order to estimate", reply,
+                     "ORIGINAL: <", "SUGGESTION: <", "REASON: <", "NONE"):
+            with self.subTest(part=part):
+                self.assertIn(part, second[1])
+        # The two requests describe the form in the same words.
+        form = first[1][first[1].index("ORIGINAL: <"):
+                        first[1].index("\n\nWrite NONE")]
+        self.assertIn(form, second[1])
+        self.assertLess(len(second[1]), len(first[1]))
+
+    def test_a_reply_that_can_be_read_is_not_asked_for_again(self) -> None:
+        for reply in ("NONE", REPLY, REPLY.replace("SUGGESTION", "Suggested")):
+            with self.subTest(reply=reply[:30]):
+                self.assertEqual(self._review(reply)[3].call_count, 1)
+
+    def test_findings_of_both_replies_are_kept_once(self) -> None:
+        tracks = "ORIGINAL: We tracks\nSUGGESTION: We tracked\nREASON: {}"
+        concise = ("ORIGINAL: in order to estimate\n{}: to estimate\n"
+                   "REASON: concise")
+        for again in (
+            tracks.format("past") + "\n\n" + concise.format("SUGGESTION"),
+            concise.format("SUGGESTION"),
+        ):
+            with self.subTest(again=again):
+                kept, _, failure, _ = self._review(
+                    tracks.format("agreement") + "\n\n"
+                    + concise.format("BETTER"), again,
+                )
+                self.assertEqual(kept, [
+                    ("We tracks", "We tracked", "agreement"),
+                    ("in order to estimate", "to estimate", "concise"),
+                ])
+                self.assertEqual(failure, "")
+
+    def test_a_reply_that_stays_unreadable_is_reported(self) -> None:
+        """Keep what could be read, and say that something is missing."""
+
+        half = ("ORIGINAL: We tracks\nSUGGESTION: We tracked\nREASON: past\n"
+                "\nORIGINAL: It was not trivial")
+        found = [("We tracks", "We tracked", "past")]
+        incomplete = IncompleteModelResponse("cut", reason="token_limit")
+        for replies, expected in (
+            (("It is past.", "It is past."), []), ((half, half), found),
+            ((half, "It is past."), found), (("It is past.", half), found),
+            ((half, RuntimeError("down")), found),
+            ((half, incomplete), found),
+        ):
+            with self.subTest(replies=replies):
+                kept, _, failure, model = self._review(*replies)
+                self.assertEqual(kept, expected)
+                self.assertIn("could not be read", failure)
+                self.assertEqual(model.call_count, 2)
+
+    def test_no_changes_in_other_words(self) -> None:
+        kept, dropped, failure, _ = self._review("It is correct.", "NONE")
+        self.assertEqual((kept, dropped, failure), ([], [], ""))
 
     def test_quotes_from_the_context_are_dropped_as_such(self) -> None:
         reply = ("ORIGINAL: The MSD grew linearly\nSUGGESTION: The MSD "

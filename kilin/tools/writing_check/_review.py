@@ -13,8 +13,12 @@ what the model needs to judge it:
    in the past tense").
 4. **The paragraph**, with the sentence before and the sentence after it.
 
-The model answers with blocks of ORIGINAL, SUGGESTION and REASON. Every
-finding is checked before it is kept: the original words must be in the
+The model answers with blocks of ORIGINAL, SUGGESTION and REASON. These
+labels are read in a slightly different form too, such as "**Original:**" or
+"SUGGESTED:". A reply that cannot be read completely is asked for once more;
+if this does not help, the paragraph is reported as not checked.
+
+Every finding is checked before it is kept: the original words must be in the
 paragraph, and the suggestion must keep its numbers, negations,
 citation placeholders and author-year citations ("(Smith et al., 2020)"),
 and the glossary's acronyms and terms. A finding
@@ -40,10 +44,14 @@ Module Structure
 
     What every call is told about the document.
 
-- ``paragraph_prompt``, ``neighbours`` and ``parse_findings``
+- ``paragraph_prompt`` and ``neighbours``
 
-    One paragraph's prompt with its context, and the findings in the
-    reply.
+    One paragraph's prompt with its context.
+
+- ``parse_findings`` and ``repeat_prompt``
+
+    The findings in the reply, and the prompt that asks once more for a
+    reply that could not be read.
 
 - ``trim_change``
 
@@ -67,7 +75,7 @@ Examples
 >>> from kilin.tools.writing_check._review import parse_findings
 >>> parse_findings("ORIGINAL: the data shows\\nSUGGESTION: the data show\\n"
 ...                "REASON: plural")
-[('the data shows', 'the data show', 'plural')]
+([('the data shows', 'the data show', 'plural')], True)
 
 """
 
@@ -104,6 +112,7 @@ __all__ = [
     "paragraph_prompt",
     "parse_findings",
     "rejection",
+    "repeat_prompt",
     "review_paragraph",
     "trim_change",
 ]
@@ -136,11 +145,27 @@ _ROLES: Final[dict[str, str]] = {
     "discussion": "discussion: interpretation and limitations",
     "conclusions": "conclusions: what the work shows",
 }
-_BLOCK: Final[re.Pattern[str]] = re.compile(
-    r"ORIGINAL:\s*(?P<original>.+?)\s*\n\s*SUGGESTION:\s*(?P<suggestion>.*?)"
-    r"\s*\n\s*REASON:\s*(?P<reason>.+?)\s*(?=\n\s*ORIGINAL:|\Z)",
-    re.DOTALL,
+# The lines in which the model writes a change.
+_FORM: Final[str] = (
+    "ORIGINAL: <the shortest exact words from the paragraph that need the "
+    "change, a few words, not the whole sentence>\n"
+    "SUGGESTION: <those words changed>\n"
+    "REASON: <a few words, on one line>"
 )
+# The beginning of such a line, also as "**Original:**", "2. ORIGINAL:",
+# "- SUGGESTED:" or "REASON 1:". Any other label is not guessed.
+_LABEL: Final[re.Pattern[str]] = re.compile(
+    r"^[^\w\n]*(?:\d+[.)][^\w\n]*)?(ORIGINAL|SUGGEST|REASON)[A-Z]*"
+    r"[^\w\n:：\"]*(?:\d+[^\w\n:：\"]*)?[:：]\**",
+    re.IGNORECASE | re.MULTILINE,
+)
+# The initials of the labels of a change.
+_CHANGE: Final[str] = "OSR"
+# Nothing needs changing: "None.", or NONE behind an explanation.
+_NONE: Final[re.Pattern[str]] = re.compile(r"\A[\W_]*(?i:none)\b|\bNONE\b")
+# What a model puts around its words: quotation marks of several languages,
+# the sign of code, and the brackets of the form.
+_MARKS: Final[str] = "\"'“”„‘’‚«»`<>"
 _NUMBER: Final[re.Pattern[str]] = re.compile(r"\d+(?:[.,]\d+)*")
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 # Unchanged content words anchor sensitive claims to their subjects.
@@ -381,11 +406,7 @@ def paragraph_prompt(
         "terminology and names in the software, numbers, and the "
         "placeholders [cite], [author], [year] and (ref), and citations "
         "such as (Smith et al., 2020).\n\nFor each "
-        "change, write exactly:\n"
-        "ORIGINAL: <the shortest exact words from the paragraph that "
-        "need the change, a few words, not the whole sentence>\n"
-        "SUGGESTION: <those words changed>\n"
-        "REASON: <a few words, on one line>\n\nWrite NONE if nothing "
+        f"change, write exactly:\n{_FORM}\n\nWrite NONE if nothing "
         "needs changing."
     )
     return system, "\n\n".join(parts)
@@ -492,35 +513,85 @@ def _role(title: str) -> str:
     return ""
 
 
-def parse_findings(reply: str) -> list[tuple[str, str, str]]:
-    """Return the changes a model reply suggests.
+def parse_findings(
+    reply: str, paragraph: str = ""
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Return the changes a model reply suggests, and whether it was read.
 
     Parameters
     ----------
     reply: str
         The model's reply.
+    paragraph: str, optional
+        The text that was checked. Signs of bold type in the reply are the
+        model's own, unless this text has such signs too. Defaults to
+        ``""``.
 
     Returns
     -------
-    list[tuple[str, str, str]]
+    tuple[list[tuple[str, str, str]], bool]
         Original words, suggestion and reason of each complete block, with
         surrounding quotation marks removed and the reason cut to its
-        first line (a NONE the model adds after it is not part of it);
-        empty for NONE.
+        first line (a NONE the model adds after it is not part of it).
+        And True when the reply was read completely: there is such a block,
+        or the reply is NONE, and no other label has words behind it.
 
     """
 
+    text = strip_thinking(reply)
+    if "**" not in paragraph:
+        text = text.replace("**", "")
+    _, *parts = _LABEL.split(text)
+    labels = "".join(label[0].upper() for label in parts[::2])
+    texts = parts[1::2]
+    complete = _CHANGE in labels or _NONE.search(text) is not None
     found = []
-    for match in _BLOCK.finditer(strip_thinking(reply)):
-        reason = match["reason"].strip().split("\n", 1)[0]
+    for block in re.finditer(_CHANGE, labels):
+        place = slice(*block.span())
+        original, suggestion, reason = texts[place]
+        texts[place] = [""] * len(_CHANGE)
+        reason = reason.strip().split("\n", 1)[0]
         reason = re.sub(r"\s*\bNONE\s*$", "", reason)
-        original, suggestion, reason = (
-            _unquoted(text)
-            for text in (match["original"], match["suggestion"], reason)
+        original, suggestion, reason = map(
+            _unquoted, (original, suggestion, reason)
         )
         if original:
             found.append((original, suggestion, reason))
-    return found
+        else:
+            complete = False
+    # What is left has the label of no change. A heading has no words there.
+    if re.search(r"\w", "".join(texts)):
+        complete = False
+    return found, complete
+
+
+def repeat_prompt(paragraph: str, reply: str) -> str:
+    """Return the prompt that asks once more for the changes in a reply.
+
+    The same prompt again would mostly get the same reply. So the model gets
+    its reply as notes, which only have to be written in the right form.
+
+    Parameters
+    ----------
+    paragraph: str
+        The paragraph's readable text.
+    reply: str
+        The reply that could not be read.
+
+    Returns
+    -------
+    str
+        The user prompt, for the same system prompt as before.
+
+    """
+
+    return (
+        f'Paragraph:\n"""\n{paragraph}\n"""\n\n'
+        f'Notes on this paragraph:\n"""\n{reply}\n"""\n\n'
+        "The notes do not have the form that is needed. For each change that "
+        f"they ask for, write exactly:\n{_FORM}\n\n"
+        "Add no other changes. Write NONE if the notes ask for no change."
+    )
 
 
 def _unquoted(text: str) -> str:
@@ -534,12 +605,13 @@ def _unquoted(text: str) -> str:
     Returns
     -------
     str
-        The text with spaces collapsed and outer quotes removed.
+        The text with spaces collapsed and outer quotes removed, also the
+        signs of code and the brackets of the form.
 
     """
 
     text = " ".join(text.split())
-    if len(text) >= 2 and text[0] in "\"“'" and text[-1] in "\"”'":
+    while len(text) >= 2 and text[0] in _MARKS and text[-1] in _MARKS:
         text = text[1:-1].strip()
     return text
 
@@ -839,8 +911,10 @@ def review_paragraph(
         ``model``, quoting the paragraph's own words, cut to the changed
         words by ``trim_change``), the suggestions dropped by
         ``rejection`` with the reason (``CONTEXT_QUOTED`` for words from
-        the surrounding sentences), and why the call failed (``""`` when
-        it did not). A failed call is reported, not fatal.
+        the surrounding sentences), and why the check is not complete
+        (``""`` when it is): the call failed, or its reply could not be
+        read, also when the model was asked once more. This is reported,
+        not fatal; what could be read is kept.
 
     """
 
@@ -853,7 +927,11 @@ def review_paragraph(
     except Exception as error:  # A failed call is reported, not fatal.
         return [], [], _TEXTS.MODEL_ERROR.format(error=error)
     text = document.paragraphs[index].text
-    found = parse_findings(reply)
+    found, complete = parse_findings(reply, text)
+    if not complete:
+        again, complete = _ask_again(system, text, reply, ask_model)
+        known = {change[:2] for change in found}
+        found += [change for change in again if change[:2] not in known]
     if level == LEVEL_STYLE:
         found = found[:_STYLE_MAX]
     context_text = " ".join(neighbours(document, index))
@@ -873,4 +951,39 @@ def review_paragraph(
             document.paragraphs, index, level, "model", words,
             suggestion, reason, offset + cut,
         ))
-    return kept, dropped, ""
+    return kept, dropped, "" if complete else _WORDS.REPLY_NOT_READ
+
+
+def _ask_again(
+    system: str,
+    paragraph: str,
+    reply: str,
+    ask_model: Callable[[str, str, int | None], str],
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Ask once more for the changes of a reply that could not be read.
+
+    Parameters
+    ----------
+    system: str
+        The system prompt of the first request.
+    paragraph: str
+        The paragraph's readable text.
+    reply: str
+        The reply.
+    ask_model: Callable[[str, str, int | None], str]
+        The answering model.
+
+    Returns
+    -------
+    tuple[list[tuple[str, str, str]], bool]
+        The changes in the second reply, and whether it was read
+        completely (``parse_findings``); none and False when the call
+        fails, also because no more calls are allowed.
+
+    """
+
+    try:
+        again = ask_model(system, repeat_prompt(paragraph, reply), None)
+    except Exception:  # The paragraph is reported as not checked.
+        return [], False
+    return parse_findings(again, paragraph)

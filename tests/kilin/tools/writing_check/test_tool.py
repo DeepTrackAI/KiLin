@@ -24,6 +24,7 @@ from kilin.answering import _cued_intent
 from kilin.project_type import project_type
 from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
+from kilin.tools._contract import ToolResult
 from kilin.tools._registry import TOOL_WRITING_CHECK
 from tests.kilin.sources._pdf_support import Page, make_pdf
 from tests.kilin.tools._shared._support import chunk
@@ -228,6 +229,65 @@ class TestWritingCheckRun(WritingCheckFixture):
                               level="grammar")
         self.assertIn("“the the”", result.answer)
         self.assertEqual(result.summary.get("status"), "incomplete")
+
+    def _check_notes(self, model) -> tuple[ToolResult, str]:
+        """Check two paragraphs with a model; the answer and the report."""
+
+        (self.root / "sources" / "notes.txt").write_text(
+            "The birds sings at dawn.\n\nEach nest have two eggs.\n",
+            encoding="utf-8",
+        )
+        result, _ = self._run("check the grammar of notes.txt", self._context(
+            chunks=[chunk("n1", "notes", path="notes.txt")],
+            source_files=lambda: {Path("notes.txt"): 1},
+            card=Mock(return_value={"title": "Notes"}),
+            ask_model=Mock(side_effect=model),
+        ))
+        report = self.root / "outputs" / "notes_writing_check.md"
+        return result, report.read_text(encoding="utf-8")
+
+    def test_reply_in_another_form_loses_no_finding(self) -> None:
+        """Read a form that is a little different, and ask about another."""
+
+        def model(system, prompt, tokens):
+            if "Notes on this paragraph" in prompt:
+                return ("ORIGINAL: Each nest have\nSUGGESTION: Each nest has"
+                        "\nREASON: agreement")
+            if '"""\nThe birds' in prompt:
+                return ("**Original:** The birds sings\n"
+                        "**Suggested:** The birds sing\n**Reason:** plural")
+            return "\"have\" should be \"has\"."
+
+        result, _ = self._check_notes(model)
+        self.assertIn("2 grammar findings.", result.answer)
+        self.assertIn("“The birds sings” → “The birds sing” (plural)",
+                      result.answer)
+        self.assertIn("“Each nest have” → “Each nest has” (agreement)",
+                      result.answer)
+        self.assertNotIn("Incomplete", result.answer)
+        self.assertEqual(result.summary["model_checks"], 2)
+        self.assertEqual(result.summary["model_attempted_checks"], 2)
+        self.assertEqual(result.summary["model_calls"], 3)
+
+    def test_paragraph_whose_reply_cannot_be_read_is_named(self) -> None:
+        """Never say "No findings" for a paragraph that was not read."""
+
+        def model(system, prompt, tokens):
+            first = '"""\nThe birds' in prompt
+            return "NONE" if first else "One verb is wrong."
+
+        result, report = self._check_notes(model)
+        for text in (result.answer, report):
+            self.assertIn(
+                "**Incomplete items** (not negative findings):\n- Paragraph "
+                "at line 3 (grammar): The model's reply could not be read",
+                text,
+            )
+        self.assertNotIn("by the model", result.answer)
+        self.assertEqual(result.summary["status"], "partial")
+        self.assertEqual(result.summary["model_checks"], 1)
+        self.assertEqual(result.summary["model_attempted_checks"], 2)
+        self.assertEqual(result.summary["model_calls"], 3)
 
     def test_missing_section(self) -> None:
         result, _ = self._run("check the discussion section of draft.tex")
