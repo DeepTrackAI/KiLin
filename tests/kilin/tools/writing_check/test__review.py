@@ -351,9 +351,57 @@ class TestReplies(unittest.TestCase):
         ):
             with self.subTest(original=original):
                 self.assertEqual(
-                    rejection(original, suggestion, paragraph, glossary),
+                    rejection(LEVEL_GRAMMAR, original, suggestion, paragraph,
+                              glossary),
                     reason,
                 )
+
+    def test_a_piece_does_not_replace_the_whole(self) -> None:
+        """Tell the quoted error from a cut that an author can want."""
+
+        nest = "The nest in the the oak were empty after the storm."
+        for level, original, suggestion, dropped in (
+            # The error, the right words, and the beginning.
+            (LEVEL_GRAMMAR, nest, "the the", True),
+            (LEVEL_GRAMMAR, nest, "the oak", True),
+            (LEVEL_GRAMMAR, nest, "“The nest”", True),
+            (LEVEL_STYLE, nest, "in the the oak", True),
+            # A grammar check removes only what stands there twice, or the
+            # small words of a sentence that was begun twice.
+            (LEVEL_GRAMMAR, "in the old oak in the old oak",
+             "in the old oak", False),
+            (LEVEL_GRAMMAR, "They have built they built a nest.",
+             "They built a nest.", False),
+            (LEVEL_GRAMMAR, "What one sees here is that the nest is empty.",
+             "The nest is empty.", True),
+            # A style check may shorten at the beginning or at the end.
+            (LEVEL_STYLE, "What one sees here is that the nest is empty.",
+             "The nest is empty.", False),
+            (LEVEL_STYLE, "the nest is empty at this moment in time",
+             "the nest is empty", False),
+            # Two words less, other words, and words that are to go.
+            (LEVEL_GRAMMAR, "in the oak in", "the oak", False),
+            (LEVEL_GRAMMAR, nest, nest.replace("the the oak were",
+                                               "the oak was"), False),
+            (LEVEL_GRAMMAR, "in the old oak", "", False),
+            (LEVEL_GRAMMAR, "empty for the reason that a storm came",
+             "empty because a storm came", False),
+            (LEVEL_STYLE, "empty for the reason that a storm came",
+             "empty because a storm came", False),
+        ):
+            with self.subTest(level=level, suggestion=suggestion):
+                self.assertEqual(
+                    rejection(level, original, suggestion, original,
+                              Glossary()),
+                    "it is only a piece of the original" if dropped else "",
+                )
+        # What a piece changes besides is the clearer reason.
+        self.assertEqual(
+            rejection(LEVEL_GRAMMAR, "The nest in the oak held 3 eggs.",
+                      "the oak", "The nest in the oak held 3 eggs.",
+                      Glossary()),
+            "it changes numbers",
+        )
 
 
 class TestLocate(unittest.TestCase):
@@ -559,6 +607,18 @@ class TestReviewParagraph(unittest.TestCase):
         self.assertEqual((kept[0].original, kept[0].suggestion),
                          ("120 particles in order to estimate",
                           "120 particles to estimate"))
+
+    def test_only_a_style_check_shortens_a_sentence(self) -> None:
+        reply = ("ORIGINAL: We tracks 120 particles in order to estimate\n"
+                 "SUGGESTION: We tracks 120 particles\nREASON: shorter")
+        for level, dropped in ((LEVEL_GRAMMAR, 1), (LEVEL_STYLE, 0)):
+            with self.subTest(level=level):
+                found = review_paragraph(
+                    level, self.document, 1, "", self.glossary,
+                    Mock(return_value=reply),
+                )
+                self.assertEqual(len(found[1]), dropped)
+                self.assertEqual(len(found[0]), 1 - dropped)
 
     def test_style_keeps_at_most_five(self) -> None:
         block = ("ORIGINAL: It was not trivial\nSUGGESTION: It was not "

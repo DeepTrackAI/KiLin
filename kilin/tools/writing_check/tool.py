@@ -1329,8 +1329,8 @@ def _why_kind(why: str) -> str:
     str
         A short name for counting: "context quoted", "words not found",
         "no change", "numbers changed", "citations changed", "negations
-        changed", "hedges changed", "claim terms changed" or "terms
-        changed".
+        changed", "hedges changed", "claim terms changed", "words left out"
+        or "terms changed".
 
     """
 

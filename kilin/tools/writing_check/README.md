@@ -173,7 +173,11 @@ quotes the sentences around it, or if nothing changes. It is also dropped if it
 - changes the order of such words, or moves them to another subject, such as
   the other of two treatments;
 - removes a defined acronym or a preferred term, or uses a form that the
-  document does not use.
+  document does not use;
+- is only a piece of the original and at least three words shorter, such as "the
+  the" for a whole sentence. In a grammar check only a repetition may go: every
+  word that says something has to be in the suggestion too. In a style check
+  words may go at the beginning or at the end, but not at both.
 
 The chat counts dropped suggestions by reason. The report lists them with the
 reason, except those that only quote the context or change nothing. These rules

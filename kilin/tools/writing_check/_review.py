@@ -178,6 +178,9 @@ _SUBJECT_ID: Final[re.Pattern[str]] = re.compile(
 )
 # Words of shared context kept on each side of a trimmed change.
 _TRIM_CONTEXT: Final[int] = 2
+_WORD: Final[re.Pattern[str]] = re.compile(r"\w+(?:[-']\w+)*")
+# A suggestion with so many words less can be a piece of the original.
+_WORDS_LEFT_OUT: Final[int] = 3
 # Characters a model may write differently when it quotes the text; each
 # is replaced by one character, so positions are kept.
 _SAME: Final[dict[int, str]] = str.maketrans({
@@ -687,12 +690,18 @@ def locate(original: str, paragraph: str) -> tuple[str, int] | None:
 
 
 def rejection(
-    original: str, suggestion: str, paragraph: str, glossary: Glossary
+    level: str,
+    original: str,
+    suggestion: str,
+    paragraph: str,
+    glossary: Glossary,
 ) -> str:
     """Return why a suggested change cannot be kept, or ``""``.
 
     Parameters
     ----------
+    level: str
+        ``grammar`` or ``style``.
     original: str
         The words the model quotes.
     suggestion: str
@@ -709,9 +718,10 @@ def rejection(
         cannot: the words are not in the paragraph (``locate``), nothing
         changes, or the suggestion changes numbers, negations, citation
         placeholders or author-year citations, a hedge or modal verb
-        ("virtually", "would"), a defined acronym or a preferred term, or
-        brings back a form the document does not use. The suggestion is
-        compared with the paragraph's own words.
+        ("virtually", "would"), a defined acronym or a preferred term,
+        brings back a form the document does not use, or is only a piece of
+        the words (``_is_piece``). The suggestion is compared with the
+        paragraph's own words.
 
     """
 
@@ -721,7 +731,50 @@ def rejection(
     original = found[0]
     if " ".join(suggestion.split()) == original:
         return _WORDS.REASONS["no change"]
-    return meaning_change(original, suggestion, glossary)
+    why = meaning_change(original, suggestion, glossary)
+    if not why and _is_piece(level, original, suggestion):
+        return _WORDS.REASONS["words left out"]
+    return why
+
+
+def _is_piece(level: str, original: str, suggestion: str) -> bool:
+    """Tell whether a suggestion is only a piece of what it would replace.
+
+    A model can quote a whole sentence and suggest only the words with the
+    error, or those that are right. Whoever takes this over loses the rest.
+    A shorter wording is no such piece, so the two checks differ.
+
+    Parameters
+    ----------
+    level: str
+        ``grammar`` or ``style``.
+    original: str
+        The paragraph's words.
+    suggestion: str
+        The suggested words.
+
+    Returns
+    -------
+    bool
+        True when the suggestion is a run of the original words, at least
+        three words shorter, and leaves out what it should not. A grammar
+        check may remove a repetition, but no word with a content that is
+        then gone. A style check may shorten the beginning or the end, but
+        not both, so that a middle is left.
+
+    """
+
+    old, new = (
+        _WORD.findall(_comparable(text)) for text in (original, suggestion)
+    )
+    size = len(new)
+    if not new or len(old) - size < _WORDS_LEFT_OUT or not any(
+        old[start:start + size] == new for start in range(len(old))
+    ):
+        return False
+    if level == LEVEL_STYLE:
+        return new not in (old[:size], old[-size:])
+    return bool(set(old) - set(new) - _PAPER.FUNCTION_WORDS)
 
 
 def _cited_works(text: str) -> Counter[tuple[str, str, int, str, str]]:
@@ -945,7 +998,7 @@ def review_paragraph(
     kept: list[Finding] = []
     dropped: list[Dropped] = []
     for original, suggestion, reason in found:
-        why = rejection(original, suggestion, text, glossary)
+        why = rejection(level, original, suggestion, text, glossary)
         located = locate(original, text)
         if located is None and locate(original, context_text) is not None:
             why = CONTEXT_QUOTED

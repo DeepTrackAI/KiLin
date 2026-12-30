@@ -289,6 +289,22 @@ class TestWritingCheckRun(WritingCheckFixture):
         self.assertEqual(result.summary["model_attempted_checks"], 2)
         self.assertEqual(result.summary["model_calls"], 3)
 
+    def test_piece_of_a_sentence_is_dropped_and_listed(self) -> None:
+        def model(system, prompt, tokens):
+            if '"""\nThe birds' not in prompt:
+                return "NONE"
+            return ("ORIGINAL: The birds sings at dawn.\nSUGGESTION: birds "
+                    "sings\nREASON: agreement")
+
+        result, report = self._check_notes(model)
+        self.assertIn("No findings.", result.answer)
+        self.assertIn("1 suggested change was dropped (1 words left out); "
+                      "they are listed in the report.", result.answer)
+        self.assertIn("| 1 | grammar | The birds sings at dawn. | birds sings "
+                      "| it is only a piece of the original |", report)
+        self.assertEqual(result.summary["dropped_reasons"],
+                         {"words left out": 1})
+
     def test_missing_section(self) -> None:
         result, _ = self._run("check the discussion section of draft.tex")
         self.assertEqual(

@@ -352,6 +352,7 @@ REASONS: Final[dict[str, str]] = {
     "negations changed": "it changes a negation",
     "hedges changed": "it changes a hedge or modal verb",
     "claim terms changed": "it changes a claim-sensitive term",
+    "words left out": "it is only a piece of the original",
 }
 KINDS: Final[dict[str, str]] = {
     "context quoted": "context quoted",
@@ -362,6 +363,7 @@ KINDS: Final[dict[str, str]] = {
     "negations changed": "negations changed",
     "hedges changed": "hedges changed",
     "claim terms changed": "claim terms changed",
+    "words left out": "words left out",
     "terms changed": "terms changed",
 }
 # Further reasons. The note counts them as "terms changed".
