@@ -905,6 +905,8 @@ class TestNamedFiles(unittest.TestCase):
             # The second line goes on with the request, or is the text.
             ("I need this today.\nShorten play.md.",
              NamedFiles(doubtful=(self.PLAY,))),
+            ("Shorten play.md, I need this today.\nKeep the numbers.",
+             NamedFiles(asked=(self.PLAY,))),
         ):
             with self.subTest(question=question):
                 self.assertEqual(self.named(question), expected)

@@ -1092,6 +1092,14 @@ If it reads [a file that the message asks for](#a-file-that-the-message-asks-for
 the passages have no numbers in its prompt, and no rule for citations follows
 them: a model that sees numbers writes them, even if it is told not to.
 
+The line in front of each passage still says where it stands, as in
+`my_notes.md:1-7`. Some models copy it in front of the text that they write.
+KíLín takes it out of the saved answer if it is a line of its own with other
+text behind it, exactly as in the prompt, and no line of the message or of a
+passage. All else stays, also a line that a model has changed. The turn
+parameter `removed_headers` gives the number of these lines, only if there are
+any.
+
 The passages are saved with the answer and shown beside it as always. The turn
 parameter `cites_evidence` is `false`, and the app links no number to a passage:
 in "Birds sleep standing [3]", the number is a reference of the text itself.

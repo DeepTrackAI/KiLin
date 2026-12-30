@@ -380,6 +380,21 @@ class TestEvidenceNumbers(NamedFilesCase):
         self.assertIs(turn.parameters["cites_evidence"], False)
         self.assertNotIn("added_citations", turn.parameters)
 
+    def test_copied_place_of_a_passage_is_taken_out(self) -> None:
+        """Do so only for an answer without citations, not for its thinking."""
+
+        thinking = "<think>\nplay.md:1-1\nis short\n</think>\n\n"
+        reply = f"{thinking}play.md:1-1\n{PLAY}"
+        turn = self._ask(self._open("writing"), self.ASKS, "writing", reply)
+        self.assertEqual(turn.answer, thinking + PLAY)
+        self.assertEqual(turn.parameters["removed_headers"], 1)
+        turn = self._ask(self._open("writing"), self.ASKS, "writing", PLAY)
+        self.assertEqual(turn.answer, PLAY)
+        self.assertNotIn("removed_headers", turn.parameters)
+        turn = self._ask(self._open("creative_brainstorming"), self.ASKS,
+                         "develop_idea", f"play.md:1-1\n{PLAY} [1]")
+        self.assertEqual(turn.answer, f"play.md:1-1\n{PLAY} [1]")
+
     def test_answer_without_a_file_has_no_mark(self) -> None:
         session = self._open("writing")
         turn = self._ask(session, "Invent a storm.", "writing")

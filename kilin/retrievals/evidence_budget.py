@@ -46,6 +46,10 @@ Module Structure
 
     Render one numbered evidence block, also used in answer prompts.
 
+- ``without_headers``
+
+    Take headers that a model has copied out of its text.
+
 - ``evidence_tokens``
 
     Estimate all displayed evidence text and headers.
@@ -86,6 +90,7 @@ __all__ = [
     "coverage_report",
     "evidence_block",
     "evidence_tokens",
+    "without_headers",
 ]
 
 CoverageMode = Literal["bounded", "exhaustive"]
@@ -239,6 +244,56 @@ def evidence_block(item: _EvidenceItem, citation: int | None) -> str:
     )
     number = "" if citation is None else f"[{citation}] "
     return f"{number}{location}{role}\n{item.text}"
+
+
+def without_headers(
+    text: str, items: Sequence[_EvidenceItem], question: str,
+) -> tuple[str, int]:
+    """Take the headers of the evidence out of a text without citations.
+
+    A header says where a passage stands. Models copy it in front of a text
+    that they edit, although they are told that it is no part of it.
+
+    Parameters
+    ----------
+    text: str
+        What the model has written.
+    items: Sequence[_EvidenceItem]
+        Evidence that it was shown without citation numbers.
+    question: str
+        Message of the user.
+
+    Returns
+    -------
+    tuple[str, int]
+        The text, and the number of lines that are gone. Only a whole line
+        goes that is exactly such a header and has other text behind it. It
+        stays if it is a line of the message or of a passage, too.
+
+    """
+
+    headers = {evidence_block(item, None).split("\n", 1)[0].strip()
+               for item in items}
+    headers.difference_update(
+        line.strip() for given in (question, *(item.text for item in items))
+        for line in given.splitlines())
+    kept: list[str] = []
+    removed = 0
+    after_header = False
+    lines = text.split("\n")
+    for number, line in enumerate(lines):
+        stripped = line.strip()
+        behind = next(
+            filter(None, map(str.strip, lines[number + 1:])), None
+        ) if stripped in headers else None
+        if behind and behind not in headers:
+            removed += 1
+            after_header = True
+        # The empty lines around the header do not both stay.
+        elif stripped or not after_header or kept and kept[-1].strip():
+            kept.append(line)
+            after_header = after_header and not stripped
+    return "\n".join(kept), removed
 
 
 def evidence_tokens(items: Sequence[_EvidenceItem]) -> int:

@@ -345,6 +345,7 @@ from kilin.retrievals.evidence_budget import (
     allocate_group_evidence,
     coverage_report,
     evidence_block,
+    without_headers,
 )
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals.requests import (
@@ -3234,6 +3235,12 @@ class RAGSession:
                 # An incomplete answer keeps no evidence, so it is left alone.
                 answer = self._without_settled_citations(
                     answer, question, evidence, remembered, uses)
+                if evidence and not cites:
+                    thinking, tag, text = answer.rpartition("</think>")
+                    text, headers = without_headers(text, evidence, question)
+                    if headers:
+                        answer = thinking + tag + text
+                        effective["removed_headers"] = headers
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
                 if "uncited" not in uses and cites:
