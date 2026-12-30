@@ -171,7 +171,9 @@ quotes the sentences around it, or if nothing changes. It is also dropped if it
 - changes a hedge or a modal verb ("virtually", "would", "may"), or a word that
   gives a statement its direction ("increased", "higher", "safe");
 - changes the order of such words, or moves them to another subject, such as
-  the other of two treatments;
+  the other of two treatments. Each sentence is compared with its new wording,
+  so a sentence without such a word can get another order. If the number of
+  sentences changes, the whole text is compared;
 - removes a defined acronym or a preferred term, or uses a form that the
   document does not use;
 - is only a piece of the original and at least three words shorter, such as "the

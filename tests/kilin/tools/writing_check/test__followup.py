@@ -169,5 +169,18 @@ class TestOptions(unittest.TestCase):
                 )
 
 
+    def test_another_order_beside_a_claim_is_kept(self) -> None:
+        text = "At night, the labs is closed. Most groups work at home."
+        for option, why in (
+            ("The labs are closed at night. Most groups work at home.", ""),
+            ("At night, most labs are closed. Groups work at home.",
+             "it relocates a negation, hedge or claim-sensitive term"),
+        ):
+            with self.subTest(option=option):
+                self.assertEqual(
+                    option_rejection(text, option, text, Glossary()), why
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

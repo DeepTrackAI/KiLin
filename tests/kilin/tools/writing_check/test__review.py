@@ -766,6 +766,59 @@ class TestScientificClaimSafety(unittest.TestCase):
                 why = meaning_change(before, after, Glossary())
                 self.assertTrue(why, (before, after))
 
+    def test_a_claim_does_not_hold_other_sentences(self) -> None:
+        """Compare each sentence with its new wording, not the whole text.
+
+        """
+
+        from kilin.tools.writing_check._checks import Glossary
+        from kilin.tools.writing_check._review import meaning_change
+
+        subject = "it changes a scientific subject identifier"
+        swapped = "it moves claim-sensitive language between subjects"
+        moved = "it relocates a negation, hedge or claim-sensitive term"
+        for before, after, why in (
+            # Another order in a sentence without a claim.
+            ("In autumn, the geese fly south. Some may stay.",
+             "The geese fly south in autumn. Some may stay.", ""),
+            ("The pond is often frozen. With a net, the boys catches a pike.",
+             "The pond is often frozen. The boys catch a pike with a net.",
+             ""),
+            ("Of the two mills, one burned down. It was not rebuilt. In 1890, "
+             "the other closed.",
+             "One of the two mills burned down. It was not rebuilt. The other "
+             "closed in 1890.", ""),
+            # The claim itself in another order, or in another sentence.
+            ("In autumn, most geese fly south. Ducks stay.",
+             "In autumn, geese fly most south. Ducks stay.", swapped),
+            ("Some geese may stay. The ducks fly south.",
+             "Some geese stay. The ducks may fly south.", moved),
+            # The claim about the subject of another sentence.
+            ("The geese are safe. The ducks were counted.",
+             "The ducks are safe. The geese were counted.", swapped),
+            ("Pond A is safe. Pond B froze.",
+             "Pond B is safe. Pond A froze.", subject),
+            ("Pond A1 is safe. Pond A2 froze.",
+             "Pond A2 is safe. Pond A1 froze.", subject),
+            # Another subject in a sentence without a claim.
+            ("Pond A froze first. The pike may die.",
+             "Pond B froze first. The pike may die.", subject),
+            ("Pond A froze before pond B. The pike may die.",
+             "Pond B froze before pond A. The pike may die.", subject),
+            ("Pond A1 froze before pond A2, and the pike may die.",
+             "Pond A2 froze before pond A1, and the pike may die.", subject),
+            # As a whole: the same order, and another number of sentences.
+            ("The ice melts. Then it may break.",
+             "The ice melts then. It may break.", ""),
+            ("In autumn, the geese fly south. Some may stay.",
+             "The geese fly south. This is in autumn. Some may stay.",
+             swapped),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(
+                    meaning_change(before, after, Glossary()), why
+                )
+
     def test_benign_grammar_edits_remain_possible(self) -> None:
         """Changing a function word need not move a scientific claim.
 

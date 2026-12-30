@@ -82,7 +82,7 @@ Examples
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import re
 from typing import Final
@@ -96,6 +96,7 @@ from ._checks import (
     Finding,
     Glossary,
     make_finding,
+    sentences,
 )
 from ._document import Document
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
@@ -820,9 +821,9 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
         ``""`` when none of the rules finds a change; the meaning can still
         differ. Otherwise the first change found: of citations
         (placeholders, or the works that author-year citations cite),
-        numbers, negations, claim terms or hedges, of their order, of the
-        subjects next to them ("strain A1"), or of an acronym or a
-        preferred term.
+        numbers, negations, claim terms or hedges, of their order or their
+        subjects (``_claims_moved``), or of an acronym or a preferred term.
+        A new order of a sentence without such a claim is no change.
 
     """
 
@@ -842,17 +843,13 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
         )
         if before != after:
             return _WORDS.REASONS[kind]
-    old_order = _protected_order(original)
-    if old_order != _protected_order(changed):
-        return _WORDS.ORDER_CHANGED
-    if old_order:
-        if Counter(_SUBJECT_ID.findall(original)) != Counter(
-            _SUBJECT_ID.findall(changed)
-        ):
-            return _WORDS.SUBJECT_CHANGED
-        old_anchors, new_anchors = _shared_anchors(original, changed)
-        if old_anchors != new_anchors:
-            return _WORDS.SUBJECT_SWAPPED
+    if _protected_order(original):
+        # A text can have another order in a sentence without a claim.
+        moved = _claims_moved([(original, changed)]) and _claims_moved(
+            _sentence_pairs(original, changed)
+        )
+        if moved:
+            return moved
     kept = [*glossary.acronyms, *set(glossary.terms.values())]
     for term in kept:
         pattern = rf"(?<![\w-]){re.escape(term)}(?![\w-])"
@@ -890,10 +887,8 @@ def _protected_order(text: str) -> tuple[str, ...]:
     return tuple(word for _, word in sorted(found))
 
 
-def _shared_anchors(
-    original: str, changed: str
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return shared content words in their original and proposed order.
+def _sentence_pairs(original: str, changed: str) -> list[tuple[str, str]]:
+    """Return each sentence with its new wording.
 
     Parameters
     ----------
@@ -904,39 +899,79 @@ def _shared_anchors(
 
     Returns
     -------
-    tuple[tuple[str, ...], tuple[str, ...]]
-        The common content words in both passages, in reading order.
-        Uppercase single-letter identifiers such as treatment A are kept.
+    list[tuple[str, str]]
+        The sentences in their order; the two whole texts when they have
+        different numbers of sentences.
 
     """
 
-    def anchors(text: str) -> list[str]:
-        """Keep content words and uppercase single-letter identifiers.
-
-        Parameters
-        ----------
-        text: str
-            Words in the passage.
-
-        Returns
-        -------
-        list[str]
-            Words that anchor scientific statements.
-
-        """
-
-        return [
-            word.casefold() for word in _ANCHOR_WORD.findall(text)
-            if word.casefold() not in _PAPER.FUNCTION_WORDS
-            or (len(word) == 1 and word.isupper())
-        ]
-
-    before, after = anchors(original), anchors(changed)
-    shared = set(before) & set(after)
-    return (
-        tuple(word for word in before if word in shared),
-        tuple(word for word in after if word in shared),
+    old, new = (
+        [sentence for _, sentence in sentences(text)]
+        for text in (original, changed)
     )
+    return list(zip(old, new)) if len(old) == len(new) else [
+        (original, changed)
+    ]
+
+
+def _claims_moved(pairs: Sequence[tuple[str, str]]) -> str:
+    """Return how the claims of a text got another place, or ``""``.
+
+    Parameters
+    ----------
+    pairs: Sequence[tuple[str, str]]
+        The parts of the text, each with its new wording.
+
+    Returns
+    -------
+    str
+        ``""`` when each part has the same negations, hedges and claim
+        terms and the same subject identifiers in the same order, and a
+        part with such a claim keeps its content words in their order.
+        Words that only one of the two texts has do not count; those of
+        another part do, so that no claim gets a subject from there.
+
+    """
+
+    old, new = (
+        {word for pair in pairs for word in _anchors(pair[side])}
+        for side in (0, 1)
+    )
+    for before, after in pairs:
+        claims = _protected_order(before)
+        if claims != _protected_order(after):
+            return _WORDS.ORDER_CHANGED
+        if _SUBJECT_ID.findall(before) != _SUBJECT_ID.findall(after):
+            return _WORDS.SUBJECT_CHANGED
+        if claims and (
+            [word for word in _anchors(before) if word in new]
+            != [word for word in _anchors(after) if word in old]
+        ):
+            return _WORDS.SUBJECT_SWAPPED
+    return ""
+
+
+def _anchors(text: str) -> list[str]:
+    """Return the words that tell what a statement is about.
+
+    Parameters
+    ----------
+    text: str
+        Words of a passage.
+
+    Returns
+    -------
+    list[str]
+        The content words in reading order, ignoring case. Uppercase
+        single-letter identifiers such as treatment A are kept.
+
+    """
+
+    return [
+        word.casefold() for word in _ANCHOR_WORD.findall(text)
+        if word.casefold() not in _PAPER.FUNCTION_WORDS
+        or (len(word) == 1 and word.isupper())
+    ]
 
 
 def review_paragraph(
