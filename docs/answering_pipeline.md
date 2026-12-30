@@ -42,7 +42,7 @@ The tool API is not a Python sandbox.
 
 ![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, noted if it only tells something, and otherwise gets an intent, whose tool or the answering model writes the answer. The first two use neither models nor documents.](figures/message-ways.svg)
 
-*Figure: The first way that fits is taken. The first two use neither a model nor the documents.*
+*Figure: The first way that fits is taken. The first two use neither a model nor the documents. The larger one of the router model and the answering model recognizes a statement and gives the second opinion.*
 
 `ask()` looks at a message in this order:
 
@@ -58,7 +58,9 @@ The tool API is not a Python sandbox.
    [What the user only tells](#what-the-user-only-tells).
 4. **Everything else gets an intent,** by a shortcut or cue of the project type
    or by the router model; see
-   [Intent routing and fallback](#intent-routing-and-fallback). If the intent
+   [Intent routing and fallback](#intent-routing-and-fallback). If the router
+   chooses a report, a model checks this choice; see
+   [A second opinion on reports](#a-second-opinion-on-reports). If the intent
    has a tool, the tool writes the answer, with the model calls and documents
    that it needs. Otherwise the answering model gives a direct answer, with
    searched passages, one document, reused evidence or none.
@@ -82,7 +84,10 @@ ask(question, options)
    +-- resolve effective settings and eligible history
    +-- something to remember -> confirm it, if the message asks nothing else
    +-- question about the chat itself -> answer from the saved turns
+   +-- short reply to KíLín's question -> keep the intent of that answer
+   +-- something that the user only tells -> intent for a note
    +-- resolve intent: shortcut, router model or configured default
+   |     `-- report chosen by the router -> a model checks this choice
    +-- settle the turn's seed; every sampled call of the turn uses it
    +-- select related turns, retrieval mode and search query
    +-- acquire ordinary evidence when required
