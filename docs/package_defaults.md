@@ -238,8 +238,8 @@ Source-organization defaults are owned by the individual type definitions
 and the [source-organization schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations),
 not by `kilin_defaults.json`. An omitted declaration has only the
 `unassigned` role, generic `attached_to` and `related_to` relations, and no
-automatic rules. Omitted ordinary-intent relation policies default to empty
-arrays. These values are declarative, not current index settings.
+automatic rules. Omitted ordinary-intent role and relation policies default to
+empty arrays. These values are declarative, not current index settings.
 
 ## `RETRIEVAL` — ranking and document-selection heuristics
 

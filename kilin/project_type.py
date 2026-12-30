@@ -204,7 +204,7 @@ True
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -562,6 +562,9 @@ class Intent:
     related_lookup: tuple[str, ...]
         Declared relation types for linked lookup material. Defaults to
         empty. Lookup material is not automatically scientific evidence.
+    target_roles: tuple[str, ...]
+        Declared roles of the files that this ordinary intent may read.
+        Defaults to empty, for files of every role.
     grouped: bool
         Opt into logical-group source-first quotas for an ordinary search.
         False preserves physical-file quotas.
@@ -602,6 +605,7 @@ class Intent:
     memory_read: bool = True
     related_evidence: tuple[str, ...] = ()
     related_lookup: tuple[str, ...] = ()
+    target_roles: tuple[str, ...] = ()
     grouped: bool = False
     conditional_prompts: ConditionalPrompts = ()
     conditional_answer_guidance: ConditionalPrompts = ()
@@ -1070,38 +1074,39 @@ def _schema_version(data: dict) -> int:
     return version
 
 
-def _relation_policy(
-    where: str, value: object, organization: SourceOrganization,
+def _source_policy(
+    where: str, value: object, kind: str, declared: Collection[str],
 ) -> tuple[str, ...]:
-    """Validate an ordinary intent's declared relation selection.
+    """Validate an ordinary intent's selection of roles or relations.
 
     Parameters
     ----------
     where: str
         Intent and policy field for diagnostics.
     value: object
-        JSON list of relation IDs.
-    organization: SourceOrganization
-        Vocabulary of the enclosing project-type definition.
+        JSON list of identifiers.
+    kind: str
+        ``role`` or ``relation``, for diagnostics.
+    declared: Collection[str]
+        Identifiers that the enclosing project-type definition declares.
 
     Returns
     -------
     tuple[str, ...]
-        Unique declared relation IDs in their supplied order.
+        Unique declared identifiers in their supplied order.
 
     Raises
     ------
     ValueError
-        If the value is not a list of different, declared relation IDs.
+        If the value is not a list of different, declared identifiers.
 
     """
     if not isinstance(value, list) or not all(
-        isinstance(item, str) and item in organization.relation_ids
-        for item in value
+        isinstance(item, str) and item in declared for item in value
     ):
-        raise ValueError(f"{where} must list declared relation IDs.")
+        raise ValueError(f"{where} must list declared {kind} IDs.")
     if len(set(value)) != len(value):
-        raise ValueError(f"{where} contains duplicate relation IDs.")
+        raise ValueError(f"{where} contains duplicate {kind} IDs.")
     return tuple(value)
 
 
@@ -1195,6 +1200,7 @@ def _parse_intent(
             "include_related_evidence",
             "related_evidence",
             "related_lookup",
+            "target_roles",
             "grouped",
             "prefer_source_code",
             "max_tokens",
@@ -1222,20 +1228,23 @@ def _parse_intent(
         _validate_tool_policies(
             registered_tools()[tool.name], tool.settings, organization,
         )
-    relation_fields = ("related_evidence", "related_lookup")
+    source_fields = {
+        "related_evidence": ("relation", organization.relation_ids),
+        "related_lookup": ("relation", organization.relation_ids),
+        "target_roles": ("role", organization.roles),
+    }
     if tool is not None and any(
-        key in retrieval for key in (*relation_fields, "grouped")
+        key in retrieval for key in (*source_fields, "grouped")
     ):
         raise ValueError(
-            f"Intent {where!r} relation policies belong to ordinary "
+            f"Intent {where!r} role and relation policies belong to ordinary "
             "intents; tool-backed intents use tool-owned policies."
         )
-    related_evidence, related_lookup = (
-        _relation_policy(
-            f"{retrieval_where}.{key}", retrieval.get(key, []), organization,
-        )
-        for key in relation_fields
-    )
+    source_policies = {
+        key: _source_policy(
+            f"{retrieval_where}.{key}", retrieval.get(key, []), *known)
+        for key, known in source_fields.items()
+    }
     thinking = data.get("thinking")
     if thinking is not None and type(thinking) is not bool:
         raise ValueError(
@@ -1341,8 +1350,7 @@ def _parse_intent(
         coverage=coverage,
         memory_indexing=memory_indexing,
         memory_read=memory_read,
-        related_evidence=related_evidence,
-        related_lookup=related_lookup,
+        **source_policies,
         grouped=grouped,
         conditional_prompts=parse_conditional_prompts(
             data.get("conditional_prompts", {}), where,

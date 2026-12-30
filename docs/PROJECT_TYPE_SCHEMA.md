@@ -383,6 +383,7 @@ guidance; this field does not reach their prompts.
 | `include_related_evidence` | Boolean, false by default; related earlier conversation evidence. |
 | `related_evidence` | Ordinary intent only: array of unique declared relation IDs for linked original evidence; default empty. |
 | `related_lookup` | Ordinary intent only: array of unique declared relation IDs for linked lookup material; default empty. |
+| `target_roles` | Ordinary intent only: array of unique declared role IDs. The intent reads only files with one of them; default empty, for files of every role. |
 | `prefer_source_code` | Boolean, false by default. |
 | `max_tokens` | Integer 1000–200000; document-reading budget defaults to packaged `PROJECT_TYPES.DOCUMENT_MAX_TOKENS` (currently 30000). |
 | `max_sources` | Integer 1–50; omitted defaults to 3 in source-first search. |
@@ -406,9 +407,9 @@ evidence, and `none` requests no ordinary evidence. See the
 
 The two relation policies are independent of `include_related_evidence` and
 comparison semantics. Both arrays must refer to the enclosing type's
-relation vocabulary; unknown IDs, duplicates and non-array values are errors.
-Tool-backed intents must omit both fields, even if empty; their policies are
-tool-owned. `reference_check` and `suggest_reference` declare role and
+relation vocabulary, and `target_roles` to its roles; unknown IDs, duplicates
+and non-array values are errors. Tool-backed intents must omit these three
+fields, even if empty; their policies are tool-owned. `reference_check` and `suggest_reference` declare role and
 relation settings in their `tool` objects, and `find_fact` its relations.
 The registered tool validates
 identifier syntax and its optional policy callback is validated against
@@ -425,12 +426,16 @@ one-hop evidence and lookup members before ranking. For example, a restricted
 manuscript search with `related_evidence: ["supplement_to"]` can rank its
 selected supplement, but `related_lookup: ["bibliography_for"]` does not
 make bibliography text scientific support. A physical lookup view may use
-lookup members instead. `project_behavior.json` may override these ordinary
-intent arrays
+lookup members instead. `target_roles` holds for every way in which an
+ordinary intent reads: a search, a whole document and the passages of earlier
+answers. A file that the question names, but whose role is another one, is not
+read, and the answer says so. A file that is linked to a readable one by a
+relation above comes with it, whatever its own role is.
+`project_behavior.json` may override these ordinary intent arrays
 but cannot edit the vocabulary. The core source-view resolver validates a
-`SourcePolicy` using these relation IDs against the project's **accepted**
-vocabulary; an installed type update does not silently import new relation
-semantics. Unknown IDs require explicit adoption or revised policy. See
+`SourcePolicy` using these role and relation IDs against the project's
+**accepted** vocabulary; an installed type update does not silently import new
+roles or relation semantics. Unknown IDs require explicit adoption or revised policy. See
 [source views](retrieval_pipeline.md#source-views-and-operation-snapshots).
 
 ### Tool object

@@ -1094,7 +1094,8 @@ supplied view against the current accepted manifest and loaded physical
 generation before scoring. A stale or altered view raises
 `SourceViewConflict`; an explicitly empty restriction returns empty coverage
 without a query embedding. Ordinary search resolves the question's recognized
-operands and uses its intent's `related_evidence` and `related_lookup` arrays.
+operands and uses its intent's `target_roles`, `related_evidence` and
+`related_lookup` arrays.
 Explicit physical lookup may include dependent or bibliography files. A
 recognized removed operand or an ineligible explicit documentary operand
 fails rather than widening the scope. How a question names its operands:

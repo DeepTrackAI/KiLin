@@ -23,7 +23,7 @@ When defining source organization, use the declared vocabulary and closed
 set of detector names from the
 [project-type schema](PROJECT_TYPE_SCHEMA.md#source-organization-declarations).
 Do not name a Python function as a discovery detector. Keep ordinary-intent
-relation policies separate from tool-owned settings; ordinary answering
+role and relation policies separate from tool-owned settings; ordinary answering
 applies them when resolving the active view, and deterministic discovery
 operates under the accepted manifest. The [source-view contracts](PLUGIN_API.md#source-view-services)
 resolve accepted roles and relationships for host-provided snapshots.

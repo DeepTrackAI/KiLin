@@ -976,6 +976,42 @@ class TestLiveSourceScope(unittest.TestCase):
         )
         self.assertEqual(set(view.evidence), {self.a, self.si})
 
+    def test_ordinary_answer_reads_only_files_with_its_roles(self):
+        """Exclude other files from a search, a reading and earlier passages.
+
+        What is linked to a file with the right role still comes with it.
+
+        """
+
+        intent = replace(_intent(), related_evidence=("supplement_to",))
+
+        def ordinary(question: str, *roles: str):
+            return self.session._ordinary_source_view(
+                ToolRequest(question, "memory"),
+                replace(intent, target_roles=roles), route_scope=True)
+
+        view = ordinary("How strong is the response?", "primary")
+        self.assertEqual(view.operation.scope.mode, "project")
+        self.assertEqual(set(view.evidence), {self.a, self.empty, self.si})
+        self.assertEqual(
+            {item.path for item in self.retrieve(view, count=4).passages},
+            {self.a, self.si})
+        view = ordinary("Explain manuscript.md.", "primary")
+        self.assertEqual(view.operation.scope.paths, (self.a,))
+        # "It" is the only file that can be read.
+        view = ordinary("How long is it?", "reference")
+        self.assertEqual(view.operation.scope.paths, (self.b,))
+        for question in ("Explain unrelated.md.", "Explain supplement.md.",
+                         "Compare manuscript.md with unrelated.md."):
+            with self.subTest(question=question), self.assertRaisesRegex(
+                    SourceViewConflict, "is not eligible"):
+                ordinary(question, "primary")
+        view = ordinary("Explain supplement.md.", "primary", "supplementary")
+        self.assertEqual(view.lookup, (self.si,))
+        view = ordinary("How strong is the response?")
+        self.assertEqual(set(view.evidence),
+                         {self.a, self.b, self.empty, self.si})
+
     def test_explicit_lookup_operand_precedes_earlier_paper(self):
         view = self.session._ordinary_source_view(
             ToolRequest("Find refs.bib entries about this paper", "memory",

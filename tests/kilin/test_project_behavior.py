@@ -324,8 +324,8 @@ class TestProjectBehavior(ProjectBehaviorFixture):
             )
         self.assertFalse((self.first / PROJECT_BEHAVIOR_FILE).exists())
 
-    def test_relation_policy_overrides_are_independent_and_validated(self):
-        """Save ordinary relation policies without changing the vocabulary."""
+    def test_source_policy_overrides_are_independent_and_validated(self):
+        """Save roles and relations without changing the vocabulary."""
 
         original = project_type("literature")
         manifest = self.first / kilin.SOURCE_MANIFEST_FILE
@@ -336,8 +336,10 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         item = next(x for x in payload["intents"]
                     if x["id"] == "question_answering")
         values = deepcopy(item["values"])
+        self.assertEqual(values["retrieval"]["target_roles"], [])
         values["retrieval"]["related_evidence"] = ["attached_to"]
         values["retrieval"]["related_lookup"] = []
+        values["retrieval"]["target_roles"] = ["paper"]
         saved = save_project_behavior(
             self.first, "intent", values, intent_id="question_answering",
             expected_revision=payload["revision"],
@@ -346,6 +348,7 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         intent = config.intents["question_answering"]
         self.assertEqual(intent.related_evidence, ("attached_to",))
         self.assertEqual(intent.related_lookup, ())
+        self.assertEqual(intent.target_roles, ("paper",))
         self.assertEqual(intent.include_related_evidence,
                          original.intents["question_answering"]
                          .include_related_evidence)
@@ -356,12 +359,15 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         self.assertEqual(other.read_bytes(), other_accepted)
         path = self.first / PROJECT_BEHAVIOR_FILE
         before = path.read_bytes()
-        values["retrieval"]["related_lookup"] = ["unknown"]
-        with self.assertRaisesRegex(ValueError, "related_lookup"):
-            save_project_behavior(
-                self.first, "intent", values, intent_id="question_answering",
-                expected_revision=saved["revision"],
-            )
+        for key in ("related_lookup", "target_roles"):
+            changed = deepcopy(values)
+            changed["retrieval"][key] = ["unknown"]
+            with self.assertRaisesRegex(ValueError, key):
+                save_project_behavior(
+                    self.first, "intent", changed,
+                    intent_id="question_answering",
+                    expected_revision=saved["revision"],
+                )
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(manifest.read_bytes(), accepted)
         save_project_behavior(
@@ -402,12 +408,15 @@ class TestProjectBehavior(ProjectBehaviorFixture):
         item = next(x for x in payload["intents"]
                     if x["id"] == "reference_check")
         values = deepcopy(item["values"])
-        self.assertNotIn("related_evidence", values["retrieval"])
-        values["retrieval"]["related_evidence"] = []
-        with self.assertRaisesRegex(ValueError, "tool-backed"):
-            save_project_behavior(
-                self.first, "intent", values, intent_id="reference_check",
-            )
+        for key in ("related_evidence", "target_roles"):
+            self.assertNotIn(key, values["retrieval"])
+            changed = deepcopy(values)
+            changed["retrieval"][key] = []
+            with self.assertRaisesRegex(ValueError, "tool-backed"):
+                save_project_behavior(
+                    self.first, "intent", changed,
+                    intent_id="reference_check",
+                )
         global_values = deepcopy(payload["global"]["values"])
         global_values["source_organization"] = {}
         with self.assertRaisesRegex(ValueError, "project-wide"):
