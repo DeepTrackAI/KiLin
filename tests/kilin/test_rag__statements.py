@@ -225,13 +225,15 @@ class TestStatementsInSession(unittest.TestCase):
         self.assertEqual(turn.answer, "Noted: all papers are printed.")
         self.assertNotIn("passage above", self._prompts(session)[1])
 
-    def test_type_without_a_search(self) -> None:
+    def test_answer_goes_on_where_no_document_is_used(self) -> None:
+        """Answer in creative brainstorming, instead of a mere note."""
+
         session = self._open("creative_brainstorming")
-        with patch.object(session, "_retrieve") as search:
-            turn = self._tell(session, TOLD, "Noted: at 7:10.")
-        search.assert_not_called()
-        self.assertEqual(turn.parameters["intent"], "statement")
-        self.assertNotIn(TIMETABLE, self._prompts(session)[1])
+        with patch.object(rag, "summarize_answer", return_value=None):
+            turn = self._tell(session, TOLD, "Then let us sing at sunrise.")
+        self.assertEqual(turn.answer, "Then let us sing at sunrise.")
+        self.assertEqual(turn.parameters["intent"], kilin.project_type(
+            "creative_brainstorming").default_intent)
 
     def test_everything_else_is_answered_as_before(self) -> None:
         session = self._open()

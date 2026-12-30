@@ -332,8 +332,8 @@ So `route_question()` asks a model first what the message is: does it tell a
 fact, a decision or a change of plan, does it want something, is it a text to
 work on, or small talk? This is the same model as for the second opinion, asked
 in the same way. If the message only tells something, the router is not asked,
-and the message gets the intent `statement` of `kilin/statements.py`, in every
-project type.
+and the message gets the intent `statement` of `kilin/statements.py`, which no
+project type has.
 
 - **The note** has one to three sentences: what holds now; what a file says, if
   this no longer fits, with its citation; and a question, only if a file no
@@ -343,13 +343,13 @@ project type.
 - **Not judged** are messages with a question mark or more than 400 characters,
   what a shortcut or a cue recognizes, and what changes the last answer ("Make
   it shorter."). A message that also asks to remember something is not judged
-  either. If the reply is unclear or the call fails, the router decides, as
+  either, and no message in a project type whose default intent answers without
+  documents, such as creative brainstorming: its answer takes up what the user
+  tells. If the reply is unclear or the call fails, the router decides, as
   without this step.
 - **Passages:** the whole project is searched with the words of the message, and
   at most five passages are read. KíLín does not ask which document is meant.
-  Only the passages that the note cites are saved with it. A project type whose
-  default intent answers without documents, such as creative brainstorming, gets
-  none.
+  Only the passages that the note cites are saved with it.
 - **Citations** behind what the user said are removed, by the rules for
   [what the user has settled](about_the_chat.md#in-later-answers). This holds for
   the first sentence of the note. The others tell what a file says instead.

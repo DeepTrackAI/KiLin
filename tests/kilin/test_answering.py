@@ -1055,7 +1055,7 @@ class TestStatements(unittest.TestCase):
 
     def test_statement_needs_no_router(self) -> None:
         for kind in ("literature", "code", "writing", "reviewing",
-                     "creative_brainstorming", "grounded_brainstorming"):
+                     "grounded_brainstorming"):
             for reply in ("1", "1.", "Reply 1", "1: the user tells a fact"):
                 with self.subTest(kind=kind, reply=reply):
                     decision, router, judge = self._decide(
@@ -1111,6 +1111,8 @@ class TestStatements(unittest.TestCase):
             ("a" * longest, "literature", True),
             ("a" * (longest + 1), "literature", False),
             ("The night train is late.", "literature", True),
+            # The answer would use no document, and takes up what is told.
+            ("The night train is late.", "creative_brainstorming", False),
             # Without a shortcut of the project type, a model decides.
             ("Thanks a lot!", "writing", True),
         ):
@@ -1118,6 +1120,24 @@ class TestStatements(unittest.TestCase):
                 decision, _, judge = self._decide(message, kind=kind)
                 self.assertEqual(len(judge.observations), int(asked))
                 self.assertEqual(decision.intent == "statement", asked)
+
+    def test_default_intent_that_uses_documents(self) -> None:
+        """Ask also if it reads a whole one, or leaves it to a tool."""
+
+        project = project_type("literature")
+        for name, mode, asked in (
+            ("question_answering", "document", 1),
+            ("question_answering", "none", 0),
+            ("fact_finding", "none", 1),
+        ):
+            with self.subTest(name=name, mode=mode):
+                judge = _FakeChat(response="1")
+                self.assertEqual(answering._only_tells(judge, replace(
+                    project, default_intent=name, intents={
+                        **project.intents, name: replace(
+                            project.intents[name], retrieval_mode=mode)},
+                ), "We take the night train."), bool(asked))
+                self.assertEqual(len(judge.observations), asked)
 
     def test_only_if_the_caller_and_a_model_allow_it(self) -> None:
         for options in ({"statements": False}, {"judge": None}):

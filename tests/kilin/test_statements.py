@@ -9,7 +9,6 @@ import unittest
 
 import kilin
 from kilin._instructions import CONDITIONAL_PROMPTS, InstructionContext
-from kilin.project_type import RETRIEVAL_MODE_NONE, RETRIEVAL_MODE_SEARCH
 from kilin.statements import STATEMENT, intent_of, note_prompt
 
 TOLD = "The ferry leaves at 7:10 now, not at 7:40."
@@ -17,42 +16,20 @@ TOLD = "The ferry leaves at 7:10 now, not at 7:40."
 
 class TestStatementIntent(unittest.TestCase):
 
-    def test_every_project_type_has_it(self) -> None:
-        for type_id, mode in (
-            ("code", RETRIEVAL_MODE_SEARCH),
-            ("creative_brainstorming", RETRIEVAL_MODE_NONE),
-            ("grounded_brainstorming", RETRIEVAL_MODE_SEARCH),
-            ("literature", RETRIEVAL_MODE_SEARCH),
-            ("reviewing", RETRIEVAL_MODE_SEARCH),
-            ("writing", RETRIEVAL_MODE_SEARCH),
-        ):
+    def test_no_project_type_has_it(self) -> None:
+        for type_id in ("code", "creative_brainstorming",
+                        "grounded_brainstorming", "literature", "reviewing",
+                        "writing"):
             with self.subTest(type_id=type_id):
                 project = kilin.project_type(type_id)
                 self.assertNotIn("statement", project.intents)
-                self.assertEqual(
-                    intent_of(project, "statement"),
-                    replace(STATEMENT, retrieval_mode=mode))
-                self.assertFalse(STATEMENT.memory_read)
+                self.assertIs(intent_of(project, "statement"), STATEMENT)
                 default = project.default_intent
                 self.assertIs(
                     intent_of(project, default), project.intents[default])
-                for unknown in ("no_such_intent", "", None, 1):
+                for unknown in ("no_such_intent", "", None, 1, ["statement"]):
                     self.assertIsNone(intent_of(project, unknown))
-
-    def test_search_if_the_default_intent_uses_documents(self) -> None:
-        """Search also if it reads a whole one, or leaves it to a tool."""
-
-        project = kilin.project_type("literature")
-        for name, change in (
-            ("question_answering", {"retrieval_mode": "document"}),
-            ("fact_finding", {}),
-        ):
-            with self.subTest(name=name):
-                default = replace(project.intents[name], **change)
-                changed = replace(
-                    project, default_intent=name,
-                    intents={**project.intents, name: default})
-                self.assertIs(intent_of(changed, "statement"), STATEMENT)
+        self.assertFalse(STATEMENT.memory_read)
 
     def test_own_intent_of_a_project_type_counts(self) -> None:
         project = kilin.project_type("literature")

@@ -1789,13 +1789,18 @@ def _only_tells(judge: _Chat, project: ProjectType, message: str) -> bool:
     -------
     bool
         True for "We take the night train." False for a request, a text to
-        work on and small talk, if in doubt, and, without asking the model,
-        for a message with a question mark and for a long one.
+        work on and small talk, and if in doubt. Without asking the model,
+        False for a message with a question mark, for a long one, and in a
+        project type whose default intent uses no documents, such as
+        creative brainstorming: its answer takes up what the user tells.
 
     """
 
+    default = project.intents[project.default_intent]
     if (_QUESTION_MARK.search(message)
-            or len(message) > _STATEMENT_MAX_CHARACTERS):
+            or len(message) > _STATEMENT_MAX_CHARACTERS
+            or default.tool is None
+            and default.retrieval_mode == RETRIEVAL_MODE_NONE):
         return False
     prompt = f"""The user works in this kind of project: {project.description}
 

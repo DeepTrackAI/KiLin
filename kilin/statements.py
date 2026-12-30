@@ -2,10 +2,9 @@
 
 "The first ferry leaves at 7:10 now." asks for nothing. Read as a question, it
 gets an answer such as "The documents do not mention this time." So such a
-message has an intent of its own, for all project types. KíLín looks for a few
-passages about it, and the answering model writes a note: what holds now, what
-in the files no longer fits, and a question only if something has to be
-decided.
+message has an intent of its own. KíLín looks for a few passages about it, and
+the answering model writes a note: what holds now, what in the files no longer
+fits, and a question only if something has to be decided.
 
 Key Features
 ------------
@@ -41,13 +40,12 @@ Examples
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from typing import Final
 
 from kilin._instructions import CONDITIONAL_PROMPTS
 from kilin.project_type import (
-    HISTORY_POLICY_RECENT, RETRIEVAL_MODE_NONE, RETRIEVAL_MODE_SEARCH,
-    RETRIEVAL_STRATEGY_HYBRID, Intent, ProjectType,
+    HISTORY_POLICY_RECENT, RETRIEVAL_MODE_SEARCH, RETRIEVAL_STRATEGY_HYBRID,
+    Intent, ProjectType,
 )
 
 __all__ = ["STATEMENT", "intent_of", "note_prompt"]
@@ -116,20 +114,15 @@ def intent_of(project: ProjectType, intent_id: object) -> Intent | None:
     Returns
     -------
     Intent | None
-        The intent. The one for statements does not search if the default
-        intent of the project type answers without documents. None for any
-        other identifier that the project type does not have.
+        The intent. None for an identifier that the project type does not
+        have, except that of ``STATEMENT``.
 
     """
 
     own = project.intents.get(intent_id) if isinstance(
         intent_id, str) else None
-    if own is not None or intent_id != STATEMENT.intent_id:
-        return own
-    default = project.intents[project.default_intent]
-    if default.tool is None and default.retrieval_mode == RETRIEVAL_MODE_NONE:
-        return replace(STATEMENT, retrieval_mode=RETRIEVAL_MODE_NONE)
-    return STATEMENT
+    return STATEMENT if (
+        own is None and intent_id == STATEMENT.intent_id) else own
 
 
 def note_prompt(
