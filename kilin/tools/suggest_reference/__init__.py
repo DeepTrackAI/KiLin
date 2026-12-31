@@ -84,6 +84,6 @@ PLUGIN = Tool(
     run=run,
     second_opinion=True,
     source_policies=source_policies,
-    version="0.3.0",
+    version="0.3.1",
     api_version=1,
 )

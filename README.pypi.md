@@ -49,12 +49,11 @@ while citations retain their original physical source locations.
 Backward compatibility of public interfaces and saved project
 formats is not guaranteed before the stable release.
 
-**Upgrading from beta 3:** Copy your projects and plugins first, because
-beta 3 cannot read chats that this version has continued. Your settings and
-your own project types stay valid. A project reads its files again and renews
-its index when it is opened for the first time. See
-[Upgrading, and known problems](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/upgrading.md), also for beta 2 and for
-[what does not work yet](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/upgrading.md#known-problems-in-010b4).
+**Upgrading from beta 4:** Copy your projects and plugins first. Your settings,
+chats and your own project types stay valid. A project reads its PDFs again when
+it is opened for the first time. See
+[Upgrading, and known problems](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/upgrading.md), also for beta 3 and beta 2,
+and for [what does not work yet](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/upgrading.md#known-problems-in-010b5).
 
 <p align="center">
   <a href="https://play.ki.se/media/t/0_vkyrp51c">

@@ -16,7 +16,70 @@ different afterwards, and what does not work yet.
 your chats and got an answer.** Before the first stable version, KíLín does not
 promise that an older version can read what a newer one has saved.
 
+## Upgrading from beta 4
+
+Nothing has to be changed by hand. Settings, project types and tools of your own
+stay valid, and your chats open as before.
+
+### What is read again
+
+KíLín reads your PDFs again, because it reads them better now: letters that a font
+joins, such as the "fi" in "significant"; text that is printed sideways; and what
+a publisher prints around a paper. Then it embeds their passages again, in projects
+of every type. This happens once, when you open a project, and without a download.
+
+### What is different
+
+- **Questions get answers instead of lists.** Before KíLín lists places, files or
+  sentences, a model looks once more whether you have asked for a list. See
+  [A second opinion on reports](answering_pipeline.md#a-second-opinion-on-reports).
+- **Follow-up questions** such as "What are its limitations?" are no longer refused
+  if no question before has named a file. The document that the last answer cites
+  comes first.
+- **If you only tell KíLín something,** it takes note of it: "Noted: “The roof was
+  painted last week.”" If a file says something else, this follows in one sentence.
+  Only "From now on, …" or **Remember this** makes KíLín follow it in later
+  answers. See [What the user only tells](answering_pipeline.md#what-the-user-only-tells).
+- **A file that you ask for is read,** also when KíLín writes a text for you: "Draft
+  a paragraph from facts.md". If it is not clear whether you need the file, KíLín
+  asks: "Should I read play.md for this?". See
+  [A file that the message asks for](answering_pipeline.md#a-file-that-the-message-asks-for).
+- **In Literature projects, a document can be named by its kind.** "Does the letter
+  agree with smith2020.pdf?" reads both, and "Compare the two studies" only the two
+  studies. See [Documents named by their kind](retrieval_pipeline.md#documents-named-by-their-kind).
+- **Lists of places find more:** words with "fi", "fl" or "ff" in every PDF, and
+  "Alzheimer's" also where a paper prints another apostrophe.
+- **"The file does not state it"** is said only if every passage of the file was
+  read. Otherwise the answer says that it was not found in the passages read.
+- **An answer that begins to repeat itself** ends there. What came before stays, with
+  a line that says so. Before, you got only a notice.
+
+### Reviewing projects
+
+Files have two new roles. `under_review` takes the place of `primary`.
+`reviewer_comments` is for what you have written about the manuscript: when you ask
+KíLín to improve your comments, it reads only files with this role, and tells you if
+you name another file. New projects have both. A project from beta 4 works as
+before and keeps its roles until you take over the new ones:
+
+1. Open **Organize sources** in Workspace, then "Accepted organization settings",
+   and choose "Adopt currently installed project-type declarations".
+2. Only if a file has the role `primary`: open "Advanced settings", and write
+   `{"primary": "under_review"}` in the field "Explicit role mappings".
+3. Choose **Preview / reconcile**, then **Apply preview**.
+4. Give the files with your comments the role `reviewer_comments`.
+
+### Tools of your own
+
+KíLín now also stops a model that repeats itself when a tool has asked it. If the
+right replies to your tool repeat themselves, such as one label for each of forty
+places, declare `repetitive_replies=True`. A tool that lists or counts can declare
+`second_opinion=True`. Both are optional; see
+[Descriptor and settings](PLUGIN_API.md#descriptor-and-settings).
+
 ## Upgrading from beta 3
+
+Read also what holds for beta 4, above.
 
 Nothing has to be changed by hand. Settings, project types and tools of your own
 stay valid: the generation of the
@@ -24,7 +87,7 @@ stay valid: the generation of the
 [tool API](PLUGIN_API.md) still 1.
 
 **There is no way back without your copy.** Beta 3 refuses every chat that was
-begun or continued in 0.1.0b4, and does not open a project that has no other
+begun or continued in a later version, and does not open a project that has no other
 chats.
 
 ### The first time you open a project
@@ -83,7 +146,7 @@ from its first saved answer on; see
 
 ## Upgrading from beta 2
 
-Do the steps below first, then read what holds for beta 3.
+Do the steps below first, then read what holds for beta 3 and beta 4.
 
 1. **Project types of your own:** compare them with
    [generation 2 of the schema](PROJECT_TYPE_SCHEMA.md) before you change the
@@ -99,20 +162,16 @@ Do the steps below first, then read what holds for beta 3.
 KíLín names a project type that it cannot use, and changes nothing in it. The
 Python tool API is still generation 1.
 
-## Known problems in 0.1.0b4
+## Known problems in 0.1.0b5
 
-- **Questions with "it" that name no file** are often refused with "No
-  unambiguous earlier document was found. Please name the document(s) to use.":
-  "How long does it take to …?", or "What are its limitations?" after a question
-  that named no file. In Literature and Writing projects this can be the first
-  question of a chat. Name the file, or ask without "it".
-- **Some questions about the content of documents** get a list of places or files
-  instead of an answer.
-- **"Draft a paragraph from facts.md"** in a Writing project can be written
-  without reading the file. Check its numbers.
-- **Lists of mentions** leave words out in many PDFs, and can say "0 mentions"
-  although the word is there: words with "fi", "fl" or "ff" ("significant",
-  "fluorescence"), and words with an apostrophe ("Alzheimer's disease").
+- **"What are its limitations?"** can mix several documents, if the question before
+  named no file. Name the file.
+- **Some questions about the content of documents** still get a list of places or
+  files instead of an answer, mostly with the smaller models. Send the question
+  again, and choose **Try another way**.
+- **A file that is not in the project** is not always noticed: a name with a typing
+  error, or a kind of file that KíLín does not read, such as `table.csv`. The answer
+  then comes from the other files, or from what the model knows.
 - **A report about a plan or a very short text** can state results that the file
   does not have.
 - **The writing check** can call an acronym undefined although the file defines
