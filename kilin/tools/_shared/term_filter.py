@@ -76,6 +76,7 @@ from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.terms import (
+    comparable,
     term_pattern,
     terms_prompt,
     validated_terms,
@@ -195,16 +196,16 @@ def content_terms(
 
     """
 
-    text = " ".join(question.split()).casefold()
+    text = comparable(question)
     for name in sorted(names, key=len, reverse=True):
-        text = text.replace(" ".join(name.split()).casefold(), "\n")
+        text = text.replace(comparable(name), "\n")
     phrase = (_WORDS.DOCUMENT_WORDS | _WORDS.LINKED_FILE_WORDS
               | _WORDS.LINKED_CONTENT_WORDS)
     kept = []
     for term in terms:
         words = set(re.findall(r"\w+", term.casefold()))
         linked_file = words <= phrase and words & _WORDS.LINKED_FILE_WORDS
-        if term.casefold() in text and not linked_file:
+        if comparable(term) in text and not linked_file:
             kept.append(term)
     return tuple(kept)
 

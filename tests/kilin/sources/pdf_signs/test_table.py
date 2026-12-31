@@ -31,6 +31,11 @@ _SEEN = re.compile(
     r"|ISO 32000-1, annex D\.\d"
     r"|the metrics of .+|glyphtounicode\.tex, .+"
 )
+# Unicode has these as one character each, because fonts draw them so.
+_JOINED_LETTERS = {
+    chr(code): unicodedata.normalize("NFKC", chr(code))
+    for code in range(0xFB00, 0xFB07)
+}
 # These signs exist twice in Unicode: as a letter or a bracket of a language,
 # which nothing here means, and as the sign that Adobe's list has.
 _TWINS = {
@@ -82,11 +87,20 @@ class TestTable(unittest.TestCase):
         signs += table.CHARACTERS.items()
         for where, sign in signs:
             with self.subTest(where=where, sign=sign):
+                if where in _JOINED_LETTERS:
+                    self.assertEqual(sign, _JOINED_LETTERS[where])
+                    continue
                 self.assertLessEqual(len(sign), 1)
                 self.assertNotIn(sign, _TWINS, f"write {_TWINS.get(sign)!r}")
                 if sign:
                     # No control characters, and none for private use.
                     self.assertNotIn(unicodedata.category(sign)[0], "C")
+
+    def test_letters_that_a_font_joins_are_letters(self) -> None:
+        """Write "ﬁ" as "fi", so that a word is found."""
+
+        self.assertEqual("".join(_JOINED_LETTERS.values()), "fffiflffifflstst")
+        self.assertLessEqual(_JOINED_LETTERS.items(), table.CHARACTERS.items())
 
     def test_layout_has_a_sign_for_each_number(self) -> None:
         layouts = {font.layout for font in table.FONTS}

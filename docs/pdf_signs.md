@@ -8,9 +8,10 @@ them, and you can [add a sign](#add-a-sign).
 
 ## If a sign is wrong or missing
 
-You notice it when an answer or a passage from a paper has another sign than the
-page of the paper, or "□" in front of a number, where KíLín knows that a sign is
-missing.
+| What you notice | What helps |
+| --- | --- |
+| An answer or a passage from a paper has another sign than the page of the paper, or "□" in front of a number, where KíLín knows that a sign is missing | [Add the sign](#add-a-sign) to the table for PDFs |
+| A search says "0 mentions", although the page has the word: with "’" where you typed "'", or with another dash | [Add the pair](#signs-that-people-type-in-another-way) to the table of typed signs |
 
 Please [tell us](https://github.com/DeepTrackAI/KiLin/issues) the DOI of the
 paper, the page, what KíLín shows and what the page shows. The next version then
@@ -44,6 +45,7 @@ font AdvPi1, name "five"         ───►   FONTS: "5" is "<" in this font
 font AdvP4C4E74, name "C21"      ───►   FONTS: number 21 of this font is "≥"
 any font, name "H11002"          ───►   NAMES: this name is "−"
 any font, name "minus"           ───►   Adobe's list of names, as in every program
+any font, text "ﬁ"               ───►   CHARACTERS: this one sign is "fi"
 any font, text "−"               ───►   the PDF is right
 nothing that anybody knows       ───►   "□" in front of a number, or no text
 ```
@@ -61,7 +63,7 @@ a line in one of the first two parts:
 | `NAMES` | `H11002` is "−". | The name means the same in every font. |
 | `SIZES` | `bigg` at the end of a name tells a size. | Names have another such ending. |
 | `WRONG_TEXTS` | "ǫ" is not the text for `epsilon1`. | Programs give a wrong text for a right name. |
-| `CHARACTERS` | U+F8E9 is "©". | One character needs another one in every font. |
+| `CHARACTERS` | U+F8E9 is "©", and the one sign "ﬁ" is "fi". | One character needs another one in every font. |
 
 - Each entry names a paper and the page of its PDF where the signs can be seen, or
   a public description of the font. So everybody can check it, also years later.
@@ -69,6 +71,8 @@ a line in one of the first two parts:
   large bracket, a bar over a letter, a piece of an arrow.
 - A sign is written with the character that Adobe's list has for it. The micro sign,
   for example, is U+00B5 and not the Greek letter U+03BC, although both look alike.
+- Letters that a font draws as one sign, such as "fi" and "ff", are written as
+  letters. Otherwise a search for "significant" would not find the word.
 
 Word files have the same problem with one font only, "Symbol". Their reader,
 `sources_docx.py`, has its signs.
@@ -106,6 +110,35 @@ font. A missing sign can be noticed, but a wrong one looks right.
 Nothing else is needed. After a change of the table, projects read their PDFs again
 at the next update, once: a fingerprint of the table is part of the name of the
 reader in the index.
+
+## Signs that people type in another way
+
+A paper prints "Alzheimer’s disease", "Navier–Stokes" and "37 ◦C". People look for
+"Alzheimer's disease", "Navier-Stokes" and "37 °C", because these signs are on a
+keyboard. So there is a second table,
+[`typed_signs.py`](../kilin/sources/typed_signs.py), which tells what means the
+same. It is for all files, not only for PDFs. Passages and answers keep the sign
+that the file has; only the search for exact words, as in
+[`scan_and_list`](../kilin/tools/scan_and_list/README.md), uses the table.
+
+| Part | Example | How a search takes it |
+| --- | --- | --- |
+| `HYPHENS` | "well-known" | It can be missing, or be a space. At the end of a line, it can also divide a word: "signif-" and "icant". |
+| `DASHES` | "Navier–Stokes", "10–20", "IL−6" | Like a hyphen. With a space before it, a dash separates two thoughts, so then it only counts between numbers. |
+| `INVISIBLE` | The soft hyphen | It can stand anywhere in a word. |
+| `SAME_SIGNS` | "'" for "’" and "′" | The first sign is typed, the others are printed. |
+| `JOINED_LETTERS` | "fi" for the one sign "ﬁ" | In text that somebody copied from a PDF. |
+
+To add a sign:
+
+1. Put it behind the others in the line of the sign that people type, or write a
+   new line with both. The comment gives an example from a paper.
+2. Run `uv run --no-sync python -m pytest tests/kilin/sources/test_typed_signs.py`.
+   It tells if a sign stands there twice, or is an ordinary letter: with "x" for
+   "×", a search for the variable x would find every size.
+
+Nothing else is needed. The new sign counts from the next question on, and no file
+is read again.
 
 ## What KíLín cannot read yet
 

@@ -69,6 +69,21 @@ class TestSharedTerms(unittest.TestCase):
         self.assertEqual(validated_terms("not JSON", "MRI"), ())
         self.assertEqual(validated_terms('{"terms": "MRI"}', "MRI"), ())
 
+    def test_reply_can_have_other_signs_than_the_message(self) -> None:
+        """Accept "Alzheimer's" for "Alzheimer’s", as models write it.
+
+        """
+
+        text = "How often does the O’Hara paper say “Parkinson’s–like”?"
+        self.assertEqual(
+            validated_terms('{"terms": ["Parkinson\'s-like"]}', text),
+            ("Parkinson's-like",),
+        )
+        self.assertEqual(
+            validated_document('{"document": "the O\'Hara paper"}', text),
+            "the O'Hara paper",
+        )
+
     def test_document_phrases_are_user_grounded(self) -> None:
         """Validate model-produced document names against question text.
 
@@ -94,6 +109,92 @@ class TestSharedTerms(unittest.TestCase):
         self.assertIsNotNone(pattern.search("XYZ 2"))
         self.assertIsNone(pattern.search("prefixXYZ2suffix"))
         self.assertIsNone(term_pattern("MRI", True, True).search("mri"))
+
+    def _check(self, *cases: tuple[str, str, bool]) -> None:
+        """Look for a term, as people type it, in the text of a file."""
+
+        for term, text, found in cases:
+            with self.subTest(term=term, text=text):
+                match = term_pattern(term, False, True).search(text)
+                self.assertEqual(match is not None, found, match)
+
+    def test_term_is_found_with_the_signs_of_a_file(self) -> None:
+        self._check(
+            ("miller's wheel", "the miller’s wheel", True),
+            ("miller’s wheel", "the miller's wheel", True),
+            ("its", "it’s late", False),
+            ("it's", "its wheel", False),
+            ("mill-race", "the mill‑race", True),
+            ("Francis-Kaplan", "a Francis–Kaplan runner", True),
+            ("mill 5", "mill–5", True),
+            ("T2*", "a short T2∗", True),
+            ("T2*", "a short T2", False),
+            ("~4 kW", "about ∼4 kW", True),
+            ("9 °C", "at 9 ◦C", True),
+            ("ΔH", "a drop ∆H", True),
+            ("0.85", "an efficiency of 0·85", True),
+            ("0.85", "stages 0 and 85", False),
+            # Letters are never exchanged for a sign.
+            ("x", "a gate of 3 × 4 m", False),
+        )
+
+    def test_dash_with_a_space_before_it_separates(self) -> None:
+        self._check(
+            ("mill owner", "the mill – owner unknown", False),
+            ("mill owner", "the mill—owner unknown", False),
+            ("mill owner", "the mill–\nowner conflict", True),
+            ("mill 5", "one mill – 5 owners", False),
+            # Between two numbers it means "to".
+            ("5-10 m", "a head of 5 – 10 m", True),
+            ("5-10 m", "a head of 5 and 10 m", False),
+        )
+
+    def test_minus_belongs_to_a_number(self) -> None:
+        self._check(
+            ("-0.4", "a slope of −0.4", True),
+            ("−0.4", "a slope of -0.4", True),
+            ("-0.4", "a slope of ‑0.4", True),
+            ("-0.4", "a slope of 0.4", False),
+            ("r = -0.4", "with r = −0.4", True),
+            ("r = -0.4", "with r = 0.4", False),
+            ("-4", "stages 1–4", False),
+            ("0.4", "a slope of −0.4", True),
+            # Elsewhere a hyphen says as much as a space.
+            ("COVID-19", "COVID 19", True),
+        )
+
+    def test_word_is_found_across_the_end_of_a_line(self) -> None:
+        self._check(
+            ("waterwheel", "a water-\nwheel", True),
+            ("waterwheel", "a water-\n\n  wheel", True),
+            ("offset", "an of-\nfset wheel", True),
+            ("waterwheel", "a wa\u00ad\nter\u00adwheel", True),
+            ("waterwheel", "a water\nwheel", False),
+            ("waterwheel", "a water-wheel", False),
+            ("water-wheel", "a water-\nwheel", True),
+            ("wheel", "wheelhouse", False),
+            ("12", "gates 1-\n2", False),
+        )
+
+    def test_joined_letters_are_found_in_any_file(self) -> None:
+        """Find "efficient" in text that was copied from a PDF.
+
+        """
+
+        for text in ("eﬃcient", "eﬀicient", "efﬁcient", "ef-\nﬁcient"):
+            self._check(("efficient", text, True))
+        self._check(("deficient", "an eﬃcient wheel", False))
+        for term, found in (("fine", True), ("Fine", False), ("FINE", False)):
+            with self.subTest(term=term):
+                pattern = term_pattern(term, True, True)
+                self.assertEqual(bool(pattern.search("a ﬁne wheel")), found)
+        self._check(("FINE", "a ﬁne wheel", True))
+
+    def test_sign_alone_can_be_a_term(self) -> None:
+        self._check(
+            ("-", "in 1–4", True), ("-", "in 14", False),
+            ("–", "in 1-4", False), ("–", "in 1–4", True), ("_", "a b", False),
+        )
 
 
 if __name__ == "__main__":

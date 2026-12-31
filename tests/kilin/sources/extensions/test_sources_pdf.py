@@ -216,6 +216,14 @@ class TestPdfReading(unittest.TestCase):
         self.assertEqual(clean, "Valid 𝒿 and broken � text, □5.")
         self.assertNotIn("(cid:", clean)
 
+    def test_signs_without_a_font_are_looked_up(self) -> None:
+        """Read "ﬁ" as "fi" also if only the text of a page is known."""
+
+        text = "The \ufb01rst o\ufb03ce, \uf8e9"
+        self.assertEqual(
+            sources_pdf._clean_extracted_text(text), "The first office, ©",
+        )
+
     def test_repeated_blank_lines_are_normalized(self) -> None:
         """Trim trailing spaces and collapse excessive blank lines."""
 

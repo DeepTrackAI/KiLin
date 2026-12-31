@@ -9,8 +9,9 @@ are accepted only when they occur in the user's words.
 
 Only indexed text is scanned: files without searchable text (for example
 scanned PDFs) cannot be read, and the answer names them. Matching is literal
-apart from letter case, spacing, hyphens, and underscores, so "XYZ2" also
-finds "XYZ 2" and "xyz-2"; synonyms and other wordings are not found.
+apart from letter case, spacing, hyphens, underscores, and signs that a file
+prints in another way, so "XYZ2" also finds "XYZ 2" and "xyz-2"; synonyms and
+other wordings are not found.
 
 The terms come from ``kilin.tools._shared.terms`` and the mentions from
 ``kilin.tools._shared.mentions``, as for ``batch_classify``.
