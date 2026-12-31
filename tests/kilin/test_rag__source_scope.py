@@ -1240,6 +1240,19 @@ class TestLiveSourceScope(unittest.TestCase):
             turn.parameters["source_resolution"]["paths"], ["unrelated.md"])
         self.assertEqual(turn.evidence[0].path, self.b)
 
+    def test_they_are_the_documents_that_were_cited(self):
+        """Begin with both, and search the other files too."""
+        self.session.turns = [replace(
+            self.search_that_found(*self.texts),
+            answer="One was made [2], and one was not [1].")]
+        turn = self.ask("Do they agree?")
+        record = turn.parameters["source_resolution"]
+        self.assertEqual((record["status"], record["paths"], record["reason"]),
+                         ("preferred", ["manuscript.md", "unrelated.md"],
+                          "the files discussed in turn 1"))
+        self.assertEqual({item.path for item in turn.evidence[:2]},
+                         {self.a, self.b})
+
     def test_small_talk_changes_no_follow_up(self):
         small_talk = _intent("none", policy="none")
         for before, question, status, paths in (
