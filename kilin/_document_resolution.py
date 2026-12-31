@@ -617,9 +617,9 @@ def _needs_others(
     Returns
     -------
     bool
-        True for "Do our results agree with A?" and "Which papers support
-        A?", but not for "Which papers are cited in A?" and "Read A and list
-        the functions".
+        True for "Do our results agree with A?", "Which papers support A?"
+        and "Write a test in the style of A", but not for "Which papers are
+        cited in A?" and "Read A and list the functions".
 
     """
     sign = _USE.THE_DOCUMENT
@@ -628,6 +628,13 @@ def _needs_others(
     if set_back:
         text = _WORDS.SET_BACK.sub(sign, text)
     if single and _USE.BOTH.search(text):
+        return True
+    models, new = (
+        sum(match[0].count(sign) for match in words.finditer(text))
+        for words in (_USE.FORM, _USE.NEW))
+    if (models and models + new == text.count(sign)
+            and _USE.MAKES.search(text)):
+        # "Write a test in the style of A": what is tested is in others.
         return True
     steps = _USE.NEXT_STEP.split(text)
     named = next((n for n, step in enumerate(steps) if sign in step), 0)

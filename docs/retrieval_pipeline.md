@@ -426,6 +426,8 @@ to them, unless the answer is in other documents. The words for this are in
 | --- | --- |
 | "What does A say about our results?", "Which papers are cited in A?", "Read A and list the functions" | A |
 | "Do our results agree with A?", "Which papers support A?", "Find a source for the first sentence of A", "What does A report, and what did the original experiment show?" | The project, A first |
+| A is only a model for the form: "Write a test for the reader in the style of A", "Draft a report with the same headings as A" | The project, A first |
+| "Rewrite B in the style of A" | A and B |
 | "Which papers cite A?", "Where is A used?", "Write a README.md" | The project, A first if it is there |
 | "Summarize all papers except A", "Do not cite A" | The project; the question tells the model to leave A out |
 
