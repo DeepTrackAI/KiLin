@@ -78,6 +78,7 @@ from kilin.conversation_memory.persistence import (
 )
 from kilin.project_type import ProjectType
 from kilin.regeneration import replaced_turns
+from kilin.statements import intent_of
 
 __all__ = [
     "MemoryIndex",
@@ -405,7 +406,7 @@ def _eligible(
     ----------
     message: _SavedMessage
         Message to judge. Without an intent that the project defines, it is
-        not eligible.
+        not eligible, unless it only tells something.
     config: ProjectType
         Effective project content and intent settings.
     feedback: FeedbackSnapshot
@@ -420,7 +421,7 @@ def _eligible(
     """
 
     intent, role = message.intent, message.role
-    policy = config.intents.get(intent) if isinstance(intent, str) else None
+    policy = intent_of(config, intent)
     if policy is None or policy.memory_indexing == "never":
         return False, 0
     rating = feedback.get(message.turn_uuid, role)

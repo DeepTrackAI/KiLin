@@ -173,7 +173,8 @@ KíLín keeps such sentences, word for word, for the chat or the project.
   `kilin/to_remember.py` finds sentences with "remember", "from now on", "always" or
   "never" at their beginning, "in this chat" or "in this project" with a statement or a
   wish, "we decided", and wishes about all answers ("Keep every answer below 40
-  words."). A statement alone ("We use the 532 nm laser.") is not enough. Questions,
+  words."). A statement alone ("We use the 532 nm laser.") is not enough; it gets
+  [a short note](answering_pipeline.md#what-the-user-only-tells). Questions,
   requests, words in quotation marks and messages of more than 500 characters are left
   alone, and so is a message that an intent of the project type recognizes by a shortcut
   or cue.

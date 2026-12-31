@@ -40,9 +40,9 @@ The tool API is not a Python sandbox.
 
 ## Which way a message takes
 
-![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, and otherwise gets an intent, whose tool or the answering model writes the answer. Only the last two use models and documents.](figures/message-ways.svg)
+![A message is confirmed if it only asks to remember something, answered with quotes if it is about the chat itself, noted if it only tells something, and otherwise gets an intent, whose tool or the answering model writes the answer. The first two use neither models nor documents.](figures/message-ways.svg)
 
-*Figure: The first way that fits is taken. Only the last two use a model or the documents.*
+*Figure: The first way that fits is taken. The first two use neither a model nor the documents.*
 
 `ask()` looks at a message in this order:
 
@@ -53,7 +53,10 @@ The tool API is not a Python sandbox.
    decide about the laser?"). The answer quotes what the saved turns tell
    about it; see [Questions about the chat](about_the_chat.md#questions-about-the-chat). If
    they tell nothing, the question goes on.
-3. **Everything else gets an intent,** by a shortcut or cue of the project type
+3. **It only tells something** ("The first ferry leaves at 7:10 now."). A model
+   recognizes this, and the answering model writes a short note; see
+   [What the user only tells](#what-the-user-only-tells).
+4. **Everything else gets an intent,** by a shortcut or cue of the project type
    or by the router model; see
    [Intent routing and fallback](#intent-routing-and-fallback). If the intent
    has a tool, the tool writes the answer, with the model calls and documents
@@ -62,9 +65,9 @@ The tool API is not a Python sandbox.
 
 A message that asks to remember something and also asks a question goes on,
 and its sentence is remembered with the turn. A message that an intent of the
-project type recognizes by its wording goes straight to the third way, and so
-does a call with `from_documents=True`, `reuse_evidence=True` or a
-`retrieval_query`.
+project type recognizes by its wording goes straight to the fourth way, and so
+does a call with `reuse_evidence=True` or a `retrieval_query`. With
+`from_documents=True`, the first two ways are left out.
 
 ## One turn, in execution order
 
@@ -187,7 +190,8 @@ whether other conversations in the project contain saved answers. Tools
 with only `follows_up_when` remain available: for example, a line rewrite
 can operate directly on a named document without a previous writing check.
 An eligible configured shortcut pattern can match without an additional
-LLM call. Otherwise a router model produces a
+LLM call, and so can [a reply to a question of KíLín](#what-the-user-only-tells).
+Otherwise a router model produces a
 structured decision (`RouteDecision`) with intent, standalone/follow-up
 judgment and related prior-turn identifiers. Parsed IDs are checked against
 available history and additional reference or distinctive-term heuristics;
@@ -314,6 +318,59 @@ trial, with small and large models.
 
 For comparison: if a request for a report had to contain one of a long list of
 words, such as "mention", "every" or "files", 99 of the 156 would have kept it.
+
+### What the user only tells
+
+"The first ferry leaves at 7:10 now." asks for nothing. Read as a question, it
+got an answer such as "The documents do not mention this time.", or a report.
+So `route_question()` asks a model first what the message is: does it tell a
+fact, a decision or a change of plan, does it want something, is it a text to
+work on, or small talk? This is the same model as for the second opinion, asked
+in the same way. If the message only tells something, the router is not asked,
+and the message gets the intent `statement` of `kilin/statements.py`, in every
+project type.
+
+- **The note** has one to three sentences: what holds now; what a file says, if
+  this no longer fits, with its citation; and a question, only if something has
+  to be decided. The message is not added to
+  [what is remembered](about_the_chat.md#what-is-remembered); for this, the user
+  says so.
+- **Not judged** are messages with a question mark or more than 400 characters,
+  what a shortcut or a cue recognizes, and what changes the last answer ("Make
+  it shorter."). A message that also asks to remember something is not judged
+  either. If the reply is unclear or the call fails, the router decides, as
+  without this step.
+- **Passages:** the whole project is searched with the words of the message, and
+  at most five passages are read. KíLín does not ask which document is meant.
+  Only the passages that the note cites are saved with it. A project type whose
+  default intent answers without documents, such as creative brainstorming, gets
+  none.
+- **Citations** behind what the user said are removed, by the rules for
+  [what the user has settled](about_the_chat.md#in-later-answers).
+- **A later question** sees the note like any other turn. The note belongs to the
+  turn before it, so "What are its limits?" still means the document that was
+  discussed there.
+- **A reply** that only agrees or refuses ("OK", "Yes, please.", "No, thanks.")
+  belongs to the question at the end of the last answer, if there is one. It
+  keeps the intent of this answer, or gets the default one if a tool wrote it,
+  and no model is asked. After a note, the prompt repeats the question. "OK" after
+  any other answer stays small talk, and "Thanks!" always does.
+
+The question to the model was tried on invented messages without a question mark,
+in seven languages:
+
+| Model asked | Statements that it recognized | Requests that it took for one | Texts to work on that it took for one |
+| --- | --- | --- | --- |
+| Qwen3-1.7B | 34 of 54 | 0 of 118 | 5 of 5 |
+| Qwen3-4B | 89 of 103 | 26 of 266 | 2 of 15 |
+| Qwen3-8B | 48 of 54 | 3 of 118 | 0 of 5 |
+| Qwen3-14B | 49 of 54 | 1 of 118 | 0 of 5 |
+| Qwen3.8-27B | 52 of 54 | 4 of 118 | 0 of 5 |
+
+Because a small model takes some requests for statements, such as "Group the
+options by topic.", the model that writes the note is told to do what the
+message asks for after all. If it writes a note all the same, the user can send
+the message again and choose **Try another way**.
 
 ## History and follow-up semantics
 

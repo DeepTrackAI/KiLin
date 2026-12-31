@@ -4,6 +4,7 @@ Key Features
 ------------
 - Statements: "We use the 532 nm laser." asks for nothing.
 - Requests, and whether they bring the text to work on.
+- Replies to a question of KíLín: "Yes, please."
 - Questions about an earlier answer, and for the pages of what they ask for.
 
 Module Structure
@@ -25,8 +26,8 @@ import re
 from typing import Final
 
 __all__ = [
-    "ASKS_FOR_PAGES", "DEFINITE", "EARLIER_ANSWER", "OWN_TEXT", "REQUEST",
-    "TELLS", "TEXT_IN_HAND", "THIS",
+    "ASKS_FOR_PAGES", "DEFINITE", "EARLIER_ANSWER", "OWN_TEXT", "REPLY",
+    "REQUEST", "TELLS", "TEXT_IN_HAND", "THIS",
 ]
 
 # A sentence that only tells something: "We use the 532 nm laser.", "The laser
@@ -46,6 +47,21 @@ TELLS: Final[re.Pattern[str]] = re.compile(
     r"(?:(?!\b(?:that|which|who|whose|where|when|if)\b)[^,;:()])*?"
     r"\s(?:is|are|was|were|has|have|had|does|do|did|will|holds|applies"
     r"|means|comes|goes|takes|gives|contains|begins|belongs|lasts)\b)",
+    re.I,
+)
+# A whole message that only agrees or refuses: "OK", "Yes, please.", "No,
+# thanks.", "Great, do that!" Not "Thanks!" or "I see.", which are no replies
+# to a question.
+REPLY: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:ok|okay|yes|yep|yeah|yup|no|nope|sure|right|exactly|correct"
+    r"|agreed|fine(?:\s+(?:by|with)\s+me)?|good|great|cool|nice|perfect"
+    r"|awesome|absolutely|definitely|certainly|of\s+course|go\s+ahead"
+    r"|why\s+not|sounds\s+(?:good|fine|right)|i\s+agree"
+    r"|(?:(?:please|we|let['\u2019]?s)\s+)?do\s+(?:it|that|so)|please\s+do"
+    r"|(?:that|it)(?:['\u2019]s|\s+is)\s+(?:right|fine|good|ok|okay|correct)"
+    r"|(?:it|that)\s+is(?:\s+not)?|not\s+(?:now|yet|really|necessary))"
+    r"\b[\s,.!]*)++"
+    r"(?:please\b[\s,.!]*)?(?:(?:thanks|thank\s+you)(?:\s+a\s+lot)?[\s,.!]*)?",
     re.I,
 )
 # The message says something about an earlier answer: "the papers you cited".

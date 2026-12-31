@@ -38,6 +38,17 @@ Key Features
     requiring an earlier turn are unavailable when no eligible turn
     exists. Unusable intent selections fall back to an allowed intent.
 
+- **Replies**
+
+    "Yes, please." after an answer that ends with a question belongs to this
+    question. It is no small talk and needs no router.
+
+- **Statements**
+
+    ``route_question`` asks a model whether a message without a question mark
+    only tells something. Such a message needs no router
+    (``kilin.statements``).
+
 - **Second opinion**
 
     If the router chose a tool that only lists, counts or quotes,
@@ -192,6 +203,7 @@ from kilin.project_type import (
     ProjectType,
 )
 from kilin.source_eligibility import without_source_filenames
+from kilin.statements import STATEMENT, intent_of
 from kilin.tools._registry import (
     TOOL_GENERATE_PAPER_SUMMARY, TOOL_PROJECT_SUMMARY, registered_tools,
 )
@@ -253,6 +265,11 @@ _JUDGE_SYSTEM: Final[str] = (
     "answer the user's message. You only judge what the user wants, and "
     "reply as briefly as you are told."
 )
+# A longer message brings a text to work on; it is not judged.
+_STATEMENT_MAX_CHARACTERS: Final[int] = require_default_int(
+    _ANSWERING_DEFAULTS, "STATEMENT_MAX_CHARACTERS", "ANSWERING"
+)
+_QUESTION_MARK: Final[re.Pattern[str]] = re.compile("[?\uff1f\u061f]")
 # Token budget and answer length for the router's one-sentence summary.
 _SUMMARY_MAX_TOKENS: Final[int] = require_default_int(
     _ANSWERING_DEFAULTS, "SUMMARY_MAX_TOKENS", "ANSWERING"
@@ -377,6 +394,9 @@ class RouteDecision:
         True when the user chose "Try another way" for a question asked
         twice in a row; the answer is then told that the last one missed
         (``another_way_guidance``).
+    replies_to: str | None
+        The question at the end of the last answer, if the message only
+        agrees to it or refuses it ("Yes, please.").
 
     """
 
@@ -390,6 +410,7 @@ class RouteDecision:
     dropped_turns: tuple[tuple[int, str], ...] = ()
     repeated_turn: int | None = None
     another_way: bool = False
+    replies_to: str | None = None
 
 
 def turn_representation(
@@ -886,6 +907,7 @@ def route_question(
     excluded_turn_ids: frozenset[int] = frozenset(),
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
     judge: _Chat | None = None,
+    statements: bool = False,
 ) -> RouteDecision:
     """Classify a question with the router model.
 
@@ -911,6 +933,10 @@ def route_question(
         Model session for a second opinion on a tool that the router chose,
         if the tool wants one. Its conversation is restored afterwards.
         Defaults to ``None``: the router's choice stands.
+    statements: bool, optional
+        Whether ``judge`` may find that the message only tells something.
+        The intent is then the one of ``kilin.statements``, and the router is
+        not asked. Defaults to ``False``.
 
     Returns
     -------
@@ -976,6 +1002,22 @@ def route_question(
     # even to shortcuts and saved routes that bypass model classification.
     unavailable = _history_exclusions(project, representations)
 
+    # "OK" is small talk, but not if KíLín has just asked something.
+    asked = (_open_question(turns, representations)
+             if _WORDS.REPLY.fullmatch(question.strip()) else None)
+    if asked is not None:
+        before = intent_of(project, turns[-1].parameters.get("intent"))
+        if (
+            before is None or before.tool is not None
+            or before.intent_id not in project.intents and not statements
+        ):
+            before = project.intents[project.default_intent]
+        return RouteDecision(
+            before.intent_id, standalone=False,
+            related_turn_ids=(len(turns),), refers_back=True,
+            replies_to=asked,
+        )
+
     # Obvious messages such as greetings skip the router model.
     message = _shortcut_text(question)
     for intent_id, intent in project.intents.items():
@@ -1000,6 +1042,17 @@ def route_question(
         if chosen is not None:
             return chosen
     pointing = refers_back(question)
+    cued = _cued_intent(project, question, frozenset(unavailable))
+    if (statements and cued is None and judge is not None
+            and _only_tells(judge, project, question)):
+        # It is about what was said last, whatever the wording.
+        last = next((item["turn_id"] for item in reversed(representations)
+                     if not item["skip"]), None)
+        return RouteDecision(
+            STATEMENT.intent_id, standalone=last is None,
+            related_turn_ids=() if last is None else (last,),
+            refers_back=pointing,
+        )
     system, prompt = _router_prompt(
         project, representations, question, frozenset(unavailable),
         note=_repeat_note(turns, repeated) if repeated else "",
@@ -1051,7 +1104,6 @@ def route_question(
 
     selected = decision.intent
     reasons = [decision.fallback] if decision.fallback else []
-    cued = _cued_intent(project, question, frozenset(unavailable))
     if cued is not None and cued != selected:
         # Clear wording decides the intent; the router judged the history.
         reasons.append(
@@ -1277,7 +1329,7 @@ def _repeat_choice(
     related = parameters.get("related_turn_ids")
     if (
         not isinstance(intent, str)
-        or intent not in project.intents
+        or intent_of(project, intent) is None
         or intent in unavailable
         or type(standalone) is not bool
         or not isinstance(related, list)
@@ -1406,6 +1458,42 @@ def _history_exclusions(
         if intent.retrieval_mode == RETRIEVAL_MODE_REUSE
         or (intent.tool is not None and tools[intent.tool.name].follows_up)
     }
+
+
+def _open_question(
+    turns: list[object], representations: list[dict[str, object]],
+) -> str | None:
+    """Return the question that the last answer ends with.
+
+    Parameters
+    ----------
+    turns: list[object]
+        Earlier conversation turns.
+    representations: list[dict[str, object]]
+        One representation per earlier turn, with turns that are not used
+        marked ``skip``.
+
+    Returns
+    -------
+    str | None
+        The last sentence, without citations and marks at its end. None if
+        it is no question or an item of a list, if the answer was cut off,
+        and for small talk ("How can I help you?") and an answer that is not
+        used.
+
+    """
+
+    if (not turns or representations[-1]["skip"]
+            or not isinstance(turns[-1].parameters, dict)):
+        return None
+    answer = _history_answer(turns[-1])
+    if answer is None:
+        return None
+    last = re.sub(r"[\s*_\"'\u201d\u2019)]+$", "", answer).split("\n")[-1]
+    if (not _QUESTION_MARK.match(last[-1:])
+            or re.match(r"\s*(?:[-*>|#\u2022]|\d+[.)])\s", last)):
+        return None
+    return re.split(r"(?<=[.!?\u2026])\s+", last)[-1].lstrip("*_ ")
 
 
 def _shortcut_text(question: str) -> str:
@@ -1683,6 +1771,44 @@ Message of the user: "{question}"
 
 Which way fits the message? Reply 1 or 2."""
     return _judged(judge, prompt) == 2
+
+
+def _only_tells(judge: _Chat, project: ProjectType, message: str) -> bool:
+    """Ask a model whether a message tells something and asks for nothing.
+
+    Parameters
+    ----------
+    judge: ChatSession
+        Model session that is asked; its conversation is restored.
+    project: ProjectType
+        Current project type. Its description tells what the user works on.
+    message: str
+        The new message.
+
+    Returns
+    -------
+    bool
+        True for "We take the night train." False for a request, a text to
+        work on and small talk, if in doubt, and, without asking the model,
+        for a message with a question mark and for a long one.
+
+    """
+
+    if (_QUESTION_MARK.search(message)
+            or len(message) > _STATEMENT_MAX_CHARACTERS):
+        return False
+    prompt = f"""The user works in this kind of project: {project.description}
+
+Message of the user: "{message}"
+
+What is this message?
+1: the user tells a fact, a decision or a change of plan
+2: the user asks or wants something
+3: a piece of text that the user wants to have edited or checked
+4: a greeting, thanks or small talk
+
+Reply with one number."""
+    return _judged(judge, prompt) == 1
 
 
 def _alternative_intent(

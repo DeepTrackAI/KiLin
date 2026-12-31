@@ -340,6 +340,7 @@ class TestCoreDefaultIntegration(unittest.TestCase):
             "UNCITED_RELATED_EVIDENCE": rag._UNCITED_RELATED_EVIDENCE,
             "MAX_EARLIER_TURNS": rag._MAX_EARLIER_TURNS,
             "EXTRA_SEARCHES": rag._EXTRA_SEARCHES,
+            "MAX_NOTE_PASSAGES": rag._MAX_NOTE_PASSAGES,
             "MAX_EVIDENCE_CHECK_CHARACTERS": (
                 rag._MAX_EVIDENCE_CHECK_CHARACTERS
             ),

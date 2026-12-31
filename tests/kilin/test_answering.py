@@ -49,6 +49,7 @@ class TestPackagedAnsweringDefaults(unittest.TestCase):
             "MAX_LISTED_TURNS": answering.MAX_LISTED_TURNS,
             "ROUTER_MAX_TOKENS": answering._ROUTER_MAX_TOKENS,
             "JUDGE_MAX_TOKENS": answering._JUDGE_MAX_TOKENS,
+            "STATEMENT_MAX_CHARACTERS": answering._STATEMENT_MAX_CHARACTERS,
             "SUMMARY_MAX_TOKENS": answering._SUMMARY_MAX_TOKENS,
             "SUMMARY_ANSWER_MAX_CHARACTERS": (
                 answering._SUMMARY_ANSWER_MAX_CHARACTERS
@@ -95,6 +96,7 @@ class TestPackagedAnsweringDefaults(unittest.TestCase):
                 "MAX_LISTED_TURNS",
                 "ROUTER_MAX_TOKENS",
                 "JUDGE_MAX_TOKENS",
+                "STATEMENT_MAX_CHARACTERS",
                 "SUMMARY_MAX_TOKENS",
                 "SUMMARY_ANSWER_MAX_CHARACTERS",
                 "REPRESENTATION_MAX_CHARACTERS",
@@ -1009,6 +1011,285 @@ class TestSecondOpinion(unittest.TestCase):
                 self.assertEqual(len(judge.observations), asked)
                 self.assertEqual(decision.intent, (
                     "question_answering" if asked else "mention_listing"))
+
+
+class TestStatements(unittest.TestCase):
+    """Tell what only informs KíLín from what asks for something."""
+
+    def _decide(
+        self, message: str, reply: str | Exception = "1",
+        turns: tuple = (), kind: str = "literature", **options,
+    ) -> tuple[answering.RouteDecision, _FakeChat, _FakeChat]:
+        """Route a message that may be a statement.
+
+        Parameters
+        ----------
+        message: str
+            Message of the user.
+        reply: str | Exception, optional
+            What the judging model says, or how its call fails. Defaults to
+            ``"1"``, for a statement.
+        turns: tuple, optional
+            Earlier turns. Defaults to none.
+        kind: str, optional
+            Project type. Defaults to ``"literature"``.
+        **options
+            Further options of ``route_question``.
+
+        Returns
+        -------
+        tuple[RouteDecision, _FakeChat, _FakeChat]
+            The decision, the router model and the judging one.
+
+        """
+
+        config = project_type(kind)
+        router = _FakeChat(response=json.dumps(
+            {"intent": config.default_intent, "standalone": True}))
+        judge = (_FakeChat(reply_error=reply) if isinstance(reply, Exception)
+                 else _FakeChat(response=reply))
+        decision = answering.route_question(
+            router, config, list(turns), message,
+            **{"judge": judge, "statements": True, **options})
+        return decision, router, judge
+
+    def test_statement_needs_no_router(self) -> None:
+        for kind in ("literature", "code", "writing", "reviewing",
+                     "creative_brainstorming", "grounded_brainstorming"):
+            for reply in ("1", "1.", "Reply 1", "1: the user tells a fact"):
+                with self.subTest(kind=kind, reply=reply):
+                    decision, router, judge = self._decide(
+                        "We take the night train.", reply, kind=kind)
+                    self.assertEqual(decision, answering.RouteDecision(
+                        "statement", True))
+                    self.assertEqual(router.observations, [])
+                    self.assertEqual(len(judge.observations), 1)
+
+    def test_router_decides_about_everything_else(self) -> None:
+        for reply in ("2", "3", "4", "2, not 1", "", "Yes", "12",
+                      OSError("offline")):
+            with self.subTest(reply=reply):
+                decision, router, _ = self._decide(
+                    "The trains to the north.", reply)
+                self.assertEqual(decision.intent, "question_answering")
+                self.assertEqual(len(router.observations), 1)
+
+    def test_model_reads_the_kind_of_project_and_the_message(self) -> None:
+        turns = (_turn("Which trains are late?", "The night train [1]."),)
+        _, _, judge = self._decide("We take the bus then.", turns=turns)
+        asked = judge.observations[0]
+        self.assertEqual(asked["message"], (
+            "The user works in this kind of project: "
+            f"{project_type('literature').description}\n\n"
+            'Message of the user: "We take the bus then."\n\n'
+            "What is this message?\n"
+            "1: the user tells a fact, a decision or a change of plan\n"
+            "2: the user asks or wants something\n"
+            "3: a piece of text that the user wants to have edited or "
+            "checked\n"
+            "4: a greeting, thanks or small talk\n\n"
+            "Reply with one number."))
+        self.assertNotIn("night train", str(asked))
+        self.assertEqual(
+            (asked["max_new_tokens"], asked["thinking"],
+             asked["temperature"]),
+            (answering._JUDGE_MAX_TOKENS, False, 0.0))
+
+    def test_wording_and_length_come_first(self) -> None:
+        """Ask no model about what cannot be a statement or is clear."""
+
+        longest = answering._STATEMENT_MAX_CHARACTERS
+        for message, kind, asked in (
+            ("Is the night train late?", "literature", False),
+            ("We take the bus. Is it late?", "literature", False),
+            ("\u591c\u884c\u5217\u8f66\u665a\u70b9\u4e86\u5417\uff1f",
+             "literature", False),
+            ("\u0647\u0644 \u062a\u0623\u062e\u0631\u061f", "literature",
+             False),
+            ("Thanks a lot!", "literature", False),
+            ("List passages about the trains.", "literature", False),
+            ("a" * longest, "literature", True),
+            ("a" * (longest + 1), "literature", False),
+            ("The night train is late.", "literature", True),
+            # Without a shortcut of the project type, a model decides.
+            ("Thanks a lot!", "writing", True),
+        ):
+            with self.subTest(message=message[:40], kind=kind):
+                decision, _, judge = self._decide(message, kind=kind)
+                self.assertEqual(len(judge.observations), int(asked))
+                self.assertEqual(decision.intent == "statement", asked)
+
+    def test_only_if_the_caller_and_a_model_allow_it(self) -> None:
+        for options in ({"statements": False}, {"judge": None}):
+            with self.subTest(options=options):
+                decision, router, judge = self._decide(
+                    "We take the night train.", **options)
+                self.assertEqual(decision.intent, "question_answering")
+                self.assertEqual(len(router.observations), 1)
+                self.assertEqual(judge.observations, [])
+        self.assertEqual(answering.route_question(
+            _FakeChat(response='{"intent": "question_answering"}'),
+            project_type("literature"), [], "We take the night train.",
+            judge=_FakeChat(response="1"),
+        ).intent, "question_answering")
+
+    def test_it_belongs_to_the_last_turn_with_content(self) -> None:
+        turns = (
+            _turn("Which trains are late?", "The night train [1]."),
+            _turn("And the buses?", "None [1]."),
+            _turn("Thanks!", "You are welcome.", (), intent="small_talk"),
+        )
+        for message, back in (("We take the bus.", False),
+                              ("Then we do not take it.", True)):
+            with self.subTest(message=message):
+                decision, _, _ = self._decide(message, turns=turns)
+                self.assertEqual(
+                    (decision.related_turn_ids, decision.standalone,
+                     decision.refers_back), ((2,), False, back))
+        decision, _, _ = self._decide(
+            "We take the bus.", turns=turns,
+            excluded_turn_ids=frozenset({2}))
+        self.assertEqual(decision.related_turn_ids, (1,))
+
+    def test_repeated_message_can_go_another_way(self) -> None:
+        """A request that was taken for a statement can be sent again."""
+
+        message = "Group the trains by country."
+        noted = _turn(message, "Noted.", intent="statement")
+        noted.parameters.update(standalone=True, related_turn_ids=[])
+        for choice, intent, asked in (
+                (0, "statement", 0), (1, "question_answering", 1)):
+            with self.subTest(choice=choice):
+                choose = Mock(return_value=choice)
+                decision, router, judge = self._decide(
+                    message, turns=(noted,), choose=choose)
+                self.assertEqual(choose.call_args.args[1], (
+                    "Same way again (Statement)", "Try another way"))
+                self.assertEqual(decision.intent, intent)
+                self.assertEqual(len(router.observations), asked)
+                self.assertEqual(judge.observations, [])
+
+
+class TestReplies(unittest.TestCase):
+    """Take a short reply for one to the question that KíLín has asked."""
+
+    ASKED = "Noted: the bus. The plan has a train [1]. Should it change?"
+
+    def _decide(
+        self, message: str, answer: str = ASKED, intent: str = "statement",
+        kind: str = "literature", **options,
+    ) -> tuple[answering.RouteDecision, int]:
+        """Route a message after one answer.
+
+        Parameters
+        ----------
+        message: str
+            Message of the user.
+        answer: str, optional
+            The last answer. Defaults to a note that ends with a question.
+        intent: str, optional
+            Its intent. Defaults to ``"statement"``.
+        kind: str, optional
+            Project type. Defaults to ``"literature"``.
+        **options
+            Further options of ``route_question``.
+
+        Returns
+        -------
+        tuple[RouteDecision, int]
+            The decision, and how often the router model was asked.
+
+        """
+
+        config = project_type(kind)
+        router = _FakeChat(response=json.dumps(
+            {"intent": config.default_intent, "standalone": True}))
+        decision = answering.route_question(
+            router, config, [_turn("We take the bus.", answer, intent=intent)],
+            message, **{"statements": True, **options})
+        return decision, len(router.observations)
+
+    def test_reply_belongs_to_the_question(self) -> None:
+        for message in (
+            "OK", "ok.", "Yes", "Yes, please.", "Sure!", "Sounds good", "No",
+            "No, thanks.", "Great, thanks!", "Not now.", "Yes, do that.",
+            "Fine by me.", "Yes, that\u2019s right.",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._decide(message), (
+                    answering.RouteDecision(
+                        "statement", False, (1,), refers_back=True,
+                        replies_to="Should it change?"), 0))
+
+    def test_other_messages_go_their_way(self) -> None:
+        for message, intent in (
+            ("Thanks!", "small_talk"),
+            ("I see.", "small_talk"),
+            ("Bye", "small_talk"),
+            ("Yes, but what does the plan say?", "question_answering"),
+            ("OK, list the files.", "question_answering"),
+            ("Right side or left side?", "question_answering"),
+        ):
+            with self.subTest(message=message):
+                decision, asked = self._decide(message)
+                self.assertEqual(decision.intent, intent)
+                self.assertIsNone(decision.replies_to)
+                self.assertEqual(asked, int(intent != "small_talk"))
+
+    def test_only_a_question_of_kilin_counts(self) -> None:
+        for answer, intent, question in (
+            (self.ASKED, "statement", "Should it change?"),
+            ("**Do you want a table?**", "question_answering",
+             "Do you want a table?"),
+            ("It costs 3 euros [1]. Is that too much? [2]",
+             "question_answering", "Is that too much?"),
+            ("The bus is late [1].", "question_answering", None),
+            ("Is it late? Yes, by ten minutes [1].", "question_answering",
+             None),
+            ("The survey asks:\n- How old are you?\n- Do you own a car?",
+             "question_answering", None),
+            ("1. Who pays?\n2. When?", "question_answering", None),
+            ("Hello! How can I help you?", "small_talk", None),
+            ("<think>Which one?", "question_answering", None),
+        ):
+            with self.subTest(answer=answer):
+                decision, _ = self._decide("OK", answer, intent)
+                self.assertEqual(decision.replies_to, question)
+                self.assertEqual(decision.intent == "small_talk",
+                                 question is None)
+
+    def test_reply_keeps_the_kind_of_answer(self) -> None:
+        """Go on in the same way, but do not run a tool again."""
+
+        for kind, before, after in (
+            ("literature", "question_answering", "question_answering"),
+            ("literature", "conversation_followup", "conversation_followup"),
+            ("literature", "fact_finding", "question_answering"),
+            ("literature", "no_longer_there", "question_answering"),
+            ("writing", "writing", "writing"),
+            ("writing", "statement", "statement"),
+            ("code", "debugging", "debugging"),
+        ):
+            with self.subTest(kind=kind, before=before):
+                decision, asked = self._decide(
+                    "Yes, please.", "Shall I go on?", before, kind)
+                self.assertEqual((decision.intent, asked), (after, 0))
+        # Without notes for statements, an ordinary answer replies.
+        self.assertEqual(
+            self._decide("Yes.", statements=False)[0].intent,
+            "question_answering")
+
+    def test_answer_that_is_not_used_asks_nothing(self) -> None:
+        decision, _ = self._decide("OK", excluded_turn_ids=frozenset({1}))
+        self.assertEqual(decision.intent, "small_talk")
+        self.assertIsNone(decision.replies_to)
+        damaged = _turn("We take the bus.", self.ASKED)
+        damaged.parameters = None
+        for turns in ([], [damaged]):
+            with self.subTest(turns=turns):
+                self.assertEqual(answering.route_question(
+                    _FakeChat(), project_type("literature"), turns, "OK",
+                ).intent, "small_talk")
 
 
 class TestHistoryPrerequisites(unittest.TestCase):
