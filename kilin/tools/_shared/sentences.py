@@ -54,6 +54,7 @@ from kilin._evidence_provenance import _page_number
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS
 from kilin.sources._tables import TextTable, find_tables
+from kilin.sources.pdf_marks import MARKS_KIND
 
 _COMMON: Final = DOCUMENTS.common_words
 _WORDS: Final = DOCUMENTS.papers
@@ -200,6 +201,8 @@ def split_sentences(
         Each row of a table is a sentence, also a short one, except the
         heading of a group with fewer than ``min_words`` words. A row that
         two passages repeat with the same header is kept once.
+        What a publisher prints around the text is one as well, with its
+        label. It does not interrupt the sentence that goes on behind it.
 
     """
 
@@ -234,6 +237,13 @@ def split_sentences(
         deferred.clear()
 
     for chunk_index, chunk in enumerate(chunks):
+        if chunk.kind == MARKS_KIND:
+            sentences += [
+                Sentence(chunk.path, chunk.start_line + number, line, chunk,
+                         source_offset=chunk.text.index(line))
+                for number, line in enumerate(chunk.text.splitlines())
+            ]
+            continue
         lines = {line for path, line in running if path == chunk.path}
         adjacent = join_across_chunks and _adjacent(last_chunk, chunk)
         if not adjacent:

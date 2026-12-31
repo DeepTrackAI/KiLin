@@ -210,8 +210,10 @@ authorization. Choose a projects folder that is not cloud-synchronized when
 working with sensitive data; KíLín does not control synchronization by
 services such as iCloud or OneDrive.
 
-Many PDFs lose signs such as "−" and "≤", or give another one. KíLín has a table
-of such signs, and you can [add one](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/pdf_signs.md) or tell us about it.
+Many PDFs lose signs such as "−" and "≤", or give another one, and publishers print
+lines of their own around the text of a paper. KíLín has a table for each of the
+two. If it [reads a paper wrongly](https://github.com/DeepTrackAI/KiLin/blob/v0.1.0b5/docs/paper_formats.md#if-kílín-reads-a-paper-wrongly),
+you can add an entry or tell us about it.
 
 Conversations, source snapshots, and diagnostic traces may contain sensitive
 material. KíLín does not provide encrypted workspaces, an execution

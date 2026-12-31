@@ -39,6 +39,7 @@ from kilin.retrievals.source_cards.kinds.scientific_paper import (
     generate_card,
     parse_card,
 )
+from kilin.sources.pdf_marks import MARKS_KIND, Mark, marks_text
 from tests.kilin.retrievals.source_cards._support import (
     PATH,
     DIGEST,
@@ -164,6 +165,21 @@ class TestCardPassages(unittest.TestCase):
                          ["Page 1", "Page 2", "Page 3", "Page 4"])
         self.assertEqual(
             card_passages((), "paper.pdf", max_input_tokens=5_000), []
+        )
+
+    def test_marks_of_the_publisher_are_not_selected(self):
+        """Do not read a date of a download as one of the paper."""
+
+        text = marks_text([Mark("Methods and results, 1 May 2026", (1, 2))])
+        marks = replace(_chunks()[0], identifier="marks", text=text,
+                        kind=MARKS_KIND, start_line=30, end_line=30)
+        self.assertEqual(
+            card_passages(
+                (*_chunks(), marks), "paper.pdf", max_input_tokens=5_000,
+            ), list(_chunks()),
+        )
+        self.assertEqual(
+            card_passages((marks,), "paper.pdf", max_input_tokens=5_000), [],
         )
 
     def test_field_passages_are_found_beyond_the_opening(self):

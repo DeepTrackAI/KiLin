@@ -25,6 +25,7 @@ from kilin.project_type import project_type
 from kilin.source_views import SourceViewConflict
 from kilin.tools import writing_check as tool
 from kilin.tools._registry import TOOL_WRITING_CHECK
+from tests.kilin.sources._pdf_support import Page, make_pdf
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.writing_check._support import (
     DRAFT,
@@ -452,6 +453,27 @@ class TestWritingCheckRun(WritingCheckFixture):
             self._run("check draft.tex", context)
         context.ask_model.assert_called()
         self.assertFalse((self.root / "outputs").exists())
+
+    def test_marks_of_a_pdf_are_not_checked(self) -> None:
+        """Send the model what the authors wrote, not a line of the library."""
+
+        page = Page([
+            (72, 700, "We tracks particles in order to estimate diffusion."),
+            (580, 600, "This copy are for the harbour library", 8, 0, 270),
+        ])
+        (self.root / "sources" / "draft.pdf").write_bytes(
+            make_pdf(page, page)
+        )
+        context = self._context(
+            chunks=[chunk("w1", "We tracks", path="draft.pdf")],
+            source_files=lambda: {Path("draft.pdf"): 1},
+        )
+        result, _ = self._run("check the grammar of draft.pdf", context,
+                              level="grammar")
+        self.assertIn("“We tracks” → “We tracked”", result.answer)
+        context.ask_model.assert_called()
+        for call in context.ask_model.call_args_list:
+            self.assertNotIn("harbour", str(call))
 
     def test_word_document(self) -> None:
         word = WordDocument()

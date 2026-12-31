@@ -46,9 +46,10 @@ from dataclasses import dataclass
 from typing import Final, NamedTuple
 
 from pdfminer.layout import (
-    LTChar, LTCurve, LTFigure, LTImage, LTItem, LTPage, LTTextBox,
-    LTTextBoxVertical, LTTextLine,
+    LTChar, LTCurve, LTFigure, LTImage, LTItem, LTPage, LTTextBox, LTTextLine,
 )
+
+from kilin.sources.extensions._pdf_turned import TurnedBox
 
 __all__ = [
     "Box", "PrintedPage", "Rule", "TextLine", "Upright", "Word", "area_ends",
@@ -155,7 +156,7 @@ class TextLine(NamedTuple):
     text: str
         Its text, with the end of the line.
     words: tuple[Word, ...]
-        Its words. Text that is printed upwards has none.
+        Its words.
 
     """
 
@@ -207,7 +208,8 @@ class PrintedPage:
     bounds: Box
         The page.
     text_boxes: tuple[tuple[TextLine, ...], ...]
-        The lines of its text boxes, in reading order.
+        The lines of its text boxes, in reading order. Turned text is not
+        among them.
     rules: tuple[Rule, ...]
         Its horizontal lines, from the top. A double line is one line, and so
         are pieces with a small gap between them.
@@ -263,14 +265,13 @@ def printed_page(page: LTPage) -> PrintedPage:
     text_boxes = []
     number = 0
     for item in page:
-        if isinstance(item, LTTextBox):
-            turned = isinstance(item, LTTextBoxVertical)
+        if isinstance(item, LTTextBox) and not isinstance(item, TurnedBox):
             lines = []
             for line in item:
-                words = () if turned else tuple(_words(line, number))
-                lines.append(
-                    TextLine(number, Box(*line.bbox), line.get_text(), words)
-                )
+                lines.append(TextLine(
+                    number, Box(*line.bbox), line.get_text(),
+                    tuple(_words(line, number)),
+                ))
                 number += 1
             text_boxes.append(tuple(lines))
     thin, areas = _drawn(page)

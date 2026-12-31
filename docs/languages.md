@@ -99,9 +99,9 @@ This is still in the code, because it needs a decision or more than other words:
 - **Short summaries** of the answers without a model, such as "Outline of this
   chat: listed from the saved questions." They go into the prompts of later
   questions. The app shows them beside the answer as well.
-- **KíLín's own labels** for places and names, such as "Page 3", "Extracted
-  lines", "Branch 2" and "Attached files:". Saved chats have them, and the code
-  reads them again.
+- **KíLín's own labels** for places and names, such as "Page 3", "Stamp on pages
+  1 to 12", "Extracted lines", "Branch 2" and "Attached files:". Saved chats have
+  them, and the code reads them again.
 - **The choice holds for the whole program.** To choose a language for each
   project or chat, the functions would have to get the words as an argument. All
   places begin with `_WORDS.`, `_TEXTS.` or a similar name and are easy to find.

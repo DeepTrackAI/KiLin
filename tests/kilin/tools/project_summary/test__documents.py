@@ -17,7 +17,7 @@ import unittest
 from kilin.chunking import Chunk
 from kilin.source_views import SourceScope
 from kilin.tools.project_summary._documents import prepare_excerpt, query_words
-from tests.kilin.tools._shared._support import chunk
+from tests.kilin.tools._shared._support import chunk, marks_chunk
 from tests.kilin.tools.project_summary._support import _documents
 
 
@@ -51,6 +51,14 @@ class TestDocuments(unittest.TestCase):
         )
         self.assertEqual([(d.number, d.title) for d in only],
                          [(1, "b.pdf")])
+
+    def test_marks_of_the_publisher_are_not_among_the_passages(self) -> None:
+        marks = marks_chunk("m", "Loan copy", path="b.pdf", line=5)
+        self.assertEqual(
+            [document.passages for document in _documents(
+                [marks, *self.chunks])],
+            [document.passages for document in _documents(self.chunks)],
+        )
 
     def test_notebook_cells_are_ordered_before_cell_local_lines(
         self,

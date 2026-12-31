@@ -7,8 +7,9 @@ the page, and no package is needed that makes PDFs.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+import math
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,10 @@ class Font:
         of a large font. Defaults to ``"WinAnsiEncoding"``.
     file: bytes, optional
         Beginning of the file of the font. Defaults to none.
+    widths: Mapping[int, int], optional
+        Widths of single characters by their code, in thousandths of its size.
+        All others have 500. They count for all fonts except Helvetica, whose
+        widths every reader knows. Defaults to none.
     lowest, highest: int, optional
         The lowest and highest points of its characters, in thousandths of
         its size. They count for all fonts except Helvetica. Default to
@@ -41,6 +46,7 @@ class Font:
     unicode: Mapping[int, str] = field(default_factory=dict)
     encoding: str | None = "WinAnsiEncoding"
     file: bytes = b""
+    widths: Mapping[int, int] = field(default_factory=dict)
     lowest: int = -250
     highest: int = 750
 
@@ -52,17 +58,42 @@ class Page:
     Attributes
     ----------
     words: Sequence[tuple], optional
-        Words, ``(x, y, text)`` or ``(x, y, text, size, font)`` with the
-        number of the font. The size is 10 if it is left out. A text can be
-        the codes themselves, as bytes. Defaults to none.
+        Words, ``(x, y, text)`` or ``(x, y, text, size, font, direction,
+        lean)`` with the number of the font. The size is 10 if it is left out,
+        and a direction of 90 is from below to above. Letters that lean look
+        like italic ones, for instance with 0.3. A text can be the codes
+        themselves, as bytes. Defaults to none.
     shapes: Sequence[tuple], optional
         Lines, ``(x0, y0, x1, y1)``, and shaded areas, ``(x0, y0, x1, y1,
         gray)``. Defaults to none.
+    figure: Sequence[tuple], optional
+        Words in a figure that lies on the page. Defaults to none.
+    frame: tuple[int, int, int, int], optional
+        Left, lower, right and upper end of what this figure shows. Defaults
+        to the whole page.
+    moved: tuple[int, int], optional
+        How far the page moves this figure to the right, and the figure itself
+        moves up. Defaults to ``(0, 0)``.
+    visible: tuple[int, int, int, int], optional
+        Left, lower, right and upper end of the part that a reader sees.
+        Defaults to the whole page.
+    turned: int, optional
+        How far a reader has to turn the page to the right, in degrees.
+        Defaults to 0.
+    scanned: Sequence[tuple], optional
+        Words that are not printed, as behind the picture of a scan. Defaults
+        to none.
 
     """
 
     words: Sequence[tuple] = ()
     shapes: Sequence[tuple] = ()
+    figure: Sequence[tuple] = ()
+    frame: tuple[int, int, int, int] = (0, 0, 612, 792)
+    moved: tuple[int, int] = (0, 0)
+    visible: tuple[int, int, int, int] = (0, 0, 612, 792)
+    turned: int = 0
+    scanned: Sequence[tuple] = ()
 
 
 def make_pdf(*pages: Page, fonts: Sequence[Font] = (Font(),)) -> bytes:
@@ -91,11 +122,19 @@ def make_pdf(*pages: Page, fonts: Sequence[Font] = (Font(),)) -> bytes:
     for number, page in enumerate(pages):
         first = 1000 + 10 * number
         kids.append(f"{first} 0 R")
+        used = f"/Resources<</Font<<{''.join(places)}>>"
         objects[first] = (
-            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<"
-            f"/Font<<{''.join(places)}>>>>/Contents {first + 1} 0 R>>"
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]{used}"
+            f"/XObject<</Figure {first + 2} 0 R>>>>/Contents {first + 1} 0 R"
+            f"/CropBox[{' '.join(map(str, page.visible))}]"
+            f"/Rotate {page.turned}>>"
         ).encode()
         objects[first + 1] = _stream(_drawn(page))
+        objects[first + 2] = _stream(
+            _printed(page.figure),
+            f"/Type/XObject/Subtype/Form/BBox[{' '.join(map(str, page.frame))}"
+            f"]/Matrix[1 0 0 1 0 {page.moved[1]}]{used}>>",
+        )
     objects[2] = (
         f"<</Type/Pages/Kids[{' '.join(kids)}]/Count {len(kids)}>>".encode()
     )
@@ -108,6 +147,27 @@ def make_pdf(*pages: Page, fonts: Sequence[Font] = (Font(),)) -> bytes:
     return data + b"xref\n%btrailer\n<</Size %d/Root 1 0 R>>\n" % (
         b"".join(table), max(objects) + 1,
     ) + b"startxref\n%d\n%%%%EOF\n" % len(data)
+
+
+def page_text(page: Iterable) -> str:
+    """Return what ``pdfminer.six`` finds on a page.
+
+    Parameters
+    ----------
+    page: Iterable
+        Page of ``read_pages``.
+
+    Returns
+    -------
+    str
+        Its text boxes in reading order, with an empty line behind each.
+
+    """
+
+    return "".join(
+        f"{item.get_text()}\n" for item in page
+        if hasattr(item, "get_writing_mode")
+    )
 
 
 def _drawn(page: Page) -> bytes:
@@ -131,11 +191,36 @@ def _drawn(page: Page) -> bytes:
             parts.append(f"{gray[0]} g {x0} {y0} {x1 - x0} {y1 - y0} re f 0 g")
         else:
             parts.append(f"{x0} {y0} m {x1} {y1} l S")
-    for x, y, text, *more in page.words:
-        size, font = (*more, *(10, 0)[len(more):])
+    if page.figure:
+        parts.append(f"q 1 0 0 1 {page.moved[0]} 0 cm /Figure Do Q")
+    parts = ["\n".join(parts).encode(), _printed(page.words)]
+    return b"\n".join([*parts, b"3 Tr", _printed(page.scanned)])
+
+
+def _printed(words: Sequence[tuple]) -> bytes:
+    """Write the commands that print words.
+
+    Parameters
+    ----------
+    words: Sequence[tuple]
+        The words, as ``Page`` has them.
+
+    Returns
+    -------
+    bytes
+        The commands.
+
+    """
+
+    parts = []
+    for x, y, text, *more in words:
+        size, font, direction, lean = (*more, *(10, 0, 0, 0)[len(more):])
         codes = text.encode("cp1252") if isinstance(text, str) else text
+        angle = math.radians(direction)
+        across, up = round(math.cos(angle), 6), round(math.sin(angle), 6)
         parts.append(
-            f"BT /F{font} {size} Tf {x} {y} Td <{codes.hex()}> Tj ET"
+            f"BT /F{font} {size} Tf {across} {up} {lean * across - up}"
+            f" {lean * up + across} {x} {y} Tm <{codes.hex()}> Tj ET"
         )
     return "\n".join(parts).encode()
 
@@ -174,7 +259,8 @@ def _font_objects(font: Font, number: int) -> dict[int, bytes]:
     if font.name != "Helvetica":
         # A reader only knows the widths of a few fonts by itself.
         if not large:
-            text += f"/FirstChar 0/LastChar 255/Widths[{'500 ' * 256}]"
+            widths = [str(font.widths.get(code, 500)) for code in range(256)]
+            text += f"/FirstChar 0/LastChar 255/Widths[{' '.join(widths)}]"
             text += f"/FontDescriptor {number + 1} 0 R"
         file = f"/FontFile {number + 3} 0 R" if font.file else ""
         objects[number + 1] = (

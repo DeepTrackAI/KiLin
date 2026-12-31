@@ -58,6 +58,11 @@ This helps find a methods paragraph for a question about its paper even
 when the passage never repeats the paper's name. The header format is
 recorded in the index settings (`document_headers`).
 
+The passage with what a publisher prints around a paper, such as the date of
+a download, has no header ([Paper formats](paper_formats.md)). It is short, so
+with the title it would come before the text of the paper for each question
+that names it.
+
 ## Lexical channel
 
 `retrieval_lexical.py` tokenizes text into lowercase words, source-oriented

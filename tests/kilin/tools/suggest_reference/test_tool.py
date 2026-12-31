@@ -21,7 +21,9 @@ from kilin.retrievals.requests import RetrievalResult
 from kilin.tools import suggest_reference as tool
 from kilin.tools._contract import ToolRequest
 from kilin.tools._registry import TOOL_SUGGEST_REFERENCE
-from tests.kilin.tools._shared._support import bind_sources, chunk
+from tests.kilin.tools._shared._support import (
+    bind_sources, chunk, marks_chunk,
+)
 
 STATEMENT = "anomalous diffusion is common in living cells"
 DRAFT = (
@@ -221,6 +223,14 @@ class TestSuggestReferenceRun(unittest.TestCase):
         return tool.run(
             tool.SuggestReferenceSettings(**settings), request, context
         ), context
+
+    def test_marks_of_the_publisher_are_not_quoted(self) -> None:
+        expected, context = self._run()
+        self.chunks.insert(1, marks_chunk("m", STATEMENT, path="review.md"))
+        found, with_marks = self._run()
+        self.assertEqual(found.answer, expected.answer)
+        self.assertEqual(with_marks.ask_model.call_args_list,
+                         context.ask_model.call_args_list)
 
     def test_suggestions_with_quotes(self) -> None:
         result, context = self._run()

@@ -47,8 +47,12 @@ from pathlib import Path
 from typing import Literal
 import unicodedata
 
+from kilin.sources.pdf_marks import MARKS_KIND
+
 __all__ = []
 
+# Passages of a PDF: the text of a page, and what is printed around it.
+_PDF_KINDS = ("pdf_page", MARKS_KIND)
 OcrMode = Literal["off", "auto", "force"]
 OCR_MODES = ("off", "auto", "force")
 _OCR_UNAVAILABLE_PREFIX = "OCR unavailable: "
@@ -289,7 +293,7 @@ def _passage_extraction(
     if (not isinstance(path, (Path, str))
             or not str(path).lower().endswith(".pdf")
             or data.get("cell") is not None
-            or data.get("kind") != "pdf_page"
+            or data.get("kind") not in _PDF_KINDS
             or data.get("section") != f"Page {extraction.page}"
             or extraction.method == "empty"
             or ((require_page or "page" in data) and (

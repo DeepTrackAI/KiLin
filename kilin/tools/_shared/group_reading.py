@@ -43,6 +43,7 @@ from kilin.chunking import Chunk
 from kilin.languages import MESSAGES
 from kilin.source_eligibility import document_candidate
 from kilin.source_views import SourcePolicy, SourceScope, UnavailableMember
+from kilin.sources.pdf_marks import authors_passages
 from kilin.tools import (
     ToolContext, ToolRequest, ToolSourceServices, check_source_ids,
     require_source_services,
@@ -372,7 +373,8 @@ def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:
     dict[Path, list[Chunk]]
         By main file, its passages and those of the linked files that the
         policy permits as evidence, in index order. A file that belongs to
-        several documents is in each of them.
+        several documents is in each of them. What a publisher prints around
+        the text is not among them.
 
     """
 
@@ -382,7 +384,7 @@ def group_passages(services: ToolSourceServices) -> dict[Path, list[Chunk]]:
         own = passages[group.anchor] = []
         for path in set(group.evidence):
             documents[path].append(own)
-    for chunk in services.chunks:
+    for chunk in authors_passages(services.chunks):
         for own in documents.get(chunk.path, ()):
             own.append(chunk)
     return passages
@@ -407,7 +409,8 @@ def bind_group(
     Returns
     -------
     GroupReading
-        The file with the members that the policy permits.
+        The file with the members that the policy permits. What a publisher
+        prints around the text is not among the passages.
 
     """
 
@@ -418,7 +421,8 @@ def bind_group(
     paths = group.evidence if policy.purpose == "document" else group.lookup
     members = (anchor, *sorted((p for p in paths if p != anchor),
                                key=Path.as_posix))
-    chunks = tuple(chunk for path in members for chunk in service.chunks
+    own = authors_passages(service.chunks)
+    chunks = tuple(chunk for path in members for chunk in own
                    if chunk.path.as_posix() == path.as_posix())
     return GroupReading(anchor, chunks, members, group.unavailable,
                         reason, service)

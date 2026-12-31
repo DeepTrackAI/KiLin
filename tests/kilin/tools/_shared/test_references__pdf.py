@@ -18,6 +18,7 @@ import unittest
 import kilin
 from kilin.sources._extraction import PdfPageExtraction
 from kilin.sources.extensions.sources_pdf import read_source_file
+from kilin.sources.pdf_marks import authors_passages
 from kilin.tools._shared.references import (
     _layout_lines,
     joined_text,
@@ -90,6 +91,64 @@ class TestPdfText(unittest.TestCase):
         self.assertEqual(
             sorted(filter(None, index.splitlines())), sorted(text.split("\n")),
         )
+
+    def test_marks_are_in_no_reference(self) -> None:
+        """Use the columns of a page that has a mark at its edge."""
+
+        entries = [
+            f"{number}. {name}, Tides {number}, 7 (202{number})."
+            for number, name in enumerate(("A. Ahl", "B. Berg", "C. Cho",
+                                           "D. Dahl", "E. Eck", "F. Fors"))
+        ]
+        # On each page, the third entry stands in the right column.
+        pages = [
+            Page([
+                *([(72, 720, "References")] if first == 0 else ()),
+                *((72 if row < 2 else 320, 690 - 14 * (row % 2), entry)
+                  for row, entry in enumerate(entries[first:first + 3])),
+                (590, 640, "Loan copy of a library", 8, 0, 270),
+            ]) for first in (0, 3)
+        ]
+        with TemporaryDirectory() as folder:
+            file = Path(folder) / "paper.pdf"
+            file.write_bytes(make_pdf(*pages))
+            source = read_source_file(file, Path(file.name))
+            self.assertIn("Loan copy", source.text)
+            self.assertNotIn("Loan copy", pdf_text(file))
+            for method, details in (("native", {}), ("ocr", {
+                "engine_version": "3.10.0", "model_id": "test",
+                "render_dpi": 300.0, "confidence": 0.9,
+            })):
+                records = tuple(
+                    PdfPageExtraction(number, method, **details)
+                    for number in (1, 2)
+                )
+                saved = replace(source, pdf_pages=records)
+                passages = authors_passages(kilin.chunk_source_units(
+                    kilin.extract_source_units([saved]), count_tokens=len,
+                    target_tokens=900, max_tokens=1000,
+                ))
+                for chosen, pdf in ((passages, None), (passages, saved),
+                                    ((), saved)):
+                    with self.subTest(method=method, passages=len(chosen),
+                                      saved=pdf is not None):
+                        [found] = reference_lists(
+                            chosen, LAYOUT, file, cached_pdf=pdf,
+                        )
+                        self.assertEqual(
+                            [entry.text for entry in found.entries],
+                            [entry.split(" ", 1)[1] for entry in entries],
+                        )
+            # The saved text has a heading that the file no longer has.
+            file.write_bytes(make_pdf(
+                replace(pages[0], words=pages[0].words[1:]), pages[1],
+            ))
+            saved = replace(source, pdf_pages=tuple(
+                PdfPageExtraction(number, "native") for number in (1, 2)
+            ))
+            [found] = reference_lists((), LAYOUT, file, cached_pdf=saved)
+            self.assertEqual(len(found.entries), len(entries))
+            self.assertNotIn("Loan copy", str(found.entries))
 
     def test_tables_are_written_as_in_the_index(self) -> None:
         """Compare a page with a table and references with its passage."""

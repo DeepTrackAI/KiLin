@@ -300,7 +300,7 @@ class TestBatchOcrRuntime(unittest.TestCase):
         native = "Native text sufficient to avoid visual assessment."
         with (
             patch.object(sources_pdf, "_read_native_pages", return_value=(
-                [native, native], [native, native],
+                [native, native], [native, native], [],
             )),
             patch.object(_pdf_ocr._OcrRuntime, "renderer") as renderer,
             patch.object(_pdf_ocr, "_make_engine") as recognizer,

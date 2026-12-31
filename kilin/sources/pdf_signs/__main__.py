@@ -46,11 +46,11 @@ import re
 import sys
 from typing import Final
 
-from pdfminer.converter import PDFPageAggregator
 from pdfminer.layout import LTChar, LTContainer, LTFigure, LTTextLine
 
 from kilin.sources._extraction import _UNMAPPED_GLYPH
 from kilin.sources.extensions._pdf_layout import read_pages
+from kilin.sources.extensions._pdf_turned import PageDevice
 from kilin.sources.pdf_signs import said_by_pdf
 
 __all__ = ["main"]
@@ -91,7 +91,7 @@ class _Seen:
     times: int = 0
 
 
-class _Characters(PDFPageAggregator):
+class _Characters(PageDevice):
     """Note for each letter on a page what the PDF says about it."""
 
     def render_char(self, *place: object) -> float:
@@ -112,9 +112,7 @@ class _Characters(PDFPageAggregator):
 
         width = super().render_char(*place)
         _, font, _, _, _, number, *_ = place
-        self.cur_item._objs[-1].kilin_character = (
-            font.kilin_characters.get(number)
-        )
+        self.letter.kilin_character = font.kilin_characters.get(number)
         return width
 
 

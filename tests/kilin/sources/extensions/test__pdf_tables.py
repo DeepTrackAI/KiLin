@@ -15,11 +15,8 @@ import unittest
 from unittest.mock import patch
 
 from kilin.sources.extensions import _pdf_tables
-from kilin.sources.extensions._pdf_layout import page_text
-from kilin.sources.extensions._pdf_tables import (
-    lines_with_tables,
-    text_with_tables,
-)
+from kilin.sources.extensions._pdf_tables import page_with_tables
+from tests.kilin.sources._pdf_support import page_text
 from tests.kilin.sources.extensions._table_support import (
     CAPTION,
     ROWS,
@@ -60,18 +57,17 @@ class TestTablesOfAPage(unittest.TestCase):
         )
         self.assertNotIn(written(ROWS), page_text(page))
         self.assertEqual(
-            text_with_tables(page),
+            page_with_tables(page).text,
             f"{before[2]}\n\n{CAPTION[2]}\n\n{written(ROWS)}\n\n{after[2]}"
             "\n\n",
         )
 
-    def test_the_same_text_line_by_line(self) -> None:
-        page = read_page([CAPTION, *set_rows(ROWS)], lines(706, 684, 636))
-        found = lines_with_tables(page)
-        self.assertEqual("".join(text for _, text in found),
-                         text_with_tables(page).removesuffix("\n"))
-        # A table stands where its caption ends.
-        self.assertEqual([box for box, _ in found], [found[0][0]] * 2)
+    def test_table_stands_where_its_caption_ends(self) -> None:
+        page = page_with_tables(read_page(
+            [CAPTION, *set_rows(ROWS)], lines(706, 684, 636),
+        ))
+        [caption, table] = [line for box in page.boxes for line in box.lines]
+        self.assertEqual(table, (caption[0], f"\n{written(ROWS)}\n"))
 
     def test_lines_and_areas_that_show_a_table(self) -> None:
         inside = [(x, 636, x, 706) for x in (190, 290)]
@@ -309,7 +305,7 @@ class TestTablesOfAPage(unittest.TestCase):
         page = read_page(
             [CAPTION, *set_rows(ROWS), other], lines(706, 684, 636))
         self.assertEqual(
-            text_with_tables(page),
+            page_with_tables(page).text,
             f"{CAPTION[2]}\n\n{written(ROWS)}\n\n{other[2]}\n\n",
         )
 
@@ -336,7 +332,7 @@ class TestWhatIsNoTable(unittest.TestCase):
         """Expect the text as pdfminer writes it."""
 
         page = read_page(words, shapes)
-        self.assertEqual(text_with_tables(page), page_text(page))
+        self.assertEqual(page_with_tables(page).text, page_text(page))
 
     def test_without_a_caption(self) -> None:
         for text in ("Doses of the dyes.", "Figure 1. Doses of the dyes.",

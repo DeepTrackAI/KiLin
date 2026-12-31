@@ -18,6 +18,11 @@ Key Features
     Signs that a PDF leaves to the standard are read as well, and those that
     it loses or names wrongly come from ``kilin.sources.pdf_signs``.
 
+- **All text of a page**
+
+    Turned text is read as well (``_pdf_turned``), and a page that is printed
+    sideways is turned first.
+
 - **A fixed order**
 
     A page gives its text boxes in the same order in every reading.
@@ -29,14 +34,10 @@ Module Structure
 
     The pages of a PDF, with the places of what is on them.
 
-- ``page_text``
-
-    The text of a page.
-
 Examples
 --------
->>> from kilin.sources.extensions._pdf_layout import page_text, read_pages
->>> texts = [page_text(page) for page in read_pages("paper.pdf")]
+>>> from kilin.sources.extensions._pdf_layout import read_pages
+>>> sizes = [(page.width, page.height) for page in read_pages("paper.pdf")]
 
 """
 
@@ -52,11 +53,8 @@ from typing import Final
 
 from pdfminer import layout as _pdfminer_layout
 from pdfminer.cmapdb import FileUnicodeMap
-from pdfminer.converter import PDFPageAggregator
 from pdfminer.encodingdb import EncodingDB
-from pdfminer.layout import (
-    LAParams, LTContainer, LTItem, LTPage, LTText, LTTextBox,
-)
+from pdfminer.layout import LAParams, LTPage
 from pdfminer.pdffont import (
     PDFFont, PDFSimpleFont, PDFUnicodeNotDefined,
 )
@@ -67,9 +65,10 @@ from pdfminer.pdftypes import (
 )
 from pdfminer.psparser import PSLiteral, literal_name
 
+from kilin.sources.extensions._pdf_turned import PageDevice, main_direction
 from kilin.sources.pdf_signs import known_name, printed_sign
 
-__all__ = ["page_text", "read_pages"]
+__all__ = ["read_pages"]
 
 _BOX_NUMBERS = count()
 # Numbers that the encoding of Windows does not use. They show a bullet (ISO
@@ -309,7 +308,7 @@ def _correct_depth(font: PDFFont) -> None:
 def read_pages(
     file: Path | str | bytes,
     *,
-    _device: type[PDFPageAggregator] = PDFPageAggregator,
+    _device: type[PageDevice] = PageDevice,
 ) -> Iterator[LTPage]:
     """Read the pages of a PDF one after the other.
 
@@ -317,15 +316,16 @@ def read_pages(
     ----------
     file: pathlib.Path | str | bytes
         The PDF on disk or its content.
-    _device: type[PDFPageAggregator], optional
+    _device: type[PageDevice], optional
         Internal: the class that puts the characters on a page. Defaults to
-        that of ``pdfminer.six``.
+        ``PageDevice``.
 
     Yields
     ------
     LTPage
         A page with its text boxes in reading order, their lines and
-        letters, and the lines and pictures that are drawn on it.
+        letters, and the lines and pictures that are drawn on it. A page that
+        is printed sideways is turned, and so are its size and all places.
 
     Raises
     ------
@@ -342,46 +342,8 @@ def read_pages(
         interpreter = PDFPageInterpreter(fonts, device)
         for page in PDFPage.get_pages(stream):
             interpreter.process_page(page)
+            direction = main_direction(device.get_result())
+            if direction:
+                page.rotate = (page.rotate + direction) % 360
+                interpreter.process_page(page)
             yield device.get_result()
-
-
-def page_text(page: LTItem) -> str:
-    """Write the text of a page as ``pdfminer.six`` does.
-
-    Parameters
-    ----------
-    page: LTItem
-        Page of ``read_pages``, or something on it.
-
-    Returns
-    -------
-    str
-        The text boxes in reading order, with an empty line after each of
-        them, and the letters in figures.
-
-    """
-
-    def parts(item: LTItem) -> Iterator[str]:
-        """Go through what an element of the page consists of.
-
-        Parameters
-        ----------
-        item: LTItem
-            The page, or something on it.
-
-        Yields
-        ------
-        str
-            Pieces of its text.
-
-        """
-
-        if isinstance(item, LTContainer):
-            for child in item:
-                yield from parts(child)
-        elif isinstance(item, LTText):
-            yield item.get_text()
-        if isinstance(item, LTTextBox):
-            yield "\n"
-
-    return "".join(parts(page))
