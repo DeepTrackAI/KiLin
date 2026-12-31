@@ -209,6 +209,8 @@ class DocumentResolution:
             return text
         if self.status == "output_only":
             return _TEXTS.ABOUT_THE_ANSWER
+        if self.reason == _TEXTS.NO_DOCUMENTS_YET:
+            return self.reason
         return f"{self.reason} {_TEXTS.NAME_DOCUMENTS}"
 
     def record(
@@ -1108,7 +1110,9 @@ def resolve_documents(
                 or paths and not widen):
             earlier = _without_names(request, documents)
         if not earlier.resolved:
-            return earlier
+            # Nobody can name a document of an empty project.
+            return earlier if known else DocumentResolution(
+                "unresolved", reason=_TEXTS.NO_DOCUMENTS_YET)
         if earlier.status != "restricted":
             # Nobody has named a document, so the others are searched too.
             if not available(earlier).resolved:

@@ -33,7 +33,8 @@ __all__ = [
     "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE", "NAME_ONE_LIKE",
     "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE", "NOT_COMPLETED",
     "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_SELECTED", "NO_ANSWER",
-    "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_EARLIER_DOCUMENT",
+    "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
+    "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
     "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_REFERENCES", "NO_RESULT",
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
@@ -49,6 +50,7 @@ __all__ = [
 # When a question does not tell which documents it means: first the reason,
 # then what the user can do.
 NO_EARLIER_DOCUMENT: Final[str] = "No unambiguous earlier document was found."
+NO_DOCUMENTS_YET: Final[str] = "This project has no documents yet."
 SEVERAL_DOCUMENTS: Final[str] = "Turn {number} concerns several documents."
 UNKNOWN_DOCUMENT: Final[str] = (
     "Turn {number} names a document that could not be identified."

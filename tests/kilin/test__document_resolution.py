@@ -829,6 +829,25 @@ class TestAnswersWithoutNames(unittest.TestCase):
                 self.assertEqual(decision.status, "unresolved")
 
 
+class TestEmptyProject(_SystemTestCase):
+
+    def test_no_name_is_asked_for(self):
+        """Nobody can name a document that is not there."""
+        for question in ("Who wrote it?", "What are its limitations?"):
+            for known, expected in (
+                ((), "This project has no documents yet."),
+                (_paths("oak.md", "elm.md"),
+                 "No unambiguous earlier document was found. Please name the "
+                 "document(s) to use."),
+            ):
+                with self.subTest(question=question, known=known):
+                    decision, _ = self.decide(question, known)
+                    self.assertEqual(decision.status, "unresolved")
+                    self.assertEqual(decision.message(), expected)
+        decision, _ = self.decide("Why does it rain?", ())
+        self.assertEqual(decision.status, "project")
+
+
 class TestOnlyDocument(unittest.TestCase):
     """A project with one document, and files that belong to it."""
 

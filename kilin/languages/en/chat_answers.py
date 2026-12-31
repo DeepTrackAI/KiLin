@@ -3,7 +3,8 @@
 Key Features
 ------------
 - Answers to "What have we decided?" and other questions about the chat.
-- What KíLín answers if it is asked to remember something.
+- What KíLín answers if it is asked to remember something, or only told
+  something.
 - The outline of a chat and the overview of the project as texts.
 
 Module Structure
@@ -28,11 +29,12 @@ __all__ = [
     "ALL_ANSWERED", "ALWAYS_REMEMBERED", "AND_MORE", "ASKED_TO_REMEMBER",
     "CHATS", "CHATS_NOT_LISTED", "CONTINUES", "FROM_OUTLINES",
     "FROM_THIS_OUTLINE", "LIST_BEGINS", "MORE_CHATS", "MORE_NOT_LISTED",
-    "MORE_QUESTIONS", "NOTHING_YET", "NOT_COMPLETE", "NOT_REMEMBERED",
-    "NOT_SEARCHED", "OUTCOMES", "PLACES", "QUESTION", "QUESTIONS",
-    "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT", "REMEMBERED_FOR_CHAT",
-    "REMEMBERED_FOR_PROJECT", "SAID_ABOUT", "THIS_CHAT", "TITLES", "TOO_MANY",
-    "TOPICS", "UNCLEAR", "WHOLE_PROJECT", "WITHOUT_CHATS",
+    "MORE_QUESTIONS", "NOTED", "NOTHING_YET", "NOT_COMPLETE",
+    "NOT_REMEMBERED", "NOT_SEARCHED", "OUTCOMES", "PLACES", "QUESTION",
+    "QUESTIONS", "QUOTED_FROM", "QUOTED_INSTEAD", "REMEMBERED_ABOUT",
+    "REMEMBERED_FOR_CHAT", "REMEMBERED_FOR_PROJECT", "SAID_ABOUT",
+    "THIS_CHAT", "TITLES", "TOO_MANY", "TOPICS", "UNCLEAR", "WHOLE_PROJECT",
+    "WITHOUT_CHATS",
 ]
 
 # Which turns an answer is about: this chat, others, or the whole project.
@@ -119,6 +121,9 @@ NOTHING_YET: Final[str] = (
 REMEMBERED_FOR_CHAT: Final[str] = "I'll remember this for this chat"
 REMEMBERED_FOR_PROJECT: Final[str] = (
     "I'll remember this for the whole project")
+# In front of the user's words if a message only tells something. In an
+# outline, where they stand already, it is a sentence of its own.
+NOTED: Final[str] = "Noted"
 # Behind an entry that holds in the whole project.
 WHOLE_PROJECT: Final[str] = "whole project"
 # The answer to "Remember that."

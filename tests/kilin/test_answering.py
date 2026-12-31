@@ -30,6 +30,7 @@ from kilin.project_type import (
     project_type,
 )
 from kilin.rag import Evidence
+from kilin.statements import STATEMENT
 from tests.kilin._answering_support import _turn, _FakeChat
 from tests.kilin._llm_fakes import (
     blocked_tokens as _blocked, fake_cjk_chat as _session, mock_generation,
@@ -1050,12 +1051,12 @@ class TestStatements(unittest.TestCase):
                  else _FakeChat(response=reply))
         decision = answering.route_question(
             router, config, list(turns), message,
-            **{"judge": judge, "statements": True, **options})
+            **{"judge": judge, "statement": STATEMENT, **options})
         return decision, router, judge
 
     def test_statement_needs_no_router(self) -> None:
         for kind in ("literature", "code", "writing", "reviewing",
-                     "creative_brainstorming", "grounded_brainstorming"):
+                     "grounded_brainstorming"):
             for reply in ("1", "1.", "Reply 1", "1: the user tells a fact"):
                 with self.subTest(kind=kind, reply=reply):
                     decision, router, judge = self._decide(
@@ -1108,9 +1109,15 @@ class TestStatements(unittest.TestCase):
              False),
             ("Thanks a lot!", "literature", False),
             ("List passages about the trains.", "literature", False),
+            # It says nothing that could be noted.
+            ("Yes, please.", "literature", False),
+            ("Exactly.", "literature", False),
+            ("Yes, we take the night train.", "literature", True),
             ("a" * longest, "literature", True),
             ("a" * (longest + 1), "literature", False),
             ("The night train is late.", "literature", True),
+            # The answer would use no document, and takes up what is told.
+            ("The night train is late.", "creative_brainstorming", False),
             # Without a shortcut of the project type, a model decides.
             ("Thanks a lot!", "writing", True),
         ):
@@ -1119,8 +1126,26 @@ class TestStatements(unittest.TestCase):
                 self.assertEqual(len(judge.observations), int(asked))
                 self.assertEqual(decision.intent == "statement", asked)
 
+    def test_default_intent_that_uses_documents(self) -> None:
+        """Ask also if it reads a whole one, or leaves it to a tool."""
+
+        project = project_type("literature")
+        for name, mode, asked in (
+            ("question_answering", "document", 1),
+            ("question_answering", "none", 0),
+            ("fact_finding", "none", 1),
+        ):
+            with self.subTest(name=name, mode=mode):
+                judge = _FakeChat(response="1")
+                self.assertEqual(answering._only_tells(judge, replace(
+                    project, default_intent=name, intents={
+                        **project.intents, name: replace(
+                            project.intents[name], retrieval_mode=mode)},
+                ), "We take the night train."), bool(asked))
+                self.assertEqual(len(judge.observations), asked)
+
     def test_only_if_the_caller_and_a_model_allow_it(self) -> None:
-        for options in ({"statements": False}, {"judge": None}):
+        for options in ({"statement": None}, {"judge": None}):
             with self.subTest(options=options):
                 decision, router, judge = self._decide(
                     "We take the night train.", **options)
@@ -1168,16 +1193,22 @@ class TestStatements(unittest.TestCase):
                 self.assertEqual(decision.intent, intent)
                 self.assertEqual(len(router.observations), asked)
                 self.assertEqual(judge.observations, [])
+        # A way that no longer exists is not offered.
+        noted.parameters["intent"] = "no_longer_there"
+        choose = Mock()
+        self._decide(message, turns=(noted,), choose=choose)
+        choose.assert_not_called()
 
 
 class TestReplies(unittest.TestCase):
     """Take a short reply for one to the question that KíLín has asked."""
 
-    ASKED = "Noted: the bus. The plan has a train [1]. Should it change?"
+    ASKED = "By bus [1]. Shall I look for a train?"
 
     def _decide(
-        self, message: str, answer: str = ASKED, intent: str = "statement",
-        kind: str = "literature", **options,
+        self, message: str, answer: str = ASKED,
+        intent: str | None = "question_answering", kind: str = "literature",
+        **options,
     ) -> tuple[answering.RouteDecision, int]:
         """Route a message after one answer.
 
@@ -1186,9 +1217,9 @@ class TestReplies(unittest.TestCase):
         message: str
             Message of the user.
         answer: str, optional
-            The last answer. Defaults to a note that ends with a question.
-        intent: str, optional
-            Its intent. Defaults to ``"statement"``.
+            The last answer. Defaults to one that ends with a question.
+        intent: str | None, optional
+            Its intent. Defaults to ``"question_answering"``.
         kind: str, optional
             Project type. Defaults to ``"literature"``.
         **options
@@ -1205,8 +1236,9 @@ class TestReplies(unittest.TestCase):
         router = _FakeChat(response=json.dumps(
             {"intent": config.default_intent, "standalone": True}))
         decision = answering.route_question(
-            router, config, [_turn("We take the bus.", answer, intent=intent)],
-            message, **{"statements": True, **options})
+            router, config, [_turn("How do we get there?", answer,
+                                   intent=intent)],
+            message, **{"statement": STATEMENT, **options})
         return decision, len(router.observations)
 
     def test_reply_belongs_to_the_question(self) -> None:
@@ -1218,8 +1250,8 @@ class TestReplies(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(self._decide(message), (
                     answering.RouteDecision(
-                        "statement", False, (1,), refers_back=True,
-                        replies_to="Should it change?"), 0))
+                        "question_answering", False, (1,), refers_back=True),
+                    0))
 
     def test_other_messages_go_their_way(self) -> None:
         for message, intent in (
@@ -1233,30 +1265,29 @@ class TestReplies(unittest.TestCase):
             with self.subTest(message=message):
                 decision, asked = self._decide(message)
                 self.assertEqual(decision.intent, intent)
-                self.assertIsNone(decision.replies_to)
                 self.assertEqual(asked, int(intent != "small_talk"))
 
     def test_only_a_question_of_kilin_counts(self) -> None:
-        for answer, intent, question in (
-            (self.ASKED, "statement", "Should it change?"),
-            ("**Do you want a table?**", "question_answering",
-             "Do you want a table?"),
+        for answer, intent, asks in (
+            (self.ASKED, "question_answering", True),
+            ("**Do you want a table?**", "question_answering", True),
             ("It costs 3 euros [1]. Is that too much? [2]",
-             "question_answering", "Is that too much?"),
-            ("The bus is late [1].", "question_answering", None),
+             "question_answering", True),
+            ("The bus is late [1].", "question_answering", False),
             ("Is it late? Yes, by ten minutes [1].", "question_answering",
-             None),
+             False),
             ("The survey asks:\n- How old are you?\n- Do you own a car?",
-             "question_answering", None),
-            ("1. Who pays?\n2. When?", "question_answering", None),
-            ("Hello! How can I help you?", "small_talk", None),
-            ("<think>Which one?", "question_answering", None),
+             "question_answering", False),
+            ("1. Who pays?\n2. When?", "question_answering", False),
+            ("Hello! How can I help you?", "small_talk", False),
+            ("<think>Which one?", "question_answering", False),
+            ("Noted: \u201cWe take the bus.\u201d", "statement", False),
         ):
             with self.subTest(answer=answer):
                 decision, _ = self._decide("OK", answer, intent)
-                self.assertEqual(decision.replies_to, question)
-                self.assertEqual(decision.intent == "small_talk",
-                                 question is None)
+                self.assertEqual(decision.intent, "question_answering"
+                                 if asks else "small_talk")
+                self.assertEqual(decision.refers_back, asks)
 
     def test_reply_keeps_the_kind_of_answer(self) -> None:
         """Go on in the same way, but do not run a tool again."""
@@ -1266,24 +1297,20 @@ class TestReplies(unittest.TestCase):
             ("literature", "conversation_followup", "conversation_followup"),
             ("literature", "fact_finding", "question_answering"),
             ("literature", "no_longer_there", "question_answering"),
+            ("literature", None, "question_answering"),
+            ("literature", ["damaged"], "question_answering"),
             ("writing", "writing", "writing"),
-            ("writing", "statement", "statement"),
             ("code", "debugging", "debugging"),
         ):
             with self.subTest(kind=kind, before=before):
                 decision, asked = self._decide(
                     "Yes, please.", "Shall I go on?", before, kind)
                 self.assertEqual((decision.intent, asked), (after, 0))
-        # Without notes for statements, an ordinary answer replies.
-        self.assertEqual(
-            self._decide("Yes.", statements=False)[0].intent,
-            "question_answering")
 
     def test_answer_that_is_not_used_asks_nothing(self) -> None:
         decision, _ = self._decide("OK", excluded_turn_ids=frozenset({1}))
         self.assertEqual(decision.intent, "small_talk")
-        self.assertIsNone(decision.replies_to)
-        damaged = _turn("We take the bus.", self.ASKED)
+        damaged = _turn("How do we get there?", self.ASKED)
         damaged.parameters = None
         for turns in ([], [damaged]):
             with self.subTest(turns=turns):

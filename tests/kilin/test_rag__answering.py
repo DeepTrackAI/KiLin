@@ -1740,7 +1740,7 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         rt.assert_called_once_with(
             sentinel.router, config, session.turns, "Question",
             excluded_turn_ids=frozenset(), choose=None,
-            judge=session.chat_session, statements=False,
+            judge=session.chat_session, statement=None,
         )
         report.assert_called_once_with(
             rag.ANSWER_PHASE_ROUTING, message="Identifying intent"

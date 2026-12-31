@@ -223,14 +223,14 @@ entry applies at once, also to the message that contains it.
 | Direct answers and texts | All entries | In the instructions and next to the question |
 | `find_fact`, `batch_review`, `paper_overview`; plugins that use `ToolRequest.guidance` | All entries | Next to the question |
 | `show_source` | Only wishes about the answers | Next to the question |
-| `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; small talk | Only wishes about the answers | In the instructions |
+| `generate_paper_summary`, `project_summary`, `writing_check` when it rewrites a line; [notes](answering_pipeline.md#what-the-user-only-tells); small talk | Only wishes about the answers | In the instructions |
 | Other tools, and answers without a model | Nothing | |
 
-Reports and rewritten lines say what a document says, so what the user settled must not
-stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
-German.") from the rest by their wording, in [English](languages.md). The list is never
-in calls that find something: routing, reading notes, checks, saved sentences and
-titles. **Without entries, no prompt says anything about remembering.**
+Reports, rewritten lines and notes say what a document says, so what the user settled must
+not stand there. `is_wish()` in `kilin/to_remember.py` tells wishes ("Always answer in
+German.") from the rest by their wording, in [English](languages.md). The list is never in
+calls that find something: routing, reading notes, checks, saved sentences and titles.
+**Without entries, no prompt says anything about remembering.**
 
 A direct answer has the list in both places because it follows it much better then. In a
 test with invented projects, 102 direct questions at Lagom, Thorough and Deep followed the

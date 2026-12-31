@@ -230,6 +230,7 @@ from kilin.answering import (
     _history_pairs,
     _ignores_conversation,
     _recognized_by_intent,
+    _stored_representation,
     route_question,
     search_text as answering_search_text,
     select_history,
@@ -352,7 +353,10 @@ from kilin.source_views import (
     SourceViewConflict, capture_source_inventory, resolve_source_view,
     validate_source_view,
 )
-from kilin.statements import intent_of, note_prompt
+from kilin.statements import (
+    PASSAGE_SYSTEM, STATEMENT, Note, intent_of, passage_prompt,
+    passage_sentence,
+)
 from kilin.retrievals.source_coverage import (
     asks_for_all_sources,
     group_operation_data,
@@ -605,6 +609,10 @@ _MAX_EXPANDED_RESULTS: Final[int] = require_default_int(
 # Most passages that are read to take note of a statement.
 _MAX_NOTE_PASSAGES: Final[int] = require_default_int(
     _RAG_DEFAULTS, "MAX_NOTE_PASSAGES", "RAG"
+)
+# Token budget for the sentence of a note about what a file says.
+_NOTE_MAX_TOKENS: Final[int] = require_default_int(
+    _RAG_DEFAULTS, "NOTE_MAX_TOKENS", "RAG"
 )
 # Share of a statement's distinctive words that a passage must contain to be
 # cited in an answer without citations; 0 adds none.
@@ -2402,10 +2410,10 @@ class RAGSession:
                 use_router,
                 turn_id,
                 report_phase,
-                statements=(
+                statement=STATEMENT if (
                     confirmation is None and historical_topic is None
                     and not reuse_evidence and retrieval_query is None
-                    and not is_output_revision(question)),
+                    and not is_output_revision(question)) else None,
                 **route_options,
             ) if told is None else self._route_to_chats(told, turn_id)
             # The boundary is enforced even if a custom router returns a
@@ -2439,6 +2447,7 @@ class RAGSession:
                       else told.intent)
             # The user only tells something: a note answers it.
             states = told is None and intent.intent_id not in config.intents
+            note: Note | None = None
             if (
                 historical_topic is not None
                 and config.conversation_memory.enabled
@@ -2545,13 +2554,21 @@ class RAGSession:
                 },
                 turn_id=turn_id,
             ):
-                history_ids = select_history(
-                    len(self.turns),
-                    intent.history_policy,
-                    config.recent_turns,
-                    decision,
-                    excluded_turn_ids=excluded_turn_ids,
-                ) if told is None else list(told.numbers)
+                if told is not None:
+                    history_ids = list(told.numbers)
+                elif states:
+                    # Only the turn that the words point back to.
+                    history_ids = list(
+                        decision.related_turn_ids if decision.refers_back
+                        else ())
+                else:
+                    history_ids = select_history(
+                        len(self.turns),
+                        intent.history_policy,
+                        config.recent_turns,
+                        decision,
+                        excluded_turn_ids=excluded_turn_ids,
+                    )
             recent_ids = select_history(
                 len(self.turns),
                 HISTORY_POLICY_RECENT,
@@ -2926,6 +2943,14 @@ class RAGSession:
                     stream_token(answer)
                 answer = self._without_settled_citations(
                     answer, question, evidence, remembered, uses)
+            elif states:
+                note, evidence = self._take_note(
+                    question, evidence, history_ids,
+                    remembered.instructions, report_phase,
+                )
+                answer = note.text
+                if token_callback is not None:
+                    stream_token(answer)
             else:
                 # Citation IDs belong only to the material actually sent,
                 # after source authorization, selection and renumbering.
@@ -3006,8 +3031,6 @@ class RAGSession:
                         *filter(None, (remembered.question,)),
                     ),
                     groups=answer_groups,
-                    note=states,
-                    replies_to=decision.replies_to,
                 )
                 system_prompt, prompt, compact_context = (
                     self._add_compact_context(
@@ -3162,10 +3185,8 @@ class RAGSession:
                 # An incomplete answer keeps no evidence, and a project type
                 # can switch the citation instruction off: both are left
                 # alone.
-                # What the user has just told is settled as well.
-                own = (question,) if states else ()
                 answer = self._without_settled_citations(
-                    answer, question, evidence, remembered, uses, own)
+                    answer, question, evidence, remembered, uses)
                 conditions = dict((*active, *active_guidance))
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
@@ -3180,17 +3201,11 @@ class RAGSession:
                             system_prompt, resolved_guidance,
                             *(text for _, text in active_guidance),
                         ))),
-                        settled=(*remembered.settled, *own),
+                        settled=remembered.settled,
                         trace_turn_id=turn_id,
                     )
                     if added is not None:
                         effective["added_citations"] = added
-                if states:
-                    # The other passages have nothing to do with the note.
-                    cited = cited_numbers(
-                        _numbered_citations(strip_thinking(answer)))
-                    evidence = tuple(
-                        item for item in evidence if item.citation in cited)
 
             # The coverage notice is deterministic, not an assertion made
             # by the model. Stream it after the model's answer when needed.
@@ -3212,7 +3227,7 @@ class RAGSession:
             # Only citation formatting is corrected here; never modify or
             # retry the answer when the model cites unavailable evidence.
             # Quotes of the user stay as they are.
-            if told is None:
+            if told is None and note is None:
                 answer = _numbered_citations(answer)
                 invalid = _invalid_citations(answer, evidence)
                 if invalid:
@@ -3255,8 +3270,8 @@ class RAGSession:
             self._validate_frozen_sources()
             # The router model writes the one-sentence summary the router
             # reads for this turn later. Only routed turns are read by the
-            # router; small talk and failed answers keep the first sentence,
-            # and so does a note, which begins with what it is about.
+            # router; small talk and failed answers keep the first sentence.
+            # A note writes its own.
             summary = None
             if (
                 use_router and not states
@@ -3296,7 +3311,8 @@ class RAGSession:
             # A compact summary lets the router find this turn later.
             representation = turn_representation(
                 turn, len(self.turns) + 1,
-                summary=summary if told is None else told.summary,
+                summary=summary if told is None and note is None
+                else (told or note).summary,
             )
             if summary is not None:
                 representation["summary_model"] = self.router_model
@@ -8870,7 +8886,7 @@ class RAGSession:
     def _without_settled_citations(
         self: RAGSession, answer: str, question: str,
         evidence: tuple[Evidence, ...], remembered: PromptList,
-        uses: dict[str, object], own: tuple[str, ...] = (),
+        uses: dict[str, object],
     ) -> str:
         """Remove citations behind what comes from the user.
 
@@ -8888,9 +8904,6 @@ class RAGSession:
             Record that gets the number of removed citations as
             ``uncited``, if there are any. The user in square brackets
             counts as one.
-        own: tuple[str, ...], optional
-            What the message itself tells, if it only tells something.
-            Defaults to nothing.
 
         Returns
         -------
@@ -8899,7 +8912,7 @@ class RAGSession:
 
         """
 
-        if not remembered.given and not own:
+        if not remembered.given:
             return answer
         thinking, tag, text = _numbered_citations(answer).rpartition(
             "</think>")
@@ -8907,7 +8920,7 @@ class RAGSession:
             text, (question, *remembered.given,
                    *(item.text for item in evidence)))
         text, removed = remove_settled_citations(
-            text, evidence, (*remembered.settled, *own))
+            text, evidence, remembered.settled)
         if not marks + removed:
             return answer
         uses["uncited"] = marks + removed
@@ -9036,7 +9049,7 @@ class RAGSession:
         excluded_turn_ids: frozenset[int] = frozenset(),
         choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
         turn_count: int | None = None,
-        statements: bool = False,
+        statement: Intent | None = None,
     ) -> RouteDecision:
         """Classify a question's intent and trace the resulting decision.
 
@@ -9063,9 +9076,9 @@ class RAGSession:
         turn_count: int | None, optional
             Number of saved turns before the question. Defaults to ``None``
             for all of them; a regenerated answer has fewer.
-        statements: bool, optional
-            Whether the message may be one that only tells something.
-            Defaults to ``False``.
+        statement: Intent | None, optional
+            Intent for a message that only tells something. Defaults to
+            ``None``: the message cannot be one.
 
         Returns
         -------
@@ -9116,7 +9129,7 @@ class RAGSession:
                     excluded_turn_ids=excluded_turn_ids,
                     choose=choose,
                     judge=self._judge_chat(),
-                    statements=statements,
+                    statement=statement,
                 )
         self._trace_route(
             decision, intent_of(config, decision.intent),
@@ -9286,6 +9299,67 @@ class RAGSession:
         return side_reply(
             self.chat_session, system, prompt, max_new_tokens=max_new_tokens
         )
+
+    def _take_note(
+        self: RAGSession, message: str, evidence: tuple[Evidence, ...],
+        history_ids: Sequence[int], wishes: str,
+        report_phase: Callable[..., None],
+    ) -> tuple[Note, tuple[Evidence, ...]]:
+        """Write the note for a message that only tells something.
+
+        KíLín quotes the message. The larger model, which has recognized it,
+        is asked once more: what do the passages say about it?
+
+        Parameters
+        ----------
+        message: str
+            What the user tells.
+        evidence: tuple[Evidence, ...]
+            Passages found with its words. Without any, no model is asked.
+        history_ids: Sequence[int]
+            Number of the turn that the message points back to, if it does.
+        wishes: str
+            What the user asked to remember about the answers, as
+            instructions, or an empty text.
+        report_phase: Callable[..., None]
+            Receives the progress of the note.
+
+        Returns
+        -------
+        tuple[Note, tuple[Evidence, ...]]
+            The note, and the passages that it cites. A call that fails
+            leaves the quote, which is a complete note.
+
+        """
+
+        if not evidence:
+            return Note(message), ()
+        report_phase(
+            ANSWER_PHASE_GENERATING,
+            message=f"Reading {len(evidence)} references",
+            evidence_count=len(evidence),
+        )
+        before = None
+        if history_ids:
+            earlier = _stored_representation(
+                self.turns[history_ids[-1] - 1], history_ids[-1])
+            before = str(earlier["question"]), str(earlier["summary"])
+        try:
+            reply = side_reply(
+                self._judge_chat(),
+                "\n\n".join(filter(None, (PASSAGE_SYSTEM, wishes))),
+                passage_prompt(message, evidence, before),
+                max_new_tokens=_NOTE_MAX_TOKENS,
+                language_context=(message,),
+            )
+        except Exception:
+            reply = ""
+        found = passage_sentence(
+            _numbered_citations(reply), message, evidence,
+            before[0] if before else "")
+        cited = cited_numbers(found)
+        return Note(message, found), tuple(
+            item for item in evidence if item.citation in cited)
 
     def _add_compact_context(
         self: RAGSession,
@@ -10547,8 +10621,6 @@ def _answer_prompt(
     conditional_guidance: frozenset[str] = frozenset(),
     final_guidance: tuple[str, ...] = (),
     compact_context: str = "",
-    note: bool = False,
-    replies_to: str | None = None,
 ) -> str:
     """Combine a question with separate documentary and memory contexts.
 
@@ -10585,13 +10657,6 @@ def _answer_prompt(
     compact_context: str, optional
         Shortened earlier turns of the chat, apart from source evidence and
         memory. Defaults to an empty string, for none.
-    note: bool, optional
-        Whether the message only tells something. The model then takes note
-        of it (``kilin.statements``), without the instructions for answers.
-        Defaults to ``False``.
-    replies_to: str | None, optional
-        Question of KíLín that such a message replies to. Defaults to
-        ``None``.
 
     Returns
     -------
@@ -10614,13 +10679,6 @@ def _answer_prompt(
 
     """
 
-    if note:
-        return note_prompt(
-            question,
-            [evidence_block(item, item.citation) for item in evidence],
-            [*filter(None, (compact_context, *final_guidance))],
-            asked=replies_to,
-        )
     guidance = (guidance or "").strip()
     if groups:
         guidance = "\n\n".join(filter(None, (
