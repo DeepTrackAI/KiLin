@@ -69,7 +69,8 @@ class TestEngineSourceOrganization(unittest.TestCase):
         return self.command(
             "preview", revision=snapshot.manifest.revision,
             sha256=snapshot.sha256, edits=edits if edits is not None else [
-                {"kind": "role", "path": "manuscript.md", "role": "primary"},
+                {"kind": "role", "path": "manuscript.md",
+                 "role": "under_review"},
             ], **fields,
         )
 
@@ -81,7 +82,7 @@ class TestEngineSourceOrganization(unittest.TestCase):
         self.assertEqual(inspected["pending_roles"],
                          ["manuscript.md", "supplement.md"])
         preview = self.preview([
-            {"kind": "role", "path": "manuscript.md", "role": "primary"},
+            {"kind": "role", "path": "manuscript.md", "role": "under_review"},
             {"kind": "role", "path": "supplement.md",
              "role": "supplementary"},
             {"kind": "relation", "source": "supplement.md",
@@ -169,9 +170,9 @@ class TestEngineSourceOrganization(unittest.TestCase):
         for edits in (None, [{"kind": "resolve", "path": "manuscript.md",
                               "restore": 1}],
                       [{"kind": "role", "path": "../outside.md",
-                        "role": "primary"}],
+                        "role": "under_review"}],
                       [{"kind": "role", "path": "manuscript.md",
-                        "role": "primary", "extra": 1}]):
+                        "role": "under_review", "extra": 1}]):
             with self.subTest(edits=edits):
                 snapshot = read_source_manifest(self.project)
                 result = self.command(
@@ -191,7 +192,7 @@ class TestEngineSourceOrganization(unittest.TestCase):
                     "action": "add"}
         for edit, reason in (
             ("role", "Each source edit must be an object."),
-            ({"kind": "role", "path": 1, "role": "primary"},
+            ({"kind": "role", "path": 1, "role": "under_review"},
              "Invalid role edit."),
             ({"kind": "role", "path": "manuscript.md", "role": 1},
              "Invalid role edit."),

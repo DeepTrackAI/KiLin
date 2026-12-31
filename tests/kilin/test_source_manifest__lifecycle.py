@@ -157,14 +157,14 @@ class TestSourceLifecycle(unittest.TestCase):
         paper = self.file("paper.tex", "\\bibliography{refs}\n")
         refs = self.file("refs.bib")
         project = self.create(paper, refs)
-        self.edit(project, kilin.RoleEdit("paper.tex", "primary"),
+        self.edit(project, kilin.RoleEdit("paper.tex", "under_review"),
                   kilin.RelationEdit("refs.bib", "paper.tex",
                                      "bibliography_for"))
         paper.write_text("changed manuscript\n")
         kilin.sync_project_sources(project,
                                    on_organization=self.outcomes.append)
         self.assertFalse(self.outcomes[-1].changed)
-        self.assertEqual(self.roles(project)["paper.tex"], "primary")
+        self.assertEqual(self.roles(project)["paper.tex"], "under_review")
         self.assertEqual(self.inspect(project).active_relations[0].origin,
                          "user")
         kilin.remove_workspace_sources(
@@ -180,7 +180,7 @@ class TestSourceLifecycle(unittest.TestCase):
         self.assertIn("paper.tex", self.inspect(project).pending_roles)
         self.assertNotIn("paper.tex", self.roles(project))
         self.edit(project, kilin.ResolveSourceEdit("paper.tex", True))
-        self.assertEqual(self.roles(project)["paper.tex"], "primary")
+        self.assertEqual(self.roles(project)["paper.tex"], "under_review")
         self.assertEqual(self.inspect(project).active_relations[0].origin,
                          "user")
 
@@ -188,7 +188,7 @@ class TestSourceLifecycle(unittest.TestCase):
         paper = self.file("paper.tex", "\\bibliography{refs}\n")
         refs = self.file("refs.bib")
         project = self.create(paper, refs)
-        self.edit(project, kilin.RoleEdit("paper.tex", "primary"),
+        self.edit(project, kilin.RoleEdit("paper.tex", "under_review"),
                   kilin.RelationEdit("refs.bib", "paper.tex",
                                      "bibliography_for", "unlink"))
         paper.write_text("\\bibliography{refs}\nupdated manuscript\n")
@@ -203,7 +203,7 @@ class TestSourceLifecycle(unittest.TestCase):
         self.assertIn(archive, view.selected)
         self.assertNotIn(archive, self.roles(project))
         self.assertNotIn(archive, view.pending_roles)
-        self.assertEqual(self.roles(project)["paper.tex"], "primary")
+        self.assertEqual(self.roles(project)["paper.tex"], "under_review")
         self.assertEqual(view.active_relations, ())
         self.assertEqual(len(view.snapshot.manifest.suppressed_automatic), 1)
 
@@ -235,7 +235,7 @@ class TestSourceLifecycle(unittest.TestCase):
     def test_partial_removal_reconciles_only_deleted_paths(self):
         a, b = self.file("a.md"), self.file("b.md")
         project = self.create(a, b)
-        self.edit(project, kilin.RoleEdit("a.md", "primary"),
+        self.edit(project, kilin.RoleEdit("a.md", "under_review"),
                   kilin.RoleEdit("b.md", "reference"))
         unlink = Path.unlink
 
@@ -252,7 +252,7 @@ class TestSourceLifecycle(unittest.TestCase):
                 )
         self.assertEqual(self.roles(project), {"b.md": "reference"})
         self.assertEqual(self.outcomes[-1].inspection.inactive_files[0].role,
-                         "primary")
+                         "under_review")
         self.assertTrue(a.exists() and b.exists())
 
     def test_partial_managed_sync_records_successful_import(self):
@@ -287,7 +287,7 @@ class TestSourceLifecycle(unittest.TestCase):
             a.parent, "reviewing", self.root / "mirrors",
             on_organization=self.outcomes.append,
         )
-        self.edit(project, kilin.RoleEdit("a.md", "primary"))
+        self.edit(project, kilin.RoleEdit("a.md", "under_review"))
         (a.parent / "old.md").unlink()
         self.file("original/b.md")
         self.file("original/c.md")
@@ -305,7 +305,7 @@ class TestSourceLifecycle(unittest.TestCase):
                     a.parent, project.root,
                     on_organization=self.outcomes.append,
                 )
-        self.assertEqual(self.roles(project), {"a.md": "primary",
+        self.assertEqual(self.roles(project), {"a.md": "under_review",
                                                "b.md": "unassigned"})
         self.assertEqual(self.outcomes[-1].inspection.inactive_files[0].path,
                          "old.md")
@@ -313,7 +313,7 @@ class TestSourceLifecycle(unittest.TestCase):
 
     def test_a_profile_with_another_source_folder_is_rejected(self):
         project = self.create(self.file("a.md"))
-        self.edit(project, kilin.RoleEdit("a.md", "primary"))
+        self.edit(project, kilin.RoleEdit("a.md", "under_review"))
         external = self.file("external/a.md").parent
         profile = project.root / "profile.ini"
         config = ConfigParser()
@@ -452,12 +452,12 @@ class TestSourceLifecycle(unittest.TestCase):
         (archive / "old.md").write_text("untracked version\n")
         (project.source / "a.md").write_text("content\n")
         kilin.refresh_source_manifest(project)
-        self.edit(project, kilin.RoleEdit("a.md", "primary"))
+        self.edit(project, kilin.RoleEdit("a.md", "under_review"))
         relocated = self.root / "relocated"
         project.root.rename(relocated)
         project = kilin.open_project(relocated)
         self.assertEqual(self.inspect(project).selected, ("a.md",))
-        self.assertEqual(self.roles(project), {"a.md": "primary"})
+        self.assertEqual(self.roles(project), {"a.md": "under_review"})
         self.assertFalse(kilin.refresh_source_manifest(project).changed)
 
     def test_metadata_refresh_keeps_models_vectors_cards_and_history(self):
@@ -476,7 +476,7 @@ class TestSourceLifecycle(unittest.TestCase):
         index.write_bytes(b"existing vectors")
         previous = (session.chunks, session.indexes, session.turns,
                     session.chat_session, session.embedding_session)
-        self.edit(project, kilin.RoleEdit("a.md", "primary"),
+        self.edit(project, kilin.RoleEdit("a.md", "under_review"),
                   kilin.RelationEdit("b.md", "a.md", "supplement_to"))
         result = session.refresh_source_metadata()
         self.assertEqual(result.inspection, self.inspect(project))

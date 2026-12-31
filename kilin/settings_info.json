@@ -256,6 +256,11 @@
       "summary": "Declares relation types whose linked sources may provide lookup material.",
       "description": "Selects declared relation IDs for lookup rather than scientific support. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
     },
+    "project_behavior.intents.retrieval.target_roles": {
+      "title": "Readable roles",
+      "summary": "Limits an ordinary intent to files with certain roles.",
+      "description": "Lists declared role IDs. Without any, the intent can use files of every role. Files that are linked to a readable one by the relations above still come with it. The accepted project vocabulary validates the policy. Tool-backed intents own their policies."
+    },
     "project_behavior.intents.retrieval.grouped": {
       "title": "Logical document groups",
       "summary": "Counts independent anchors rather than individual files in source-first retrieval.",

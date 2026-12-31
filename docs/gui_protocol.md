@@ -666,7 +666,7 @@ After inspection, submit a preview with the returned revision and digest.
 An example element of its `edits` list is:
 
 ```json
-{"kind": "role", "path": "manuscript.md", "role": "primary"}
+{"kind": "role", "path": "manuscript.md", "role": "under_review"}
 ```
 
 A preview response includes `inspection`, `proposed_source_organization`,

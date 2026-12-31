@@ -59,9 +59,16 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
                         self.assertEqual(intent.related_evidence, ())
                         self.assertEqual(intent.related_lookup, ())
         reviewing = kilin.project_type("reviewing")
-        self.assertIn("primary", reviewing.source_organization.roles)
-        self.assertNotEqual(reviewing.source_organization.default_role,
-                            "primary")
+        # A manuscript and the comments on it are never taken for each other.
+        for role in ("under_review", "reviewer_comments"):
+            self.assertIn(role, reviewing.source_organization.roles)
+            self.assertNotEqual(reviewing.source_organization.default_role,
+                                role)
+        self.assertEqual({
+            name: intent.target_roles
+            for name, intent in reviewing.intents.items()
+            if intent.target_roles
+        }, {"review_writing": ("reviewer_comments",)})
         self.assertNotIn("generate_paper_summary", {
             i.tool.name for i in reviewing.intents.values() if i.tool
         })
@@ -77,23 +84,31 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
         intent = config.intents["explain"]
         self.assertEqual(intent.related_evidence, ())
         self.assertEqual(intent.related_lookup, ())
+        self.assertEqual(intent.target_roles, ())
         self.assertFalse(intent.include_related_evidence)
 
     def test_custom_intent_policy_is_distinct_from_conversation_policy(self):
         raw = _organized_type()
+        raw["intents"]["explain"]["retrieval"]["target_roles"] = [
+            "references", "article"]
         config = _parse_project_type("example", raw, bind_tools=False)
         intent = config.intents["explain"]
         self.assertEqual(intent.related_evidence, ("attached_to",))
         self.assertEqual(intent.related_lookup, ("citations_for",))
+        self.assertEqual(intent.target_roles, ("references", "article"))
         self.assertTrue(intent.include_related_evidence)
         raw["intents"]["explain"]["retrieval"]["related_evidence"].clear()
         self.assertEqual(intent.related_evidence, ("attached_to",))
         self.assertEqual(deepcopy(config), config)
 
     def test_invalid_intent_policies_and_tool_ownership(self):
-        for key in ("related_evidence", "related_lookup"):
-            for value in (None, True, "attached_to", {}, [None],
-                          ["unknown"], ["attached_to", "attached_to"]):
+        for key, known, other in (
+            ("related_evidence", "attached_to", "article"),
+            ("related_lookup", "attached_to", "article"),
+            ("target_roles", "article", "attached_to"),
+        ):
+            for value in (None, True, known, {}, [None], ["unknown"],
+                          [other], [known, known]):
                 raw = _organized_type()
                 raw["intents"]["explain"]["retrieval"][key] = value
                 with self.subTest(key=key, value=value):

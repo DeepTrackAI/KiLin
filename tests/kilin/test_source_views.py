@@ -55,15 +55,15 @@ class TestSourceViews(unittest.TestCase):
                 f"source: {path.as_posix()}\n".encode("utf-8")
             )
         self.edit(
-            RoleEdit(self.a.as_posix(), "primary"),
-            RoleEdit(self.b.as_posix(), "primary"),
+            RoleEdit(self.a.as_posix(), "under_review"),
+            RoleEdit(self.b.as_posix(), "under_review"),
             RoleEdit(self.peer.as_posix(), "reference"),
             RoleEdit(self.si.as_posix(), "supplementary"),
             RoleEdit(self.nested.as_posix(), "supplementary"),
             # An explicit scientific role cannot turn a .bib into a paper.
             RoleEdit(self.bib.as_posix(), "reference"),
             RoleEdit(self.missing_text.as_posix(), "supplementary"),
-            RoleEdit(self.retained.as_posix(), "primary"),
+            RoleEdit(self.retained.as_posix(), "under_review"),
             RelationEdit(self.si.as_posix(), self.a.as_posix(),
                          "supplement_to"),
             RelationEdit(self.si.as_posix(), self.b.as_posix(),
@@ -82,7 +82,7 @@ class TestSourceViews(unittest.TestCase):
         self.inspection = self.inspect()
         self.inventory = self.capture(self.inspection)
         self.policy = SourcePolicy(
-            target_roles=("primary",),
+            target_roles=("under_review",),
             related_evidence=("supplement_to",),
             related_lookup=("bibliography_for",), grouped=True,
         )
@@ -147,7 +147,7 @@ class TestSourceViews(unittest.TestCase):
                          self.inventory.generation)
 
     def test_different_policies_and_associations_remain_independent(self):
-        no_links = self.view(SourcePolicy(target_roles=("primary",)))
+        no_links = self.view(SourcePolicy(target_roles=("under_review",)))
         self.assertEqual(no_links.evidence, (self.a, self.b))
         self.assertEqual(no_links.lookup, ())
         association = self.view(SourcePolicy(
@@ -169,7 +169,7 @@ class TestSourceViews(unittest.TestCase):
 
     def test_separate_target_candidate_and_related_role_filters(self):
         view = self.view(SourcePolicy(
-            target_roles=("primary",), candidate_roles=("reference",),
+            target_roles=("under_review",), candidate_roles=("reference",),
             related_evidence=("supplement_to",), evidence_roles=(),
             related_lookup=("bibliography_for",),
             lookup_roles=("reference",),
@@ -593,7 +593,7 @@ class TestSourceViewDeclarations(unittest.TestCase):
                     SourceScope(mode, paths)
         for kwargs in (
             {"purpose": "publication"}, {"grouped": 1},
-            {"target_roles": ["primary"]}, {"candidate_roles": ("",)},
+            {"target_roles": ["under_review"]}, {"candidate_roles": ("",)},
             {"related_evidence": ("related_to", "related_to")},
             {"related_lookup": ("UPPER",)},
             {"purpose": "raw", "grouped": True},

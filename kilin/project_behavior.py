@@ -114,7 +114,7 @@ _RETRIEVAL_FIELDS: Final[frozenset[str]] = frozenset((
     "mode", "strategy", "include_related_evidence", "prefer_source_code",
     "max_tokens", "max_sources", "passages_per_source", "max_passages",
     "evidence_tokens", "coverage", "related_evidence", "related_lookup",
-    "grouped",
+    "target_roles", "grouped",
 ))
 
 
@@ -274,6 +274,7 @@ def _intent_values(intent: Intent) -> dict[str, object]:
         retrieval.update({
             "related_evidence": list(intent.related_evidence),
             "related_lookup": list(intent.related_lookup),
+            "target_roles": list(intent.target_roles),
         })
     if (
         intent.retrieval_mode == "search"

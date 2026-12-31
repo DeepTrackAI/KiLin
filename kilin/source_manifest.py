@@ -34,7 +34,7 @@ Examples
 >>> import kilin
 >>> # project = kilin.open_project("/path/to/project")
 >>> # change = kilin.preview_source_manifest(project, (
->>> #     kilin.RoleEdit("paper.pdf", "primary"),
+>>> #     kilin.RoleEdit("paper.pdf", "under_review"),
 >>> #     kilin.RelationEdit("supplement.pdf", "paper.pdf", "attached_to"),
 >>> # ))
 >>> # result = kilin.apply_source_manifest(project, change)

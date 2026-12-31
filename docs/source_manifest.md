@@ -96,7 +96,7 @@ modification. JSON contains precisely the following fields. A complete example
       "origin": "distribution",
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
-    "roles": ["unassigned", "primary", "supplementary", "reference", "bibliography"],
+    "roles": ["unassigned", "under_review", "supplementary", "reference", "bibliography"],
     "default_role": "unassigned",
     "relation_types": {
       "attached_to": {"behavior": "dependency"},
@@ -110,7 +110,7 @@ modification. JSON contains precisely the following fields. A complete example
     "detector_versions": {"latex_bibliography": "1"}
   },
   "files": {
-    "manuscript.tex": {"role": "primary", "origin": "user"},
+    "manuscript.tex": {"role": "under_review", "origin": "user"},
     "refs.bib": {"role": "bibliography", "origin": "user"},
     "supplement.pdf": {"role": "supplementary", "origin": "user"}
   },
@@ -148,16 +148,17 @@ links stay valid when the whole workspace is moved. The core checks the folder
 on the disk separately; the file does not authorize reads.
 
 ```text
-File                 Role           Link to the file above  What it means
--------------------  -------------  ----------------------  -------------------
-manuscript.tex       primary                                a document
-  +- supplement.pdf  supplementary  supplement_to           evidence for it
-  +- protocol.docx   unassigned     attached_to             evidence for it
-  +- refs.bib        bibliography   bibliography_for        only looked up
-letter.tex           primary                                another document
-  +- refs.bib        bibliography   bibliography_for        the same file again
+File                 Role               Link to file above  What it means
+-------------------  -----------------  ------------------  -------------------
+manuscript.tex       under_review                           a document
+  +- supplement.pdf  supplementary      supplement_to       evidence for it
+  +- protocol.docx   unassigned         attached_to         evidence for it
+  +- refs.bib        bibliography       bibliography_for    only looked up
+letter.tex           under_review                           another document
+  +- refs.bib        bibliography       bibliography_for    the same file again
+my_comments.docx     reviewer_comments                      a document as well
 smith2020.pdf        reference                              a document
-lee2021.pdf          reference      related_to              one more document
+lee2021.pdf          reference          related_to          one more document
 ```
 
 A file with an active dependency (`supplement_to`, `attached_to`,
@@ -201,7 +202,7 @@ inspection = kilin.inspect_source_manifest(project)
 print(inspection.selected)
 
 preview = kilin.preview_source_manifest(project, (
-    kilin.RoleEdit("manuscript.pdf", "primary"),
+    kilin.RoleEdit("manuscript.pdf", "under_review"),
     kilin.RoleEdit("supplement.pdf", "supplementary"),
     kilin.RelationEdit("supplement.pdf", "manuscript.pdf", "supplement_to"),
 ))
@@ -295,8 +296,8 @@ produce links. Selected inactive matches cannot be substituted by another file
 with the same basename. An implicit compiled companion must be a selected
 `.bbl` with the same stem in the same directory. Both the declared database and
 compiled companion can be linked. A shared bibliography can have several
-parents. No role is inferred, and no supplement or primary manuscript is
-guessed from its name. Missing or unreadable text is reported; an unreadable
+parents. No role is inferred, and no supplement or manuscript is guessed from
+its name. Missing or unreadable text is reported; an unreadable
 referring document does not cause accepted automatic links to be deleted.
 
 The saved rule's mode determines whether eligible edges are applied or
@@ -382,7 +383,7 @@ prompt or assign scientific roles. `pending_roles` includes current
 selected physical files; `current_files` excludes tracked historical copies
 listed in `retained_versions`. Retained versions can be edited one by one and
 are indexed like other files. They do not become new
-current-primary candidates or automatic bibliography parents merely because
+independent documents or automatic bibliography parents merely because
 `keep_both` saved them. Untracked contents of the reserved version directory
 are excluded from scans of managed sources.
 

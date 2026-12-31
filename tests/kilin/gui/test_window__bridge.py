@@ -93,7 +93,7 @@ class TestGUIProtocolBridge(unittest.TestCase):
             "project": "/project", "request_id": 1, "operation": "preview",
             "revision": 0, "sha256": "a" * 64,
             "edits": [{"kind": "role", "path": "nested/a.md",
-                       "role": "primary"}],
+                       "role": "under_review"}],
         }
         self.bridge.sourceOrganization(json.dumps(request))
         self.assertEqual(self.commands, [{

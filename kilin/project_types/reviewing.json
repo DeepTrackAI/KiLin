@@ -4,7 +4,8 @@
   "source_organization": {
     "roles": [
       "unassigned",
-      "primary",
+      "under_review",
+      "reviewer_comments",
       "supplementary",
       "reference",
       "bibliography",
@@ -272,7 +273,10 @@
         "policy": "recent"
       },
       "retrieval": {
-        "mode": "none"
+        "mode": "none",
+        "target_roles": [
+          "reviewer_comments"
+        ]
       },
       "memory": {
         "indexing": "never",

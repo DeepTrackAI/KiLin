@@ -193,16 +193,17 @@ Missing/corrupt manifests and detector mismatches are reported rather than
 implicitly repaired or adopted.
 
 Ordinary intents have `retrieval.related_evidence` and
-`retrieval.related_lookup` arrays of declared relation IDs. The core behavior
+`retrieval.related_lookup` arrays of declared relation IDs, and a
+`retrieval.target_roles` array of declared role IDs. The core behavior
 editor accepts these fields in the existing `intent` scope and validates the
-merged type before saving. Empty arrays select no linked relations; omitted
-configuration defaults to empty. The Intents GUI preserves these arrays from
+merged type before saving. Empty arrays select no linked relations and files
+of every role; omitted configuration defaults to empty. The Intents GUI preserves these arrays from
 its editor payload but does not expose dedicated controls for them. Edit them
 through the core behavior editor for an existing project, or in the
 project-type definition for inherited intent defaults. The source organization
 GUI edits the accepted vocabulary and graph, not per-intent retrieval
 policies. Tool-backed intents cannot set them. `include_related_evidence`
-still means earlier conversation evidence. Ordinary retrieval uses the accepted relation vocabulary and
+still means earlier conversation evidence. Ordinary retrieval uses the accepted vocabulary and
 resolved source view; changing these arrays does not rebuild indexes or
 grant new filesystem access. The global editor cannot edit
 `source_organization`; actual accepted vocabulary and graph state belong to

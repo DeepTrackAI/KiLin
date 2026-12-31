@@ -159,7 +159,9 @@ dependencies must already be suitable for its profile.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable, Collection, Iterable, Iterator, Mapping, Sequence,
+)
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -6278,6 +6280,7 @@ class RAGSession:
         """
         inspection, inventory = self._source_operation_state()
         policy = SourcePolicy(
+            target_roles=intent.target_roles or None,
             related_evidence=intent.related_evidence,
             related_lookup=intent.related_lookup,
             grouped=route_scope and intent.grouped,
@@ -6289,6 +6292,8 @@ class RAGSession:
         ))))
         resolution = resolve_documents(
             request, self._ask_router, known, selected=selected,
+            eligible=(_with_roles(inspection, intent.target_roles)
+                      if intent.target_roles else None),
             cards=self._card_metadata(view=project_view),
             documents=project_view.targets,
             authors=not intent.prefer_source_code,
@@ -10338,6 +10343,29 @@ def _pdf_text_cache_identity(mode: OcrMode) -> str:
     return _source_pdf_identity(
         mode, environment_identity=_ocr_environment_identity,
     )
+
+
+def _with_roles(
+    inspection: SourceManifestInspection, roles: Collection[str],
+) -> tuple[Path, ...]:
+    """Return the files that have one of some roles.
+
+    Parameters
+    ----------
+    inspection: SourceManifestInspection
+        Accepted state of the sources.
+    roles: Collection[str]
+        Role IDs.
+
+    Returns
+    -------
+    tuple[pathlib.Path, ...]
+        Their paths. A role that the project does not have fits no file.
+
+    """
+
+    return tuple(Path(item.path) for item in inspection.active_files
+                 if item.role in roles)
 
 
 def _document_evidence(selection: DocumentSelection) -> tuple[Evidence, ...]:
