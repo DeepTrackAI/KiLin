@@ -617,6 +617,11 @@ calls the same stdin iterator **during** that answer and accepts the next
   cancel the plan.
 - Option questions accept `option:<zero-based index>` or `cancel`. An
   invalid/out-of-range value or EOF cancels the question.
+- A question with `allow_cancel: false` has no Cancel button. KíLín itself asks
+  it, before an answer is written: how to answer a question that was
+  [asked twice in a row](answering_pipeline.md#intent-routing-and-fallback),
+  and whether to read
+  [a file that the message only names](answering_pipeline.md#a-file-that-the-message-asks-for).
 - Other commands received while waiting emit an `error` with
   `pending_choice: true`, asking the user to answer the pending decision;
   they are consumed rather than queued for execution afterward. This

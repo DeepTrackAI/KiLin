@@ -208,6 +208,7 @@ assert.equal(buttons[0].textContent, 'Same way again');
 assert.equal(buttons[1].textContent, 'Try another way');
 buttons[1].events.click();
 assert.deepEqual(commands, ['option:1']);
+assert.equal(pendingTurn.detail.textContent, 'Try another way');
 """)
 
     def test_model_and_network_plans_require_an_explicit_choice(self):

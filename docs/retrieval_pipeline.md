@@ -818,6 +818,9 @@ There are several distinct retrieval modes determined by the selected
 | `reuse` | Reuse evidence from related earlier turns without a new general search. |
 | `none` | Generate or otherwise handle a request without retrieval. |
 
+With `reuse` and `none`, a file that the message asks for
+[is read all the same](answering_pipeline.md#a-file-that-the-message-asks-for).
+
 See the canonical values in `project_type.py`. The `document` path uses
 `retrievals/document_reading.py`: `named_paths()`, `dominant_path()`,
 `read_document()` and `DocumentSelection` distinguish explicit names from

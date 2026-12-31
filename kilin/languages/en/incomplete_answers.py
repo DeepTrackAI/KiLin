@@ -3,6 +3,7 @@
 Key Features
 ------------
 - A question that does not tell which documents it means.
+- Files that a request names without a clear need, or never reads.
 - Evidence that does not cover what was asked for.
 - A reply of the model that is empty, cut off or does not have the form that
   a tool needs.
@@ -29,10 +30,12 @@ __all__ = [
     "AND_NAMED", "CANCELLED", "CONTENT_LIMITED", "DESCRIBED",
     "DISCUSSED_EARLIER", "DISCUSSED_TOGETHER", "FEWER_SOURCES",
     "FILE_UNAVAILABLE", "FOR_EXAMPLE", "GROUPS_INCOMPLETE", "INCOMPLETE",
-    "INCOMPLETE_ITEMS", "INVALID_PATH", "LINKED_FILE", "MODEL_ERROR", "NAMED",
-    "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE", "NAME_ONE_LIKE",
+    "INCOMPLETE_ITEMS", "INVALID_PATH", "JUST_ANSWER", "LINKED_FILE",
+    "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
+    "NAME_ONE_LIKE",
     "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE", "NOT_COMPLETED",
-    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_SELECTED", "NO_ANSWER",
+    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_READ", "NOT_SELECTED",
+    "NO_ANSWER",
     "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
     "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
@@ -40,7 +43,8 @@ __all__ = [
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
     "NO_WORDS", "ONLY_DOCUMENT", "OTHER_NUMBER", "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
-    "READING_COVERAGE", "READING_FAILED", "READING_PART", "REPEATED",
+    "READING_COVERAGE", "READING_FAILED", "READING_PART", "READ_FILES",
+    "READ_THEM", "REPEATED",
     "REPEATED_THINKING", "SCANNED_ONLY", "SELECT_SOURCE", "SEVERAL_DOCUMENTS",
     "SEVERAL_FILES", "SOURCES_INCOMPLETE", "STILL_THINKING", "TEXT_KEPT",
     "THINKING_KEPT", "TOO_LONG", "UNCLEAR_SECOND", "UNKNOWN_DOCUMENT",
@@ -72,6 +76,20 @@ SELECT_SOURCE: Final[str] = "Re-select or name an available source."
 NAME_ONE: Final[str] = "Please specify the exact relative filename."
 POSSIBLE_FILES: Final[str] = "Possible files: {names}."
 NAME_DOCUMENTS: Final[str] = "Please name the document(s) to use."
+# When a request names files, but does not tell whether it needs what is in
+# them: the question to the user, and its two buttons. The first one is for one
+# file or for several.
+READ_FILES: Final[str] = "Should I read {names} for this?"
+READ_THEM: Final[tuple[str, str]] = ("Read it", "Read them")
+JUST_ANSWER: Final[str] = "Just answer"
+# When this kind of request never reads a file that it names, below the answer,
+# for one file and for several.
+NOT_READ: Final[tuple[str, str]] = (
+    "{names} was not read: this kind of request only reads files with the "
+    "role {roles}.",
+    "{names} were not read: this kind of request only reads files with the "
+    "role {roles}.",
+)
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (
     "This request concerns the previous answer, not sources."

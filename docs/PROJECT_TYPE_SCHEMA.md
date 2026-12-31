@@ -320,9 +320,10 @@ purposes:
 
 A source-free intent can set these four names to `false`; it can also
 override only one name without affecting the others. With
-`evidence_available` off in both maps, an answer without citations stays as
-it is; otherwise KíLín adds the
-[missing citations](answering_pipeline.md#missing-citations). All six bundled
+`evidence_available` off in both maps, the answers
+[have no citations](answering_pipeline.md#answers-without-citations); otherwise
+KíLín adds the
+[missing ones](answering_pipeline.md#missing-citations). All six bundled
 types enable the four conditions, except for explicit opt-outs in
 small talk and dedicated source-free editing intents. Writing's
 `grounded_writing` intent replaces the citation-placement text so that
@@ -405,8 +406,10 @@ the field. Grouped source quotas count logical anchors and passage quotas
 apply to groups, with shared physical passages counted once against global
 passage and estimated-token limits. The mode `document` reads one
 selected file/function subject to the budget, `reuse` uses related earlier
-evidence, and `none` requests no ordinary evidence. See the
-[retrieval pipeline](retrieval_pipeline.md) for precise behavior.
+evidence, and `none` requests no ordinary evidence. With the last two, a file
+that the message asks for
+[is read all the same](answering_pipeline.md#a-file-that-the-message-asks-for).
+See the [retrieval pipeline](retrieval_pipeline.md) for precise behavior.
 
 The two relation policies are independent of `include_related_evidence` and
 comparison semantics. Both arrays must refer to the enclosing type's

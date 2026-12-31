@@ -23,6 +23,7 @@ from kilin.retrievals.evidence_budget import (
     coverage_report,
     evidence_block,
     evidence_tokens,
+    without_headers,
 )
 
 
@@ -46,6 +47,56 @@ def _item(source: str, number: int, text: str = "data") -> Evidence:
     """
 
     return Evidence(number, Path(source), number, number, None, text)
+
+
+class TestCopiedHeaders(unittest.TestCase):
+    """Take out where a passage stands, and nothing that a user wrote."""
+
+    ITEMS = (_item("play.md", 1, "The ghost sleeps."),
+             _item("props.txt", 2, "One lamp."))
+
+    def test_line_in_front_of_a_text_is_taken_out(self):
+        for text, expected, removed in (
+            ("play.md:1-1\nA ghost sleeps.", "A ghost sleeps.", 1),
+            ("play.md:1-1  \n\nA ghost sleeps.", "A ghost sleeps.", 1),
+            ("Here it is:\n\nplay.md:1-1\n\nA ghost.\n\nprops.txt:2-2\n"
+             "A lamp.",
+             "Here it is:\n\nA ghost.\n\nA lamp.", 2),
+            ("Here it is:\nplay.md:1-1\nA ghost.", "Here it is:\nA ghost.",
+             1),
+            # The empty lines of the text itself stay.
+            ("Here it is:\nplay.md:1-1\n\nA ghost.\n\n\nThe end.\n",
+             "Here it is:\n\nA ghost.\n\n\nThe end.\n", 1),
+            ("play.md:1-1\nA ghost.\n\n\nThe end.\n",
+             "A ghost.\n\n\nThe end.\n", 1),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    without_headers(text, self.ITEMS, "Shorten play.md."),
+                    (expected, removed))
+
+    def test_everything_else_stays(self):
+        for text in (
+            "A ghost sleeps.\n\n\nAnd wakes.\n",
+            "play.md:1-3\nA ghost sleeps.",
+            "The ghost is in play.md:1-1\nand sleeps.",
+            "- play.md:1-1\nA ghost sleeps.",
+            # Places that answer a question, with no text behind them.
+            "play.md:1-1",
+            "The ghost and the lamp are here:\nplay.md:1-1\n\nprops.txt:2-2\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(without_headers(text, self.ITEMS, ""),
+                                 (text, 0))
+
+    def test_line_of_the_user_stays(self):
+        """Know it from the message and from the files."""
+        text = "play.md:1-1\nA ghost sleeps."
+        self.assertEqual(
+            without_headers(text, self.ITEMS, f"Improve this:\n{text}"),
+            (text, 0))
+        items = (*self.ITEMS, _item("list.md", 3, "All:\nplay.md:1-1\nend"))
+        self.assertEqual(without_headers(text, items, ""), (text, 0))
 
 
 class TestEvidenceLimits(unittest.TestCase):

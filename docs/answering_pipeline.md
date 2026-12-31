@@ -95,7 +95,8 @@ ask(question, options)
    |     +-- search -> ranked chunks within the resolved source view
    |     +-- document -> eligible full document with budget
    |     +-- reuse -> verified current evidence from related turns
-   |     `-- none -> no new evidence
+   |     +-- none -> no new evidence
+   |     `-- a file that the message asks for -> read it with the last two, too
    +-- retrieve conversation memory when permitted for a direct answer
    +-- choose exactly one answer producer
    |     +-- registered tool (owns its retrieval and generation) -> ToolResult
@@ -581,7 +582,9 @@ for actual selection and token accounting.
 `ask()` supports per-turn `retrieval_count`, `retrieval_query`,
 `reuse_evidence`, answer guidance and generation settings. The original
 question remains the question to answer even when search text differs.
-`RAGSession` then chooses among `search`, `document`, `reuse` and `none`.
+`RAGSession` then chooses among `search`, `document`, `reuse` and `none`; the
+last two become one of the first two if the message
+[asks for a file](#a-file-that-the-message-asks-for).
 The retrieved evidence supplies exact text and source coordinates, with
 citation numbers referenced by the answer. A named-document operation may
 use a restricted [source view](retrieval_pipeline.md#source-views-and-operation-snapshots)
@@ -641,6 +644,45 @@ prompt. Retrieved chunks, related evidence, full-document selection, chat
 history and tool notes have different limits. See
 [Retrieval pipeline](retrieval_pipeline.md) for how each channel and
 `DocumentSelection` works.
+
+### A file that the message asks for
+
+An intent with the mode `none` works with what the user and the chat say, and
+one with the mode `reuse` with the passages of earlier answers. If the message
+asks for what is in a file of the project, this file is read all the same.
+Without it, the model could only guess what the file says.
+
+| The message asks for | Mode `none` | Mode `reuse` |
+| --- | --- | --- |
+| one file | The whole file is read, within the budget `max_tokens` of the intent. | If the earlier passages are not from this file, the project is searched as for any other question. |
+| several files | Their best passages are read. | The same, if one of them is not among the earlier passages. |
+| no file | Nothing is read. | The earlier passages are used again. |
+
+The wording tells whether a message asks for a file that it names;
+`named_files()` in `kilin/_document_resolution.py` reads it. "What is the
+funniest line in play.md?" does, and "Invent a storm, but ignore play.md" does
+not. A file that is attached to the message is always wanted. A name in a
+quotation belongs to a text of the user. With the mode `none`, only the name of
+a file counts: "Smith (2023)" can be a reference in a text to edit. With the
+mode `reuse`, it means a paper, as in any question about documents.
+
+"I lost play.md. How do I tell the stage manager?" leaves it open, and so does a
+message that brings a text ("Shorten this sentence about play.md: ..."). Then the
+user decides: "Should I read play.md for this?" has the buttons **Read it** and
+**Just answer**. If nobody can be asked, as in a call without `choice_callback`,
+the file is read, because an answer that needs it would be invented. No model is
+asked: in trials, small and large ones took a file that was only mentioned for
+one that is needed, or the other way round, with every wording of the question.
+
+An intent with [`target_roles`](PROJECT_TYPE_SCHEMA.md#retrieval-object) reads
+only files with one of these roles, also if the message asks for another one.
+The user is told so below the answer: "`play.md` was not read: this kind of
+request only reads files with the role `reviewer_comments`." The model is not
+told, because it then refuses to work on a text that the message brings itself.
+
+No file is read for small talk (an intent with neither history nor retrieval),
+for a mere change of the last answer ("Make it shorter."), for a question about
+the chat, and in a call with `reuse_evidence=True`.
 
 ## Answer production: model versus tool
 
@@ -950,7 +992,8 @@ model otherwise copies as citations.
 
 This evidence prompt is the only instruction that asks for citation
 numbers. An answer without evidence, such as small talk or a search that
-found nothing, receives the question as written and is asked for none.
+found nothing, receives the question as written and is asked for none. An
+intent can also have [answers without citations](#answers-without-citations).
 The bundled project types therefore do not ask for citations in their
 own instructions and guidance, which every answer receives: small models
 follow them and cite sources that do not exist. Numbers a model writes
@@ -1039,6 +1082,27 @@ a statement that turns a finding around still repeats its words. Paraphrases
 and answers in another language than their evidence stay uncited. Citations are
 added after the answer has been streamed, so a client must show the returned
 or saved answer at the end.
+
+### Answers without citations
+
+A text for a manuscript shall have no evidence numbers. An intent such as
+`writing` therefore sets `evidence_available` to `false` in both maps of its
+[conditional instructions](PROJECT_TYPE_SCHEMA.md#conditional-instructions).
+If it reads [a file that the message asks for](#a-file-that-the-message-asks-for),
+the passages have no numbers in its prompt, and no rule for citations follows
+them: a model that sees numbers writes them, even if it is told not to.
+
+The line in front of each passage still says where it stands, as in
+`my_notes.md:1-7`. Some models copy it in front of the text that they write.
+KíLín takes it out of the saved answer if it is a line of its own with other
+text behind it, exactly as in the prompt, and no line of the message or of a
+passage. All else stays, also a line that a model has changed. The turn
+parameter `removed_headers` gives the number of these lines, only if there are
+any.
+
+The passages are saved with the answer and shown beside it as always. The turn
+parameter `cites_evidence` is `false`, and the app links no number to a passage:
+in "Birds sleep standing [3]", the number is a reference of the text itself.
 
 ### Citations written as words
 

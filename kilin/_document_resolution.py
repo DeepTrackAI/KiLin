@@ -12,6 +12,7 @@ Key Features
   named none, and for "Do they agree?".
 - Explicit whole-project wording and a router fallback for unanchored
   follow-ups.
+- Files that a request names, for an answer that would search nothing.
 - JSON-safe diagnostic and successful operand records.
 
 Module Structure
@@ -21,6 +22,12 @@ Module Structure
 - ``DocumentResolution``: typed outcome of a documentary request.
 - ``DocumentResolutionError``: a request that gives no source scope.
 - ``recorded_operands``: validate saved antecedent metadata.
+- ``NamedFiles``, ``named_files``: what a request does with the files that it
+  names.
+- ``files_to_read``: those that its answer needs, after a question to the user
+  if this is not clear.
+- ``role_notice``: tell the user which of them were not read because of their
+  roles.
 - ``resolve_documents``: shared deterministic selection and router fallback.
 
 Examples
@@ -36,7 +43,7 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -44,7 +51,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import unicodedata
 
 from kilin._citation_text import cited_numbers
-from kilin.languages import MESSAGES
+from kilin.languages import MESSAGES, counted
 from kilin._paths import relative_posix_path
 from kilin.retrievals.document_reading import (
     _AUTHOR, _MIN_STEM_LENGTH, _explicit_mentions, _names_author, _names_stem,
@@ -53,6 +60,7 @@ from kilin.retrievals.source_descriptions import _description_mentions
 from kilin.retrievals.source_coverage import asks_for_all_sources
 from kilin.source_views import SourceScope, SourceViewConflict
 
+_COMMON: Final = MESSAGES.common_words
 _NAMES: Final = MESSAGES.document_names
 _NUMBERS: Final = MESSAGES.number_words
 _ROUTING: Final = MESSAGES.routing
@@ -64,6 +72,10 @@ if TYPE_CHECKING:
     from kilin.tools._contract import EarlierTurn, ToolRequest
 
 __all__ = []
+
+# The list that the app adds below a message with attached files.
+ATTACHED_FILES: Final[re.Pattern[str]] = re.compile(
+    r"\n\nAttached files:\n(?:- [^\n]+(?:\n|$))+$")
 
 _Status = Literal[
     "project", "restricted", "preferred", "ambiguous", "unresolved",
@@ -527,8 +539,9 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
     list[str]
         For each document, ``read`` if the request asks for what is in it,
         ``used`` if it asks for those who cite or use it ("Which papers cite
-        A?"), ``left out`` as in "all papers except A", or empty if its words
-        do not tell.
+        A?"), ``new`` if it is still to be written ("Write a README.md"),
+        ``left out`` as in "all papers except A", or empty if its words do
+        not tell.
 
     """
     sign = _USE.THE_DOCUMENT
@@ -553,7 +566,7 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
             ("read", _USE.READS,
              not tells and not only_named and len(uses) < asked),
             ("used", _USE.USED_BY, _USE.ASKS.search(sentence)),
-            ("used", _USE.NEW, True),
+            ("new", _USE.NEW, True),
             ("left out", _USE.LEFT_OUT, True),
         ):
             for match in pattern.finditer(sentence) if applies else ():
@@ -562,6 +575,171 @@ def _uses(text: str, mentions: Sequence[_Mention]) -> list[str]:
                     found[number] = use
         uses += found
     return uses
+
+
+class NamedFiles(NamedTuple):
+    """Files that a request names, by what it does with them.
+
+    Attributes
+    ----------
+    asked: tuple[pathlib.Path, ...]
+        It asks for what is in them. Defaults to none.
+    doubtful: tuple[pathlib.Path, ...]
+        Its words do not tell whether they are needed. Defaults to none.
+
+    """
+
+    asked: tuple[Path, ...] = ()
+    doubtful: tuple[Path, ...] = ()
+
+
+def named_files(
+    question: str, known: Sequence[Path], *,
+    cards: Mapping[Path, Mapping[str, str]] | None = None,
+    authors: bool = True, others: bool = True,
+) -> NamedFiles:
+    """Tell which files a request names, and whether it wants them read.
+
+    A file that is attached to the request is always wanted.
+
+    Parameters
+    ----------
+    question: str
+        Request as typed.
+    known: Sequence[pathlib.Path]
+        The files that it can mean.
+    cards: Mapping[pathlib.Path, Mapping[str, str]] | None, optional
+        Accepted identifying metadata. With them, a description such as "the
+        2017 paper" counts as well. Defaults to ``None``.
+    authors: bool, optional
+        Whether "Smith's paper" names a file, too. Defaults to ``True``.
+    others: bool, optional
+        Whether the request can be about files that use the named one: "Which
+        papers cite A?" does not need A. If not, it is in doubt: "What would a
+        poet say about A?" Defaults to ``True``.
+
+    Returns
+    -------
+    NamedFiles
+        The files, each once and in the order of the request. Those that it
+        leaves out ("without A") or that are still to be written ("Write an
+        A") are not among them. Neither are names inside a quotation. If the
+        request brings a text ("Correct this sentence: ..."), each file is in
+        doubt.
+
+    """
+
+    if attached := ATTACHED_FILES.search(question):
+        named = named_files(question[:attached.start()], known, cards=cards,
+                            authors=authors, others=others)
+        there = [path for item in _mentions(attached[0], known, {}, False)[1]
+                 for path in item.paths]
+        return NamedFiles(_unique((*named.asked, *there)), tuple(
+            path for path in named.doubtful if path not in there))
+    text, mentions = _mentions(question, known, cards or {}, authors)
+    named = iter(zip(mentions, _uses(text, mentions), strict=True))
+    text = _with_signs(text, mentions)
+    quoted = [match.span() for match in _USE.QUOTATION.finditer(text)
+              if _USE.QUOTED.match(text, match.start())]
+    # Behind a line that ends without a colon, the request itself goes on.
+    follows = _USE.TEXT_FOLLOWS.search(text)
+    brings = follows is not None and follows[0].rstrip().endswith(":")
+    doubt = ("",) if others else ("", "used")
+    asked: list[Path] = []
+    doubtful: list[Path] = []
+    for sentence in _USE.SENTENCE.finditer(text):
+        found = [
+            (item.paths, use) for item, use, place in (
+                (*next(named), sentence.start() + sign.start())
+                for sign in re.finditer(_USE.THE_DOCUMENT, sentence[0]))
+            if not any(begin <= place < end for begin, end in quoted)]
+        # A request for what is in one file is about the others beside it:
+        # "Combine A with the figures of B." One that brings a text can do
+        # without the file ("Shorten this sentence about A: ..."), or not
+        # ("Do the following: read A").
+        reads = not brings and any(use == "read" for _, use in found)
+        for paths, use in found:
+            if use == "read" or use in doubt:
+                (asked if reads else doubtful).extend(paths)
+    return NamedFiles(_unique(asked), tuple(
+        path for path in _unique(doubtful) if path not in asked))
+
+
+def _listed(names: Iterable[str], word: str = _COMMON.AND) -> str:
+    """Write some names in a sentence.
+
+    Parameters
+    ----------
+    names: Iterable[str]
+        At least one name.
+    word: str, optional
+        What stands in front of the last one. Defaults to "and".
+
+    Returns
+    -------
+    str
+        "A", "A and B" or "A, B and C".
+
+    """
+
+    *first, last = names
+    return f" {word} ".join(filter(None, (", ".join(first), last)))
+
+
+def files_to_read(
+    named: NamedFiles,
+    choose: Callable[[str, tuple[str, ...]], int | None] | None,
+) -> tuple[Path, ...]:
+    """Return the files that an answer needs, and ask the user in doubt.
+
+    Parameters
+    ----------
+    named: NamedFiles
+        What the request does with the files that it names.
+    choose: Callable[[str, tuple[str, ...]], int | None] | None
+        ``choose(question, options)`` shows the user some options and returns
+        the index of the chosen one. None if nobody can be asked.
+
+    Returns
+    -------
+    tuple[pathlib.Path, ...]
+        What the request asks for, and what is in doubt unless the user wants
+        an answer without it. A file too many is seen in the answer, but one
+        that is missing would be invented.
+
+    """
+
+    if named.doubtful and choose is not None and choose(
+        _TEXTS.READ_FILES.format(names=_listed(
+            path.as_posix() for path in named.doubtful)),
+        (counted(len(named.doubtful), _TEXTS.READ_THEM), _TEXTS.JUST_ANSWER),
+    ) == 1:
+        return named.asked
+    return (*named.asked, *named.doubtful)
+
+
+def role_notice(paths: Sequence[Path], roles: Sequence[str]) -> str:
+    """Tell the user which files were not read because of their roles.
+
+    Parameters
+    ----------
+    paths: Sequence[pathlib.Path]
+        The files.
+    roles: Sequence[str]
+        The roles that the kind of request reads.
+
+    Returns
+    -------
+    str
+        One sentence, in Markdown. Empty if there are no such files.
+
+    """
+
+    return counted(
+        len(paths), _TEXTS.NOT_READ,
+        names=_listed(f"`{path.as_posix()}`" for path in paths),
+        roles=_listed((f"`{role}`" for role in roles), _COMMON.OR),
+    ) if paths else ""
 
 
 def _references(
@@ -947,7 +1125,7 @@ def resolve_documents(
             "project", reason="project-wide request", mentions=spellings,
         )
     named, cited = matches, ()
-    if matches and set(_uses(text, matches)) == {"used"}:
+    if matches and {"used", "new"}.issuperset(_uses(text, matches)):
         # Who cites or uses these documents is written in the others.
         cited, paths, matches = paths, (), []
     missing_mentions = [

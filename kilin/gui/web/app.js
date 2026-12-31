@@ -5361,7 +5361,10 @@ function labelsForTurn(turn) {
  * @param thinkingMs Time spent on thinking, or null if absent.
  */
 function renderAnswer(answer, turn, item, thinkingMs = null) {
-  const citations = new Set((turn.evidence || []).map((source) => Number(source.citation)));
+  // An answer that cites no evidence can have numbers of its own, such as
+  // the references in a text of the user. They stay as they are.
+  const cites = turn.parameters?.cites_evidence !== false;
+  const citations = new Set((cites && turn.evidence || []).map((source) => Number(source.citation)));
   const parts = splitThinking(turn.answer);
   if (parts.thinking) {
     answer.append(thoughtsBlock(parts.thinking,
@@ -7960,8 +7963,10 @@ function showToolChoice(choice) {
   question.textContent = choice.question;
   const actions = document.createElement("div");
   actions.className = "tool-choice-options";
+  // Without a Cancel button, an option is a way to go on, not a document.
   const answer = (value, label) => submitToolPrompt(
-    card, value, value === "cancel" ? "Cancelling" : `Using ${label}`,
+    card, value, value === "cancel" ? "Cancelling"
+      : choice.allow_cancel === false ? label : `Using ${label}`,
   );
   (choice.options || []).forEach((label, index) => {
     const button = document.createElement("button");

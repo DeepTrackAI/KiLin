@@ -234,7 +234,7 @@
     "project_behavior.intents.retrieval.mode": {
       "title": "Retrieval mode",
       "summary": "Selects how this intent obtains supporting context.",
-      "description": "Controls whether the intent searches, works from a document, reuses evidence, or answers without retrieval, subject to intent validation."
+      "description": "Controls whether the intent searches, works from a document, reuses evidence, or answers without retrieval, subject to intent validation. A file that the message asks for is read all the same."
     },
     "project_behavior.intents.retrieval.strategy": {
       "title": "Search strategy",

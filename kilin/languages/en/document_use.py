@@ -36,8 +36,8 @@ from typing import Final
 __all__ = [
     "ASKS", "BESIDE", "BOTH", "FORM", "HANDLES_FILES", "IT", "LEFT_OUT",
     "MAKES", "NEW", "NEXT_STEP", "ONLY_NAMED", "OTHERS", "OURS", "PLACE",
-    "QUOTED", "READS", "RELATES", "SENTENCE", "SEVERAL", "TEXT_FOLLOWS",
-    "THE_DOCUMENT", "TOLD", "USED_BY",
+    "QUOTATION", "QUOTED", "READS", "RELATES", "SENTENCE", "SEVERAL",
+    "TEXT_FOLLOWS", "THE_DOCUMENT", "TOLD", "USED_BY",
 ]
 
 _I: Final[re.RegexFlag] = re.IGNORECASE
@@ -67,14 +67,15 @@ _THE: Final[str] = (
 # One or more documents: "A, B and C".
 _THESE: Final[str] = rf"{_THE}\0(?:(?:,\s+|,?\s+(?:and|or)\s+){_THE}\0)*"
 
-# "All papers except A and B", "Do not cite A".
+# "All papers except A and B", "Do not cite A", "without opening A".
 LEFT_OUT: Final[re.Pattern[str]] = re.compile(
     r"(?:\b(?:except(?:ing|\s+for)?|excluding|besides|(?:other|rather)\s+than"
     r"|(?:apart|aside)\s+from|instead\s+of|ignor(?:e|ing)|leav(?:e|ing)\s+out"
-    r"|omit(?:ting)?|skip(?:ping)?|without(?:\s+(?:citing|discussing"
-    r"|mentioning|reading|using))?)|(?:\b(?:never|not)|n't)(?:\s+(?:cite"
-    rf"|consider|discuss|include|mention|quote|read|refer\s+to|use))?)"
-    rf"\s+{_THESE}", _I)
+    r"|nothing\s+to\s+do\s+with|omit(?:ting)?|skip(?:ping)?"
+    r"|without(?:\s+(?:citing|discussing|looking\s+(?:at|in(?:to)?)"
+    r"|mentioning|opening|reading|using))?)|(?:\b(?:never|not)|n't)(?:\s+"
+    r"(?:cite|consider|discuss|include|look\s+(?:at|in(?:to)?)|mention|open"
+    rf"|quote|read|refer\s+to|use))?)\s+{_THESE}", _I)
 
 # A question, or a request to look for something.
 _ASK: Final[str] = (
@@ -305,6 +306,8 @@ READS: Final[re.Pattern[str]] = re.compile(
     rf"|what|with|within|wrote)\s+{_THESE}|\0(?:'s|\u2019s)\b"
     r"|^\W*\0\s*(?:[,:?]|\W*$)", _I)
 # Unless it is in a quotation, of more than a name.
+QUOTATION: Final[re.Pattern[str]] = re.compile(
+    r"[\"\u201c\u00ab][^\"\u201d\u00bb]*[\"\u201d\u00bb]")
 QUOTED: Final[re.Pattern[str]] = re.compile(
     r"[\"\u201c\u00ab](?:(?:[^\"\u201d\u00bb\s]+\s+){3}[^\"\u201d\u00bb]*\0"
     r"|[^\"\u201d\u00bb]*\0[^\"\u201d\u00bb]*\s\w)")

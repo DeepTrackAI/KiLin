@@ -12,8 +12,8 @@ import unittest
 from unittest.mock import Mock
 
 from kilin._document_resolution import (
-    DocumentResolution, DocumentResolutionError, recorded_operands,
-    resolve_documents,
+    DocumentResolution, DocumentResolutionError, NamedFiles, files_to_read,
+    named_files, recorded_operands, resolve_documents, role_notice,
 )
 from kilin.tools import EarlierTurn, ToolRequest
 
@@ -827,6 +827,174 @@ class TestAnswersWithoutNames(unittest.TestCase):
                 decision = self.decide(
                     question, _searched(1, "oak.md", "pine.md"))
                 self.assertEqual(decision.status, "unresolved")
+
+
+class TestNamedFiles(unittest.TestCase):
+    """What a request does with the files that it names."""
+
+    PLAY, PROPS, CRITIC = map(
+        Path, ("play.md", "props.txt", "smith2023.docx"))
+
+    def named(self, question: str, **options) -> NamedFiles:
+        return named_files(
+            question, (self.PLAY, self.PROPS, self.CRITIC), **options)
+
+    def test_file_that_a_request_asks_for(self):
+        for question in (
+            "Rewrite the second act of play.md.",
+            "Translate play.md into Danish.",
+            "What is the funniest line in play.md?",
+            "Pretend you are the ghost from play.md.",
+            "play.md, but as a poem.",
+            "We have play.md now. Make it shorter.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(question),
+                                 NamedFiles(asked=(self.PLAY,)))
+
+    def test_file_that_is_only_named(self):
+        """Leave open whether it is needed, whatever the reason is."""
+        for question in (
+            "Tell the actors that play.md is printed.",
+            "I lost play.md. How do I tell the stage manager?",
+            "Turn play.md into a letter.",
+            "Mach aus play.md ein H\u00f6rspiel.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(question),
+                                 NamedFiles(doubtful=(self.PLAY,)))
+
+    def test_file_that_a_request_does_not_want(self):
+        for question in (
+            "Invent a storm, but ignore play.md.",
+            "Without looking at play.md, what makes a good ending?",
+            "Do not open play.md yet. How does one begin a play?",
+            "This has nothing to do with play.md: name a cat.",
+            "Write a play.md.",
+            "Invent a storm.",
+        ):
+            for others in (True, False):
+                with self.subTest(question=question, others=others):
+                    self.assertEqual(self.named(question, others=others),
+                                     NamedFiles())
+
+    def test_file_that_others_use(self):
+        """Look for them only where another file can be meant."""
+        for question in ("What would a poet say about play.md?",
+                         "Which songs mention play.md?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(question), NamedFiles())
+                self.assertEqual(self.named(question, others=False),
+                                 NamedFiles(doubtful=(self.PLAY,)))
+
+    def test_name_inside_a_text_of_the_user(self):
+        """Take it for a part of a quotation, but not a mere name in one."""
+        for question, expected in (
+            ('Correct this: "I sent you play.md on Monday."', NamedFiles()),
+            ('Say it like in play.md: "We lost props.txt, my dear."',
+             NamedFiles(doubtful=(self.PLAY,))),
+            ('Shorten "play.md".', NamedFiles(asked=(self.PLAY,))),
+            # Behind a colon stands a text, or what to do.
+            ("Improve this sentence: The songs are in play.md.",
+             NamedFiles(doubtful=(self.PLAY,))),
+            ("Do the following: translate play.md, and name the ghost.",
+             NamedFiles(doubtful=(self.PLAY,))),
+            # The text can do without the file, or have to fit to it.
+            ("Shorten this sentence about play.md: The end is far too long.",
+             NamedFiles(doubtful=(self.PLAY,))),
+            # The second line goes on with the request, or is the text.
+            ("I need this today.\nShorten play.md.",
+             NamedFiles(doubtful=(self.PLAY,))),
+            ("Shorten play.md, I need this today.\nKeep the numbers.",
+             NamedFiles(asked=(self.PLAY,))),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(question), expected)
+
+    def test_several_files(self):
+        """Take those of one sentence together, and each file once."""
+        for question, expected in (
+            ("Combine play.md with the list in props.txt.",
+             NamedFiles(asked=(self.PLAY, self.PROPS))),
+            ("I have changed play.md. Summarize props.txt.",
+             NamedFiles(asked=(self.PROPS,), doubtful=(self.PLAY,))),
+            ("play.md is long. Summarize play.md.",
+             NamedFiles(asked=(self.PLAY,))),
+            ("Summarize props.txt without play.md.",
+             NamedFiles(asked=(self.PROPS,))),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(question), expected)
+
+    def test_attached_file(self):
+        """Read what comes with the message, whatever the message says."""
+        for question, expected in (
+            ("Shorten the text.", NamedFiles(asked=(self.PLAY,))),
+            ("Improve this sentence: The songs are in props.txt.",
+             NamedFiles(asked=(self.PLAY,), doubtful=(self.PROPS,))),
+            ("I lost props.txt and play.md. Write a letter.",
+             NamedFiles(asked=(self.PLAY,), doubtful=(self.PROPS,))),
+            ("Combine it with props.txt.",
+             NamedFiles(asked=(self.PROPS, self.PLAY))),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(self.named(
+                    f"{question}\n\nAttached files:\n- sources/play.md"
+                ), expected)
+
+    def test_other_ways_to_name_a_file(self):
+        """Know its author, and with its card a description of it."""
+        question = "Write a reply to Smith's review."
+        self.assertEqual(self.named(question).asked, (self.CRITIC,))
+        self.assertEqual(self.named(question, authors=False), NamedFiles())
+        question = "Write a reply to the 2023 paper."
+        self.assertEqual(self.named(question), NamedFiles())
+        self.assertEqual(self.named(
+            question, cards={self.CRITIC: {"year": "2023"}},
+        ).asked, (self.CRITIC,))
+
+    def test_unknown_file_is_none_of_them(self):
+        self.assertEqual(self.named("Summarize songs.tex."), NamedFiles())
+
+    def test_user_is_asked_in_doubt(self):
+        """Take a file for needed unless the user says something else."""
+        three = NamedFiles((), (self.PLAY, self.PROPS, self.CRITIC))
+        mixed = NamedFiles((self.CRITIC,), (self.PLAY,))
+        for named, reply, files, names, them in (
+            (mixed, 0, (self.CRITIC, self.PLAY), "play.md", "Read it"),
+            (mixed, 1, (self.CRITIC,), "play.md", "Read it"),
+            (mixed, None, (self.CRITIC, self.PLAY), "play.md", "Read it"),
+            (three, 0, three.doubtful,
+             "play.md, props.txt and smith2023.docx", "Read them"),
+            (three, 1, (),
+             "play.md, props.txt and smith2023.docx", "Read them"),
+        ):
+            with self.subTest(named=named, reply=reply):
+                choose = Mock(return_value=reply)
+                self.assertEqual(files_to_read(named, choose), files)
+                choose.assert_called_once_with(
+                    f"Should I read {names} for this?", (them, "Just answer"))
+                self.assertEqual(files_to_read(named, None),
+                                 (*named.asked, *named.doubtful))
+    def test_note_about_files_with_another_role(self):
+        for paths, roles, note in (
+            ((), ("text",), ""),
+            ((self.PLAY,), ("text",),
+             "`play.md` was not read: this kind of request only reads files "
+             "with the role `text`."),
+            ((self.PLAY, self.PROPS), ("text", "own_text", "draft"),
+             "`play.md` and `props.txt` were not read: this kind of request "
+             "only reads files with the role `text`, `own_text` or `draft`."),
+        ):
+            with self.subTest(paths=paths):
+                self.assertEqual(role_notice(paths, roles), note)
+
+    def test_nobody_is_asked_without_a_doubt(self):
+        choose = Mock()
+        clear = NamedFiles(asked=(self.PLAY,))
+        self.assertEqual(files_to_read(clear, choose), (self.PLAY,))
+        self.assertEqual(files_to_read(NamedFiles(), choose), ())
+        choose.assert_not_called()
 
 
 class TestEmptyProject(_SystemTestCase):

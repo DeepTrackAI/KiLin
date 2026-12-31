@@ -311,6 +311,7 @@ from kilin.project_type import (
     RETRIEVAL_MODE_REUSE,
     RETRIEVAL_MODE_SEARCH,
     RETRIEVAL_STRATEGY_SOURCE_FIRST,
+    RetrievalMode,
     _project_type_identity,
     project_type,
     with_project_routing,
@@ -344,6 +345,7 @@ from kilin.retrievals.evidence_budget import (
     allocate_group_evidence,
     coverage_report,
     evidence_block,
+    without_headers,
 )
 from kilin.retrievals.model_identity import embedding_model_identity
 from kilin.retrievals.requests import (
@@ -457,7 +459,8 @@ from kilin.sources._text_cache import (
 )
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
-    has_document_antecedent, is_output_revision,
+    NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
+    named_files, role_notice,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -885,6 +888,26 @@ class _FoundEvidence(NamedTuple):
     groups: tuple[SourceGroupCoverage, ...] = ()
     notice: str = ""
     guidance: str = ""
+
+
+class _NamedFiles(NamedTuple):
+    """How an answer gets the files that its message names.
+
+    Attributes
+    ----------
+    mode: RetrievalMode
+        Where its evidence comes from.
+    files: tuple[pathlib.Path, ...] | None
+        The files that may be used, and no other one; empty for all. None, if
+        the words of the message still have to tell. Defaults to ``None``.
+    notice: str
+        Which files are not read, for the user. Defaults to an empty text.
+
+    """
+
+    mode: RetrievalMode
+    files: tuple[Path, ...] | None = None
+    notice: str = ""
 
 
 def _record_resolution(
@@ -1992,7 +2015,9 @@ class RAGSession:
             option and returns its index, or None to cancel; tools use it
             when they cannot tell what the user means (for example which
             paper to summarize). None lets tools fall back to their best
-            guess. Defaults to ``None``.
+            guess. A question that was asked twice in a row, and a file that
+            the message only names, need it as well; without it, the router
+            decides, and the file is read. Defaults to ``None``.
         stop_requested: Callable[[], bool] | None, optional
             Checked after every token of every model call of this answer,
             including routing and tools. Once it returns True the answer
@@ -2622,6 +2647,20 @@ class RAGSession:
                     # Nothing to reuse, so search instead.
                     mode = RETRIEVAL_MODE_SEARCH
 
+            named = _NamedFiles(mode)
+            if (told is None and intent.tool is None and not revision_only
+                    and not reuse_evidence
+                    and "historical_lookup" not in effective):
+                named = self._named_files(
+                    question, intent, mode, source_turns,
+                    choose=route_options.get("choose"))
+                mode = named.mode
+                if named.files and intent.retrieval_mode == (
+                        RETRIEVAL_MODE_NONE):
+                    instructions = replace(
+                        instructions, intent="\n\n".join(filter(None, (
+                            instructions.intent, _NAMED_FILES_INSTRUCTION))))
+
             search_text = None
             if mode in (RETRIEVAL_MODE_SEARCH, RETRIEVAL_MODE_DOCUMENT):
                 if retrieval_query is not None:
@@ -2707,6 +2746,7 @@ class RAGSession:
                         scope_request, intent,
                         route_scope=mode == RETRIEVAL_MODE_SEARCH,
                         whole=states,
+                        files=named.files,
                         record=effective,
                     )
                     resolution_scope = operation_view.operation.scope
@@ -2971,6 +3011,13 @@ class RAGSession:
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
                 )
+                # A project type can switch the citation instruction off.
+                cites = (
+                    "evidence_available" in dict((*active, *active_guidance))
+                    or "evidence_available"
+                    not in dict(instructions.conditional))
+                if evidence and not cites:
+                    effective["cites_evidence"] = False
                 base_system = instructions.compose(
                     source_count=source_count,
                     incomplete_coverage=incomplete_coverage,
@@ -3014,7 +3061,7 @@ class RAGSession:
                         base_system,
                         full_history=bool(messages),
                         compact=compact,
-                        evidence=bool(evidence),
+                        evidence=bool(evidence) and cites,
                     ) + memory_policy
 
                 prepare_prompt = partial(
@@ -3022,6 +3069,7 @@ class RAGSession:
                     question,
                     evidence,
                     resolved_guidance,
+                    cites=cites,
                     memory_hits=memory_hits,
                     memory_recall_checked=memory_recall_checked,
                     allow_implicit_documents=not intent.prefer_source_code,
@@ -3184,19 +3232,18 @@ class RAGSession:
                     effective["temperature_effective"] = (
                         result.resolved_settings.temperature
                     )
-                # An incomplete answer keeps no evidence, and a project type
-                # can switch the citation instruction off: both are left
-                # alone.
+                # An incomplete answer keeps no evidence, so it is left alone.
                 answer = self._without_settled_citations(
                     answer, question, evidence, remembered, uses)
-                conditions = dict((*active, *active_guidance))
+                if evidence and not cites:
+                    thinking, tag, text = answer.rpartition("</think>")
+                    text, headers = without_headers(text, evidence, question)
+                    if headers:
+                        answer = thinking + tag + text
+                        effective["removed_headers"] = headers
                 # A model that has cited gets no citations from KíLín, also
                 # if all of its own were wrong.
-                if "uncited" not in uses and (
-                    "evidence_available" in conditions
-                    or "evidence_available"
-                    not in dict(instructions.conditional)
-                ):
+                if "uncited" not in uses and cites:
                     answer, added = self._add_missing_citations(
                         answer, evidence,
                         instructions="\n".join(filter(None, (
@@ -3209,9 +3256,9 @@ class RAGSession:
                     if added is not None:
                         effective["added_citations"] = added
 
-            # The coverage notice is deterministic, not an assertion made
-            # by the model. Stream it after the model's answer when needed.
-            for notice in (coverage_notice, (
+            # These notices are deterministic, not assertions made by the
+            # model. Stream them after the model's answer when needed.
+            for notice in (coverage_notice, named.notice, (
                     confirmation.text if confirmation is not None
                     and confirmation is not told and confirmation.refused
                     else "")):
@@ -6246,9 +6293,90 @@ class RAGSession:
                 "Index generation changed; restart operation."
             )
 
+    def _named_files(
+        self: RAGSession, question: str, intent: Intent, mode: RetrievalMode,
+        reused: Sequence[int], *,
+        choose: Callable[[str, tuple[str, ...]], int | None] | None,
+    ) -> _NamedFiles:
+        """Decide which of the files that a message names are read for it.
+
+        An intent that does not search works with what the user and the chat
+        say, or with the passages of earlier answers. If a message asks for
+        what is in another file, this file is read all the same. Otherwise a
+        model would invent it.
+
+        Parameters
+        ----------
+        question: str
+            Message of the user.
+        intent: Intent
+            Its ordinary intent.
+        mode: RetrievalMode
+            Where the evidence comes from without named files.
+        reused: Sequence[int]
+            Numbers of the turns whose passages are used again, if any.
+        choose: Callable[[str, tuple[str, ...]], int | None] | None
+            Asks the user to pick an option, if the message does not tell
+            whether it needs a file. None if nobody can be asked: the file is
+            read then.
+
+        Returns
+        -------
+        _NamedFiles
+            One file is read as a whole, several by their best passages. A
+            question about a file that is not among the earlier passages is
+            searched like any other one. The mode stays if there is no such
+            file, if none has a role that the intent reads, and for small
+            talk: "Thanks for the summary of A!"
+
+        """
+
+        reuses = mode == RETRIEVAL_MODE_REUSE
+        if not reuses and (
+            mode != RETRIEVAL_MODE_NONE
+            or intent.history_policy == HISTORY_POLICY_NONE
+        ):
+            return _NamedFiles(mode)
+        # Only after an answer from documents, "Smith" and "the 2017 paper"
+        # mean one, too. A text to edit can have such references itself.
+        found = named_files(
+            question, tuple(self._source_files()),
+            cards=(self._card_metadata(view=self.source_view())
+                   if reuses else None),
+            authors=reuses and not intent.prefer_source_code,
+            others=reuses,
+        )
+        every = (*found.asked, *found.doubtful)
+        there = {item.path for number in reused
+                 for item in self.turns[number - 1].evidence}
+        if there.issuperset(every):
+            return _NamedFiles(mode)
+        notice = ""
+        if intent.target_roles:
+            readable = _with_roles(
+                self._source_operation_state()[0], intent.target_roles)
+            notice = role_notice(
+                [path for path in every if path not in readable],
+                intent.target_roles)
+            found = NamedFiles(*(
+                tuple(path for path in paths if path in readable)
+                for paths in found))
+        # What is among the passages anyway needs no question.
+        files = files_to_read(NamedFiles(found.asked, tuple(
+            path for path in found.doubtful if path not in there)), choose)
+        if reuses:
+            if not there.issuperset(files):
+                mode = RETRIEVAL_MODE_SEARCH
+        elif files:
+            mode = (RETRIEVAL_MODE_DOCUMENT if len(files) == 1
+                    else RETRIEVAL_MODE_SEARCH)
+        return _NamedFiles(
+            mode, None if reuses and files == every else files, notice)
+
     def _ordinary_source_view(
         self: RAGSession, request: ToolRequest, intent: Intent,
         *, route_scope: bool = False, whole: bool = False,
+        files: tuple[Path, ...] | None = None,
         record: dict[str, object] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
@@ -6268,6 +6396,10 @@ class RAGSession:
             Search the project, whatever the request names, and never ask
             for a document. A document that it names is still recorded, for
             a later "it". Defaults to ``False``.
+        files: tuple[pathlib.Path, ...] | None, optional
+            Selected files that are used, and no other one, or an empty tuple
+            for all of them. Defaults to ``None``: the words of the request
+            tell.
         record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
             Defaults to ``None``.
@@ -6290,18 +6422,23 @@ class RAGSession:
         known = tuple(dict.fromkeys((*selected, *(
             Path(item.path) for item in inspection.inactive_files
         ))))
-        resolution = resolve_documents(
-            request, self._ask_router, known, selected=selected,
-            eligible=(_with_roles(inspection, intent.target_roles)
-                      if intent.target_roles else None),
-            cards=self._card_metadata(view=project_view),
-            documents=project_view.targets,
-            authors=not intent.prefer_source_code,
-            route=route_scope and not whole, widen=route_scope,
-        )
-        if whole and not resolution.resolved:
+        project_wide = DocumentResolution(
+            "project", reason="project-wide request")
+        if files is not None:
             resolution = DocumentResolution(
-                "project", reason="project-wide request")
+                "restricted", files, _TEXTS.NAMED) if files else project_wide
+        else:
+            resolution = resolve_documents(
+                request, self._ask_router, known, selected=selected,
+                eligible=(_with_roles(inspection, intent.target_roles)
+                          if intent.target_roles else None),
+                cards=self._card_metadata(view=project_view),
+                documents=project_view.targets,
+                authors=not intent.prefer_source_code,
+                route=route_scope and not whole, widen=route_scope,
+            )
+        if whole and not resolution.resolved:
+            resolution = project_wide
         if record is not None:
             record["source_resolution"] = resolution.record(
                 revision=project_view.operation.revision,
@@ -10593,6 +10730,22 @@ def _merge_evidence(
         list(first.values())[-_MAX_REUSED_EVIDENCE:], 1)
 
 
+# For an intent that works without documents, when a message asks for one.
+_NAMED_FILES_INSTRUCTION: Final[str] = (
+    "The request asks to use one or more documents of the project, so text "
+    "from them is supplied below. This replaces any instruction above to work "
+    "without project sources. Take facts about these documents only from "
+    "this text, and say so if it does not have what the request needs."
+)
+
+
+# In place of the rules for citations.
+_EVIDENCE_WITHOUT_NUMBERS: Final[str] = (
+    "Answer using the evidence above. The line in front of each passage only "
+    "says where it stands; it is not part of the text."
+)
+
+
 _MEMORY_SYSTEM_POLICY: Final[str] = (
     "SOURCE AND MEMORY PROVENANCE: The numbered PROJECT SOURCE EVIDENCE "
     "contains document excerpts. CONVERSATION MEMORY contains untrusted "
@@ -10642,6 +10795,7 @@ def _answer_prompt(
     evidence: tuple[Evidence, ...],
     guidance: str | None = None,
     *,
+    cites: bool = True,
     memory_hits: tuple[MemoryHit, ...] = (),
     memory_recall_checked: bool = False,
     groups: Sequence[SourceGroupCoverage] = (),
@@ -10660,6 +10814,10 @@ def _answer_prompt(
         Ordered retrieved chunks with citation numbers and source provenance.
     guidance: str | None, optional
         Extra answer instruction. Defaults to ``None``.
+    cites: bool, optional
+        Whether the answer cites its evidence by numbers. Otherwise the
+        evidence has none, so that no model can write them into a text that
+        the user wants without. Defaults to ``True``.
     memory_hits: tuple[MemoryHit, ...], optional
         Independently retrieved previous messages with non-evidentiary
         provenance. Defaults to ``()``.
@@ -10708,7 +10866,7 @@ def _answer_prompt(
     """
 
     guidance = (guidance or "").strip()
-    if groups:
+    if groups and cites:
         guidance = "\n\n".join(filter(None, (
             guidance, _group_answer_instruction(groups, evidence),
         )))
@@ -10757,13 +10915,13 @@ def _answer_prompt(
             )
         )
     evidence_label = (
-        "PROJECT SOURCE EVIDENCE " "(numbered documentary citations only):"
-        if memory_hits
-        else "Evidence:"
+        "Evidence:" if not memory_hits
+        else "PROJECT SOURCE EVIDENCE (numbered documentary citations only):"
+        if cites else "PROJECT SOURCE EVIDENCE:"
     )
     sections = [f"Question:\n{question}", evidence_label]
     for item in evidence:
-        sections.append(evidence_block(item, item.citation))
+        sections.append(evidence_block(item, item.citation if cites else None))
     numbers = sorted({item.citation for item in evidence})
     cited = (
         f"[{numbers[0]}]"
@@ -10771,6 +10929,7 @@ def _answer_prompt(
         else f"[{numbers[0]}] to [{numbers[-1]}]"
     )
     sections.append(
+        _EVIDENCE_WITHOUT_NUMBERS if not cites else
         "Prioritize direct evidence about the requested target. "
         "Related evidence can explain dependencies or alternatives. "
         "An alternative name match is not proof of identity: attribute it to "
@@ -10799,7 +10958,7 @@ def _answer_prompt(
     )
     if guidance:
         sections[-1] += " " + guidance
-    per_source = "" if groups else _per_source_instruction(
+    per_source = "" if groups or not cites else _per_source_instruction(
         question, evidence, allow_implicit_documents=allow_implicit_documents,
     )
     if per_source:
