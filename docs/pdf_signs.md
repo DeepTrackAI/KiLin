@@ -119,8 +119,9 @@ A paper prints "Alzheimer’s disease", "Navier–Stokes" and "37 ◦C". People 
 keyboard. So there is a second table,
 [`typed_signs.py`](../kilin/sources/typed_signs.py), which tells what means the
 same. It is for all files, not only for PDFs. Passages and answers keep the sign
-that the file has; only the search for exact words, as in
-[`scan_and_list`](../kilin/tools/scan_and_list/README.md), uses the table.
+that the file has. Only comparisons use the table: the search for exact words, as
+in [`scan_and_list`](../kilin/tools/scan_and_list/README.md), and the check of a
+quote, as in [`reference_check`](../kilin/tools/reference_check/README.md).
 
 | Part | Example | How a search takes it |
 | --- | --- | --- |

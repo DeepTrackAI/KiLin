@@ -33,6 +33,10 @@ Module Structure
     The citation command, a comment, and citation-like commands that
     do not cite.
 
+- ``LATEX_SUFFIXES``
+
+    The suffixes of files with LaTeX text.
+
 - ``own_commands``
 
     The commands that a file defines, with their text.
@@ -40,6 +44,11 @@ Module Structure
 - ``readable_latex``
 
     One line of LaTeX as readable text.
+
+- ``printed_marks``
+
+    LaTeX text with its commands, but with quotation marks and accents as
+    printed.
 
 Examples
 --------
@@ -64,10 +73,14 @@ from kilin.sources.extensions.sources_tex import _ACCENTS, _LETTERS
 __all__ = [
     "LATEX_CITE",
     "LATEX_COMMENT",
+    "LATEX_SUFFIXES",
     "NOT_CITING",
     "own_commands",
+    "printed_marks",
     "readable_latex",
 ]
+
+LATEX_SUFFIXES: Final[frozenset[str]] = frozenset({".tex", ".bbl", ".bib"})
 
 # A citation command with its optional notes and its keys.
 LATEX_CITE: Final[re.Pattern[str]] = re.compile(
@@ -164,6 +177,12 @@ _SPACING: Final[re.Pattern[str]] = re.compile(r"\\[ ,;:!]")
 _TYPOGRAPHY: Final[tuple[tuple[str, str], ...]] = (
     ("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
 )
+# A quotation in single marks: "the `long tail' of". Its last mark is the sign
+# of an apostrophe too, so it counts only behind a first one.
+_SINGLE_QUOTES: Final[re.Pattern[str]] = re.compile(r"`([^`]+?)'(?!\w)")
+# The last marks of a quotation in double marks. Without the first ones, "''"
+# can be a derivative.
+_LAST_MARKS: Final[re.Pattern[str]] = re.compile(r"“([^“”]*?)''(?!')")
 # A command that writes a letter with an accent. An accent named by a letter
 # counts only with braces: "\d x" and "\u of" are commands of the author.
 _ACCENT: Final[re.Pattern[str]] = re.compile(
@@ -285,6 +304,9 @@ def readable_latex(
     text = _REFERENCE.sub("(ref)", text)
     text = _DROPPED.sub("", text)
     text = _ACCENT.sub(_accented, text)
+    # The marks of accents are gone now. What is left opens a quotation, which
+    # can end on another line. In Markdown, it would begin code.
+    text = _SINGLE_QUOTES.sub(r"‘\1’", text).replace("`", "‘")
     previous = None
     while previous != text:
         previous, text = text, _WRAPPED.sub(r"\1", text)
@@ -294,6 +316,29 @@ def readable_latex(
     if heading and text.strip() and text.rstrip()[-1] not in ".?!:":
         text = text.rstrip() + "."
     return text
+
+
+def printed_marks(text: str) -> str:
+    """Return LaTeX text with quotation marks and accents as printed.
+
+    This is for text that an answer shows as the file has it, with all of its
+    commands. In Markdown, the "`" of such a mark would begin code.
+
+    Parameters
+    ----------
+    text: str
+        Text of a LaTeX file.
+
+    Returns
+    -------
+    str
+        The text with "“long” and è" for "``long'' and \\`e".
+
+    """
+
+    text = _ACCENT.sub(_accented, text.replace("``", "“"))
+    text = _LAST_MARKS.sub(r"“\1”", text)
+    return _SINGLE_QUOTES.sub(r"‘\1’", text).replace("`", "‘")
 
 
 def _with_definitions(text: str, commands: Mapping[str, str]) -> str:

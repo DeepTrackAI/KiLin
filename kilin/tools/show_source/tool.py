@@ -7,8 +7,10 @@ picks the passages and the sentence the question means, by the words they
 share with the question and the earlier answer. Words that every candidate
 contains count for little, so rare shared words decide. Each sentence is
 shown word for word, with the sentences before and after it taken from the
-neighbouring passages in the index. The model then explains what the shown
-text is talking about, from that text only. Nothing is searched again.
+neighbouring passages in the index. Only signs of the file that would change
+how the quotation looks, such as that of a heading at its beginning, are
+written in another way. The model then explains what the shown text is talking
+about, from that text only. Nothing is searched again.
 
 A cited passage is found in the index by its file, its place and its text.
 When the index no longer holds it, the cited text is shown on its own, and
@@ -76,6 +78,7 @@ import math
 from pathlib import Path
 import re
 from typing import Final
+import unicodedata
 
 from kilin._evidence_provenance import (
     _chunk_evidence, _has_structural_location,
@@ -85,6 +88,7 @@ from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources._extraction import PdfPageExtraction
+from kilin.sources.source_kinds import CODE_KIND_PREFIXES
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
@@ -96,6 +100,7 @@ from kilin.tools import (
     require_source_services,
 )
 from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
+from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.sentences import Sentence, split_sentences
 from . import _configuration as _config
@@ -114,6 +119,56 @@ _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]{3,}")
 # Begins another line in a quotation. Without the two spaces, Markdown would
 # join the lines.
 _QUOTED_LINE: Final[str] = "  \n> "
+# Stand for the marks of the focus sentence while the signs of the file are
+# written in another way. Unicode keeps these two out of texts.
+_BEGIN: Final[str] = "\ufdd0"
+_END: Final[str] = "\ufdd1"
+# The sign of a heading of the file at the beginning of a quoted line, also in
+# front of the marked sentence.
+_HEADING: Final[re.Pattern[str]] = re.compile(
+    rf"^((?:> )+{_BEGIN}?)#{{1,6}} ", re.M
+)
+# The line before or after a block of code. More tildes underline a title.
+_FENCE: Final[str] = r"(?<![`~])(?:`{3,}|~{3})(?![`~])"
+# A block of code of the file, in one line. A word that touches a fence stands
+# behind the first one, so the block does not end there.
+_BLOCK: Final[re.Pattern[str]] = re.compile(
+    rf"({_FENCE})(?! *{_FENCE})((?:(?!\1)[^`\n])+)\1(?![\w`~])"
+)
+# The language of a block, which touches its first fence.
+_LANGUAGE: Final[re.Pattern[str]] = re.compile(r"^[\w+#.-]+ ")
+# What is code in one piece: all of a block, or its part in the focus sentence
+# and the parts around this one.
+_CODE: Final[re.Pattern[str]] = re.compile(
+    rf"[^\s{_BEGIN}{_END}](?:[^{_BEGIN}{_END}]*[^\s{_BEGIN}{_END}])?"
+)
+# A fence without the other one of its block, which is not shown.
+_LONE_FENCE: Final[re.Pattern[str]] = re.compile(
+    rf" {_FENCE}[\w+#.-]*(?={_END}|$)|{_FENCE}(?:[\w+#.-]+(?= ))? ?"
+)
+# The numbers with which a file cites, such as "[7]" or "[3, 5-7]". Code and
+# formulas come first, because such a number is something else there. So are a
+# range from 0, a year, and what belongs to a word, a value, a link or a
+# command, as in "x[1]", "f([1])", "x = [1]", "[1](page)" and "[1]{#1}".
+_CITED: Final[re.Pattern[str]] = re.compile(
+    r"(`+)[^`\n]+\1|\$\$[^$]+\$\$|\\\(.+?\\\)|\\\[.+?\\\]"
+    r"|(?<![\\\w$])\$(?![\s$])[^$\n]*[^\s\\$]\$(?![\w$])"
+    r"|(?<![\w\])}=])(?<!\w\()(?<!= )(?P<numbers>"
+    r"(?:\[[1-9]\d{0,2}(?:\s*[,\u2013-]\s*[1-9]\d{0,2})*\])+)(?![({])"
+)
+# Beginnings of the kinds of passages that are code.
+_CODE_KINDS: Final[tuple[str, ...]] = (
+    *CODE_KIND_PREFIXES, "notebook_code", "json_", "html_"
+)
+# Text between the marks of the cited sentence in the prompt.
+_MARKED: Final[re.Pattern[str]] = re.compile(
+    r">>((?:(?!>>|<<).)+)<<", re.S
+)
+# What does not count when a text is compared with a copy of it: citations and
+# all signs that are neither letters nor digits.
+_NO_LETTERS: Final[re.Pattern[str]] = re.compile(
+    r"\[\d[\d\s,\u2013-]*\]|[\W_]"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +328,7 @@ def run(
     )
     windows: list[tuple[int, str, str]] = []
     lines: list[str] = []
+    quoted: list[tuple[list[Sentence], int | None]] = []
     evidence: list[dict[str, object]] = []
     focus_windows: list[str] = []
     historical: list[int] = []
@@ -284,6 +340,8 @@ def run(
             kind=saved.kind, section=saved.section,
             pdf_extraction=saved.pdf_extraction,
         )
+        # Not every answer has saved the kind of its passages.
+        code = (saved.kind or sentences[0].chunk.kind).startswith(_CODE_KINDS)
         numbers = []
         chunks = {
             chunk.identifier: chunk for sentence in sentences
@@ -336,9 +394,8 @@ def run(
             )
         cites = ", ".join(map(str, numbers))
         lines.append(f"**{label}** [{cites}]")
-        lines.append(
-            "> " + _join(sentences, focus, "**", "**", _QUOTED_LINE)
-        )
+        lines.append(_quotation(sentences, focus, code))
+        quoted.append((sentences, focus))
         lines.append("")
 
     services.validate()
@@ -366,7 +423,12 @@ def run(
     services.validate()
     summary.update({"turn": turn.number, "passages": len(items),
                     "historical_passages": historical})
-    answer = "\n".join(lines) + explanation.strip()
+    # The lines end with an empty one, which sets the explanation apart from
+    # the quotation above it.
+    labels = [label for _, label, _ in windows]
+    answer = "\n".join(
+        (*lines, _explanation(explanation, quoted, labels))
+    ).rstrip()
     return partial_result(
         ToolResult(answer, tuple(evidence), summary), failures,
         completed=bool(evidence),
@@ -571,6 +633,165 @@ def _window(
     focus = inside[scores.index(max(scores))]
     start = max(0, focus - around)
     return sentences[start : focus + around + 1], focus - start, True
+
+
+def _quotation(
+    sentences: Sequence[Sentence], focus: int | None, code: bool = False,
+) -> str:
+    """Quote sentences in Markdown, with the focus sentence in bold.
+
+    The lines of the file are joined here. The sign of a heading at the
+    beginning would make a heading of the whole quotation, so it is left out.
+    A block of code would do the same, or exchange code and text behind it, so
+    it becomes code inside of the line. The chat takes "[7]" for a citation of
+    this answer, so the numbers that the file cites with get round brackets.
+    Quotation marks of LaTeX, which would begin code, are shown as printed.
+
+    Parameters
+    ----------
+    sentences: Sequence[Sentence]
+        The sentences in their order.
+    focus: int | None
+        Position of the sentence to mark, if any.
+    code: bool, optional
+        Whether the passage is code, where "[1]" is no citation. Defaults to
+        ``False``.
+
+    Returns
+    -------
+    str
+        The quotation.
+
+    """
+
+    quoted = "> " + _join(sentences, focus, _BEGIN, _END, _QUOTED_LINE)
+    if sentences[0].path.suffix.lower() in LATEX_SUFFIXES:
+        quoted = printed_marks(quoted)
+    quoted, cut = _LONE_FENCE.subn("", _BLOCK.sub(_as_code, quoted))
+    quoted = _HEADING.sub(r"\1", quoted)
+    # Nothing tells which part is code if a block of code is not shown whole.
+    if not code and not cut:
+        quoted = _CITED.sub(
+            lambda found: found[0] if found["numbers"] is None
+            else found[0].replace("[", "(").replace("]", ")"), quoted)
+    return quoted.replace(_BEGIN, "**").replace(_END, "**")
+
+
+def _explanation(
+    reply: str, quoted: Sequence[tuple[Sequence[Sentence], int | None]],
+    labels: Sequence[str],
+) -> str:
+    """Return the explanation of the model as the user sees it.
+
+    A model can copy the prompt instead of explaining it. The user sees the
+    quotations already. The marks ``>>`` and ``<<`` around the cited sentence
+    mean nothing outside of the prompt.
+
+    Parameters
+    ----------
+    reply: str
+        What the model has written.
+    quoted: Sequence[tuple[Sequence[Sentence], int | None]]
+        The sentences of each quotation, and the position of the focus.
+    labels: Sequence[str]
+        The places of the passages, as they stand in the prompt.
+
+    Returns
+    -------
+    str
+        The reply, without these marks around sentences of the quotations.
+        Empty if it says nothing else than the quotations, with a focus
+        sentence, or with all of a quotation that has none.
+
+    """
+
+    texts = [_letters(_join(some, None, "", "")) for some, _ in quoted]
+    shown = "".join(texts)
+    said = reply
+    for label in labels:
+        said = said.replace(label, "")
+    if _is_copy(said, shown, [
+        text if focus is None else _letters(some[focus].text)
+        for text, (some, focus) in zip(texts, quoted)
+    ]):
+        return ""
+
+    whole = [_letters(one.text) for some, _ in quoted for one in some]
+    return _MARKED.sub(
+        lambda marked: marked[1].strip()
+        if _is_copy(marked[1], shown, whole) else marked[0], reply
+    ).strip()
+
+
+def _is_copy(text: str, shown: str, whole: Sequence[str]) -> bool:
+    """Check whether a text of the model only copies what is shown.
+
+    Parameters
+    ----------
+    text: str
+        What the model has written.
+    shown: str
+        All that is shown, as ``_letters`` returns it.
+    whole: Sequence[str]
+        Sentences in the same form. A copy has at least one of them: a few
+        words that are also shown are no copy.
+
+    Returns
+    -------
+    bool
+        Whether the text is a part of what is shown, with such a sentence.
+
+    """
+
+    letters = _letters(text)
+    return letters in shown and any(
+        sentence and sentence in letters for sentence in whole)
+
+
+def _letters(text: str) -> str:
+    """Return only the letters and digits of a text, to find copies of it.
+
+    A model copies the words, but it can join a word that is divided at the
+    end of a line, and leave out signs of Markdown. Numbers in brackets are
+    left out, because it can add its own citations.
+
+    Parameters
+    ----------
+    text: str
+        Any text.
+
+    Returns
+    -------
+    str
+        The letters in lower case, and the digits.
+
+    """
+
+    return _NO_LETTERS.sub("", unicodedata.normalize("NFKC", text)).casefold()
+
+
+def _as_code(block: re.Match[str]) -> str:
+    """Write a block of code as code inside of a line.
+
+    Parameters
+    ----------
+    block: re.Match[str]
+        The block with its fences.
+
+    Returns
+    -------
+    str
+        The code, without the name of its language. If the focus sentence is
+        a part of it, each part is code of its own, between the marks.
+
+    """
+
+    code = block[2]
+    # In a block, the last fence has a line of its own. Otherwise this was
+    # code inside of a line already, and names no language.
+    if code.endswith(" "):
+        code = _LANGUAGE.sub("", code)
+    return _CODE.sub(r"`\g<0>`", code.strip())
 
 
 def _join(

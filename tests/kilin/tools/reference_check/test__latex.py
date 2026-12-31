@@ -332,6 +332,39 @@ class TestLatexCheck(unittest.TestCase):
         answer, _ = tool.chat_answer(report, 10, None)
         self.assertIn("References from thebibliography.", answer)
 
+    def test_title_with_an_end_of_its_own(self) -> None:
+        ended = (
+            "Why do breads fail?", "Stop that draught!", "Rye, spelt, etc.",
+            "Slow dough...", "Slower dough…",
+        )
+        open_titles = (
+            "The third rise", "Wait... and bake", "Rises 1..3 of a dough")
+        titles = ended + open_titles
+        keys = [f"bread{number}" for number in range(len(titles))]
+        paper = (
+            f"\\begin{{document}}\nBread is old \\cite{{{','.join(keys)}}}.\n"
+            "\\bibliography{refs}\n\\end{document}\n"
+        )
+        database = "".join(
+            f"@article{{{key}, title={{{title}}}, author={{Lind, Eva}}, "
+            "journal={Quarry}, volume=12, pages={3--9}, year=1999}\n"
+            for key, title in zip(keys, titles)
+        )
+        report = tool.check_references(
+            Path("draft.tex"), _chunks(paper), None, [],
+            bibliography_files={Path("refs.bib"): database.encode()},
+        )
+        answer, _ = tool.chat_answer(report, 10, None)
+        for text in (answer, tool.report_markdown(report)):
+            for title in (*ended, *map("{}.".format, open_titles)):
+                with self.subTest(title=title):
+                    self.assertIn(
+                        f"Lind, Eva (1999). {title} Quarry, 12, 3–9.", text)
+                    # The report has each reference in more than one place.
+                    self.assertNotIn(f"{title}.", text)
+        # The links still search for the title alone.
+        self.assertIn("scholar?q=Why%20do%20breads%20fail%3F)", answer)
+
     def test_latex_paper_without_bibliography(self) -> None:
         report = tool.check_references(
             Path("draft.tex"), _chunks(PAPER), None, []

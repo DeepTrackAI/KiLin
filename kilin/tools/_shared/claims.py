@@ -18,9 +18,10 @@ verdict, the passage sentence it rests on, and a short critical comment:
   retrieved).
 
 The model can be wrong, so its answer is checked in Python. The quote must
-be found in the passages it was given: its words in order, with the same key
-values and qualifiers; citation numbers and whitespace do not matter. It is
-then shown in the passage's own words, or it is dropped and the comment says
+be found in the passages it was given: its words in order, with the same
+numbers and qualifiers; citation numbers that the model leaves out and
+whitespace do not matter. It is then shown in the passage's own words, with
+the numbers and brackets at its ends, or it is dropped and the comment says
 what the model quoted. A reference is called **contradicted** only with a
 confirmed quote, otherwise **not supported**.
 
@@ -108,12 +109,17 @@ from difflib import SequenceMatcher
 from pathlib import Path
 import re
 from typing import Final
+import unicodedata
 
 from kilin._evidence_provenance import _located_text
 from kilin._model_completion import IncompleteModelResponse, strip_thinking
 from kilin.chunking import Chunk
 from kilin.languages import DOCUMENTS, MESSAGES
 from kilin.retrievals.document_reading import estimate_tokens
+from kilin.sources.typed_signs import as_typed
+from kilin.tools._shared.latex_text import (
+    LATEX_CITE, LATEX_SUFFIXES, printed_marks,
+)
 from kilin.tools._shared.sentences import Sentence
 
 __all__ = [
@@ -185,8 +191,10 @@ _FOCUS_LINE: Final[re.Pattern[str]] = re.compile(
 )
 # A word hyphenated across lines in extracted text ("perfor- mance").
 _HYPHENATED: Final[re.Pattern[str]] = re.compile(r"(?<=[a-z])-\s+(?=[a-z])")
+# Raised and lowered digits ("10⁻³", "CO₂"). Python counts them as letters.
+_RAISED: Final[str] = "⁰¹²³⁴-⁹₀-₉"
 # A word, for comparing quotes: letters only.
-_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+")
+_WORD: Final[re.Pattern[str]] = re.compile(rf"[^\W\d_{_RAISED}]+")
 # Least share of a quote's words a passage must hold, in order, for the
 # quote to be confirmed; the passage's own words are then shown.
 _QUOTE_MATCH: Final[float] = 0.8
@@ -197,6 +205,26 @@ _QUOTE_SPREAD: Final[float] = 3.0
 # How near a single matching word must be to a run of matching words to
 # count, in words.
 _QUOTE_NEAR: Final[int] = 3
+# Signs in front of a quote that belong to its line in the file, not to its
+# text: "# " of a heading, "> " or "- ". Before a number, "-" can be a minus.
+_LINE_SIGNS: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?![>+-]\s*\d)[#>*+|•.,;:-]+\s+)+"
+)
+# Signs that come in pairs, by either of the two. Some are doubled ("**").
+_PAIRS: Final[dict[str, str]] = {
+    sign: other
+    for pair in ("()", "[]", "{}", "“”", "‘’", "«»",
+                 "**", "__", "``", "$$", '""')
+    for sign, other in (pair, pair[::-1])
+}
+_PAIRED: Final[re.Pattern[str]] = re.compile(
+    r"[.,;:]?(?:([*_`$\"])\1*|[(){}\[\]“”‘’«»])"
+)
+# The LaTeX citations behind the words of a quote. It can stop inside the last
+# one, so the closing brace, the end of the pattern, may be missing.
+_CITED_LAST: Final[re.Pattern[str]] = re.compile(
+    rf"(?:[~\s]*{LATEX_CITE.pattern}?)+$"
+)
 # Longest unconfirmed quote shown in a comment, in characters.
 _SHOWN_QUOTE: Final[int] = 200
 # Fewest characters of a quote worth checking; shorter ones are dropped.
@@ -1012,19 +1040,21 @@ def _passage_with(
         matching words, with single matching words only within
         ``_QUOTE_NEAR`` words of those runs; and
         the passage's matching words, as printed, with "…" where words of
-        the passage between them are left out. None when no passage holds
-        the quote.
+        the passage between them are left out, and with the numbers, signs
+        and brackets around them (``_printed_beside``), but no full stop or
+        LaTeX citation at the end. None when no passage holds the quote with
+        its numbers.
 
     """
-
-    wanted = _words(quote)
-    if not wanted:
-        return None
 
     best: tuple[float, Chunk, str] | None = None
     for chunk in passages:
         # Words hyphenated across lines ("perfor- mance") are joined.
-        text = _HYPHENATED.sub("", chunk.text)
+        text, copied = _HYPHENATED.sub("", chunk.text), quote
+        if chunk.path.suffix.lower() in LATEX_SUFFIXES:
+            text, copied = printed_marks(text), printed_marks(quote)
+        said = list(_WORD.finditer(copied))
+        wanted = [match[0].casefold() for match in said]
         spans = [
             (match.group(0).casefold(), match.start(), match.end())
             for match in _WORD.finditer(text)
@@ -1068,17 +1098,122 @@ def _passage_with(
                 " ".join(text[spans[start][1]:spans[end][2]].split())
                 for start, end in stretches
             )
+            # What the quote and the passage have around these words, the
+            # passage up to its next word on each side.
+            head = copied[:said[blocks[0].b].start()]
+            tail = copied[said[blocks[-1].b + blocks[-1].size - 1].end():]
+            left = text[spans[first - 1][2] if first else 0:spans[first][1]]
+            right = text[spans[last][2]:(
+                spans[last + 1][1] if last + 1 < len(spans) else None)]
+            after = _printed_beside(tail.rstrip(" .,;:"), right, shown)
+            before = None if after is None else _printed_beside(
+                head[::-1], left[::-1], (shown + after)[::-1])
+            if before is None:
+                continue
             # Compare even the skipped stretch: a negation or changed
             # numerical result in interleaved PDF text must not be hidden
-            # by an ellipsis used only for display.
-            full_stretch = text[spans[first][1]:spans[last][2]]
-            if not _consistent_quote(quote, full_stretch):
+            # by an ellipsis used only for display. A number at an end is
+            # compared as a whole: "18" is not "18.5".
+            if not _consistent_quote(copied, "".join((
+                left if any(map(str.isdigit, head)) else "",
+                text[spans[first][1]:spans[last][2]],
+                right if any(map(str.isdigit, tail)) else "",
+            ))):
                 continue
+            before = _LINE_SIGNS.sub("", before[::-1])
+            shown = " ".join(f"{before}{shown}{after}".split())
+            shown = _CITED_LAST.sub("", shown) or shown
             best = (share, chunk, shown)
             if share == 1.0:
                 break
 
     return None if best is None else (best[1], best[2])
+
+
+def _printed_beside(said: str, printed: str, inside: str) -> str | None:
+    """Return what a passage has of a quote behind the quote's last word.
+
+    For what stands before its first word, all texts are read backwards.
+
+    Parameters
+    ----------
+    said: str
+        What the quote has there.
+    printed: str
+        What the passage has there, up to its next word.
+    inside: str
+        The quote up to this word, as printed.
+
+    Returns
+    -------
+    str | None
+        The beginning of ``printed``, up to the last number or sign that the
+        quote has too, and with the other half of a pair that ``inside`` has
+        only one of: ")", or "**" behind bold words. Spaces, the form of a
+        dash or of a quotation mark, and signs that only one of both has do
+        not matter. None if the quote has a number there that does not follow
+        at once, or that a word of its own comes with.
+
+    """
+
+    numbered = any(map(str.isdigit, said))
+    length = 0
+    for sign in map(_plain, "".join(said.split())):
+        position = length
+        while (position < len(printed) and not printed[position].isalnum()
+               and _plain(printed[position]) != sign):
+            position += 1
+        if position < len(printed) and _plain(printed[position]) == sign:
+            length = position + 1
+        elif numbered and sign.isalnum():
+            return None
+    while (half := _PAIRED.match(printed, length)) and _is_missing(
+        half[0][-1], inside + printed[:length]
+    ):
+        length = half.end()
+    return printed[:length]
+
+
+def _plain(sign: str) -> str:
+    """Return a sign as people type it, with a raised digit on the line.
+
+    Parameters
+    ----------
+    sign: str
+        One character.
+
+    Returns
+    -------
+    str
+        The sign for a comparison.
+
+    """
+
+    return as_typed(unicodedata.normalize("NFKC", sign))
+
+
+def _is_missing(sign: str, text: str) -> bool:
+    """Tell whether a text has only the other half of a pair.
+
+    Parameters
+    ----------
+    sign: str
+        One half (``_PAIRS``).
+    text: str
+        The text.
+
+    Returns
+    -------
+    bool
+        Whether it has the other half more often; if both are the same sign,
+        whether it has it an odd number of times.
+
+    """
+
+    other = _PAIRS[sign]
+    if sign == other:
+        return len(re.findall(rf"{re.escape(sign)}+", text)) % 2 == 1
+    return text.count(other) > text.count(sign)
 
 
 def _words(text: str) -> list[str]:
@@ -1093,7 +1228,7 @@ def _words(text: str) -> list[str]:
     -------
     list[str]
         Runs of letters, so digits (citation numbers glued to words),
-        spaces, punctuation and symbols do not count.
+        raised digits, spaces, punctuation and symbols do not count.
 
     """
 
@@ -1105,8 +1240,10 @@ _CRITICAL_UNITS: Final[frozenset[str]] = frozenset((
     "ms", "ns", "hz", "khz", "mhz", "kda", "da", "kb", "mb",
 ))
 _NUMERICAL: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w.])[-+−]?\d+(?:[.,]\d+)?(?:\s*[%‰])?(?![\w])"
+    r"(?<![\w.])[-+−]?\d+(?:[.,]\d+)?(?:\s*\\?[%‰])?(?![\w])"
 )
+# Digits in a row, also inside of a name ("Aβ42", "Fig. 2b").
+_DIGITS: Final[re.Pattern[str]] = re.compile(rf"\d+|[{_RAISED}]+")
 
 
 def _consistent_quote(model_quote: str, source_quote: str) -> bool:
@@ -1128,19 +1265,27 @@ def _consistent_quote(model_quote: str, source_quote: str) -> bool:
 
     """
 
-    model_nums = [
-        value.replace(" ", "") for value in _NUMERICAL.findall(model_quote)
-    ]
-    source_nums = [
-        value.replace(" ", "") for value in _NUMERICAL.findall(source_quote)
-    ]
     # Source-only citation numbers are allowed; every model-claimed
-    # number must nonetheless occur in the located source text.
-    remaining = list(source_nums)
-    for number in model_nums:
-        if number not in remaining:
-            return False
-        remaining.remove(number)
+    # number must nonetheless occur in the located source text, and in the
+    # same order.
+    model_nums, source_nums = (
+        [as_typed(re.sub(r"[\s\\]", "", value))
+         for value in _NUMERICAL.findall(text)]
+        for text in (model_quote, source_quote)
+    )
+    if not _in_order(model_nums, source_nums):
+        return False
+    # So must the digits in names, and raised ones. Where a page has "10³",
+    # the text of its PDF can have "103" or "10 3".
+    model_digits, source_digits = (
+        [unicodedata.normalize("NFKC", run) for run in _DIGITS.findall(text)]
+        for text in (model_quote, source_quote)
+    )
+    on_the_line = re.findall(
+        r"\d+", unicodedata.normalize("NFKC", model_quote))
+    if not (_in_order(model_digits, source_digits)
+            or _in_order(on_the_line, source_digits)):
+        return False
     claimed = [
         word for word in _words(model_quote) if word in _WORDS.CRITICAL_WORDS
     ]
@@ -1156,6 +1301,27 @@ def _consistent_quote(model_quote: str, source_quote: str) -> bool:
         word for word in _words(source_quote) if word in _CRITICAL_UNITS
     ]
     return units_model == units_source
+
+
+def _in_order(numbers: Sequence[str], others: Sequence[str]) -> bool:
+    """Tell whether numbers stand among others, in the same order.
+
+    Parameters
+    ----------
+    numbers: Sequence[str]
+        The numbers of a quote.
+    others: Sequence[str]
+        Those of a passage, which can have more.
+
+    Returns
+    -------
+    bool
+        Whether the passage has them all.
+
+    """
+
+    rest = iter(others)
+    return all(number in rest for number in numbers)
 
 
 def quote_line_range(

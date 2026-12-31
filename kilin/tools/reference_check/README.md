@@ -198,9 +198,14 @@ go on, and the result is
 | no matching passage | None of the passages that were read is about the sentence. |
 
 The model also has to quote the sentence that its verdict rests on. Code looks
-for it in the passages: its words in their order, with the same numbers,
-negations and direction ("increased" or "reduced"). Case, spaces, citation
-numbers and words that a PDF divides at the end of a line do not matter.
+for it in the passages: its words in their order, with the same numbers in
+their places, also in names such as "CD4", the same negations and the same
+direction ("increased" or "reduced"). Case, spaces, citation numbers that the
+model leaves out, and words that a PDF divides at the end of a line do not
+matter. A quote that is found is shown in the words of the passage, with the
+numbers, signs and brackets at its ends, but without the last full stop, and
+without the `\cite` of a LaTeX file in front of it. Quotation marks and accents
+of a LaTeX file are shown as they are printed.
 
 | Check of the quote | Name in the data | Meaning |
 | --- | --- | --- |

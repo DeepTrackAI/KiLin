@@ -114,6 +114,219 @@ class TestParseVerdict(unittest.TestCase):
             "challenges",
         )
 
+    def _shown(self, said: str, text: str, path: str = "cited.md") -> str:
+        """Return a quote as it is shown.
+
+        Parameters
+        ----------
+        said: str
+            The quote of the model.
+        text: str
+            The only passage.
+        path: str, optional
+            Its file. Defaults to ``"cited.md"``.
+
+        Returns
+        -------
+        str
+            The passage's own words; empty if the quote is not confirmed.
+
+        """
+
+        return parse_verdict(
+            f"VERDICT: supported\nQUOTE: {said}\nCOMMENT: ok",
+            (chunk("a", text, path=path),),
+        )[1]
+
+    def test_quote_ends_as_in_the_passage(self) -> None:
+        text = (
+            "Snow fell early [12]. 412 stakes were set in 2019. In 2021, 37 "
+            "of them still stood (most of them near the front). Its "
+            "thickness fell by\n18 % (Table 3b, c). See Lind and Ohm, J. Ice "
+            "24, 719–720 (2008). Melt was highest at stakes A12 and A17. Was "
+            "it the rain or the wind? −3 °C is the mean of a year [4, 7]. "
+            "The error stayed below 10−4. The longest stake measured 7′ then."
+        )
+        for said, shown in (
+            ("In 2021, 37 of them still stood (most of them near the front).",
+             "In 2021, 37 of them still stood (most of them near the front)"),
+            ("37 of them still stood (most of them near the front)",
+             "37 of them still stood (most of them near the front)"),
+            ("412 stakes were set in 2019.", "412 stakes were set in 2019"),
+            ("Its thickness fell by 18%.", "Its thickness fell by 18 %"),
+            ("Its thickness fell by 18% (Table 3b, c).",
+             "Its thickness fell by 18 % (Table 3b, c)"),
+            ("Lind and Ohm, J. Ice 24, 719-720 (2008)",
+             "Lind and Ohm, J. Ice 24, 719–720 (2008)"),
+            ("Melt was highest at stakes A12 and A17.",
+             "Melt was highest at stakes A12 and A17"),
+            ("Was it the rain or the wind?", "Was it the rain or the wind?"),
+            ("−3 °C is the mean of a year [4, 7].",
+             "−3 °C is the mean of a year [4, 7]"),
+            ("The error stayed below 10⁻⁴.", "The error stayed below 10−4"),
+            ("The longest stake measured 7'.",
+             "The longest stake measured 7′"),
+            # Words and signs of the model's own are not shown.
+            ("Was it the rain or the storm?", "Was it the rain or the"),
+            ("Its thickness fell by 18 %]", "Its thickness fell by 18 %"),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, text), shown)
+
+    def test_other_number_at_an_end_of_a_quote(self) -> None:
+        text = (
+            "Snow fell early [12]. In 2019, 412 stakes were set around the "
+            "lake. The ice of the lake was thinner by 18.5 % in 2021 [37]. "
+            "The oldest stake of the lake carries number 52. The road to it "
+            "was built in 1950. The 36 stakes of the glacier were red. 60 of "
+            "them stood."
+        )
+        for said in (
+            "413 stakes were set around the lake.",
+            # Parts of the number, and those beside it.
+            "12 stakes were set around the lake.",
+            "2019 stakes were set around the lake.",
+            "The ice of the lake was thinner by 18.",
+            "The ice of the lake was thinner by 18.5.",
+            "The ice of the lake was thinner by 37",
+            "The ice of the lake was thinner by 18.5 % in 37.",
+            "The oldest stake of the lake carries number 5.",
+            "The oldest stake of the lake carries number 52%.",
+            "The oldest stake of the lake carries number -52.",
+            # A number comes with its unit.
+            "The ice of the lake was thinner by 18.5 percent",
+            # The numbers of the sentences before and behind do not count.
+            "The 1950 stakes of the glacier were red.",
+            "The 60 stakes of the glacier were red.",
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, text), "")
+
+    def test_signs_of_the_file_around_a_quote(self) -> None:
+        text = (
+            "# Yearly survey of the ice\n- 37 stakes stood in **2021**.\n"
+            "> The front is `very thin`.\n* `old_snow` fell on the front.\n"
+            "~ 40 stakes were lost in the lake. He said: “It was a very "
+            "warm year.” This is \\emph{the second loss}. The rate is $r = "
+            "\\alpha$. (See ((the map) of the lake)) for details. Some (all "
+            "the stakes of the north) have a \"red collar\" now."
+        )
+        for said, shown in (
+            ("# Yearly survey of the ice", "Yearly survey of the ice"),
+            ("- 37 stakes stood in **2021**.",
+             "- 37 stakes stood in **2021**"),
+            ("> The front is `very thin`.", "The front is `very thin`"),
+            ("... `old_snow` fell on the front.",
+             "`old_snow` fell on the front"),
+            ("~40 stakes were lost in the lake",
+             "~ 40 stakes were lost in the lake"),
+            # Both signs of a pair, or none, whatever the model has copied.
+            ("37 stakes stood in 2021.", "37 stakes stood in **2021**"),
+            ("The front is very thin", "The front is `very thin`"),
+            ("old_snow fell on the front.", "`old_snow` fell on the front"),
+            ("He said: “It was a very warm year.",
+             "He said: “It was a very warm year.”"),
+            ("It was a very warm year.", "It was a very warm year"),
+            ("This is the second loss", "This is \\emph{the second loss}"),
+            ("The rate is r = \\alpha.", "The rate is $r = \\alpha$"),
+            ("See the map of the lake.", "See ((the map) of the lake)"),
+            ("all the stakes of the north).",
+             "(all the stakes of the north)"),
+            ("of the north) have a red collar",
+             "of the north) have a \"red collar\""),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, text), shown)
+
+    def test_latex_citation_at_the_end_of_a_quote(self) -> None:
+        plain = "The dough rose by a third in the first hour"
+        for cited in (
+            "~\\cite{ohm1986dough}.", " \\citep[see][p.~2]{lind04, ohm86}.",
+            "~\\cite{ohm86}~\\cite{lind04}.", "~\\autocite*{ohm86}.", ".",
+        ):
+            text = f"{plain}{cited} It was cold."
+            for said in (f"{plain}{cited}", f"{plain}.",
+                         f"{plain}{cited.split(',')[0].rstrip('}.')}"):
+                with self.subTest(said=said):
+                    self.assertEqual(self._shown(said, text), plain)
+        # Inside of a quote, and where nothing else is quoted, it stays.
+        for said in ("The dough of Ohm~\\cite{ohm86} rose",
+                     "\\cite{lind04,lind05,ohm86}"):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, f"{said}. Hot."), said)
+
+    def test_marks_of_a_latex_file_are_shown_as_printed(self) -> None:
+        text = (
+            "We call this ``a slow dough'' in 3 of the books of P\\`ere Lang. "
+            "It is `the best of all'~\\cite{lang}. Bakers know \\emph{it}."
+        )
+        slow = "We call this “a slow dough”"
+        for said, shown in (
+            ("We call this ``a slow dough''", slow),
+            ("We call this a slow dough", slow),
+            ("We call this \"a slow dough\" in 3 of the books of P\\`ere",
+             f"{slow} in 3 of the books of Père"),
+            ("in 3 of the books of Père Lang.",
+             "in 3 of the books of Père Lang"),
+            ("in 4 of the books of Père Lang.", ""),
+            ("It is the best of all. Bakers know it.",
+             "It is ‘the best of all’~\\cite{lang}. Bakers know \\emph{it}"),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(self._shown(said, text, "cited.tex"), shown)
+        # In Markdown, these marks are code.
+        code = "Use the `old dough` of last week"
+        self.assertEqual(self._shown(f"{code}.", f"{code}."), code)
+
+    def test_every_number_of_a_quote_counts(self) -> None:
+        text = (
+            "Pipe C4 of the old organ was the first to crack (Fig. 2b). "
+            "Of these pipes, 12 were cracked and 31 were dented. The error "
+            "of the tuning stayed below 10−4 in every room. The signal of "
+            "the δ18O of the water was 5 mm2 wide. At −3 °C the wind had "
+            "a pressure of 78 mm. Tin makes up 14\n% of the alloy, and "
+            "lead 85\\% of its weight."
+        )
+        for said, confirmed in (
+            ("Pipe C4 of the old organ was the first to crack", True),
+            ("Pipe C5 of the old organ was the first to crack", False),
+            ("Pipe C41 of the old organ was the first to crack", False),
+            ("Pipe C4 of the old organ was the first to crack (Fig. 3b).",
+             False),
+            # The same numbers, but not in their places.
+            ("Of these pipes, 31 were cracked and 12 were dented.", False),
+            # A model writes an exponent or a square as it is printed.
+            ("The error of the tuning stayed below 10⁻⁴ in every room.",
+             True),
+            ("The error of the tuning stayed below 10⁻⁵ in every room.",
+             False),
+            ("the δ¹⁸O of the water was 5 mm² wide", True),
+            ("the δ¹⁶O of the water was 5 mm² wide", False),
+            ("At -3 °C the wind had a pressure of 78 mm.", True),
+            ("At 3 °C the wind had a pressure of 78 mm.", False),
+            # A line break or the "\\" of LaTeX in front of a percent sign.
+            ("Tin makes up 14% of the alloy, and lead 85% of its weight.",
+             True),
+            ("Tin makes up 14% of the alloy, and lead 85 of its weight.",
+             False),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(bool(self._shown(said, text)), confirmed)
+
+    def test_raised_digits_in_the_text_of_a_file(self) -> None:
+        said = "We counted 10³ cells in each of the samples"
+        for printed, confirmed in (
+            ("10³", True), ("103", True), ("10 3", True), ("10^3", True),
+            ("10⁴", False), ("104", False), ("10", False), ("13", False),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual(
+                    bool(self._shown(said, said.replace("10³", printed))),
+                    confirmed,
+                )
+        # The other way round, "103" is no thousand.
+        self.assertEqual(self._shown(said.replace("10³", "103"), said), "")
+
     def test_changed_number_is_not_a_confirmed_quote(self) -> None:
         """Reject a fabricated numerical effect despite word overlap."""
 
