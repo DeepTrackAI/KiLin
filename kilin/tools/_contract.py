@@ -191,9 +191,9 @@ class EarlierTurn:
         ``()``.
     linked: bool, optional
         True when the router related the question to this turn (or to a
-        turn related to it); False for the last turn added only because
-        "that paper" usually means the paper just discussed. Defaults to
-        ``True``.
+        turn related to it); False for the last turn, and the last one that
+        is based on documents, added only because "that paper" usually means
+        the paper just discussed. Defaults to ``True``.
     answer: str, optional
         The answer given in that turn. Defaults to ``""``.
     pages: tuple[int | None, ...], optional
@@ -212,6 +212,9 @@ class EarlierTurn:
         The saved decision on which documents the turn used. It gives no
         access: the next operation checks every document in it again.
         Defaults to ``None``.
+    citations: tuple[int, ...], optional
+        The numbers by which ``answer`` cites the saved passages, in the same
+        order. Defaults to an empty tuple when not supplied.
 
     """
 
@@ -230,6 +233,7 @@ class EarlierTurn:
     symbols: tuple[str | None, ...] = ()
     pdf_extractions: tuple[PdfPageExtraction | None, ...] = ()
     source_resolution: Mapping[str, object] | None = None
+    citations: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -467,9 +467,11 @@ reply asks for clarification.
 The optional turn-level `source_resolution` record identifies requested
 operands independently of retrieved passages. Follow-ups resolve against
 linked earlier turns where available, and revalidate the resulting paths
-against current selection and eligibility. Historical identities do not grant
-permission to read. Output-only revisions can use the earlier answer
-without treating an output name as an input document.
+against current selection and eligibility. After a search of the whole project,
+the document that the last answer cites
+[comes first](retrieval_pipeline.md#follow-up-questions). Historical identities
+do not grant permission to read. Output-only revisions can use the earlier
+answer without treating an output name as an input document.
 Complete-document selection reads one eligible original target/candidate. The `reuse` path and
 `include_related_evidence` retain only current eligible passages whose
 saved source identity, indexed text/coordinates and on-disk content agree.

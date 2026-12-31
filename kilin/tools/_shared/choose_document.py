@@ -129,7 +129,8 @@ def choose_document(
         sources = [path for path in sources if document_candidate(path)]
     resolution = decision or resolve_documents(
         request, context.ask_router, known, selected=selected,
-        eligible=sources, cards=cards, allow_revision=False,
+        eligible=sources, cards=cards, documents=view.targets,
+        allow_revision=False,
     )
     if (paper_only and resolution.paths and any(
         not document_candidate(path) for path in resolution.paths

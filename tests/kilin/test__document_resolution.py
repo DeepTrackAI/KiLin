@@ -54,6 +54,53 @@ class TestDocumentResolution(unittest.TestCase):
                 ).status, "unresolved")
         self.router.assert_not_called()
 
+    def test_it_that_means_no_document_needs_no_earlier_one(self):
+        """As the first question of a chat, with several files."""
+        for question in (
+            # "It" stands for nothing.
+            "How long does it take to proof the dough?",
+            "How often is it necessary to tune a harp?",
+            "Why is it risky to weld near the tank?",
+            "When is it too late to plant garlic?",
+            "Which month makes it hard to sail north?",
+            "Who says it is forbidden to camp here?",
+            "What harm would it do to skip a dose?",
+            "How come it's darker in the second photo?",
+            "It rained all week. Which road was closed?",
+            # "Its" belongs to a noun of the question.
+            "How does a bat find its way?",
+            "How does copper lose its shine?",
+            "Which harbour moved its light?",
+            "What gives rye bread its colour?",
+            "What does LARCH use its cache for?",
+            # Here, "that" begins a clause.
+            "Is it true that one of the pumps failed?",
+            "How do we know that work stopped in May?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question, earlier=()).status, "project")
+        self.router.assert_not_called()
+
+    def test_reference_without_a_document_asks(self):
+        """As the first question of a chat, with several files."""
+        for question in (
+            "Who wrote it?", "How old is it?", "How reliable is it?",
+            "Who wrote it, and when?", "What is it about?",
+            "When was it published?", "When was it written, please?",
+            "Explain it in simple words.", "Can you please summarize it?",
+            "Its main result?", "What are its limitations?",
+            "What did its authors find?", "Who funded its authors?",
+            "How good are its data?", "Which of its figures is the newest?",
+            "What are some of its weak points?", "How do we cite its data?",
+            "Explain that paper.", "What does that work show?",
+            "How old is that one?", "Summarize the previous one.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.decide(question, earlier=()).status, "unresolved")
+        self.router.assert_not_called()
+
     def test_comparison_operands_and_formatting(self):
         """Result pronouns do not add candidates; operand pronouns do."""
         cases = (
@@ -253,7 +300,8 @@ class TestDocumentResolution(unittest.TestCase):
             {"status": "restricted", "paths": ["A.pdf", "A.pdf"]},
             {"status": "restricted", "paths": "A.pdf"},
             {"status": "unresolved", "paths": ["A.pdf"]},
-            {"status": "preferred", "paths": ["A.pdf"]},
+            {"status": "ambiguous", "paths": ["A.pdf"]},
+            {"status": "unavailable", "paths": ["A.pdf"]},
         ):
             with self.subTest(record=record):
                 self.assertEqual(recorded_operands(record), ())
@@ -539,21 +587,257 @@ class TestPronounReferents(_SystemTestCase):
         self.assertEqual((decision.status, decision.paths), ("project", ()))
         router.assert_not_called()
 
-    def test_reference_without_referent_still_asks(self):
-        for question in (
-            "What are its limitations?", "Explain it.",
-            "Summarize that paper.", "Summarize the study.",
-        ):
+
+_OAK, _PINE, _YEW = _WOODS = _paths("oak.md", "pine.md", "yew.md")
+
+
+def _searched(number, *names, status="project", first=(), linked=True,
+              answer="", citations=()):
+    """Return a turn that searched the project and named no document."""
+    return EarlierTurn(number, "How hard is the wood?", _paths(*names),
+                       linked=linked, answer=answer, citations=citations,
+                       source_resolution=_saved(status, *first))
+
+
+class TestAnswersWithoutNames(unittest.TestCase):
+    """What "it" is after questions that named no document."""
+
+    QUESTIONS = (
+        "What are its limits?", "Who wrote it?", "Explain it.",
+        "Summarize that paper.", "What does the study say about resin?",
+        "Is that one newer?", "Does that study cite pine.md?",
+    )
+
+    def decide(self, question, *earlier, known=_WOODS, **options):
+        """Resolve a question of a session, which may search further."""
+        router = Mock()
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=earlier), router, known,
+            **{"widen": True, **options},
+        )
+        router.assert_not_called()
+        return decision
+
+    def test_document_of_the_last_answer_comes_first(self):
+        for question in self.QUESTIONS:
             with self.subTest(question=question):
-                decision, router = self.decide(
-                    question, _F100, _T100_PROJECT,
+                decision = self.decide(
+                    question, _searched(2, "oak.md", "oak.md"),
+                    _searched(1, "pine.md"),
                 )
                 self.assertEqual(
-                    (decision.status, decision.reason),
-                    ("unresolved",
-                     "No unambiguous earlier document was found."),
+                    (decision.status, decision.paths, decision.reason,
+                     decision.antecedents),
+                    ("preferred", (_OAK,), "the file discussed in turn 2",
+                     (2,)),
                 )
-                router.assert_not_called()
+
+    def test_answer_from_several_documents_searches_the_project(self):
+        for question in self.QUESTIONS[:-1]:
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, _searched(2, "oak.md", "pine.md"),
+                    _searched(1, "yew.md"))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+
+    def test_document_counts_only_if_the_answer_cites_it(self):
+        """A search often gives an answer passages of other documents too."""
+        names = ("oak.md", "pine.md", "yew.md", "pine.md")
+        for answer, citations, paths in (
+            ("Quite hard [2, 4].", (1, 2, 3, 4), (_PINE,)),
+            ("Quite hard [8].", (3, 5, 8, 9), (_YEW,)),
+            ("Hard [1], but softer than yew [3].", (1, 2, 3, 4), ()),
+            # Without a citation, all of its passages count.
+            ("Nobody has measured it.", (1, 2, 3, 4), ()),
+            ("Quite hard [7].", (1, 2, 3, 4), ()),
+        ):
+            with self.subTest(answer=answer):
+                decision = self.decide("Who wrote it?", _searched(
+                    1, *names, answer=answer, citations=citations))
+                self.assertEqual(
+                    (decision.status, decision.paths),
+                    ("preferred" if paths else "project", paths))
+
+    def test_document_that_was_searched_first_stays_the_first(self):
+        """The third question in a row, whose answer had others too."""
+        decision = self.decide("Who wrote it?", _searched(
+            2, "oak.md", "pine.md", "yew.md", status="preferred",
+            first=("oak.md",)))
+        self.assertEqual((decision.status, decision.paths),
+                         ("preferred", (_OAK,)))
+        # After "Do oak.md and pine.md agree with our results?".
+        decision = self.decide("Who wrote it?", _searched(
+            2, "oak.md", status="preferred", first=("oak.md", "pine.md")))
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
+
+    def test_related_turn_counts_before_a_newer_one(self):
+        decision = self.decide(
+            "Who wrote it?", _searched(3, "pine.md", linked=False),
+            _searched(1, "oak.md"))
+        self.assertEqual((decision.paths, decision.antecedents),
+                         ((_OAK,), (1,)))
+
+    def test_turn_without_documents_is_passed_over(self):
+        """An answer about KíLín itself, or an idea without a source."""
+        for record in (None, {}, _saved("project"), _saved("output_only"), 3):
+            other = EarlierTurn(2, "How do I add a file?",
+                                source_resolution=record)
+            with self.subTest(record=record):
+                decision = self.decide(
+                    "Who wrote it?", other, _searched(1, "oak.md"))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("preferred", (_OAK,)))
+                decision = self.decide(
+                    "Who wrote it?", other, EarlierTurn(
+                        1, "Read oak.md.", linked=False,
+                        source_resolution=_saved("restricted", "oak.md")))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("preferred", (_OAK,)))
+                self.assertEqual(
+                    self.decide("Who wrote it?", other).status, "project")
+
+    def test_refused_request_leaves_nothing_to_refer_to(self):
+        for status in ("ambiguous", "unavailable", "unresolved"):
+            with self.subTest(status=status):
+                decision = self.decide(
+                    "Who wrote it?", _searched(2, status=status),
+                    _searched(1, "oak.md"))
+                self.assertEqual(
+                    decision.message(),
+                    "No unambiguous earlier document was found. Please name "
+                    "the document(s) to use.")
+
+    def test_removed_document_does_not_stop_the_question(self):
+        decision = self.decide("Who wrote it?", _searched(1, "oak.md"),
+                               selected=(_PINE, _YEW))
+        self.assertEqual((decision.status, decision.paths), ("project", ()))
+
+    def test_comparison_with_the_document_of_the_last_answer(self):
+        for question in ("How does it compare with pine.md?",
+                         "Compare pine.md with that paper."):
+            with self.subTest(question=question):
+                decision = self.decide(question, _searched(1, "oak.md"))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("preferred", (_OAK, _PINE)))
+                decision = self.decide(
+                    question, _searched(1, "oak.md", "yew.md"))
+                self.assertEqual((decision.status, decision.paths),
+                                 ("preferred", (_PINE,)))
+                # A tool would read these documents only.
+                decision = self.decide(
+                    question, _searched(1, "oak.md"), widen=False)
+                self.assertEqual(decision.status, "unresolved")
+
+    def test_tool_that_reads_one_document_lets_the_user_choose(self):
+        for question in self.QUESTIONS:
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, _searched(1, "oak.md"), widen=False)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("project", ()))
+
+    def test_earlier_comparison_is_not_made_up(self):
+        for question in ("Summarize that comparison.",
+                         "What does our first comparison show?"):
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, _searched(1, "oak.md", "pine.md"))
+                self.assertEqual(decision.status, "unresolved")
+
+
+class TestOnlyDocument(unittest.TestCase):
+    """A project with one document, and files that belong to it."""
+
+    FILES = _paths("oak.md", "refs.bib", "supplement.md")
+
+    def decide(self, question, *earlier, documents=(_OAK,), **options):
+        """Resolve a question in such a project."""
+        router = Mock()
+        decision = resolve_documents(
+            ToolRequest(question, question, earlier=earlier), router,
+            self.FILES, documents=documents, **options,
+        )
+        router.assert_not_called()
+        return decision
+
+    def test_it_is_the_only_document(self):
+        help_page = EarlierTurn(1, "How do I add a file?")
+        for question in TestAnswersWithoutNames.QUESTIONS[:-1]:
+            for earlier in (help_page,), (
+                    _searched(1, "refs.bib", "supplement.md"),):
+                for widen in (False, True):
+                    with self.subTest(question=question, widen=widen):
+                        decision = self.decide(
+                            question, *earlier, widen=widen)
+                        self.assertEqual(
+                            (decision.status, decision.paths, decision.reason),
+                            ("restricted", (_OAK,),
+                             "the only document of the project"))
+
+    def test_first_question_can_be_about_it(self):
+        for question in ("What are its limits?", "Who wrote it?",
+                         "Summarize that paper."):
+            with self.subTest(question=question):
+                decision = self.decide(question)
+                self.assertEqual((decision.status, decision.paths),
+                                 ("restricted", (_OAK,)))
+                for documents in ((), (_OAK, self.FILES[2])):
+                    self.assertEqual(
+                        self.decide(question, documents=documents).status,
+                        "unresolved")
+
+    def test_question_that_needs_others_searches_them_too(self):
+        decision = self.decide(
+            "How does it compare with the literature?", widen=True)
+        self.assertEqual((decision.status, decision.paths),
+                         ("preferred", (_OAK,)))
+
+    def test_other_document_was_meant_before(self):
+        """A file that was named, and one that is not there."""
+        decision = self.decide("Explain it.", EarlierTurn(
+            1, "Read refs.bib.", self.FILES[1:2],
+            source_resolution=_saved("restricted", "refs.bib")))
+        self.assertEqual(decision.paths, self.FILES[1:2])
+        decision = self.decide("Explain it.", EarlierTurn(
+            1, "Read elm.md.", source_resolution=_saved("unresolved")))
+        self.assertEqual(decision.status, "unresolved")
+
+    def test_router_is_not_asked_about_the_only_document(self):
+        """After a question about it, one that names nothing."""
+        question = "Which wood was the hardest?"
+        about = EarlierTurn(1, "Who wrote it?", (_OAK,),
+                            source_resolution=_saved("restricted", "oak.md"))
+        self.assertEqual(self.decide(question, about).status, "project")
+        # With a second document, or after one about another file, it is.
+        for documents, name, reply, status, paths in (
+            ((_OAK, _PINE), "oak.md", "SAME", "restricted", (_OAK,)),
+            ((_OAK,), "refs.bib", "SAME", "restricted", self.FILES[1:2]),
+            ((_OAK,), "refs.bib", "ALL", "project", ()),
+        ):
+            with self.subTest(documents=documents, name=name, reply=reply):
+                router = Mock(return_value=reply)
+                decision = resolve_documents(
+                    ToolRequest(question, question, earlier=(EarlierTurn(
+                        1, "Read it.", _paths(name),
+                        source_resolution=_saved("restricted", name)),)),
+                    router, self.FILES, documents=documents)
+                self.assertEqual((decision.status, decision.paths),
+                                 (status, paths))
+                router.assert_called_once()
+
+    def test_files_of_a_document_do_not_count_beside_it(self):
+        two = {"documents": (_OAK, _PINE), "widen": True}
+        for used, paths in (
+            (("oak.md", "supplement.md", "refs.bib"), (_OAK,)),
+            (("supplement.md",), ()),
+        ):
+            with self.subTest(used=used):
+                decision = self.decide(
+                    "Who wrote it?", _searched(2, *used),
+                    _searched(1, "pine.md"), **two)
+                self.assertEqual(decision.paths, paths)
+                self.assertTrue(decision.resolved)
 
 
 # KiLinSystemTests 070 (writing), 140 (bibliographies) and 200 (integrated

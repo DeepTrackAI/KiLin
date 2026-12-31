@@ -175,13 +175,13 @@ it produces a nonfatal warning and empty metadata. See
 
 ## Execution context and data records
 
-`ToolRequest` contains `question`, `text`, optional `guidance`, `wishes`, and `earlier`
-(a tuple of `EarlierTurn` records containing number, question, evidence
-paths/texts/lines, link status, answer and an optional `source_resolution`
-record). The resolution record preserves earlier operand identity, not
-current authorization to read. Use the supplied context rather
-than constructing a RAG session, importing the GUI, or invoking another tool.
-Treat indexed data and host-owned records as read-only.
+`ToolRequest` contains `question`, `text`, optional `guidance`, `wishes`, and
+`earlier` (a tuple of `EarlierTurn` records containing number, question,
+evidence paths/texts/lines and citation numbers, link status, answer and an
+optional `source_resolution` record). The resolution record preserves earlier
+operand identity, not current authorization to read. Use the supplied context
+rather than constructing a RAG session, importing the GUI, or invoking another
+tool. Treat indexed data and host-owned records as read-only.
 
 `guidance` has the answer guidance of the project and what the user asked KíLín
 [to remember](about_the_chat.md#in-later-answers). Put it next to the question, once,
