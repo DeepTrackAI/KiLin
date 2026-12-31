@@ -14,7 +14,8 @@ which begins with "nothing found":
    corrected: small models often do that.
 3. "Not stated in this part" is no finding, so it changes nothing. It is one
    only if the cited passage says itself that something is missing: "The age
-   of the bells is not known."
+   of the bells is not known." A reply that says nothing else means
+   ``NOTHING``.
 4. How much of a document was read decides what may be said about the rest. A
    document "does not state" something only if every passage was read;
    otherwise it was "not found in the passages read".
@@ -41,6 +42,10 @@ Module Structure
 - ``findings_prompt``
 
     The model call for one part.
+
+- ``only_remarks``
+
+    A reply that says nothing but "not stated in this part".
 
 - ``DocumentRecord``
 
@@ -96,6 +101,7 @@ __all__ = [
     "coverage_rule",
     "findings_prompt",
     "limit_findings",
+    "only_remarks",
     "record_summary",
     "record_text",
 ]
@@ -184,6 +190,32 @@ versions exactly. Write no note about what this part does not say. If this
 part has nothing relevant, reply exactly:
 {NOTHING}"""
     return system, user
+
+
+def only_remarks(reply: str) -> bool:
+    """Tell whether a reply only says that its part does not state something.
+
+    Parameters
+    ----------
+    reply: str
+        A reply to ``findings_prompt`` without a note that can be used.
+
+    Returns
+    -------
+    bool
+        True if every line is such a remark: "- The weight of the bell is
+        not mentioned in this part [12-30]". It then means ``NOTHING``. A
+        line with anything else could be a fact, also in negative words:
+        "The bell was not moved".
+
+    """
+
+    lines = [_read_line(line)[:2] for line in reply.splitlines()
+             if line.strip()]
+    return bool(lines) and all(
+        statement and not _without_remarks(about, statement, ())
+        for about, statement in lines
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -533,13 +565,13 @@ def _read_line(line: str) -> tuple[str, str, frozenset[int]]:
     Parameters
     ----------
     line: str
-        The line, which has at least one citation.
+        The line.
 
     Returns
     -------
     tuple[str, str, frozenset[int]]
         What it is about, or an empty text; what is stated; and the passages
-        cited at the end. A citation between the words stays there.
+        cited at the end, if any. A citation between the words stays there.
 
     """
 

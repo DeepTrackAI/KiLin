@@ -73,7 +73,8 @@ record. The code keeps it:
   "weight: 900 kg", stand together.
 - "Not stated in this part" is no fact, so it changes nothing. It is one only if
   the cited passage says itself that something is missing: "The age of the bells
-  is not known."
+  is not known." If the notes on a part say nothing else, the part counts as read,
+  also if they cite a wrong passage.
 - How much of the file was read decides what the answer may say about something
   that was not found:
 

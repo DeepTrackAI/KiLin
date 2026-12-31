@@ -12,7 +12,7 @@ import unittest
 from kilin.tools._shared.document_notes import NOTHING
 from kilin.tools.find_fact._record import (
     DocumentRecord, Finding, coverage_rule, findings_prompt, limit_findings,
-    record_summary, record_text,
+    only_remarks, record_summary, record_text,
 )
 
 
@@ -119,6 +119,9 @@ class TestDocumentRecord(unittest.TestCase):
             "- The number of stops is mentioned but not specified [1]",
             "- number of stops: NOTHING [1]",
             "- number of stops: not found. [1]",
+            "- The part does not contain any information on the stops [1]",
+            "- There is no reference to the builder [1]",
+            "- Nothing in this part is relevant to the question [1]",
         )
         for line in remarks:
             with self.subTest(line=line):
@@ -183,6 +186,10 @@ class TestDocumentRecord(unittest.TestCase):
             "old varnish: could not be removed",
             "metal of the old pipes: an unspecified alloy with much lead",
             "temperature in the tower: -4 degrees",
+            "alloy of the pipes: does not contain antimony",
+            "The contract does not include the tuning",
+            "pitch: measured with no reference pipe",
+            "Nothing in the tower was moved",
         ):
             with self.subTest(line=line):
                 self.assertEqual(
@@ -274,6 +281,50 @@ class TestDocumentRecord(unittest.TestCase):
                 self.assertEqual([f.line() for f in record.findings],
                                  [f"- {corrected or line}"])
                 self.assertEqual(record.moved, corrected is not None)
+
+
+class TestOnlyRemarks(unittest.TestCase):
+
+    def test_nothing_to_note_in_other_words(self) -> None:
+        """Models of every size write this, often with an invalid range."""
+
+        for reply in (
+            NOTHING,
+            "- The number of pipes is not mentioned in this part [12-30].",
+            "- No information on the pipes is given in this section [12-30]",
+            "- pipes: not stated\n- wind pressure: not stated",
+            "**Pipes:** NOTHING\n\n**Wind pressure:** NOTHING",
+            "The part does not state how many pipes there are. NOTHING",
+            "- The text describes the case, but does not mention its pipes",
+            "- The document does not contain information about the tuning.",
+            "The passages don't include any specific details of the pipes.",
+            "- There is no reference to the pipes in this part [12-30]",
+            "Nothing in this part is relevant to the question.",
+            "This part has nothing relevant.",
+        ):
+            with self.subTest(reply=reply):
+                self.assertTrue(only_remarks(reply))
+
+    def test_something_to_note(self) -> None:
+        """It must not disappear without a word if its passage is wrong."""
+
+        for reply in (
+            "",
+            "---",
+            "- The organ has 900 pipes [12-30]",
+            "- pipes: 900\n- wind pressure: not stated",
+            "- pipes: 900, but the wind pressure is not given [12-30]",
+            "The text mentions 900 pipes, but does not say where they are.",
+            # In negative words, a document can state all of these.
+            "- The pipes were not painted [12-30]",
+            "- No leaks were reported after the repair [12-30]",
+            "- The age of the bellows could not be determined [12-30]",
+            "- The alloy does not contain antimony [12-30]",
+            "- Nothing was changed on the case [12-30]",
+            "- stops: none [12-30]",
+        ):
+            with self.subTest(reply=reply):
+                self.assertFalse(only_remarks(reply))
 
 
 class TestRecordText(unittest.TestCase):

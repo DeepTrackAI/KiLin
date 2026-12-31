@@ -148,7 +148,7 @@ from kilin.tools._shared.terms import either
 from . import _configuration as _config
 from ._record import (
     DocumentRecord, coverage_rule, findings_prompt, limit_findings,
-    record_summary, record_text,
+    only_remarks, record_summary, record_text,
 )
 from .languages import MESSAGES as _WORDS
 
@@ -1193,7 +1193,7 @@ def _records(
             question, path.name, passages.texts, parts, context,
             what="paper" if path.suffix.lower() == ".pdf" else "file",
             whole=whole, failures=failures, passages=passages.chunks,
-            prompts=findings_prompt, placed=False,
+            prompts=findings_prompt, empty=only_remarks, placed=False,
         )
         document = DocumentRecord(
             passages.names[path], passages=sizes[path],

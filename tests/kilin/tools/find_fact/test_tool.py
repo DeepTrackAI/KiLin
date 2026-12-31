@@ -282,6 +282,28 @@ class TestFindFact(unittest.TestCase):
                 self.assertNotRegex(system + prompt, r"\[\d+\]")
                 self.assertFalse(result.evidence)
 
+    def test_a_part_without_the_fact_in_other_words(self) -> None:
+        """It was read. The range has passage 2, which the part has not."""
+
+        context = _quick_context([
+            chunk("a", "MATLAB draws the figures.", path="a.md"),
+            chunk("b", "The figures are in colour.", path="a.md"),
+            chunk("c", "MATLAB reads the tables.", path="a.md"),
+        ], ["MATLAB"])
+        context.ask_model = Mock(return_value=(
+            "- No information on the price is given in this section [1-3]."))
+        context.write.return_value = "It was not found in the passages read."
+        question = "What does MATLAB cost?"
+        result = tool.run(tool.FactSettings(),
+                          ToolRequest(question, question), context)
+        self.assertNotIn("Incomplete items", result.answer)
+        self.assertNotIn("status", result.summary)
+        self.assertEqual(result.summary["passages_read"], 2)
+        prompt = context.write.call_args.args[1]
+        self.assertIn("What was found:\n\nNothing was found in a.md.\n\n",
+                      prompt)
+        self.assertIn("does not cover every passage of a.md.", prompt)
+
     def test_files_beyond_the_limit_are_not_empty(self) -> None:
         """Nothing is said to be missing in a file that was not read."""
 

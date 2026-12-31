@@ -486,8 +486,10 @@ them. `find_fact` asks for them in its own words, and enters them into
 `project_summary` has notes of its own.
 
 A part without anything to note gets the reply `NOTHING`. A bullet in front of
-it, small letters and a full stop do not matter. Any other reply without a cited
-passage is unusable, and the part counts as [not read](#partial-tool-completion).
+it, small letters and a full stop do not matter. A tool can recognize the same in
+other words: `find_fact` also takes "The price is not mentioned in this part".
+Any other reply without a cited passage is unusable, and the part counts as
+[not read](#partial-tool-completion).
 
 ### Reading a document part again in halves
 

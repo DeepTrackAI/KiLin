@@ -68,15 +68,20 @@ _STATED: Final[str] = (
     r"(?:stated|specified|mentioned|given|reported|provided|described"
     r"|indicated|named|listed|discussed|addressed|explained|noted|disclosed)"
 )
+_INFORMATION: Final[str] = (
+    r"(?:information|mention|details?|indication|references?\s+to)")
 # That something is not there: "not reported", "the text does not mention it",
-# "no information", "weight: nothing", "n/a", or only a dash.
+# "does not contain any details", "no information", "nothing relevant",
+# "weight: nothing", "n/a", or only a dash.
 NOT_STATED: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:not|never)\s+{_ADVERB}{_STATED}\b"
-    rf"|\b(?:do|does|did)(?:\s+not|n['\u2019]t)\s+{_ADVERB}{_STATE}\b"
+    rf"|\b(?:do|does|did)(?:\s+not|n['\u2019]t)\s+{_ADVERB}(?:{_STATE}"
+    rf"|(?:contain|include|have)\s+{_ADVERB}(?:\w+\s+)?{_INFORMATION})\b"
     r"|(?:^|\b(?:is|gives?|has|contains?|provides?|with)\s+)no\s+"
-    r"(?:\w+\s+){0,2}?(?:information|mention|details?|indication|statement"
-    r"|data|value|number|figure|date|name)\b"
-    r"|\bnothing\s+(?:(?:is|was)\s+)?(?:said|stated|mentioned|about|on)\b"
+    rf"(?:\w+\s+){{0,2}}?(?:{_INFORMATION}|statement|data|value|number"
+    r"|figure|date|name)\b"
+    r"|\bnothing\s+(?:(?:here|in\s+(?:this|the|these)\s+\w+)\s+)?"
+    r"(?:(?:is|was)\s+)?(?:said|stated|mentioned|relevant|about|on)\b"
     # Not "an unspecified form", which can be a fact.
     r"|\bun(?:stated|specified|mentioned|reported)\b(?=\W*(?:$|in\b|here\b))"
     r"|^\s*(?:nothing|not\s+(?:found|applicable)|n/a|[-\u2013\u2014]+)\W*$",

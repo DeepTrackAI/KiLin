@@ -522,6 +522,7 @@ def _read_part(
     pages: Mapping[int, int | None],
     context: ToolContext,
     prompts: PartPrompt,
+    empty: Callable[[str], bool],
     halvings: int = _MAX_HALVINGS,
 ) -> tuple[list[str], list[str], int]:
     """Take checked notes on one part, in halves if the reply is no use.
@@ -550,6 +551,8 @@ def _read_part(
         KíLín's services.
     prompts: PartPrompt
         Writes the prompts of a part.
+    empty: Callable[[str], bool]
+        Tells whether a reply means ``NOTHING`` in other words.
     halvings: int, optional
         How many more times these passages may be halved.
 
@@ -595,7 +598,7 @@ def _read_part(
             reply, {passage: pages.get(passage) for passage in numbers}
         )
         lines = clean_notes(notes, numbers)
-        if not lines and not _found_nothing(reply):
+        if not lines and not (_found_nothing(reply) or empty(reply)):
             raise IncompleteModelResponse(
                 _TEXTS.NO_NOTES,
                 reason="invalid_output", raw_text=reply,
@@ -610,7 +613,7 @@ def _read_part(
     middle = len(passages) // 2
     first, second = (
         _read_part(
-            task, name, number, count, half, pages, context, prompts,
+            task, name, number, count, half, pages, context, prompts, empty,
             halvings - 1,
         )
         for half in (passages[:middle], passages[middle:])
@@ -633,6 +636,7 @@ def take_notes(
     paths: Sequence[Path] | None = None,
     passages: Sequence[Chunk] | None = None,
     prompts: PartPrompt = notes_prompt,
+    empty: Callable[[str], bool] = lambda reply: False,
     placed: bool = True,
 ) -> list[tuple[int, list[str]]]:
     """Take checked notes on each part of a document with the model.
@@ -670,6 +674,10 @@ def take_notes(
     prompts: PartPrompt, optional
         Writes the prompts of a part, for notes in another form. Defaults to
         ``notes_prompt``.
+    empty: Callable[[str], bool], optional
+        Tells whether a reply without a usable note says in other words than
+        ``NOTHING`` that the part has nothing to note. Such a part counts as
+        read. Defaults to never.
     placed: bool, optional
         True to correct the passage of a note (``place_notes``) and to end it
         with the ``source_coordinates``. False for a caller that does both
@@ -728,6 +736,7 @@ def take_notes(
                 pages,
                 context,
                 prompts,
+                empty,
             )
         except IncompleteModelResponse as error:
             if failures is None:

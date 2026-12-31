@@ -270,6 +270,31 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual([f["part"] for f in failures], [5, 6])
         self.assertEqual({f["reason"] for f in failures}, {"invalid_output"})
 
+    def test_a_caller_knows_other_words_for_an_empty_part(self) -> None:
+        """Such a part counts as read; any other reply is still no use."""
+
+        replies = ("- No colour is given [1-9]", "- The door is red [9]",
+                   "- The roof is green [3]", NOTHING)
+        context = SimpleNamespace(
+            ask_model=Mock(side_effect=replies),
+            progress=Mock(),
+            trace=SimpleNamespace(include_content=False, emit=Mock()),
+            trace_turn_id=None,
+        )
+        empty = Mock(side_effect=lambda reply: "No colour" in reply)
+        failures: list[dict[str, object]] = []
+        notes = take_notes(
+            "Which colour?", "house.md", ["text"] * len(replies),
+            [[index] for index in range(len(replies))], context,
+            failures=failures, empty=empty,
+        )
+        self.assertEqual(notes, [
+            (1, []), (3, ["- The roof is green [3]"]), (4, [])])
+        self.assertEqual([f["part"] for f in failures], [2])
+        # It is not asked about notes that can be used.
+        self.assertEqual([call.args for call in empty.call_args_list],
+                         [(replies[0],), (replies[1],)])
+
 
 class TestPagesCitedAsPassages(unittest.TestCase):
     """A scanned document has text on pages 1, 3 and 4 only.
@@ -736,6 +761,21 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
                    self.parts, context, prompts=prompts)
         self.assertEqual([len(call.args[4]) for call in
                           prompts.call_args_list], [19, 19, 9, 10])
+
+    def test_a_half_without_anything_to_note(self) -> None:
+        """What the caller takes for that holds for the halves, too."""
+
+        context = self._context(
+            lambda first, last: (first, last) != (20, 38),
+            reply=lambda first, last: (
+                "- Fact [20]" if first == 20 else "Not in these passages."),
+        )
+        self.parts = [range(19, 38)]
+        notes = take_notes(
+            "Notes on this paper.", "paper.pdf", self.texts, self.parts,
+            context, empty=lambda reply: reply == "Not in these passages.")
+        self.assertEqual(self.read, [(20, 38), (20, 28), (29, 38)])
+        self.assertEqual(notes, [(1, ["- Fact [20]"])])
 
     def test_halves_are_halved_once_more_but_no_further(self) -> None:
         """Spend at most six more calls on a part."""
