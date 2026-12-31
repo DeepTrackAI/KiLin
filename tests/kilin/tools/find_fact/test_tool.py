@@ -10,6 +10,7 @@ Check settings, prompts, and the citations and evidence of an answer.
 
 from __future__ import annotations
 
+from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
@@ -53,11 +54,13 @@ class TestFindFact(unittest.TestCase):
         _, full = tool.fact_prompt(
             "Which parameter?", found, "Every passage was read.", None)
         _, ranked = tool.ranked_prompt(
-            "Which parameter?", "paper.md:\n[3] value 12", "Be brief")
+            "Which parameter?", "paper.md:\n[3] value 12",
+            "Some passages were read.", "Be brief")
         self.assertIn(f"What was found:\n\n{found}\n\n", full)
         self.assertIn("\nEvery passage was read.\nFollow any length", full)
         self.assertIn("Passages by document:\n\npaper.md:\n[3] value 12\n",
                       ranked)
+        self.assertIn("\nSome passages were read.\nFollow any length", ranked)
         self.assertIn("question asks for. Be brief\n", ranked)
         system, empty = tool.fact_prompt(
             "Which parameter?", "Nothing was found in paper.md.",
@@ -67,9 +70,10 @@ class TestFindFact(unittest.TestCase):
         # "The answer for each document" must not list a supplement as one.
         for prompts in (
             tool.fact_prompt("Q?", found, "Read.", None, linked=True),
-            tool.ranked_prompt("Q?", found, None, linked=True),
+            tool.ranked_prompt("Q?", found, "Read.", None, linked=True),
         ):
-            self.assertIn('\nA file marked "linked to" belongs to', prompts[1])
+            self.assertIn('\nRead.\nA file marked "linked to" belongs to',
+                          prompts[1])
 
     def test_invalid_ranges_are_reported_in_tool_summary(self) -> None:
         """Preserve numeric diagnostics and report invalid range parts.
@@ -297,6 +301,27 @@ class TestFindFact(unittest.TestCase):
         self.assertIn("does not cover every passage of b.md.", prompt)
         self.assertIn("every passage of a.md was read", prompt)
         self.assertIn("Read 1 of 2 passages", result.answer)
+
+    def test_a_file_without_text_is_a_gap(self) -> None:
+        """All passages were read, and the file can still have the fact."""
+
+        for choice in (PLAN_CHOICE_QUICK, PLAN_CHOICE_CONTINUE):
+            with self.subTest(choice=choice):
+                context = _quick_context(
+                    [chunk("a", "The bell is of bronze.", path="bell.md")],
+                    [], selected=(Path("bell.md"), Path("scan.pdf")))
+                context.confirm.return_value = choice
+                context.ask_model = Mock(return_value="NOTHING")
+                context.instruct = InstructionContext(conditional=(
+                    ("incomplete_coverage", "Coverage marker."),)).compose
+                question = "How heavy is the bell?"
+                tool.run(tool.FactSettings(),
+                         ToolRequest(question, question), context)
+                system, prompt, _ = context.write.call_args.args
+                self.assertIn("Coverage marker.", system)
+                self.assertIn("\nEvery passage of bell.md was read.", prompt)
+                self.assertIn("Do not infer facts or absence from those files",
+                              prompt)
 
     def test_more_findings_than_the_last_step_can_take(self) -> None:
         """Those from the best-ranked passages stay, and the answer says so."""

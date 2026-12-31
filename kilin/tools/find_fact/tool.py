@@ -366,7 +366,11 @@ Question: {question}"""
 
 
 def ranked_prompt(
-    question: str, passages: str, guidance: str | None, *,
+    question: str,
+    passages: str,
+    coverage: str,
+    guidance: str | None,
+    *,
     linked: bool = False,
 ) -> tuple[str, str]:
     """Return the prompts that answer a question from ranked passages.
@@ -377,6 +381,9 @@ def ranked_prompt(
         The user's question.
     passages: str
         The numbered passages, by document.
+    coverage: str
+        What may be said about something that is not in them, from
+        ``coverage_rule``.
     guidance: str | None
         Answer guidance, such as a length target.
     linked: bool, optional
@@ -407,9 +414,8 @@ group the citation numbers of every supporting passage together, separated
 by commas. If there are no cited notes or numbered passages, give no passage
 numbers. Leave out details the question does not ask for. When it asks for a
 list, include every distinct item once. With several documents, give the answer
-for each
-document, and say plainly when the examined material does not state it.\
-{_LINKED if linked else ""}
+for each document.
+{coverage}{_LINKED if linked else ""}
 Follow any length or format the question asks for.\
 {f" {guidance}" if guidance else ""}
 
@@ -1121,18 +1127,26 @@ def _write(
             request.guidance, linked=linked,
         )
     else:
+        # The other passages of the same file can state what these do not.
+        given = frozenset(reading.given)
+        documents = [
+            DocumentRecord(
+                passages.names[path], passages=sum(map(len, parts)),
+                read=len(given.intersection(chain.from_iterable(parts))),
+            ) for path, parts in passages.parts
+        ]
         system, prompt = ranked_prompt(
-            request.question, reading.material, request.guidance,
-            linked=linked,
+            request.question, reading.material, coverage_rule(documents),
+            request.guidance, linked=linked,
         )
     if unavailable:
         prompt += ("\n\nSome selected files have no indexed text. "
                    "Do not infer facts or absence from those files.")
     paths = {passages.chunks[reading.numbering[number]].path
              for number in reading.citable}
-    # A record tells what may be called absent. The general instruction for
+    # The prompt tells what may be called absent. The general instruction for
     # incomplete reading never lets a document "not state" something.
-    complete = bool(documents) and not unavailable and all(
+    complete = not unavailable and all(
         document.complete for document in documents)
     return context.write(context.instruct(
         system, source_count=len(paths), incomplete_coverage=not complete,

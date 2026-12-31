@@ -104,6 +104,59 @@ class TestQuickAnswer(unittest.TestCase):
         self.assertEqual(plan.quick_label, "Quick answer")
         self.assertIn("No passage mentions", plan.quick_note)
 
+    def test_ranked_passages_are_only_a_part(self) -> None:
+        """What is not in them can stand elsewhere in the same file."""
+
+        passages = [
+            chunk("a", "The bell was cast in 1911.", path="tower.md"),
+            chunk("b", "The tower has 140 steps.", path="tower.md"),
+            chunk("c", "The clock is wound twice a week.", path="tower.md"),
+        ]
+        question = "What did the new rope of the bell cost?"
+        for page, rule in (
+            (2, "What was found does not cover every passage of tower.md. If "
+                "something that the question asks for is not above, say that "
+                "it was not found in the passages read, and not that a "
+                "document does not state it."),
+            (3, "Every passage of tower.md was read. If something that the "
+                "question asks for is not above, say plainly that it is not "
+                "stated there."),
+        ):
+            with self.subTest(page=page):
+                context = _quick_context(passages, [])
+                context.retrieval_count = page
+                context.instruct = InstructionContext(conditional=(
+                    ("incomplete_coverage", "Coverage marker."),)).compose
+                result = tool.run(tool.FactSettings(),
+                                  ToolRequest(question, question), context)
+                system, prompt, _ = context.write.call_args.args
+                self.assertIn(f"\n{rule}\nFollow any length", prompt)
+                self.assertNotIn("examined material", prompt)
+                self.assertEqual("Coverage marker." in system, page == 2)
+                self.assertEqual(result.summary["passages_read"], page)
+                self.assertNotIn("record", result.summary)
+
+    def test_ranked_passages_of_several_files(self) -> None:
+        """Only a file whose passages are all given can lack something."""
+
+        context = _quick_context([
+            chunk("a", "The bell was cast in 1911.", path="bell.md"),
+            chunk("b", "The tower has 140 steps.", path="tower.md"),
+            chunk("c", "The tower is of brick.", path="tower.md"),
+            chunk("d", "The clock is wound twice a week.", path="clock.md"),
+        ], [], links=(("clock.md", "tower.md", "supplement_to"),))
+        question = "What did the repair of the tower cost?"
+        tool.run(tool.FactSettings(related_evidence=("supplement_to",)),
+                 ToolRequest(question, question), context)
+        prompt = context.write.call_args.args[1]
+        # The two that rank best are the last passages of two files.
+        self.assertIn("tower.md:\n[1] The tower is of brick.\n\n"
+                      "clock.md (linked to tower.md):\n[2] The clock", prompt)
+        self.assertIn("does not cover every passage of bell.md and tower.md. ",
+                      prompt)
+        self.assertIn("But every passage of clock.md (linked to tower.md) was "
+                      "read: say plainly what is not stated there.\n", prompt)
+
     def test_files_with_the_same_name(self) -> None:
         """Give the ranked passages of both to the answer."""
 

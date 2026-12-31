@@ -82,6 +82,9 @@ record. The code keeps it:
 | Every passage of the file | The file does not state it. |
 | Some of them: a quick answer, a part that failed, or more parts than `MAX_MODEL_CALLS` | It was not found in the passages read. |
 
+This also holds for a quick answer from the best-ranked passages, which needs no
+notes and has no record.
+
 The model gets the findings of each file to write the answer. The files without
 any share one line, and those of which nothing could be read another one. "Not
 stated" is about the text of a file: a picture or a scanned page can show more.

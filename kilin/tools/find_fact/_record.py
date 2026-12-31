@@ -425,7 +425,8 @@ def coverage_rule(documents: Sequence[DocumentRecord]) -> str:
     Parameters
     ----------
     documents: Sequence[DocumentRecord]
-        The documents that were read.
+        The documents that were read. Only their names count, and whether
+        they are complete.
 
     Returns
     -------
