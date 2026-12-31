@@ -197,6 +197,25 @@ class TestSideBySide(TranscriptRepository):
                       "> More 4?\n\n| | Replay |", text)
         self.assertIn(", 1 only in the replay", text)
 
+    def test_thoughts_stand_apart_from_the_answer(self):
+        thoughts = "<think>\nA or B? See [2].\n</think>\n\n"
+        self.add_replay(
+            replace(self.cited_turn(), answer=f"{thoughts}Method A [1]."),
+            *(turn(n, f"More {n}?", f"{thoughts}Yes.") for n in range(1, 5)))
+        text = render_transcript(self.original, None, self.replay)
+        folded = ("<details><summary>Show</summary>A or B? See [2]."
+                  "</details>")
+        self.assertIn("**⚠️ Different answer**", text)
+        self.assertIn(f"| **Thoughts ≠** | — | {folded} |\n"
+                      "| **Answer** | Method A [1]. | Method A [1]. |", text)
+        # The thoughts cite nothing.
+        self.assertIn("Cited sources: [1] `paper.pdf`, lines 3–9; "
+                      "*+1 not cited*", text)
+        self.assertIn("> More 4?\n\n| | Replay |\n| --- | --- |\n"
+                      f"| **Thoughts** | {folded} |\n"
+                      "| **Answer** | Yes. |", text)
+        self.assertNotIn("think&gt;", text)
+
     def test_unreadable_replay_is_reported(self):
         self.add_replay()
         path = next((self.replay / "logs" / "traces").glob("conv*.json"))
@@ -822,6 +841,104 @@ class TestText(unittest.TestCase):
                                 "the first study.")
         self.assertIn("<ins>two and four</ins>", second)
 
+    def test_a_loose_backtick_stays_in_its_line(self):
+        cell = transcripts._cell
+        self.assertEqual(
+            cell("Tea grows on `terraces.\n\nThe `leaf is dried."),
+            "Tea grows on \\`terraces.<br><br>The \\`leaf is dried.")
+        self.assertEqual(cell("``Green'' and `black` and `white"),
+                         "\\`\\`Green'' and `black` and \\`white")
+        self.assertEqual(cell("`a`` b  \n``\nc\n``"),
+                         "\\`a\\`\\` b<br>\\`\\`<br>c<br>\\`\\`")
+        # A changed answer shows all its signs.
+        first, second = transcripts._marked_cells(
+            "P\\`ere Noir and `Oolong` need four long minutes.",
+            "P\\`ere Noir and `Oolong` need five long minutes.")
+        self.assertEqual(first, "P\\\\\\`ere Noir and \\`Oolong\\` need "
+                                "<del>four</del> long minutes.")
+        self.assertIn("<ins>five</ins>", second)
+
+    def test_inline_code_shows_its_signs(self):
+        cell = transcripts._cell
+        self.assertEqual(cell("If a < b, call `brew(a < b & c | d)`."),
+                         "If a &lt; b, call `brew(a < b & c \\| d)`.")
+        # Longer marks can hold shorter ones, and need not be a block.
+        self.assertEqual(cell("```brew``` is a word\n``a ` b`` or ` c"),
+                         "```brew``` is a word<br>``a ` b`` or \\` c")
+
+    def test_a_backslash_undoes_no_escape(self):
+        for text, expected in (
+            ("Tea \\& milk", "Tea \\\\&amp; milk"),
+            ("\\\\<b\\>", "\\\\\\\\&lt;b\\\\&gt;"),
+            ("P\\`ere Noir", "P\\\\\\`ere Noir"),
+            ("\\`cup`", "\\\\`cup`"),
+            ("sugar \\\nmilk", "sugar \\\\<br>milk"),
+            # Elsewhere, it is as in any Markdown.
+            ("green\\_tea | \\textit \\|",
+             "green\\_tea \\| \\textit \\\\|"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(transcripts._cell(text), expected)
+
+    def test_blocks_of_code_keep_their_lines(self):
+        cell = transcripts._cell
+        self.assertEqual(
+            cell("Use this:\n\n```python\ndef brew(*cups):  \n"
+                 "    return cups[0] | 3\n\nbrew()\n```  \n\nThen taste."),
+            "Use this:<pre>`def brew(*cups):`<br>"
+            "`    return cups[0] \\| 3`<br><br>`brew()`</pre>Then taste.")
+        # The marks of a line are longer than those in it.
+        self.assertEqual(cell("```\n`a` & ``b``\n```"),
+                         "<pre>``` `a` & ``b`` ```</pre>")
+        # In a list, and without an end.
+        self.assertEqual(cell("1. Boil\n   ```sh\n   water\n   ```\n2. Pour"),
+                         "1. Boil<pre>`   water`</pre>2. Pour")
+        self.assertEqual(cell("```\nfirst\nsecond"),
+                         "<pre>`first`<br>`second`</pre>")
+        self.assertEqual(cell("```\nfirst\n````\nsecond"),
+                         "<pre>`first`</pre>second")
+        # A block with longer marks holds another one.
+        self.assertEqual(cell("````\n```sh\npour\n```\n````\nend"),
+                         "<pre>```` ```sh ````<br>`pour`<br>"
+                         "```` ``` ````</pre>end")
+        # Tags that an answer writes are text.
+        self.assertEqual(cell("<pre>\nx\n</pre>"),
+                         "&lt;pre&gt;<br>x<br>&lt;/pre&gt;")
+
+    def test_thoughts_are_folded_above_the_answer(self):
+        def folded(text):
+            return f"<details><summary>Show</summary>{text}</details>"
+
+        first = "<think>Boil it for three long minutes.</think>Green tea."
+        for reference, replay, expected in (
+            # Without a replay, and without thoughts.
+            (first, None, [
+                ("Thoughts", folded("Boil it for three long minutes."), "—"),
+                ("Answer", "Green tea.", "*No replay*")]),
+            ("Green tea.", None, [("Answer", "Green tea.", "*No replay*")]),
+            ("Green tea.", "Green tea.",
+             [("Answer", "Green tea.", "Green tea.")]),
+            # Only what differs is marked.
+            (first, first.replace("three", "four"), [
+                ("Thoughts ≠",
+                 folded("Boil it for <del>three</del> long minutes."),
+                 folded("Boil it for <ins>four</ins> long minutes.")),
+                ("Answer", "Green tea.", "Green tea.")]),
+            (first, first.replace("Green tea.", "Oolong."), [
+                ("Thoughts", *[folded("Boil it for three long minutes.")] * 2),
+                ("Answer ≠", "Green tea.", "Oolong.")]),
+            # A chat template can open the thoughts, and a tool has several.
+            ("Well.\n</think>\nTea.", "<think>1</think><think>2</think>Tea.", [
+                ("Thoughts ≠", folded("Well."), folded("1<br><br>2")),
+                ("Answer", "Tea.", "Tea.")]),
+            # Empty thoughts are none.
+            ("<think>\n</think>\n\nTea.", None,
+             [("Answer", "Tea.", "*No replay*")]),
+        ):
+            with self.subTest(reference=reference, replay=replay):
+                self.assertEqual(transcripts._answer_rows(
+                    reference, replay, "*No replay*"), expected)
+
     def test_quote_and_shorten(self):
         self.assertEqual(transcripts._quote("a\n\nb\n"), "> a\n>\n> b")
         self.assertEqual(transcripts._quote(" \n"), "> *(empty)*")
@@ -861,11 +978,33 @@ class TestText(unittest.TestCase):
             "T: 0.0 → 0.7 (configured)")
 
     def test_incomplete_answers_are_marked(self):
-        cells = transcripts._fact_cells({
-            "answer": "", "evidence": [], "parameters": {
-                "incomplete_answer": {}, "finish_reason": "length"}})
-        self.assertEqual(cells["finish"], "length · **incomplete**")
-        self.assertEqual(cells["intent"], "`unknown`")
+        cut_off = {"status": "incomplete", "reason": "token_limit"}
+        partial = {"status": "partial"}
+        for parameters, finish in (
+            # Cut off while the model wrote, while it was thinking, and
+            # before a single word.
+            ({"finish_reason": "length", "completion": cut_off,
+              "incomplete_answer": "Tea is"}, "length · **incomplete**"),
+            ({"finish_reason": "length", "completion": cut_off,
+              "incomplete_thinking": "Well"}, "length · **incomplete**"),
+            ({"finish_reason": "length", "completion": cut_off},
+             "length · **incomplete**"),
+            # The answer of a tool, and one whose beginning was kept.
+            ({"completion": cut_off}, "**incomplete**"),
+            ({"completion": partial, "incomplete_answer": "Tea is Tea is"},
+             "**incomplete**"),
+            # Whole answers: one step of a tool was cut off and done again,
+            # or some of the documents could not be read.
+            ({"finish_reason": "stop", "incomplete_thinking": "Well"},
+             "stop"),
+            ({"completion": partial}, ""),
+            ({}, ""),
+        ):
+            with self.subTest(parameters=parameters):
+                cells = transcripts._fact_cells({
+                    "answer": "", "evidence": [], "parameters": parameters})
+                self.assertEqual(cells["finish"], finish)
+                self.assertEqual(cells["intent"], "`unknown`")
 
 
 class TestReviewFindings(unittest.TestCase):
