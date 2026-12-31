@@ -497,9 +497,10 @@ def expand_retrieval_context(
     ``RELATED_CHUNKS_MAX`` chunks contributes only its most relevant chunks:
     those that mention a named function (such as a call site), then those
     sharing most words with the question. The passages of the other related
-    functions together are limited to ``RELATED_PASSAGES_MAX``: the most
-    relevant by ``relevance`` (otherwise the first in plan order), added
-    most relevant first. Explicit files, named functions, and, in a
+    functions together are limited to ``RELATED_PASSAGES_MAX``: the direct
+    callees of the named functions first, then the most relevant by
+    ``relevance`` (otherwise the first in plan order), added most relevant
+    first. Explicit files, named functions, and, in a
     relationship question, the named functions' direct neighbors are always
     represented, subject to the per-function chunk cap. Alternative
     name matches rank after supported related passages. Zero disables either
@@ -565,7 +566,20 @@ def expand_retrieval_context(
                     _RELATED_CHUNKS_MAX,
                 ),
             )
-        if relevance is not None or plan.alternative_functions:
+        # The functions that a named function calls directly come first:
+        # they are how it does what the question asks about.
+        named = set(plan.functions)
+        callees = tuple(dict.fromkeys(
+            relation.target for relation in graph.relations
+            if relation.relation == "calls" and relation.source in named
+            and relation.target not in named
+        ))
+        callee_chunks = {
+            chunk.identifier
+            for chunk in _chunks_for_functions(chunks, graph, callees)
+        }
+        if (relevance is not None or plan.alternative_functions
+                or callee_chunks):
             alternatives = {
                 chunk.identifier
                 for chunk in _chunks_for_functions(
@@ -574,6 +588,7 @@ def expand_retrieval_context(
             }
             related.sort(
                 key=lambda chunk: (
+                    chunk.identifier not in callee_chunks,
                     chunk.identifier in alternatives,
                     -relevance(chunk) if relevance is not None else 0.0,
                 )
@@ -655,6 +670,7 @@ def _explicit_functions(
 
     normalized = query_text.replace("\\", "/").casefold()
     normalized = _remove_path_mentions(normalized, paths)
+    tests_ok = _mentions_tests(query_text)
 
     functions = [
         entity for entity in graph.entities
@@ -675,11 +691,14 @@ def _explicit_functions(
         name = plain_name(entity)
         leaf = _leaf(name).casefold()
         # A plain word names a function only when it is unambiguous: one
-        # top-level function, not a method, and longer than two letters.
+        # top-level function, not a method, longer than two letters, and
+        # not test code unless the question is about tests ("graph" is a
+        # word of the question, not the test helper of that name).
         plain_word_ok = (
             entity.kind not in kinds.METHOD_KINDS
             and leaf_counts[leaf] == 1
             and len(leaf) > 2
+            and (tests_ok or not _is_test_path(entity.path))
         )
         if _function_is_named(normalized, name, plain_word_ok):
             matches.add(entity.name)
