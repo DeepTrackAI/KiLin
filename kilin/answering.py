@@ -38,6 +38,12 @@ Key Features
     requiring an earlier turn are unavailable when no eligible turn
     exists. Unusable intent selections fall back to an allowed intent.
 
+- **Second opinion**
+
+    If the router chose a tool that only lists, counts or quotes,
+    ``route_question`` asks the larger model whether an ordinary answer fits
+    the message better.
+
 - **Related-turn checks**
 
     ``route_question`` drops related turns the question gives no sign of
@@ -234,6 +240,18 @@ MAX_LISTED_TURNS: Final[int] = require_default_int(
 # Token budget for the router's one-line JSON decision.
 _ROUTER_MAX_TOKENS: Final[int] = require_default_int(
     _ANSWERING_DEFAULTS, "ROUTER_MAX_TOKENS", "ANSWERING"
+)
+# Token budget for a judgement of one number.
+_JUDGE_MAX_TOKENS: Final[int] = require_default_int(
+    _ANSWERING_DEFAULTS, "JUDGE_MAX_TOKENS", "ANSWERING"
+)
+# How a model is asked what the user wants. These words and the questions that
+# come with them were tried with five models (docs/answering_pipeline.md); a
+# change needs new trials.
+_JUDGE_SYSTEM: Final[str] = (
+    "You help KíLín, which works with the files of a project. You never "
+    "answer the user's message. You only judge what the user wants, and "
+    "reply as briefly as you are told."
 )
 # Token budget and answer length for the router's one-sentence summary.
 _SUMMARY_MAX_TOKENS: Final[int] = require_default_int(
@@ -867,6 +885,7 @@ def route_question(
     *,
     excluded_turn_ids: frozenset[int] = frozenset(),
     choose: Callable[[str, tuple[str, ...]], int | None] | None = None,
+    judge: _Chat | None = None,
 ) -> RouteDecision:
     """Classify a question with the router model.
 
@@ -888,6 +907,10 @@ def route_question(
         ``choose(question, options)`` asks the user to pick one option and
         returns its index. Used only for a question asked twice in a row.
         Defaults to ``None``: nobody can be asked, so the router decides.
+    judge: ChatSession | None, optional
+        Model session for a second opinion on a tool that the router chose,
+        if the tool wants one. Its conversation is restored afterwards.
+        Defaults to ``None``: the router's choice stands.
 
     Returns
     -------
@@ -931,7 +954,10 @@ def route_question(
     nothing of earlier answers ("In Figure 1G of smith20.pdf, what does
     79.7 represent?"). An intent with ``needs_text`` patterns gives way to
     the default intent, without another model call, when a matching request
-    has no text to work on (``_without_text``).
+    has no text to work on (``_without_text``). So does an intent whose tool
+    wants a second opinion (``second_opinion``), when ``judge`` finds that an
+    ordinary answer fits better; a choice of the user or of a cue is not
+    judged.
 
     """
 
@@ -1051,14 +1077,18 @@ def route_question(
         selected != default
         and default not in unavailable
         and default not in _unmeant_intents(project, question)
-        and _without_text(project, project.intents[selected], question, turns,
-                          representations)
     ):
-        reasons.append(
-            f"intent {selected} replaced by {default}: the request has no "
-            "text to work on"
-        )
-        selected = default
+        intent, reason = project.intents[selected], None
+        if _without_text(project, intent, question, turns, representations):
+            reason = "the request has no text to work on"
+        elif (cued is None and judge is not None
+                and _ordinary_fits(judge, project, intent, question)):
+            reason = "an ordinary answer fits the message better"
+        if reason is not None:
+            reasons.append(
+                f"intent {selected} replaced by {default}: {reason}"
+            )
+            selected = default
     intent = project.intents[selected]
     if (
         not kept
@@ -1578,6 +1608,81 @@ def _without_text(
         if _WORDS.OWN_TEXT.search(str(getattr(turn, "question", "")))
         or (getattr(turn, "parameters", None) or {}).get("intent") in writes
     )
+
+
+def _judged(judge: _Chat, prompt: str) -> int | None:
+    """Ask a model to judge a message by choosing a number.
+
+    Parameters
+    ----------
+    judge: ChatSession
+        Model session that is asked; its conversation is restored.
+    prompt: str
+        The message with the numbered choices.
+
+    Returns
+    -------
+    int | None
+        The number in its reply. None for a reply without a number and for
+        a call that fails, because a judgement must not stop the answer.
+
+    """
+
+    try:
+        reply = side_reply(
+            judge, _JUDGE_SYSTEM, prompt, max_new_tokens=_JUDGE_MAX_TOKENS
+        )
+    except Exception:
+        return None
+    number = re.search(r"\b\d\b", reply)
+    return int(number[0]) if number else None
+
+
+def _ordinary_fits(
+    judge: _Chat, project: ProjectType, intent: Intent, question: str
+) -> bool:
+    """Ask a model whether a message wants an answer instead of a report.
+
+    Parameters
+    ----------
+    judge: ChatSession
+        Model session that is asked; its conversation is restored.
+    project: ProjectType
+        Current project type. Its own descriptions of the two intents tell
+        the model what each way gives.
+    intent: Intent
+        Intent that the router chose.
+    question: str
+        The new question.
+
+    Returns
+    -------
+    bool
+        True if the default intent fits better. False for any other reply,
+        for a call that fails, and for an intent whose tool wants no second
+        opinion: the router's choice then stands.
+
+    Notes
+    -----
+    The model does not see the earlier turns, so its reply does not change
+    with what was said before.
+
+    """
+
+    if (
+        intent.tool is None
+        or not registered_tools()[intent.tool.name].second_opinion
+    ):
+        return False
+    ordinary = project.intents[project.default_intent]
+    prompt = f"""Two ways to reply:
+1: {intent.description}
+2: {ordinary.description}
+
+Message of the user: "{question}"
+
+Which way fits the message? Reply 1 or 2."""
+    return _judged(judge, prompt) == 2
 
 
 def _alternative_intent(

@@ -25,7 +25,7 @@ import re
 from typing import Final
 
 __all__ = [
-    "ABOUT_SOURCES", "CLOSING", "FILE_ACTION", "FILE_STEPS", "FILE_WORD",
+    "ABOUT_SOURCES", "CLOSING", "FILE_ACTION", "FILE_STEPS", "FILE_USE",
     "MORE_SOURCES", "NOW_ASK", "NO_EXAMPLES", "NO_SOURCES", "NO_SOURCES_YET",
     "REMEMBERS", "WITHOUT_SOURCES", "WITH_SOURCES",
 ]
@@ -87,14 +87,18 @@ NOW_ASK: Final[str] = (
     "questions about your own files."
 )
 # A question about files rather than about KíLín in general: it names an
-# action on files or the files themselves, such as "how to drag files".
+# action on files, such as "how to drag files".
 FILE_ACTION: Final[re.Pattern[str]] = re.compile(
     r"\b(add|adding|upload|uploading|import|attach|drag|drop|remove|delete"
     r"|put|place)\b",
     re.IGNORECASE,
 )
-# The files themselves.
-FILE_WORD: Final[re.Pattern[str]] = re.compile(
-    r"\b(files?|folders?|papers?|pdfs?|documents?|sources?)\b",
+# Or it asks what they are, or what becomes of them: "What do you mean by
+# sources?", "What do you do with my papers?". Not "What can you do with my
+# papers?" or "How can you help me to review a paper?".
+FILE_USE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:mean|happens?\s+(?:with|to)"
+    r"|(?:do|does|will)\s+\w+\s+do\s+(?:with|to))\b"
+    r".*\b(?:files?|folders?|papers?|pdfs?|documents?|sources?)\b",
     re.IGNORECASE,
 )

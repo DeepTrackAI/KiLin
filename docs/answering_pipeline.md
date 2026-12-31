@@ -268,6 +268,53 @@ intent. A GUI effort selection or router-model choice is not itself an
 intent. Router calls have their own token limits and can increase answer
 latency; see [Package defaults](package_defaults.md).
 
+### A second opinion on reports
+
+Some tools list, count or quote: all places of a word, the files of the project,
+the sentences about a topic. Such a report does not answer a question, and the
+router, a small model, takes many questions for a request for one. "When were
+the tulips planted?" then gets a list of the files. These tools therefore
+declare `second_opinion=True`: `scan_and_list`, `batch_classify`,
+`find_passages`, `project_inventory`, `suggest_reference` and `show_source`.
+
+When the router chooses the intent of such a tool, `route_question()` asks a
+model one more question. It gives the message and the project type's own
+descriptions of this intent and of the default intent, and the model replies
+with the number of the way that fits. If this is the default intent, it takes
+the place of the tool. What the router said about earlier turns stays, and the
+`fallback` field of the trace tells what happened. Any other reply, and a call
+that fails, leaves the choice of the router.
+
+- **The larger model is asked:** the router model if the names of both models
+  tell that it has more parameters, otherwise the answering model. The call is
+  greedy and without thinking, whatever the settings of the answers are.
+- **Only the router's choice is judged.** What a shortcut or a cue recognizes by
+  its wording goes to the tool directly, and so does what the user chooses with
+  **Same way again** or **Try another way**.
+- **The model does not see the earlier turns,** so its reply does not change with
+  what was said before. The price is that it can misread a very short follow-up,
+  such as "And the lilies?" after a list of places.
+- **The router is not asked again.** In the trial below, its next choice for a
+  question was mostly another report or small talk.
+
+The words of this question are in `kilin/answering.py`. They were tried on
+invented requests for which the router (Qwen3-4B) had chosen a report. Some
+wanted one, and others wanted an answer; many of the latter were written to
+sound like a request for a list. Qwen3-4B got more of them than the other
+models, because it is also the usual router. A change of the words needs a new
+trial, with small and large models.
+
+| Model asked | Requests for a report that kept it | Questions that got an answer |
+| --- | --- | --- |
+| Qwen3-1.7B | 82 of 82 | 0 of 49 |
+| Qwen3-4B | 149 of 156 | 45 of 86 |
+| Qwen3-8B | 75 of 82 | 39 of 49 |
+| Qwen3-14B | 79 of 82 | 33 of 49 |
+| Qwen3.8-27B | 79 of 82 | 47 of 49 |
+
+For comparison: if a request for a report had to contain one of a long list of
+words, such as "mention", "every" or "files", 99 of the 156 would have kept it.
+
 ## History and follow-up semantics
 
 Saved turns include original question, answer, evidence, timestamp and
@@ -293,8 +340,9 @@ decision. `select_history()` applies the intent's policy:
 - `relevant`: choose validated related turns where available.
 
 After the router call, two kinds of wording rules from the project type
-can change its intent; the router's related turns and standalone
-judgement are kept. An intent's `cues` are patterns searched in the
+can change its intent, before a tool may get
+[a second opinion](#a-second-opinion-on-reports); the router's related turns
+and standalone judgement are kept. An intent's `cues` are patterns searched in the
 question: the first eligible intent, in the project type's order, whose cue
 matches replaces the router's choice ("give me an overview of the Smith
 paper" is `paper_overview`, "how does X differ from Y" is

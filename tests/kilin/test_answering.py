@@ -48,6 +48,7 @@ class TestPackagedAnsweringDefaults(unittest.TestCase):
             "MAX_RELATED_TURNS": answering.MAX_RELATED_TURNS,
             "MAX_LISTED_TURNS": answering.MAX_LISTED_TURNS,
             "ROUTER_MAX_TOKENS": answering._ROUTER_MAX_TOKENS,
+            "JUDGE_MAX_TOKENS": answering._JUDGE_MAX_TOKENS,
             "SUMMARY_MAX_TOKENS": answering._SUMMARY_MAX_TOKENS,
             "SUMMARY_ANSWER_MAX_CHARACTERS": (
                 answering._SUMMARY_ANSWER_MAX_CHARACTERS
@@ -93,6 +94,7 @@ class TestPackagedAnsweringDefaults(unittest.TestCase):
                 "MAX_RELATED_TURNS",
                 "MAX_LISTED_TURNS",
                 "ROUTER_MAX_TOKENS",
+                "JUDGE_MAX_TOKENS",
                 "SUMMARY_MAX_TOKENS",
                 "SUMMARY_ANSWER_MAX_CHARACTERS",
                 "REPRESENTATION_MAX_CHARACTERS",
@@ -834,6 +836,179 @@ class TestRouting(unittest.TestCase):
         self.assertTrue(decision.standalone)
         self.assertEqual(decision.related_turn_ids, ())
         self.assertEqual(decision.intent, self.config.default_intent)
+
+
+class TestSecondOpinion(unittest.TestCase):
+    """Ask another model before a tool reports instead of answering."""
+
+    def _decide(
+        self, intent: str, question: str, reply: str | Exception,
+        turns: tuple = (), kind: str = "literature", **options,
+    ) -> tuple[answering.RouteDecision, _FakeChat]:
+        """Route a question whose tool the router model has chosen.
+
+        Parameters
+        ----------
+        intent: str
+            Choice of the router model.
+        question: str
+            Message of the user.
+        reply: str | Exception
+            What the other model says, or how its call fails.
+        turns: tuple, optional
+            Earlier turns. Defaults to none.
+        kind: str, optional
+            Project type. Defaults to ``"literature"``.
+        **options
+            Further options of ``route_question``.
+
+        Returns
+        -------
+        tuple[RouteDecision, _FakeChat]
+            The decision, and the other model with what it was asked.
+
+        """
+
+        router = _FakeChat(response=json.dumps(
+            {"intent": intent, "standalone": not turns,
+             "related_turns": [len(turns)] if turns else []}))
+        judge = (_FakeChat(reply_error=reply) if isinstance(reply, Exception)
+                 else _FakeChat(response=reply))
+        decision = answering.route_question(
+            router, project_type(kind), list(turns), question, judge=judge,
+            **options)
+        self.assertEqual(len(router.observations), 1)
+        return decision, judge
+
+    def test_answer_takes_the_place_of_a_report(self) -> None:
+        """Answer in the ordinary way what no list can answer."""
+
+        for kind, intent, question in (
+            ("literature", "project_inventory",
+             "When were the tulips planted?"),
+            ("literature", "mention_listing",
+             "Which bulbs did not flower, and why?"),
+            ("literature", "topic_listing", "What is the diary about?"),
+            ("literature", "mention_classification",
+             "Which of the gardens are open in winter?"),
+            ("literature", "suggest_reference",
+             "Suggest a name for the new rose."),
+            ("code", "mention_listing", "Which of these are deprecated?"),
+            ("reviewing", "passage_finding", "Was the trial blinded?"),
+        ):
+            with self.subTest(kind=kind, intent=intent):
+                decision, judge = self._decide(
+                    intent, question, "2", kind=kind)
+                default = project_type(kind).default_intent
+                self.assertEqual(decision.intent, default)
+                self.assertEqual(
+                    decision.fallback,
+                    f"intent {intent} replaced by {default}: an ordinary "
+                    "answer fits the message better")
+                self.assertEqual(len(judge.observations), 1)
+
+    def test_report_stays_unless_the_reply_is_clear(self) -> None:
+        """Keep the choice of the router model in every other case."""
+
+        question = "Where does the diary mention frost?"
+        for reply in ("1", "Reply 1.", "1. The first way", "Neither", "",
+                      "12", "<think>2", OSError("offline")):
+            with self.subTest(reply=reply):
+                decision, judge = self._decide(
+                    "mention_listing", question, reply)
+                self.assertEqual(decision.intent, "mention_listing")
+                self.assertIsNone(decision.fallback)
+                self.assertEqual(len(judge.observations), 1)
+        for reply in ("2", "Reply 2.", " 2\n", "Way 2 fits, not 1."):
+            with self.subTest(reply=reply):
+                self.assertEqual(
+                    self._decide("mention_listing", question,
+                                 reply)[0].intent, "question_answering")
+
+    def test_model_reads_both_ways_and_the_message(self) -> None:
+        """Ask with the words of the project type, briefly and greedily."""
+
+        turns = (_turn("Which roses are old?", "Three of them [1]."),)
+        _, judge = self._decide(
+            "mention_listing", "And the lilies?", "1", turns)
+        config = project_type("literature")
+        asked = judge.observations[0]
+        self.assertEqual(asked["message"], (
+            "Two ways to reply:\n"
+            f"1: {config.intents['mention_listing'].description}\n"
+            f"2: {config.intents['question_answering'].description}\n\n"
+            'Message of the user: "And the lilies?"\n\n'
+            "Which way fits the message? Reply 1 or 2."))
+        self.assertNotIn("roses", str(asked))
+        self.assertIn("You only judge what the user wants",
+                      asked["history"][0]["content"])
+        self.assertEqual(
+            (asked["max_new_tokens"], asked["thinking"],
+             asked["temperature"]),
+            (answering._JUDGE_MAX_TOKENS, False, 0.0))
+
+    def test_history_of_the_router_stays(self) -> None:
+        """Keep the related turns, also of a tool that shows a source."""
+
+        turns = (_turn("How was the frost measured?", "With a sensor [1]."),)
+        decision, _ = self._decide(
+            "source_context", "Show me how the sensor was tested.", "2",
+            turns)
+        self.assertEqual(decision.intent, "question_answering")
+        self.assertEqual(decision.related_turn_ids, (1,))
+        self.assertFalse(decision.standalone)
+
+    def test_no_second_opinion_is_needed(self) -> None:
+        """Ask nobody about answers, other tools and clear requests."""
+
+        for intent, question in (
+            ("question_answering", "Why did the lilies fail?"),
+            ("fact_finding", "How deep were the bulbs planted?"),
+            # A cue of the project type names the passages.
+            ("topic_listing", "List passages about frost."),
+            ("question_answering", "List passages about frost."),
+        ):
+            with self.subTest(question=question, intent=intent):
+                _, judge = self._decide(intent, question, "2")
+                self.assertEqual(judge.observations, [])
+        # The user has chosen "Try another way".
+        asked = _turn("What is in the shed?", "Two rakes [1].")
+        asked.parameters.update(intent="question_answering", standalone=True,
+                                related_turn_ids=[])
+        decision, judge = self._decide(
+            "mention_listing", "What is in the shed?", "2", (asked,),
+            choose=lambda question, options: 1)
+        self.assertTrue(decision.another_way)
+        self.assertEqual(decision.intent, "mention_listing")
+        self.assertEqual(judge.observations, [])
+
+    def test_choice_stands_without_another_model(self) -> None:
+        router = _FakeChat(
+            response='{"intent": "mention_listing", "standalone": true}')
+        self.assertEqual(answering.route_question(
+            router, project_type("literature"), [],
+            "Which bulbs did not flower, and why?",
+        ).intent, "mention_listing")
+
+    def test_ordinary_way_must_be_allowed(self) -> None:
+        """Do not judge against a default that the wording rules out."""
+
+        config = project_type("literature")
+        default = replace(config.intents["question_answering"],
+                          requires=(re.compile("why", re.I),))
+        config = replace(config, intents={
+            **config.intents, "question_answering": default})
+        router = _FakeChat(
+            response='{"intent": "mention_listing", "standalone": true}')
+        for question, asked in (("When did the frost come?", 0),
+                                ("Why did the frost come?", 1)):
+            with self.subTest(question=question):
+                judge = _FakeChat(response="2")
+                decision = answering.route_question(
+                    router, config, [], question, judge=judge)
+                self.assertEqual(len(judge.observations), asked)
+                self.assertEqual(decision.intent, (
+                    "question_answering" if asked else "mention_listing"))
 
 
 class TestHistoryPrerequisites(unittest.TestCase):

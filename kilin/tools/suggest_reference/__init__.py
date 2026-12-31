@@ -82,6 +82,7 @@ PLUGIN = Tool(
     "statement, judging each with a quote from its own passages.",
     parse_settings=parse_settings,
     run=run,
+    second_opinion=True,
     source_policies=source_policies,
     version="0.3.0",
     api_version=1,

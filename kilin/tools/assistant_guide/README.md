@@ -14,8 +14,10 @@ own files and topics, and ready to send.
 - Every answer ends with how to add files (drag them onto **sources** in the
   Workspace panel, or attach them with **+** in the message box) and how to
   remove one.
-- A question about files, such as "how to drag files" or "What do you mean by
-  adding files?", gets only what sources are and these steps, without examples.
+- A question about files, such as "how to drag files" or "What do you do with my
+  papers?", gets only what sources are and these steps, without examples. "How
+  can you help me to review a paper?" names a file too, but it asks for the
+  examples.
 - A project without sources is told how to add files first, and then gets the
   fixed suggestions of its type. A project with sources but without usable
   examples gets the fixed suggestions too, and is not called empty.

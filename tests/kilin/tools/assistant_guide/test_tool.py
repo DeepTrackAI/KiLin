@@ -102,6 +102,9 @@ class TestAssistantGuide(unittest.TestCase):
             "How do I add my papers?",
             "What do you mean by adding files?",
             "What do you do with my files?",
+            "What does KíLín do to my documents?",
+            "What happens to my papers?",
+            "What do you mean by sources?",
         ):
             with self.subTest(question=question):
                 answer = _answer(
@@ -114,6 +117,23 @@ class TestAssistantGuide(unittest.TestCase):
                 self.assertIn("What can you do for me?", answer)
         answer = _answer(_context(lambda: []), "how to drag files")
         self.assertIn("This project has no sources yet.", answer)
+
+    def test_naming_files_does_not_make_a_file_question(self) -> None:
+        """Show what KíLín can do with files, and then how to add them."""
+
+        for question in (
+            "What can you help me with when I read a long paper?",
+            "What can you do with my documents?",
+            "Which questions can I ask about these PDFs?",
+            "What do you mean?",
+        ):
+            with self.subTest(question=question):
+                answer = _answer(
+                    _context(lambda: SUGGESTIONS, files=("a.pdf",)),
+                    question,
+                )
+                self.assertIn("**Paper overview**", answer)
+                self.assertIn("To add more files:", answer)
 
     def test_seed_of_the_turn_picks_the_examples(self) -> None:
         """Pick another file's example with another seed only."""

@@ -208,12 +208,14 @@ def _about_files(question: str) -> bool:
     -------
     bool
         True if the question names an action on files, such as "add" or
-        "drag", or names files, such as "What do you do with my papers?".
+        "drag", or asks what files are or what KíLín does with them, such
+        as "What do you do with my papers?". A question about what KíLín
+        can do is not about files, also if it names some.
 
     """
 
     return bool(_WORDS.FILE_ACTION.search(question)
-                or _WORDS.FILE_WORD.search(question))
+                or _WORDS.FILE_USE.search(question))
 
 
 def _file_steps(context: ToolContext) -> ToolResult:

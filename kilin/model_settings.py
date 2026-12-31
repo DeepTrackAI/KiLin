@@ -32,6 +32,10 @@ Module Structure
 
     Validate a model identifier without loading any model.
 
+- ``model_size``
+
+    Read the size of a model from its name.
+
 - ``default_router_model``
 
     Return the packaged default router for a selected backend.
@@ -68,6 +72,7 @@ from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
+import re
 from typing import Final
 
 from huggingface_hub.utils import validate_repo_id
@@ -91,6 +96,7 @@ __all__ = [
     "SourceCardGenerationSettings",
     "default_router_model",
     "default_source_card_generation_settings",
+    "model_size",
     "read_source_card_generation_settings",
     "write_source_card_generation_settings",
     "read_router_model",
@@ -143,6 +149,32 @@ def validate_model_id(value: object) -> str:
     if not Path(model_id).expanduser().is_dir():
         validate_repo_id(model_id)
     return model_id
+
+
+def model_size(model_id: str) -> float | None:
+    """Return the size of a model that its name tells.
+
+    Parameters
+    ----------
+    model_id: str
+        Model identifier or local model directory.
+
+    Returns
+    -------
+    float | None
+        Billions of parameters, or None if the name does not tell them.
+
+    Examples
+    --------
+    >>> model_size("Qwen/Qwen3-1.7B-MLX-4bit")
+    1.7
+    >>> model_size("my-model") is None
+    True
+
+    """
+
+    match = re.search(r"(\d+(?:\.\d+)?)B\b", model_id, re.I)
+    return float(match[1]) if match else None
 
 
 def default_router_model(backend: str) -> str:

@@ -261,6 +261,9 @@ settings parser, `run()`, and these optional functions:
 
 - `follows_up` or `follows_up_when` says that the tool works on an earlier
   answer, always or for some questions.
+- `second_opinion` says that the tool lists, counts or quotes and does not
+  answer a question. The larger of the router model and the answering model then
+  [checks the choice of the router](answering_pipeline.md#a-second-opinion-on-reports).
 - `routing(settings, project_root, others)` adds cues and a description to the
   intent before a question is routed, from the files of the project. In this
   way `generate_paper_summary` tells the router which report templates there

@@ -67,7 +67,7 @@ loading KíLín; other third-party backends may not honor them. The actual
 | `wall_ms` | External `perf_counter()` | Full `RAGSession.ask()` call, regardless of diagnostic tracing |
 | `timeline.elapsed_ms` | `ConversationTurn.timeline` | Core answering up to the checkpoint, regardless of diagnostic tracing |
 | `turn_ms` | `turn` span | Inclusive traced turn; includes nested work and persistence |
-| `routing_ms` | `intent.classification` span | Router classification when enabled; absent when bypassed |
+| `routing_ms` | `intent.classification` span | Router classification when enabled, with a second opinion if a tool wants one; absent when bypassed |
 | `semantic_ms` | `retrieval.semantic` span | Semantic search operation |
 | `lexical_ms` | `retrieval.lexical` span | Lexical search operation |
 | `code_ms` | `retrieval.code` span | Code-graph search operation, when applicable |

@@ -98,6 +98,10 @@ class TestToolRegistration(unittest.TestCase):
             ("workspace_resources", reports),
             ("follows_up", {"filter_results", "show_source"}),
             ("follows_up_when", {"writing_check"}),
+            ("second_opinion", {
+                "batch_classify", "find_passages", "project_inventory",
+                "scan_and_list", "show_source", "suggest_reference",
+            }),
         ):
             with self.subTest(field=field):
                 self.assertEqual(owners, {

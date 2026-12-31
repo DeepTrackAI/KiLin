@@ -93,6 +93,7 @@ have per-project overrides.
 | `MAX_RELATED_TURNS` | `3` | Maximum earlier-turn identifiers retained from the router's decision. When more are returned, only the newest valid related identifiers remain. |
 | `MAX_LISTED_TURNS` | `30` | Maximum eligible earlier-turn summaries shown in the router prompt. KíLín takes the newest eligible turns but lists them in chronological order. |
 | `ROUTER_MAX_TOKENS` | `64` | Maximum number of tokens requested for the router's short JSON reply. It is not the answer-generation limit. |
+| `JUDGE_MAX_TOKENS` | `12` | Maximum number of tokens requested for a reply of one number, when a model gives [a second opinion](answering_pipeline.md#a-second-opinion-on-reports) on the router's choice. |
 | `SUMMARY_MAX_TOKENS` | `96` | Maximum number of tokens requested for the router model's one-sentence answer summary. A cut-off summary is discarded and the answer's first sentence is kept. |
 | `SUMMARY_ANSWER_MAX_CHARACTERS` | `4000` | Maximum number of answer characters shown to the router model when it writes the summary. |
 | `REPRESENTATION_MAX_CHARACTERS` | `200` | Maximum number of characters kept in each question and answer-summary field of a compact turn representation. |

@@ -56,6 +56,22 @@ class TestEngineReadiness(unittest.TestCase):
             },
         )
 
+    def test_replacement_is_the_closest_in_size(self) -> None:
+        """Read the size also from names in small letters."""
+
+        roles = {name: "chat" for name in (
+            "example/mlx-model-27b-it", "example/mlx-model-4b-it",
+            "example/mlx-model",
+        )}
+        for missing, chosen in (("Qwen/Qwen3-4B-MLX-4bit", "model-4b-it"),
+                                ("other/mlx-model", "model"),
+                                ("other/mlx-9b-it", "model"),
+                                ("other/mlx-32b", "model-27b-it")):
+            with self.subTest(missing=missing):
+                self.assertEqual(
+                    _installed_replacements([missing], roles, "mlx"),
+                    {missing: f"example/mlx-{chosen}"})
+
     def test_readiness_can_use_installed_models_without_package_writes(
         self,
     ) -> None:

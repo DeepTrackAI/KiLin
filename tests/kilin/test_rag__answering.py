@@ -36,6 +36,7 @@ from kilin.retrievals import DocumentSelection
 from kilin.source_views import SourceScope
 from kilin.tools import ToolResult, ToolUse, registered_tools
 from kilin.trace_logging import NullTraceLogger, TraceConfig, TraceLogger
+from tests.kilin._answering_support import _FakeChat
 from tests.kilin._llm_fakes import fake_chat
 from tests.kilin.retrievals._support import chunk, ranked
 
@@ -1652,6 +1653,43 @@ class TestRAGRoutingAndTools(unittest.TestCase):
             self.assertIn("no eligible earlier turn",
                           event.kwargs["data"]["fallback"])
 
+    def test_larger_model_stops_a_report(self) -> None:
+        """Trace why an ordinary answer takes the place of a list."""
+
+        with TemporaryDirectory() as root:
+            for answering_model, asked in (("example/a-8B", (1, 1)),
+                                           ("example/a-1.7B", (2, 0))):
+                with self.subTest(answering_model=answering_model):
+                    session = _session(Path(root))
+                    session.trace = MagicMock()
+                    router = _FakeChat()
+                    router.generate = Mock(side_effect=[
+                        SimpleNamespace(
+                            text=text, finish_reason="stop", repetition=(),
+                            prompt_opens_thinking=False)
+                        for text in ('{"intent": "project_inventory", '
+                                     '"standalone": true}', "2")])
+                    chat = _FakeChat(response="2")
+                    chat.model_id = answering_model
+                    chat.stop_requested = None
+                    session.chat_session = chat
+                    session.router_model = "example/r-4B"
+                    session._router_session = router
+                    decision = session._route(
+                        "When were the tulips planted?",
+                        project_type("literature"), True, "turn", Mock())
+                    self.assertEqual(decision.intent, "question_answering")
+                    self.assertEqual((router.generate.call_count,
+                                      len(chat.observations)), asked)
+                    event = next(
+                        call for call in session.trace.emit.call_args_list
+                        if call.args[0] == "intent.classification.decided")
+                    self.assertEqual(
+                        event.kwargs["data"]["fallback"],
+                        "intent project_inventory replaced by "
+                        "question_answering: an ordinary answer fits the "
+                        "message better")
+
     def test_routing_off_preserves_explicit_default(self) -> None:
         """The hard exclusions apply only to automatic routing."""
         session = _session()
@@ -1702,6 +1740,7 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         rt.assert_called_once_with(
             sentinel.router, config, session.turns, "Question",
             excluded_turn_ids=frozenset(), choose=None,
+            judge=session.chat_session,
         )
         report.assert_called_once_with(
             rag.ANSWER_PHASE_ROUTING, message="Identifying intent"

@@ -529,6 +529,27 @@ class TestRAGLifecycle(unittest.TestCase):
         self.assertIs(session._router_chat(), router)
         session._new_chat_session.assert_called_once_with("router")
 
+    def test_larger_model_judges(self) -> None:
+        """Ask the larger model, and the answering one if nobody knows."""
+
+        session = _session()
+        router = MagicMock()
+        session._new_chat_session = Mock(return_value=router)
+        for answering, routing, larger in (
+            ("example/a-8B", "example/r-4B", False),
+            ("example/a-1.7B", "example/r-4B", True),
+            ("example/a-8B", "example/r-14b", True),
+            ("example/a-8B", "example/r-8B", False),
+            ("example/a", "example/r-8B", False),
+            ("example/a-8B", "example/r", False),
+            ("example/a-8B", "example/a-8B", False),
+        ):
+            with self.subTest(answering=answering, routing=routing):
+                session.chat_session.model_id = answering
+                session.router_model = routing
+                self.assertIs(session._judge_chat(),
+                              router if larger else session.chat_session)
+
     def test_router_reply_delegates_to_side_reply(self) -> None:
         """Use the router session for classification-only replies."""
         session = _session()

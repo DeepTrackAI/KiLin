@@ -25,6 +25,24 @@ from kilin.gui import preferences
 from kilin.runtime import BACKEND_MLX, BACKEND_TORCH
 
 
+class TestModelSize(unittest.TestCase):
+    """Read how large a model is from its name."""
+
+    def test_names_with_and_without_a_size(self) -> None:
+        for name, size in (
+            ("example/Model-8B-MLX-4bit", 8.0),
+            ("example/Model3-1.7B-4bit-DWQ", 1.7),
+            ("example/model-3-12b-it-4bit", 12.0),
+            ("example/Model-30B-A3B", 30.0),
+            ("/models/Model-14B", 14.0),
+            ("example/small-4bit", None),
+            ("example/tiny-135M", None),
+            ("my-model", None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(model_settings.model_size(name), size)
+
+
 class TestRouterSettings(unittest.TestCase):
     """Check the authoritative core router-selection contract."""
 

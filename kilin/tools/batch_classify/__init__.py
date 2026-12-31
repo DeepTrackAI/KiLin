@@ -73,6 +73,7 @@ PLUGIN = Tool(
     "model, and count each category.",
     parse_settings=parse_settings,
     run=run,
+    second_opinion=True,
     version="0.2.1",
     api_version=1,
 )

@@ -194,8 +194,10 @@ standalone declaration using the same parser.
 
 ## Intent objects
 
-Every intent requires a nonblank `description` for the router. An ordinary
-(non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
+Every intent requires a nonblank `description` for the router. If the tool of
+an intent wants [a second opinion](answering_pipeline.md#a-second-opinion-on-reports),
+a model also compares this description with that of the default intent. An
+ordinary (non-tool) intent also requires a nonblank `system_prompt`. A tool writes its
 own answer, so that prompt may be omitted for tool-backed intents.
 
 Use the project system prompt for the enduring role and boundaries; use
