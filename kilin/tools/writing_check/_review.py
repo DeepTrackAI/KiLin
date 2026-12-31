@@ -13,8 +13,12 @@ what the model needs to judge it:
    in the past tense").
 4. **The paragraph**, with the sentence before and the sentence after it.
 
-The model answers with blocks of ORIGINAL, SUGGESTION and REASON. Every
-finding is checked before it is kept: the original words must be in the
+The model answers with blocks of ORIGINAL, SUGGESTION and REASON. These
+labels are read in a slightly different form too, such as "**Original:**" or
+"SUGGESTED:". A reply that cannot be read completely is asked for once more;
+if this does not help, the paragraph is reported as not checked.
+
+Every finding is checked before it is kept: the original words must be in the
 paragraph, and the suggestion must keep its numbers, negations,
 citation placeholders and author-year citations ("(Smith et al., 2020)"),
 and the glossary's acronyms and terms. A finding
@@ -40,10 +44,14 @@ Module Structure
 
     What every call is told about the document.
 
-- ``paragraph_prompt``, ``neighbours`` and ``parse_findings``
+- ``paragraph_prompt`` and ``neighbours``
 
-    One paragraph's prompt with its context, and the findings in the
-    reply.
+    One paragraph's prompt with its context.
+
+- ``parse_findings`` and ``repeat_prompt``
+
+    The findings in the reply, and the prompt that asks once more for a
+    reply that could not be read.
 
 - ``trim_change``
 
@@ -67,14 +75,14 @@ Examples
 >>> from kilin.tools.writing_check._review import parse_findings
 >>> parse_findings("ORIGINAL: the data shows\\nSUGGESTION: the data show\\n"
 ...                "REASON: plural")
-[('the data shows', 'the data show', 'plural')]
+([('the data shows', 'the data show', 'plural')], True)
 
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import re
 from typing import Final
@@ -88,6 +96,7 @@ from ._checks import (
     Finding,
     Glossary,
     make_finding,
+    sentences,
 )
 from ._document import Document
 from .languages import DOCUMENTS as _PAPER, MESSAGES as _WORDS
@@ -104,6 +113,7 @@ __all__ = [
     "paragraph_prompt",
     "parse_findings",
     "rejection",
+    "repeat_prompt",
     "review_paragraph",
     "trim_change",
 ]
@@ -136,11 +146,30 @@ _ROLES: Final[dict[str, str]] = {
     "discussion": "discussion: interpretation and limitations",
     "conclusions": "conclusions: what the work shows",
 }
-_BLOCK: Final[re.Pattern[str]] = re.compile(
-    r"ORIGINAL:\s*(?P<original>.+?)\s*\n\s*SUGGESTION:\s*(?P<suggestion>.*?)"
-    r"\s*\n\s*REASON:\s*(?P<reason>.+?)\s*(?=\n\s*ORIGINAL:|\Z)",
-    re.DOTALL,
+# The lines in which the model writes a change.
+_FORM: Final[str] = (
+    "ORIGINAL: <the shortest exact words from the paragraph that need the "
+    "change, a few words, not the whole sentence>\n"
+    "SUGGESTION: <those words changed>\n"
+    "REASON: <a few words, on one line>"
 )
+# The beginning of such a line, also as "**Original:**", "2. ORIGINAL:",
+# "- SUGGESTED:" or "REASON 1:". Any other label is not guessed.
+_LABEL: Final[re.Pattern[str]] = re.compile(
+    r"^[^\w\n]*(?:\d+[.)][^\w\n]*)?(ORIGINAL|SUGGEST|REASON)[A-Z]*"
+    r"[^\w\n:：\"]*(?:\d+[^\w\n:：\"]*)?[:：]\**",
+    re.IGNORECASE | re.MULTILINE,
+)
+# The initials of the labels of a change.
+_CHANGE: Final[str] = "OSR"
+# Nothing needs changing: "None.", or NONE behind an explanation.
+_NONE: Final[re.Pattern[str]] = re.compile(r"\A[\W_]*(?i:none)\b|\bNONE\b")
+# NONE in a place of the form.
+_ONLY_NONE: Final[re.Pattern[str]] = re.compile(r"\W*none\W*", re.IGNORECASE)
+_ARROW: Final[re.Pattern[str]] = re.compile("→|->")
+# What a model puts around its words: quotation marks of several languages,
+# the sign of code, and the brackets of the form.
+_MARKS: Final[str] = "\"'“”„‘’‚«»`<>"
 _NUMBER: Final[re.Pattern[str]] = re.compile(r"\d+(?:[.,]\d+)*")
 _SENTENCE_END: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 # Unchanged content words anchor sensitive claims to their subjects.
@@ -153,6 +182,9 @@ _SUBJECT_ID: Final[re.Pattern[str]] = re.compile(
 )
 # Words of shared context kept on each side of a trimmed change.
 _TRIM_CONTEXT: Final[int] = 2
+_WORD: Final[re.Pattern[str]] = re.compile(r"\w+(?:[-']\w+)*")
+# A suggestion with so many words less can be a piece of the original.
+_WORDS_LEFT_OUT: Final[int] = 3
 # Characters a model may write differently when it quotes the text; each
 # is replaced by one character, so positions are kept.
 _SAME: Final[dict[int, str]] = str.maketrans({
@@ -381,11 +413,7 @@ def paragraph_prompt(
         "terminology and names in the software, numbers, and the "
         "placeholders [cite], [author], [year] and (ref), and citations "
         "such as (Smith et al., 2020).\n\nFor each "
-        "change, write exactly:\n"
-        "ORIGINAL: <the shortest exact words from the paragraph that "
-        "need the change, a few words, not the whole sentence>\n"
-        "SUGGESTION: <those words changed>\n"
-        "REASON: <a few words, on one line>\n\nWrite NONE if nothing "
+        f"change, write exactly:\n{_FORM}\n\nWrite NONE if nothing "
         "needs changing."
     )
     return system, "\n\n".join(parts)
@@ -492,55 +520,118 @@ def _role(title: str) -> str:
     return ""
 
 
-def parse_findings(reply: str) -> list[tuple[str, str, str]]:
-    """Return the changes a model reply suggests.
+def parse_findings(
+    reply: str, paragraph: str = ""
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Return the changes a model reply suggests, and whether it was read.
 
     Parameters
     ----------
     reply: str
         The model's reply.
+    paragraph: str, optional
+        The text that was checked. Signs of bold type in the reply are the
+        model's own, unless this text has such signs too. Defaults to
+        ``""``.
 
     Returns
     -------
-    list[tuple[str, str, str]]
+    tuple[list[tuple[str, str, str]], bool]
         Original words, suggestion and reason of each complete block, with
-        surrounding quotation marks removed and the reason cut to its
-        first line (a NONE the model adds after it is not part of it);
-        empty for NONE.
+        surrounding quotation marks removed (``_unquoted``) and the reason
+        cut to its first line (a NONE the model adds after it is not part
+        of it). A block with NONE for both the words and the suggestion
+        asks for no change.
+        And True when the reply was read completely: there is such a block,
+        or the reply is NONE, and no other label has words behind it.
 
     """
 
+    text = strip_thinking(reply)
+    if "**" not in paragraph:
+        text = text.replace("**", "")
+    _, *parts = _LABEL.split(text)
+    labels = "".join(label[0].upper() for label in parts[::2])
+    texts = parts[1::2]
+    complete = _CHANGE in labels or _NONE.search(text) is not None
     found = []
-    for match in _BLOCK.finditer(strip_thinking(reply)):
-        reason = match["reason"].strip().split("\n", 1)[0]
+    for block in re.finditer(_CHANGE, labels):
+        place = slice(*block.span())
+        original, suggestion, reason = texts[place]
+        texts[place] = [""] * len(_CHANGE)
+        reason = reason.strip().split("\n", 1)[0]
         reason = re.sub(r"\s*\bNONE\s*$", "", reason)
-        original, suggestion, reason = (
-            _unquoted(text)
-            for text in (match["original"], match["suggestion"], reason)
-        )
-        if original:
-            found.append((original, suggestion, reason))
-    return found
+        original, suggestion = _unquoted(original), _unquoted(suggestion)
+        if _ONLY_NONE.fullmatch(original) and _ONLY_NONE.fullmatch(suggestion):
+            continue
+        # "a owl → an owl" is a note about the change, not the new wording.
+        note = _ARROW.search(suggestion) and not _ARROW.search(original)
+        if original and not note:
+            found.append((original, suggestion,
+                          _unquoted(reason, only_pair=True)))
+        else:
+            complete = False
+    # What is left has the label of no change. A heading has no words there.
+    if re.search(r"\w", "".join(texts)):
+        complete = False
+    return found, complete
 
 
-def _unquoted(text: str) -> str:
+def repeat_prompt(paragraph: str, reply: str) -> str:
+    """Return the prompt that asks once more for the changes in a reply.
+
+    The same prompt again would mostly get the same reply. So the model gets
+    its reply as notes, which only have to be written in the right form.
+
+    Parameters
+    ----------
+    paragraph: str
+        The paragraph's readable text.
+    reply: str
+        The reply that could not be read.
+
+    Returns
+    -------
+    str
+        The user prompt, for the same system prompt as before.
+
+    """
+
+    return (
+        f'Paragraph:\n"""\n{paragraph}\n"""\n\n'
+        f'Notes on this paragraph:\n"""\n{reply}\n"""\n\n'
+        "The notes do not have the form that is needed. For each change that "
+        f"they ask for, write exactly:\n{_FORM}\n\n"
+        "Add no other changes. Write NONE if the notes ask for no change."
+    )
+
+
+def _unquoted(text: str, *, only_pair: bool = False) -> str:
     """Return text on one line, without surrounding quotation marks.
 
     Parameters
     ----------
     text: str
         A field of a reply.
+    only_pair: bool, optional
+        Whether marks that stand inside as well are kept: in '"bark" does
+        not agree with "dog"' the outer ones belong to two words. Defaults
+        to False.
 
     Returns
     -------
     str
-        The text with spaces collapsed and outer quotes removed.
+        The text with spaces collapsed and outer quotes removed, also the
+        signs of code and the brackets of the form.
 
     """
 
     text = " ".join(text.split())
-    if len(text) >= 2 and text[0] in "\"“'" and text[-1] in "\"”'":
-        text = text[1:-1].strip()
+    while len(text) >= 2 and text[0] in _MARKS and text[-1] in _MARKS:
+        inner = text[1:-1]
+        if only_pair and (text[0] in inner or text[-1] in inner):
+            break
+        text = inner.strip()
     return text
 
 
@@ -608,12 +699,18 @@ def locate(original: str, paragraph: str) -> tuple[str, int] | None:
 
 
 def rejection(
-    original: str, suggestion: str, paragraph: str, glossary: Glossary
+    level: str,
+    original: str,
+    suggestion: str,
+    paragraph: str,
+    glossary: Glossary,
 ) -> str:
     """Return why a suggested change cannot be kept, or ``""``.
 
     Parameters
     ----------
+    level: str
+        ``grammar`` or ``style``.
     original: str
         The words the model quotes.
     suggestion: str
@@ -630,9 +727,10 @@ def rejection(
         cannot: the words are not in the paragraph (``locate``), nothing
         changes, or the suggestion changes numbers, negations, citation
         placeholders or author-year citations, a hedge or modal verb
-        ("virtually", "would"), a defined acronym or a preferred term, or
-        brings back a form the document does not use. The suggestion is
-        compared with the paragraph's own words.
+        ("virtually", "would"), a defined acronym or a preferred term,
+        brings back a form the document does not use, or is only a piece of
+        the words (``_is_piece``). The suggestion is compared with the
+        paragraph's own words.
 
     """
 
@@ -642,7 +740,50 @@ def rejection(
     original = found[0]
     if " ".join(suggestion.split()) == original:
         return _WORDS.REASONS["no change"]
-    return meaning_change(original, suggestion, glossary)
+    why = meaning_change(original, suggestion, glossary)
+    if not why and _is_piece(level, original, suggestion):
+        return _WORDS.REASONS["words left out"]
+    return why
+
+
+def _is_piece(level: str, original: str, suggestion: str) -> bool:
+    """Tell whether a suggestion is only a piece of what it would replace.
+
+    A model can quote a whole sentence and suggest only the words with the
+    error, or those that are right. Whoever takes this over loses the rest.
+    A shorter wording is no such piece, so the two checks differ.
+
+    Parameters
+    ----------
+    level: str
+        ``grammar`` or ``style``.
+    original: str
+        The paragraph's words.
+    suggestion: str
+        The suggested words.
+
+    Returns
+    -------
+    bool
+        True when the suggestion is a run of the original words, at least
+        three words shorter, and leaves out what it should not. A grammar
+        check may remove a repetition, but no word with a content that is
+        then gone. A style check may shorten the beginning or the end, but
+        not both, so that a middle is left.
+
+    """
+
+    old, new = (
+        _WORD.findall(_comparable(text)) for text in (original, suggestion)
+    )
+    size = len(new)
+    if not new or len(old) - size < _WORDS_LEFT_OUT or not any(
+        old[start:start + size] == new for start in range(len(old))
+    ):
+        return False
+    if level == LEVEL_STYLE:
+        return new not in (old[:size], old[-size:])
+    return bool(set(old) - set(new) - _PAPER.FUNCTION_WORDS)
 
 
 def _cited_works(text: str) -> Counter[tuple[str, str, int, str, str]]:
@@ -688,9 +829,9 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
         ``""`` when none of the rules finds a change; the meaning can still
         differ. Otherwise the first change found: of citations
         (placeholders, or the works that author-year citations cite),
-        numbers, negations, claim terms or hedges, of their order, of the
-        subjects next to them ("strain A1"), or of an acronym or a
-        preferred term.
+        numbers, negations, claim terms or hedges, of their order or their
+        subjects (``_claims_moved``), or of an acronym or a preferred term.
+        A new order of a sentence without such a claim is no change.
 
     """
 
@@ -710,17 +851,13 @@ def meaning_change(original: str, changed: str, glossary: Glossary) -> str:
         )
         if before != after:
             return _WORDS.REASONS[kind]
-    old_order = _protected_order(original)
-    if old_order != _protected_order(changed):
-        return _WORDS.ORDER_CHANGED
-    if old_order:
-        if Counter(_SUBJECT_ID.findall(original)) != Counter(
-            _SUBJECT_ID.findall(changed)
-        ):
-            return _WORDS.SUBJECT_CHANGED
-        old_anchors, new_anchors = _shared_anchors(original, changed)
-        if old_anchors != new_anchors:
-            return _WORDS.SUBJECT_SWAPPED
+    if _protected_order(original):
+        # A text can have another order in a sentence without a claim.
+        moved = _claims_moved([(original, changed)]) and _claims_moved(
+            _sentence_pairs(original, changed)
+        )
+        if moved:
+            return moved
     kept = [*glossary.acronyms, *set(glossary.terms.values())]
     for term in kept:
         pattern = rf"(?<![\w-]){re.escape(term)}(?![\w-])"
@@ -758,10 +895,8 @@ def _protected_order(text: str) -> tuple[str, ...]:
     return tuple(word for _, word in sorted(found))
 
 
-def _shared_anchors(
-    original: str, changed: str
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return shared content words in their original and proposed order.
+def _sentence_pairs(original: str, changed: str) -> list[tuple[str, str]]:
+    """Return each sentence with its new wording.
 
     Parameters
     ----------
@@ -772,39 +907,107 @@ def _shared_anchors(
 
     Returns
     -------
-    tuple[tuple[str, ...], tuple[str, ...]]
-        The common content words in both passages, in reading order.
-        Uppercase single-letter identifiers such as treatment A are kept.
+    list[tuple[str, str]]
+        The sentences in their order, without an article at their
+        beginning (``_without_article``); the two whole texts when they
+        have different numbers of sentences.
 
     """
 
-    def anchors(text: str) -> list[str]:
-        """Keep content words and uppercase single-letter identifiers.
-
-        Parameters
-        ----------
-        text: str
-            Words in the passage.
-
-        Returns
-        -------
-        list[str]
-            Words that anchor scientific statements.
-
-        """
-
-        return [
-            word.casefold() for word in _ANCHOR_WORD.findall(text)
-            if word.casefold() not in _PAPER.FUNCTION_WORDS
-            or (len(word) == 1 and word.isupper())
-        ]
-
-    before, after = anchors(original), anchors(changed)
-    shared = set(before) & set(after)
-    return (
-        tuple(word for word in before if word in shared),
-        tuple(word for word in after if word in shared),
+    old, new = (
+        [_without_article(sentence) for _, sentence in sentences(text)]
+        for text in (original, changed)
     )
+    return list(zip(old, new)) if len(old) == len(new) else [
+        (original, changed)
+    ]
+
+
+def _without_article(sentence: str) -> str:
+    """Return a sentence without an article that looks like a subject.
+
+    Parameters
+    ----------
+    sentence: str
+        A sentence.
+
+    Returns
+    -------
+    str
+        The sentence without an "A" at its beginning, unless a small word
+        follows: "A drake was" has an article, "A was" and "A and B" name
+        treatment A.
+
+    """
+
+    first, _, rest = sentence.partition(" ")
+    small = _PAPER.FUNCTION_WORDS
+    if (
+        len(first) == 1 and first.casefold() in small
+        and rest.partition(" ")[0].casefold() not in small
+    ):
+        return rest
+    return sentence
+
+
+def _claims_moved(pairs: Sequence[tuple[str, str]]) -> str:
+    """Return how the claims of a text got another place, or ``""``.
+
+    Parameters
+    ----------
+    pairs: Sequence[tuple[str, str]]
+        The parts of the text, each with its new wording.
+
+    Returns
+    -------
+    str
+        ``""`` when each part has the same negations, hedges and claim
+        terms and the same subject identifiers in the same order, and a
+        part with such a claim keeps its content words in their order.
+        Words that only one of the two texts has do not count; those of
+        another part do, so that no claim gets a subject from there.
+
+    """
+
+    old, new = (
+        {word for pair in pairs for word in _anchors(pair[side])}
+        for side in (0, 1)
+    )
+    for before, after in pairs:
+        claims = _protected_order(before)
+        if claims != _protected_order(after):
+            return _WORDS.ORDER_CHANGED
+        if _SUBJECT_ID.findall(before) != _SUBJECT_ID.findall(after):
+            return _WORDS.SUBJECT_CHANGED
+        if claims and (
+            [word for word in _anchors(before) if word in new]
+            != [word for word in _anchors(after) if word in old]
+        ):
+            return _WORDS.SUBJECT_SWAPPED
+    return ""
+
+
+def _anchors(text: str) -> list[str]:
+    """Return the words that tell what a statement is about.
+
+    Parameters
+    ----------
+    text: str
+        Words of a passage.
+
+    Returns
+    -------
+    list[str]
+        The content words in reading order, ignoring case. Uppercase
+        single-letter identifiers such as treatment A are kept.
+
+    """
+
+    return [
+        word.casefold() for word in _ANCHOR_WORD.findall(text)
+        if word.casefold() not in _PAPER.FUNCTION_WORDS
+        or (len(word) == 1 and word.isupper())
+    ]
 
 
 def review_paragraph(
@@ -839,8 +1042,10 @@ def review_paragraph(
         ``model``, quoting the paragraph's own words, cut to the changed
         words by ``trim_change``), the suggestions dropped by
         ``rejection`` with the reason (``CONTEXT_QUOTED`` for words from
-        the surrounding sentences), and why the call failed (``""`` when
-        it did not). A failed call is reported, not fatal.
+        the surrounding sentences), and why the check is not complete
+        (``""`` when it is): the call failed, or its reply could not be
+        read, also when the model was asked once more. This is reported,
+        not fatal; what could be read is kept.
 
     """
 
@@ -853,14 +1058,18 @@ def review_paragraph(
     except Exception as error:  # A failed call is reported, not fatal.
         return [], [], _TEXTS.MODEL_ERROR.format(error=error)
     text = document.paragraphs[index].text
-    found = parse_findings(reply)
+    found, complete = parse_findings(reply, text)
+    if not complete:
+        again, complete = _ask_again(system, text, reply, ask_model)
+        known = {change[:2] for change in found}
+        found += [change for change in again if change[:2] not in known]
     if level == LEVEL_STYLE:
         found = found[:_STYLE_MAX]
     context_text = " ".join(neighbours(document, index))
     kept: list[Finding] = []
     dropped: list[Dropped] = []
     for original, suggestion, reason in found:
-        why = rejection(original, suggestion, text, glossary)
+        why = rejection(level, original, suggestion, text, glossary)
         located = locate(original, text)
         if located is None and locate(original, context_text) is not None:
             why = CONTEXT_QUOTED
@@ -873,4 +1082,39 @@ def review_paragraph(
             document.paragraphs, index, level, "model", words,
             suggestion, reason, offset + cut,
         ))
-    return kept, dropped, ""
+    return kept, dropped, "" if complete else _WORDS.REPLY_NOT_READ
+
+
+def _ask_again(
+    system: str,
+    paragraph: str,
+    reply: str,
+    ask_model: Callable[[str, str, int | None], str],
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Ask once more for the changes of a reply that could not be read.
+
+    Parameters
+    ----------
+    system: str
+        The system prompt of the first request.
+    paragraph: str
+        The paragraph's readable text.
+    reply: str
+        The reply.
+    ask_model: Callable[[str, str, int | None], str]
+        The answering model.
+
+    Returns
+    -------
+    tuple[list[tuple[str, str, str]], bool]
+        The changes in the second reply, and whether it was read
+        completely (``parse_findings``); none and False when the call
+        fails, also because no more calls are allowed.
+
+    """
+
+    try:
+        again = ask_model(system, repeat_prompt(paragraph, reply), None)
+    except Exception:  # The paragraph is reported as not checked.
+        return [], False
+    return parse_findings(again, paragraph)

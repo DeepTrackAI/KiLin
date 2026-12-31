@@ -86,6 +86,49 @@ class TestLimits(WritingCheckFixture):
         )
         self.assertEqual(result.summary["status"], "incomplete")
 
+    def test_second_requests_count_and_stop_at_the_limit(self) -> None:
+        """Ask again for an unreadable reply only within the budget.
+
+        """
+
+        for most, checked, omitted in ((1, 0, 3), (2, 0, 3), (5, 0, 1)):
+            with self.subTest(most=most):
+                context = self._context(
+                    confirm=None, card=Mock(return_value={"title": "Draft"}),
+                    ask_model=Mock(return_value="It is not quite right."),
+                )
+                result, _ = self._run(
+                    "check the grammar of draft.tex", context,
+                    level="grammar", max_model_calls=most,
+                )
+                self.assertEqual(context.ask_model.call_count, most)
+                self.assertEqual(result.summary["model_calls"], most)
+                self.assertEqual(result.summary["model_checks"], checked)
+                self.assertEqual(result.summary["budget_omitted_checks"],
+                                 omitted)
+                self.assertEqual(
+                    result.answer.count("reply could not be read"),
+                    4 - omitted,
+                )
+
+    def test_second_request_obeys_the_limit_of_its_prompt(self) -> None:
+        """A long unreadable reply is reported, not sent back or cut.
+
+        """
+
+        context = self._context(
+            card=Mock(return_value={"title": "Draft"}),
+            ask_model=Mock(return_value="It is not quite right. " * 200),
+        )
+        result, _ = self._run(
+            "check the grammar of the methods of draft.tex", context,
+            level="grammar", max_prompt_characters=3000,
+        )
+        self.assertEqual(context.ask_model.call_count, 2)
+        self.assertEqual(result.summary["model_attempted_checks"], 2)
+        self.assertEqual(result.summary["prompt_skipped_checks"], 0)
+        self.assertEqual(result.answer.count("reply could not be read"), 2)
+
     def test_mixed_model_results_report_only_completed_checks(self) -> None:
         """A failed request must not inflate completion counters.
 

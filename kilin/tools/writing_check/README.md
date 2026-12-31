@@ -29,7 +29,8 @@ English of my review" stay with the intent for the review.
 3. **The rules** run on the whole document, and the findings in the part are
    kept; see [Checks by rules](#checks-by-rules).
 4. **The plan** shows the number of model calls: one for each paragraph and
-   kind of check, and one to describe a document without a source card. See
+   kind of check, and one to describe a document without a source card. A reply
+   that cannot be read costs one more. See
    [Asking before a run](../../../docs/tool_packages.md#asking-before-a-run).
    The quick version checks the grammar of the first `QUICK_PARAGRAPHS`
    paragraphs. If the user cancels, the findings of the rules are still shown.
@@ -44,8 +45,8 @@ English of my review" stay with the intent for the review.
    calls. See
    [Generated output safety](../../../docs/tool_packages.md#generated-output-safety).
 
-A call that fails is reported for its paragraph; the others go on, and the
-result is
+A call that fails, or whose reply cannot be read, is reported for its
+paragraph; the others go on, and the result is
 [partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).
 If the file changes during the check, the check stops, and nothing is saved.
 
@@ -145,8 +146,16 @@ add, remove or weaken a statement, a hedge or a modal verb. It is told:
 The instructions of the project do not count here, so that they do not change
 what is an error.
 
-The model answers with the original words, its suggestion and a reason. The
-original is found in the paragraph regardless of spaces, quotation marks,
+The model answers with three lines for each change, `ORIGINAL`, `SUGGESTION`
+and `REASON`, or with `NONE`. The labels are read in a slightly different form
+too: in small letters or bold type, with numbers, or with other endings
+("**Suggested:**"). If a reply cannot be read completely, the model gets it
+back once, together with the paragraph, and only has to write it in the right
+form. Changes that could be read are kept. If the second reply does not help,
+the answer names the paragraph among the incomplete items: only `NONE` means
+that the model found nothing.
+
+The original is found in the paragraph regardless of spaces, quotation marks,
 dashes and case, and without a full stop, a comma or an ellipsis that the model
 added. The finding shows the words of the document, cut to those that change
 with two words on each side.
@@ -162,9 +171,15 @@ quotes the sentences around it, or if nothing changes. It is also dropped if it
 - changes a hedge or a modal verb ("virtually", "would", "may"), or a word that
   gives a statement its direction ("increased", "higher", "safe");
 - changes the order of such words, or moves them to another subject, such as
-  the other of two treatments;
+  the other of two treatments. Each sentence is compared with its new wording,
+  so a sentence without such a word can get another order. If the number of
+  sentences changes, the whole text is compared;
 - removes a defined acronym or a preferred term, or uses a form that the
-  document does not use.
+  document does not use;
+- is only a piece of the original and at least three words shorter, such as "the
+  the" for a whole sentence. In a grammar check only a repetition may go: every
+  word that says something has to be in the suggestion too. In a style check
+  words may go at the beginning or at the end, but not at both.
 
 The chat counts dropped suggestions by reason. The report lists them with the
 reason, except those that only quote the context or change nothing. These rules
@@ -222,7 +237,7 @@ See also
 | `LEVEL` | `auto` | `auto`, `grammar`, `style`, `all` | What the model checks. `auto` is grammar, and style too when the question asks about style, wording, clarity, concision, readability, flow or tone. `all` is both. The rules always run. |
 | `CONFIRMATION` | `when_large` | `always`, `when_large`, `never` | When to show the plan and ask first. |
 | `LARGE_BATCHES` | 30 | 0–1000 | With `when_large`, plans with more model calls than this ask first. |
-| `MAX_MODEL_CALLS` | 100 | 1–500 | Most requests to the model, also failed ones and the one that describes the document. The limit holds for a plan that the user confirmed, too. Paragraphs beyond it are reported as not checked. |
+| `MAX_MODEL_CALLS` | 100 | 1–500 | Most requests to the model, also failed ones, second ones for a reply that could not be read, and the one that describes the document. The limit holds for a plan that the user confirmed, too. Paragraphs beyond it are reported as not checked. |
 | `MAX_PROMPT_CHARACTERS` | 16000 | 2000–100000 | Longest prompt with its instructions, also for a rewrite and with the instructions of the project. A longer one is not sent and does not count as a request; nothing is cut. It limits characters, not tokens. |
 | `QUICK_PARAGRAPHS` | 10 | 1–1000 | Paragraphs of the quick version. |
 | `CHAT_FINDINGS` | 20 | 0–200 | Most findings in the chat. The report has all. |

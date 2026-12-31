@@ -47,13 +47,14 @@ __all__ = [
     "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT", "PART_CHECKED", "PART_OF",
     "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES", "POSITION",
     "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG", "PROMPT_TOO_LONG",
-    "QUICK", "QUOTED_TEXT", "REASONS", "REPEAT_ALLOWED", "REPORT_OF_FILE",
-    "REPORT_OF_TEXT", "REWRITE", "REWRITING", "REWRITING_TEXT", "ROLE_WORDS",
-    "SAVED", "SECTION", "SECTION_NUMBER", "SECTION_TITLE", "SENTENCE_END",
-    "SEVERAL_SECTIONS", "SHOWN", "SKIPPED_WORDS", "SOME_LINES",
-    "SUBJECT_CHANGED", "SUBJECT_SWAPPED", "TERM_NOT_USED", "TERM_REMOVED",
-    "THE", "THE_DOCUMENT", "THE_PARAGRAPH", "TOO_FEW", "TOO_MANY_CALLS",
-    "TWICE", "VERIFY", "VERIFY_REWRITE", "WHICH_SECTION", "WHOLE_DOCUMENT",
+    "QUICK", "QUOTED_TEXT", "REASONS", "REPEAT_ALLOWED", "REPLY_NOT_READ",
+    "REPORT_OF_FILE", "REPORT_OF_TEXT", "REWRITE", "REWRITING",
+    "REWRITING_TEXT", "ROLE_WORDS", "SAVED", "SECTION", "SECTION_NUMBER",
+    "SECTION_TITLE", "SENTENCE_END", "SEVERAL_SECTIONS", "SHOWN",
+    "SKIPPED_WORDS", "SOME_LINES", "SUBJECT_CHANGED", "SUBJECT_SWAPPED",
+    "TERM_NOT_USED", "TERM_REMOVED", "THE", "THE_DOCUMENT", "THE_PARAGRAPH",
+    "TOO_FEW", "TOO_MANY_CALLS", "TWICE", "VERIFY", "VERIFY_REWRITE",
+    "WHICH_SECTION", "WHOLE_DOCUMENT",
 ]
 
 
@@ -351,6 +352,7 @@ REASONS: Final[dict[str, str]] = {
     "negations changed": "it changes a negation",
     "hedges changed": "it changes a hedge or modal verb",
     "claim terms changed": "it changes a claim-sensitive term",
+    "words left out": "it is only a piece of the original",
 }
 KINDS: Final[dict[str, str]] = {
     "context quoted": "context quoted",
@@ -361,6 +363,7 @@ KINDS: Final[dict[str, str]] = {
     "negations changed": "negations changed",
     "hedges changed": "hedges changed",
     "claim terms changed": "claim terms changed",
+    "words left out": "words left out",
     "terms changed": "terms changed",
 }
 # Further reasons. The note counts them as "terms changed".
@@ -428,7 +431,10 @@ TOO_MANY_CALLS: Final[tuple[str, str]] = (
 # What was left out, in the list of incomplete items.
 NOT_CHECKED: Final[str] = "Unreviewed paragraphs or levels"
 ITEM: Final[str] = "Paragraph at line {line} ({level})"
-# Why the model was not asked.
+# Why such a paragraph was not checked, or not completely.
+REPLY_NOT_READ: Final[str] = (
+    "The model's reply could not be read, so findings may be missing here."
+)
 PROMPT_TOO_LONG: Final[str] = (
     "Prompt has {number} characters (limit {limit}); the model was not called "
     "and the text was not truncated."
