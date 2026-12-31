@@ -33,7 +33,8 @@ __all__ = [
     "DOCUMENT_PHRASE", "DOCUMENT_WORDS", "IGNORED",
     "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
     "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
-    "NO_NAMES", "OLDEST", "OR", "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
+    "NO_NAMES", "OLDEST", "OR", "POSSESSIVE", "SMALL_WORDS", "TEST_WORDS",
+    "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -174,6 +175,12 @@ CODE_MARKERS: Final[str] = r"(?:module|script)s?(?![a-z])"
 DOCUMENT_WORDS: Final[frozenset[str]] = frozenset(
     "the a an this that these those paper papers study studies document "
     "documents file files article articles project source sources".split()
+)
+# Words that nobody looks for: "Do they agree?" is not about the passages with
+# the word "they". In capital letters, some of them are names: "US", "IT".
+SMALL_WORDS: Final[frozenset[str]] = NO_NAMES | frozenset(
+    "are did does has have here him how not ours them there when where who "
+    "whom whose why".split()
 )
 # Words that make a phrase the name of a linked file: "linked supplementary
 # evidence", "supporting information".

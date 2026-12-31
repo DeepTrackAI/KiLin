@@ -812,7 +812,10 @@ instruction is absent. Evidence of earlier turns reaches an answer only as
 
 The final synthesis in batch review, fact finding and paper overview
 also supplies actual citable-source counts and conservative coverage
-facts. Analytical structured notes and operational calls do not
+facts. Fact finding leaves out `incomplete_coverage` when it has read every
+passage of every file: its own prompt then says so, and the answer may say
+that a file does not state something. Analytical structured notes and
+operational calls do not
 automatically receive conditional prose. Citation mapping, source
 authorization and validation apply to all of them.
 

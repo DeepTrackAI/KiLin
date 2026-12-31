@@ -10,6 +10,7 @@ Check settings, prompts, and the citations and evidence of an answer.
 
 from __future__ import annotations
 
+from pathlib import Path
 import unittest
 from unittest.mock import Mock
 
@@ -35,6 +36,10 @@ class TestFindFact(unittest.TestCase):
         invalid_settings = (
             {'part_tokens': 15},
             {'max_model_calls': 0},
+            {"quick_passages": 4},
+            {"quick_passages": 501},
+            {"findings_tokens": 999},
+            {"findings_tokens": 200001},
             {"unknown": True},
         )
         for values in invalid_settings:
@@ -42,27 +47,33 @@ class TestFindFact(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tool.parse_settings(values, "example")
 
-    def test_fact_prompts_distinguish_quick_and_full(self) -> None:
-        """Distinguish ranked passages from complete-document notes.
+    def test_prompts_of_the_answer(self) -> None:
+        """Answer from what was found, or from the ranked passages."""
 
-        """
-
+        found = "paper.md:\n- parameter: 12 [3]"
         _, full = tool.fact_prompt(
-            "Which parameter?", [("paper.md", ["[3] value 12"])],
-            None,
-        )
-        _, quick = tool.fact_prompt(
-            "Which parameter?", [("paper.md", ["[3] value 12"])],
-            "Be brief", quick=True,
-        )
-        self.assertIn("Notes by document", full)
-        self.assertIn("Passages by document", quick)
-        self.assertIn("Be brief", quick)
+            "Which parameter?", found, "Every passage was read.", None)
+        _, ranked = tool.ranked_prompt(
+            "Which parameter?", "paper.md:\n[3] value 12",
+            "Some passages were read.", "Be brief")
+        self.assertIn(f"What was found:\n\n{found}\n\n", full)
+        self.assertIn("\nEvery passage was read.\nFollow any length", full)
+        self.assertIn("Passages by document:\n\npaper.md:\n[3] value 12\n",
+                      ranked)
+        self.assertIn("\nSome passages were read.\nFollow any length", ranked)
+        self.assertIn("question asks for. Be brief\n", ranked)
         system, empty = tool.fact_prompt(
-            "Which parameter?", [("paper.md", [])], None,
-        )
-        self.assertIn("give no passage", empty)
+            "Which parameter?", "Nothing was found in paper.md.",
+            "Every passage was read.", None)
+        self.assertIn("give no passage numbers", empty)
         self.assertNotRegex(system + empty, r"\[\d+\]")
+        # "The answer for each document" must not list a supplement as one.
+        for prompts in (
+            tool.fact_prompt("Q?", found, "Read.", None, linked=True),
+            tool.ranked_prompt("Q?", found, "Read.", None, linked=True),
+        ):
+            self.assertIn('\nRead.\nA file marked "linked to" belongs to',
+                          prompts[1])
 
     def test_invalid_ranges_are_reported_in_tool_summary(self) -> None:
         """Preserve numeric diagnostics and report invalid range parts.
@@ -227,28 +238,175 @@ class TestFindFact(unittest.TestCase):
         self.assertNotEqual(result.summary.get("status"), "partial")
         self.assertEqual([e["citation"] for e in result.evidence], [2])
 
-    def test_empty_notes_activate_no_evidence(self) -> None:
-        """A completed read without cited notes is not citable evidence."""
+    def test_nothing_found(self) -> None:
+        """How much was read decides what may be called absent."""
 
-        passages = [chunk("a", "Implemented in MATLAB.", path="a.md")]
-        context = _quick_context(passages, ["MATLAB"])
-        context.ask_model = Mock(return_value="NOTHING")
-        context.write.return_value = "Not found in the examined text."
-        context.instruct = InstructionContext(conditional=(
-            ("evidence_available", "Evidence marker."),
-            ("evidence_unavailable", "No evidence marker."),
-            ("incomplete_coverage", "Coverage marker."),
-        )).compose
-        result = tool.run(
-            tool.FactSettings(), ToolRequest("MATLAB?", "MATLAB?"), context,
-        )
-        self.assertEqual(result.summary["passages_read"], 1)
-        system, prompt, _ = context.write.call_args.args
-        self.assertIn("No evidence marker.", system)
-        self.assertNotIn("Evidence marker.", system)
-        self.assertIn("Coverage marker.", system)
-        self.assertNotRegex(system + prompt, r"\[\d+\]")
-        self.assertFalse(result.evidence)
+        passages = [
+            chunk("a", "Implemented in MATLAB.", path="a.md"),
+            chunk("b", "Implemented in MATLAB, too.", path="b.md"),
+            chunk("c", "It has three modules.", path="b.md"),
+        ]
+        for choice, read, rule in (
+            (PLAN_CHOICE_QUICK, 2, "does not cover every passage of b.md."),
+            (PLAN_CHOICE_CONTINUE, 3, "Every passage of these documents"),
+        ):
+            with self.subTest(choice=choice):
+                context = _quick_context(passages, ["MATLAB"])
+                context.confirm.return_value = choice
+                context.ask_model = Mock(side_effect=[
+                    "NOTHING", "- price: not given in this part [2]"])
+                context.write.return_value = "It was not found."
+                context.instruct = InstructionContext(conditional=(
+                    ("evidence_available", "Evidence marker."),
+                    ("evidence_unavailable", "No evidence marker."),
+                    ("incomplete_coverage", "Coverage marker."),
+                )).compose
+                question = "What does MATLAB cost?"
+                result = tool.run(
+                    tool.FactSettings(), ToolRequest(question, question),
+                    context,
+                )
+                self.assertEqual(result.summary["passages_read"], read)
+                self.assertEqual(result.summary["record"], {
+                    "documents": 2, "with_findings": 0,
+                    "read_completely": read - 1, "findings": 0, "remarks": 1,
+                    "moved_citations": 0, "left_out": 0,
+                })
+                system, prompt, _ = context.write.call_args.args
+                self.assertIn("No evidence marker.", system)
+                self.assertNotIn("Evidence marker.", system)
+                self.assertEqual("Coverage marker." in system, read < 3)
+                self.assertIn("\n\nNothing was found in a.md and b.md.\n\n",
+                              prompt)
+                self.assertIn(rule, prompt)
+                self.assertNotRegex(system + prompt, r"\[\d+\]")
+                self.assertFalse(result.evidence)
+
+    def test_a_part_without_the_fact_in_other_words(self) -> None:
+        """It was read. The range has passage 2, which the part has not."""
+
+        context = _quick_context([
+            chunk("a", "MATLAB draws the figures.", path="a.md"),
+            chunk("b", "The figures are in colour.", path="a.md"),
+            chunk("c", "MATLAB reads the tables.", path="a.md"),
+        ], ["MATLAB"])
+        context.ask_model = Mock(return_value=(
+            "- No information on the price is given in this section [1-3]."))
+        context.write.return_value = "It was not found in the passages read."
+        question = "What does MATLAB cost?"
+        result = tool.run(tool.FactSettings(),
+                          ToolRequest(question, question), context)
+        self.assertNotIn("Incomplete items", result.answer)
+        self.assertNotIn("status", result.summary)
+        self.assertEqual(result.summary["passages_read"], 2)
+        prompt = context.write.call_args.args[1]
+        self.assertIn("What was found:\n\nNothing was found in a.md.\n\n",
+                      prompt)
+        self.assertIn("does not cover every passage of a.md.", prompt)
+
+    def test_files_beyond_the_limit_are_not_empty(self) -> None:
+        """Nothing is said to be missing in a file that was not read."""
+
+        context = _quick_context([
+            chunk("a", "Study A used 20 degrees.", path="a.md"),
+            chunk("b", "Study B used 30 degrees.", path="b.md"),
+        ], [])
+        context.confirm.return_value = PLAN_CHOICE_CONTINUE
+        context.ask_model = Mock(return_value="- temperature: 20 degrees [1]")
+        context.write.return_value = "20 degrees [1]."
+        question = "Which temperature did each study use?"
+        result = tool.run(tool.FactSettings(max_model_calls=1),
+                          ToolRequest(question, question), context)
+        prompt = context.write.call_args.args[1]
+        self.assertIn("a.md:\n- temperature: 20 degrees [1]\n\n"
+                      "Not read: b.md.\n\n", prompt)
+        self.assertIn("does not cover every passage of b.md.", prompt)
+        self.assertIn("every passage of a.md was read", prompt)
+        self.assertIn("Read 1 of 2 passages", result.answer)
+
+    def test_a_file_without_text_is_a_gap(self) -> None:
+        """All passages were read, and the file can still have the fact."""
+
+        for choice in (PLAN_CHOICE_QUICK, PLAN_CHOICE_CONTINUE):
+            with self.subTest(choice=choice):
+                context = _quick_context(
+                    [chunk("a", "The bell is of bronze.", path="bell.md")],
+                    [], selected=(Path("bell.md"), Path("scan.pdf")))
+                context.confirm.return_value = choice
+                context.ask_model = Mock(return_value="NOTHING")
+                context.instruct = InstructionContext(conditional=(
+                    ("incomplete_coverage", "Coverage marker."),)).compose
+                question = "How heavy is the bell?"
+                tool.run(tool.FactSettings(),
+                         ToolRequest(question, question), context)
+                system, prompt, _ = context.write.call_args.args
+                self.assertIn("Coverage marker.", system)
+                self.assertIn("\nEvery passage of bell.md was read.", prompt)
+                self.assertIn("Do not infer facts or absence from those files",
+                              prompt)
+
+    def test_more_findings_than_the_last_step_can_take(self) -> None:
+        """Those from the best-ranked passages stay, and the answer says so."""
+
+        passages = [
+            chunk(str(number), f"Bridge {number} was built in stone.",
+                  path=f"bridge_{number}.md") for number in (1, 2, 3)
+        ]
+        found = ("- bridge {0}: built in stone, " + "with an arch " * 170
+                 + "[{0}]")
+        question = "Which bridges are of stone?"
+        for limit, left in ((1000, 2), (1700, 0)):
+            with self.subTest(limit=limit):
+                # The ranking of these tests begins with the last passage.
+                context = _quick_context(passages, [])
+                context.confirm.return_value = PLAN_CHOICE_CONTINUE
+                context.ask_model = Mock(
+                    side_effect=[found.format(n) for n in (1, 2, 3)])
+                context.write.return_value = "Bridge 3 is of stone [3]."
+                result = tool.run(
+                    tool.FactSettings(findings_tokens=limit),
+                    ToolRequest(question, question), context,
+                )
+                prompt = context.write.call_args.args[1]
+                self.assertEqual(prompt.count("\n- bridge"), 3 - left)
+                self.assertIn("bridge_3.md:\n- bridge 3: built", prompt)
+                self.assertEqual("Something was found in bridge_1.md and "
+                                 "bridge_2.md, but it does not fit here."
+                                 in prompt, bool(left))
+                self.assertEqual("Every passage" in prompt, not left)
+                self.assertEqual(result.summary["record"]["left_out"], left)
+                self.assertEqual(
+                    "\n\n*Written from the 1 of 3 findings that rank best for "
+                    "the question; ask about fewer documents to use all of "
+                    "them.*" in result.answer, bool(left))
+                self.assertEqual([e["citation"] for e in result.evidence],
+                                 [3])
+
+    def test_one_record_for_a_document_of_many_parts(self) -> None:
+        """A part without the fact does not speak against the others."""
+
+        text = "The bridge was repaired in several steps. " * 60
+        passages = [chunk(name, f"{text} {end}", path="bridge.md")
+                    for name, end in (("a", "It has 14 arches."),
+                                      ("b", "It is made of stone."),
+                                      ("c", "Its 14 arches are round."))]
+        context = _quick_context(passages, [])
+        context.confirm.return_value = PLAN_CHOICE_CONTINUE
+        context.ask_model = Mock(side_effect=[
+            "- arches of the bridge: 14 [1]",
+            "- arches of the bridge: not stated in this part [2]",
+            "- arches of the bridge: 14 [3]",
+        ])
+        context.write.return_value = "It has 14 arches [1, 3]."
+        question = "How many arches does the bridge have?"
+        result = tool.run(tool.FactSettings(part_tokens=1000),
+                          ToolRequest(question, question), context)
+        self.assertEqual(context.ask_model.call_count, 3)
+        prompt = context.write.call_args.args[1]
+        self.assertIn("bridge.md:\n- arches of the bridge: 14 [1, 3]", prompt)
+        self.assertNotIn("not stated in this part", prompt)
+        self.assertIn("Every passage of bridge.md was read.", prompt)
+        self.assertEqual([e["citation"] for e in result.evidence], [1, 3])
 
 
 if __name__ == "__main__":

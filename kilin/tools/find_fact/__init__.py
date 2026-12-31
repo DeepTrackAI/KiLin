@@ -29,9 +29,9 @@ Module Structure
 
     Answer one question.
 
-- ``fact_prompt``
+- ``fact_prompt`` and ``ranked_prompt``
 
-    The prompts that answer from notes or passages.
+    The prompts that answer from what was found, or from ranked passages.
 
 Examples
 --------
@@ -47,6 +47,7 @@ from .tool import (
     FactSettings,
     fact_prompt,
     parse_settings,
+    ranked_prompt,
     run,
     source_policies,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "FactSettings",
     "fact_prompt",
     "parse_settings",
+    "ranked_prompt",
     "run",
     "source_policies",
 ]

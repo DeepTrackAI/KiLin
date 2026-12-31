@@ -26,6 +26,7 @@ from kilin.tools._shared.document_notes import (
     place_notes,
     plan_parts,
     quote_citations,
+    source_coordinates,
     take_notes,
 )
 
@@ -208,6 +209,24 @@ class TestDocumentNotes(unittest.TestCase):
              None),
         )
 
+    def test_another_form_of_notes(self) -> None:
+        """A caller can ask for them with a prompt of its own."""
+
+        prompts = Mock(return_value=("Task for the model", "Text to read"))
+        context = SimpleNamespace(
+            ask_model=Mock(return_value="- colour: red [2]"),
+            progress=Mock(),
+            trace=SimpleNamespace(include_content=False, emit=Mock()),
+            trace_turn_id=None,
+        )
+        notes = take_notes("Which colour?", "paper.md", ["one", "two"],
+                           [[0, 1]], context, prompts=prompts)
+        self.assertEqual(notes, [(1, ["- colour: red [2]"])])
+        prompts.assert_called_once_with(
+            "Which colour?", "paper.md", 1, 1, [(1, "one"), (2, "two")])
+        context.ask_model.assert_called_once_with(
+            "Task for the model", "Text to read", None)
+
     def test_failed_model_call_is_recorded_without_notes(self) -> None:
         """Record a failed reading part without treating it as empty notes.
 
@@ -229,13 +248,13 @@ class TestDocumentNotes(unittest.TestCase):
         self.assertEqual(event["notes"], 0)
         self.assertNotIn("raw", event)
 
-    def test_bulleted_sentinel_is_an_empty_part(self) -> None:
-        """Accept a bullet in front: "- NOTHING"."""
+    def test_sentinel_in_another_form_is_an_empty_part(self) -> None:
+        """Accept a bullet, small letters and a full stop: "- Nothing."."""
 
+        replies = ("- NOTHING", NOTHING, "- Nothing", "nothing.",
+                   "- NOTHING about ALDER", "Nothing about ALDER is stated.")
         context = SimpleNamespace(
-            ask_model=Mock(side_effect=[
-                "- NOTHING", NOTHING, "- NOTHING about ALDER",
-            ]),
+            ask_model=Mock(side_effect=replies),
             progress=Mock(),
             trace=SimpleNamespace(include_content=False, emit=Mock()),
             trace_turn_id=None,
@@ -243,12 +262,38 @@ class TestDocumentNotes(unittest.TestCase):
         failures: list[dict[str, object]] = []
         notes = take_notes(
             "What maintenance interval is reported for ALDER in the linked "
-            "supplement?", "background.md", ["one", "two", "three"],
-            [[0], [1], [2]], context, failures=failures,
+            "supplement?", "background.md", ["text"] * len(replies),
+            [[index] for index in range(len(replies))], context,
+            failures=failures,
         )
-        self.assertEqual(notes, [(1, []), (2, [])])
-        self.assertEqual([f["part"] for f in failures], [3])
-        self.assertEqual(failures[0]["reason"], "invalid_output")
+        self.assertEqual(notes, [(1, []), (2, []), (3, []), (4, [])])
+        self.assertEqual([f["part"] for f in failures], [5, 6])
+        self.assertEqual({f["reason"] for f in failures}, {"invalid_output"})
+
+    def test_a_caller_knows_other_words_for_an_empty_part(self) -> None:
+        """Such a part counts as read; any other reply is still no use."""
+
+        replies = ("- No colour is given [1-9]", "- The door is red [9]",
+                   "- The roof is green [3]", NOTHING)
+        context = SimpleNamespace(
+            ask_model=Mock(side_effect=replies),
+            progress=Mock(),
+            trace=SimpleNamespace(include_content=False, emit=Mock()),
+            trace_turn_id=None,
+        )
+        empty = Mock(side_effect=lambda reply: "No colour" in reply)
+        failures: list[dict[str, object]] = []
+        notes = take_notes(
+            "Which colour?", "house.md", ["text"] * len(replies),
+            [[index] for index in range(len(replies))], context,
+            failures=failures, empty=empty,
+        )
+        self.assertEqual(notes, [
+            (1, []), (3, ["- The roof is green [3]"]), (4, [])])
+        self.assertEqual([f["part"] for f in failures], [2])
+        # It is not asked about notes that can be used.
+        self.assertEqual([call.args for call in empty.call_args_list],
+                         [(replies[0],), (replies[1],)])
 
 
 class TestPagesCitedAsPassages(unittest.TestCase):
@@ -503,7 +548,7 @@ class TestNeighbouringPassages(unittest.TestCase):
         self.assertEqual(moved, 2)
         self.assertEqual(place_notes([], passages), ([], 0))
 
-    def _notes(self, reply, passages=None):
+    def _notes(self, reply, passages=None, **options):
         context = SimpleNamespace(
             ask_model=Mock(return_value=reply), progress=Mock(),
             trace=SimpleNamespace(emit=Mock(), include_content=True),
@@ -511,7 +556,7 @@ class TestNeighbouringPassages(unittest.TestCase):
         )
         notes = take_notes(
             "What does the template ask for?", "template.tex",
-            self.TEXTS, [[0, 1, 2]], context, passages=passages,
+            self.TEXTS, [[0, 1, 2]], context, passages=passages, **options,
         )
         return notes, context.trace.emit.call_args.kwargs["data"]
 
@@ -544,6 +589,19 @@ class TestNeighbouringPassages(unittest.TestCase):
             "- The word limit is 4,000 words [2] (source coordinates: "
             "citation 2: template.pdf | Page 8 | Lines 1-1)",
         ])
+        # A caller that places its notes itself gets them as they were
+        # written, and can ask for the coordinates of several passages.
+        notes, data = self._notes("- The word limit is 4,000 words [1]",
+                                  passages, placed=False)
+        self.assertEqual(notes[0][1],
+                         ["- The word limit is 4,000 words [1]"])
+        self.assertNotIn("moved_citations", data)
+        self.assertEqual(source_coordinates([3, 1], passages), (
+            " (source coordinates: citation 1: template.pdf | Page 7 | "
+            "Lines 1-1; citation 3: template.pdf | Page 9 | Lines 1-1)"))
+        self.assertEqual(source_coordinates({1}, [
+            Chunk("1", Path("notes.md"), "Text", None, None, "markdown",
+                  None, None)]), "")
 
 
 class TestPartsAtTheOutputLimit(unittest.TestCase):
@@ -692,6 +750,32 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
         self.assertEqual(self._take(context, failures), [])
         self.assertEqual(self.read, [(20, 38), (20, 28), (20, 23)])
         self.assertEqual(failures[0]["reason"], "repetition")
+
+    def test_halves_have_the_prompt_of_the_part(self) -> None:
+        """Another form of notes also holds for them."""
+
+        context = self._context(lambda first, last: last - first < 18
+                                or first == 1)
+        prompts = Mock(side_effect=notes_prompt)
+        take_notes("Notes on this paper.", "paper.pdf", self.texts,
+                   self.parts, context, prompts=prompts)
+        self.assertEqual([len(call.args[4]) for call in
+                          prompts.call_args_list], [19, 19, 9, 10])
+
+    def test_a_half_without_anything_to_note(self) -> None:
+        """What the caller takes for that holds for the halves, too."""
+
+        context = self._context(
+            lambda first, last: (first, last) != (20, 38),
+            reply=lambda first, last: (
+                "- Fact [20]" if first == 20 else "Not in these passages."),
+        )
+        self.parts = [range(19, 38)]
+        notes = take_notes(
+            "Notes on this paper.", "paper.pdf", self.texts, self.parts,
+            context, empty=lambda reply: reply == "Not in these passages.")
+        self.assertEqual(self.read, [(20, 38), (20, 28), (29, 38)])
+        self.assertEqual(notes, [(1, ["- Fact [20]"])])
 
     def test_halves_are_halved_once_more_but_no_further(self) -> None:
         """Spend at most six more calls on a part."""

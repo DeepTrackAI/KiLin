@@ -12,6 +12,7 @@ from dataclasses import replace
 from io import StringIO
 import json
 from pathlib import Path
+import re
 from shutil import copytree
 import unittest
 from unittest.mock import patch
@@ -46,7 +47,8 @@ class TestReferenceOnly(TranscriptRepository):
             "*Continues from Turn 1 · Q01, shown above.*", "(deleted)",
             # Literal recipe questions have a label, others do not.
             "### Turn 1 · Q01\n", "### Turn 2\n", "### Turn 3 · Q03\n",
-            "| Turn 1 · Q01 | reference only | Which method is used? |",
+            "| [Turn 1 · Q01](#turn-1--q01) | reference only "
+            "| Which method is used? |",
             "Reference · Intent: `question_answering` · Model: test "
             "(T=0.0) · Finish: stop · Cited sources: [1] `paper.pdf`, "
             "lines 3–9; *+1 not cited*",
@@ -55,6 +57,23 @@ class TestReferenceOnly(TranscriptRepository):
             self.assertIn(part, text)
         # A turn that a branch shares with its parent is shown once.
         self.assertEqual(text.count("> Which method is used?"), 1)
+
+    def test_links_between_the_list_and_the_turns(self):
+        text = render_transcript(self.original, self.recipe)
+        top, *sections = text.split("\n### ")
+        self.assertIn("\n## Turns\n\n| Turn | Status | Question |\n", top)
+        # Each entry leads to the heading of its turn, which is there once.
+        links = re.findall(r"^\| \[(.+?)\]\(#(.+?)\) \|", top, re.M)
+        self.assertEqual(links, [
+            ("Turn 1 · Q01", "turn-1--q01"), ("Turn 2", "turn-2"),
+            ("Turn 3 · Q03", "turn-3--q03"), ("Turn 4", "turn-4")])
+        self.assertEqual(sorted(name for name, _ in links),
+                         sorted(part.split("\n")[0] for part in sections))
+        # Below its details, each turn leads back.
+        for part in sections:
+            self.assertEqual(part.count("](#turns)"), 1)
+            self.assertIn("\n\n[↑ Back to the list of turns](#turns)\n",
+                          part.split("</details>")[-1])
 
     def test_nothing_that_changes_between_runs(self):
         text = render_transcript(self.original, self.recipe)
@@ -66,6 +85,7 @@ class TestReferenceOnly(TranscriptRepository):
         original.mkdir()
         text = render_transcript(original)
         self.assertIn("*No saved conversations.*", text)
+        self.assertNotIn("## Turns", text)
         self.assertIn("0 turns · No replay yet", text)
 
     def test_chat_without_turns(self):
@@ -136,7 +156,7 @@ class TestReferenceOnly(TranscriptRepository):
         save(store, branch, [first, second, third])
         page = render_transcript(self.original)
         self.assertEqual([line.split(" | ")[1] for line in page.split("\n")
-                          if line.startswith("| Turn ")][-3:], [
+                          if line.startswith("| [Turn ")][-3:], [
             "reference only · replaced", "reference only", "reference only"])
         sections = page.split("\n### ")[-3:]
         self.assertEqual([section.split("\n")[4] for section in sections], [
@@ -163,9 +183,10 @@ class TestSideBySide(TranscriptRepository):
             f"[replay](../workspaces/{STEM}_replay/) · [comparison report]"
             f"(../workspaces/{STEM}_comparison.md)\n",
             "4 turns: 1 same, 1 different answers, 2 not matched",
-            "| Turn 1 · Q01 | ✅ same | Which method is used? |",
-            "| Turn 2 | ⚠️ different · Tool |",
-            "| Turn 3 · Q03 | ❌ not reached |",
+            "| [Turn 1 · Q01](#turn-1--q01) | ✅ same "
+            "| Which method is used? |",
+            "| [Turn 2](#turn-2) | ⚠️ different · Tool |",
+            "| [Turn 3 · Q03](#turn-3--q03) | ❌ not reached |",
             "## Chat 3: Conversation 3 (deleted)",
             # Equal facts are listed once, others get a row of their own.
             "Both · Intent: `question_answering` · Model: test (T=0.0) · "
@@ -286,10 +307,11 @@ class TestDetails(TranscriptRepository):
             "🔎 **Review:** whole run note.",
             "🔎 **Review:** intended restriction not established.",
             # The same answer can still come from another context.
-            "| Turn 2 · Q02 | ✅ same · Before this turn, Earlier turns in "
-            "context, Evidence from earlier turns, Memory, Coverage, "
-            "Unfinished parts, Source versions, Tool results, Prompt size "
-            "(tokens) (T: unavailable), Invalid citations · 🔎 review |",
+            "| [Turn 2 · Q02](#turn-2--q02) | ✅ same · Before this turn, "
+            "Earlier turns in context, Evidence from earlier turns, "
+            "Memory, Coverage, Unfinished parts, Source versions, Tool "
+            "results, Prompt size (tokens) (T: unavailable), Invalid "
+            "citations · 🔎 review |",
             "*After the last question:* Reference: closed the project",
         ):
             self.assertIn(part, text)
@@ -650,7 +672,7 @@ class TestCurrentRun(TranscriptRepository):
         export_transcripts(
             self.workspaces, stems=[STEM], comparisons={STEM: data},
             results=[{**row, "snapshot": "saved"}])
-        self.assertIn("| Turn 1 · Q01 | ✅ same |",
+        self.assertIn("| [Turn 1 · Q01](#turn-1--q01) | ✅ same |",
                       self.page.read_text(encoding="utf-8"))
 
 

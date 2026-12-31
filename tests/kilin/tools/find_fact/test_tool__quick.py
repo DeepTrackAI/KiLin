@@ -24,7 +24,7 @@ from tests.kilin.tools.find_fact._support import _quick_context
 
 class TestQuickAnswer(unittest.TestCase):
 
-    def _quick(self, texts, question, terms, closest, page=5):
+    def _quick(self, texts, question, terms, closest, page=5, **settings):
         """Give a quick answer; ``closest`` ranks the passages per query."""
 
         passages = [chunk(str(number), text, path="a.md")
@@ -38,10 +38,11 @@ class TestQuickAnswer(unittest.TestCase):
         context.ask_model = Mock(return_value="NOTHING")
         context.write.return_value = "Not stated."
         result = tool.run(
-            tool.FactSettings(), ToolRequest(question, question), context,
+            tool.FactSettings(**settings), ToolRequest(question, question),
+            context,
         )
         read = [number for number, text in enumerate(texts, 1)
-                if f"[{number}] {text}" in "".join(
+                if f"[{number}] {text.strip()}" in "".join(
                     call.args[1] for call in context.ask_model.call_args_list)]
         return read, context, result
 
@@ -102,6 +103,73 @@ class TestQuickAnswer(unittest.TestCase):
         plan = context.confirm.call_args.args[0]
         self.assertEqual(plan.quick_label, "Quick answer")
         self.assertIn("No passage mentions", plan.quick_note)
+
+    def test_ranked_passages_are_only_a_part(self) -> None:
+        """What is not in them can stand elsewhere in the same file."""
+
+        passages = [
+            chunk("a", "The bell was cast in 1911.", path="tower.md"),
+            chunk("b", "The tower has 140 steps.", path="tower.md"),
+            chunk("c", "The clock is wound twice a week.", path="tower.md"),
+        ]
+        question = "What did the new rope of the bell cost?"
+        for page, rule in (
+            (2, "What was found does not cover every passage of tower.md. If "
+                "something that the question asks for is not above, say that "
+                "it was not found in the passages read, and not that a "
+                "document does not state it."),
+            (3, "Every passage of tower.md was read. If something that the "
+                "question asks for is not above, say plainly that it is not "
+                "stated there."),
+        ):
+            with self.subTest(page=page):
+                context = _quick_context(passages, [])
+                context.retrieval_count = page
+                context.instruct = InstructionContext(conditional=(
+                    ("incomplete_coverage", "Coverage marker."),)).compose
+                result = tool.run(tool.FactSettings(),
+                                  ToolRequest(question, question), context)
+                system, prompt, _ = context.write.call_args.args
+                self.assertIn(f"\n{rule}\nFollow any length", prompt)
+                self.assertNotIn("examined material", prompt)
+                self.assertEqual("Coverage marker." in system, page == 2)
+                self.assertEqual(result.summary["passages_read"], page)
+                self.assertNotIn("record", result.summary)
+
+    def test_ranked_passages_of_several_files(self) -> None:
+        """Only a file whose passages are all given can lack something."""
+
+        context = _quick_context([
+            chunk("a", "The bell was cast in 1911.", path="bell.md"),
+            chunk("b", "The tower has 140 steps.", path="tower.md"),
+            chunk("c", "The tower is of brick.", path="tower.md"),
+            chunk("d", "The clock is wound twice a week.", path="clock.md"),
+        ], [], links=(("clock.md", "tower.md", "supplement_to"),))
+        question = "What did the repair of the tower cost?"
+        tool.run(tool.FactSettings(related_evidence=("supplement_to",)),
+                 ToolRequest(question, question), context)
+        prompt = context.write.call_args.args[1]
+        # The two that rank best are the last passages of two files.
+        self.assertIn("tower.md:\n[1] The tower is of brick.\n\n"
+                      "clock.md (linked to tower.md):\n[2] The clock", prompt)
+        self.assertIn("does not cover every passage of bell.md and tower.md. ",
+                      prompt)
+        self.assertIn("But every passage of clock.md (linked to tower.md) was "
+                      "read: say plainly what is not stated there.\n", prompt)
+
+    def test_files_with_the_same_name(self) -> None:
+        """Give the ranked passages of both to the answer."""
+
+        context = _quick_context([
+            chunk("a", "The bell is of bronze.", path="old/bells.md"),
+            chunk("b", "The bell is of steel.", path="new/bells.md"),
+        ], [])
+        question = "Which metal is the bell made of?"
+        tool.run(tool.FactSettings(), ToolRequest(question, question),
+                 context)
+        self.assertIn("bells.md:\n[1] The bell is of bronze.\n\n"
+                      "bells.md:\n[2] The bell is of steel.\n\n",
+                      context.write.call_args.args[1])
 
     def test_quick_answer_from_a_note_that_cites_the_page(self) -> None:
         """Answer from the only note, which cites page 3 for passage 2."""
@@ -183,6 +251,50 @@ class TestQuickAnswer(unittest.TestCase):
                     "none mentions “dwell time” or “pixel size”, so the "
                     f"{len(expected) - 1} closest passages are read too",
                     context.confirm.call_args.args[0].quick_note)
+
+    def test_quick_answer_reads_the_best_of_many_matches(self) -> None:
+        """Every passage names the bell, and only some of them are read."""
+
+        texts = [f"Bell {number} rings. " + "It is of bronze. " * 200
+                 for number in range(1, 9)]
+        question = "Which bell is the loudest?"
+        ranks = {question: (7, 2, 8, 1, 5, 3, 6, 4)}
+        read, context, result = self._quick(
+            texts, question, ["bell"], ranks, quick_passages=5)
+        self.assertEqual(read, [1, 2, 5, 7, 8])
+        plan = context.confirm.call_args.args[0]
+        self.assertEqual(
+            (plan.quick_label, plan.quick_items, plan.quick_note),
+            ("Exact matches only", 5,
+             "8 passages mention “bell”; the 5 best are read"))
+        self.assertIn("Quick answer from the 5 best of 8 passages that "
+                      "mention “bell”; ask again", result.answer)
+        self.assertEqual(result.summary["passages_read"], 5)
+        self.assertEqual(plan.items, 8)
+        # The time is that of the passages that are read.
+        _, every, _ = self._quick(texts, question, ["bell"], ranks)
+        whole = every.confirm.call_args.args[0]
+        self.assertEqual((whole.quick_items, whole.quick_note),
+                         (8, "8 passages mention “bell”"))
+        self.assertLess(plan.quick_seconds, whole.quick_seconds)
+
+    def test_a_match_that_is_not_read_can_be_closest(self) -> None:
+        """The limit is for matches; an absent term keeps its page."""
+
+        texts = [f"Bell {number} rings." for number in range(1, 9)]
+        question = "How loud is the bell, and what is its pitch?"
+        read, context, result = self._quick(
+            texts, question, ["bell", "pitch"],
+            {question: range(1, 9), "pitch": (1, 7, 2, 3, 4, 5, 6, 8)},
+            page=1, quick_passages=5)
+        self.assertEqual(read, [1, 2, 3, 4, 5, 7])
+        self.assertEqual(
+            context.confirm.call_args.args[0].quick_note,
+            "8 passages mention “bell”; the 5 best are read; none mentions "
+            "“pitch”, so the 1 closest passage is read too")
+        self.assertIn("Quick answer from the 6 best of 8 passages that "
+                      "mention “bell” or are closest to “pitch”;",
+                      result.answer)
 
     def test_document_names_are_not_absent_terms(self) -> None:
         """130 and 150 name files and linked evidence, not only content."""

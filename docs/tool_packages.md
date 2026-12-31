@@ -481,7 +481,15 @@ change.
 `batch_review`, `find_fact` and `generate_paper_summary` read a document part by
 part and write notes that cite its passages (`take_notes()` in
 `kilin/tools/_shared/document_notes.py`). The three rules below hold for all of
-them. `project_summary` has notes of its own.
+them. `find_fact` asks for them in its own words, and enters them into
+[a record of each file](../kilin/tools/find_fact/README.md#the-record-of-a-file).
+`project_summary` has notes of its own.
+
+A part without anything to note gets the reply `NOTHING`. A bullet in front of
+it, small letters and a full stop do not matter. A tool can recognize the same in
+other words: `find_fact` also takes "The price is not mentioned in this part".
+Any other reply without a cited passage is unusable, and the part counts as
+[not read](#partial-tool-completion).
 
 ### Reading a document part again in halves
 
@@ -542,6 +550,13 @@ comparing its words, as for [missing citations](answering_pipeline.md#missing-ci
 Notes that cite several passages, and notes that match no passage, stay as they
 are. `tool.part.notes` gives the number of corrected notes as `moved_citations`,
 only if there are any; its `raw` reply stays as the model wrote it.
+
+A note of `find_fact` can begin with a subject in the words of the question,
+"exposure time: 37 ms". They can stand in a passage without the fact, so only
+what is stated about the subject is
+compared. If that is short, such as "37 ms", the subject is compared as well,
+and the other passage has to contain all of the statement. The summary of the
+tool has the number of corrected findings.
 
 The comparison sees words, not meaning. If a note rewrites its passage in other
 words and another passage about the same thing uses the words of the note, the

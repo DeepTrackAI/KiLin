@@ -21,6 +21,16 @@
       "summary": "Sets how many parts may be read without asking first.",
       "description": "Used with the confirmation policy when_large: a plan with more parts is shown before it runs."
     },
+    "quick_passages": {
+      "title": "Quick-answer passages",
+      "summary": "Sets how many passages with a term of the question a quick answer reads.",
+      "description": "If more passages have an exact term of the question, those that a search ranks best for the question are read. The plan and the answer say how many there are. Passages close to a term that no passage has are read as well."
+    },
+    "findings_tokens": {
+      "title": "Findings token budget",
+      "summary": "Limits what the final answer is written from.",
+      "description": "An estimate, in tokens. If the documents give more findings than fit, those from the passages ranked best for the question are kept, and the answer says how many there are. It matters only when a large project is read completely. A model with a larger context can take more."
+    },
     "extra_searches": {
       "title": "Extra searches",
       "summary": "Sets how often a quick answer looks further down the search results.",

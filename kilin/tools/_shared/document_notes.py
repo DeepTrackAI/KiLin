@@ -44,6 +44,14 @@ Module Structure
 
     Group passages, construct prompts, and validate notes.
 
+- ``PartPrompt``
+
+    Type of a function such as ``notes_prompt``, for another form of notes.
+
+- ``source_coordinates``
+
+    Tell where cited passages stand.
+
 - ``page_citations``
 
     Replace the PDF pages that notes cite by the passages on them.
@@ -70,12 +78,12 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 import re
 import sys
 from time import perf_counter
-from typing import Final
+from typing import Final, TypeAlias
 
 from kilin._citation_matching import matching_passages
 from kilin._evidence_provenance import (
@@ -92,12 +100,14 @@ from kilin.tools._shared.planning import pack
 
 __all__ = [
     "NOTHING",
+    "PartPrompt",
     "clean_notes",
     "notes_prompt",
     "page_citations",
     "place_notes",
     "plan_parts",
     "quote_citations",
+    "source_coordinates",
     "take_notes",
 ]
 
@@ -105,6 +115,11 @@ _WORDS: Final = MESSAGES.citations
 _TEXTS: Final = MESSAGES.incomplete_answers
 
 NOTHING: Final[str] = "NOTHING"
+# The task, the name of the document, the number of the part, how many parts
+# there are, and the numbered passages; gives the system and the user prompt.
+PartPrompt: TypeAlias = Callable[
+    [str, str, int, int, Sequence[tuple[int, str]]], tuple[str, str]
+]
 # A citation group such as [3], [3, 5], or [3-5].
 _CITATION_GROUP: Final[re.Pattern[str]] = re.compile(
     r"\[\s*(\d[^\[\]\r\n]*)\]"
@@ -451,6 +466,34 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def source_coordinates(
+    numbers: Iterable[int], passages: Sequence[Chunk]
+) -> str:
+    """Tell where cited passages stand, for the end of a note.
+
+    Parameters
+    ----------
+    numbers: Iterable[int]
+        Numbers of the cited passages.
+    passages: Sequence[Chunk]
+        All passages in citation order.
+
+    Returns
+    -------
+    str
+        For example " (source coordinates: citation 3: paper.pdf | Page 2 |
+        Lines 1-30)"; empty if no place is known.
+
+    """
+
+    labels = [
+        f"citation {number}: {_source_location(passages[number - 1])}"
+        for number in sorted(numbers)
+        if _has_structural_location(passages[number - 1])
+    ]
+    return f" (source coordinates: {'; '.join(labels)})" if labels else ""
+
+
 def _found_nothing(reply: str) -> bool:
     """Recognize the sentinel, also as one of the bullets asked for.
 
@@ -462,11 +505,12 @@ def _found_nothing(reply: str) -> bool:
     Returns
     -------
     bool
-        True for ``NOTHING`` alone, with or without a leading bullet.
+        True for ``NOTHING`` alone. A leading bullet, small letters and a
+        full stop do not matter: "- Nothing." has the same meaning.
 
     """
 
-    return reply.strip().lstrip("-*• ").strip() == NOTHING
+    return reply.strip().strip("-*•. ").upper() == NOTHING
 
 
 def _read_part(
@@ -477,6 +521,8 @@ def _read_part(
     passages: Sequence[tuple[int, str]],
     pages: Mapping[int, int | None],
     context: ToolContext,
+    prompts: PartPrompt,
+    empty: Callable[[str], bool],
     halvings: int = _MAX_HALVINGS,
 ) -> tuple[list[str], list[str], int]:
     """Take checked notes on one part, in halves if the reply is no use.
@@ -503,6 +549,10 @@ def _read_part(
         Physical PDF page of the document's passages, where known.
     context: ToolContext
         KíLín's services.
+    prompts: PartPrompt
+        Writes the prompts of a part.
+    empty: Callable[[str], bool]
+        Tells whether a reply means ``NOTHING`` in other words.
     halvings: int, optional
         How many more times these passages may be halved.
 
@@ -520,7 +570,7 @@ def _read_part(
 
     """
 
-    system, prompt = notes_prompt(task, name, number, count, passages)
+    system, prompt = prompts(task, name, number, count, passages)
     try:
         # Notes list what the passages state. The project and intent
         # instructions shape the text written from them, not the notes.
@@ -548,7 +598,7 @@ def _read_part(
             reply, {passage: pages.get(passage) for passage in numbers}
         )
         lines = clean_notes(notes, numbers)
-        if not lines and not _found_nothing(reply):
+        if not lines and not (_found_nothing(reply) or empty(reply)):
             raise IncompleteModelResponse(
                 _TEXTS.NO_NOTES,
                 reason="invalid_output", raw_text=reply,
@@ -563,7 +613,8 @@ def _read_part(
     middle = len(passages) // 2
     first, second = (
         _read_part(
-            task, name, number, count, half, pages, context, halvings - 1,
+            task, name, number, count, half, pages, context, prompts, empty,
+            halvings - 1,
         )
         for half in (passages[:middle], passages[middle:])
     )
@@ -584,6 +635,9 @@ def take_notes(
     failures: list[dict[str, object]] | None = None,
     paths: Sequence[Path] | None = None,
     passages: Sequence[Chunk] | None = None,
+    prompts: PartPrompt = notes_prompt,
+    empty: Callable[[str], bool] = lambda reply: False,
+    placed: bool = True,
 ) -> list[tuple[int, list[str]]]:
     """Take checked notes on each part of a document with the model.
 
@@ -617,6 +671,17 @@ def take_notes(
         Original passages in citation order. Their structural coordinates
         are supplied to reading and synthesis when known. Notes that cite a
         PDF page are credited to the passages on it.
+    prompts: PartPrompt, optional
+        Writes the prompts of a part, for notes in another form. Defaults to
+        ``notes_prompt``.
+    empty: Callable[[str], bool], optional
+        Tells whether a reply without a usable note says in other words than
+        ``NOTHING`` that the part has nothing to note. Such a part counts as
+        read. Defaults to never.
+    placed: bool, optional
+        True to correct the passage of a note (``place_notes``) and to end it
+        with the ``source_coordinates``. False for a caller that does both
+        itself. Defaults to ``True``.
 
     Returns
     -------
@@ -670,6 +735,8 @@ def take_notes(
                  for index in part],
                 pages,
                 context,
+                prompts,
+                empty,
             )
         except IncompleteModelResponse as error:
             if failures is None:
@@ -696,27 +763,19 @@ def take_notes(
                 _TEXTS.READING_FAILED.format(number=number, error=error),
                 reason="model_error",
             ) from error
-        lines, moved = place_notes(
-            lines, {index + 1: texts[index] for index in part}
-        )
-        if passages is not None:
+        moved = 0
+        if placed:
+            lines, moved = place_notes(
+                lines, {index + 1: texts[index] for index in part}
+            )
+        if placed and passages is not None:
             # Attach locations to checked notes deterministically. Keep
             # model-generated facts and their original citation IDs intact.
-            located = []
-            for line in lines:
-                cited = inspect_citations(line, len(passages)).valid
-                labels = []
-                for n in sorted(cited):
-                    chunk = passages[n - 1]
-                    if _has_structural_location(chunk):
-                        labels.append(
-                            f"citation {n}: {_source_location(chunk)}"
-                        )
-                located.append(
-                    f"{line} (source coordinates: {'; '.join(labels)})"
-                    if labels else line
-                )
-            lines = located
+            lines = [
+                line + source_coordinates(
+                    inspect_citations(line, len(passages)).valid, passages)
+                for line in lines
+            ]
         notes.append((number, lines))
         data: dict[str, object] = {
             "part": number,

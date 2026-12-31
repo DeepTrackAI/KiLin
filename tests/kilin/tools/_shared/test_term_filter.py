@@ -4,9 +4,13 @@
 # pylint: disable=C0116:missing-function-docstring
 # pylint: disable=C0103:invalid-name
 
+import json
+from types import SimpleNamespace
 import unittest
 
-from kilin.tools._shared.term_filter import content_terms, matched_terms
+from kilin.tools._shared.term_filter import (
+    content_terms, matched_terms, term_hits,
+)
 from tests.kilin.tools._shared._support import chunk
 
 
@@ -22,6 +26,33 @@ class TestTermFilter(unittest.TestCase):
             ("exposure time", "table 2"),
         )
         self.assertEqual(matched_terms(("ramp",), ()), ())
+
+    def test_small_words_are_no_search_terms(self) -> None:
+        """"Do they differ?" is not about passages with the word "they"."""
+
+        passages = (chunk("a", "They sell bells to the US, as we all do."),
+                    chunk("b", "The two bells ring at noon, IT says."))
+        for question, named, expected in (
+            ("Do they differ?", ["they"], ()),
+            ("Which of them is louder?", ["them"], ()),
+            ("How do these two differ?", ["these two", "How"], ()),
+            ("Who is right, the first study or the other one?",
+             ["the other one", "Who"], ()),
+            # One small word does not spoil the others.
+            ("How loud are they, the bells?", ["they", "bells"], ("bells",)),
+            ("What do we know about the two bells?", ["the two bells"],
+             ("the two bells",)),
+            # In capital letters, it is a name.
+            ("What is sold in the US?", ["US"], ("US",)),
+            ("What does IT say about them?", ["IT", "them"], ("IT",)),
+        ):
+            with self.subTest(question=question, named=named):
+                context = SimpleNamespace(
+                    ask_router=lambda *_, named=named: json.dumps(
+                        {"terms": named}))
+                terms, hits = term_hits(question, context, passages)
+                self.assertEqual(terms, expected)
+                self.assertEqual(bool(hits), bool(expected))
 
     def test_phrases_for_linked_files_are_not_content(self) -> None:
         for term, content in (

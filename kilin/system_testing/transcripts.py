@@ -22,6 +22,7 @@ Key Features
   the reference nor the replay is modified. Deleted chats are included.
 - An answer that was regenerated is shown with all its earlier versions. Each
   one says which turn it replaces and which one replaced it.
+- The list of turns at the top links to each turn, and each turn links back.
 - The reports next to the workspaces add both KíLín versions, how the replay
   ended and the review findings at the question that they concern.
 - Reviewers' comments are shown at the original question and answer, and
@@ -109,6 +110,7 @@ __all__ = [
 
 _INDEX = "README.md"
 _COMMENTS = "COMMENTS.md"
+_TURNS = "Turns"  # heading of the list to which each turn links back
 _COMMAND: Final[str] = "python -m kilin.system_testing.transcripts"
 # recipe_support.ask_report(recorder, label, question, ...)
 _HELPERS: Final[Mapping[str, int]] = {"ask_report": 1}
@@ -1949,7 +1951,8 @@ def _compare_turn(reference: dict, replay: dict | None, title: str,
         lines += [f"| **{label}** | {one} | {two} |"
                   for label, one, two in detail_rows]
         lines += ["", "</details>"]
-    return lines + [""], status, differing
+    lines += ["", f"[↑ Back to the list of turns](#{_anchor(_TURNS)})", ""]
+    return lines, status, differing
 
 
 def _workspace_links(original: Path, replay: Path | None, output: Path, *,
@@ -2123,7 +2126,8 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                 note += " · replaced"
             if findings:
                 note += " · 🔎 review"
-            overview.append(f"| {title(uuid)} | {note} | "
+            link = f"[{title(uuid)}](#{_anchor(title(uuid))})"
+            overview.append(f"| {link} | {note} | "
                             f"{_cell(_shorten(turn['question']))} |")
     extra = [turn for turn in replayed
              if turn["conversation_turn_uuid"] not in matched]
@@ -2184,7 +2188,8 @@ def _transcript(original: Path, recipe: Path | None, replay: Path | None,
                   "turn's status.", ""]
     lines += ["## Experiment-level user comments", "", overall, ""]
     if overview:
-        lines += ["| Turn | Status | Question |", "| --- | --- | --- |",
+        lines += [f"## {_TURNS}", "",
+                  "| Turn | Status | Question |", "| --- | --- | --- |",
                   *overview, ""]
     else:
         lines += ["*No saved conversations.*", ""]
