@@ -35,7 +35,7 @@ The final answer follows the
 [instructions of the project](../../../docs/tool_packages.md#behavioral-instructions-for-tools);
 the notes and the choice of the document do not.
 
-A part whose notes reach the output limit is read again
+A part whose notes reach the output limit or repeat themselves is read again
 [in halves](../../../docs/tool_packages.md#reading-a-document-part-again-in-halves).
 A part that still fails is left out; it does not count as a part without
 relevant content. The other parts go on, the model is told that parts are

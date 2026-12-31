@@ -372,6 +372,12 @@ These calls do not change the conversation or the settings of the chat, and
 their replies are not turns of it. The model has to support the switch for
 thinking; if it does not, a policy cannot make it obey.
 
+A reply that keeps repeating itself is
+[stopped](model_management.md#repetition-detection), whichever of the first two
+services asks for it. A tool declares `repetitive_replies` if the replies to its
+own requests (`ask_model`) repeat themselves rightly; of the shipped tools only
+`batch_classify` does.
+
 Every sampled call of a turn gets its
 [seed](model_management.md#seeds-of-projects-and-turns) from the chat session,
 whichever service makes it. `ToolContext.rng` starts from the same turn's seed
@@ -480,19 +486,21 @@ them. `project_summary` has notes of its own.
 ### Reading a document part again in halves
 
 Reading notes grow with the text they cover, so a dense part can reach the
-output limit where its halves do not. A part of at least two passages is
-therefore read again as two halves when its reply ends at the limit. A half
-that reaches the limit is halved once more, so a part adds at most six calls.
-They are new requests on fewer passages, with the same citation numbers, and
-not a repeat of the request that failed. The truncated reply is neither parsed
-nor reused.
+output limit where its halves do not. A model that is
+[stopped because it repeats itself](model_management.md#repetition-detection)
+has often stayed with one passage and left out the others. In both cases, a part
+of at least two passages is read again as two halves, and a half with the same
+problem is halved once more, so a part adds at most six calls. They are new
+requests on fewer passages, with the same citation numbers, and not a repeat of
+the request that failed. The reply that was cut off is neither parsed nor
+reused.
 
 A part counts as read only when all its pieces are. If one fails, the whole
 part is [incomplete](#partial-tool-completion), and the notes of its other
-pieces are discarded. Unparseable notes, unfinished thinking, a repetition stop or a
-backend error are not read again. These calls come on top of the plan's
-reading parts and time estimate, and outside `max_model_calls`, which limits
-the planned parts. `tool.part.halved` records each halving, and the
+pieces are discarded. Unparseable notes, unfinished thinking or a backend error
+are not read again. These calls come on top of the plan's reading parts and time
+estimate, and outside `max_model_calls`, which limits the planned parts.
+`tool.part.halved` records each halving with its reason, and the
 `tool.part.notes` event of such a part gives its number of `pieces`.
 
 ### PDF pages cited in reading notes

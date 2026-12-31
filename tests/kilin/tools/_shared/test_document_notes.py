@@ -560,7 +560,8 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
         self.parts = [range(0, 19), range(19, 38)]
         self.read: list[tuple[int, int]] = []
 
-    def _context(self, fits, reply=None) -> SimpleNamespace:
+    def _context(self, fits, reply=None,
+                 reason="token_limit") -> SimpleNamespace:
         """Fake a model whose notes fit only some ranges of passages.
 
         Parameters
@@ -569,6 +570,9 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
             Whether the notes on passages first-last stay in the limit.
         reply: Callable[[int, int], str] | None, optional
             Notes on a range that fits; one note per passage by default.
+        reason: str, optional
+            Why the notes on another range are no use. Defaults to
+            ``"token_limit"``.
 
         Returns
         -------
@@ -593,8 +597,8 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
             if fits(*span):
                 return (reply or notes)(*span)
             raise IncompleteModelResponse(
-                "The model reached its output-token limit before "
-                "finishing.", reason="token_limit", finish_reason="length",
+                "The reply cannot be used.", reason=reason,
+                finish_reason={"token_limit": "length"}.get(reason, reason),
                 raw_text="- Truncated fact [20]",
             )
 
@@ -654,6 +658,41 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
             [call.args[0] for call in context.progress.call_args_list],
         )
 
+    def test_part_with_repeated_notes_is_read_again_in_halves(self) -> None:
+        """Lose no passage when the model repeats a note until it is stopped.
+
+        The notes before the repetition are often about one passage of many,
+        so they do not stand for the part.
+
+        """
+
+        self.parts = [range(19, 38)]
+        context = self._context(lambda first, last: last - first < 18,
+                                reason="repetition")
+        failures: list[dict[str, object]] = []
+        notes = self._take(context, failures)
+        self.assertEqual(self.read, [(20, 38), (20, 28), (29, 38)])
+        self.assertEqual(failures, [])
+        self.assertEqual(notes, [
+            (1, [f"- Fact {n} [{n}]" for n in range(20, 39)])])
+        self.assertEqual(
+            self._events(context, "tool.part.halved"),
+            [{"part": 1, "passages": [20, 38], "reason": "repetition",
+              "finish_reason": "repetition"}],
+        )
+        self.assertIn(
+            "The model repeated itself; reading it again in halves: "
+            "patil25deep.pdf",
+            [call.args[0] for call in context.progress.call_args_list],
+        )
+        # No piece is small enough: the part is incomplete, and says why.
+        self.read.clear()
+        context = self._context(lambda first, last: False,
+                                reason="repetition")
+        self.assertEqual(self._take(context, failures), [])
+        self.assertEqual(self.read, [(20, 38), (20, 28), (20, 23)])
+        self.assertEqual(failures[0]["reason"], "repetition")
+
     def test_halves_are_halved_once_more_but_no_further(self) -> None:
         """Spend at most six more calls on a part."""
 
@@ -705,12 +744,13 @@ class TestPartsAtTheOutputLimit(unittest.TestCase):
             self._take(context)
         self.assertEqual(failure.exception.reason, "token_limit")
 
-    def test_only_the_output_limit_is_read_again(self) -> None:
-        """Leave other failures, and single passages, as they were."""
+    def test_other_failures_are_not_read_again(self) -> None:
+        """Leave them, and single passages, as they were."""
 
         for reason, part in (
-            ("repetition", range(19, 38)), ("empty_answer", range(19, 38)),
-            ("unfinished_thinking", range(19, 38)), ("token_limit", [19]),
+            ("empty_answer", range(19, 38)),
+            ("unfinished_thinking", range(19, 38)),
+            ("token_limit", [19]), ("repetition", [19]),
         ):
             with self.subTest(reason=reason, passages=len(part)):
                 context = self._context(lambda first, last: False)

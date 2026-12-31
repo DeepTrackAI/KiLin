@@ -872,8 +872,10 @@ Both sections can appear together if thinking finished but the answer was
 truncated. Partial answer text is shown literally, without interpreting
 unverified citations or incomplete Markdown. Internal parser output remains
 in the trace rather than being presented as a draft answer. The answer
-remains the validated result or an explicit failure notice; neither
-history, citations, answer copying nor memory consumes the rejected text.
+remains the validated result, the text
+[before a repetition](#repetition-terminated-generation) or an explicit failure
+notice; neither history, citations, answer copying nor memory consumes the
+rejected text.
 A manual Stop discards the turn, which is not saved yet.
 Planning estimates and tool `model_calls` fields describe logical requests;
 recovery can add one actual inference to each eligible request.
@@ -882,8 +884,8 @@ recovery can add one actual inference to each eligible request.
 
 Tools that read whole documents write notes, whose rules are in
 [Shared reading notes](tool_packages.md#shared-reading-notes): a part whose
-reply is cut off is read again in halves, and numbers that cite a page or the
-passage next to the right one are corrected.
+reply is cut off or repeats itself is read again in halves, and numbers that
+cite a page or the passage next to the right one are corrected.
 
 ### Independent work and partial results
 
@@ -950,9 +952,11 @@ thinking calls terminated by the output limit.
 
 *Figure: What happens to the citations of an answer before it is saved.*
 
-1. A reply that is cut off, still thinking or repeating itself is replaced by a
-   notice, and the turn keeps no evidence; see
+1. A reply that is cut off or still thinking is replaced by a notice, and the
+   turn keeps no evidence; see
    [Model-output completion](#model-output-completion-and-bounded-recovery).
+   One that repeats itself
+   [ends before the repetition](#repetition-terminated-generation).
 2. Citations written as words become numbers.
 3. In a direct answer, a citation behind something that the user has settled is
    removed if its passage does not say it; see
@@ -1271,25 +1275,38 @@ backend termination or token-callback behavior.
 
 ## Repetition-terminated generation
 
-Direct answers and thinking are stopped when they keep repeating themselves.
-Calls that a tool makes are monitored only while thinking, unless a setting
-turns answer detection on; see
+An answer, thinking, or the reply to a request of a tool is stopped when it
+keeps repeating itself; see
 [Repetition detection](model_management.md#repetition-detection).
 
 A repetition termination is an [incomplete generation](#model-output-completion-and-bounded-recovery)
-with the reason and finish reason `repetition`. It never constitutes a successful
-answer or a tool finding. The saved turn preserves rejected thinking and
-partial answer text separately from the notice, and the notice names the
-section that shows it: **Partial answer from incomplete generation** or
-**Thinking from incomplete generation**. As for every incomplete answer, the
-turn keeps no evidence, so citation numbers in the draft have no source list.
+with the reason and finish reason `repetition`. What the user gets of a direct
+answer, or of the one that a tool lets the model write (`context.write`),
+depends on what stands before the repetition:
 
-An incomplete answer is not used as history. Repetition does not trigger the
-[second attempt](#one-recovery-attempt-for-internal-thinking) of a tool's call,
+- **Some text:** `before_repetition()` ends the answer behind the last sentence
+  or line that says something new: at least four of its letters are in no passage
+  of 30 characters that stands further up as well. Numbers are not compared,
+  because a list goes on counting although its text returns. A heading by itself
+  and a sentence without an end do not count. The answer keeps its evidence and
+  citations and ends with a notice that it may be incomplete. Its `completion`
+  has `status="partial"`, so later questions can build on it. All of the text is
+  under **Partial answer from incomplete generation**.
+- **Nothing, or the thinking repeats itself:** a notice stands in place of the
+  answer and names the section that shows the text: **Partial answer from
+  incomplete generation** or **Thinking from incomplete generation**. As for
+  every incomplete answer, the turn keeps no evidence, so citation numbers in the
+  draft have no source list, and it is not used as history. The notice suggests
+  what the user can change: ask for less at once, choose a higher effort level
+  or, when the thinking repeated itself, turn thinking off.
+
+A tool's own request (`context.ask_model`) that is stopped gives no finding.
+Repetition does not trigger the
+[second attempt](#one-recovery-attempt-for-internal-thinking) of such a call,
 which is only for the output limit: at temperature 0, the same request would
-repeat itself again. The notice suggests what the user can change instead: ask for less at
-once, choose a higher effort level or, when the thinking repeated itself, turn
-thinking off.
+repeat itself again. Reading notes are asked for again
+[in halves](tool_packages.md#reading-a-document-part-again-in-halves), which
+are other requests.
 
 ## Related
 

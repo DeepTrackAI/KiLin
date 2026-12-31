@@ -486,6 +486,10 @@ class TestReplay(ReplayFixture):
                          "repetition")
         self.assertEqual(turn.parameters["incomplete_thinking"],
                          "Repeated draft")
+        chat.reply.return_value = "It is blue. " + "Nobody knows why. " * 9
+        partial = self.fixture._ask("Repeated")
+        self.assertEqual(partial.parameters["completion"]["status"],
+                         "partial")
         chat.last_finish_reason = None
         chat.reply.return_value = "Completed later"
         self.fixture._ask("Follow-up")
@@ -493,7 +497,7 @@ class TestReplay(ReplayFixture):
         self.engine.close()
         self.engine.resume_project(str(self.experiment.workspace), identity)
         self.assertEqual(rag.history_messages(self.engine.session.turns,
-                                              [1, 2]), [
+                                              [1, 2, 3])[2:], [
             {"role": "user", "content": "Follow-up"},
             {"role": "assistant", "content": "Completed later"},
         ])
@@ -501,11 +505,12 @@ class TestReplay(ReplayFixture):
         report = self.experiment.validate()
         self.assertTrue(report.valid, report.issues)
         asks = [op for op in report.operations if op.kind == "ask"]
-        self.assertEqual([op.status for op in asks], ["completed"] * 2)
-        self.assertEqual(len(asks[0].matching("generation.incomplete")), 1)
+        self.assertEqual([op.status for op in asks], ["completed"] * 3)
+        for op in asks[:2]:
+            self.assertEqual(len(op.matching("generation.incomplete")), 1)
         with self._model():
             result = self.experiment.replay()
-        self.assertEqual(len(result.turn_uuids), 2)
+        self.assertEqual(len(result.turn_uuids), 3)
         comparison = self.experiment.compare(result.workspace)
         self.assertTrue(comparison.complete, comparison.data["alignment"])
         question = next(row["question"] for row in

@@ -773,13 +773,14 @@ the detector. The default depends on the kind of call:
 
 | Call | Thinking | Answer |
 | --- | --- | --- |
-| Direct answer: `ChatSession.reply`, `LLM.generate` | On | On |
-| Side call of a conversation, such as a tool's own request: `ChatSession.generate` | On | Off |
+| Answer or request of a tool: `ChatSession.reply`, `ChatSession.generate`, `LLM.generate` | On | On |
 | Independent internal call, such as the router: `inherit_sampling=False` | Off | Off |
 
-A tool checks its own replies, and it may ask for repetitive ones, such as
-notes or table rows. An explicit value, true or false, applies to direct
-answers and tool calls alike.
+An explicit value, true or false, applies to direct answers and tool calls
+alike. A tool whose replies repeat themselves rightly, such as one label for
+each of forty places in `batch_classify`, declares
+[`repetitive_replies`](PLUGIN_API.md#descriptor-and-settings). Answer detection
+is then off for its own requests, whatever the setting says.
 
 The shared `LLM.repetition_policy` checks a 512-token rolling window within
 each phase every 64 tokens. It computes the fraction of window tokens covered
@@ -823,7 +824,8 @@ phase, policy, window counts, density and availability. The distinct
 retains `last_result` but raises `IncompleteModelResponse` without committing
 its text to history. Direct `LLM.generate` returns the structured incomplete
 result. Model resources and configured settings remain unchanged. No retry,
-parameter adjustment, or extra model inference is triggered.
+parameter adjustment, or extra model inference is triggered. A chat shows
+[what stands before the repetition](answering_pipeline.md#repetition-terminated-generation).
 
 ## Related
 

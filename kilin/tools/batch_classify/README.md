@@ -28,6 +28,8 @@ the counts unnoticed.
    their reasons and places. It says what was read, and names the files without
    searchable text.
 
+The replies have the same form for every mention, so the model is not
+[stopped for repeating itself](../../../docs/model_management.md#repetition-detection).
 A batch whose reply is incomplete stays unclassified and is not asked again.
 The other batches go on, and the result is
 [partial](../../../docs/answering_pipeline.md#independent-work-and-partial-results).

@@ -456,8 +456,10 @@ class ToolContext:
         internal MODEL_CALLS policy. Preserves thinking in the returned
         answer and streams the complete reply to the user; a tool using it
         returns ``streamed=True``. Completion is validated before the reply
-        can become a successful tool result. ``None`` inherits the user
-        limit; a smaller cap applies only without thinking.
+        can become a successful tool result. A reply that repeats itself
+        ends before the repetition, with a notice, and KíLín marks the
+        result as partial. ``None`` inherits the user limit; a smaller cap
+        applies only without thinking.
     model_id: str
         The answering model's ID, for plans and summaries.
     progress: Callable[..., None]
@@ -774,6 +776,11 @@ class Tool:
         of the router model and the answering model is asked whether an
         ordinary answer fits the message better. Wording rules of the
         project type need no second opinion.
+    repetitive_replies: bool
+        True for a tool that asks the model for replies which repeat
+        themselves rightly, such as a label for each of many items. Its own
+        requests (``ToolContext.ask_model``) are then not stopped when the
+        reply looks like that of a model that is caught in a loop.
     routing: Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
         Optional ``routing(settings, project_root, others)``: cues and a
         router description from the project's own files, added to the
@@ -809,6 +816,7 @@ class Tool:
     follows_up: bool = False
     follows_up_when: Callable[[str], bool] | None = None
     second_opinion: bool = False
+    repetitive_replies: bool = False
     routing: (
         Callable[[object, Path, tuple[object, ...]], ToolRouting | None]
         | None

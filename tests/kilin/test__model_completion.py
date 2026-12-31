@@ -15,6 +15,7 @@ import unittest
 
 from kilin._model_completion import (
     IncompleteModelResponse,
+    before_repetition,
     extract_thinking,
     require_complete_reply,
     strip_thinking,
@@ -121,6 +122,108 @@ class TestModelCompletion(unittest.TestCase):
                 self.assertIn(where, str(error))
                 self.assertEqual("thinking" in str(error),
                                  where == "thinking")
+
+
+class TestTextBeforeRepetition(unittest.TestCase):
+    """Keep what a model has written before it was caught in a loop."""
+
+    def _keeps(self, start: str, loop: str, kept: str) -> None:
+        """Repeat a text until the reply is cut off in the middle of it."""
+
+        reply = start + loop * 40
+        for cut in (1, len(loop) // 2, len(loop) - 1):
+            with self.subTest(kept=kept, cut=cut):
+                self.assertEqual(before_repetition(reply[:-cut]), kept)
+
+    def test_what_is_said_again_goes(self) -> None:
+        """Keep the first time, up to a whole sentence or line."""
+
+        lamp = "The lamp was lit for the first time on 3 May 1871 [2]."
+        for start, loop, kept in (
+            (f"{lamp} ", "The keeper wound the clockwork every night. ",
+             f"{lamp} The keeper wound the clockwork every night."),
+            # Paragraphs in a circle, and a citation behind the full stop.
+            (f"{lamp}\n\n",
+             "Nobody says who paid for the oil. [4, 7]\n\n"
+             "The logbook has no entry for that week.\n\n",
+             f"{lamp}\n\nNobody says who paid for the oil. [4, 7]\n\n"
+             "The logbook has no entry for that week."),
+            (f"{lamp}\n\n", "**No other passage gives a year.** [3] ",
+             f"{lamp}\n\n**No other passage gives a year.** [3]"),
+            # A new statement can have the words of others.
+            ("The lamp was lit by the keeper. The bell was cast in Lund. ",
+             "The lamp was cast by the keeper in Lund. ",
+             "The lamp was lit by the keeper. The bell was cast in Lund. "
+             "The lamp was cast by the keeper in Lund."),
+            ("| Year | Ships |\n|---|---|\n| 1903 | 212 |\n",
+             "| not recorded in the logbook | not recorded |\n",
+             "| Year | Ships |\n|---|---|\n| 1903 | 212 |\n"
+             "| not recorded in the logbook | not recorded |"),
+            (f"{lamp}\n\n", "Ingen vet vem som betalade för oljan.\n\n",
+             f"{lamp}\n\nIngen vet vem som betalade för oljan."),
+        ):
+            self._keeps(start, loop, kept)
+
+    def test_another_number_says_nothing_new(self) -> None:
+        """A list or a heading goes on counting although the text returns."""
+
+        body = ("The fog bell rang for three hours, and later a horn with "
+                "compressed air took its place [7].")
+        signals = ("The bell", "The horn", "The lantern", "The flag")
+        for first, others in (
+            ("- Lamp 1 was out [1].\n",
+             [f"- Lamp {n} was out [{n}].\n" for n in range(2, 90)]),
+            # The name of a section says nothing without its text.
+            (f"## 1. The signal\n\n{body}\n\n",
+             [f"## {n}. {signals[n % 4]}\n\n{body}\n\n"
+              for n in range(2, 30)]),
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(before_repetition(first + "".join(others)),
+                                 first.strip())
+
+    def test_loop_within_a_sentence_goes_with_the_sentence(self) -> None:
+        """The sentence has no end that could be shown."""
+
+        self._keeps("The lens came from Paris [2]. In towns.csv stand ",
+                    "Lund, Malmö, Ystad, ", "The lens came from Paris [2].")
+
+    def test_block_of_code_is_closed(self) -> None:
+        """Otherwise, all that follows the text would look like code."""
+
+        start = "This is the function:\n\n```python\ndef flash(times):\n"
+        loop = "    assert len(times) > 1, 'one flash is no signal'\n"
+        self._keeps(start, loop, f"{start}{loop}```")
+        self._keeps(f"{start}{loop}```\n\n", "It counts the flashes. ",
+                    f"{start}{loop}```\n\nIt counts the flashes.")
+
+    def test_thoughts_stay_if_they_are_complete(self) -> None:
+        """Only the answer is looked at."""
+
+        loop = "No other passage gives the year of the lamp. "
+        self._keeps("<think>The year.</think>\n\n", loop,
+                    f"<think>The year.</think>\n\n{loop.strip()}")
+        self._keeps("The year.</think>", loop,
+                    f"The year.</think>{loop.strip()}")
+        self.assertEqual(before_repetition("<think>" + loop * 40), "")
+
+    def test_long_loop_of_marks_is_searched_in_time(self) -> None:
+        """Do not look through the rest of the loop at each of its marks."""
+
+        for loop in ("....", ".-", "3.[1, "):
+            with self.subTest(loop=loop):
+                self.assertEqual(
+                    before_repetition("The lamp was lit. " + loop * 9000),
+                    "The lamp was lit.")
+
+    def test_nothing_is_left(self) -> None:
+        """A loop from the first word on is no answer."""
+
+        for reply in ("lighthouse " * 300, "31 and " * 300, "", "The lamp",
+                      ("31 and " * 6 + "31. ") * 50, "<think>a</think>",
+                      "<think>The year.</think>" + "31 and " * 300):
+            with self.subTest(reply=reply[:30]):
+                self.assertEqual(before_repetition(reply), "")
 
 
 class TestThinking(unittest.TestCase):

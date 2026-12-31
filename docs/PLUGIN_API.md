@@ -153,6 +153,7 @@ could appear compatible. The descriptor has the following fields:
 | `follows_up` | Whether the tool always operates on an earlier answer; defaults to false. Automatic routing excludes its intents when no eligible earlier turn exists in the active conversation. |
 | `follows_up_when(question)` | Optional predicate for conditional follow-up behavior. Without `follows_up=True`, the tool remains available for first questions. |
 | `second_opinion` | Whether a model is asked, when the router chose the tool, if [an ordinary answer fits the message better](answering_pipeline.md#a-second-opinion-on-reports); defaults to false. For a tool that lists, counts or quotes and does not answer a question. |
+| `repetitive_replies` | Whether the model's replies to the tool's own requests can repeat themselves rightly, such as a label for each of many items; defaults to false. They are then not [stopped for it](model_management.md#repetition-detection). |
 | `routing(settings, project_root, others)` | Optional project-specific `ToolRouting` or `None`; `others` contains settings of other intents using the tool. |
 | `source_policies(settings)` | Optional pure tuple of `SourcePolicy` declarations; identifiers are validated at configuration boundaries. |
 | `workspace_resources(settings)` | Optional tuple of `WorkspaceResource` declarations for new workspaces. |

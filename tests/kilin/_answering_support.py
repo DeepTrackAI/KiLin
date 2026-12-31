@@ -147,6 +147,7 @@ class _FakeChat:
         thinking=None,
         temperature=None,
         inherit_sampling=True,
+        sampling=None,
         token_callback=None,
         language_context=(),
     ):
@@ -164,6 +165,7 @@ class _FakeChat:
                 "token_callback": token_callback,
                 "language_context": language_context,
                 "inherit_sampling": inherit_sampling,
+                "sampling": sampling,
             }
         )
         if self.reply_error is not None:

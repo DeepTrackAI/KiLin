@@ -945,7 +945,10 @@ def check_generation_defaults(data: dict, output: dict, preview: dict, *,
     reason = output.get("finish_reason")
     if reason in ("length", "repetition"):
         expected = "token_limit" if reason == "length" else "repetition"
-        if (completion.get("status") != "incomplete" or
+        # What stands before a repetition is shown as a partial answer.
+        allowed = (("incomplete",) if reason == "length"
+                   else ("incomplete", "partial"))
+        if (completion.get("status") not in allowed or
                 completion.get("reason") != expected):
             raise RuntimeError("Native interruption was not kept incomplete.")
     if type(output.get("thinking_observed")) is not bool:

@@ -102,6 +102,7 @@ class TestToolRegistration(unittest.TestCase):
                 "batch_classify", "find_passages", "project_inventory",
                 "scan_and_list", "show_source", "suggest_reference",
             }),
+            ("repetitive_replies", {"batch_classify"}),
         ):
             with self.subTest(field=field):
                 self.assertEqual(owners, {

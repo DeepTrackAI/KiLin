@@ -16,6 +16,10 @@ Key Features
 
     Reject budget exhaustion, unfinished thinking and missing final text.
 
+- **Text before a repetition**
+
+    Cut a reply at the place from which it says nothing new.
+
 - **No extra inference**
 
     Validate the reply as it is, without retries or additional model calls.
@@ -39,6 +43,10 @@ Module Structure
 
     Check completion before a tool consumes or publishes generated text.
 
+- ``before_repetition``
+
+    The part of a stopped reply that can still be shown as an answer.
+
 Examples
 --------
 >>> from kilin._model_completion import require_complete_reply
@@ -57,6 +65,7 @@ from kilin.languages import MESSAGES
 __all__ = [
     "GenerationCancelled",
     "IncompleteModelResponse",
+    "before_repetition",
     "extract_thinking",
     "require_complete_reply",
     "strip_thinking",
@@ -64,6 +73,17 @@ __all__ = [
 ]
 
 _TEXTS: Final = MESSAGES.incomplete_answers
+
+# A sentence or line is new if it has this many letters that are in no earlier
+# passage of so many characters: about one new word.
+_NEW_LETTERS: Final[int] = 4
+_PASSAGE_CHARACTERS: Final[int] = 30
+# The end of a line, or of a sentence with the citations behind it. The bounds
+# keep the search short in a loop of full stops or open brackets.
+_SENTENCE_END: Final[re.Pattern[str]] = re.compile(
+    r"[.!?][^\s\w\[]{0,5}(?: ?\[\d[^\]\n]{0,80}\])*(?=\s)|\n"
+)
+_CODE_FENCE: Final[re.Pattern[str]] = re.compile(r"^[ \t]*```", re.MULTILINE)
 
 
 class GenerationCancelled(BaseException):
@@ -89,7 +109,8 @@ class IncompleteModelResponse(RuntimeError):
     raw_text: str
         Reply for diagnostics and streaming cleanup, possibly prefixed
         with a reconstructed thinking opener. Never use it as a successful
-        answer or as evidence of a negative result.
+        answer or as evidence of a negative result; only what
+        ``before_repetition`` leaves of it can be shown as an answer.
 
     """
 
@@ -293,3 +314,53 @@ def require_complete_reply(
             _TEXTS.NO_ANSWER,
             reason="empty_answer", finish_reason=finish_reason, raw_text=text,
         )
+
+
+def before_repetition(reply: str) -> str:
+    """Return a reply without the end in which it only repeats itself.
+
+    Parameters
+    ----------
+    reply: str
+        Text of a reply that was stopped because the model repeated itself,
+        possibly with its thinking in front.
+
+    Returns
+    -------
+    str
+        The thinking, and the text up to the last sentence or line that says
+        something new. Empty if this leaves no text, or if the model was
+        still thinking.
+
+    Notes
+    -----
+    A sentence that differs from an earlier one only in a number, such as
+    that of a citation or a heading, says nothing new. Neither does a heading
+    by itself, nor the sentence in which the reply was cut off.
+
+    """
+
+    if thinking_is_open(reply):
+        return ""
+    thinking, closing, text = reply.rpartition("</think>")
+    new = [character.isalpha() for character in text]
+    # A list goes on counting although its text returns.
+    comparable = re.sub(r"\d+", "0", text)
+    positions = [match.start() for match in re.finditer(r"\d+|\D", text)]
+    seen = set()
+    for index in range(len(comparable) - _PASSAGE_CHARACTERS + 1):
+        passage = comparable[index:index + _PASSAGE_CHARACTERS]
+        if passage in seen:
+            for position in positions[index:index + _PASSAGE_CHARACTERS]:
+                new[position] = False
+        seen.add(passage)
+    start = end = 0
+    for match in _SENTENCE_END.finditer(text):
+        if (sum(new[start:match.end()]) >= _NEW_LETTERS
+                and not text.startswith("#", text.rfind("\n", 0, start) + 1)):
+            end = match.end()
+        start = match.end()
+    kept = text[:end].rstrip()
+    if len(_CODE_FENCE.findall(kept)) % 2:
+        kept += "\n```"
+    return thinking + closing + kept if kept else ""

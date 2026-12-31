@@ -270,21 +270,18 @@ class TestRepetitionSettings(unittest.TestCase):
                   if c.args[0] == "llm.call.output"][-1]
         self.assertTrue(output["repetition"]["detected"])
 
-    def test_answer_detection_covers_replies_but_not_tool_calls(self):
-        """A tool call is monitored only when a setting turns it on."""
+    def test_answer_detection_covers_replies_and_tool_calls(self):
+        """Only a tool whose replies repeat themselves rightly has none."""
 
         name = "detect_repetition_answer"
-        for instance, saved, reply, tool in (
-            ({}, {}, (True, "class_default"), (False, "side_call_policy")),
-            ({name: True}, {}, (True, "instance"), (True, "instance")),
-            ({name: False}, {}, (False, "instance"), (False, "instance")),
-            ({}, {name: True}, (True, "project_override"),
-             (True, "project_override")),
-            ({}, {name: False}, (False, "project_override"),
-             (False, "project_override")),
+        for instance, saved, expected in (
+            ({}, {}, (True, "class_default")),
+            ({name: True}, {}, (True, "instance")),
+            ({name: False}, {}, (False, "instance")),
+            ({}, {name: True}, (True, "project_override")),
+            ({}, {name: False}, (False, "project_override")),
             # The project's saved value comes after the instance's.
-            ({name: False}, {name: True}, (True, "project_override"),
-             (True, "project_override")),
+            ({name: False}, {name: True}, (True, "project_override")),
         ):
             with (self.subTest(instance=instance, saved=saved),
                   TemporaryDirectory() as directory):
@@ -313,13 +310,16 @@ class TestRepetitionSettings(unittest.TestCase):
                     chat.reply("Question")
                     results = [chat.last_result]
                     # Tools reach the model through side_reply.
-                    side_reply(chat, "System", "Request",
-                               max_new_tokens=None, inherit_settings=True)
-                    results.append(chat.last_result)
+                    for repetitive in (False, True):
+                        side_reply(chat, "System", "Request",
+                                   max_new_tokens=None, inherit_settings=True,
+                                   repetitive=repetitive)
+                        results.append(chat.last_result)
                     side_reply(chat, "System", "Route", max_new_tokens=8)
                     router = chat.last_result
                 for monitor, result, (value, source) in zip(
-                        monitors, results, (reply, tool)):
+                        monitors, results,
+                        (expected, expected, (False, "call"))):
                     self.assertIs(monitor.detect_answer, value)
                     self.assertTrue(monitor.detect_thinking)
                     self.assertIs(dict(result.applied_settings)[name], value)
@@ -327,7 +327,7 @@ class TestRepetitionSettings(unittest.TestCase):
                         result.resolved_settings.to_dict()[name], value)
                     self.assertEqual(dict(result.settings_sources)[name],
                                      source)
-                self.assertIsNone(monitors[2])
+                self.assertIsNone(monitors[3])
                 self.assertFalse(router.resolved_settings.to_dict()[name])
 
     def test_chat_repetition_retains_result_but_not_history(self):

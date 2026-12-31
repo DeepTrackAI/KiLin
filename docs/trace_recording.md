@@ -486,7 +486,8 @@ the outer `gui.question.request` span may then fail while the checkpoint and
 successful core turn remain authoritative. An answer the model could not
 finish (for example, it reached its token limit) is
 different: it emits `generation.incomplete` and, if its checkpoint succeeds,
-saves a turn with an answer explaining that no reliable result was produced
+saves a turn with an answer explaining that no reliable result was produced,
+or with the text [before a repetition](answering_pipeline.md#repetition-terminated-generation),
 and the details under its `completion` parameter. Rejected thinking, when
 present, is retained in the separate `incomplete_thinking` turn parameter;
 rejected final answer text is retained in `incomplete_answer`. Both are
@@ -596,8 +597,8 @@ ordinary answers retain the corresponding `generation_repetition` metadata;
 individual tool-call observations remain in the full execution trace.
 Resolved detection flags are distinct from native sampling penalties. The
 observations refer to the recorded call, not the current model preferences.
-In a tool's own call, where answer detection is off by default, the input
-event gives `side_call_policy` as the origin of that setting.
+If a tool declares `repetitive_replies`, answer detection is off in its own
+requests, and the input event gives `call` as the origin of that setting.
 
 ## Related
 

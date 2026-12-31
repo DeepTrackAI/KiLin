@@ -331,6 +331,7 @@ class _Chat(Protocol):
         thinking: bool | None,
         temperature: float | None,
         inherit_sampling: bool = True,
+        sampling: Mapping[str, object] | None = None,
         token_callback: Callable[[str], None] | None = None,
         language_context: Sequence[str] = (),
     ) -> GenerationResult:
@@ -348,6 +349,8 @@ class _Chat(Protocol):
             Sampling temperature for this call; None inherits.
         inherit_sampling: bool, optional
             Whether to inherit advanced user sampling overrides.
+        sampling: Mapping[str, object] | None, optional
+            Advanced settings for this call only. Defaults to None.
         token_callback: Callable[[str], None] | None, optional
             Optional text callback. Defaults to None.
         language_context: Sequence[str], optional
@@ -573,6 +576,7 @@ def side_reply(
     preserve_thinking: bool = False,
     require_complete: bool = False,
     thinking: bool | None = None,
+    repetitive: bool = False,
 ) -> str:
     """Ask an independent side question without changing the conversation.
 
@@ -613,6 +617,9 @@ def side_reply(
         Temporary thinking override for an inherited tool request.
         ``None`` inherits unchanged. Only valid with ``inherit_settings``
         enabled; router calls cannot enable thinking through this option.
+    repetitive: bool, optional
+        Whether a right reply can repeat itself, such as a label for each of
+        many items. It is then not stopped for that. Defaults to ``False``.
 
     Returns
     -------
@@ -659,6 +666,8 @@ def side_reply(
         elif session_limit is not None:
             token_limit = min(token_limit, session_limit)
 
+    own = ({"sampling": {"detect_repetition_answer": False}} if repetitive
+           else {})
     result = chat.generate(
         [
             {"role": SYSTEM_ROLE, "content": system.strip()},
@@ -670,6 +679,7 @@ def side_reply(
         max_new_tokens=token_limit,
         token_callback=token_callback,
         language_context=language_context,
+        **own,
     )
     reply = result.text
     prompt_opens_thinking = result.prompt_opens_thinking

@@ -372,6 +372,22 @@ class TestRemembering(RememberingFixture):
                 self.assertEqual(uses.get("uncited"), uncited)
                 self.assertEqual(uses["shown"], [_BOAT])
 
+    def test_words_of_the_user_stand_below_an_answer_that_was_stopped(self):
+        """Its text before the repetition is an answer like any other."""
+
+        self._ask(_BOAT)
+        for reply, shown in (
+            ("The boat is in the harbour of Vadstena. " * 9, [_BOAT]),
+            # A notice instead of an answer is about nothing.
+            ("harbour " * 90, None),
+        ):
+            with self.subTest(shown=shown):
+                self.model.return_value = reply
+                self.session.chat_session.last_finish_reason = "repetition"
+                turn = self._ask("Where is the boat?")
+                self.assertEqual(
+                    turn.parameters.get("remembered", {}).get("shown"), shown)
+
     def test_removed_citation_is_not_replaced(self):
         self.evidence = (
             _evidence(1, path="plan.md", text=(

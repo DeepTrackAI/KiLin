@@ -2043,14 +2043,16 @@ class TestRAGRoutingAndTools(unittest.TestCase):
                           "inherit_settings": True,
                           "preserve_thinking": True,
                           "require_complete": True,
-                          "thinking": None})
+                          "thinking": None,
+                          "repetitive": False})
         self.assertEqual(side.call_args_list[1].kwargs,
                          {"max_new_tokens": 5,
                           "language_context": ("Question",),
                           "inherit_settings": True,
                           "preserve_thinking": True,
                           "require_complete": True,
-                          "thinking": None})
+                          "thinking": None,
+                          "repetitive": False})
         self.assertEqual(side.call_args_list[2].kwargs,
                          {"max_new_tokens": 6,
                           "token_callback": tokens,
