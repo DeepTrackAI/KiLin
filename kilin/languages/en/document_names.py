@@ -5,6 +5,7 @@ Key Features
 - Descriptions: "the 2017 paper", "the earlier framework".
 - Names of authors with a noun: "Smith's paper".
 - Names of linked files, such as a supplement.
+- Words for the kind of a document: "the letter", "the two studies".
 
 Module Structure
 ----------------
@@ -24,12 +25,15 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from .number_words import UP_TO_TWENTY
+
 __all__ = [
-    "AFTER_NAME", "AND_OTHERS", "CODE_MARKERS", "CODE_NOUNS", "DESCRIPTION",
-    "DOCUMENT_MARKERS", "DOCUMENT_NOUNS", "DOCUMENT_PHRASE", "DOCUMENT_WORDS",
-    "IGNORED", "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
+    "AFTER_NAME", "AND_OTHERS", "BY_KIND", "CALLED", "CODE_MARKERS",
+    "CODE_NOUNS", "DESCRIPTION", "DOCUMENT_MARKERS", "DOCUMENT_NOUNS",
+    "DOCUMENT_PHRASE", "DOCUMENT_WORDS", "IGNORED",
+    "INDEFINITE", "JOINING", "LINKED_CONTENT_WORDS",
     "LINKED_FILE_WORDS", "MENTIONS_OF", "NAME", "NEWEST", "NOTEBOOK_MARKERS",
-    "NO_NAMES", "OLDEST", "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
+    "NO_NAMES", "OLDEST", "OR", "POSSESSIVE", "TEST_WORDS", "YEAR_AFTER",
 ]
 
 # Nouns that end a description of one document.
@@ -86,6 +90,29 @@ IGNORED: Final[frozenset[str]] = frozenset(
      "other", "whole", "main", "entire", "one", "two", "both", "each",
      "et", "al"}
 )
+
+# What can name a document by its kind: "the letter", "our loan agreement",
+# "the two studies", "both exams". The group ``words`` has what follows.
+BY_KIND: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:(?P<both>both)(?:\s+of)?(?:\s+(?:the|our|my|these|those))?"
+    r"|(?:all|the|our|my|these|those)\s+(?:of\s+)?(?:the\s+)?"
+    rf"(?P<number>{'|'.join(UP_TO_TWENTY)})"
+    r"|the|our|my|your|his|her|their|this|that|these|those)"
+    r"(?=(?P<words>(?:\s+[^\W\d_][\w-]*(?:'s|')?){1,4}))", re.IGNORECASE)
+_NOT_CALLED: Final[str] = (
+    r"(?:about|and|as|at|between|but|by|concerning|containing|during|for|from"
+    r"|in|including|into|involving|lacks?|not|of|on|rather|regarding|related"
+    r"|such|than|that|to|under|which|with|without)\b"
+)
+# What a model calls a file that is no paper: "The excerpts are from meeting
+# notes", "It appears to be a note or log entry", "not a paper but a letter".
+# Each name in the group ``words`` ends with the noun.
+CALLED: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:is|are|be|but|describes?|represents?)\s+(?:rather\s+)?"
+    r"(?:from\s+|parts?\s+of\s+)?(?:(?:an?|the|some)\s+)?"
+    rf"(?P<words>(?!{_NOT_CALLED})[\w'-]+(?:\s+(?!{_NOT_CALLED})[\w'-]+)*)",
+    re.IGNORECASE)
+OR: Final[str] = "or"
 
 # Words in front of a document noun that name nobody: "our paper", "in paper
 # 3". Written as a name, some of them are one: "the He paper".

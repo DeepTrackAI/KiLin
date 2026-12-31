@@ -381,11 +381,13 @@ from kilin.retrievals.source_cards.index import (
     search_source_cards,
 )
 from kilin.retrievals.source_cards import (
+    CARD_STATUS_NOT_APPLICABLE,
     SOURCE_CARD_KINDS,
     SourceCardIndex,
     SourceCardVectorIndex,
 )
 from kilin.retrievals.source_cards.indexing import reconcile_source_cards
+from kilin.retrievals.source_descriptions import NO_PAPER
 from kilin.source_card_policy import read_source_card_policy
 from kilin.source_manifest import (
     SourceLifecycleResult, SourceManifestInspection, SourceManifestSnapshot,
@@ -461,7 +463,7 @@ from kilin.sources._text_cache import (
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
     NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
-    named_files, role_notice,
+    named_files, role_notice, with_documents_by_kind,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -6360,9 +6362,10 @@ class RAGSession:
         _NamedFiles
             One file is read as a whole, several by their best passages. A
             question about a file that is not among the earlier passages is
-            searched like any other one. The mode stays if there is no such
-            file, if none has a role that the intent reads, and for small
-            talk: "Thanks for the summary of A!"
+            searched like any other one, also if it names this file by its
+            kind, beside another one: "Does the letter agree with A?". The
+            mode stays if there is no such file, if none has a role that the
+            intent reads, and for small talk: "Thanks for the summary of A!"
 
         """
 
@@ -6374,10 +6377,12 @@ class RAGSession:
             return _NamedFiles(mode)
         # Only after an answer from documents, "Smith" and "the 2017 paper"
         # mean one, too. A text to edit can have such references itself.
+        cards, documents = {}, ()
+        if reuses:
+            view = self.source_view()
+            cards, documents = self._card_metadata(view=view), view.targets
         found = named_files(
-            question, tuple(self._source_files()),
-            cards=(self._card_metadata(view=self.source_view())
-                   if reuses else None),
+            question, tuple(self._source_files()), cards=cards,
             authors=reuses and not intent.prefer_source_code,
             others=reuses,
         )
@@ -6385,6 +6390,15 @@ class RAGSession:
         there = {item.path for number in reused
                  for item in self.turns[number - 1].evidence}
         if there.issuperset(every):
+            if reuses and not intent.prefer_source_code:
+                # "Does the letter agree with A?", after an answer from A.
+                wanted = with_documents_by_kind(
+                    DocumentResolution("restricted", every), question,
+                    tuple(self._source_files()), cards=cards,
+                    documents=documents)
+                if (wanted.status == "preferred"
+                        or not there.issuperset(wanted.paths)):
+                    mode = RETRIEVAL_MODE_SEARCH
             return _NamedFiles(mode)
         notice = ""
         if intent.target_roles:
@@ -6463,15 +6477,20 @@ class RAGSession:
             resolution = DocumentResolution(
                 "restricted", files, _TEXTS.NAMED) if files else project_wide
         else:
+            cards = self._card_metadata(view=project_view)
             resolution = resolve_documents(
                 request, self._ask_router, known, selected=selected,
                 eligible=(_with_roles(inspection, intent.target_roles)
                           if intent.target_roles else None),
-                cards=self._card_metadata(view=project_view),
+                cards=cards,
                 documents=project_view.targets,
                 authors=not intent.prefer_source_code,
                 route=route_scope and not whole, widen=route_scope,
             )
+            if route_scope and not whole and not intent.prefer_source_code:
+                resolution = with_documents_by_kind(
+                    resolution, request.question, known, cards=cards,
+                    documents=project_view.targets)
         if whole and not resolution.resolved:
             resolution = project_wide
         if record is not None:
@@ -8197,7 +8216,9 @@ class RAGSession:
         dict[pathlib.Path, dict[str, str]]
             The metadata of every valid source card by source path (for a
             source with several card kinds, their fields merged, the first
-            kind's value winning); empty without cards.
+            kind's value winning); empty without cards. A source that is no
+            paper has one field, ``NO_PAPER``: the sentence in which the
+            model says what it is.
 
         """
 
@@ -8207,10 +8228,15 @@ class RAGSession:
         }
         merged: dict[Path, dict[str, str]] = {}
         for record in self.source_cards.records:
-            card = record.result.card
+            result = record.result
+            card = result.card
+            if (result.status == CARD_STATUS_NOT_APPLICABLE
+                    and result.path in eligible):
+                merged.setdefault(result.path, {NO_PAPER: result.reason})
             if card is None or card.path not in eligible:
                 continue
             fields = merged.setdefault(card.path, {})
+            fields.pop(NO_PAPER, None)
             for key, value in card.metadata:
                 fields.setdefault(key, value)
         return merged

@@ -394,6 +394,40 @@ project"). The ranking uses the operation's scoped source view and only
 orders the list; it never chooses. Where nobody can be asked, or the user
 cancels, the answer names the best matches and asks for a file.
 
+### Documents named by their kind
+
+"Does the letter agree with smith2020.pdf?" names one document by its file and
+another by what it is. A search needs both. `with_documents_by_kind()` in
+`kilin/_document_resolution.py` takes in the second one, behind the decision
+that names, authors and earlier turns have given. It asks no model: when KíLín
+makes [cards](#scientific-paper-cards) for the papers of a project, the model
+says of every other file in one sentence what it is, and the noun in it counts.
+
+| The question | Searched |
+| --- | --- |
+| "Does the letter agree with A?" | A and the letter |
+| "Do the reports confirm A?" | A and all reports |
+| "Does the letter agree with A?", with two letters | The project, first A |
+| "Compare the two studies", with two papers | These two |
+| "Compare the two studies", with three papers | The project |
+| "Do both studies follow the course plan?", with no such file | The project, first the two studies |
+| "What does the letter say?" | The project |
+| "What does the letter in A say?", "Does A mention the letter?" | A |
+
+- **A file name counts too,** if the question has all of its words: "the loan
+  agreement" is `loan_agreement.pdf`. A single word counts only if the sentence
+  has it as well, because "the calibration" is mostly no document, although a
+  file is called `calibration.md`.
+- **Project types without cards** have no such sentences. There, only the names
+  of the files count.
+- **Only a search** takes in these documents, in ordinary answers and in tools
+  that search as they do. Not a question about code, not a tool that reads
+  whole documents, and no file that the kind of request may not read because of
+  its role.
+
+The words stand in the [language file](languages.md): `BY_KIND` and `CALLED` in
+`document_names.py`, `PART` and `SAYS` in `document_use.py`.
+
 ### Described documents
 
 A document can also be described instead of named ("the 2017 paper", "the BRAPH
@@ -718,7 +752,9 @@ dedicated-model call jointly decides applicability and produces the card. An
 explicit non-paper verdict yields `not_applicable`; malformed, ambiguous,
 truncated or unsupported responses yield `failed`, not a speculative card. No
 separate eligibility or provenance model call is made. Non-paper sources remain
-available through ordinary retrieval.
+available through ordinary retrieval. The model's reason, one sentence, tells
+what such a source is:
+[Documents named by their kind](#documents-named-by-their-kind).
 
 Passage selection takes the first three chunks in reading order and up to two
 lexical matches per methods/data/findings/limitations query. The entire system

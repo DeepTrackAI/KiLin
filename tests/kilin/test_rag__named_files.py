@@ -559,6 +559,79 @@ class TestFilesBesideEarlierPassages(NamedFilesCase):
                 self.assertEqual(turn.parameters["retrieval_mode"], mode)
                 self.assertEqual(self._files(turn), files)
 
+    def _described(self, message: str, intent: str = "conversation_followup",
+                   type_id: str = "literature", **options) -> tuple[
+                       str, list[str]]:
+        """Ask the same if a model has said what the other files are."""
+
+        records = [SimpleNamespace(result=SimpleNamespace(
+            status="not_applicable", path=Path(name), card=None,
+            reason=f"The text is {what}, not a scientific paper."))
+            for name, what in (("letter.md", "a letter to an actor"),
+                               ("props.md", "a list of things"),
+                               ("bill_a.md", "a bill"),
+                               ("bill_b.md", "a bill"))]
+        with patch.object(rag.RAGSession, "_card_metadata", autospec=True,
+                          side_effect=lambda session, view: {
+                              item.result.path: {
+                                  "no_paper": item.result.reason}
+                              for item in records
+                              if item.result.path in view.targets}), \
+                patch.object(rag.RAGSession, "_ask_router",
+                             return_value="ALL"):
+            _, turn = self._after(
+                message, intent, type_id, texts={
+                    **TEXTS, "bill_a.md": "Wood: 40.",
+                    "bill_b.md": "Paint: 12."}, **options)
+        return turn.parameters["retrieval_mode"], sorted(self._files(turn))
+
+    def test_file_named_by_its_kind(self) -> None:
+        """Do not take the earlier passages for those of the letter."""
+
+        for message, mode, files in (
+            ("Does the letter agree with play.md?", "search",
+             ["letter.md", "play.md"]),
+            ("Do the bills agree with play.md?", "search",
+             ["bill_a.md", "bill_b.md", "play.md"]),
+            ("What do the two bills say?", "search",
+             ["bill_a.md", "bill_b.md"]),
+            # Without another name, the follow-up is about the last answer.
+            ("Is that what the letter says?", "reuse", ["play.md"]),
+            ("Does play.md mention the letter?", "reuse", ["play.md"]),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self._described(message), (mode, files))
+
+    def test_one_of_several_files_is_meant(self) -> None:
+        mode, files = self._described("Does the bill agree with play.md?")
+        self.assertEqual(mode, "search")
+        self.assertIn("play.md", files)
+        self.assertTrue({"bill_a.md", "bill_b.md"} & set(files))
+
+    def test_kinds_do_not_count_in_code(self) -> None:
+        followup = rag.RAGSession._named_files
+
+        def about_code(session, question, intent, *args, **options):
+            return followup(session, question, replace(
+                intent, prefer_source_code=True), *args, **options)
+
+        with patch.object(rag.RAGSession, "_named_files", new=about_code):
+            self.assertEqual(
+                self._described("Does the letter agree with play.md?"),
+                ("reuse", ["play.md"]))
+
+    def test_user_still_decides_about_a_mentioned_file(self) -> None:
+        for reply, expected in (
+                (0, ("search", ["letter.md", "props.md"])),
+                # Without this file, the message names no other one.
+                (1, ("reuse", ["play.md"]))):
+            with self.subTest(reply=reply):
+                choose = Mock(return_value=reply)
+                self.assertEqual(self._described(
+                    "I printed props.md. Does the letter fit?",
+                    choice_callback=choose), expected)
+                choose.assert_called_once()
+
     def test_caller_can_ask_for_the_same_passages(self) -> None:
         _, turn = self._after("And what does props.md say?",
                               reuse_evidence=True)

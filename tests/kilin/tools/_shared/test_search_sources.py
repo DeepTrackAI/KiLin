@@ -119,6 +119,19 @@ class TestSearchSources(unittest.TestCase):
             self._read("Which papers have more mice than b.md?",
                        policy=SourcePolicy(purpose="lookup")), ["b.md"])
 
+    def test_documents_named_by_their_kind(self) -> None:
+        question = "Does the letter agree with a.md?"
+        discover = self.context.source_discovery
+        self.context.source_discovery = lambda policy: (
+            *discover(policy)[:2], {
+                Path("a.md"): {"title": "A"},
+                Path("b.md"): {"no_paper": "It is a letter, not a paper."}})
+        self.assertEqual(self._read(question), ["a.md", "b.md"])
+        # A tool that sets its own policy reads the named document alone.
+        self.assertEqual(
+            self._read(question, policy=SourcePolicy(purpose="lookup")),
+            ["a.md"])
+
     def test_ranking_has_named_documents_and_others_in_turns(self) -> None:
         names = ("c1", "a1", "a2", "b1", "a3", "a4", "b2", "c2")
         passages = {

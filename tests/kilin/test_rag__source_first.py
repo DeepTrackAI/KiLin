@@ -245,10 +245,12 @@ class TestSourceFirstRAG(unittest.TestCase):
         session.chunks = [chunk("a", path="a.pdf"), chunk("b", path="b.pdf")]
         metadata = (("title", "BRAPH: graph software"), ("year", "2017"))
         session.source_cards = SimpleNamespace(records=(
-            *(SimpleNamespace(result=SimpleNamespace(card=SimpleNamespace(
-                path=Path(path), metadata=metadata)))
+            *(SimpleNamespace(result=SimpleNamespace(
+                status="valid", path=Path(path), card=SimpleNamespace(
+                    path=Path(path), metadata=metadata)))
               for path in ("a.pdf", "b.pdf")),
-            SimpleNamespace(result=SimpleNamespace(card=None)),
+            SimpleNamespace(result=SimpleNamespace(
+                status="failed", path=Path("a.pdf"), card=None)),
         ))
         # Only documents that the operation can choose are described.
         view = session.source_view(
@@ -259,6 +261,36 @@ class TestSourceFirstRAG(unittest.TestCase):
         )
         session.source_cards = SourceCardIndex(())
         self.assertEqual(session._card_metadata(view=view), {})
+
+    def test_what_a_source_is_that_is_no_paper(self):
+        session = fixtures._session()
+        session.chunks = [chunk("a", path="a.pdf"), chunk("b", path="b.pdf")]
+        paper = SimpleNamespace(
+            path=Path("a.pdf"), metadata=(("title", "Snow on old roofs"),))
+        no_paper = "The excerpts are from a letter, not a paper."
+
+        def result(status, name, card=None):
+            return SimpleNamespace(result=SimpleNamespace(
+                status=status, path=Path(name), card=card, reason=no_paper))
+
+        letter = result("not_applicable", "b.pdf")
+        for records, expected in (
+                ([letter], {Path("b.pdf"): {"no_paper": no_paper}}),
+                # Only sources that the operation can choose.
+                ([result("not_applicable", "c.pdf")], {}),
+                ([result("failed", "b.pdf")], {}),
+                # Several kinds of cards: one is enough for a paper.
+                ([result("not_applicable", "a.pdf"),
+                  result("valid", "a.pdf", paper)],
+                 {Path("a.pdf"): {"title": "Snow on old roofs"}}),
+                ([result("valid", "a.pdf", paper),
+                  result("not_applicable", "a.pdf")],
+                 {Path("a.pdf"): {"title": "Snow on old roofs"}})):
+            with self.subTest(records=records):
+                session.source_cards = SimpleNamespace(records=records)
+                self.assertEqual(
+                    session._card_metadata(view=session.source_view()),
+                    expected)
 
     def test_card_fields_for_tools(self):
         session = fixtures._session()

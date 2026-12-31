@@ -949,6 +949,36 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertEqual(self.b in view.candidates,
                                  mode == "preferred")
 
+    def test_documents_named_by_their_kind(self):
+        intent = replace(_intent(), retrieval_strategy="source_first")
+        self.session.source_cards = SimpleNamespace(records=[
+            SimpleNamespace(result=SimpleNamespace(
+                status="not_applicable", path=self.b, card=None,
+                reason="The text is a letter, not a scientific paper."))])
+        question = "Does the letter agree with manuscript.md?"
+        for expected, search, options in (
+            ((self.a, self.b), True, {}),
+            # A question about code, and a kind of request that reads only
+            # files with another role.
+            ((self.a,), True, {"prefer_source_code": True}),
+            ((self.a,), True, {"target_roles": ("under_review",)}),
+            ((self.a,), False, {}),
+        ):
+            with self.subTest(search=search, options=options):
+                view = self.session._ordinary_source_view(
+                    ToolRequest(question, "memory"),
+                    replace(intent, **options), route_scope=search,
+                )
+                self.assertEqual(view.operation.scope.mode, "restricted")
+                self.assertEqual(view.operation.scope.paths, expected)
+        # An answer that searches the project anyway only notes the name.
+        record = {}
+        self.session._ordinary_source_view(
+            ToolRequest(question, "memory"), intent, route_scope=True,
+            whole=True, record=record)
+        self.assertEqual(record["source_resolution"]["paths"],
+                         [self.a.as_posix()])
+
     def test_explicit_linked_sources_in_ordinary_answers(self):
         """Rank only the named files, without creating paper candidates."""
 
