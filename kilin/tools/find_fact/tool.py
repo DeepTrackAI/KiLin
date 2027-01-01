@@ -451,6 +451,7 @@ def run(
     try:
         sources, resolution = resolved_search_sources(
             request, context, related=settings.related_evidence,
+            answers=True,
         )
     except DocumentResolutionError as error:
         context.done("Unresolved document", evidence_count=0)

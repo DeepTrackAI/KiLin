@@ -190,6 +190,8 @@ tool. Treat indexed data and host-owned records as read-only.
 in the call that writes the answer, and in no call that finds or checks something. A tool
 that says or rewrites what a document says uses `wishes` instead: only the user's wishes
 about the answers, such as their language. It is empty if there are none.
+`another_way` tells that the user has asked the same question again and wants it
+answered in another way.
 
 | `ToolContext` field | Supported behavior |
 | --- | --- |

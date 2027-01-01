@@ -12,12 +12,15 @@ documents or missing, its plan, and when it reads one more page.
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import Mock
 
+from kilin._document_resolution import DocumentResolution
 from kilin._instructions import InstructionContext
 from kilin.retrievals.strategies.retrieval_hybrid import HybridResult
-from kilin.tools import ToolRequest, find_fact as tool
+from kilin.tools import EarlierTurn, ToolRequest, find_fact as tool
 from tests.kilin.tools._shared._support import chunk
 from tests.kilin.tools.find_fact._support import _quick_context
 
@@ -326,6 +329,33 @@ class TestQuickAnswer(unittest.TestCase):
             "so the 1 closest passage is read too")
         self.assertIn("2 passages that mention “temperature” or are closest "
                       "to “humidity”;", result.answer)
+
+    def test_document_of_the_last_answer_gets_all_places(self) -> None:
+        """If the model finds the answer in it, and half of them otherwise."""
+
+        passages = [
+            chunk(f"{name}{number}", f"Passage {number} of {name}",
+                  path=f"{name}.md")
+            for name in "ab" for number in (1, 2, 3)
+        ]
+        request = ToolRequest("Who paid for it?", "Who paid for it?", earlier=(
+            EarlierTurn(
+                1, "How many mice are there?", (Path("a.md"),),
+                source_resolution=DocumentResolution("project").record()),))
+        for reply, scope, read in (
+            ("yes", "a.md (the file discussed in turn 1)", ("a", "a")),
+            ("no", "All 2 indexed files, a.md first", ("a", "b")),
+        ):
+            with self.subTest(reply=reply):
+                context = _quick_context(passages, [])
+                context.ask_check = Mock(return_value=reply)
+                tool.run(tool.FactSettings(extra_searches=0), request, context)
+                context.ask_check.assert_called_once()
+                plan = context.confirm.call_args.args[0]
+                self.assertEqual(plan.scope, scope)
+                prompt = context.write.call_args.args[1]
+                self.assertEqual(tuple(re.findall(
+                    r"Passage \d of (\w)", prompt)), read)
 
     def test_quick_plan_estimates_optional_extra_page(self) -> None:
         """Show a worst-case passage count before the user confirms."""

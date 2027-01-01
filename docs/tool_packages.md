@@ -135,6 +135,10 @@ files they read before they read anything:
   hold, and the named files are read first. KíLín tells this in the same way as
   for an ordinary answer; see
   [Named documents and the rest of the project](retrieval_pipeline.md#named-documents-and-the-rest-of-the-project).
+- A question that points back to a document which nobody has named, but which the
+  last answer cites, reads all files, this one first. `find_fact` answers a
+  question, so it first asks the answering model whether
+  [this document is enough](retrieval_pipeline.md#the-document-of-the-last-answer).
 - A question about papers ("which papers use …") reads the documents that stand
   on their own: no supplements and other linked files, no old versions, no
   bibliographies.

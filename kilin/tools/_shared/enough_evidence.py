@@ -54,6 +54,7 @@ first twenty and ``searches`` is 1.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from itertools import accumulate
 import re
 from typing import Final
 
@@ -71,6 +72,7 @@ def passages_answer(
     ask: Callable[[str, str, int], str],
     *,
     max_characters: int = _MAX_CHECK_CHARACTERS,
+    ranked: bool = False,
 ) -> bool | None:
     """Tell whether passages answer a question, according to a model.
 
@@ -87,6 +89,10 @@ def passages_answer(
         Maximum characters in the complete checking prompt. Larger
         evidence selections skip the check, not silently omit passages.
         Defaults to ``12000``.
+    ranked: bool, optional
+        Whether these are all passages of a document, the best ones first.
+        Then those at the end that do not fit are left out, and the check
+        is skipped only if none is left. Defaults to ``False``.
 
     Returns
     -------
@@ -107,21 +113,44 @@ def passages_answer(
         "You check search results for KíLín. You never answer the "
         "question. You reply with one word: yes or no."
     )
-    blocks = "\n\n".join(
-        f"[{number}] {text.strip()}"
+    blocks = [
+        f"[{number}] {text.strip()}\n\n"
         for number, text in enumerate(passages, start=1)
-    )
-    prompt = f"""A search of the documents selected these passages; they are
+    ]
+
+    def prompt_with(count: int) -> str:
+        """Write the prompt with the first passages.
+
+        Parameters
+        ----------
+        count: int
+            How many.
+
+        Returns
+        -------
+        str
+            The prompt.
+
+        """
+
+        return f"""A search of the documents selected these passages; they are
 not the whole documents.
 
 Passages:
 
-{blocks}
-
-Question: {question}
+{"".join(blocks[:count])}Question: {question}
 
 Do these passages state what is needed to answer the question? Reply yes
 or no."""
+
+    count = len(blocks)
+    if ranked:
+        room = max_characters - len(system) - len(prompt_with(0))
+        count = sum(
+            end <= room for end in accumulate(map(len, blocks)))
+        if not count:
+            return None
+    prompt = prompt_with(count)
     if len(system) + len(prompt) > max_characters:
         # A shortened selection could give a wrong "no", and the search
         # would go on although all passages together are enough.

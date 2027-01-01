@@ -343,7 +343,7 @@ study") mean the one that the earlier turns were about:
 | --- | --- |
 | Named, described or chose one document | This document |
 | Named several, as in "Compare A with B" | Nothing: the answer asks for the name |
-| Named none, so the whole project was searched | The project, first the documents that the last answer cites |
+| Named none, so the whole project was searched | The project, first the documents that the last answer cites. A single one [can be enough](#the-document-of-the-last-answer) |
 | Asked for a document that was not found | Nothing: the answer asks for the name |
 | There are none | Nothing: the answer asks for the name |
 
@@ -397,6 +397,35 @@ passages rank highest for the question, preferring the tool's file types
 project"). The ranking uses the operation's scoped source view and only
 orders the list; it never chooses. Where nobody can be asked, or the user
 cancels, the answer names the best matches and asks for a file.
+
+### The document of the last answer
+
+If the last answer cites one document, and nobody has named it, then it is
+likely that "it" means this document, but not certain. After "Which string stays
+in tune longest?", the question "What are its limitations?" is about the study
+that was cited, and "Who makes it?" can have its answer in another file. So the
+answering model is asked one question first: do the best passages of this
+document answer the question?
+
+| The model says | Searched | Below the answer |
+| --- | --- | --- |
+| Yes | This document alone, with the files that belong to it | Nothing |
+| No | The project, this document first | "`strings.md`, the file discussed in turn 1, does not seem to say this, so all files were searched." Nothing if the answer cites this document all the same |
+| Neither of them, or the call fails | The project, this document first | Nothing |
+
+- **Who asks:** ordinary answers from a search, and `find_fact`. Not a question
+  about source code, because other files call a function and test it. Tools that
+  list or count something read all files, this document first.
+- **When:** the question points back to the document, or to it and to others that
+  the question names ("Compare it with A"). Not if it needs more than these
+  ("Which papers support it?", "Who cites it?"), not after **Try another way**,
+  and not with `use_router=False`.
+- **What the model gets:** the passages of the document that are ranked best for
+  the question, as many as fit into `RAG.MAX_EVIDENCE_CHECK_CHARACTERS`. It
+  replies with one word and does not think.
+- **What is saved:** the decision for the question itself, and in `alone` the
+  document and what the model said. So a later "it" means this document again,
+  and can need the other files.
 
 ### Documents named by their kind
 

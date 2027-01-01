@@ -260,6 +260,9 @@ class ToolRequest:
         Only the user's wishes about the answers, such as their language,
         for tools that explain what a document says instead of using
         ``guidance``. Defaults to ``""``.
+    another_way: bool, optional
+        True when the user has asked the same question again and wants it
+        answered in another way. Defaults to ``False``.
 
     """
 
@@ -268,6 +271,7 @@ class ToolRequest:
     guidance: str | None = None
     earlier: tuple[EarlierTurn, ...] = ()
     wishes: str = ""
+    another_way: bool = False
 
 
 class ToolTrace(Protocol):

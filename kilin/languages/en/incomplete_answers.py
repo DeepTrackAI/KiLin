@@ -34,8 +34,8 @@ __all__ = [
     "MODEL_ERROR", "NAMED", "NAMED_EARLIER", "NAME_DOCUMENTS", "NAME_ONE",
     "NAME_ONE_LIKE",
     "NONE_CHOSEN", "NOTHING_TO_REVISE", "NOT_A_CHOICE", "NOT_COMPLETED",
-    "NOT_ELIGIBLE", "NOT_LINKED", "NOT_READABLE", "NOT_READ", "NOT_SELECTED",
-    "NO_ANSWER",
+    "NOT_ELIGIBLE", "NOT_ENOUGH", "NOT_LINKED", "NOT_READABLE", "NOT_READ",
+    "NOT_SELECTED", "NO_ANSWER",
     "NO_DOCUMENT", "NO_DOCUMENTS", "NO_DOCUMENTS_THERE", "NO_DOCUMENTS_YET",
     "NO_EARLIER_DOCUMENT",
     "NO_EVIDENCE", "NO_FITTING_PASSAGES", "NO_HEADLINE", "NO_NOTES",
@@ -95,6 +95,14 @@ NOT_READ: Final[tuple[str, str]] = (
 CHANGED_SINCE: Final[tuple[str, str]] = (
     "{names} has changed since the earlier answer.",
     "{names} have changed since the earlier answer.",
+)
+# When a question points back to a document of an earlier answer ("Who funded
+# it?"), which does not answer it, and the answer comes from others. Below the
+# answer, for one document and for several.
+NOT_ENOUGH: Final[tuple[str, str]] = (
+    "{names}, {reason}, does not seem to say this, so all files were "
+    "searched.",
+    "{names} do not seem to say this, so all files were searched.",
 )
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (

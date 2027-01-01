@@ -465,7 +465,8 @@ from kilin.sources._text_cache import (
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
     NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
-    change_notice, named_files, role_notice, with_documents_by_kind,
+    change_notice, named_files, role_notice, scope_notice,
+    with_documents_by_kind,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -2780,7 +2781,7 @@ class RAGSession:
                 RETRIEVAL_MODE_REUSE,
             ):
                 scope_request = ToolRequest(
-                    question, question,
+                    question, search_text or question,
                     earlier=self._earlier_turns(
                         replace(decision, refers_back=(
                             decision.refers_back
@@ -2795,6 +2796,14 @@ class RAGSession:
                         whole=states,
                         files=named.files,
                         record=effective,
+                        # Of code, other files call it and test it, so one
+                        # file is seldom enough, and a model cannot tell.
+                        enough=partial(
+                            self._enough_alone, scope_request, turn_id,
+                            report_phase,
+                        ) if (mode == RETRIEVAL_MODE_SEARCH and use_router
+                              and not states and not decision.another_way
+                              and not intent.prefer_source_code) else None,
                     )
                     resolution_scope = operation_view.operation.scope
                     if mode == RETRIEVAL_MODE_DOCUMENT and (
@@ -2970,6 +2979,8 @@ class RAGSession:
                 )
 
             self._validate_frozen_sources()
+            # Whether the answering model writes the answer.
+            written = stop_answer is None and not states
             if stop_answer is not None:
                 answer = stop_answer
                 if token_callback is not None:
@@ -3009,7 +3020,7 @@ class RAGSession:
                     effective["incomplete_answer"] = "\n\n".join(
                         incomplete_answers
                     )
-                answer = result.answer
+                answer, written = result.answer, result.streamed
                 evidence = tuple(
                     Evidence(**_decode_passage_metadata(item))
                     for item in result.evidence
@@ -3314,10 +3325,19 @@ class RAGSession:
                     if added is not None:
                         effective["added_citations"] = added
 
+            about_scope = ""
+            if written and "completion" not in effective:
+                numbers = cited_numbers(
+                    _numbered_citations(strip_thinking(answer)))
+                about_scope = scope_notice(
+                    effective.get("source_resolution"),
+                    {item.path.as_posix() for item in evidence
+                     if item.citation in numbers})
+
             # These notices are deterministic, not assertions made by the
             # model. Stream them after the model's answer when needed.
             for notice in (
-                repetition_notice, coverage_notice, named.notice,
+                repetition_notice, coverage_notice, about_scope, named.notice,
                 changes if stop_answer is None else "",
                 confirmation.text if confirmation is not None
                 and confirmation is not told and confirmation.refused else "",
@@ -6450,6 +6470,7 @@ class RAGSession:
         *, route_scope: bool = False, whole: bool = False,
         files: tuple[Path, ...] | None = None,
         record: dict[str, object] | None = None,
+        enough: Callable[[SourceView], bool | None] | None = None,
     ) -> SourceView:
         """Resolve one ordinary answer's scope and accepted intent policy.
 
@@ -6475,6 +6496,11 @@ class RAGSession:
         record: dict[str, object] | None, optional
             Turn parameters to receive the resolution and generation.
             Defaults to ``None``.
+        enough: Callable[[SourceView], bool | None] | None, optional
+            Tells whether the sources of a view answer the question alone.
+            It is asked about a document of an earlier answer to which the
+            question only points back. Defaults to ``None``: the project is
+            searched then, this document first.
 
         Returns
         -------
@@ -6516,24 +6542,80 @@ class RAGSession:
                     documents=project_view.targets)
         if whole and not resolution.resolved:
             resolution = project_wide
+
+        def view_of(decision: DocumentResolution) -> SourceView:
+            """Return the view for the documents of a decision.
+
+            Parameters
+            ----------
+            decision: DocumentResolution
+                Which documents are searched.
+
+            Returns
+            -------
+            SourceView
+                Their members, with the policy that these documents need.
+
+            """
+
+            scope, chosen = decision.scope(), policy
+            if bibliography_lookup(request.question, scope.paths):
+                chosen = replace(policy, purpose="lookup", grouped=False)
+            elif scope.paths and any(
+                path not in project_view.targets for path in scope.paths
+            ):
+                # A named dependent file is an explicit physical operand,
+                # never another independent publication candidate.
+                chosen = replace(policy, purpose="lookup", grouped=False,
+                                 related_evidence=(), related_lookup=())
+            return resolve_source_view(inspection, inventory, chosen, scope)
+
+        if resolution.alone and enough is not None:
+            resolution = replace(
+                resolution, enough=enough(view_of(resolution.alone)))
         if record is not None:
             record["source_resolution"] = resolution.record(
                 revision=project_view.operation.revision,
                 index_generation=inventory.index_generation,
             )
-        if whole:
-            return project_view
-        scope = resolution.scope()
-        if bibliography_lookup(request.question, scope.paths):
-            policy = replace(policy, purpose="lookup", grouped=False)
-        elif scope.paths and any(
-            path not in project_view.targets for path in scope.paths
-        ):
-            # A named dependent file is an explicit physical operand,
-            # never another independent publication candidate.
-            policy = replace(policy, purpose="lookup", grouped=False,
-                             related_evidence=(), related_lookup=())
-        return resolve_source_view(inspection, inventory, policy, scope)
+        return project_view if whole else view_of(resolution.used())
+
+    def _enough_alone(
+        self: RAGSession, request: ToolRequest, turn_id: str,
+        report_phase: Callable[..., None], view: SourceView,
+    ) -> bool | None:
+        """Ask the answering model whether one document answers a question.
+
+        Parameters
+        ----------
+        request: ToolRequest
+            The question, and the words to search with.
+        turn_id: str
+            Turn for the trace events.
+        report_phase: Callable[..., None]
+            Receives the progress of the answer.
+        view: SourceView
+            The document, with the files that belong to it.
+
+        Returns
+        -------
+        bool | None
+            What the model says of its best passages, as many as the prompt
+            can take. None without a clear reply.
+
+        """
+
+        names = ", ".join(path.name for path in view.operation.scope.paths)
+        report_phase(
+            ANSWER_PHASE_RETRIEVING, message=f"Looking in {names} first")
+        ranking = self._rank_everything(
+            request.text, turn_id, allowed=frozenset(rank_members(view)))
+        return passages_answer(
+            request.question,
+            [_located_text(item.chunk) for item in ranking],
+            self._ask_check, max_characters=_MAX_EVIDENCE_CHECK_CHARACTERS,
+            ranked=True,
+        )
 
     def _current_evidence_turns(
         self: RAGSession, turns: Sequence[ConversationTurn],
@@ -8061,6 +8143,7 @@ class RAGSession:
             ))) if remembered.question else answer_guidance,
             earlier=earlier,
             wishes=remembered.wishes,
+            another_way=decision.another_way,
         )
         # Every tool run is recorded: the tool, the settings it ran with,
         # its own fixed values, how long it took, and whether it completed

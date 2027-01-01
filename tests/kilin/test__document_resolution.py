@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import unittest
@@ -14,6 +15,7 @@ from unittest.mock import Mock
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, NamedFiles, files_to_read,
     named_files, recorded_operands, resolve_documents, role_notice,
+    scope_notice,
 )
 from kilin.tools import EarlierTurn, ToolRequest
 
@@ -823,6 +825,64 @@ class TestAnswersWithoutNames(unittest.TestCase):
                     question, _searched(1, "oak.md"), widen=False)
                 self.assertEqual(decision.status, "unresolved")
 
+    def test_document_of_the_last_answer_can_be_enough(self):
+        """Nobody has named it, and the question asks for no other one."""
+        for question in self.QUESTIONS:
+            with self.subTest(question=question):
+                decision = self.decide(
+                    question, _searched(2, "oak.md", "oak.md"),
+                    _searched(1, "pine.md"))
+                self.assertEqual(
+                    (decision.alone.status, decision.alone.paths,
+                     decision.alone.reason, decision.alone.antecedents),
+                    ("restricted", (_OAK,), "the file discussed in turn 2",
+                     (2,)))
+                # Before anything is asked, all files are searched.
+                self.assertIs(decision.used(), decision)
+        for question in ("How does it compare with pine.md?",
+                         "Compare pine.md with that paper."):
+            with self.subTest(question=question):
+                decision = self.decide(question, _searched(1, "oak.md"))
+                self.assertEqual(
+                    (decision.alone.status, decision.alone.paths),
+                    ("restricted", (_OAK, _PINE)))
+
+    def test_document_of_the_last_answer_cannot_be_enough(self):
+        named = EarlierTurn(1, "Read oak.md.", (_OAK,),
+                            source_resolution=_saved("restricted", "oak.md"))
+        for question, earlier, options in (
+            # The question needs others too.
+            ("Which papers support it?", _searched(1, "oak.md"), {}),
+            ("Compare it with our results.", _searched(1, "oak.md"), {}),
+            ("Who cites it?", _searched(1, "oak.md"), {}),
+            ("Where is it used?", _searched(1, "oak.md"), {}),
+            ("Is it better than our method?", _searched(1, "oak.md"), {}),
+            ("Who wrote it, according to all files?",
+             _searched(1, "oak.md"), {}),
+            # The answer was from several documents, or from none.
+            ("What are its limits?", self.cites("oak.md", "yew.md"), {}),
+            ("Do they agree?", self.cites("oak.md", "yew.md"), {}),
+            ("What are its limits?", self.cites(), {}),
+            # It was named, so nothing else is searched anyway.
+            ("What are its limits?", named, {}),
+            # Nothing points back to it.
+            ("How hard is yew?", _searched(1, "oak.md"), {}),
+            # It has been removed, or is the only one.
+            ("What are its limits?", _searched(1, "oak.md"),
+             {"selected": (_PINE, _YEW)}),
+            ("What are its limits?", _searched(1, "oak.md"),
+             {"documents": (_OAK,)}),
+            # A tool that reads named documents takes none of an answer.
+            ("What are its limits?", _searched(1, "oak.md"),
+             {"widen": False}),
+        ):
+            with self.subTest(question=question, options=options):
+                router = Mock(return_value="ALL")
+                decision = resolve_documents(
+                    ToolRequest(question, question, earlier=(earlier,)),
+                    router, _WOODS, **{"widen": True, **options})
+                self.assertIsNone(decision.alone)
+
     def test_tool_that_reads_one_document_lets_the_user_choose(self):
         for question in self.QUESTIONS:
             with self.subTest(question=question):
@@ -838,6 +898,64 @@ class TestAnswersWithoutNames(unittest.TestCase):
                 decision = self.decide(
                     question, _searched(1, "oak.md", "pine.md"))
                 self.assertEqual(decision.status, "unresolved")
+
+
+class TestDocumentThatIsEnough(unittest.TestCase):
+    """What a search does after its document was tried alone."""
+
+    def setUp(self):
+        alone = DocumentResolution(
+            "restricted", (_OAK,), "the file discussed in turn 3", (3,))
+        self.decision = replace(alone, status="preferred", alone=alone)
+
+    def record(self, enough, *paths):
+        """Return the saved decision about these documents."""
+        decision = self.decision
+        if paths:
+            alone = replace(decision.alone, paths=paths)
+            decision = replace(decision, paths=paths, alone=alone)
+        return replace(decision, enough=enough).record()
+
+    def test_only_this_document_is_used_if_it_is_enough(self):
+        for enough, mode in ((True, "restricted"), (False, "preferred"),
+                             (None, "preferred")):
+            with self.subTest(enough=enough):
+                scope = replace(self.decision, enough=enough).used().scope()
+                self.assertEqual((scope.mode, scope.paths), (mode, (_OAK,)))
+
+    def test_record_keeps_what_the_question_means(self):
+        """A later "it" can need the other files again."""
+        for enough in (True, False):
+            with self.subTest(enough=enough):
+                record = json.loads(json.dumps(self.record(enough)))
+                self.assertEqual(
+                    (record["status"], record["paths"], record["alone"]),
+                    ("preferred", ["oak.md"], {
+                        "paths": ["oak.md"], "enough": enough,
+                        "reason": "the file discussed in turn 3"}))
+                self.assertEqual(recorded_operands(record), ())
+        self.assertNotIn("alone", self.record(None))
+
+    def test_note_if_it_was_not_enough(self):
+        self.assertEqual(
+            scope_notice(self.record(False), {"pine.md"}),
+            "`oak.md`, the file discussed in turn 3, does not seem to say "
+            "this, so all files were searched.")
+        self.assertEqual(
+            scope_notice(self.record(False, _OAK, _PINE), ()),
+            "`oak.md` and `pine.md` do not seem to say this, so all files "
+            "were searched.")
+
+    def test_no_note_without_a_need(self):
+        for record, cited in (
+            (self.record(True), ()), (self.record(None), ()),
+            # The answer has found it there all the same.
+            (self.record(False), {"oak.md", "pine.md"}),
+            (self.record(False, _OAK, _PINE), {"pine.md"}),
+            (_saved("project"), ()), ({}, ()), (None, ()),
+        ):
+            with self.subTest(record=record, cited=cited):
+                self.assertEqual(scope_notice(record, cited), "")
 
 
 class TestNamedFiles(unittest.TestCase):

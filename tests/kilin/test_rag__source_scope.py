@@ -30,7 +30,9 @@ from kilin.retrievals.source_cards.index import (
 )
 from kilin.retrievals.evidence_budget import EvidenceLimits, evidence_tokens
 from kilin.source_views import SourcePolicy, SourceScope, SourceViewConflict
-from kilin.tools import EarlierTurn, RetrievalRequest, ToolRequest
+from kilin.tools import (
+    EarlierTurn, RetrievalRequest, ToolRequest, ToolResult, ToolUse,
+)
 from tests.kilin._rag_support import _intent, _session, _turn, _type_config
 from tests.kilin.retrievals._support import chunk
 from tests.kilin.tools._shared._support import tool_context
@@ -1245,7 +1247,8 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertEqual(record["paths"], ["manuscript.md"]
                                  if status == "restricted" else [])
 
-    def ask(self, question, related=(), intent=None):
+    def ask(self, question, related=(), intent=None, use_router=False,
+            another_way=False, **options):
         """Ask as in the app; return the saved turn. Only the models are fake.
 
         Parameters
@@ -1256,6 +1259,14 @@ class TestLiveSourceScope(unittest.TestCase):
             Turns that the router relates to it. Defaults to none.
         intent: Intent | None, optional
             Its kind. Defaults to an ordinary question.
+        use_router: bool, optional
+            Whether KíLín may ask a model about the question. What the router
+            says is fixed here. Defaults to ``False``.
+        another_way: bool, optional
+            Whether the user has asked this before and wants another answer.
+            Defaults to ``False``.
+        **options
+            Other options of ``RAGSession.ask``.
 
         """
         intent = intent or _intent()
@@ -1266,13 +1277,13 @@ class TestLiveSourceScope(unittest.TestCase):
                          return_value=config),
             patch.object(self.session, "_route", return_value=RouteDecision(
                 intent.intent_id, not related, related_turn_ids=related,
-                refers_back=refers_back(question),
+                refers_back=refers_back(question), another_way=another_way,
             )),
             patch.object(self.session, "_save_conversation",
                          side_effect=lambda pending_turn, **options:
                          self.session.turns.append(pending_turn)),
         ):
-            self.session.ask(question, use_router=False)
+            self.session.ask(question, use_router=use_router, **options)
         return self.session.turns[-1]
 
     def search_that_found(self, *paths):
@@ -1299,6 +1310,162 @@ class TestLiveSourceScope(unittest.TestCase):
                 self.assertEqual(turn.evidence[0].path, self.b)
                 self.assertIn(self.a, {item.path for item in turn.evidence})
                 self.assertEqual(turn.answer, "model answer")
+
+    NOTE = ("`unrelated.md`, the file discussed in turn 1, does not seem to "
+            "say this, so all files were searched.")
+
+    def follow_up(self, reply, question="What are its limits?", **options):
+        """Ask after an answer from one document, and count the checks.
+
+        Parameters
+        ----------
+        reply: str
+            What the model says: is this document enough?
+        question: str, optional
+            The question.
+        **options
+            Options of ``ask``.
+
+        Returns
+        -------
+        tuple[ConversationTurn, list[str]]
+            The new turn, and the prompts of the checks.
+
+        """
+        self.session.turns = [self.search_that_found(self.b)]
+        with patch.object(self.session, "_ask_check",
+                          return_value=reply) as check:
+            turn = self.ask(question, **{
+                "use_router": True, "intent": self.bounded(), **options})
+        return turn, [call.args[1] for call in check.call_args_list]
+
+    @staticmethod
+    def bounded(**options):
+        """Return an ordinary intent that asks nothing about its passages."""
+        return replace(_intent(), retrieval_strategy="source_first",
+                       related_evidence=("supplement_to",), **options)
+
+    def test_document_of_the_last_answer_can_be_enough(self):
+        turn, prompts = self.follow_up("Yes.")
+        self.assertEqual({item.path for item in turn.evidence}, {self.b})
+        self.assertEqual(turn.answer, "model answer")
+        # A later question can need the other files again.
+        record = turn.parameters["source_resolution"]
+        self.assertEqual((record["status"], record["paths"]),
+                         ("preferred", ["unrelated.md"]))
+        self.assertIs(record["alone"]["enough"], True)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn(self.texts[self.b], prompts[0])
+        self.assertNotIn(self.texts[self.si], prompts[0])
+        self.assertIn("Question: What are its limits?\n", prompts[0])
+
+    def test_other_files_are_searched_if_it_is_not_enough(self):
+        before = self.follow_up("", use_router=False)[0]
+        self.assertEqual(before.answer, "model answer")
+        for reply, answer in (
+            ("no", f"model answer\n\n{self.NOTE}"),
+            # Nobody knows, so nothing is said.
+            ("Perhaps", "model answer"),
+        ):
+            with self.subTest(reply=reply):
+                turn, prompts = self.follow_up(reply)
+                self.assertEqual(turn.evidence, before.evidence)
+                self.assertIn(self.a, {item.path for item in turn.evidence})
+                self.assertEqual(turn.answer, answer)
+                self.assertEqual(len(prompts), 1)
+        self.assertNotIn("alone", turn.parameters["source_resolution"])
+
+    def test_no_note_if_the_answer_cites_the_document(self):
+        """A model can say no, and the answer finds it there all the same."""
+        reply = self.session.chat_session.reply
+        for answer, note in (
+            ("Ten mice [1].", ""), ("Ten mice [source 1].", ""),
+            ("Ten mice [2].", f"\n\n{self.NOTE}"),
+            ("<think>It is in [1].</think>\n\nTen mice [2].",
+             f"\n\n{self.NOTE}"),
+        ):
+            with self.subTest(answer=answer):
+                reply.return_value = answer
+                streamed = []
+                turn, _ = self.follow_up(
+                    "no", token_callback=streamed.append)
+                self.assertEqual(turn.evidence[0].path, self.b)
+                self.assertTrue(turn.answer.endswith(note or "]."))
+                self.assertEqual("".join(streamed), note)
+
+    def test_incomplete_answer_gets_no_note(self):
+        self.session.chat_session.reply.return_value = ""
+        turn, _ = self.follow_up("no")
+        self.assertIn("completion", turn.parameters)
+        self.assertNotIn(self.NOTE, turn.answer)
+
+    def test_files_of_a_document_are_read_with_it(self):
+        """The supplement belongs to the manuscript."""
+        found = self.search_that_found(self.a)
+        with patch.object(self, "search_that_found", return_value=found):
+            turn, prompts = self.follow_up("yes")
+        self.assertIn(self.texts[self.si], prompts[0])
+        self.assertEqual({item.path for item in turn.evidence},
+                         {self.a, self.si})
+
+    def test_nothing_is_asked_about_other_questions(self):
+        for question, options in (
+            ("What are its limits?", {"use_router": False}),
+            # The last answer was not what the user wanted.
+            ("What are its limits?", {"another_way": True}),
+            # Of code, other files call it and test it.
+            ("What are its limits?",
+             {"intent": self.bounded(prefer_source_code=True)}),
+            ("What does manuscript.md report?", {}),
+            ("Do our results agree with it?", {}),
+            ("What are its limits, according to all files?", {}),
+            ("Which experiments failed?", {}),
+        ):
+            with self.subTest(question=question, options=options):
+                turn, prompts = self.follow_up("no", question, **options)
+                self.assertEqual(prompts, [])
+                self.assertEqual(turn.answer, "model answer")
+
+    def test_tool_knows_that_another_answer_is_wanted(self):
+        for wanted in (True, False):
+            with self.subTest(wanted=wanted), patch.object(
+                    rag, "run_tool",
+                    return_value=ToolResult("ok", (), {})) as runner:
+                self.session._run_tool(
+                    ToolUse("project_inventory", None), "Who paid?",
+                    RouteDecision("test_intent", True, another_way=wanted),
+                    trace_turn_id=None, report_phase=Mock())
+                request = runner.call_args.args[1]
+                self.assertIs(request.another_way, wanted)
+
+    def test_tool_that_has_asked_gets_the_note(self):
+        """Only below an answer that a model has written."""
+        intent = replace(_intent("none"), tool=ToolUse("find_fact", None))
+        record = DocumentResolution("preferred", (self.b,), alone=(
+            DocumentResolution("restricted", (self.b,),
+                               "the file discussed in turn 1")))
+        other, own = (_chunk_evidence(item, 1)
+                      for item in self.session.chunks[:2])
+        for enough, evidence, streamed, more, noted in (
+            (False, other, True, {}, True), (True, other, True, {}, False),
+            (None, other, True, {}, False),
+            # The document has the answer after all.
+            (False, own, True, {}, False),
+            # It was cancelled, or could not be completed.
+            (False, other, False, {}, False),
+            (False, other, True, {"status": "partial"}, False),
+        ):
+            with self.subTest(enough=enough, path=evidence["path"],
+                              streamed=streamed, more=more):
+                result = ToolResult("Ten mice [source 1].", (evidence,), {
+                    "source_resolution": replace(
+                        record, enough=enough).record(), **more}, streamed)
+                with patch.object(self.session, "_run_tool",
+                                  return_value=result):
+                    turn, prompts = self.follow_up("no", intent=intent)
+                self.assertEqual(prompts, [])
+                self.assertEqual(turn.answer, "Ten mice [1]." + (
+                    f"\n\n{self.NOTE}" if noted else ""))
 
     def test_follow_up_begins_with_the_document_that_was_cited(self):
         """The answer before had passages of all files, and cites one."""
