@@ -177,7 +177,7 @@ It does **not execute source files or notebook cells**.
 | `sources_py.py` | Python AST declaration boundaries and subordinate regions |
 | `sources_m.py` | MATLAB declaration/section patterns in text |
 | `sources_md.py` | ATX Markdown headings and sections |
-| `sources_ipynb.py` | Notebook JSON, code/Markdown cell text and cell coordinates |
+| `sources_ipynb.py` | Notebook JSON: code cells with their [printed output](#notebooks), Markdown cells, and cell coordinates |
 | `sources_pdf.py` | Native and recognized PDF page text; physical page/section coordinates; what a publisher prints around the text as a unit of its own (`pdf_marks`) |
 | `sources_docx.py` | Word text with its notes in reading order; Markdown heading sections |
 | `sources_doc.py` | Old Word 97-2003 text with its notes in reading order; no headings |
@@ -204,10 +204,11 @@ A `.docx` file is read as if all tracked changes were accepted: inserted text
 is there, deleted text is not. In an old `.doc` file, deleted text is read
 too.
 
-Some content is never read: the outputs and raw cells of notebooks;
-headers, footers, comments, text boxes, pictures, equations and the automatic
-table of contents of Word files; comments and other annotations of PDFs. A
-question about such content finds nothing, although the file is indexed.
+Some content is never read: raw cells, warnings and pictures of
+[notebooks](#notebooks); headers, footers, comments, text boxes, pictures,
+equations and the automatic table of contents of Word files; comments and other
+annotations of PDFs. A question about such content finds nothing, although the
+file is indexed.
 
 JavaScript extraction uses lexical masking within `sources_js.py` to keep
 comments, strings, template literals, and likely regex literals out of
@@ -357,6 +358,46 @@ code, another table or more than 1,000 characters, each row is a paragraph of
 its own, without empty cells. In an old `.doc` file, the end of a row looks
 like an empty cell; if the rows have different numbers of cells, each of them
 is a paragraph of its own.
+
+### Notebooks
+
+Code and Markdown cells are read as they were saved; KíLín never runs them.
+What a code cell has printed stands below its code, after a line `Output:`, so
+that a value is found together with the code that gave it:
+
+```text
+weights = [812, 797, 828]
+print(f"mean weight: {sum(weights) / len(weights):.1f} g")
+Output:
+mean weight: 812.3 g
+```
+
+| Read | Not read |
+| --- | --- |
+| Printed text (stdout) | Warnings, logs and other text on stderr |
+| The plain text of a result, such as a number or a table | Its HTML, LaTeX or Markdown form |
+| The name and the message of an error | Its traceback |
+| The line that stands for a picture, such as `<Figure size 640x480 with 1 Axes>` | The picture |
+| | Progress bars and other widgets |
+
+- **At most 2,000 characters for each cell**, all its outputs together. Of a
+  longer output, the beginning and the end are read, with up to 1,000
+  characters each, cut at the end of a line. Between them stands a line such as
+  `[… 3,412 characters left out …]`. So a value from the middle of a long table
+  or log is not found. The number is `_MAX_OUTPUT_CHARACTERS` in
+  [`sources_ipynb.py`](../kilin/sources/extensions/sources_ipynb.py); it is not
+  a setting.
+- **Colors and overwritten text are left out.** Of a line that a program has
+  written over, such as a printed progress bar, only the last state is read.
+- **An output can be older than its code.** If a cell was changed and not run
+  again, the new code stands above the old output.
+- **Every search reads the output too.** An exact search for a word also finds
+  the word where it was printed.
+- **Lines count through the code and the output.** If a cell has three lines of
+  code, `Output:` is its line 4.
+- **Pictures count for the size of the file**, although they are not read. Code
+  projects skip files over 1 MB, which a notebook with many pictures can reach.
+  "Maximum file size (bytes)" under Project → Indexing raises the limit.
 
 ### PDF OCR
 

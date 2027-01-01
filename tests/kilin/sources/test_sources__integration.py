@@ -103,10 +103,9 @@ class TestSourceIntegration(unittest.TestCase):
             [unit.kind for unit in units if unit.path.suffix == ".rst"],
             ["file"],
         )
-        self.assertNotIn(
-            "DO NOT INDEX OUTPUTS",
-            "".join(unit.text for unit in units),
-        )
+        text = "".join(unit.text for unit in units)
+        self.assertIn("print(value)\nOutput:\n1", text)
+        self.assertNotIn("DO NOT INDEX", text)
 
     def test_selected_subset_ignores_unselected_sources(self) -> None:
         """Honor scan selection without rediscovering other files."""

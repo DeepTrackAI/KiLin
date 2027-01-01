@@ -46,7 +46,8 @@ def _notebook_text() -> str:
 
     return json.dumps({"cells": [
         {"cell_type": "code", "source": ["first\n", "target\n", "after"],
-         "outputs": [{"text": "not cell source"}]},
+         "outputs": [{"output_type": "stream", "name": "stdout",
+                      "text": "printed\n"}]},
         {"cell_type": "raw", "source": "ignored"},
         {"cell_type": "markdown", "source": "  "},
         {"cell_type": "markdown", "source": "# Heading\ntarget\nlast"},
@@ -321,9 +322,9 @@ class TestReferencePreviewCache(unittest.TestCase):
         self.assertIs(first, second)
         self.assertEqual(first.text, "")
         self.assertEqual(set(first.cells), {1, 4})
-        self.assertEqual(first.cells[1].text, "first\ntarget\nafter")
+        self.assertEqual(first.cells[1].text,
+                         "first\ntarget\nafter\nOutput:\nprinted")
         self.assertEqual(first.cells[4].section, "Heading")
-        self.assertNotIn("not cell source", repr(first))
         reader.assert_called_once()
 
 
@@ -712,6 +713,32 @@ class TestSavedReferencePreviewCache(unittest.TestCase):
             preview = _preview_saved_evidence(cache, project.root, item)
             self.assertIn("could not be verified", preview["note"])
             self.assertEqual(preview["lines"][0]["text"], "target")
+
+    def test_notebook_opens_at_code_and_at_what_it_printed(self):
+        with TemporaryDirectory() as temporary:
+            project = initialize_project(Path(temporary) / "project", "code")
+            (project.source / "a.ipynb").write_text(_notebook_text())
+            for start, end, text in (
+                # Saved before the output of a cell was read.
+                (1, 3, "first\ntarget\nafter"),
+                (1, 5, "first\ntarget\nafter\nOutput:\nprinted"),
+                (4, 5, "Output:\nprinted"),
+            ):
+                with self.subTest(text=text):
+                    preview = _preview_saved_evidence(
+                        _ReferencePreviewCache(), project.root,
+                        Evidence(1, Path("a.ipynb"), start, end, None, text,
+                                 cell=1, kind="notebook_code"),
+                    )
+                    self.assertNotIn("could not be verified", preview["note"])
+                    self.assertEqual(
+                        [line["text"] for line in preview["lines"]],
+                        ["first", "target", "after", "Output:", "printed"],
+                    )
+                    self.assertEqual(
+                        [line["number"] for line in preview["lines"]
+                         if line["highlighted"]], [*range(start, end + 1)],
+                    )
 
     def test_unknown_notebook_cell_does_not_read_raw_json(self):
         with TemporaryDirectory() as temporary:

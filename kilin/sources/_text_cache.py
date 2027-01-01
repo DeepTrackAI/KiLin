@@ -68,7 +68,7 @@ _TEXT_CACHE: Final[str] = "source_text.json"
 # then read again once. A format that is not here has version 1. PDFs have
 # PDF_TEXT_EXTRACTOR.
 _READER_VERSIONS: Final[dict[str, int]] = {
-    ".doc": 3, ".docx": 3, ".html": 3, ".ipynb": 2, ".js": 2, ".m": 2,
+    ".doc": 3, ".docx": 3, ".html": 3, ".ipynb": 3, ".js": 2, ".m": 2,
     ".md": 2, ".py": 2, ".r": 2, ".tex": 2,
 }
 _PDF_SETTINGS: Final[frozenset[str]] = frozenset((

@@ -1,7 +1,8 @@
 """Unit tests for JSON notebook cell extraction and provenance.
 
-Tests use synthetic notebook JSON and never execute code cells. Outputs,
-metadata, and raw cells are intentionally excluded from source units.
+Tests use synthetic notebook JSON and never execute code cells. Of the stored
+outputs, only printed text, results as text and errors become part of a source
+unit. Metadata and raw cells are intentionally excluded.
 
 """
 
@@ -18,6 +19,18 @@ import unittest
 from kilin.sources.extensions import sources_ipynb
 from kilin.sources.sources import SourceFile, SourceUnit
 from tests.kilin.sources._support import fixture_text
+
+
+def _printed(text: object, name: str = "stdout") -> dict[str, object]:
+    """Return printed text in the form in which a notebook stores it."""
+
+    return {"output_type": "stream", "name": name, "text": text}
+
+
+def _shown(data: object) -> dict[str, object]:
+    """Return a result with the forms in which a notebook stores it."""
+
+    return {"output_type": "display_data", "metadata": {}, "data": data}
 
 
 class TestNotebookExtraction(unittest.TestCase):
@@ -44,8 +57,8 @@ class TestNotebookExtraction(unittest.TestCase):
             Path("sample.ipynb"), json.dumps(notebook)
         ))
 
-    def test_fixture_excludes_outputs_metadata_and_raw_cells(self) -> None:
-        """Index only visible code and Markdown cell sources."""
+    def test_fixture_excludes_metadata_raw_cells_and_pictures(self) -> None:
+        """Index code with its printed output, and Markdown cells."""
 
         units = sources_ipynb.extract_source_units(SourceFile(
             Path("sample.ipynb"), fixture_text("sample.ipynb")
@@ -59,15 +72,10 @@ class TestNotebookExtraction(unittest.TestCase):
             ],
         )
         self.assertEqual(units[0].section, "Notebook overview")
-        self.assertEqual((units[1].start_line, units[1].end_line), (1, 2))
-        text = "".join(unit.text for unit in units)
-        for marker in (
-            "DO NOT INDEX OUTPUTS",
-            "DO NOT INDEX METADATA",
-            "DO NOT INDEX RAW CELLS",
-        ):
-            with self.subTest(marker=marker):
-                self.assertNotIn(marker, text)
+        self.assertEqual((units[1].start_line, units[1].end_line), (1, 4))
+        self.assertEqual(units[1].text, "value = 1\nprint(value)\nOutput:\n1")
+        self.assertEqual((units[2].start_line, units[2].end_line), (1, 1))
+        self.assertNotIn("DO NOT INDEX", "".join(unit.text for unit in units))
 
     def test_string_and_list_sources_are_supported(self) -> None:
         """Join string-array sources and preserve plain string sources."""
@@ -200,6 +208,131 @@ class TestNotebookExtraction(unittest.TestCase):
         """Return no units for a valid notebook with no cells."""
 
         self.assertEqual(self._extract([]), [])
+
+
+class TestNotebookOutputs(unittest.TestCase):
+    """Read what a cell has printed together with its code."""
+
+    def _assert_read(self, outputs: object, expected: str | None) -> None:
+        """Compare the output read below a line of code, or None for none."""
+
+        code = "bake(loaves)"
+        units = TestNotebookExtraction._extract([
+            {"cell_type": "code", "source": code, "outputs": outputs},
+        ])
+        self.assertEqual([unit.text for unit in units], [
+            code if expected is None else f"{code}\nOutput:\n{expected}"
+        ])
+
+    def test_output_stands_below_the_code_of_its_cell(self) -> None:
+        """Keep both in one unit, and the line numbers of the code."""
+
+        for source, output in (
+            ("loss = 14.6\nprint(loss, 'g')", "14.6 g\n"),
+            (["loss = 14.6\n", "print(loss, 'g')\n"], ["14.6 ", "g"]),
+        ):
+            with self.subTest(source=source):
+                units = TestNotebookExtraction._extract([
+                    {"cell_type": "markdown", "source": "# Loaves",
+                     "outputs": [_printed("not of a code cell")]},
+                    {"cell_type": "code", "source": source,
+                     "outputs": [_printed(output)]},
+                ])
+                self.assertEqual(
+                    [(unit.kind, unit.cell, unit.start_line, unit.end_line)
+                     for unit in units],
+                    [("notebook_markdown", 1, 1, 1),
+                     ("notebook_code", 2, 1, 4)],
+                )
+                self.assertEqual(
+                    units[1].text,
+                    "loss = 14.6\nprint(loss, 'g')\nOutput:\n14.6 g",
+                )
+
+    def test_printed_text_results_and_errors_are_read(self) -> None:
+        """Keep their order, and begin a result or an error on a new line."""
+
+        error = {"output_type": "error", "ename": "KeyError",
+                 "evalue": "'rye'", "traceback": ["Traceback", "line 3"]}
+        for outputs, expected in (
+            ([_printed("\n  rye\n\nwheat\n\n")], "  rye\n\nwheat"),
+            ([_shown({"text/html": "<b>2</b>", "text/plain": ["1 \n", "2"]})],
+             "1\n2"),
+            # Of a picture, the line of text that stands for it is read.
+            ([_shown({"image/png": "iVBORw0KGgo=", "text/plain": "<Figure>"})],
+             "<Figure>"),
+            ([error], "KeyError: 'rye'"),
+            ([{**error, "evalue": ""}], "KeyError"),
+            ([_printed("first"), _shown({"text/plain": "second"}),
+              _printed("third\n"), error],
+             "first\nsecond\nthird\nKeyError: 'rye'"),
+            # A program can print one line in several pieces.
+            ([_printed("1, "), _printed("2, "), _printed("warning", "stderr"),
+              _printed("3")], "1, 2,\n3"),
+        ):
+            with self.subTest(expected=expected):
+                self._assert_read(outputs, expected)
+
+    def test_other_outputs_leave_the_code_as_it_is(self) -> None:
+        """Leave out warnings, widgets, and what has no text or no form."""
+
+        widget = {"application/vnd.jupyter.widget-view+json": {},
+                  "text/plain": "  0%|          | 0/9 [00:00<?, ?it/s]"}
+        for outputs in (
+            [_printed("UserWarning: The oven is cold.\n", "stderr")],
+            [_shown(widget)], [_shown({"image/png": "iVBORw0KGgo="})],
+            [_printed(" \n\n")], [],
+            # Outputs of another form do not make the notebook unreadable.
+            None, "text", 4, {"text": "text"}, [None], ["text"], [[]], [{}],
+            [{"text": "text"}], [{"output_type": ["stream"], "text": "text"}],
+            [_printed(None)], [_printed(4)], [_printed({"a": "b"})],
+            [_shown(None)], [_shown(["text/plain"])],
+            [_shown({"text/plain": None})],
+            [_shown({"text/plain": {"a": "b"}})], [{"output_type": "error"}],
+        ):
+            with self.subTest(outputs=outputs):
+                self._assert_read(outputs, None)
+
+    def test_only_the_last_state_of_a_line_is_read(self) -> None:
+        """Leave out colors, and what a program has written over."""
+
+        for outputs, expected in (
+            ([_printed("\x1b[1;31mtoo dry\x1b[0m\n")], "too dry"),
+            ([_printed("  0%|  |\r 50%|# |\r100%|##|\nbaked\r\n")],
+             "100%|##|\nbaked"),
+            ([_printed("\r 50%"), _printed("\r100%"), _printed("\n")],
+             "100%"),
+        ):
+            with self.subTest(expected=expected):
+                self._assert_read(outputs, expected)
+
+    def test_long_output_keeps_its_beginning_and_its_end(self) -> None:
+        """Count all outputs of a cell, and cut at the ends of lines."""
+
+        limit = sources_ipynb._MAX_OUTPUT_CHARACTERS
+        self.assertEqual(limit, 2000)
+        self._assert_read([_printed("-" * limit)], "-" * limit)
+        # 300 lines of 15 characters: 62 fit into half of the limit.
+        lines = [f"loaf {number}: 812 g" for number in range(100, 400)]
+        expected = "\n".join([
+            *lines[:62], "[… 2,817 characters left out …]", *lines[-62:],
+        ])
+        self._assert_read([_printed("\n".join(lines))], expected)
+        self._assert_read([
+            _printed("\n".join(lines[:150])),
+            _shown({"text/plain": "\n".join(lines[150:])}),
+        ], expected)
+        # A line that is too long by itself is cut inside.
+        self._assert_read(
+            [_printed("a" * 2500 + "b" * 2500)], "a" * 1000
+            + "\n[… 3,000 characters left out …]\n" + "b" * 1000,
+        )
+
+    def test_half_of_an_emoji_in_an_output_is_replaced(self) -> None:
+        """Keep the text in a form that can be saved."""
+
+        self._assert_read([_printed("\ud83d\ude00 \ud83d baked")],
+                          "\U0001f600 \ufffd baked")
 
 
 if __name__ == "__main__":
