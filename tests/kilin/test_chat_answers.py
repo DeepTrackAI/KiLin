@@ -480,6 +480,56 @@ class TestLists(ChatAnswerFixture):
         self.assertEqual(answer.numbers, (1, 3, 4))
         self.assertEqual(answer.activity, "Reading the outline of this chat")
 
+    def test_what_the_user_told_follows_the_topics(self) -> None:
+        self._save("Laser", [
+            self._told(1, "We measure in May."),
+            _turn(2, "Which lasers are there?", "Two.", "Two lasers."),
+            _turn(3, "We take the new one.", "Noted.", "Noted.",
+                  intent="statement", related_turn_ids=[2]),
+            _turn(4, "Is it strong?", "Yes.", "It is.",
+                  related_turn_ids=[3]),
+            _turn(5, "Is the lab free in May?", "Yes.", "It is free.",
+                  related_turn_ids=[1])])
+        answer = self._answer("What have we discussed?", "Laser")
+        self.assertEqual(answer.text, "\n\n".join((
+            "**Topics in this chat**",
+            # A topic that begins with a statement has its first question.
+            "- **Is the lab free in May?** \u2192 It is free.\n"
+            "- **Which lasers are there?** \u2192 Two lasers. "
+            "(and 1 more question)",
+            "**What you told me in this chat**",
+            "- We measure in May. (question 1)\n"
+            "- We take the new one. (question 3)",
+            f"*This comes from the outline of this chat. {_NOT_SEARCHED}*")))
+        self.assertEqual([item.number for item in answer.references],
+                         [5, 2, 1, 3])
+        self.assertEqual(answer.numbers, (1, 2, 3, 5))
+        # The outline keeps everything in its place.
+        outline = self._answer("Summarize this conversation.", "Laser").text
+        self.assertIn("  - We take the new one. \u2192 Noted.", outline)
+        for text in (outline, self._answer(
+                "What is still open?", "Laser").text):
+            self.assertNotIn("What you told me", text)
+        # Nothing but statements.
+        self._save("Plan", [self._told(6, "We begin in June.")], created=2,
+                   updated=2)
+        self.assertTrue(self._answer(
+            "What have we discussed?", "Plan").text.startswith(
+                "**What you told me in this chat**\n\n- We begin"))
+        answer = self._answer("What have we discussed in this project?")
+        self.assertIn("\n\n".join((
+            "**Topics in this project**", "**Laser**", "- **Is the lab")),
+            answer.text)
+        self.assertIn("\n\n".join((
+            "**What you told me in this project**", "**Plan**",
+            "- We begin in June. (question 1)", "**Laser**",
+            "- We measure")), answer.text)
+        self.assertEqual(
+            [(item.conversation_id[13:], item.number)
+             for item in answer.references],
+            [("Laser", 5), ("Laser", 2), ("Plan", 1), ("Laser", 1),
+             ("Laser", 3)])
+
     def test_open_questions(self) -> None:
         self._save("Laser", self.laser)
         answer = self._answer("What is still open?", "Laser")

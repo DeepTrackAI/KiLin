@@ -58,8 +58,8 @@ import re
 from typing import Final, TypeVar
 
 from kilin.about_chat import (
-    DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY, THIS_CHAT,
-    TOPIC, ChatQuestion, about_chat, topic_words,
+    COVERED, DECIDED, OPEN, OTHER_CHATS, PROJECT, REMEMBERED, SUMMARY,
+    THIS_CHAT, TOPIC, ChatQuestion, about_chat, topic_words,
 )
 from kilin.conversation_format import _parse_utc_timestamp
 from kilin.conversation_memory.feedback import FeedbackSnapshot, FeedbackStore
@@ -1049,8 +1049,8 @@ def _lines(
     Returns
     -------
     tuple[tuple[str, OutlineEntry], ...]
-        Items of a Markdown list with their questions: the topics, the
-        questions without an answer, or all questions.
+        Items of a Markdown list with their questions: the topics without
+        what the user only told, the questions without an answer, or all.
 
     """
 
@@ -1064,12 +1064,14 @@ def _lines(
                  *outline.with_status(UNANSWERED)),
                 key=lambda entry: entry.number)
             if about_chat(entry.question) is None)
+    topics = [[entry for entry in topic.entries if not entry.told]
+              for topic in outline.topics]
     return tuple(
-        (f"- {topic.entries[0].line(title=True)}" + (
+        (f"- {first.line(title=True)}" + (
             " (" + _TEXTS.AND_MORE.format(questions=counted(
-                len(topic.entries) - 1, _TEXTS.MORE_QUESTIONS)) + ")"
-            if len(topic.entries) > 1 else ""), topic.entries[0])
-        for topic in outline.topics)
+                len(others), _TEXTS.MORE_QUESTIONS)) + ")"
+            if others else ""), first)
+        for first, *others in filter(None, topics))
 
 
 def _latest(
@@ -1124,7 +1126,8 @@ def _listed(
     Returns
     -------
     ChatAnswer
-        A list for each chat that has something to tell.
+        A list for each chat that has something to tell. What the user only
+        told follows the topics.
 
     """
 
@@ -1170,11 +1173,16 @@ def _listed(
         references += [ChatReference(
             chat.conversation_id, entry.turn_uuid, entry.number,
         ) for entry in entries]
-    if not references:
-        parts.append(_TEXTS.ALL_ANSWERED.format(place=place))
     if not_listed:
         parts.append(_TEXTS.CHATS_NOT_LISTED.format(
             chats=counted(not_listed, _TEXTS.MORE_CHATS)))
+    if question.kind == COVERED:
+        told, more = _told(where, chats)
+        # Without a topic, its title goes.
+        parts = [*(parts if references else ()), *told]
+        references += more
+    if not references:
+        parts.append(_TEXTS.ALL_ANSWERED.format(place=place))
     parts.append(f"*{source} {_TEXTS.NOT_SEARCHED}*")
     return ChatAnswer(
         question, where, "\n\n".join(parts),

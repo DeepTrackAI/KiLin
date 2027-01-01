@@ -146,9 +146,11 @@ documents say. `ask()` answers them with the saved turns, before the routing:
   of this project." Nothing else is done about it: no model answers, and the documents
   are not searched. If it stands only in turns that are not quoted, such as disliked
   ones, the answer says this.
-- **"What have we discussed?"** lists the topics of the outline, **"What is still
-  open?"** the questions without an answer, and **"Summarize this conversation."** the
-  whole outline. An answer has at most 60 lines, the latest ones.
+- **"What have we discussed?"** lists the topics of the outline by their questions, and
+  below them what the user
+  [only told](answering_pipeline.md#what-the-user-only-tells). **"What is still open?"**
+  lists the questions without an answer, and **"Summarize this conversation."** the whole
+  outline. Each list has at most 60 lines, the latest ones.
 - **"What did I ask you to remember?"** lists
   [what KíLín always remembers](#what-is-remembered) there, in the user's words, or says
   that there is nothing yet and how to do it. **"What do you remember about the laser?"**
