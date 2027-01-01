@@ -163,8 +163,7 @@ class TranscriptReview:
 
         files = self._files
         return render_transcript(
-            files.original, files.recipe,
-            files.replay if files.replay.is_dir() else None)
+            files.original, files.replay if files.replay.is_dir() else None)
 
     def _open(self) -> None:
         """Show the transcript and the saved comments of the reviewer."""

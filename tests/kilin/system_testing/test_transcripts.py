@@ -36,7 +36,7 @@ class TestReferenceOnly(TranscriptRepository):
     """Without a replay, a page shows the reference alone."""
 
     def test_chats_branches_and_deleted_chats(self):
-        text = render_transcript(self.original, self.recipe)
+        text = render_transcript(self.original)
         self.assertTrue(text.startswith(generated_marker() + "\n"))
         for part in (
             "Project type: literature · Backend: mlx",
@@ -45,8 +45,8 @@ class TestReferenceOnly(TranscriptRepository):
             "## Chat 1: Main chat\n", "## Chat 2: Branch\n",
             "*Branch of “Main chat”.*",
             "*Continues from Turn 1 · Q01, shown above.*", "(deleted)",
-            # Literal recipe questions have a label, others do not.
-            "### Turn 1 · Q01\n", "### Turn 2\n", "### Turn 3 · Q03\n",
+            "### Turn 1 · Q01\n", "### Turn 2 · Q02\n",
+            "### Turn 3 · Q03\n", "### Turn 4 · Q04\n",
             "| [Turn 1 · Q01](#turn-1--q01) | reference only "
             "| Which method is used? |",
             "Reference · Intent: `question_answering` · Model: test "
@@ -59,14 +59,13 @@ class TestReferenceOnly(TranscriptRepository):
         self.assertEqual(text.count("> Which method is used?"), 1)
 
     def test_links_between_the_list_and_the_turns(self):
-        text = render_transcript(self.original, self.recipe)
+        text = render_transcript(self.original)
         top, *sections = text.split("\n### ")
         self.assertIn("\n## Turns\n\n| Turn | Status | Question |\n", top)
         # Each entry leads to the heading of its turn, which is there once.
         links = re.findall(r"^\| \[(.+?)\]\(#(.+?)\) \|", top, re.M)
         self.assertEqual(links, [
-            ("Turn 1 · Q01", "turn-1--q01"), ("Turn 2", "turn-2"),
-            ("Turn 3 · Q03", "turn-3--q03"), ("Turn 4", "turn-4")])
+            (f"Turn {n} · Q0{n}", f"turn-{n}--q0{n}") for n in range(1, 5)])
         self.assertEqual(sorted(name for name, _ in links),
                          sorted(part.split("\n")[0] for part in sections))
         # Below its details, each turn leads back.
@@ -76,7 +75,7 @@ class TestReferenceOnly(TranscriptRepository):
                           part.split("</details>")[-1])
 
     def test_nothing_that_changes_between_runs(self):
-        text = render_transcript(self.original, self.recipe)
+        text = render_transcript(self.original)
         for volatile in ("2026-12-01", "conversation_", str(self.root)):
             self.assertNotIn(volatile, text)
 
@@ -104,44 +103,6 @@ class TestReferenceOnly(TranscriptRepository):
         with self.assertRaisesRegex(ValueError, "conversation_bad.json"):
             load_chats(self.root / "930_bad_original")
 
-    def test_labels_of_a_suites_own_helpers(self):
-        self.write_recipe(
-            'ask_report(r, "Q01", "Which method is used?", "x.md")\n',
-            'other(r, "Q02", "And the alternative?")\n',
-            'ask_report(r, "Q03")\n',
-            'r.ask("Label", "Discarded?")\n',
-            'build()("Q04", "Discarded?")\n',
-        )
-        # KíLín's own helper is known. A suite can name others.
-        text = render_transcript(self.original, self.recipe)
-        self.assertIn("### Turn 1 · Q01\n", text)
-        self.assertNotIn("Q02", text)
-        self.assertNotIn("Q04", text)
-        text = render_transcript(self.original, self.recipe,
-                                 question_helpers={"other": 1})
-        self.assertIn("### Turn 1 · Q01\n", text)
-        self.assertIn(" · Q02\n", text)
-
-    def test_repeated_questions_and_unreadable_cells(self):
-        self.recipe.write_text(json.dumps({"cells": [
-            {"cell_type": "code", "source": ["%magic is no Python\n"]},
-            {"cell_type": "code", "source": ['r.ask("Q07", "Again?")\n',
-                                             'r.ask("Q08", "Again?")\n']},
-        ]}), encoding="utf-8")
-        self.assertEqual(transcripts._recipe_labels(self.recipe, {}),
-                         {"Again?": ["Q07", "Q08"]})
-        turns = [{"conversation_turn_uuid": n, "question": "Again?",
-                  "parameters": {}} for n in range(3)]
-        labels = {"Again?": ["Q07", "Q08"]}
-        title = transcripts._titles(turns, labels)
-        self.assertEqual([title(n) for n in range(3)],
-                         ["Turn 1 · Q07", "Turn 2 · Q08", "Turn 3"])
-        # A regenerated answer does not take the label of a later question.
-        turns[1]["parameters"][REPLACES_FIELD] = 0
-        title = transcripts._titles(turns, labels)
-        self.assertEqual([title(n) for n in range(3)],
-                         ["Turn 1 · Q07", "Turn 2", "Turn 3 · Q08"])
-
     def test_regenerated_answers_name_each_other(self):
         store = ConversationStore(self.original)
         first = turn(10, "Once more?", "One.")
@@ -160,14 +121,9 @@ class TestReferenceOnly(TranscriptRepository):
             "reference only · replaced", "reference only", "reference only"])
         sections = page.split("\n### ")[-3:]
         self.assertEqual([section.split("\n")[4] for section in sections], [
-            "*Replaced by Turn 6.*",
-            "*Regenerated answer, replaces Turn 5.*",
-            "*Regenerated answer, replaces Turn 6.*"])
-
-    def test_missing_recipe_has_no_labels(self):
-        self.recipe.unlink()
-        self.assertIn("### Turn 1\n",
-                      render_transcript(self.original, self.recipe))
+            "*Replaced by Turn 6 · Q06.*",
+            "*Regenerated answer, replaces Turn 5 · Q05.*",
+            "*Regenerated answer, replaces Turn 6 · Q06.*"])
 
 
 class TestSideBySide(TranscriptRepository):
@@ -177,7 +133,7 @@ class TestSideBySide(TranscriptRepository):
         self.add_replay()
         (self.workspaces / f"{STEM}_comparison.md").write_text(
             "x", encoding="utf-8")
-        text = render_transcript(self.original, self.recipe, self.replay)
+        text = render_transcript(self.original, self.replay)
         for part in (
             f"Workspaces: [reference](../workspaces/{STEM}_original/) · "
             f"[replay](../workspaces/{STEM}_replay/) · [comparison report]"
@@ -185,7 +141,7 @@ class TestSideBySide(TranscriptRepository):
             "4 turns: 1 same, 1 different answers, 2 not matched",
             "| [Turn 1 · Q01](#turn-1--q01) | ✅ same "
             "| Which method is used? |",
-            "| [Turn 2](#turn-2) | ⚠️ different · Tool |",
+            "| [Turn 2 · Q02](#turn-2--q02) | ⚠️ different · Tool |",
             "| [Turn 3 · Q03](#turn-3--q03) | ❌ not reached |",
             "## Chat 3: Conversation 3 (deleted)",
             # Equal facts are listed once, others get a row of their own.
@@ -199,6 +155,28 @@ class TestSideBySide(TranscriptRepository):
         ):
             self.assertIn(part, text)
 
+    def test_numbers_are_the_same_with_and_without_a_replay(self):
+        def titles(replay: Path | None) -> list[str]:
+            return re.findall(r"^### (.+)$", render_transcript(
+                self.original, replay), re.M)
+
+        # The comments count the questions in the same way.
+        targets = review_targets(ordered_turns(load_chats(self.original)))
+        numbers = [target.question_id for target in targets.values()][1:]
+        expected = [f"Turn {n} · {number}"
+                    for n, number in enumerate(numbers, 1)]
+        self.assertEqual(len(expected), 4)
+        self.assertEqual(titles(None), expected)
+        self.add_replay()
+        self.assertEqual(titles(self.replay), expected)
+        # A saved report decides nothing, whatever it has counted.
+        for questions in (4, 5):
+            with self.subTest(questions=questions):
+                self.write_report(f"{STEM}_comparison.json", {"original": {
+                    "operations": [{"kind": "ask", "status": "completed"}
+                                   ] * questions}})
+                self.assertEqual(titles(self.replay), expected)
+
     def test_links_start_at_the_folder_of_the_page(self):
         text = render_transcript(self.original, output=self.root)
         self.assertIn(f"[reference](workspaces/{STEM}_original/)", text)
@@ -210,7 +188,7 @@ class TestSideBySide(TranscriptRepository):
     def test_other_question_and_additional_turns(self):
         self.add_replay(turn(0, "Another question?", "Method A [1]."),
                         *(turn(n, f"More {n}?", "") for n in range(1, 5)))
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("**❌ Different question", text)
         self.assertIn("| **Question ≠** | Which method is used? | "
                       "Another question? |", text)
@@ -223,7 +201,7 @@ class TestSideBySide(TranscriptRepository):
         self.add_replay(
             replace(self.cited_turn(), answer=f"{thoughts}Method A [1]."),
             *(turn(n, f"More {n}?", f"{thoughts}Yes.") for n in range(1, 5)))
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         folded = ("<details><summary>Show</summary>A or B? See [2]."
                   "</details>")
         self.assertIn("**⚠️ Different answer**", text)
@@ -241,7 +219,7 @@ class TestSideBySide(TranscriptRepository):
         self.add_replay()
         path = next((self.replay / "logs" / "traces").glob("conv*.json"))
         path.write_text("{}", encoding="utf-8")
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("The replay could not be read: ", text)
         self.assertIn("4 not matched", text)
 
@@ -299,7 +277,7 @@ class TestDetails(TranscriptRepository):
             invalid_citations=[7],
         ))
         self.reports()
-        text = render_transcript(self.original, self.recipe, self.replay)
+        text = render_transcript(self.original, self.replay)
         for part in (
             "Runs: reference KíLín 0.1.0b2 · replay KíLín 0.1.0b3, commit "
             "1d0fa6b · Replay stopped at Q03: Replay failed at original "
@@ -389,7 +367,7 @@ class TestDetails(TranscriptRepository):
             {"experiment": f"{STEM}_original", "replay_status": "completed",
              "issues": [{"severity": "info", "message": "minor"},
                         {"severity": "review", "message": "look"}]}])
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("🔎 **Review:** look", text)
         self.assertNotIn("minor", text)
         self.assertNotIn("Replay failed at original sequence 9", text)
@@ -406,11 +384,11 @@ class TestDetails(TranscriptRepository):
                 t["conversation_turn_uuid"]
                 for t in ordered_turns(load_chats(folder))]}]
         path.write_text(json.dumps(data), encoding="utf-8")
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("whole run note", text)
         data["replayed"]["conversations"] = [{"turn_uuids": ["other"]}]
         path.write_text(json.dumps(data), encoding="utf-8")
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("Replay historical inspection; saved comparison does "
                       "not match", text)
         self.assertNotIn("whole run note", text)
@@ -421,7 +399,7 @@ class TestDetails(TranscriptRepository):
         (self.workspaces / f"{STEM}_comparison.json").write_text(
             "{", encoding="utf-8")
         self.write_report("_batch_summary.json", {"not": "a list"})
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertNotIn("Runs: ", text)
         self.assertIn("1 same, 1 different", text)
 
@@ -434,7 +412,7 @@ class TestDetails(TranscriptRepository):
         data["replay_execution"]["recorded"]["environment"][
             "git_dirty"] = True
         path.write_text(json.dumps(data), encoding="utf-8")
-        text = render_transcript(self.original, None, self.replay)
+        text = render_transcript(self.original, self.replay)
         self.assertIn("commit 1d0fa6b with local changes · Replay stopped "
                       "at Q03 (historical report)", text)
 
@@ -758,8 +736,8 @@ class TestComments(TranscriptRepository):
             f"| [Turn 1 · Q01]({page}#turn-1--q01): Which method is used? "
             "| **anna:** TODO: Cite \\| page 3.<br>**zoe:** todo: small "
             "letters | ✅ same |\n"
-            f"| [Turn 2]({page}#turn-2): Generated question 1 | **anna:** "
-            "CHECK: \\*Rare\\* word.<br>TODO: is no label here. "
+            f"| [Turn 2 · Q02]({page}#turn-2--q02): Generated question 1 "
+            "| **anna:** CHECK: \\*Rare\\* word.<br>TODO: is no label here. "
             "| ⚠️ different |\n"))
         # GitHub makes these anchors from the headings.
         self.assertIn("\n### Turn 1 · Q01\n",
