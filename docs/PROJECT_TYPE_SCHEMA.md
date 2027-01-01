@@ -332,7 +332,10 @@ override only one name without affecting the others. With
 KíLín adds the
 [missing ones](answering_pipeline.md#missing-citations). All six bundled
 types enable the four conditions, except for explicit opt-outs in
-small talk and dedicated source-free editing intents. Writing's
+small talk and dedicated source-free editing intents. `rephrase_previous` in
+Literature and Code only turns off `evidence_unavailable`: without passages, the
+earlier answer
+[is all that it needs](answering_pipeline.md#passages-of-earlier-answers). Writing's
 `grounded_writing` intent replaces the citation-placement text so that
 citations appear in separate evidence notes, not in the copyable
 manuscript draft. It turns the multi-source text off: the numbers in the

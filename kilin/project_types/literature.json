@@ -521,8 +521,15 @@
       }
     },
     "rephrase_previous": {
+      "conditional_prompts": {
+        "evidence_unavailable": false
+      },
+      "conditional_answer_guidance": {
+        "evidence_unavailable": false
+      },
       "description": "Rephrase, simplify, shorten, expand, summarize, or translate the previous answer, or change its length or format ('in two sentences', 'as a list', 'in simpler words'), without needing new information.",
-      "system_prompt": "Rework the previous answer as requested. Preserve its meaning without introducing unsupported factual claims or presenting its previous attributions as independently verified.",
+      "system_prompt": "Rework the previous answer as requested. Keep its facts and add none.",
+      "answer_guidance": "Reply with the new version only. Follow the requested length, language or form; otherwise keep the length of the previous answer.",
       "history": {
         "policy": "relevant"
       },
