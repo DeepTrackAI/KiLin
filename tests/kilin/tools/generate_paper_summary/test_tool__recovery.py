@@ -11,6 +11,7 @@ network. A partial report never replaces a completed report.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -118,6 +119,26 @@ class TestReportRecovery(unittest.TestCase):
         self.assertNotIn("\nInvalid\n", text)
         self.assertIn("Third completed", text)
         self.assertIn("Not completed:", text)
+
+    def test_failed_section_of_a_shortened_report_is_not_checked(self):
+        """What is written in its place has a number that is no result."""
+
+        self.stack.enter_context(patch.object(
+            tool, "choose_template",
+            return_value=replace(self.template, max_total_words=20),
+        ))
+        self.section.side_effect = [
+            ("First completed section has useful information.", []),
+            IncompleteModelResponse(
+                "The reply ended at 4096 tokens.", reason="token_limit",
+            ),
+            ("Third completed section has other information.", []),
+        ]
+        result = self._run()
+        self.assertEqual(result.summary["status"], "partial")
+        text = (self.root / result.summary["saved"]).read_text()
+        self.assertIn("4096", text)
+        self.assertNotIn("names numbers", text)
 
     def test_part_at_the_output_limit_does_not_make_a_partial_report(self):
         """Complete the report from the halves of a part."""

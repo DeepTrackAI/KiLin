@@ -1871,7 +1871,8 @@ class _Report:
         Name and text of every section. One that could not be written says
         why.
     accepted: list[tuple[str, str]]
-        The sections that the model or the code completed.
+        The sections that the model or the code completed, with the text
+        that they have in ``sections``.
     fixes: list[str]
         The problems that the model was asked to fix.
     omissions: list[str]
@@ -1995,6 +1996,9 @@ def _write_report(
 
     if template.max_total_words:
         report.sections = _fit_total(report.sections, template)
+        # No check reads what was cut.
+        saved = dict(report.sections)
+        report.accepted = [(name, saved[name]) for name, _ in report.accepted]
     if report.failures:
         _drop_invalid(report, template)
     report.partial = bool(report.failures) or reading.incomplete

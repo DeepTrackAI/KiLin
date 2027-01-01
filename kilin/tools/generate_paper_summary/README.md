@@ -140,7 +140,9 @@ A template asks for findings, also of a study plan that has none, and a model
 then tends to invent measured values. So every number of the headline and of
 the sections written from notes is looked up in the passages of the document
 (`kilin/tools/_shared/report_numbers.py`, no model). A section with other
-numbers is sent back with the reading notes.
+numbers is sent back with the reading notes. The warning about those that stay
+is made from the text that is saved: a number in a sentence that was cut,
+because the report was too long, is not named.
 
 A number counts as known if the document has it as a word, rounded to at least
 two digits, as a share or a percentage, or in a unit 1,000 times larger or
