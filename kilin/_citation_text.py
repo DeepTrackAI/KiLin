@@ -57,7 +57,12 @@ _CITATION = re.compile(_CITATION_PATTERN, re.I)
 _PLAIN_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 _PLACEHOLDER = re.compile(
     rf"\[[ \t]*{_WORDS.SOURCE_WORD}[ \t]*:?[ \t]*\]", re.I)
-_FENCE_LINE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.M)
+# Where a block of code begins or ends, also inside of a list. A line that has
+# more backticks behind the first ones is text with code in it.
+_FENCE_LINE = re.compile(
+    r"^[ \t]*(`{3,}(?![^\n]*`)|~{3,})([^\n]*)", re.M)
+# Code in a line of text. A backtick without a partner begins none.
+_CODE_IN_LINE = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
 _LABEL = r"(?:[^\[\]\\\n]|\\[^\n]|\[[^\[\]\n]*\])*"
 _DESTINATION = r"(?:[^()\\\n]|\\[^\n]|\([^()\n]*\))*"
 _DEFINITION = re.compile(rf"^ {{0,3}}\[({_LABEL})\]:[^\n]*", re.M)
@@ -101,6 +106,29 @@ def _prose_blocks(text: str) -> Iterator[tuple[int, str]]:
             start = match.end()
     if not fence:
         yield start, text[start:]
+
+
+def _prose_parts(text: str) -> Iterator[tuple[int, int]]:
+    """Find the parts of a text that are no code.
+
+    Parameters
+    ----------
+    text: str
+        Markdown text with blocks of code, and code in its lines.
+
+    Yields
+    ------
+    tuple[int, int]
+        Start and exclusive end of each part.
+
+    """
+
+    for offset, block in _prose_blocks(text):
+        start = offset
+        for code in _CODE_IN_LINE.finditer(block):
+            yield start, offset + code.start()
+            start = offset + code.end()
+        yield start, offset + len(block)
 
 
 def _citation_spans(text: str) -> Iterator[tuple[int, int]]:
@@ -193,17 +221,18 @@ def cited_numbers(text: str) -> tuple[int | str, ...]:
     -------
     tuple[int | str, ...]
         The numbers of plain citations such as ``[2]`` and ``[1, 3]``, each
-        once, in the order of the text. A number of more than 15 digits stays
-        text, because Python limits the conversion of enormous ones; no
-        passage has such a number.
+        once, in the order of the text. In code they are none: ``rows[0]`` is
+        an index. A number of more than 15 digits stays text, because Python
+        limits the conversion of enormous ones; no passage has such a number.
 
     """
 
     found: dict[int | str, None] = {}
-    for group in _PLAIN_CITATION.findall(text):
-        for number in re.findall(r"\d+", group):
-            digits = number.lstrip("0") or "0"
-            found[digits if len(digits) > 15 else int(digits)] = None
+    for start, end in _prose_parts(text):
+        for group in _PLAIN_CITATION.finditer(text, start, end):
+            for number in re.findall(r"\d+", group[1]):
+                digits = number.lstrip("0") or "0"
+                found[digits if len(digits) > 15 else int(digits)] = None
     return tuple(found)
 
 

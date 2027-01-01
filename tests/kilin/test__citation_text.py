@@ -51,6 +51,28 @@ class TestCitationText(unittest.TestCase):
             with self.subTest(text=text[:60]):
                 self.assertEqual(cited_numbers(text), numbers)
 
+    def test_numbers_in_code_are_not_cited(self) -> None:
+        for text, numbers in (
+            ("`rows[0]` and `rows[3]` come first [2].", (2,)),
+            # Between more backticks, code can have some of its own.
+            ("See ``[`rows`][3]`` and ``` `rows[4]` ``` [1].", (1,)),
+            ("Here:\n```python\nlast = rows[3]\n```\nIt is [2].", (2,)),
+            ("Here:\n~~~\nlast = rows[3]\n~~~\nIt is [2].", (2,)),
+            # Not closed yet.
+            ("It is [2]:\n```\nlast = rows[3]", (2,)),
+            # The same in a list.
+            ("1. Read it:\n\n       ```\n       rows[3]\n       ```\n"
+             "2. Use it [2].", (2,)),
+            # Code in a line begins no block, also with three backticks.
+            ("```rows[3]``` is the last [2].\nThe first is this [1].",
+             (2, 1)),
+            # A backtick without a partner begins no code.
+            ("The sign ` is rare [2].\nSo is this ` one [1].", (2, 1)),
+            ("Two `` and one ` are different [2].", (2,)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(cited_numbers(text), numbers)
+
     def test_keep_non_citation_brackets_and_links(self) -> None:
         text = (
             "Keep [abc], `array[1]`, ``[source]`code`` and \\[1].\n"
@@ -89,6 +111,16 @@ class TestCitationText(unittest.TestCase):
                 self.assertEqual(
                     remove_history_citations(f"{code}Value [2]."),
                     f"{code}Value.")
+
+    def test_where_a_fence_stands(self) -> None:
+        for text, expected in (
+            ("1. Read it [1]:\n\n\t```\n\trows[3]\n\t```\n2. Use it [2].",
+             "1. Read it:\n\n\t```\n\trows[3]\n\t```\n2. Use it."),
+            ("```rows[3]``` is the last [2].\nThe first is this [1].",
+             "```rows[3]``` is the last.\nThe first is this."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(remove_history_citations(text), expected)
 
     def test_keep_fenced_code_and_unclosed_fence(self) -> None:
         text = (

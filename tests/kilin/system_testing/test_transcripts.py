@@ -197,6 +197,13 @@ class TestSideBySide(TranscriptRepository):
                       "> More 4?\n\n| | Replay |", text)
         self.assertIn(", 1 only in the replay", text)
 
+    def test_numbers_in_code_are_no_citations(self):
+        self.add_replay(
+            replace(self.cited_turn(), answer="Method `rows[2]` [1]."))
+        self.assertIn("Cited sources: [1] `paper.pdf`, lines 3–9; "
+                      "*+1 not cited*",
+                      render_transcript(self.original, self.replay))
+
     def test_thoughts_stand_apart_from_the_answer(self):
         thoughts = "<think>\nA or B? See [2].\n</think>\n\n"
         self.add_replay(
