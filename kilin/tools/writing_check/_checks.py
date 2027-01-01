@@ -4,11 +4,12 @@ Private to ``writing_check``. Some problems are only visible across the
 whole document, where a model reading one paragraph cannot see them, and
 are found reliably by code:
 
-- **Acronyms**: used before they are defined, or defined twice. The
-  abstract is read on its own, as journals expect it to define its
-  acronyms again; captions, keywords, lists of references and what stands
-  before the abstract are not read for acronyms. Those without a
-  definition are listed apart, because code cannot tell them from names.
+- **Acronyms**: used before they are defined, defined twice, or explained
+  only in another part. The abstract is read on its own, as journals
+  expect it to define its acronyms again; captions, keywords, lists of
+  references and what stands before the abstract are not read for
+  acronyms. Those without a definition are listed apart, because code
+  cannot tell them from names.
 - **Terms written several ways**: "data set", "data-set" and "dataset";
   the less frequent forms are reported, with the most frequent as the
   suggestion. URLs, file names and code names are not counted.
@@ -455,9 +456,10 @@ def _acronyms(
     -------
     tuple[dict[str, str], list[Finding], list[UndefinedAcronym]]
         Each acronym's long form, from its first definition; the findings:
-        the first use before a definition, and each definition after the
-        first; and the first use of each acronym without a definition,
-        unless it is commonly known. The abstract is checked on its own.
+        the first use before a definition, each definition after the
+        first, and the first use in the abstract or in the text if only the
+        other one or a caption has a definition; and the first use of each
+        acronym without a definition, unless it is commonly known.
 
     """
 
@@ -471,12 +473,17 @@ def _acronyms(
         i for i in range(len(paragraphs))
         if not paragraphs[i].caption and i not in unread
     ]
+    in_abstract = _read_part(paragraphs, [i for i in body if i in abstract])
+    in_text = _read_part(paragraphs, [i for i in body if i not in abstract])
+    captions = _read_part(paragraphs, [
+        i for i in range(len(paragraphs)) if paragraphs[i].caption
+    ])
     long_forms: dict[str, str] = {}
     findings = []
     undefined = []
-    for part in (
-        _read_part(paragraphs, [i for i in body if i in abstract]),
-        _read_part(paragraphs, [i for i in body if i not in abstract]),
+    for part, other, only_there in (
+        (in_abstract, in_text, _WORDS.ONLY_IN_TEXT),
+        (in_text, in_abstract, _WORDS.ONLY_IN_ABSTRACT),
     ):
         for short, long_form in part.long_forms.items():
             long_forms.setdefault(short, long_form)
@@ -489,15 +496,22 @@ def _acronyms(
                 max(0, offset - len(long_form) - 2),
             ))
         for short, (index, offset) in part.used.items():
-            if short not in part.defined:
+            if short in part.defined:
+                reason, where = _WORDS.DEFINED_LATER, part.defined[short]
+                if where < (index, offset):
+                    continue
+            elif short in other.defined:
+                reason, where = only_there, other.defined[short]
+            elif short in captions.defined:
+                reason, where = _WORDS.ONLY_IN_CAPTION, captions.defined[short]
+            else:
                 undefined.append(_undefined(paragraphs, index, offset, short))
-            elif (index, offset) < part.defined[short]:
-                later = _line_of(paragraphs, *part.defined[short], short)
-                findings.append(make_finding(
-                    paragraphs, index, LEVEL_CONSISTENCY, "acronym", short,
-                    "", _WORDS.DEFINED_LATER.format(short=short, line=later),
-                    offset,
-                ))
+                continue
+            line = _line_of(paragraphs, *where, short)
+            findings.append(make_finding(
+                paragraphs, index, LEVEL_CONSISTENCY, "acronym", short, "",
+                reason.format(short=short, line=line), offset,
+            ))
     undefined.sort(key=lambda one: one.paragraph)
     return long_forms, findings, undefined
 

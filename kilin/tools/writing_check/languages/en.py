@@ -43,7 +43,8 @@ __all__ = [
     "NONE_SAFE", "NOT_CHECKED", "NOT_READABLE", "NOT_SECTIONS", "NO_ABSTRACT",
     "NO_CALL", "NO_DESCRIPTION", "NO_FINDINGS", "NO_PROSE", "NO_PROSE_AT",
     "NO_REWRITE", "NO_SECTION", "NO_SECTION_NUMBER", "OLD_TEXT",
-    "ONE_FILE_ONLY", "ONE_LINE", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
+    "ONE_FILE_ONLY", "ONE_LINE", "ONLY_IN_ABSTRACT", "ONLY_IN_CAPTION",
+    "ONLY_IN_TEXT", "ORDER_CHANGED", "ORDINALS", "OTHERS_LISTED",
     "OTHER_SPELLING", "OTHER_TERM", "OWN_TEXT", "PART_CHECKED", "PART_OF",
     "PDF_HEADING_NAMES", "PLACEHOLDER", "PLACES", "POSITION",
     "POSITION_SECTION", "PROMOTIONAL", "PROMPTS_TOO_LONG", "PROMPT_TOO_LONG",
@@ -338,6 +339,18 @@ DEFINED_AGAIN: Final[str] = (
 )
 DEFINED_LATER: Final[str] = (
     "{short} is used before its definition (line {line}); define it here."
+)
+# The document explains it, but not in the part that is read here.
+ONLY_IN_TEXT: Final[str] = (
+    "{short} is explained only in the text (line {line}); spell it out here "
+    "too."
+)
+ONLY_IN_ABSTRACT: Final[str] = (
+    "{short} is explained only in the abstract (line {line}); define it here "
+    "again."
+)
+ONLY_IN_CAPTION: Final[str] = (
+    "{short} is explained only in a caption (line {line}); define it here."
 )
 OTHER_TERM: Final[str] = "the document mostly writes “{term}”."
 # The spelling is US or UK.

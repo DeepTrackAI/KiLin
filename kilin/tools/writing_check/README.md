@@ -108,7 +108,7 @@ no citation, and its lines are not given as lines of the document.
 
 | Check | Kind | What is found |
 | --- | --- | --- |
-| Acronyms | consistency | Used before the definition, or defined again. |
+| Acronyms | consistency | Used before the definition, defined again, or explained only in another part: in the text and not in the abstract, in the abstract and not in the text, or only in a caption. |
 | Terms | consistency | A term written in several ways, such as "data set", "data-set" and "dataset": each less frequent form, with the most frequent one as the suggestion. |
 | Spelling | consistency | US and UK spelling together: each use of the less frequent one (`SPELLING_PAIRS`, with its common endings). |
 | Promotional words | style | Each word in `PROMOTIONAL_WORDS`. |
@@ -123,8 +123,8 @@ checked on its own, because journals expect that the text defines its acronyms
 again. It is the section with this title, if it has at most 500 words: in a PDF,
 it can go on into the text. Otherwise it is the first paragraph of at least 40
 words behind the heading, a line or a word "Abstract".
-Captions are not checked for acronyms, and neither is what has no sentences,
-where initials and addresses look like acronyms:
+Captions are not checked for acronyms, because they can define one again. Neither
+is what has no sentences, where initials and addresses look like acronyms:
 
 - lists of references. A list is found by its heading or by its numbered entries,
   and ends at the latest with its section;

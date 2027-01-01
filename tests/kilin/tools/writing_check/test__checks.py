@@ -188,6 +188,30 @@ class TestChecks(unittest.TestCase):
         findings, _, _ = check_document(read_document(Path("a.md"), text))
         self.assertEqual([f for f in findings if f.check == "acronym"], [])
 
+    def test_acronym_explained_only_in_another_part(self) -> None:
+        # The abstract is read without the text, and a caption may not have
+        # been seen yet. The finding names the line with the definition.
+        findings, undefined, glossary = check_document(read_document(
+            Path("a.md"), (
+                "# Nets\n\n## Abstract\n\nThe ROV and the towed array "
+                "(TA) found nets.\n\n## Methods\n\nA remotely operated "
+                "vehicle (ROV) dived. The TA followed it.\n\nFigure 1. The "
+                "catch per unit effort (CPUE), by towed array (TA).\n\n"
+                "## Results\n\nThe CPUE fell in the bay that the ROV saw.\n"
+            )))
+        self.assertEqual(undefined, [])
+        self.assertEqual([(f.line, f.original, f.reason) for f in findings], [
+            (5, "ROV", "ROV is explained only in the text (line 9); spell it "
+             "out here too."),
+            (9, "TA", "TA is explained only in the abstract (line 5); define "
+             "it here again."),
+            (15, "CPUE", "CPUE is explained only in a caption (line 11); "
+             "define it here."),
+        ])
+        # The model gets the definitions as before, none from a caption.
+        self.assertEqual(glossary.acronyms, {
+            "TA": "towed array", "ROV": "remotely operated vehicle"})
+
     def test_initials(self) -> None:
         for words, short, expected in (
             ("rate of change", "ROC", True),
