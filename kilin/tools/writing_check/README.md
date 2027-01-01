@@ -145,7 +145,8 @@ out: acronyms that everybody knows (`KNOWN_ACRONYMS`), and those that something
 in the document explains without defining them. This is the case if an acronym
 stands alone in brackets somewhere, as in "die Kamera (MRT)", or if words right
 beside it spell it, as in "SD, standard deviation; SEM = standard error of the
-mean".
+mean". Such an explanation gives no finding, but it can prevent one: an acronym
+that it explains first is not "used before its definition".
 
 The same pass gives the model what it has to keep: the defined acronyms, the
 preferred terms and the spelling.

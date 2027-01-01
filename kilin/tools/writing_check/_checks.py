@@ -403,7 +403,8 @@ class _Part:
     repeated: list[tuple[str, str, tuple[int, int]]]
         Each further definition: the acronym, its long form and the place.
     used: dict[str, tuple[int, int]]
-        Where each acronym first stands without a definition.
+        Where each acronym first stands without a definition, unless the
+        words beside it or beside an earlier one explain it.
     explained: set[str]
         Acronyms that the words beside them explain (``_explained``).
 
@@ -444,15 +445,15 @@ def _read_part(
             if short.casefold() in _config.KNOWN_ACRONYMS:
                 continue
             long_form = _definition(text, match)
-            if not long_form:
-                if _explained(text, match):
-                    part.explained.add(short)
-                part.used.setdefault(short, place)
-            elif short in part.defined:
+            if long_form and short in part.defined:
                 part.repeated.append((short, long_form, place))
-            else:
+            elif long_form:
                 part.long_forms[short] = long_form
                 part.defined[short] = place
+            elif _explained(text, match):
+                part.explained.add(short)
+            elif short not in part.explained:
+                part.used.setdefault(short, place)
     return part
 
 

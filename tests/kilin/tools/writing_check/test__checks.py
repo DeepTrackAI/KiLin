@@ -276,14 +276,20 @@ class TestChecks(unittest.TestCase):
                         front=front, abstract=abstract, methods=methods)))
                 self.assertEqual((findings, undefined), ([], []))
 
-    def test_an_explanation_is_no_definition(self) -> None:
-        # The errors need a definition, as before.
-        findings, _, _ = check_document(read_document(Path("a.txt"), (
-            "The small boat (ASV) left at dawn. An autonomous surface vehicle "
-            "(ASV) needs no lunch."
-        )))
-        self.assertEqual([f.reason for f in findings], [
-            "ASV is used before its definition (line 1); define it here."])
+    def test_an_acronym_explained_first_is_not_used_too_early(self) -> None:
+        late = ["ASV is used before its definition (line 3); define it here."]
+        for first, reasons in (
+            ("Abbreviations: ASV, autonomous surface vehicle. The ASV left.",
+             []),
+            ("The small boat (ASV) left at dawn. The ASV came back.", []),
+            ("The ASV left at dawn. The small boat (ASV) came back.", late),
+        ):
+            with self.subTest(first=first):
+                findings, undefined, _ = check_document(read_document(
+                    Path("a.txt"), first + "\n\nAn autonomous surface vehicle "
+                    "(ASV) needs no lunch."))
+                self.assertEqual([f.reason for f in findings], reasons)
+                self.assertEqual(undefined, [])
 
     def test_initials(self) -> None:
         for words, short, expected in (
