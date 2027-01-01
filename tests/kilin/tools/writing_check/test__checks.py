@@ -360,6 +360,25 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(findings[0].reason,
                          f"{limit + 1} words; consider splitting it.")
 
+    def test_a_citation_is_no_word_of_a_long_sentence(self) -> None:
+        # "\cite{...}" is read as "[cite]", which the document never prints.
+        limit = _configuration.LONG_SENTENCE_WORDS
+        for count, reasons in (
+            (limit, []),
+            (limit + 1, [f"{limit + 1} words; consider splitting it."]),
+        ):
+            with self.subTest(count=count):
+                words = [("alpha", "beta", "gamma")[i % 3]
+                         for i in range(count)]
+                text = ("Alpha \\cite{a}, " + " ".join(words[1:-1])
+                        + r" \cite{b} omega~\cite{c}.")
+                findings, _, _ = check_document(
+                    read_document(Path("a.tex"), text))
+                self.assertEqual([f.reason for f in findings], reasons)
+                for found in findings:
+                    self.assertTrue(found.original.startswith(
+                        "Alpha [cite], beta gamma"))
+
     def test_caption_parts_are_counted_apart(self) -> None:
         # A caption's panels or phrases, between ".", ";" and ":", are
         # each counted; the same text outside a caption is one sentence.

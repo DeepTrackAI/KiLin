@@ -113,7 +113,7 @@ no citation, and its lines are not given as lines of the document.
 | Spelling | consistency | US and UK spelling together: each use of the less frequent one (`SPELLING_PAIRS`, with its common endings). |
 | Promotional words | style | Each word in `PROMOTIONAL_WORDS`. |
 | Repeated words | grammar | A word written twice ("the the"), but not "that that" and "had had". |
-| Long sentences | style | More than `LONG_SENTENCE_WORDS` words. In a caption, each part between full stops, semicolons and colons counts for itself. |
+| Long sentences | style | More than `LONG_SENTENCE_WORDS` words. In a caption, each part between full stops, semicolons and colons counts for itself. The mark `[cite]` is no word. |
 
 A definition is "long form (ACR)" or "ACR (long form)". The first letters of
 the long form have to give the acronym, where parts of a word with a hyphen can

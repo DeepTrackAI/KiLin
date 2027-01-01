@@ -125,6 +125,9 @@ _CAPTION_PART: Final[re.Pattern[str]] = re.compile(r"(?<=[.;:])\s+")
 # More words than an abstract has. A section "Abstract" with more goes on
 # into the text, because the heading behind it was not recognized.
 _ABSTRACT_WORDS_MAX: Final[int] = 500
+# What stands for "\cite{...}" in the readable text. It is no word of a
+# sentence.
+_CITATION: Final[re.Pattern[str]] = re.compile(r"\s*\[cite\]")
 # Words shown at the start of a long sentence in its finding.
 _SENTENCE_START_WORDS: Final[int] = 8
 
@@ -1033,13 +1036,12 @@ def _long_sentences(paragraphs: Sequence[Paragraph]) -> list[Finding]:
             else sentences(paragraph.text)
         )
         for start, sentence in parts:
-            words = sentence.split()
-            if len(words) > _config.LONG_SENTENCE_WORDS:
+            count = len(_CITATION.sub("", sentence).split())
+            if count > _config.LONG_SENTENCE_WORDS:
                 findings.append(make_finding(
                     paragraphs, index, LEVEL_STYLE, "long sentence",
-                    " ".join(words[:_SENTENCE_START_WORDS]), "",
-                    _WORDS.LONG_SENTENCE.format(count=len(words)),
-                    start,
+                    " ".join(sentence.split()[:_SENTENCE_START_WORDS]), "",
+                    _WORDS.LONG_SENTENCE.format(count=count), start,
                 ))
     return findings
 
