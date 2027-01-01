@@ -5697,7 +5697,7 @@ function appendMemoryProvenance(row, turn) {
 const MARKDOWN_FENCE = /^\s*(`{3,})[^`]*$/;
 // The end of a block of code: backticks without the name of a language.
 const MARKDOWN_FENCE_END = /^\s*(`{3,})(?![\w{`])\s*/;
-const MARKDOWN_HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const MARKDOWN_HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
 const MARKDOWN_RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const MARKDOWN_QUOTE = /^\s{0,3}>\s?/;
 const MARKDOWN_BULLET = /^\s{0,3}[-*+]\s+/;
@@ -6062,7 +6062,8 @@ function renderMarkdown(host, text, linkCitation = null, depth = 0) {
     if (heading) {
       // Chat answers sit inside a page, so # starts at a small heading.
       const element = document.createElement(`h${Math.min(6, heading[1].length + 2)}`);
-      appendInlineMarkdown(element, heading[2], linkCitation);
+      // "## Title ##" may end with its mark, but "## C#" is a title.
+      appendInlineMarkdown(element, heading[2].trimEnd().replace(/(?<!\s)\s+#+$/, ""), linkCitation);
       host.append(element);
       index += 1;
       continue;

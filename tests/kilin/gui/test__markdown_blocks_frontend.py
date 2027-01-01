@@ -12,6 +12,18 @@ have the signs of any other block in them, also those of a block of code.
 from tests.kilin.gui._markdown_support import MarkdownFixture
 
 
+class TestHeadings(MarkdownFixture):
+
+    def test_sign_at_the_end_belongs_to_the_title(self) -> None:
+        self.check_shown({
+            "# Using C#\n## F# and **C#**":
+                "<h3>Using C#</h3><h4>F# and <strong>C#</strong></h4>",
+            # These signs close the title.
+            "## Mix ##\n### Bake #  ": "<h4>Mix</h4><h5>Bake</h5>",
+            "#Mix": "#Mix",
+        })
+
+
 class TestBlocksOfCode(MarkdownFixture):
 
     def test_block_has_blocks_inside(self) -> None:
