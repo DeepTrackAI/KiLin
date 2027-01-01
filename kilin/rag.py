@@ -229,6 +229,7 @@ from kilin.answering import (
     RouteDecision,
     another_way_guidance,
     extract_thinking,
+    _has_shortcut,
     history_messages,
     _history_pairs,
     _ignores_conversation,
@@ -7919,6 +7920,8 @@ class RAGSession:
                     token_callback("</think>\n\n")
                 raise
 
+        config = self._behavior_config()
+        intent = config.intents.get(decision.intent)
         # ``ask_model`` supplies clean data to tools while retaining its
         # thinking for display; ``write`` streams a raw final model answer.
         context = ToolContext(
@@ -7962,7 +7965,10 @@ class RAGSession:
                 for item in self.question_suggestions(rng=rng)
                 if item.intent != decision.intent
             ],
-            fixed_suggestions=self._behavior_config().suggestions,
+            fixed_suggestions=tuple(
+                text for text in config.suggestions
+                if intent is None or not _has_shortcut(intent, text)
+            ),
             source_view=source_host.bind,
             source_discovery=source_host.discover,
             record_source_resolution=source_host.record_resolution,

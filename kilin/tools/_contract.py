@@ -517,7 +517,8 @@ class ToolContext:
         ``None``.
     fixed_suggestions: tuple[str, ...], optional
         The project type's fixed example requests, for a project without
-        sources. Defaults to ``()``.
+        sources, without those that a shortcut of the intent being answered
+        recognizes. Defaults to ``()``.
     source_view: Callable | None, optional
         ``source_view(policy, scope)`` returns the ``ToolSourceServices``
         of one captured generation for this tool run. None when the host

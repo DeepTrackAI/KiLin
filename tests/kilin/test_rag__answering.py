@@ -1942,6 +1942,39 @@ class TestRAGRoutingAndTools(unittest.TestCase):
         self.assertEqual(phases.call_args_list[1].kwargs["tool"],
                          use.name)
 
+    def test_fixed_examples_are_of_other_kinds_than_the_question(self):
+        """Leave out the examples that a shortcut of the kind recognizes."""
+        session = _session()
+        session._earlier_turns = Mock(return_value=())
+        bakery = replace(
+            project_type("writing"),
+            suggestions=("What is baked today?", "Which BREAD is left?",
+                         "Write a sign that says which bread is left."),
+            intents={
+                "stock": replace(_intent(RETRIEVAL_MODE_NONE), shortcuts=(
+                    re.compile("what is baked( today)?", re.I),
+                    re.compile("which bread is left", re.I),
+                )),
+                "signs": _intent(RETRIEVAL_MODE_NONE),
+            },
+        )
+        sign = bakery.suggestions[2:]
+        for kind, expected in (
+            ("stock", sign), ("signs", bakery.suggestions),
+            # A kind that the project type does not have.
+            ("other", bakery.suggestions),
+        ):
+            with self.subTest(kind=kind), patch.object(
+                session, "_behavior_config", return_value=bakery,
+            ), patch.object(rag, "run_tool") as runner:
+                session._run_tool(
+                    ToolUse("project_inventory", object()), "And now?",
+                    RouteDecision(kind, True), trace_turn_id=None,
+                    report_phase=Mock(),
+                )
+                context = runner.call_args.args[2]
+                self.assertEqual(context.fixed_suggestions, expected)
+
     def test_tool_runs_with_project_settings_and_is_traced(self) -> None:
         """Saved tool settings apply; each run is recorded with them."""
         with TemporaryDirectory() as temporary:

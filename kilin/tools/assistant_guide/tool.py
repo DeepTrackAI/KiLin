@@ -176,10 +176,10 @@ def run(
         ]
         if not has_sources:
             lines += ["", _WORDS.NOW_ASK]
-        fixed = _other_requests(context.fixed_suggestions, request.question)
+        fixed = context.fixed_suggestions[: settings.max_listed]
         if fixed:
             lines += ["", _WORDS.WITHOUT_SOURCES, ""]
-            lines += [f"- {text}" for text in fixed[: settings.max_listed]]
+            lines += [f"- {text}" for text in fixed]
 
     summary: dict[str, object] = {
         "name": "assistant_guide",
@@ -302,32 +302,6 @@ def _one_per_intent(
     return [
         (intent, rng.choice(questions))
         for intent, questions in by_intent.items()
-    ]
-
-
-def _other_requests(fixed: Sequence[str], question: str) -> list[str]:
-    """Return the fixed suggestions other than the question being answered.
-
-    Parameters
-    ----------
-    fixed: Sequence[str]
-        The project type's fixed suggestions.
-    question: str
-        The user's question, such as "What can you do for me?".
-
-    Returns
-    -------
-    list[str]
-        The suggestions in order, without the one that is the question,
-        ignoring case and the final punctuation.
-
-    """
-
-    asked = question.strip().rstrip("?!. ").casefold()
-    return [
-        text
-        for text in fixed
-        if text.strip().rstrip("?!. ").casefold() != asked
     ]
 
 

@@ -567,10 +567,11 @@ per intent and ends with how to add files (drag them onto **sources** in
 the Workspace panel, or attach them with **+** in the message box) and how
 to remove one. A question about files, such as "how to drag files", gets
 only these steps; a project without sources gets them first, then the advice
-to ask again once the files are indexed, and the fixed `suggestions`. The
-guide formats its answer without an answering model call; obtaining examples
-may invoke the router to generate the word pool. A file-help request uses
-deterministic instructions only. After the answer, the desktop app briefly
+to ask again once the files are indexed, and the fixed `suggestions`, without
+those that a shortcut of this intent recognizes: they have just been answered.
+The guide formats its answer without an answering model call; obtaining
+examples may invoke the router to generate the word pool. A file-help request
+uses deterministic instructions only. After the answer, the desktop app briefly
 flashes the **+** button and then the **sources** folder.
 
 An intent can override inherited prompt/history/retrieval settings, specify

@@ -213,7 +213,7 @@ about the answers, such as their language. It is empty if there are none.
 | `rng` | `random.Random` that starts from the [seed of the turn](model_management.md#seeds-of-projects-and-turns): the only source of a tool's random choices. Unseeded in a context made without a turn. See [Give the same answer again](PLUGIN_AUTHORING.md#give-the-same-answer-again). |
 | `trace`, `trace_turn_id` | Host-owned diagnostic sink and turn correlation ID. |
 | `write_pdf(markdown, path, label=...)` | Optional PDF renderer; returns actual page count. |
-| `suggestions()`, `fixed_suggestions` | Optional current suggested questions and fixed example requests. |
+| `suggestions()`, `fixed_suggestions` | Optional current suggested questions and fixed example requests, both without those of the intent being answered: its shortcuts tell which fixed ones these are. |
 
 Compact chat context is a direct-answer feature, not a tool callback
 capability. Enabling `history.compact_context` does not add excerpts to
