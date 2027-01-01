@@ -454,15 +454,41 @@ def _score(turn: SavedTurn, stems: Sequence[str]) -> float:
             if max(asked, answered) >= _enough(stems) else 0.0)
 
 
-def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
+def _names_all(turn: SavedTurn, stems: Sequence[str]) -> bool:
+    """Tell whether a turn has every word of a topic.
+
+    Parameters
+    ----------
+    turn: SavedTurn
+        Turn of a chat.
+    stems: Sequence[str]
+        Words of the topic.
+
+    Returns
+    -------
+    bool
+        True if the user's message or KíLín's complete answer has them all.
+
+    """
+
+    return 1 in (_share(stems, turn.asked), _share(stems, turn.answered))
+
+
+def _points(
+    turns: Sequence[SavedTurn], stems: Sequence[str], *, every: bool,
+) -> dict[int, float]:
     """Rate the turns of a chat that concern a topic.
 
     Parameters
     ----------
     turns: Sequence[SavedTurn]
         Turns that can be quoted, in their order.
-    topic: str
-        Words that name the topic.
+    stems: Sequence[str]
+        Words of the topic.
+    every: bool
+        Whether a question or its answer must have all of these words. For
+        what the user only told, enough of them always count, as it can change
+        a decision.
 
     Returns
     -------
@@ -472,11 +498,9 @@ def _points(turns: Sequence[SavedTurn], topic: str) -> dict[int, float]:
 
     """
 
-    stems = _topic_stems(topic)
-    if not stems:
-        return {}
     points = {turn.number: score for turn in turns
-              if (score := _score(turn, stems)) > 0}
+              if (score := _score(turn, stems)) > 0
+              and (not every or turn.told or _names_all(turn, stems))}
     strong = {number for number, score in points.items() if score >= _STRONG}
     first = min(strong, default=None)
     values = frozenset().union(*(
@@ -515,11 +539,23 @@ def _best(
         Six turns at most with their chats, oldest first. A turn that
         several chats share belongs to the first one.
 
+    Notes
+    -----
+    If a turn has all words of the topic, a question with only some of them is
+    about something else, such as the test of a pump for the topic "paint
+    tests".
+
     """
 
+    stems = _topic_stems(topic)
+    if not stems:
+        return ()
+    every = any(
+        _names_all(turn, stems) for chat in chats for turn in chat.turns
+        if turn.turn_uuid not in elsewhere)
     found: dict[str, tuple[float, SavedChat, SavedTurn]] = {}
     for chat in chats:
-        points = _points(chat.turns, topic)
+        points = _points(chat.turns, stems, every=every)
         for turn in chat.turns:
             if turn.number in points and turn.turn_uuid not in elsewhere:
                 found.setdefault(
