@@ -8,10 +8,11 @@ project's own files and topics, and they change from one answer to the
 next. Every answer ends with how to add and remove files, and a question
 about files, such as "how to drag files", gets only what sources are and
 these steps. A project without sources is told how to add its files
-first, followed by the project type's fixed suggestions. No model writes
-the answer. Only the suggestions can need one request to the router model,
-when the project has none that are up to date; a question about files needs
-none. The seed of the turn decides which examples an answer shows.
+first, and to ask again once they are indexed, followed by the project
+type's fixed suggestions. No model writes the answer. Only the suggestions
+can need one request to the router model, when the project has none that are
+up to date; a question about files needs none. The seed of the turn decides
+which examples an answer shows.
 
 Key Features
 ------------
@@ -173,6 +174,8 @@ def run(
             "",
             *_WORDS.FILE_STEPS,
         ]
+        if not has_sources:
+            lines += ["", _WORDS.NOW_ASK]
         fixed = _other_requests(context.fixed_suggestions, request.question)
         if fixed:
             lines += ["", _WORDS.WITHOUT_SOURCES, ""]

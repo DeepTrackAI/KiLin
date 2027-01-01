@@ -170,6 +170,23 @@ class TestAssistantGuide(unittest.TestCase):
         self.assertIn("no sources yet", answer)
         self.assertNotIn("- ", answer)
 
+    def test_empty_project_says_when_examples_of_its_own_come(self) -> None:
+        """Say what the files will bring, also without any fixed one."""
+
+        later = 'Once they are indexed, ask "What can you do for me?"'
+        fixed = ("What can you do for me?", "Summarize …")
+        answer = _answer(_context(lambda: [], fixed))
+        self.assertLess(answer.index("**Delete**"), answer.index(later))
+        self.assertLess(answer.index(later), answer.index("- Summarize …"))
+        self.assertIn(later, _answer(_context(None)))
+        # With sources, there is nothing to wait for.
+        for suggestions in ([], SUGGESTIONS):
+            with self.subTest(suggestions=len(suggestions)):
+                self.assertNotIn(later, _answer(_context(
+                    lambda listed=suggestions: listed, fixed,
+                    files=("a.pdf",),
+                )))
+
     def test_sources_without_examples_are_not_called_empty(self) -> None:
         """Read inventory independently of generated question templates."""
 
