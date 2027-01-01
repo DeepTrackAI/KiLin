@@ -1712,7 +1712,7 @@ def pdf_text(file: Path | bytes) -> str:
     (at least ``_RIGHT_COLUMN_SHARE`` of its lines start in the right
     half), first the left column (lines starting in the left half,
     including full-width ones), then the right column; other pages keep
-    ``pdfminer.six``'s order.
+    ``pdfminer.six``'s order. The pieces of a printed line stay together.
 
     Parameters
     ----------
@@ -1767,15 +1767,23 @@ def _pdf_text(file: str | bytes, modified: int, size: int) -> str:
 
     texts: list[str] = []
     for page in pages:
-        lines = [line for box in page.boxes for line in box.lines]
-        places = [(box.x0 >= page.width / 2, -box.y1) for box, _ in lines]
+        lines: list[str] = []
+        places: list[tuple[bool, float]] = []
+        for text_box in page.boxes:
+            first = None
+            for box, text in text_box.lines:
+                # The pieces of a printed line have the place of its first one.
+                if first is None or (box.y0 + box.y1) / 2 < first.y0:
+                    first = box
+                lines.append(text)
+                places.append((first.x0 >= page.width / 2, -first.y1))
         right = sum(is_right for is_right, _ in places)
         if lines and right >= _RIGHT_COLUMN_SHARE * len(lines):
             order = sorted(range(len(lines)), key=places.__getitem__)
             lines = [lines[index] for index in order]
         # As in the passages, with which these lines are compared.
         texts.append(_readable_signs(
-            "\n".join(text.rstrip("\r\n") for _, text in lines)
+            "\n".join(text.rstrip("\r\n") for text in lines)
         ))
 
     return "\f".join(texts)

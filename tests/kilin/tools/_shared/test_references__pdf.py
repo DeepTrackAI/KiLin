@@ -73,6 +73,33 @@ class TestPdfText(unittest.TestCase):
                             for c in found[0].body))
         self.assertNotIn("References\n", joined_text(found[0].body))
 
+    def test_words_of_a_line_stay_in_order(self) -> None:
+        """Put the lines of both columns in order, not the pieces of a line."""
+
+        # Some words have another font, whose upper end is higher.
+        across = [
+            (72, 742, "These papers stand on the shelf behind the old door."),
+            (72, 730, "The key for it is kept by our"),
+            (229, 730, "harbour master", 10, 1), (311, 730, "Cho."),
+        ]
+        # The numbers are a box of their own, and its two lines touch.
+        left = [
+            (72, 700, "1."), (100, 700, "Ahl A. On tides that nobody sees"),
+            (72, 691, "2."), (100, 691, "Berg B. On fog."),
+            (190, 691, "J. Sea Res.", 10, 1), (257, 691, "7"),
+        ]
+        right = [
+            (330, 706, "3. Dahl D. On bells and boats."),
+            (330, 694, "Town, 2021."), (330, 682, "4. Eck E. On ferries."),
+            (330, 670, "5. Fors F. On noon."),
+        ]
+        self.assertEqual(
+            pdf_text(make_pdf(Page([*right, *left, *across]), fonts=(
+                Font("ABCDEF+Harbour"), Font("ABCDEF+Island", lowest=-150),
+            ))),
+            "\n".join(text for _, _, text, *_ in (*across, *left, *right)),
+        )
+
     def test_lost_signs_are_written_as_in_the_index(self) -> None:
         """Find the same lines, so that the columns of the page are used."""
 
