@@ -16,6 +16,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import kilin
 from kilin import rag
 from kilin._evidence_provenance import _chunk_evidence
 from kilin.answering import RouteDecision
@@ -57,14 +58,15 @@ class FollowUpCase(unittest.TestCase):
             session.ask(message, **options)
         return session.turns[-1]
 
-    def _look_up(self, *names: str, **summary) -> rag.ConversationTurn:
-        """Let a tool answer from the passages of some files."""
+    def _look_up(self, name: str, *about: str) -> rag.ConversationTurn:
+        """Let a tool answer from a file, if need be about others."""
 
-        found = [item for item in self.session.chunks
-                 if item.path.name in names]
         result = ToolResult("The tool has found it [1].", tuple(
-            _chunk_evidence(item, number)
-            for number, item in enumerate(found, 1)), summary)
+            _chunk_evidence(item, 1) for item in self.session.chunks
+            if item.path.name == name), {
+                "source_resolution": rag.DocumentResolution(
+                    "restricted", tuple(map(Path, about)), "named",
+                ).record()} if about else {})
         with patch.object(self.session, "_run_tool", return_value=result):
             return self._ask("What is the result?", "fact_finding")
 
@@ -135,9 +137,7 @@ class TestFollowUpsWithPassages(FollowUpCase):
     def test_document_of_a_tool_is_searched_again(self) -> None:
         """Ask the model, instead of calling its document unreadable."""
 
-        self._look_up("alpha.md", source_resolution=rag.DocumentResolution(
-            "restricted", (Path("alpha.md"),), "named in the question",
-        ).record())
+        self._look_up("alpha.md", "alpha.md")
         turn = self._ask(*self.MORE)
         self.assertEqual(turn.answer, "A reply [1].")
         self.assertEqual(self._files(turn), ["alpha.md"])
@@ -179,6 +179,29 @@ class TestFollowUpsWithPassages(FollowUpCase):
         self.a.write_text("# Alpha\nThe corrected diffusion result.\n")
         turn = self._ask("And now?", None, 1, reuse_evidence=True)
         self.assertEqual(turn.parameters["retrieval_mode"], "search")
+
+    def test_passages_of_a_linked_file(self) -> None:
+        """Use and search a supplement as for the question before."""
+
+        for type_id, relation in (
+            ("literature", "supplement_to"), ("code", "attached_to"),
+        ):
+            with self.subTest(type_id=type_id):
+                self._open(type_id)
+                project = self.session.project
+                kilin.apply_source_manifest(
+                    project, kilin.preview_source_manifest(project, [
+                        kilin.RelationEdit("beta.md", "alpha.md", relation)]))
+                files = ["alpha.md", "beta.md"]
+                first = self._ask("What does alpha.md say?")
+                self.assertEqual(self._files(first), files)
+                turn = self._ask(*self.MORE)
+                self.assertEqual(turn.parameters["retrieval_mode"], "reuse")
+                self.assertEqual(self._files(turn), files)
+                self._look_up("beta.md", "alpha.md")
+                turn = self._ask("And why?", "conversation_followup", 3)
+                self.assertEqual(turn.parameters["retrieval_mode"], "search")
+                self.assertEqual(self._files(turn), files)
 
     def test_passages_of_other_files_than_the_question_is_about(self) -> None:
         """Search if none of them can be used, although none has changed."""

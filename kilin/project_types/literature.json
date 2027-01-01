@@ -515,6 +515,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to", "attached_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "reuse"
       }
     },
@@ -525,6 +527,8 @@
         "policy": "relevant"
       },
       "retrieval": {
+        "related_evidence": ["supplement_to", "attached_to"],
+        "related_lookup": ["bibliography_for"],
         "mode": "reuse"
       }
     },

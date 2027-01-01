@@ -76,6 +76,21 @@ class TestProjectTypeSourceOrganization(unittest.TestCase):
             i.tool.name for i in reviewing.intents.values() if i.tool
         })
 
+    def test_follow_ups_read_linked_files_like_first_questions(self):
+        found = []
+        for type_id in kilin.project_type_ids():
+            config = kilin.project_type(type_id)
+            first = config.intents[config.default_intent]
+            for name, intent in config.intents.items():
+                if intent.retrieval_mode == "reuse":
+                    found.append((type_id, name))
+                    with self.subTest(type_id=type_id, intent=name):
+                        self.assertEqual(intent.related_evidence,
+                                         first.related_evidence)
+                        self.assertEqual(intent.related_lookup,
+                                         first.related_lookup)
+        self.assertEqual(len(found), 4)
+
     def test_omitted_organization_and_policies_have_neutral_defaults(self):
         raw = _type_data()
         config = _parse_project_type("example", raw, bind_tools=False)
