@@ -51,7 +51,7 @@ def _labels(system: str, prompt: str, tokens: int | None) -> str:
     """
 
     return json.dumps([
-        {"id": int(number), "reason": "it [says] so",
+        {"id": int(number), "reason": "`runs[1]` in [2]",
          "category": "citation" if "cite" in text else "own code"}
         for number, text in re.findall(r"^\[(\d+)\] .*\n(.*)$", prompt, re.M)
     ])
@@ -114,7 +114,7 @@ class TestClassification(unittest.TestCase):
         self.assertIn("4 of 4 mentions", result.answer)
         self.assertLess(result.answer.index("**own code**"),
                         result.answer.index("**citation**"))
-        self.assertIn("— it (says) so [4]", result.answer)
+        self.assertIn("— `runs[1]` in (2) [4]", result.answer)
         self.assertNotIn("**unclear**", result.answer)
 
     def test_groups_of_the_project_type(self) -> None:

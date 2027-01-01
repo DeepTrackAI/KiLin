@@ -25,8 +25,9 @@ the counts unnoticed.
    asked once more, in smaller batches; what is still missing is reported as
    not classified.
 5. The answer has the number of mentions in each group, and lists them with
-   their reasons and places. It says what was read, and names the files without
-   searchable text.
+   their reasons and places,
+   [shown as there](../scan_and_list/README.md#how-it-works). It says what was
+   read, and names the files without searchable text.
 
 The replies have the same form for every mention, so the model is not
 [stopped for repeating itself](../../../docs/model_management.md#repetition-detection).

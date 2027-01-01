@@ -21,8 +21,15 @@ counts without a model.
    line. A minus belongs to its number: "-0.4" does not find "0.4". A place in
    two overlapping passages counts once.
 4. The answer has the number of mentions for each file and each term, lists the
-   mentions with the words around them, and says what was read. Each mention
-   cites its exact lines.
+   mentions, and says what was read. Each mention cites its exact lines.
+
+How a mention is shown depends on where it stands:
+
+- **In code**, as its line, sign by sign, also in a block of code in a Markdown
+  file. A long line is cut on both sides of the mention.
+- **In a text**, in bold type with the words around it. Code and bold type
+  around it are not cut in the middle. A number in square brackets gets round
+  ones, because the chat would take "[3]" for a source of the answer.
 
 A list of more than 20 mentions can be saved as a Markdown file in `outputs/`;
 the chat then keeps the counts. The saved file has no citation numbers, because

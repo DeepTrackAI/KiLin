@@ -18,6 +18,11 @@ Key Features
     A mention keeps its line, its context, and the page, cell or symbol
     that the source gives.
 
+- **Excerpts as in the file**
+
+    An answer shows a line of code as code. In a text, the words around the
+    term are not cut inside of code or bold type.
+
 Module Structure
 ----------------
 
@@ -54,6 +59,7 @@ from pathlib import Path
 import re
 from typing import Final, Protocol
 
+from kilin._citation_text import CODE_IN_LINE, round_brackets
 from kilin._document_resolution import DocumentResolutionError
 from kilin._evidence_provenance import _format_location, _page_from_section
 from kilin.chunking import Chunk
@@ -62,6 +68,8 @@ from kilin.sources._extraction import PdfPageExtraction
 from kilin.tools._contract import (
     ToolContext, ToolRequest, ToolResult, ToolSourceServices,
 )
+from kilin.tools._shared.code_text import code_in_line, is_code
+from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
 from kilin.tools._shared.search_sources import (
     resolved_search_sources, unindexed_sources,
@@ -91,6 +99,19 @@ __all__ = [
 
 _NAMES: Final = MESSAGES.document_names
 _TEXTS: Final = MESSAGES.incomplete_answers
+# A block of code in a text, with its fences. Without an end, it may be none.
+_BLOCK: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*(`{3,})[^`\n]*\n.*?^[ \t]*\1`*[ \t]*$", re.M | re.S)
+_FENCE: Final[re.Pattern[str]] = re.compile(r"^[ \t]*`{3,}[^`\n]*$", re.M)
+# What is not cut in an excerpt of a text: code, and bold type.
+_WHOLE: Final[re.Pattern[str]] = re.compile(
+    rf"{CODE_IN_LINE.pattern}|\*\*[^*\n]+\*\*")
+# Stand around the term until its marks are written. Unicode keeps these two
+# out of texts.
+_BEGIN: Final[str] = "\ufdd0"
+_END: Final[str] = "\ufdd1"
+# A cut that saves no more signs than this is not made.
+_FEW: Final[int] = 3
 
 
 class ScanOptions(Protocol):
@@ -147,6 +168,9 @@ class Mention:
         to None for independently constructed mentions.
     pdf_extraction: PdfPageExtraction | None, optional
         Recorded PDF page extraction metadata. Defaults to None.
+    code: bool, optional
+        Whether the occurrence stands in code, also in a block of code of a
+        text. Defaults to ``False``.
 
     """
 
@@ -163,6 +187,7 @@ class Mention:
     offset: int
     kind: str | None = None
     pdf_extraction: PdfPageExtraction | None = None
+    code: bool = False
 
     @property
     def context_end(self) -> int:
@@ -623,38 +648,128 @@ def mention_location(mention: Mention, name: str) -> str:
 
 
 def mention_snippet(mention: Mention, width: int = 60) -> str:
-    """Show the occurrence in bold with some text on each side, one line.
+    """Show an occurrence with what stands on each side of it, in one line.
 
     Parameters
     ----------
     mention: Mention
         The mention.
     width: int, optional
-        Characters of context kept on each side. Defaults to ``60``.
+        Characters kept on each side. Defaults to ``60``.
 
     Returns
     -------
     str
-        Markdown; square brackets become parentheses so source text never
-        looks like a citation.
+        Markdown. Of code, only the line of the occurrence, as code. Of a
+        text, also the words of the lines around it, with the occurrence in
+        bold type.
 
     """
 
-    end = mention.offset + len(mention.text)
-    raw_before = mention.context[: mention.offset]
-    raw_after = mention.context[end:]
-    before = " ".join(raw_before.split())
-    after = " ".join(raw_after.split())
-    left = "…" if len(before) > width else ""
-    right = "…" if len(after) > width else ""
-    before, after = before[-width:], after[:width]
-    gap_before = " " if before and raw_before[-1:].isspace() else ""
-    gap_after = " " if after and raw_after[:1].isspace() else ""
-    found = " ".join(mention.text.split())
-    text = f"{left}{before}{gap_before}**{found}**{gap_after}{after}{right}"
+    return (_line_of_code if mention.code else _words_around)(mention, width)
 
-    # Brackets would look like citations in the answer.
-    return text.replace("[", "(").replace("]", ")")
+
+def _line_of_code(mention: Mention, width: int) -> str:
+    """Show the line of code of an occurrence, sign by sign.
+
+    Parameters
+    ----------
+    mention: Mention
+        The mention.
+    width: int
+        Characters kept on each side of it.
+
+    Returns
+    -------
+    str
+        The line as code, without its indentation. What is cut off is an
+        ellipsis outside of the code.
+
+    """
+
+    start, stop = _own_lines(mention)
+    line = mention.context[start:stop]
+    start += len(line) - len(line.lstrip())
+    stop -= len(line) - len(line.rstrip())
+    low = mention.offset - width
+    high = mention.offset + len(mention.text) + width
+    low = low if low - start > _FEW else start
+    high = high if stop - high > _FEW else stop
+    # A term of several words can go on in the next line.
+    code = re.sub(r"\s*\n\s*", " ", mention.context[low:high]).strip()
+    return (("…" if low > start else "") + code_in_line(code)
+            + ("…" if high < stop else ""))
+
+
+def _words_around(mention: Mention, width: int) -> str:
+    """Show an occurrence in a text with the words around it.
+
+    Parameters
+    ----------
+    mention: Mention
+        The mention.
+    width: int
+        Characters kept on each side of it.
+
+    Returns
+    -------
+    str
+        The words in one line, not beyond a block of code. Code and bold type
+        are shown whole, or not at all if they are long and do not have the
+        occurrence. This is in bold type, with the code it stands in.
+
+    """
+
+    start, stop = _own_lines(mention)
+    context, end = mention.context, mention.offset + len(mention.text)
+    text = " ".join("".join((
+        _FENCE.split(context[:start])[-1], context[start:mention.offset],
+        _BEGIN, mention.text, _END,
+        context[end:stop], _FENCE.split(context[stop:])[0],
+    )).split())
+    if mention.path.suffix.lower() in LATEX_SUFFIXES:
+        text = printed_marks(text)
+    text = round_brackets(text)
+
+    begin, end, marks = text.index(_BEGIN), text.index(_END) + 1, "**"
+    low = len(text[:begin].rstrip()) - width
+    high = len(text) - len(text[end:].lstrip()) + width
+    for part in _WHOLE.finditer(text):
+        first, last = part.span()
+        if first < begin < last:
+            # Stars cannot stand in bold type, and bold type not in itself.
+            marks = "" if "*" in part[0] else marks
+            begin, end = (first, last) if marks else (begin, end)
+            low, high = min(low, first), max(high, last)
+        elif first < low < last:
+            low = first if last - first <= width else last
+        elif first < high < last:
+            high = last if last - first <= width else first
+    low = max(low, 0)
+    found = text[begin:end].replace(_BEGIN, "").replace(_END, "")
+    return (("…" if low else "") + text[low:begin] + marks + found + marks
+            + text[end:high] + ("…" if high < len(text) else ""))
+
+
+def _own_lines(mention: Mention) -> tuple[int, int]:
+    """Find the line of an occurrence in its context.
+
+    Parameters
+    ----------
+    mention: Mention
+        The mention.
+
+    Returns
+    -------
+    tuple[int, int]
+        Where its line begins and where it ends. These are several lines if
+        the occurrence goes on in the next one.
+
+    """
+
+    start = mention.context.rfind("\n", 0, mention.offset) + 1
+    stop = mention.context.find("\n", mention.offset + len(mention.text))
+    return start, len(mention.context) if stop < 0 else stop
 
 
 def _ask_terms(context: ToolContext, text: str, categories: bool) -> str:
@@ -729,6 +844,9 @@ class _Unit:
         Where each line starts within ``text``.
     text: str
         The lines joined with newlines; this is what is scanned.
+    blocks: tuple[tuple[int, int], ...]
+        Where each block of code begins and ends within ``text``, with its
+        fences.
     pdf_extraction: PdfPageExtraction | None
         Common extraction metadata for this physical PDF page.
 
@@ -743,6 +861,7 @@ class _Unit:
     kinds: tuple[str, ...]
     starts: tuple[int, ...]
     text: str
+    blocks: tuple[tuple[int, int], ...]
     pdf_extraction: PdfPageExtraction | None = None
 
     def mention(
@@ -784,6 +903,8 @@ class _Unit:
             offset=match.start() - self.starts[low],
             kind=self.kinds[first],
             pdf_extraction=self.pdf_extraction,
+            code=is_code(self.kinds[first]) or any(
+                start <= match.start() < end for start, end in self.blocks),
         )
 
 
@@ -819,6 +940,7 @@ def _units(chunks: Iterable[Chunk]) -> list[_Unit]:
         for text in texts:
             starts.append(offset)
             offset += len(text) + 1
+        text = "\n".join(texts)
         units.append(
             _Unit(
                 path=path,
@@ -829,7 +951,9 @@ def _units(chunks: Iterable[Chunk]) -> list[_Unit]:
                 symbols=tuple(lines[number][1] for number in numbers),
                 kinds=tuple(lines[number][2] for number in numbers),
                 starts=tuple(starts),
-                text="\n".join(texts),
+                text=text,
+                blocks=tuple(
+                    block.span() for block in _BLOCK.finditer(text)),
                 pdf_extraction=extraction,
             )
         )

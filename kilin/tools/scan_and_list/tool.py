@@ -290,7 +290,7 @@ def mention_report(
         lines += [
             "",
             *(
-                f"- “{term}”: {count}"
+                f"- {either([term])}: {count}"
                 for term, count in scan.term_counts().items()
             ),
         ]

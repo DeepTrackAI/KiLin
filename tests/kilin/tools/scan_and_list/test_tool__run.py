@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
+from kilin._citation_text import cited_numbers
 from kilin.tools import ToolRequest
 from kilin.tools.scan_and_list import tool
 from tests.kilin.tools._shared._support import (
@@ -66,6 +68,17 @@ class TestScan(unittest.TestCase):
         self.assertIn("28 of 30", result.answer)
         message = self.context.done.call_args
         self.assertEqual(message.args, ("Found 30 mentions in 2 files",))
+
+    def test_numbers_in_code_cite_nothing(self) -> None:
+        source = replace(
+            chunk("a", "low = rows[7]\nhigh = rows[8]", path="tide.py"),
+            kind="python_function")
+        self.context = run_context([source])
+        answer = self._run('Where are "rows[7]" and "rows[8]" used?').answer
+        self.assertIn("\n- `rows[7]`: 1\n- `rows[8]`: 1\n", answer)
+        self.assertIn(": `low = rows[7]` [1]\n", answer)
+        self.assertIn(": `high = rows[8]` [2]\n", answer)
+        self.assertEqual(cited_numbers(answer), (1, 2))
 
     def test_long_list_is_offered_as_a_file(self) -> None:
         self.context.choose = Mock(return_value=1)

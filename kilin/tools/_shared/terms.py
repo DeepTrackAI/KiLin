@@ -61,6 +61,7 @@ from kilin.languages import MESSAGES
 from kilin.sources.typed_signs import (
     DASHES, HYPHENS, INVISIBLE, JOINED_LETTERS, SAME_SIGNS, as_typed,
 )
+from kilin.tools._shared.code_text import code_in_line
 from kilin.tools._shared.model_results import reply_object
 
 __all__ = [
@@ -87,6 +88,11 @@ MAX_TERMS: Final[int] = 5
 _QUOTED: Final[re.Pattern[str]] = re.compile(
     r'"([^"\n]{1,80})"|“([^”\n]{1,80})”|`([^`\n]{1,80})`'
 )
+
+# What Markdown or the chat would change in a term: "__init__" would be bold,
+# and the number of "rows[1]" that of a source.
+_CHANGED: Final[re.Pattern[str]] = re.compile(
+    r"[*`<$\\]|\[\d|(?<!\w)_|_(?!\w)")
 
 # Quotes and punctuation a model may leave around a term it copied.
 _TERM_EDGES: Final[str] = " '\"`“”?.,;:"
@@ -134,11 +140,14 @@ def either(terms: Iterable[str]) -> str:
     Returns
     -------
     str
-        For example "“MRI” or “EEG”".
+        For example "“MRI” or “EEG”". A term that would not be shown as it
+        is, such as "__init__", stands there as code.
 
     """
 
-    return f" {MESSAGES.common_words.OR} ".join(f"“{term}”" for term in terms)
+    return f" {MESSAGES.common_words.OR} ".join(
+        code_in_line(term) if _CHANGED.search(term) else f"“{term}”"
+        for term in terms)
 
 
 def quoted_terms(text: str) -> tuple[str, ...]:

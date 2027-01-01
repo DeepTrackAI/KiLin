@@ -144,6 +144,135 @@ class TestPresentation(unittest.TestCase):
         )
 
 
+class TestExcerpt(unittest.TestCase):
+    """Show a place as it stands in its file."""
+
+    def _shown(self, text, term="tide", kind="text", path="notes.md",
+               **options):
+        """Show every place of a term.
+
+        Parameters
+        ----------
+        text: str
+            Text of the file.
+        term: str, optional
+            The term. Defaults to "tide".
+        kind: str, optional
+            Kind of the passage. Defaults to that of ordinary text.
+        path: str, optional
+            Name of the file. Defaults to one with Markdown.
+        **options
+            Options of ``mention_snippet``.
+
+        Returns
+        -------
+        list[str]
+            One excerpt for each place.
+
+        """
+
+        source = replace(chunk("a", text, path=path), kind=kind)
+        return [mention_snippet(mention, **options)
+                for mention in scan_mentions([source], [term]).mentions]
+
+    def test_line_of_code(self) -> None:
+        for line, shown in (
+            ("    low, tide = rows[1], rows[2]",
+             "`low, tide = rows[1], rows[2]`"),
+            ("def tide(**options):", "`def tide(**options):`"),
+            ("tide = a * b * c | d  # <br>", "`tide = a * b * c | d  # <br>`"),
+            # Code with backticks stands between more of them.
+            ("\treturn `${tide}: ${height}`;",
+             "``` return `${tide}: ${height}`; ```"),
+            ("tide = '```'", "```` tide = '```' ````"),
+        ):
+            for kind in ("python_function", "matlab_script", "js_method",
+                         "r_class", "json_key", "html_element",
+                         "notebook_code"):
+                with self.subTest(line=line, kind=kind):
+                    self.assertEqual(self._shown(
+                        f"before = [3]\n{line}\nafter()", kind=kind), [shown])
+
+    def test_long_line_of_code(self) -> None:
+        line = f"{'a' * 30} tide {'b' * 30}"
+        for width, shown in (
+            (31, f"`{line}`"),
+            (11, f"…`{'a' * 10} tide {'b' * 10}`…"),
+            # So few signs are not worth a cut.
+            (28, f"`{line}`"), (27, f"…`{'a' * 26} tide {'b' * 26}`…"),
+        ):
+            with self.subTest(width=width):
+                self.assertEqual(
+                    self._shown(line, kind="js_function", width=width),
+                    [shown])
+
+    def test_name_on_two_lines_of_code(self) -> None:
+        self.assertEqual(
+            self._shown("x = 'low\n     tide'\ny = 1", "low tide",
+                        kind="python_file"),
+            ["`x = 'low tide'`"])
+
+    def test_block_of_code_in_a_text(self) -> None:
+        text = ("The tide is read.\n```bash\nharbour --tide rows[1]\n```\n"
+                "Then the tide falls.\n```\nThe tide turns.")
+        self.assertEqual(self._shown(text), [
+            "The **tide** is read.", "`harbour --tide rows[1]`",
+            "Then the **tide** falls.",
+            # This block has no end, so it may be none.
+            "The **tide** turns.",
+        ])
+        self.assertEqual(self._shown("Run:\n  ```tide\n  low\n  ```\n"),
+                         ["```` ```tide ````"])
+
+    def test_code_in_a_sentence(self) -> None:
+        for text, shown in (
+            # Bold type stands around the code. In it, stars would be code.
+            ("Set `low_tide` in `rows[2]`.",
+             "Set **`low_tide`** in `rows[2]`."),
+            ("See ``tide``, not ```rows`[1]```.",
+             "See **``tide``**, not ```rows`[1]```."),
+            # Stars of its own would end the bold type.
+            ("Give `**low_tide` [1].", "Give `**low_tide` (1)."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self._shown(text, "low_tide" if "_" in text else "tide"),
+                    [shown])
+
+    def test_no_cut_inside_of_marks(self) -> None:
+        for text, width, shown in (
+            # Short code is shown whole, long code not at all.
+            ("It is `low` at tide and `high` later on.", 8,
+             "…`low` at **tide** and `high`…"),
+            ("It is `low_low_low` at tide and `high_high_high` later.", 8,
+             "… at **tide** and …"),
+            ("**It is low** at tide and **high** later on.", 8,
+             "… at **tide** and **high**…"),
+            # That with the term is always shown.
+            ("It has `a long tide of a name` in it.", 3,
+             "…**`a long tide of a name`**…"),
+            ("It has **a long tide of a name** in it.", 3,
+             "…**a long tide of a name**…"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self._shown(text, width=width), [shown])
+
+    def test_bold_text(self) -> None:
+        self.assertEqual(
+            self._shown("- **Low tide**: see `rows[1]` [7].", width=99),
+            ["- **Low tide**: see `rows[1]` (7)."])
+
+    def test_numbers_that_are_no_sources_of_the_answer(self) -> None:
+        self.assertEqual(
+            self._shown("[Note] the tide [3, 5\u20137] of rows[0] [see 2]."),
+            ["[Note] the **tide** (3, 5\u20137) of rows[0] [see 2]."])
+
+    def test_quotation_marks_of_latex(self) -> None:
+        text = "The ``low tide'' and the ``high one''."
+        self.assertEqual(self._shown(text, path="notes.tex"), [
+            "The \u201clow **tide**\u201d and the \u201chigh one\u201d."])
+
+
 class TestCollection(unittest.TestCase):
     """Take terms and documents from the question."""
 

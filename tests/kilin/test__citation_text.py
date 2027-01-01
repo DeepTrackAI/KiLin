@@ -9,9 +9,11 @@ from __future__ import annotations
 import unittest
 
 from kilin._citation_text import (
+    change_prose,
     cited_numbers,
     count_citation_placeholders,
     remove_history_citations,
+    round_brackets,
 )
 
 
@@ -72,6 +74,29 @@ class TestCitationText(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(cited_numbers(text), numbers)
+
+    def test_change_everything_but_code(self) -> None:
+        for text, changed in (
+            ("a `b` c ``d ` e`` f", "A `b` C ``d ` e`` F"),
+            ("a\n```\nb\n```\nc", "A\n```\nb\n```\nC"),
+            ("`a` b", "`a` B"), ("`a`", "`a`"), ("a ` b", "A ` B"),
+            ("a\n```\nb", "A\n```\nb"), ("", ""),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(change_prose(text, str.upper), changed)
+
+    def test_round_brackets_for_numbers_that_cite_nothing(self) -> None:
+        for text, changed in (
+            ("See [3], [1, 12] and [5\u20137].",
+             "See (3), (1, 12) and (5\u20137)."),
+            ("In `rows[3]`, not in rows[3].", "In `rows[3]`, not in rows(3)."),
+            # No source has the number 0.
+            ("From rows[0] to rows[0, 1].", "From rows[0] to rows[0, 1]."),
+            ("[a], [see 3] and [] stay.", "[a], [see 3] and [] stay."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(round_brackets(text), changed)
+                self.assertEqual(round_brackets(changed), changed)
 
     def test_keep_non_citation_brackets_and_links(self) -> None:
         text = (

@@ -7,10 +7,10 @@ Tools that list results call ``offer_export`` when a list is longer than
 file is) and seeing the first items in the chat.
 
 The saved file drops passage citations such as ``[3]``, which point at
-evidence shown in the chat and mean nothing outside KíLín. Where nobody
-can be asked (notebooks), nothing is saved and the tool shows the first
-items as usual. A file never replaces an existing one; see
-``kilin.tools._shared.outputs``.
+evidence shown in the chat and mean nothing outside KíLín. A number in code,
+such as ``rows[3]``, is none and stays. Where nobody can be asked
+(notebooks), nothing is saved and the tool shows the first items as usual. A
+file never replaces an existing one; see ``kilin.tools._shared.outputs``.
 
 Key Features
 ------------
@@ -67,6 +67,7 @@ from pathlib import Path
 import re
 from typing import Final
 
+from kilin._citation_text import change_prose
 from kilin.tools._contract import ToolContext
 from kilin.tools._shared.outputs import save_output_file
 from kilin.tools._shared.planning import ask_choice
@@ -133,7 +134,8 @@ def offer_export(
 
     if validate is not None:
         validate()
-    text = _CITATION.sub("", markdown).strip() + "\n"
+    text = change_prose(
+        markdown, lambda part: _CITATION.sub("", part)).strip() + "\n"
     return save_output_file(context.project_root, name, text)
 
 

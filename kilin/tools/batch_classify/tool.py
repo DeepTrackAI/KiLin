@@ -80,6 +80,7 @@ import re
 from time import perf_counter
 from typing import Final
 
+from kilin._citation_text import round_brackets
 from kilin._model_completion import IncompleteModelResponse
 from kilin.languages import counted
 from kilin.retrievals.document_reading import estimate_tokens
@@ -944,7 +945,7 @@ def classification_report(
             lines.append(
                 f"{number}. {mention_location(mention, names[mention.path])}"
                 f": {mention_snippet(mention, 40)}"
-                + (f" — {_plain(reason)}" if reason else "")
+                + (f" — {round_brackets(reason)}" if reason else "")
                 + f" [{number}]"
             )
     if len(listed) < labelled:
@@ -992,21 +993,3 @@ def _listed(
         labels, key=lambda index: (order[labels[index].category], index)
     )
     return [(index, scan.mentions[index]) for index in items[:limit]]
-
-
-def _plain(text: str) -> str:
-    """Replace square brackets, which the chat would read as citations.
-
-    Parameters
-    ----------
-    text: str
-        The model's reason.
-
-    Returns
-    -------
-    str
-        The text with parentheses instead.
-
-    """
-
-    return text.replace("[", "(").replace("]", ")")

@@ -389,7 +389,7 @@ there only if another tool really follows the same rule. The
 - **Choosing files and documents:** `search_sources`, `choose_document`,
   `group_reading`, `earlier_turns`, `source_access`, `paths`.
 - **Finding words and sentences:** `terms`, `term_filter`, `mentions`,
-  `scan_settings`, `sentences`, `latex_text`.
+  `scan_settings`, `sentences`, `latex_text`, `code_text`.
 - **Reading and judging with a model:** `document_notes`, `enough_evidence`,
   `model_results`, `claims`, `_rating`.
 - **Citations and references:** `citations`, `references`, `author_year`.

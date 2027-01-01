@@ -40,6 +40,12 @@ class TestSharedTerms(unittest.TestCase):
 
     def test_terms_in_an_answer(self) -> None:
         self.assertEqual(either(["MRI"]), "“MRI”")
+        # These would be bold, italic, a source or nothing at all.
+        for term in ("__init__", "_low_", "**options", "rows[1]", "<br>",
+                     "$x$", "\\cite"):
+            with self.subTest(term=term):
+                self.assertEqual(either(["low_tide", term]),
+                                 f"“low_tide” or `{term}`")
         self.assertEqual(either(["MRI", "EEG"]), "“MRI” or “EEG”")
 
     def test_term_prompts_include_category_only_when_requested(self) -> None:

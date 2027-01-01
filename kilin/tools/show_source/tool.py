@@ -88,7 +88,6 @@ from kilin._model_completion import IncompleteModelResponse
 from kilin.chunking import Chunk
 from kilin.source_views import SourcePolicy, SourceScope
 from kilin.sources._extraction import PdfPageExtraction
-from kilin.sources.source_kinds import CODE_KIND_PREFIXES
 from kilin.tools import (
     EarlierTurn,
     ToolContext,
@@ -99,6 +98,7 @@ from kilin.tools import (
     reject_unknown,
     require_source_services,
 )
+from kilin.tools._shared.code_text import is_code
 from kilin.tools._shared.earlier_turns import newest_listed, saved_passage
 from kilin.tools._shared.latex_text import LATEX_SUFFIXES, printed_marks
 from kilin.tools._shared.planning import number_of
@@ -155,10 +155,6 @@ _CITED: Final[re.Pattern[str]] = re.compile(
     r"|(?<![\\\w$])\$(?![\s$])[^$\n]*[^\s\\$]\$(?![\w$])"
     r"|(?<![\w\])}=])(?<!\w\()(?<!= )(?P<numbers>"
     r"(?:\[[1-9]\d{0,2}(?:\s*[,\u2013-]\s*[1-9]\d{0,2})*\])+)(?![({])"
-)
-# Beginnings of the kinds of passages that are code.
-_CODE_KINDS: Final[tuple[str, ...]] = (
-    *CODE_KIND_PREFIXES, "notebook_code", "json_", "html_"
 )
 # Text between the marks of the cited sentence in the prompt.
 _MARKED: Final[re.Pattern[str]] = re.compile(
@@ -341,7 +337,7 @@ def run(
             pdf_extraction=saved.pdf_extraction,
         )
         # Not every answer has saved the kind of its passages.
-        code = (saved.kind or sentences[0].chunk.kind).startswith(_CODE_KINDS)
+        code = is_code(saved.kind or sentences[0].chunk.kind)
         numbers = []
         chunks = {
             chunk.identifier: chunk for sentence in sentences

@@ -5,6 +5,7 @@ Key Features
 - Remove turn-local citation labels from model-facing assistant history.
 - Read which passages an answer cites.
 - Detect unresolved source placeholders without modifying an answer.
+- Write numbers that cite nothing so that no link is made of them.
 - Preserve ordinary Markdown code, links, and unrelated bracketed text.
 
 Module Structure
@@ -21,6 +22,14 @@ Module Structure
 
     Count unresolved prose citation placeholders in a generated answer.
 
+- ``round_brackets``
+
+    Put numbers that cite nothing into round brackets.
+
+- ``change_prose`` and ``CODE_IN_LINE``
+
+    Change a text outside of its code, and find code in a line.
+
 Examples
 --------
 >>> from kilin._citation_text import remove_history_citations
@@ -31,15 +40,16 @@ Examples
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import re
 from typing import Final
 
 from kilin.languages import MESSAGES
 
 __all__ = [
-    "cited_numbers", "count_citation_placeholders",
-    "remove_history_citations",
+    "CODE_IN_LINE", "change_prose", "cited_numbers",
+    "count_citation_placeholders", "remove_history_citations",
+    "round_brackets",
 ]
 
 _WORDS: Final = MESSAGES.citations
@@ -62,7 +72,11 @@ _PLACEHOLDER = re.compile(
 _FENCE_LINE = re.compile(
     r"^[ \t]*(`{3,}(?![^\n]*`)|~{3,})([^\n]*)", re.M)
 # Code in a line of text. A backtick without a partner begins none.
-_CODE_IN_LINE = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
+CODE_IN_LINE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
+# Numbers that the chat could link to a source. No source has the number 0.
+_LINKED = re.compile(
+    r"\[([1-9]\d*(?:\s*[,\u2013-]\s*[1-9]\d*)*)\]")
 _LABEL = r"(?:[^\[\]\\\n]|\\[^\n]|\[[^\[\]\n]*\])*"
 _DESTINATION = r"(?:[^()\\\n]|\\[^\n]|\([^()\n]*\))*"
 _DEFINITION = re.compile(rf"^ {{0,3}}\[({_LABEL})\]:[^\n]*", re.M)
@@ -125,7 +139,7 @@ def _prose_parts(text: str) -> Iterator[tuple[int, int]]:
 
     for offset, block in _prose_blocks(text):
         start = offset
-        for code in _CODE_IN_LINE.finditer(block):
+        for code in CODE_IN_LINE.finditer(block):
             yield start, offset + code.start()
             start = offset + code.end()
         yield start, offset + len(block)
@@ -258,3 +272,50 @@ def count_citation_placeholders(text: str) -> int:
         _PLACEHOLDER.fullmatch(text[start:end]) is not None
         for start, end in _citation_spans(text)
     )
+
+
+def change_prose(text: str, change: Callable[[str], str]) -> str:
+    """Change a text, but not the code in it.
+
+    Parameters
+    ----------
+    text: str
+        Markdown text with blocks of code, and code in its lines.
+    change: Callable[[str], str]
+        Changes a part of the text that is no code.
+
+    Returns
+    -------
+    str
+        The text with its changed parts, and the code as it was.
+
+    """
+
+    parts: list[str] = []
+    previous = 0
+    for start, end in _prose_parts(text):
+        parts += (text[previous:start], change(text[start:end]))
+        previous = end
+    return "".join((*parts, text[previous:]))
+
+
+def round_brackets(text: str) -> str:
+    """Put numbers into round brackets that are no sources of an answer.
+
+    The chat takes "[3]" for the number of a source. In the words of the user
+    or of a file, it is something else.
+
+    Parameters
+    ----------
+    text: str
+        Text that an answer quotes, in Markdown.
+
+    Returns
+    -------
+    str
+        The text with "(3)" for "[3]" and "(5–7)" for "[5–7]". Code stays as
+        it is, and so does a 0, because no source has this number.
+
+    """
+
+    return change_prose(text, lambda part: _LINKED.sub(r"(\1)", part))
