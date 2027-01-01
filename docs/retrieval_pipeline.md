@@ -336,7 +336,7 @@ so weak matches could incorrectly narrow or prioritize the search.
 
 Which document a follow-up means (`resolve_documents` in
 `kilin/_document_resolution.py`) is decided by its wording when that is clear.
-Words for one document ("What are its limitations?", "Who wrote it?", "that
+Words for one document ("What are its limitations?", "Who is it by?", "that
 study") mean the one that the earlier turns were about:
 
 | The earlier turns | Searched |
@@ -363,6 +363,10 @@ A pronoun that stands for nothing ("How long does it take to train the
 network?") or for something in the question itself ("the calibration procedure
 and its limits", "How does yeast keep its shape?") also keeps a document that
 was named before. Without one it is no reason to ask: the project is searched.
+So is "What does it cost?", which is about a thing. The words that can stand
+between an "it" that is a document and the end of the question, as in "What does
+it conclude?", are a short list, `_BEHIND_IT` in the
+[language file](languages.md).
 
 **Words for several** ("Do they agree?", "Which of them is newer?", "these
 articles", "both") can mean documents that the earlier turns compared, those

@@ -67,6 +67,12 @@ class TestDocumentResolution(unittest.TestCase):
             "What harm would it do to skip a dose?",
             "How come it's darker in the second photo?",
             "It rained all week. Which road was closed?",
+            "What does it cost to rent a canoe?",
+            "What's it like to fly a glider?",
+            "Whose turn is it in round three?",
+            "Where does it say that dogs are allowed?",
+            # For a thing or for nothing, and not clearly for a document.
+            "What does it cost?", "When does it rain?", "How does it work?",
             # "Its" belongs to a noun of the question.
             "How does a bat find its way?",
             "How does copper lose its shine?",
@@ -95,6 +101,11 @@ class TestDocumentResolution(unittest.TestCase):
             "What are some of its weak points?", "How do we cite its data?",
             "Explain that paper.", "What does that work show?",
             "How old is that one?", "Summarize the previous one.",
+            "What does it conclude?", "What did it find?",
+            "What does it recommend, please?", "Who is it by?",
+            "Who was it written by?", "Which journal is it in?",
+            "Which year is it from?", "What's it about?",
+            "Who\u2019s it by", "What's its main result?",
         ):
             with self.subTest(question=question):
                 self.assertEqual(
