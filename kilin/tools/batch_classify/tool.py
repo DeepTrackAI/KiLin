@@ -105,6 +105,7 @@ from kilin.tools._shared.mentions import (
     collect_mentions,
     mention_location,
     mention_snippet,
+    other_spellings_note,
 )
 from kilin.tools._shared.model_results import reply_object
 from kilin.tools._shared.paths import short_names
@@ -918,8 +919,8 @@ def classification_report(
         lines.append(
             _WORDS.QUICK.format(number=len(classified))
         )
-    if scope_note:
-        lines += ["", scope_note]
+    for note in filter(None, (scope_note, other_spellings_note(scan))):
+        lines += ["", note]
     order = [*categories, UNCLEAR]
     counts = {category: 0 for category in order}
     for label in labels.values():

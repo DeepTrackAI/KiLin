@@ -17,6 +17,7 @@ from kilin.tools._shared.terms import (
     MAX_TERMS,
     document_phrase,
     either,
+    other_spelling,
     quoted_terms,
     term_pattern,
     terms_prompt,
@@ -110,18 +111,17 @@ class TestSharedTerms(unittest.TestCase):
 
         """
 
-        pattern = term_pattern("XYZ2", False, True)
+        pattern = term_pattern("XYZ2", True)
         self.assertIsNotNone(pattern.search("xyz-2"))
         self.assertIsNotNone(pattern.search("XYZ 2"))
         self.assertIsNone(pattern.search("prefixXYZ2suffix"))
-        self.assertIsNone(term_pattern("MRI", True, True).search("mri"))
 
     def _check(self, *cases: tuple[str, str, bool]) -> None:
         """Look for a term, as people type it, in the text of a file."""
 
         for term, text, found in cases:
             with self.subTest(term=term, text=text):
-                match = term_pattern(term, False, True).search(text)
+                match = term_pattern(term, True).search(text)
                 self.assertEqual(match is not None, found, match)
 
     def test_term_is_found_with_the_signs_of_a_file(self) -> None:
@@ -211,12 +211,54 @@ class TestSharedTerms(unittest.TestCase):
 
         for text in ("eﬃcient", "eﬀicient", "efﬁcient", "ef-\nﬁcient"):
             self._check(("efficient", text, True))
-        self._check(("deficient", "an eﬃcient wheel", False))
-        for term, found in (("fine", True), ("Fine", False), ("FINE", False)):
-            with self.subTest(term=term):
-                pattern = term_pattern(term, True, True)
-                self.assertEqual(bool(pattern.search("a ﬁne wheel")), found)
-        self._check(("FINE", "a ﬁne wheel", True))
+        self._check(("deficient", "an eﬃcient wheel", False),
+                    ("FINE", "a ﬁne wheel", True))
+
+    def test_other_spellings_of_a_term(self) -> None:
+        for term, text, other in (
+            ("mill_race", "a mill_race", None),
+            ("mill_race", "a mill race", "mill race"),
+            ("mill_race", "a Mill-Race", "mill-race"),
+            ("mill_race", "a millrace", "millrace"),
+            ("Mill 5", "a mill5", "Mill5"),
+            ("M5", "an M 5", "M 5"),
+            ("3 m", "a 3m wheel", "3m"),
+            ("_mill race", "a _mill-race", "_mill-race"),
+            # The same signs as in the question, in the form of a file.
+            ("mill race", "a mill \n  race", None),
+            ("mill-race", "a mill‑race", None),
+            ("Francis-Kaplan", "a Francis–Kaplan runner", None),
+            ("Mills – a survey", "the book Mills - a survey", None),
+            ("M5", "an M\u00ad5", None),
+            # At the end of a line, a hyphen can belong to the word or not.
+            ("mill-race", "a mill-\n race", None),
+            ("millrace", "a mill-\n race", None),
+            ("mill race", "a mill-\n race", "mill-race"),
+            ("–", "1–4", None),
+        ):
+            with self.subTest(term=term, text=text):
+                match = term_pattern(term, True).search(text)
+                self.assertEqual(other_spelling(term, match, False), other)
+
+    def test_other_capitals_are_another_spelling_if_they_count(self) -> None:
+        for term, text, other in (
+            ("mill_race", "a mill_race", None),
+            ("mill_race", "a MILL_RACE", "MILL_RACE"),
+            ("mill_race", "a Mill race", "Mill race"),
+            ("MillRace2", "a millRace_2", "millRace_2"),
+            ("mill2race", "a mill2Race", "mill2Race"),
+            ("_mill(5)", "a _Mill(5)", "_Mill(5)"),
+            # A word that is divided, and letters that are joined to one sign.
+            ("mill race", "a mill ra-\nce", None),
+            ("mill race", "a Mill ra-\nce", "Mill race"),
+            ("fine wheel", "a ﬁne wheel", None),
+            ("FINE wheel", "a ﬁne wheel", "fine wheel"),
+            # This iota stands below another letter, and is none for Python.
+            ("ι", "\u0345", None),
+        ):
+            with self.subTest(term=term, text=text):
+                match = term_pattern(term, True).search(text)
+                self.assertEqual(other_spelling(term, match, True), other)
 
     def test_sign_alone_can_be_a_term(self) -> None:
         self._check(

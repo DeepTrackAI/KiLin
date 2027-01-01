@@ -14,14 +14,18 @@ counts without a model.
    answer asks to put the words in quotes.
 2. The files are chosen:
    [which files a search reads](../../../docs/tool_packages.md#which-files-a-search-reads).
-3. The text is searched. Upper and lower case, spaces, hyphens and underscores
-   may differ: "XYZ2" also finds "XYZ 2" and "xyz-2". So may signs that people
+3. The text is searched for the words as they stand in the question. Upper and
+   lower case may differ, and so may signs that people
    [type in another way](../../../docs/pdf_signs.md#signs-that-people-type-in-another-way):
    "Alzheimer's" also finds "Alzheimer’s". A word can be divided at the end of a
    line. An underscore or a hyphen at an end belongs to the name, and a minus to
    its number: "_xyz" does not find "xyz", and "-0.4" does not find "0.4". A
    place in two overlapping passages counts once.
-4. The answer has the number of mentions for each file and each term, lists the
+4. With other spaces, hyphens or underscores, it is another spelling: for
+   "XYZ2", "XYZ 2" and "xyz-2" are not counted. If upper and lower case must
+   match, other capitals are one too. The answer names them, with how often they
+   occur, so that the user can ask for them too.
+5. The answer has the number of mentions for each file and each term, lists the
    mentions, and says what was read. Each mention cites its exact lines.
 
 How a mention is shown depends on where it stands:

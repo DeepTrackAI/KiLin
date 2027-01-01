@@ -42,6 +42,10 @@ Module Structure
 
     Show mentions as evidence, as a place, and as one line of text.
 
+- ``other_spellings_note``
+
+    Name the other spellings of the terms that a scan has found.
+
 Examples
 --------
 >>> from kilin.tools._shared.mentions import MentionScan
@@ -53,6 +57,7 @@ True
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -78,6 +83,8 @@ from kilin.tools._shared.terms import (
     CATEGORIES_REPLY_TOKENS,
     TERMS_REPLY_TOKENS,
     document_phrase,
+    either,
+    other_spelling,
     quoted_terms,
     term_pattern,
     terms_prompt,
@@ -95,6 +102,7 @@ __all__ = [
     "mention_evidence",
     "mention_location",
     "mention_snippet",
+    "other_spellings_note",
 ]
 
 _NAMES: Final = MESSAGES.document_names
@@ -256,6 +264,10 @@ class MentionScan:
         Whether letter case had to match.
     whole_words: bool
         Whether matches had to be whole words.
+    other_spellings: tuple[tuple[str, int], ...], optional
+        The terms with other spaces, hyphens or underscores, or with other
+        capitals if these count, as the files have them, and how often. They
+        are no mentions. Defaults to an empty tuple.
 
     """
 
@@ -264,6 +276,7 @@ class MentionScan:
     files_scanned: tuple[Path, ...]
     case_sensitive: bool
     whole_words: bool
+    other_spellings: tuple[tuple[str, int], ...] = ()
 
     def counts(self) -> dict[Path, int]:
         """Count the mentions of each file.
@@ -494,6 +507,7 @@ def collect_mentions(
         {
             "total_mentions": len(scan.mentions),
             "mentions_per_term": scan.term_counts(),
+            "other_spellings": dict(scan.other_spellings),
             "files_with_mentions": len(scan.counts()),
             "files_scanned": len(scan.files_scanned),
             "scope": [path.as_posix() for path in scope],
@@ -525,9 +539,11 @@ def scan_mentions(
         All indexed chunks, in index order.
     terms: Sequence[str]
         Terms to find; whitespace inside a term matches any whitespace,
-        including line breaks.
+        including line breaks. With other spaces, hyphens or underscores it
+        is another spelling, and no occurrence.
     case_sensitive: bool, optional
-        Whether letter case must match. Defaults to ``False``.
+        Whether letter case must match, so that other capitals are another
+        spelling too. Defaults to ``False``.
     whole_words: bool, optional
         Whether a term must not continue into adjacent letters or digits
         (so "MRI" does not match "MRIs"). Defaults to ``True``.
@@ -560,9 +576,7 @@ def scan_mentions(
     if context_lines < 0:
         raise ValueError("context_lines must not be negative.")
 
-    patterns = [
-        term_pattern(term, case_sensitive, whole_words) for term in terms
-    ]
+    patterns = [term_pattern(term, whole_words) for term in terms]
     allowed = set(paths) if paths is not None else None
     units = _units(
         chunk
@@ -571,12 +585,19 @@ def scan_mentions(
     )
     mentions: list[Mention] = []
     files: dict[Path, None] = {}
+    spellings: Counter[str] = Counter()
     for unit in units:
         files[unit.path] = None
         # Sorted by position, then by term order, within the unit.
         found: list[tuple[int, int, Mention]] = []
+        # By position: one term can be another spelling of the next one.
+        others: dict[int, str] = {}
         for order, (term, pattern) in enumerate(zip(terms, patterns)):
             for match in pattern.finditer(unit.text):
+                other = other_spelling(term, match, case_sensitive)
+                if other is not None:
+                    others[match.start()] = other
+                    continue
                 found.append(
                     (
                         match.start(),
@@ -585,6 +606,9 @@ def scan_mentions(
                     )
                 )
         mentions.extend(item for *_, item in sorted(found, key=_position))
+        places = {start for start, *_ in found}
+        spellings.update(
+            other for start, other in others.items() if start not in places)
 
     return MentionScan(
         terms=terms,
@@ -592,7 +616,30 @@ def scan_mentions(
         files_scanned=tuple(files),
         case_sensitive=case_sensitive,
         whole_words=whole_words,
+        other_spellings=tuple(spellings.most_common()),
     )
+
+
+def other_spellings_note(scan: MentionScan) -> str:
+    """Name the other spellings of the terms, with how often they occur.
+
+    Parameters
+    ----------
+    scan: MentionScan
+        Scan result.
+
+    Returns
+    -------
+    str
+        One sentence for an answer. Empty if the files have none.
+
+    """
+
+    spellings = ", ".join(
+        f"{either([spelling])} ({number})"
+        for spelling, number in scan.other_spellings)
+    return _TEXTS.OTHER_SPELLINGS.format(
+        spellings=spellings) if spellings else ""
 
 
 def mention_evidence(

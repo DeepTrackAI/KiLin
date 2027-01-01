@@ -9,8 +9,9 @@ are accepted only when they occur in the user's words.
 
 Only indexed text is scanned: files without searchable text (for example
 scanned PDFs) cannot be read, and the answer names them. Matching is literal
-apart from letter case, spacing, hyphens, underscores, and signs that a file
-prints in another way, so "XYZ2" also finds "XYZ 2" and "xyz-2"; synonyms and
+apart from letter case and signs that a file prints in another way. With
+other spaces, hyphens or underscores, as in "XYZ 2" and "xyz-2" for "XYZ2", it
+is another spelling, which the answer names but does not count. Synonyms and
 other wordings are not found.
 
 The terms come from ``kilin.tools._shared.terms`` and the mentions from
@@ -26,8 +27,8 @@ Key Features
 
 - **Report**
 
-    Counts per file and per term, each listed mention with its exact lines
-    as evidence, and what was scanned.
+    Counts per file and per term, other spellings, each listed mention with
+    its exact lines as evidence, and what was scanned.
 
 - **Long lists**
 
@@ -54,7 +55,7 @@ Examples
 >>> from kilin.tools.scan_and_list import quoted_terms, term_pattern
 >>> quoted_terms('list all mentions of "XYZ 2"')
 ('XYZ 2',)
->>> bool(term_pattern("XYZ 2", False, True).search("we used xyz-2"))
+>>> bool(term_pattern("XYZ 2", True).search("we used xyz-2"))
 True
 
 """
@@ -83,6 +84,7 @@ from kilin.tools._shared.mentions import (
     mention_evidence,
     mention_location,
     mention_snippet,
+    other_spellings_note,
 )
 from kilin.tools._shared.paths import short_names
 from kilin.tools._shared.planning import number_of
@@ -284,8 +286,8 @@ def mention_report(
     lines = [_WORDS.FOUND.format(
         mentions=counted(total, _WORDS.MENTIONS), terms=quoted, where=where,
         rules=rules)]
-    if scope_note:
-        lines += ["", scope_note]
+    for note in filter(None, (scope_note, other_spellings_note(scan))):
+        lines += ["", note]
     if len(scan.terms) > 1:
         lines += [
             "",

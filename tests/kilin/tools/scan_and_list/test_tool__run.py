@@ -80,6 +80,23 @@ class TestScan(unittest.TestCase):
         self.assertIn(": `high = rows[8]` [2]\n", answer)
         self.assertEqual(cited_numbers(answer), (1, 2))
 
+    def test_only_the_spelling_of_the_question_is_counted(self) -> None:
+        self.context = run_context([
+            chunk("a", "The mill race.\nA mill-race.\nAnother mill race.")])
+        for term, number, others in (
+            ("mill-race", 1, "“mill race” (2)"),
+            ("mill_race", 0, "“mill race” (2), “mill-race” (1)"),
+        ):
+            with self.subTest(term=term):
+                result = self._run(f'How often is "{term}" mentioned?')
+                self.assertEqual(result.summary["total_mentions"], number)
+                self.assertEqual(len(result.evidence), number)
+                self.assertIn(
+                    f"\n\nOther spellings, not counted here: {others}.\n",
+                    result.answer)
+        self.assertEqual(result.summary["other_spellings"],
+                         {"mill race": 2, "mill-race": 1})
+
     def test_long_list_is_offered_as_a_file(self) -> None:
         self.context.choose = Mock(return_value=1)
         self.assertEqual(self._run().summary["listed"], 20)

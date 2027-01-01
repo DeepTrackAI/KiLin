@@ -42,7 +42,7 @@ __all__ = [
     "NO_NUMBERS", "NO_PAPER", "NO_PASSAGES", "NO_RESULT",
     "NO_SOURCES_THERE", "NO_TEXT", "NO_TEXT_THERE", "NO_USABLE_NOTES",
     "NO_WORDS", "ONLY_DOCUMENT", "ONLY_SEARCHED", "OTHER_NUMBER",
-    "OUTSIDE_SOURCES",
+    "OTHER_SPELLINGS", "OUTSIDE_SOURCES",
     "PARTS_OMITTED", "PARTS_UNREAD", "PASSAGES_READ", "POSSIBLE_FILES",
     "READING_COVERAGE", "READING_FAILED", "READING_PART", "READ_FILES",
     "READ_THEM", "REPEATED", "REPEATED_FROM_HERE",
@@ -156,6 +156,12 @@ NO_FITTING_PASSAGES: Final[str] = (
 NOT_READABLE: Final[str] = "No searchable text: {names}."
 
 # When a tool looks for exact words.
+# The same words with other spaces, hyphens or underscores, or with other
+# capitals if these count, each of them with its number: "“peak level” (5),
+# “peak-level” (2)".
+OTHER_SPELLINGS: Final[str] = (
+    "Other spellings, not counted here: {spellings}."
+)
 # The files that the question means.
 SCANNED_ONLY: Final[str] = "Scanned only {names}, {reason}."
 # How KíLín knows it.

@@ -26,6 +26,7 @@ from kilin.tools._shared.mentions import (
     mention_evidence,
     mention_location,
     mention_snippet,
+    other_spellings_note,
     scan_mentions,
 )
 from tests.kilin.tools._shared._pdf_support import pdf_chunk
@@ -83,6 +84,34 @@ class TestScan(unittest.TestCase):
         self.assertEqual(scan.term_counts(), {"MRI": 2, "EEG": 1, "CT": 0})
         scan = scan_mentions(passages, ["MRI"], paths=[Path("b.md")])
         self.assertEqual(scan.counts(), {Path("b.md"): 1})
+
+    def test_other_spellings_are_counted_apart(self) -> None:
+        passages = [
+            chunk("a", "A mill race, a mill_race and a Mill\nrace."),
+            chunk("b", "The mill-race and the mill_race.", path="b.md"),
+        ]
+        scan = scan_mentions(passages, ["mill_race"])
+        self.assertEqual([m.text for m in scan.mentions],
+                         ["mill_race", "mill_race"])
+        self.assertEqual(scan.counts(), {Path("paper.md"): 1, Path("b.md"): 1})
+        self.assertEqual(scan.other_spellings,
+                         (("mill race", 2), ("mill-race", 1)))
+        self.assertEqual(
+            other_spellings_note(scan), "Other spellings, not counted here: "
+            "“mill race” (2), “mill-race” (1).")
+        # What is asked for is none, and what is found twice counts once.
+        scan = scan_mentions(passages, ["mill_race", "Mill race"])
+        self.assertEqual(scan.term_counts(), {"mill_race": 2, "Mill race": 2})
+        self.assertEqual(scan.other_spellings, (("Mill-race", 1),))
+        scan = scan_mentions(passages, ["mill"])
+        self.assertEqual(scan.other_spellings, ())
+        self.assertEqual(other_spellings_note(scan), "")
+        # Where capitals count, other ones are another spelling too.
+        scan = scan_mentions(passages, ["mill_race"], case_sensitive=True)
+        self.assertEqual(scan.term_counts(), {"mill_race": 2})
+        self.assertEqual(
+            scan.other_spellings,
+            (("mill race", 1), ("Mill race", 1), ("mill-race", 1)))
 
     def test_wrong_requests(self) -> None:
         for terms, lines, message in (

@@ -125,7 +125,7 @@ quote, as in [`reference_check`](../kilin/tools/reference_check/README.md).
 
 | Part | Example | How a search takes it |
 | --- | --- | --- |
-| `HYPHENS` | "well-known" | It can be missing, or be a space. At the end of a line, it can also divide a word: "signif-" and "icant". |
+| `HYPHENS` | "well-known" | It can be missing, or be a space. `scan_and_list` names such a place as another spelling and does not count it. At the end of a line, a hyphen can also divide a word: "signif-" and "icant". |
 | `DASHES` | "Navier–Stokes", "10–20", "IL−6" | Like a hyphen. With a space before it, a dash separates two thoughts, so then it only counts between numbers. |
 | `INVISIBLE` | The soft hyphen | It can stand anywhere in a word. |
 | `SAME_SIGNS` | "'" for "’" and "′" | The first sign is typed, the others are printed. |

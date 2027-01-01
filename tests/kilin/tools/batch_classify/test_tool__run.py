@@ -128,6 +128,19 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(result.evidence, ())
         self.assertEqual(self.context.ask_model.call_count, 1)
 
+    def test_other_spellings_are_only_named(self) -> None:
+        question = 'Which mentions of "We cite" are citations?'
+        self.context = run_context(
+            [chunk("a", "We cite one. We-cite two. We_cite three, we-cite.")],
+            ask_router=Mock(return_value=json.dumps(
+                {"terms": ["We cite"], "categories": GROUPS})),
+            ask_model=Mock(side_effect=_labels),
+        )
+        result = self._run(question=question)
+        self.assertEqual(result.summary["total_mentions"], 1)
+        self.assertIn("\n\nOther spellings, not counted here: “We-cite” (2), "
+                      "“We_cite” (1).\n", result.answer)
+
     def test_nothing_to_classify(self) -> None:
         result = self._run(question='Which mentions of "Python" in '
                            "missing.md are own code?")

@@ -43,7 +43,7 @@ Examples
 >>> from kilin.tools.scan_and_list import quoted_terms, term_pattern
 >>> quoted_terms('list all mentions of "XYZ 2"')
 ('XYZ 2',)
->>> bool(term_pattern("XYZ 2", False, True).search("we used xyz-2"))
+>>> bool(term_pattern("XYZ 2", True).search("we used xyz-2"))
 True
 
 """
