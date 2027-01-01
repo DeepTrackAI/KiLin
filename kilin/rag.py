@@ -464,7 +464,7 @@ from kilin.sources._text_cache import (
 from kilin._document_resolution import (
     DocumentResolution, DocumentResolutionError, resolve_documents,
     NamedFiles, files_to_read, has_document_antecedent, is_output_revision,
-    named_files, role_notice, with_documents_by_kind,
+    change_notice, named_files, role_notice, with_documents_by_kind,
 )
 from kilin._tool_sources import ToolSourceHost
 from kilin.tools import (
@@ -634,6 +634,8 @@ if _CITATION_MIN_MATCH > 1:
 
 # Behind the text of an answer in which the model has repeated itself.
 _REPETITION_NOTICE: Final[str] = f"*{_TEXTS.REPEATED_FROM_HERE}*"
+# Ends the parts of a passage that are looked for in a changed file.
+_LINE_OR_SENTENCE: Final[re.Pattern[str]] = re.compile(r"\n|(?<=[.!?])\s")
 
 
 def _kept_text(error: IncompleteModelResponse) -> str:
@@ -2656,6 +2658,7 @@ class RAGSession:
             revised = () if last_eligible is None else (last_eligible,)
             evidence: tuple[Evidence, ...] = ()
             source_turns: list[int] = []
+            changes = ""
             if mode == RETRIEVAL_MODE_REUSE and not revision_only:
                 # Reuse the related turns' evidence, or the last turn's
                 # when the router related none.
@@ -2671,6 +2674,7 @@ class RAGSession:
                         self._current_evidence_turns(earlier) != earlier):
                     # Some of it is not in the files any more.
                     source_turns = []
+                    changes = change_notice(self._changed_sources(earlier))
                 if not source_turns:
                     # Search instead, unless the intent needs only the answers.
                     revised = tuple(number for number, _, _ in _history_pairs(
@@ -3311,10 +3315,12 @@ class RAGSession:
 
             # These notices are deterministic, not assertions made by the
             # model. Stream them after the model's answer when needed.
-            for notice in (repetition_notice, coverage_notice, named.notice, (
-                    confirmation.text if confirmation is not None
-                    and confirmation is not told and confirmation.refused
-                    else "")):
+            for notice in (
+                repetition_notice, coverage_notice, named.notice,
+                changes if stop_answer is None else "",
+                confirmation.text if confirmation is not None
+                and confirmation is not told and confirmation.refused else "",
+            ):
                 if notice:
                     answer += "\n\n" + notice
                     if token_callback is not None:
@@ -6601,6 +6607,48 @@ class RAGSession:
                     retained.append(item)
             copies.append(replace(turn, evidence=tuple(retained)))
         return copies
+
+    def _changed_sources(
+        self: RAGSession, turns: Sequence[ConversationTurn],
+    ) -> tuple[Path, ...]:
+        """Find the files that no longer say what some answers cite.
+
+        Parameters
+        ----------
+        turns: Sequence[ConversationTurn]
+            Earlier answers.
+
+        Returns
+        -------
+        tuple[pathlib.Path, ...]
+            Files of the index with another content than the one saved with
+            an answer, if a line or sentence of a passage that it cites is not
+            in them any more. So a file does not count if it was only read, or
+            has changed in another place or in its line breaks. Nothing is
+            known after an answer of a tool, which saves no versions.
+
+        """
+        state = {item.path: item.sha256
+                 for item in self._source_operation_state()[1].files
+                 if item.indexed}
+        changed: dict[Path, None] = {}
+        for turn in turns:
+            cited = cited_numbers(strip_thinking(turn.answer))
+            digests = turn.parameters.get("evidence_source_sha256", {})
+            for item in turn.evidence:
+                saved = (digests.get(item.path.as_posix())
+                         if isinstance(digests, Mapping) else None)
+                if (item.citation not in cited or saved is None
+                        or state.get(item.path) in (None, saved)):
+                    continue
+                # Passages can begin at other places now, and overlap.
+                text = "".join(
+                    "".join(chunk.text.split()) for chunk in self.chunks
+                    if chunk.path == item.path)
+                if any("".join(part.split()) not in text
+                       for part in _LINE_OR_SENTENCE.split(item.text)):
+                    changed[item.path] = None
+        return tuple(changed)
 
     def _search_evidence(
         self: RAGSession,

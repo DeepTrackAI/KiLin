@@ -27,7 +27,7 @@ from typing import Final
 
 __all__ = [
     "ABOUT_THE_ANSWER", "AFTER_REPETITION", "AFTER_THINKING", "AMBIGUOUS_NAME",
-    "AND_NAMED", "CANCELLED", "CONTENT_LIMITED", "DESCRIBED",
+    "AND_NAMED", "CANCELLED", "CHANGED_SINCE", "CONTENT_LIMITED", "DESCRIBED",
     "DISCUSSED_EARLIER", "DISCUSSED_TOGETHER", "FEWER_SOURCES",
     "FILE_UNAVAILABLE", "FOR_EXAMPLE", "GROUPS_INCOMPLETE", "INCOMPLETE",
     "INCOMPLETE_ITEMS", "INVALID_PATH", "JUST_ANSWER", "LINKED_FILE",
@@ -89,6 +89,12 @@ NOT_READ: Final[tuple[str, str]] = (
     "role {roles}.",
     "{names} were not read: this kind of request only reads files with the "
     "role {roles}.",
+)
+# When a file no longer says what an earlier answer cites from it, below the
+# next one, for one file and for several.
+CHANGED_SINCE: Final[tuple[str, str]] = (
+    "{names} has changed since the earlier answer.",
+    "{names} have changed since the earlier answer.",
 )
 # For a request to change the last answer.
 ABOUT_THE_ANSWER: Final[str] = (

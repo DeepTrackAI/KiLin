@@ -12,6 +12,7 @@ question, as in the app. Only the models are replaced by fixed replies.
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -217,6 +218,147 @@ class TestFollowUpsWithPassages(FollowUpCase):
                          "Why? What does books.bib say about Lind?")
         self.assertEqual(self._files(turn), ["alpha.md", "beta.md"])
         self.assertNotIn("evidence_reused", turn.parameters)
+
+
+class TestChangedFiles(FollowUpCase):
+    """Tell the user if a file no longer says what an answer has cited."""
+
+    FIRST = "What is the result?"
+    LINE = "\n\n`alpha.md` has changed since the earlier answer."
+    MORE = ("Explain it further.", "conversation_followup", 1)
+    SHORTER = ("Half as long, please.", "rephrase_previous", 1)
+
+    def _first(self, name: str = "alpha.md") -> rag.ConversationTurn:
+        """Answer from both files, and cite this one."""
+
+        turn = self._ask(self.FIRST, reply="A reply.")
+        self.assertEqual(self._files(turn), ["alpha.md", "beta.md"])
+        number = next(item.citation for item in turn.evidence
+                      if item.path.name == name)
+        self.session.turns[-1] = replace(turn, answer=f"Right [{number}].")
+        return self.session.turns[-1]
+
+    def _change(self, old: str = "original", new: str = "corrected") -> None:
+        text = self.a.read_text()
+        self.assertIn(old, text)
+        self.a.write_text(text.replace(old, new))
+
+    def test_cited_sentence_is_corrected(self) -> None:
+        """Say so once, below an answer with and without a search."""
+
+        for request, mode in ((self.MORE, "search"), (self.SHORTER, "none")):
+            with self.subTest(request=request[0]):
+                self._open("literature")
+                self._first()
+                self._change()
+                streamed = []
+                turn = self._ask(*request, token_callback=streamed.append)
+                self.assertEqual(turn.parameters["retrieval_mode"], mode)
+                self.assertEqual(turn.answer, "A reply [1]." + self.LINE)
+                self.assertEqual("".join(streamed), self.LINE)
+                again = self._ask("Why?", "conversation_followup", 2)
+                self.assertEqual(again.answer, "A reply [1].")
+
+    def test_two_files_are_corrected(self) -> None:
+        turn = self._ask(self.FIRST, reply="A reply.")
+        self.session.turns[-1] = replace(turn, answer="Right " + "".join(
+            f"[{item.citation}]" for item in turn.evidence) + ".")
+        self._change()
+        self.b.write_text("# Beta\nAnother observation.\n")
+        turn = self._ask(*self.MORE)
+        self.assertEqual(
+            sorted(turn.answer.removeprefix("A reply [1].\n\n").split("`")),
+            sorted(["", "alpha.md", " and ", "beta.md",
+                    " have changed since the earlier answer."]))
+
+    def test_nothing_that_the_answer_cites_has_changed(self) -> None:
+        """Give no such line if it could mislead."""
+
+        def rename() -> None:
+            self.a.rename(self.a.with_name("gamma.md"))
+
+        for what, change in {
+            "nothing": lambda: None,
+            "only saved again": lambda: self._change("original", "original"),
+            "changed and set back": lambda: (
+                self._change(), self.session.ensure_sources_current(),
+                self._change("corrected", "original")),
+            "a part behind it": lambda: self._change(
+                "result.\n", "result.\n\n# Thanks\nTo the town.\n"),
+            "a part before it": lambda: self._change(
+                "# Alpha\n", "# Why\nNobody knew.\n\n# Alpha\n"),
+            "other line breaks": lambda: self._change(
+                "original diffusion", "original\n   diffusion"),
+            "renamed": rename,
+            "removed": self.a.unlink,
+        }.items():
+            with self.subTest(what=what):
+                self._open("literature")
+                self._first()
+                change()
+                turn = self._ask(*self.MORE)
+                self.assertEqual(turn.answer, "A reply [1].")
+
+    def test_other_file_has_changed(self) -> None:
+        """Leave out a file that was read, but is not cited."""
+
+        self._first("beta.md")
+        self._change()
+        turn = self._ask(*self.MORE)
+        self.assertEqual(turn.parameters["retrieval_mode"], "search")
+        self.assertEqual(turn.answer, "A reply [1].")
+
+    def test_file_is_only_read_in_another_way(self) -> None:
+        """Do not blame the file for a new version of its reader."""
+
+        self._first()
+        self.session.chunks = [replace(item, text=item.text.upper())
+                               for item in self.session.chunks]
+        turn = self._ask(*self.MORE)
+        self.assertEqual(turn.parameters["retrieval_mode"], "search")
+        self.assertEqual(turn.answer, "A reply [1].")
+
+    def test_tool_saves_no_versions(self) -> None:
+        """Say nothing after its answer, as KíLín cannot know."""
+
+        self._look_up("alpha.md")
+        self._change()
+        self.assertEqual(self._ask(*self.MORE).answer, "A reply [1].")
+
+    def test_new_question_is_no_follow_up(self) -> None:
+        self._first()
+        self._change()
+        turn = self._ask("How did the original measurement go?", None, 1)
+        self.assertEqual(turn.answer, "A reply [1].")
+
+    def test_question_that_gets_no_answer(self) -> None:
+        self._first()
+        self._change()
+        self.b.unlink()
+        turn = self._ask("And what does beta.md say?",
+                         "conversation_followup", 1)
+        self.assertEqual(turn.answer, "Source beta.md is no longer selected. "
+                                      "Re-select or name an available source.")
+
+    def test_long_paragraph_is_divided_anew(self) -> None:
+        """Look for the sentences, wherever the passages begin now."""
+
+        words = "one line of this paragraph is about the number"
+        text = " ".join(f"{number} is why {words} {number}."
+                        for number in range(200))
+        self.a.write_text(text)
+        first = self._ask("What does alpha.md say?", reply="A reply.")
+        cited = first.evidence[-1]
+        self.assertGreater(len(first.evidence), 2)
+        self.session.turns[-1] = replace(
+            first, answer=f"Right [{cited.citation}].")
+        for new, line in (("It begins so. " + text, ""),
+                          (text.replace("is about", "was about"), self.LINE)):
+            self.a.write_text(new)
+            turn = self._ask(*self.MORE)
+            self.assertNotIn(cited.text, {
+                item.text for item in self.session.chunks})
+            self.assertEqual(turn.answer, "A reply [1]." + line)
 
 
 class TestReworksOfAnAnswer(FollowUpCase):

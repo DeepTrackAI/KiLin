@@ -669,6 +669,13 @@ citations, like "Make it shorter." In trials, a search made short answers longer
 brought in facts from other texts, also with large models. There is a search all the
 same if the message asks for what is in a file, or if the earlier answer was cut off.
 
+Below the new answer, the user is told if a file no longer says what the earlier
+answer cites from it: "`oven.md` has changed since the earlier answer." This needs
+two things: the version of the file that was saved with the answer is another one,
+and a line or sentence of a cited passage is not in the file any more. So there is
+no such line for a file that was only read, saved again, changed in another place,
+renamed or removed, nor after an answer of a tool.
+
 The saved turn has the mode that was used in the end as `retrieval_mode`, and that
 of the intent as `intent_retrieval_mode`.
 
