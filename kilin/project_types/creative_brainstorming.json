@@ -109,7 +109,7 @@
         "\\bwhat\\s+do\\s+(?:the\\s+)?(?:papers|sources|studies|documents|literature)\\s+say\\b",
         "\\b(?:find|summari[sz]e|review)\\s+(?:the\\s+)?(?:existing|current|published)\\s+(?:research|literature|approaches|methods)\\b"
       ],
-      "system_prompt": "Describe the documented state of research, including agreements, disagreements and unresolved questions. Limit factual claims about the literature to project evidence; do not introduce new hypotheses or treat the collection as exhaustive.",
+      "system_prompt": "Describe the documented state of research, including agreements and disagreements. Limit factual claims about the literature to project evidence; do not introduce new hypotheses or treat the collection as exhaustive.",
       "history": {
         "policy": "relevant"
       },
@@ -123,8 +123,7 @@
         "evidence_tokens": 14000,
         "coverage": "bounded",
         "include_related_evidence": true
-      },
-      "answer_guidance": "Give a concise account of the documented findings and unresolved gaps. Do not generate hypotheses unless requested."
+      }
     },
     "grounded_ideation": {
       "description": "Create surprising and speculative research ideas using the indexed papers, notes, or source code as creative raw material, not boundaries. Examples: \"brainstorm wild ideas based on these papers\", \"use the project sources to find unexpected directions\", \"what new theories might explain these results?\". Cite premises, then explore beyond them. Not for reporting the literature alone or checking a specific claim.",

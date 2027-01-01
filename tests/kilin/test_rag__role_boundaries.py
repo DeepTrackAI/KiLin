@@ -158,6 +158,25 @@ class TestIntentRoleBoundaries(unittest.TestCase):
                     self.assertNotRegex(
                         text, r"(?i)wild.card|\b3-5\b|\bset of\b|at least one")
 
+    def test_creative_explanations_ask_for_no_gaps(self):
+        """Leave open questions to the request and to the files.
+
+        "How does a heat pump work?" is answered as the state of research.
+        With a wish for "unresolved gaps", models invented some.
+        """
+
+        config = project_type("creative_brainstorming")
+        for evidence in ((), (_evidence(),)):
+            with self.subTest(evidence=len(evidence)):
+                system, prompt = self._model_input(
+                    config.id, "research_context", evidence,
+                    "How does a heat pump warm a house?",
+                )
+                self.assertIn(config.answer_guidance, prompt)
+                self.assertIn("do not introduce new hypotheses", system)
+                for text in (system, prompt):
+                    self.assertNotRegex(text, r"(?i)unresolved|\bgaps?\b")
+
     def test_research_intents_retain_documentary_boundary(self):
         for type_id, intent_id in (
             ("literature", "question_answering"),
